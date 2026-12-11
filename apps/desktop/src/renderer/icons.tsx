@@ -3,7 +3,7 @@
  * and a dozen paths are shorter than a dependency.
  */
 import type { SectionIcon } from '@picreation/plugin-api'
-import type { MouseEvent, ReactNode } from 'react'
+import type { MouseEvent, ReactNode, Ref } from 'react'
 
 function Icon({ children, size = 18, filled }: { children: ReactNode; size?: number; filled?: boolean }) {
   return (
@@ -738,6 +738,7 @@ export function IconButton({
   expanded,
   disabled,
   onClick,
+  ref,
   children,
 }: {
   label: string
@@ -750,10 +751,12 @@ export function IconButton({
   /** Greyed out, with `label` saying why. */
   disabled?: boolean
   onClick(event: MouseEvent<HTMLButtonElement>): void
+  ref?: Ref<HTMLButtonElement>
   children: ReactNode
 }) {
   return (
     <button
+      ref={ref}
       className={`icon-button${primary ? ' primary' : ''}${small ? ' small' : ''}${pressed || expanded ? ' on' : ''}`}
       aria-label={label}
       data-tip={label}

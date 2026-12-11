@@ -4,6 +4,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { BackendInfo, BackendSummary, CredentialInfo, EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import type { LibraryItem } from '@picreation/plugin-api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { money } from '@picreation/kernel/shared/image'
@@ -71,16 +72,19 @@ function imagePlatforms(info: BackendInfo): BackendInfo['backends'] {
 
 /**
  * A field for a platform's key: pasting one saves it, as does Enter, then `saved` is called; the kernel asks the
- * platform about a key once it is saved. `field` is the input, which the row focuses to replace a saved key.
+ * platform about a key once it is saved. `field` is the input, which the row focuses to replace a saved key; `stored`
+ * says a key is saved already, which the field then asks to replace.
  */
 function KeyField({
   platform,
   credential,
+  stored,
   saved,
   field,
 }: {
   platform: string
   credential: CredentialInfo
+  stored: boolean
   saved(): void
   field: Ref<HTMLInputElement>
 }) {
@@ -105,7 +109,7 @@ function KeyField({
         type={credential.type === 'secret' ? 'password' : 'text'}
         value={draft}
         aria-label={`${platform}的${credential.title}`}
-        placeholder={pasteText(credential.title)}
+        placeholder={stored ? '粘贴新的密钥' : pasteText(credential.title)}
         aria-description={credential.description}
         autoComplete="off"
         spellCheck={false}
@@ -135,7 +139,8 @@ function KeyField({
  * A platform: its key field while it has none, the platform refused it or the person replaces it, what the platform
  * said of the key, as the 引擎与平台 place says it, and the ways to replace or clear a saved key, clearing once it is
  * confirmed. A key the platform could not be asked about counts, as nothing says it is wrong; one whose check never
- * reached it can be asked again.
+ * reached it can be asked again. However the field opened, 取消 or Escape closes it and drops what was typed, and the
+ * keys go back to 更换密钥, so the row still hears Escape.
  *
  * Under the row one line says what the platform said of the key, else, while the row asks for one, where to get it.
  * The line is there however the key stands, so a reason that comes or goes moves nothing: the map stands in the middle
@@ -143,25 +148,39 @@ function KeyField({
  */
 function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) {
   const [checking, setChecking] = useState(false)
-  const [replacing, setReplacing] = useState(false)
+  // Whether the person opened the key field or closed it; until either, it is open where no key works.
+  const [shown, setShown] = useState<boolean>()
   const [clearing, setClearing] = useState(false)
   const field = useRef<HTMLInputElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const keep = useRef<HTMLButtonElement>(null)
   const state = platformState(b)
   // The kernel asks about a saved key on its own, one saved in an earlier run or just now, and the row shows that check;
   // the map counts a platform only once it was asked.
   const asked = checking || b.checking === true
-  const look = asked ? { tone: 'info' as const, label: '正在检查' } : PLATFORM_LOOK[state]
+  const look = asked ? { tone: 'info' as const, label: '检查中' } : PLATFORM_LOOK[state]
   // The key asked for is the one the kernel names as missing; a platform may also take optional fields.
   const credential = plugin?.credentials.find((c) => c.title === b.missing) ?? plugin?.credentials.find((c) => c.type === 'secret')
   const check = () => {
     setChecking(true)
     return api.checkKey(b.id).finally(() => setChecking(false))
   }
-  // 更换密钥 opens the field, or takes the person to it where it is open already, as for a key the platform refused.
+  const replacing = shown === true
+  // 更换密钥 takes the keys to the field it opens.
   useEffect(() => {
     if (replacing) field.current?.focus()
   }, [replacing])
-  const asking = state === 'none' || state === 'invalid' || replacing
+  // 清除密钥 is gone once pressed: its 取消 takes the keys, so Escape still reaches the row.
+  useEffect(() => {
+    if (clearing) keep.current?.focus()
+  }, [clearing])
+  const open = state === 'none' || (shown ?? state === 'invalid')
+  const stored = state !== 'none'
+  const close = () => {
+    setShown(false)
+    setClearing(false)
+    toggle.current?.focus()
+  }
   const reason = b.key && 'reason' in b.key ? b.key.reason : undefined
   // While a key is typed in again, the line says where to get one rather than what was wrong with the last.
   const said = !!reason && !replacing
@@ -170,38 +189,43 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
       className="first-run-platform"
       // Escape anywhere in the row, as on its 取消, keeps the saved key, before the place hears it.
       onKeyDown={(e) => {
-        if (e.key !== 'Escape' || (!replacing && !clearing)) return
+        if (e.key !== 'Escape' || !((open && stored) || clearing)) return
         e.stopPropagation()
-        setReplacing(false)
-        setClearing(false)
+        close()
       }}
     >
       <span className="first-run-row">
         <span className="first-run-name">{b.name}</span>
-        {asking && credential && <KeyField platform={b.name} credential={credential} saved={() => setReplacing(false)} field={field} />}
-        {!replacing && (state !== 'none' || asked) && <Status tone={look.tone}>{look.label}</Status>}
+        {open && credential && (
+          <KeyField platform={b.name} credential={credential} stored={stored} saved={() => setShown(undefined)} field={field} />
+        )}
+        {!replacing && (stored || asked) && <Status tone={look.tone}>{look.label}</Status>}
         {state === 'offline' && !asked && !replacing && (
           <button className="link" onClick={() => void check().catch(act.failed)}>
             重试
           </button>
         )}
-        {!asking && !asked && !b.ready && <Status tone="warn">{BLOCKED.stopped}</Status>}
+        {!open && !asked && !b.ready && <Status tone="warn">{BLOCKED.stopped}</Status>}
         {b.key?.state === 'valid' && b.key.balance && (
           <Stat label="余额" mono>
             {money(b.key.balance)}
           </Stat>
         )}
         <span className="first-run-row-end">
-          {credential && state !== 'none' && (
+          {credential && stored && (
             <>
               <IconButton
-                label={replacing ? '取消' : '更换密钥'}
+                ref={toggle}
+                label={open ? '取消' : '更换密钥'}
                 onClick={() => {
-                  setClearing(false)
-                  setReplacing(!replacing)
+                  if (open) close()
+                  else {
+                    setClearing(false)
+                    setShown(true)
+                  }
                 }}
               >
-                {replacing ? <Close size={16} /> : <Key />}
+                {open ? <Close size={16} /> : <Key />}
               </IconButton>
               <span className="first-run-clear">
                 {clearing ? (
@@ -215,7 +239,7 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
                     >
                       确认清除
                     </button>
-                    <button className="link quiet-link" onClick={() => setClearing(false)}>
+                    <button ref={keep} className="link quiet-link" onClick={close}>
                       取消
                     </button>
                   </>
@@ -223,7 +247,7 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
                   <IconButton
                     label="清除密钥"
                     onClick={() => {
-                      setReplacing(false)
+                      setShown(false)
                       setClearing(true)
                     }}
                   >
@@ -237,7 +261,7 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
         </span>
       </span>
       <p className={`first-run-note first-run-reason${said && b.key?.state === 'invalid' ? ' error' : ''}`}>
-        {said ? reason : asking && credential?.description}
+        {said ? reason : open && credential?.description}
       </p>
     </li>
   )
@@ -343,6 +367,31 @@ const noRoom = (size: number | null | undefined, free: number | undefined): stri
 const GiB = 2 ** 30
 
 /**
+ * The machine the local ways run on, as the map names it: this computer, or the server a window is connected to. A
+ * server's lines do not promise 之后不用联网, as the person reaches it over the network.
+ */
+const MACHINE = {
+  here: {
+    name: '在本机运行',
+    smallGpu: '这台电脑的显存或内存不够运行推荐的方案',
+    noGpu: '没有找到 NVIDIA 显卡',
+    line: '下载引擎和模型，在这台电脑上运行，之后不用联网。',
+    gpuLine: '下载引擎和一个适合这块显卡的模型，之后不用联网。',
+    found: '在这台电脑上找到了这些，原地使用，不复制文件。',
+  },
+  server: {
+    name: '在服务器上运行',
+    smallGpu: '服务器的显存或内存不够运行推荐的方案',
+    noGpu: '服务器上没有找到 NVIDIA 显卡',
+    line: '下载引擎和模型，在服务器上运行。',
+    gpuLine: '下载引擎和一个适合服务器显卡的模型。',
+    found: '在服务器上找到了这些，原地使用，不复制文件。',
+  },
+}
+
+const useMachine = (store: Store) => MACHINE[useStore(store, (s) => (s.server ? 'server' : 'here'))]
+
+/**
  * An engine of this machine's that runs without the GPU the plans need, such as one on the CPU or on another GPU: its
  * backend's build recommended for this machine, to install, then a model for it from the 模型库. It is the fallback
  * beside the cloud, which the map recommends then, so its actions are plain pills and the bright one is not here.
@@ -383,13 +432,15 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
 }
 
 /**
- * The build of a local engine recommended for this machine, with its backend. An engine whose plugin builds a Python
- * environment is left out: that is PyTorch, gigabytes made for the GPU the plans need, and its plugin may recommend its
- * release whatever the machine. The others recommend a build only where it runs on this machine.
+ * The build of a local engine recommended for this machine, with its backend: on a server, the server's own, which its
+ * kernel reaches as a machine. An engine whose plugin builds a Python environment is left out: that is PyTorch,
+ * gigabytes made for the GPU the plans need, and its plugin may recommend its release whatever the machine. The others
+ * recommend a build only where it runs on this machine.
  */
 function otherEngine(info: BackendInfo, envs: readonly EnvInfo[]): { b: BackendSummary; item: LibraryItem } | undefined {
   for (const b of info.backends) {
-    if (b.cloud || b.machine !== undefined || envs.some((e) => e.plugin === b.plugin)) continue
+    const remote = b.machine !== undefined && b.machine !== SERVER_MACHINE
+    if (b.cloud || remote || envs.some((e) => e.plugin === b.plugin)) continue
     const item = b.library?.items.find((i) => i.kind === 'engine' && i.recommended)
     if (item) return { b, item }
   }
@@ -414,6 +465,7 @@ export function LocalPath({
   const info = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const net = useStore(store, (s) => s.downloads)
+  const machine = useMachine(store)
   const [chosen, setChosen] = useState<string | null>(null)
   const [others, setOthers] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -451,7 +503,7 @@ export function LocalPath({
   else if (lookup instanceof Error) body = <p className="first-run-note error">{lookup.message}</p>
   else if (!plan) {
     const other = otherEngine(info, envs)
-    const why = gpu ? '这台电脑的显存或内存不够运行推荐的方案' : '没有找到 NVIDIA 显卡'
+    const why = gpu ? machine.smallGpu : machine.noGpu
     body = (
       <>
         <p className="first-run-note">{other ? `${why}。可以用云端，或者装下面的引擎，速度会慢一些。` : `${why}，可以用云端。`}</p>
@@ -567,12 +619,7 @@ export function LocalPath({
     )
 
   return (
-    <Path
-      name="在本机运行"
-      recommended={recommended}
-      lit={ready > 0}
-      line={known && !gpu ? '下载引擎和模型，在这台电脑上运行，之后不用联网。' : '下载引擎和一个适合这块显卡的模型，之后不用联网。'}
-    >
+    <Path name={machine.name} recommended={recommended} lit={ready > 0} line={known && !gpu ? machine.line : machine.gpuLine}>
       {gpu && (
         <span className="first-run-chips">
           <Chip>{gpu.name}</Chip>
@@ -587,6 +634,7 @@ export function LocalPath({
 export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   const left = useStore(store, (s) => s.models.found)
   const info = useStore(store, (s) => s.backend)
+  const machine = useMachine(store)
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set())
   const [using, setUsing] = useState(false)
   if (!lookup || lookup instanceof Error) return null
@@ -612,7 +660,7 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
       name="用已有的"
       recommended={false}
       lit={local && (servers.length > 0 || lookup.found.some((f) => shared(f.path)))}
-      line="在这台电脑上找到了这些，原地使用，不复制文件。"
+      line={machine.found}
     >
       <ul className="first-run-rows">
         {lookup.found.map((f) => (

@@ -6,7 +6,9 @@
  * board the app came with opens as a project of its own, to look at and play with before anything can run.
  *
  * A member of a server is asked neither about this machine nor where things go: the server's engines, models and
- * folders are its owner's, and the member's projects have their place on it. Their way to start is the cloud's.
+ * folders are its owner's, and the member's projects have their place on it. Their way to start is the cloud's. The
+ * owner is asked about the server's engines and finds, but not where things go: its folders are kept per account, and
+ * 设置 › 通用 moves them.
  */
 import { useEffect, useState } from 'react'
 import * as act from '../actions'
@@ -26,7 +28,8 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
   const downloading = useStore(store, (s) => s.downloads.downloads.some((d) => d.state === 'running'))
-  const member = useStore(store, (s) => s.server?.role === 'member')
+  const server = useStore(store, (s) => s.server?.role)
+  const member = server === 'member'
   // The sample board opens as a project of one's own, which an editor of someone else's projects may not make.
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const [lookup, setLookup] = useState<Lookup>()
@@ -95,7 +98,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
         <header className="first-run-head">
           <h2>双击新建图片</h2>
           <p>
-            {stage.via === 'local' ? '本机已就绪' : cloudReady ? '云端平台已就绪' : '密钥未验证，可以先试一张'}
+            {stage.via === 'local' ? (server ? '服务器已就绪' : '本机已就绪') : cloudReady ? '云端平台已就绪' : '密钥未验证，可以先试一张'}
             <button className="link" onClick={onFirstPicture}>
               在中间新建
             </button>
@@ -113,7 +116,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
         {!member && <FoundPath store={store} lookup={lookup} />}
       </div>
       <div className="first-run-foot">
-        {!member && <Folders store={store} lookup={lookup} movedModels={movedModels} movedProjects={movedProjects} />}
+        {!server && <Folders store={store} lookup={lookup} movedModels={movedModels} movedProjects={movedProjects} />}
         {mayOwn && lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
           <button className="first-run-sample" disabled={sample.opening} onClick={sample.open}>
             <icon.Sheet />
