@@ -1,7 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { View } from '../canvas/view'
 import { mount } from '../fakeDom'
@@ -18,6 +18,20 @@ vi.hoisted(() => {
   vi.stubGlobal('getComputedStyle', () => ({ transform: 'none', scrollMarginTop: '0px' }))
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+
+// The desktop app's window, whose shell makes tokens, when a test puts the page in one; a browser has none.
+const desk = vi.hoisted(() => ({ shell: undefined as unknown }))
+vi.mock(import('../shell'), async (original) => ({
+  ...(await original()),
+  get shell() {
+    return desk.shell as never
+  },
+}))
+afterEach(() => {
+  desk.shell = undefined
+})
+const toasted = vi.hoisted(() => vi.fn())
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: toasted }))
 
 // The sky builds its stars in pixels of a canvas, which the fake DOM has none of: here it is a sky that draws nothing.
 vi.mock('@picreation/starry', async (actual) => ({
@@ -89,4 +103,51 @@ it('a member on a server finds 外部 Agent in 设置’s list, which opens to t
   await page.click('外部 Agent')
   expect(page.text()).toContain('我的 Cursor')
   expect(page.said()).toContain('创建访问令牌')
+})
+
+it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>]>([
+  ['another section in the list', (page) => page.click('通用')],
+  [
+    'a search’s result',
+    async (page) => {
+      await page.type('搜索设置', '代理')
+      await page.click(page.said().find((name) => name.startsWith('代理')) ?? '')
+    },
+  ],
+  ['只看已修改的', (page) => page.click(page.said().find((name) => name.startsWith('只看已修改的')) ?? '')],
+])('in 设置, %s keeps a token just made on screen and says to copy it before 完成', async (_, leave) => {
+  vi.spyOn(api, 'devices').mockResolvedValue([])
+  desk.shell = {
+    security: { createToken: () => Promise.resolve({ token: 'pc-shown-once' }) },
+    localPort: () => new Promise(() => undefined),
+  }
+  toasted.mockClear()
+  const store = new Store(
+    {
+      runs: [],
+      document: { nodes: {}, edges: {} },
+      backend: { models: [], backends: [] },
+      plugins: { plugins: [], problems: [] },
+      contributions: { entries: [] },
+      app: { version: '1.0.0' },
+      preferences: defaultPreferences('1.0.0'),
+      settings: defaultSettings([]),
+      downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
+      components: [],
+      principal: { scopes: [...ROLES.owner] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  store.set({ place: { place: 'settings', section: 'external-agents' } })
+  const page = mount(
+    <Stage store={store} view={new View()}>
+      {null}
+    </Stage>,
+  )
+  await page.settle()
+  await page.type('令牌名称', 'Claude Code')
+  await page.click('创建访问令牌')
+  await leave(page)
+  expect(toasted).toHaveBeenCalledWith('访问令牌只显示这一次，复制后点「完成」')
+  expect(page.text()).toContain('pc-shown-once')
 })
