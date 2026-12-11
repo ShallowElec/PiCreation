@@ -136,8 +136,11 @@ const INFO = {
 } as unknown as BackendInfo
 const RECIPE = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, INFO)
 
-/** Each row that cannot be picked now: what it is mounted in, given where a pick lands, and the row's name. */
-const GREYED: [string, (picked: string[]) => Promise<ReturnType<typeof mount>>, string][] = [
+/** Why N cannot be picked: its engine is installed but not running. */
+const STOPPED = '未启动：「停着的引擎」没有运行'
+
+/** Each row that cannot be picked now: what it is mounted in, given where a pick lands, the row's name and its tip. */
+const GREYED: [string, (picked: string[]) => Promise<ReturnType<typeof mount>>, string, string][] = [
   [
     'a menu action',
     async (picked) =>
@@ -145,12 +148,14 @@ const GREYED: [string, (picked: string[]) => Promise<ReturnType<typeof mount>>, 
         createElement(MenuAction, { icon: null, label: '拼图', disabled: '拼图需要选中至少两张图片', onPick: () => picked.push('拼图') }),
       ),
     '拼图',
+    '拼图需要选中至少两张图片',
   ],
   [
     'a model in the 对比 menu',
     async (picked) =>
       mount(createElement(CompareMenu, { backend: INFO, recipe: RECIPE, roles: [], also: [], toggle: ({ model }) => picked.push(model) })),
     '同时用 N 生成',
+    STOPPED,
   ],
   [
     'a model in the model picker, among the ones that cannot run',
@@ -182,19 +187,20 @@ const GREYED: [string, (picked: string[]) => Promise<ReturnType<typeof mount>>, 
       return page
     },
     'N',
+    STOPPED,
   ],
 ]
 
 it.each(GREYED)(
   '%s that cannot be picked now stays reachable with its reason as its tip, and a click does nothing',
-  async (_, shown, name) => {
+  async (_, shown, name, reason) => {
     const picked: string[] = []
     const page = await shown(picked)
     await page.click(name)
     const greyed = page.tagged('button').filter((b) => b['aria-disabled'] === 'true')
-    expect({ shown: page.said().includes(name), tipped: greyed.map((b) => !!b['data-tip']), picked }).toEqual({
+    expect({ shown: page.said().includes(name), tipped: greyed.map((b) => b['data-tip']), picked }).toEqual({
       shown: true,
-      tipped: [true],
+      tipped: [reason],
       picked: [],
     })
   },
