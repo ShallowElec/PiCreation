@@ -20,6 +20,10 @@ const SAMPLE_PICTURES = ['海边灯塔', '水彩灯塔', '夜晚灯塔', '雪地
 /** The model every picture of the sample board names, which no backend of a test offers. */
 const SAMPLE_MODEL = 'stabilityai/stable-diffusion-xl-base-1.0'
 
+// Scheduled per test so the run's tail stays short as files grow; the total time did not change. Each test starts its
+// app in a home of its own and the file keeps no state between tests, so they run in any order on any worker.
+test.describe.configure({ mode: 'parallel' })
+
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
   const home = newHome()
   const first = await launch(home)

@@ -6,6 +6,22 @@ const inspectorOf = (window: Page) => window.getByRole('complementary', { name: 
 /** The picture looked into, in the open focus view. */
 const mainOf = (window: Page) => window.locator('.focus-scene.open .focus-card.main')
 
+/** A fake run's step, slow enough that a test reads what the view shows while the run is still going. */
+const STEP_MS = 300
+const SLOW = { PICREATION_MOCK_STEP_MS: String(STEP_MS) }
+
+/**
+ * The options for a wait on what a slow run shows partway, such as its preview. The fake engine waits 3 steps, then
+ * samples a recipe's 30 and shows its first preview a quarter of the way, about 3.3 s in, which a runner 1.5× slow
+ * takes past the 5 s an expect waits by default. The whole run, and those 5 s again for its start on a loaded machine
+ * (see `TWO_RUNS`), still fail a run that ends without ever showing a preview.
+ */
+const WHOLE_RUN = { timeout: (3 + 30) * STEP_MS + 5_000 }
+
+// Over 3 minutes of a worker's time on CI, so both workers share it. Each test launches its app in a home of its own,
+// and the file keeps no state between tests.
+test.describe.configure({ mode: 'parallel' })
+
 /**
  * The focus view fully open and still: its depth, which the world carries, at 1, then the world's transform unchanged
  * over two frames. The camera stands still for a frame or two before its flight starts, which a still camera alone takes
@@ -121,7 +137,7 @@ test('review opened from the focus view’s 还有 N 张 hides the view’s bar 
 })
 
 test('a picture open in its focus view runs from its own button and shows the run on itself', async () => {
-  const app = await launch(undefined, { PICREATION_MOCK_STEP_MS: '300' })
+  const app = await launch(undefined, SLOW)
   try {
     const window = await app.firstWindow()
     await focused(window, 1)
@@ -140,7 +156,7 @@ test('a picture open in its focus view runs from its own button and shows the ru
 })
 
 test('while a new run previews over a picture in its focus view, the picture’s tab shows that run’s seed', async () => {
-  const app = await launch(undefined, { PICREATION_MOCK_STEP_MS: '300' })
+  const app = await launch(undefined, SLOW)
   try {
     const window = await app.firstWindow()
     await focused(window, 1)
@@ -149,7 +165,7 @@ test('while a new run previews over a picture in its focus view, the picture’s
     await mainOf(window)
       .getByRole('button', { name: /^重新生成/ })
       .click()
-    await expect(mainOf(window).locator('.card2d-preview')).toBeVisible()
+    await expect(mainOf(window).locator('.card2d-preview')).toBeVisible(WHOLE_RUN)
     // A new picture draws a new seed for each run, known only once it is made.
     await expect(tab).toContainText('种子 随机')
   } finally {

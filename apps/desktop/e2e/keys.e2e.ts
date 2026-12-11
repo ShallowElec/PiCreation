@@ -16,7 +16,9 @@ async function boxOf(picture: Locator) {
  */
 async function offCentre(window: Page, pictures: Locator[]): Promise<number> {
   await stillCamera(window)
-  const boxes = await Promise.all(pictures.map((p) => p.boundingBox()))
+  // A box waits for its element as long as the test runs, so a picture whose card lost its media would use up the test
+  // without naming the picture.
+  const boxes = await Promise.all(pictures.map((p) => p.boundingBox({ timeout: 5_000 })))
   if (boxes.some((b) => !b)) return Infinity
   const left = Math.min(...boxes.map((b) => b?.x ?? 0))
   const top = Math.min(...boxes.map((b) => b?.y ?? 0))
