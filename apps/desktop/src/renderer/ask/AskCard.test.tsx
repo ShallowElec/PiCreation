@@ -41,7 +41,7 @@ it.each([
   const store = new Store({ runs: [], asks: [ASK], preferences: {} } as unknown as Session, { state: 'idle' })
   const page = mount(<AskCard store={store} />)
   // A menu opens as the question waits, as the window's top layer holds one.
-  const release = menu ? holdModal('menu', true) : () => undefined
+  const release = menu ? holdModal('menu', { above: true, covers: false }) : () => undefined
   await page.settle(() => {
     for (const listener of [...onWindow]) listener({ key: 'Escape', target: null, preventDefault() {}, stopImmediatePropagation() {} })
   })

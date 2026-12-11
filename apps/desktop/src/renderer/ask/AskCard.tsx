@@ -186,7 +186,7 @@ function Card({
   }, [closing, onGone])
 
   // The canvas's keys rest while a question waits; its card is drawn over every other, so Escape is its own.
-  useEffect(() => holdModal('ask', true), [])
+  useEffect(() => holdModal('ask', { above: true }), [])
 
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 1000)

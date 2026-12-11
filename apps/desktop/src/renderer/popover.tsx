@@ -127,8 +127,9 @@ export function Popover({
   // Its own name, so that of two menus open, the one opened last takes Escape.
   const name = `menu ${useId()}`
   useEffect(() => {
-    // Drawn in the top layer, over every card and question, it is `above` them.
-    const release = holdModal(name, true)
+    // Drawn in the top layer, over every card and question, it is `above` them. It covers no more of the canvas than
+    // its own box, so the canvas's keys and the pictures waiting there to be compared carry on.
+    const release = holdModal(name, { above: true, covers: false })
     const away = (e: PointerEvent) => {
       byKey.current = false
       const target = e.target as Node
