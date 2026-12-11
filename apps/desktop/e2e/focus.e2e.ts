@@ -18,6 +18,10 @@ const SLOW = { PICREATION_MOCK_STEP_MS: String(STEP_MS) }
  */
 const WHOLE_RUN = { timeout: (3 + 30) * STEP_MS + 5_000 }
 
+// Over 3 minutes of a worker's time on CI, so both workers share it. Each test launches its app in a home of its own,
+// and the file keeps no state between tests.
+test.describe.configure({ mode: 'parallel' })
+
 /**
  * The focus view fully open and still: its depth, which the world carries, at 1, then the world's transform unchanged
  * over two frames. The camera stands still for a frame or two before its flight starts, which a still camera alone takes
