@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import type { DeviceInfo, InviteInfo, MemberInfo, SharedProject } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
 import type { Account, Accounts } from './accounts'
+import type { AgentTokenCall, AgentTokens } from './agentTokens'
 import type { Archive } from './archive'
 import type { Device, Devices } from './devices'
 import type { Disk } from './disk'
@@ -29,6 +30,7 @@ export interface MembersOptions {
   name: string
   accounts: Accounts
   devices: Devices
+  agentTokens: Pick<AgentTokens, 'of' | 'revoke'>
   invites: Invites
   pairing: Pairing
   disk: Disk
@@ -82,7 +84,7 @@ function deviceInfo(device: Device, current?: string): DeviceInfo {
   return { id, name, kind, createdAt, lastSeen, lastAddress, ...(id === current ? { current: true as const } : {}) }
 }
 
-export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, SharingCall> {
+export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, SharingCall | AgentTokenCall> {
   const { accounts, devices, invites, pairing, streams } = o
   /** Each person's folder as last measured, and when. */
   const measured = new Map<string, { bytes: number; at: number }>()
@@ -119,12 +121,15 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
     return { account, archived: account.archived }
   }
   /**
-   * Disables `account` and ends what they have under way: their devices are signed out, which closes their pages, and
-   * every project's kernel cancels their questions, agent turns and runs, as the worker does their jobs and requests.
+   * Disables `account` and ends what they have under way: their devices are signed out and their agent tokens revoked,
+   * which closes their pages and agents' streams, and every project's kernel cancels their questions, agent turns and
+   * runs, as the worker does their jobs and requests.
    */
   const disable = async (account: Account) => {
     if (!account.disabled) await accounts.set(account, { disabled: true })
     for (const device of devices.of(account.id)) await devices.revoke(device.id)
+    // Enabled again, they make new ones, as their devices sign in with a new invite.
+    for (const token of o.agentTokens.of(account.id)) await o.agentTokens.revoke(token.id)
     o.kernels.tell({ type: 'cancelAccount', account: account.id })
     await o.worker.call('cancelAccount', [account.id])
     changed(account.id)

@@ -22,6 +22,15 @@ export const gateway = Object.fromEntries(
   ]),
 ) as ClientCalls<typeof GATEWAY_CALLS>
 
+/**
+ * The fingerprints of the server's certificate when the server made it itself, from its `/hello`, which people compare
+ * before they trust it: its key's, as an invite carries it, and the certificate's SHA-256. Null for any other.
+ */
+export const selfSigned = async (): Promise<{ spki: string; certificate: string } | null> => {
+  const hello = (await (await fetch('../../hello')).json()) as { fingerprints?: { spki: string; certificate: string } }
+  return hello.fingerprints ?? null
+}
+
 /** The server's id of the project this page is of, from its address, `/p/<id>/`. */
 export const pageProject = (): string => /\/p\/([0-9a-f]{16})\//.exec(location.pathname)?.[1] ?? ''
 

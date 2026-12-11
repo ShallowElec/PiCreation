@@ -17,10 +17,10 @@ import type { Actor, Effect } from '@picreation/core'
 import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { RunOrigin } from './runs'
-import type { TokenRequest } from './shared/admin'
+import { tokenRequestSchema, type TokenRequest } from './shared/admin'
 import { ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
 import { OWNER as OWNER_ACCOUNT, type Account } from './shared/calls/worker'
-import { DEVICE_KINDS } from './shared/gateway'
+import { AGENT_SCOPES, DEVICE_KINDS } from './shared/gateway'
 import { KernelError } from './shared/rpc'
 
 /** How often a token's last use is written down at most: a page makes many calls a second. */
@@ -89,9 +89,12 @@ export const OWNER = 'owner'
  */
 export const accountOf = (principal: Principal | undefined): string => principal?.account ?? OWNER
 
-/** The account `principal` acts for, with its name, as a server's worker is told whose a job or download is. */
+/**
+ * The account `principal` acts for, with its person's name, as a server's worker is told whose a job or download is
+ * and a picture says who started it: an agent's own name is its token's.
+ */
 export const namedAccount = (principal: Principal | undefined): Account =>
-  principal?.account === undefined ? OWNER_ACCOUNT : { id: principal.account, name: principal.name }
+  principal?.account === undefined ? OWNER_ACCOUNT : { id: principal.account, name: principal.accountName ?? principal.name }
 
 /** Whether `actor` is a person at a page, the owner (`user`) or anyone else (`user:<id>`), rather than an agent or the app. */
 export const isPerson = (actor: Actor): boolean => actor === 'user' || actor.startsWith('user:')
@@ -100,27 +103,39 @@ export const isPerson = (actor: Actor): boolean => actor === 'user' || actor.sta
 export const originOf = (principal: Principal | undefined): RunOrigin => ({
   actor: actorOf(principal),
   account: accountOf(principal),
-  ...(principal?.account === undefined ? {} : { accountName: principal.name }),
+  ...(principal?.account === undefined ? {} : { accountName: namedAccount(principal).name }),
 })
 
 /**
  * The header a gateway in front of the kernel names the person a request is for in, as JSON
  * `{ device: { id, name, kind }, account: { id, name }, scopes, root, granted?, projectOwner? }` in ASCII, any other character written as a `\u` escape: a
- * header carries bytes, which Node reads as Latin-1, so a name sent as UTF-8 would arrive garbled. `serve` heeds it
- * only when told to, and only from the launch token's holder, which the gateway calls as.
+ * header carries bytes, which Node reads as Latin-1, so a name sent as UTF-8 would arrive garbled. An external agent
+ * acting for a person with a token of theirs is `{ agent: { id, name }, account, scopes, root, limits?, expiresAt }`
+ * instead. `serve` heeds it only when told to, and only from the launch token's holder, which the gateway calls as.
  */
 export const PRINCIPAL_HEADER = 'x-picreation-principal'
 
 const folder = z.string().refine((path) => isAbsolute(path), 'not an absolute path')
-const gatewaySchema = z.object({
+const account = z.object({ id: z.string().min(1), name: z.string() })
+const personSchema = z.object({
   device: z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(DEVICE_KINDS) }),
-  account: z.object({ id: z.string().min(1), name: z.string() }),
+  account,
   scopes: z.array(z.enum(SCOPES)),
   // Required: a person the gateway forgot to give a folder would otherwise be let use any path.
   root: folder,
   granted: z.array(folder).optional(),
   projectOwner: z.string().optional(),
 })
+const agentSchema = z.object({
+  agent: z.object({ id: z.string().min(1), name: z.string() }),
+  account,
+  // An agent's token reads, changes and runs in its person's own project, and is never handed their things or the machine's.
+  scopes: z.array(z.enum(AGENT_SCOPES)),
+  root: folder,
+  limits: tokenRequestSchema.shape.limits,
+  expiresAt: z.number().nullable(),
+})
+const gatewaySchema = z.union([personSchema, agentSchema])
 
 /**
  * The person `header` names, acting with what both they and `caller`, the launch token's holder, may do: a gateway
@@ -128,6 +143,9 @@ const gatewaySchema = z.object({
  * `admin` or `view` as well, so a caller with `admin` may hand it out. Their steps are `user:<account id>`, the same from each of their devices. Their
  * folder must be `<people>/<account id>`, beside which their vault is kept (`peopleVaults`): a header naming any other
  * would let one person's page reach another's keys. The account `owner` is the kernel's own, so it is refused too.
+ *
+ * An agent the header names is held as the token it acts with, so its allowance and questions are that token's, and as
+ * its person's account, so what it spends is theirs, put down to their name (`accountName`), not the token's.
  */
 export function principalFor(header: string, caller: Principal, people: string): Principal {
   if (!/^[\x20-\x7e]*$/.test(header)) throw new KernelError('invalid', `${PRINCIPAL_HEADER} is JSON in ASCII, with \\u escapes`)
@@ -140,16 +158,33 @@ export function principalFor(header: string, caller: Principal, people: string):
   }
   const parsed = gatewaySchema.safeParse(sent)
   if (!parsed.success) throw new KernelError('invalid', z.prettifyError(parsed.error))
-  const { device, account, scopes, root, granted, projectOwner } = parsed.data
+  const named = parsed.data
+  const { account, root } = named
   // `owner` is the kernel's own account (`accountOf`): a person named so would get its prefs and vault.
   const plain = basename(account.id) === account.id && account.id !== '.' && account.id !== '..' && account.id !== OWNER
   if (!plain || resolve(root) !== join(resolve(people), account.id))
     throw new KernelError('forbidden', `${PRINCIPAL_HEADER} names a folder that is not the person's own`)
+  const held = (scopes: Scope[]) =>
+    [...new Set(scopes)].filter((s) => caller.scopes.includes(s) || (s === 'sites' && caller.scopes.includes('admin')))
+  if ('agent' in named)
+    return {
+      id: named.agent.id,
+      name: named.agent.name,
+      kind: 'agent',
+      scopes: held(named.scopes),
+      ...(named.limits ? { limits: named.limits } : {}),
+      account: account.id,
+      accountName: account.name,
+      root,
+      createdAt: Date.now(),
+      expiresAt: named.expiresAt,
+    }
+  const { device, scopes, granted, projectOwner } = named
   return {
     id: account.id,
     name: account.name,
     kind: 'person',
-    scopes: [...new Set(scopes)].filter((s) => caller.scopes.includes(s) || (s === 'sites' && caller.scopes.includes('admin'))),
+    scopes: held(scopes),
     account: account.id,
     root,
     ...(granted ? { granted } : {}),

@@ -13,6 +13,12 @@ const net = vi.hoisted(() => ({
   permits: undefined as ((contents: unknown, permission: string, answer: (granted: boolean) => void) => void) | undefined,
   /** What the session tells a page asking whether it has a permission. */
   checks: undefined as ((contents: unknown, permission: string) => boolean) | undefined,
+  /** What the session does to a request's headers before it goes. */
+  beforeSend: undefined as
+    | ((details: { url: string; webContentsId?: number; requestHeaders: Record<string, string> }, done: (r: object) => void) => void)
+    | undefined,
+  /** The headers of the last request main made through the session. */
+  sent: {} as Record<string, string>,
 }))
 vi.mock('electron', () => ({
   session: {
@@ -25,8 +31,13 @@ vi.mock('electron', () => ({
       setPermissionCheckHandler: (handler: typeof net.checks) => {
         net.checks = handler
       },
-      webRequest: { onBeforeSendHeaders: () => undefined },
-      fetch: (url: string) => {
+      webRequest: {
+        onBeforeSendHeaders: (handler: typeof net.beforeSend) => {
+          net.beforeSend = handler
+        },
+      },
+      fetch: (url: string, init?: RequestInit) => {
+        net.sent = { ...(init?.headers as Record<string, string>) }
         const body = net.served?.[new URL(url).pathname]
         if (body === undefined) return Promise.reject(new Error('net::ERR_CERT_AUTHORITY_INVALID'))
         return Promise.resolve(typeof body === 'number' ? new Response('{}', { status: body }) : new Response(body))
@@ -251,3 +262,24 @@ it.each([
     expect([servers.list.get(id), servers.list.current, [...open]]).toEqual([undefined, undefined, []])
   },
 )
+
+it.each([
+  ['main’s own request', undefined, (mark: string) => mark, true],
+  ['the page’s, with main’s value', 7, (mark: string) => mark, false],
+  ['one with no web contents and a value of its own, as a service worker’s', undefined, () => 'forged', false],
+])('keeps the shell’s header, which makes an agent token, on main’s own requests only: %s', async (_, webContentsId, value, kept) => {
+  const { servers, id } = await oneServer()
+  const entry = servers.list.get(id)!
+  net.served = { '/gateway/rpc/agentTokens.create': JSON.stringify({ token: 'pa_x', info: {}, mcp: { projects: [] } }) }
+  await servers.agentToken(entry, { name: 'Claude Code', kind: 'agent', scopes: ['view'], ttlMs: null })
+  const mark = net.sent['x-picreation-shell']!
+  // A page may spell the header in any case.
+  const requestHeaders: Record<string, string> =
+    webContentsId === undefined ? { 'x-picreation-shell': value(mark) } : { 'X-PiCreation-Shell': value(mark) }
+  let sent: Record<string, string> = {}
+  net.beforeSend!({ url: `${entry.url}/gateway/rpc/agentTokens.create`, webContentsId, requestHeaders }, (r) => {
+    sent = (r as { requestHeaders: Record<string, string> }).requestHeaders
+  })
+  expect(Object.keys(sent).some((name) => name.toLowerCase() === 'x-picreation-shell')).toBe(kept)
+  expect(sent.Authorization).toBe(`Bearer ${TOKEN}`)
+})

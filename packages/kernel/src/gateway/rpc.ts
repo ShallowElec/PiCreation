@@ -16,6 +16,8 @@ import type { Device } from './devices'
 export interface Caller {
   device: Device
   account: Account
+  /** The desktop app's main process made the request: its device's bearer token, with `SHELL_HEADER`. */
+  shell?: true
 }
 
 /** What answers each of the gateway's calls: its checked arguments, then who called. */

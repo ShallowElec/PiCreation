@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { principalFor, Principals } from './auth'
+import { namedAccount, originOf, principalFor, Principals } from './auth'
 
 const LAUNCH = 'launch-token'
 const HOUR = 60 * 60 * 1000
@@ -127,4 +127,24 @@ it.each([
     root: join(dir, 'a'),
   })
   expect(principalFor(header, caller, dir).scopes).toEqual(given)
+})
+
+it("names an agent a gateway names by its token, and what it does by its person's name", () => {
+  const caller = {
+    id: 'c',
+    name: 'c',
+    kind: 'owner' as const,
+    scopes: ['view' as const, 'edit' as const, 'run' as const],
+    createdAt: 0,
+    expiresAt: null,
+  }
+  const header = JSON.stringify({
+    agent: { id: 't1', name: 'Claude Code' },
+    account: { id: 'a', name: 'Ann' },
+    scopes: ['view', 'run'],
+    root: join(dir, 'a'),
+    expiresAt: null,
+  })
+  const agent = principalFor(header, caller, dir)
+  expect([agent.name, namedAccount(agent), originOf(agent).accountName]).toEqual(['Claude Code', { id: 'a', name: 'Ann' }, 'Ann'])
 })
