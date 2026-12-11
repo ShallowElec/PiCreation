@@ -217,18 +217,18 @@ it('the inspector’s run button for a model not yet told where it runs says wha
   expect({ fixes: count('选择位置'), runs: count('生成') }).toEqual({ fixes: 2, runs: 0 })
 })
 
-it('its run button opens 运行于 even with 模型 folded, unfolding it', async () => {
+it('its run button opens 运行于 even with 模型设置 folded, unfolding it', async () => {
   const { page } = askingWhere()
   await page.settle()
-  await page.click('模型')
+  await page.click('模型设置')
   const folded = page.text().includes('运行于')
   await page.click('选择位置')
   expect([folded, page.text().includes('第一次用这个模型时问一次')]).toEqual([false, true])
 })
 
-it('换模型 on a port opens the selected picture’s model chooser, the panel and its 模型 section folded as they were', async () => {
+it('换模型 on a port opens the selected picture’s model chooser, the panel and its 模型设置 section folded as they were', async () => {
   const store = storeWith([picture('n1')], [], twoPlaces())
-  store.set({ inspectorFolded: true, foldedSections: ['模型'] })
+  store.set({ inspectorFolded: true, foldedSections: ['模型设置'] })
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   await page.settle(() => chooseModel(store, 'n1'))
@@ -238,7 +238,7 @@ it('换模型 on a port opens the selected picture’s model chooser, the panel 
 
 it('the run button of a picture in its focus view opens 运行于 in the inspector, folded as it was', async () => {
   const store = storeWith([picture('n1')], [], twoPlaces())
-  store.set({ inspectorFolded: true, foldedSections: ['模型'] })
+  store.set({ inspectorFolded: true, foldedSections: ['模型设置'] })
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
   function Focused() {
@@ -604,7 +604,7 @@ it.each<[string, BackendInfo, string, (store: Store) => unknown, unknown]>([
 ])('what keeps a run from starting is a button in the inspector’s foot: %s', async (_, info, label, after, outcome) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('n1')], [], info)
-  store.set({ foldedSections: ['模型'] })
+  store.set({ foldedSections: ['模型设置'] })
   const page = mount(
     <Inspector
       {...{ store, actions, picks: {}, setPicks: none, sweep: none, deselect: none }}
@@ -1041,6 +1041,48 @@ it.each([
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   expect(page.said().includes('LoRA')).toBe(shown)
+})
+
+it('the 参数网格… command on the one picture selected unfolds 对比与网格 with its grid form open, brought into view', async () => {
+  const store = storeWith([picture('n1')])
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const before = page.text().includes('横轴')
+  const { handlers } = keyHandlers({
+    store,
+    scene: { solo: 'n1', byId: new Map([['n1', { p: readImage(picture('n1')) }]]) },
+  } as unknown as Parameters<typeof keyHandlers>[0])
+  await page.settle(() => handlers.sweep({} as KeyboardEvent))
+  expect({ before, after: page.text().includes('横轴'), scrolled: page.scrolled().length }).toEqual({
+    before: false,
+    after: true,
+    scrolled: 1,
+  })
+})
+
+/** An element of the fake page, as a ref hands it over. */
+interface Drawn {
+  attrs: Record<string, string>
+  childNodes: Drawn[]
+  textContent: string
+}
+
+it('no section of a picture’s inspector is named as one of its own fields is', async () => {
+  const store = storeWith([picture('n1', made({ output: 'video' }))])
+  store.set({ foldedSections: [] })
+  let root: Drawn | null = null
+  const page = mount(<div ref={(el) => void (root = el as unknown as Drawn)}>{inspector(store, { kind: 'picture', id: 'n1' })}</div>)
+  await page.settle()
+  const all = (n: Drawn): Drawn[] => [n, ...n.childNodes.flatMap(all)]
+  const classed = (n: Drawn, name: string) => all(n).filter((c) => c.attrs.class?.split(' ').includes(name))
+  const sections = (root ? classed(root, 'inspector-section') : []).map((s) => ({
+    name: classed(s, 'inspector-section-name')[0]?.textContent ?? '',
+    fields: classed(s, 'label').map((l) => l.textContent),
+  }))
+  expect({
+    fields: sections.flatMap((s) => s.fields).length > 6,
+    repeated: sections.filter((s) => s.fields.includes(s.name)).map((s) => s.name),
+  }).toEqual({ fields: true, repeated: [] })
 })
 
 it('结果 shows how the current result was made, each a label over its value: its seed, its time and its cost', async () => {

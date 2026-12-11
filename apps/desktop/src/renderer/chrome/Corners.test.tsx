@@ -14,6 +14,7 @@ import { useStay } from '../modal'
 import { placeAt } from '../places/places'
 import { Store } from '../store'
 import { Corners } from './Corners'
+import { ZoomCluster } from './ViewMenu'
 
 // The page in a browser: its modules read the window, location and storage at import. React checks the window for a
 // focused iframe on each commit, and `act` warns unless told it runs in a test. Nothing is laid out, so nothing resizes.
@@ -39,11 +40,19 @@ vi.hoisted(() => {
 vi.mock(import('../actions'), async (original) => ({ ...(await original()), importedReport: vi.fn(() => null) }))
 afterEach(() => vi.mocked(importedReport).mockReturnValue(null))
 
+/** The corners of a page, or, as `shown` says, another part of it. */
+const corners = (store: Store, view: View) => <Corners store={store} view={view} navigation={new Navigation(view)} />
+
 /**
  * A page that may change its project, on the canvas, with picture `n1` looked into or edited, or neither; `more`
  * puts its own in the session, such as a document and its runs, and `then` sets its store before the page shows.
  */
-function rail(at: 'canvas' | 'focus' | 'edit', more: object = {}, then: (store: Store) => void = () => undefined) {
+function rail(
+  at: 'canvas' | 'focus' | 'edit',
+  more: object = {},
+  then: (store: Store) => void = () => undefined,
+  shown: typeof corners = corners,
+) {
   const session = {
     document: { nodes: {}, edges: {} },
     history: {},
@@ -66,8 +75,21 @@ function rail(at: 'canvas' | 'focus' | 'edit', more: object = {}, then: (store: 
   if (at === 'focus') view.setOpen({ node: 'n1', depth: 1 } as Open)
   if (at === 'edit') store.set({ edited: { node: 'n1', step: null } })
   then(store)
-  return mount(<Corners store={store} view={view} navigation={new Navigation(view)} />)
+  return mount(shown(store, view))
 }
+
+it.each([
+  [
+    'the zoom menu',
+    '缩放 100%',
+    (store: Store, view: View) => <ZoomCluster store={store} view={view} navigation={new Navigation(view)} map={null} />,
+  ],
+  ['the rail’s ⋯', '更多', corners],
+])('⇧T reads 整理画布 in %s', async (_, opener, shown) => {
+  const page = rail('canvas', {}, undefined, shown)
+  await page.click(opener)
+  expect(page.said().find((name) => name.startsWith('整理'))).toMatch(/^整理画布/)
+})
 
 it.each([
   ['on the canvas', 'canvas', true],

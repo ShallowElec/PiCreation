@@ -226,12 +226,13 @@ it('a run under way shows its progress as a bar, with the time left and its cost
   })
 })
 
-it('a run waiting in the queue shows its place and when it starts, each as a value of its own', () => {
+it('a run waiting in the queue shows its place in words and when it starts, each as a value of its own', () => {
   const session = { runs: [], backend: { backends: [] }, contributions: { entries: [] }, principal: { scopes: ['view'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const run: RunState = { node: 'n', state: 'queued' }
   const page = mount(
     <RunStatus store={store} status={statusOf(run, 'fresh', { position: 2, startsIn: 39.4 })} run={run} className="bar-status" />,
   )
-  expect(page.text()).toBe('排队中位置2开始约 40 秒后')
+  const badges = page.tagged('span').filter((s) => s.class?.startsWith('ui-count'))
+  expect({ text: page.text(), badges }).toEqual({ text: '排队中位置第 2 位开始约 40 秒后', badges: [] })
 })

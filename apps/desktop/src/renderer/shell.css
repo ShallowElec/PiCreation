@@ -977,11 +977,13 @@ a.link {
   text-decoration: underline;
 }
 
-/* Several ways side by side: the remote machines a model runs on, or a way greyed out beside the one that makes it work. */
+/* Several ways side by side: the remote machines a model runs on, or a way greyed out beside the one that makes it work.
+   Where they do not fit on one line, a way goes whole to the next: a way broken in two reads as two. */
 .need-ways {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
+  gap: 4px 12px;
 }
 
 input.rename {
@@ -5059,17 +5061,23 @@ input.island-name {
   list-style: none;
 }
 
-/* One row each: the name takes what the kind and the action leave, in two lines at most, its tip saying it whole. */
+/* One row each: the name beside its kind, in two lines at most, its tip saying it whole, and the ways forward on a
+   line of their own under them, so the notice's narrow width never squeezes the name to nothing. */
 .import-needs li {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   padding: 3px 0;
 }
 
+.import-needs li > :nth-child(3) {
+  grid-column: 1 / -1;
+  justify-self: start;
+  white-space: nowrap;
+}
+
 .import-need-name {
-  flex: 1;
-  min-width: 0;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -5294,14 +5302,18 @@ input.frame-name {
   position: relative;
   overflow: hidden;
   border-radius: 14px;
-  opacity: 0.7;
   cursor: pointer;
   touch-action: none;
+}
+
+/* At rest the tiles dim, not the map: through a see-through map the cards under it would read as its own. */
+.minimap-map > * {
+  opacity: 0.7;
   transition: opacity var(--sr-medium);
 }
 
-.minimap:hover .minimap-map,
-.minimap-map:focus-visible {
+.minimap:hover .minimap-map > *,
+.minimap-map:focus-visible > * {
   opacity: 1;
 }
 

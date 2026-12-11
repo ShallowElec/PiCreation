@@ -178,20 +178,20 @@ function estimateTip(e: Estimated | null): string {
   return parts.length ? `，预计${parts.join('，')}` : ''
 }
 
-/** Opens picture `id`'s 运行于 chooser in the inspector: the panel unfolds if folded, and its 模型 section with it. */
+/** Opens picture `id`'s 运行于 chooser in the inspector: the panel unfolds if folded, and its 模型设置 section with it. */
 export function choosePlace(store: Store, id: string): void {
   store.set({
     inspectorFolded: false,
-    foldedSections: store.state.foldedSections.filter((n) => n !== '模型'),
+    foldedSections: store.state.foldedSections.filter((n) => n !== '模型设置'),
     choosingPlace: id,
   })
 }
 
-/** Opens the model chooser of picture `id` in the inspector, unfolding the panel and its 模型 section. */
+/** Opens the model chooser of picture `id` in the inspector, unfolding the panel and its 模型设置 section. */
 export function chooseModel(store: Store, id: string): void {
   store.set({
     inspectorFolded: false,
-    foldedSections: store.state.foldedSections.filter((n) => n !== '模型'),
+    foldedSections: store.state.foldedSections.filter((n) => n !== '模型设置'),
     choosingModel: id,
   })
 }

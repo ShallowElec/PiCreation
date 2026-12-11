@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { ChevronDown, Off } from '../icons'
 import { isEnter } from '../keys'
 import { place, Popover, type Box, type Placement, type Size } from '../popover'
+import { clearOfPanel } from './geometry'
 import { blockedTip, Chip as Tag, StateBadge } from '../ui/labels'
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -205,23 +206,29 @@ export function Choice({
 /** How far a menu keeps from the window's edges, and from the bar it opens beside. */
 const EDGE = 16
 const GAP = 8
-/** The least room a menu beside or past its bar is still used in: a few rows and its search field. */
+/** The least room a menu below or above its bar is still used in: a few rows and its search field. */
 const USABLE = 160
+/** The least room under its chip a tall menu beside its bar opens level with it in: two of the model picker's rows. */
+const TWO_ROWS = 96
 
 /**
  * Where on screen a menu goes that must leave every row of its bar in sight, as the model picker and the chooser of
  * where a model runs must, the run button's reason among them: beside the bar where the window has room for the menu,
- * right before left, level with its chip; otherwise below the bar, or above it when that has more room. A menu above
- * is placed by its `bottom` edge, so that rows it gains later, as a list unfolds, push it up, away from the bar; one
- * placed by its `top` grows down. `height` is the room from that edge to the window's far edge, which it scrolls
- * within, so it never covers the bar or runs off the window however much it grows. A bar that leaves too little room
- * on every side, as a card zoomed in to fill the window does, gets its menu below or above the chip itself, over the
- * bar: a menu a few rows tall, or one off the window, could not be used.
+ * right before left, level with its chip. One too low to show whole there is lifted, as far as it must; but one taller
+ * than half the window stays level, scrolling in the room under the chip while that holds two rows, as lifted it would
+ * open far above what opened it. Otherwise below the bar, or above it when that has more room. A menu above is placed
+ * by its `bottom` edge, so that rows it gains later, as a list unfolds, push it up, away from the bar; one placed by
+ * its `top` grows down. `height` is the room from that edge to the window's far edge, which it scrolls within, so it
+ * never covers the bar or runs off the window however much it grows. A bar that leaves too little room on every side,
+ * as a card zoomed in to fill the window does, gets its menu below or above the chip itself, over the bar: a menu a
+ * few rows tall, or one off the window, could not be used.
  */
 export function besideBar(chip: Box, bar: Box, menu: Size, screen: Size): Placement {
   const right = screen.width - EDGE - (bar.right + GAP) >= menu.width
   if (right || bar.left - GAP - EDGE >= menu.width) {
-    const top = Math.max(EDGE, Math.min(chip.top, screen.height - EDGE - menu.height))
+    const tall = 2 * menu.height > screen.height - 2 * EDGE
+    const level = tall && screen.height - EDGE - chip.top >= TWO_ROWS
+    const top = Math.max(EDGE, level ? chip.top : Math.min(chip.top, screen.height - EDGE - menu.height))
     return { x: right ? bar.right + GAP : bar.left - GAP - menu.width, top, height: screen.height - EDGE - top }
   }
   const x = Math.max(EDGE, Math.min(chip.left, screen.width - EDGE - menu.width))
@@ -233,11 +240,35 @@ export function besideBar(chip: Box, bar: Box, menu: Size, screen: Size): Placem
 }
 
 /**
+ * Where the menu of what a card lacks to run goes, its 缺 N 项, which the card's run button opens too: off that button,
+ * which it would cover, and inside `room`, the window less the inspector, which says the same. Above the chip's row
+ * where it fits there, over only the card's own picture and prompt; otherwise beside the card, as `besideBar` places one.
+ */
+export function offRun(chip: Box, card: Box, menu: Size, room: Size): Placement {
+  const above = chip.top - GAP - EDGE
+  if (menu.height > above) return besideBar(chip, card, menu, room)
+  return { x: Math.max(EDGE, Math.min(chip.left, room.width - EDGE - menu.width)), bottom: chip.top - GAP, height: above }
+}
+
+/** The window less the canvas's inspector, beside it or, in a narrow window, above it, for a menu that keeps off it. */
+function clearOfInspector(from: Element, screen: Size): Size {
+  const panel = from.closest('.canvas')?.querySelector(':scope > .inspector')?.getBoundingClientRect()
+  const zero = { left: 0, top: 0, right: 0, bottom: 0, gap: 0 }
+  const room = clearOfPanel(
+    { w: screen.width, h: screen.height },
+    zero,
+    panel ? { x: panel.left, y: panel.top, w: panel.width, h: panel.height } : null,
+  )
+  return { width: room.w, height: room.h }
+}
+
+/**
  * A chip that shows a setting and opens a small menu to change it, below it, or above when there is more room there;
  * its ⌄ says it opens one, which a static chip (`ui/labels`) has not. The menu closes on a pick, a click elsewhere or
  * Escape. `title` shows as the app's tip and is read out as its
  * description; `name` names a chip whose label is an icon. `warn` marks a setting that keeps the recipe from running;
  * `wide` gives the menu room for rows of details, and opens it where it covers none of the bar's rows (`besideBar`).
+ * `ofRun` marks the menu of what a card's run button lacks, which on a card opens off that button (`offRun`).
  * `menuClass` styles a menu that needs more than the others: it opens in the top layer, away from the chip's styles.
  */
 export function Chip({
@@ -246,6 +277,7 @@ export function Chip({
   name,
   warn,
   wide,
+  ofRun,
   menuClass,
   shown,
   children,
@@ -255,6 +287,7 @@ export function Chip({
   name?: string
   warn?: boolean
   wide?: boolean
+  ofRun?: boolean
   menuClass?: string
   /** Whether the menu is open and how to open or close it, for a chip whose menu something else opens too. */
   shown?: readonly [boolean, (open: boolean) => void]
@@ -264,10 +297,13 @@ export function Chip({
   const [open, setOpen] = shown ?? own
   const root = useRef<HTMLSpanElement>(null)
   // On a card, its whole card is its bar: a menu over the card would hide the picture and the prompt it is for.
-  const where = (chip: Box, menu: Size, screen: Size) =>
-    wide
+  const where = (chip: Box, menu: Size, screen: Size) => {
+    const card = root.current?.closest('.card2d')
+    if (ofRun && card) return offRun(chip, card.getBoundingClientRect(), menu, clearOfInspector(card, screen))
+    return wide
       ? besideBar(chip, root.current?.closest('.bar, .card2d')?.getBoundingClientRect() ?? chip, menu, screen)
       : place(chip, menu, screen, 'below', 'start', 6)
+  }
   return (
     <span className="chip-wrap" ref={root}>
       <button

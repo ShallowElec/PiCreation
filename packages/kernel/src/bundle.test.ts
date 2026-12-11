@@ -14,7 +14,8 @@ import { createKernel, type Kernel } from './kernel'
 import { RequestFolders } from './requestFolders'
 import type { BackendInfo } from './shared/api'
 import type { Principal } from './shared/auth'
-import { defaultRecipe, IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
+import { defaultRecipe, IMAGE, nodeRect, readImage, type ImageParams, type Recipe } from './shared/image'
+import { intersects, pictureFootprint } from './shared/layout'
 import { readiness } from './shared/readiness'
 import { ZipWriter } from './zip'
 
@@ -341,6 +342,28 @@ describe('the sample board', () => {
     try {
       await app.openSampleBoard()
       expect((await app.session()).project.name).toBe('示例项目')
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('no two pictures of the shipped board come over each other with their control rows showing', async () => {
+    const app = await createKernel({
+      dataDir: join(dir, 'app'),
+      projectsDir: appProjects(),
+      version: '1.2.3',
+      sampleBoard: fileURLToPath(new URL('../../../apps/desktop/resources/sample-board.picreation', import.meta.url)),
+    })
+    try {
+      await app.openSampleBoard()
+      const boxes = Object.values((await app.session()).document.nodes).flatMap((n) => {
+        const p = readImage(n)
+        return p ? [{ name: p.name, box: pictureFootprint(nodeRect(n, p)) }] : []
+      })
+      const overlaps = boxes.flatMap((a, i) =>
+        boxes.slice(i + 1).flatMap((b) => (intersects(a.box, b.box) ? [`${a.name} × ${b.name}`] : [])),
+      )
+      expect({ pictures: boxes.length, overlaps }).toEqual({ pictures: 6, overlaps: [] })
     } finally {
       await app.close()
     }

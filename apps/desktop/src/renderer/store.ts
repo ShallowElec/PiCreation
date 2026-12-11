@@ -171,6 +171,8 @@ export interface State {
   choosingPlace: string | null
   /** The picture whose model chooser in the inspector is open, as a port its model cannot take opens it; null once closed. */
   choosingModel: string | null
+  /** The picture whose 参数网格 form in the inspector is open, as its card's 参数网格… opens it; null once closed. */
+  sweeping: string | null
   /**
    * The picture whose run button's 缺 N 项 menu the run key asks to open, as a click on that button would; null once the
    * picture's run buttons have heard it (CardControls.tsx `useNeeding`).
@@ -330,6 +332,7 @@ export class Store {
       foldedSections: FOLDED_AT_FIRST,
       choosingPlace: null,
       choosingModel: null,
+      sweeping: null,
       needsAsked: null,
       writePrompt: null,
       edited: null,
