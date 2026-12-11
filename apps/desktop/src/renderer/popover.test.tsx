@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { mount } from './fakeDom'
-import { anchorOf, moveInMenu, place, Tips, type Placement, type Side } from './popover'
+import { covered } from './modal'
+import { anchorOf, moveInMenu, place, Popover, Tips, type Placement, type Side } from './popover'
 
 // React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. The tips
 // hear Escape on the window, and tell a focused control by its class.
@@ -126,4 +127,15 @@ it.each([
 ])('a key in an open menu moves the focus: %s', (_, key, at, to) => {
   const { element, focused } = menu(4, at)
   expect([moveInMenu(element, key), focused.row]).toEqual([true, to])
+})
+
+// The canvas still waits under an open menu to compare the pictures made with several models (canvas/awaiting.ts),
+// which a covered canvas gives up.
+it('an open menu leaves the canvas uncovered', () => {
+  mount(
+    <Popover anchor={{ current: null }} where={() => ({ x: 0, top: 0, height: 100 })} className="menu" close={() => undefined}>
+      <button>平铺</button>
+    </Popover>,
+  )
+  expect(covered()).toBe(false)
 })

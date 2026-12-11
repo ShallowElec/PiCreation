@@ -6850,6 +6850,17 @@ p.offline button {
   gap: 6px;
 }
 
+/*
+ * 当前 and 设为当前 take turns in one slot as wide as the button, four characters and its padding (.pill), so the
+ * centred row, the 网格 button at its end included, stays put from one result to the next.
+ */
+.review-pick {
+  display: inline-flex;
+  justify-content: center;
+  width: calc(4em + 36px);
+  font-size: 13.5px;
+}
+
 /* Sets the view switches apart from the actions on the shown result. */
 .review-actions hr {
   width: 1px;
@@ -7481,13 +7492,6 @@ button.first-run-row {
   width: 76px;
   background: oklch(0.975 0.014 85 / 0.06);
   text-align: right;
-}
-
-.deliver-link {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
 }
 
 .deliver-note {
