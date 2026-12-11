@@ -152,7 +152,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       {recipe.loras.length === 0 && <p className="quiet">未使用 LoRA</p>}
       {recipe.loras.map((lora, i) => (
         <div key={lora.id} className="lora-row">
-          <span className="lora-name" data-tip={loraName(offers, lora.id)}>
+          <span className="lora-name" data-tip={loraName(offers, lora.id)} aria-description={loraName(offers, lora.id)}>
             {loraName(offers, lora.id)}
           </span>
           <Slider
@@ -207,7 +207,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
           <span className="thumb-empty" aria-label="文本">
             <TextGlyph />
           </span>
-          <span className="input-name" data-tip={text.text.name}>
+          <span className="input-name" data-tip={text.text.name} aria-description={text.text.name}>
             {text.text.name}
           </span>
           <RoleTag role={PROMPT} />
@@ -224,7 +224,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
           <div key={edge.id} className="input-item">
             <div className="input-row">
               {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
-              <span className="input-name" data-tip={name}>
+              <span className="input-name" data-tip={name} aria-description={name}>
                 {name}
               </span>
               <span className="role-chip" style={hueOf(role)}>

@@ -10,6 +10,8 @@ import { placeAt } from '../places/places'
 import { Store } from '../store'
 import { ImportNotice, READ_MS } from './ImportNotice'
 
+const frames = vi.hoisted((): FrameRequestCallback[] => [])
+
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
@@ -24,7 +26,14 @@ vi.hoisted(() => {
     },
   )
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  // A frame comes only when a test brings it (`nextFrame`).
+  vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => frames.push(draw))
+  vi.stubGlobal('cancelAnimationFrame', () => undefined)
 })
+const nextFrame = () => frames.splice(0).forEach((draw) => draw(0))
+// Nothing is laid out, so whether the notice covers what it must not hide is what a test says.
+const covering = vi.hoisted(() => ({ now: false }))
+vi.mock(import('./overlap'), () => ({ overlapsAny: () => covering.now }))
 
 const SDXL = `sha256:${'a'.repeat(64)}`
 
@@ -259,4 +268,27 @@ it('an import notice closes once read after its last missing model is swapped fr
     vi.useRealTimers()
   }
   expect(close).toHaveBeenCalled()
+})
+
+it('an import notice folded away waits to close until it unfolds, then for the whole time it takes to read', async () => {
+  const close = vi.fn()
+  const view = new View()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    covering.now = true
+    const page = mount(<ImportNotice view={view} store={sample(['mine'])} report={{ ...report, models: [] }} close={close} />)
+    await page.settle(nextFrame)
+    await page.settle(() => vi.advanceTimersByTime(READ_MS))
+    const folded = close.mock.calls.length
+    covering.now = false
+    view.setCamera({ x: 10, y: 0, z: 1 })
+    await page.settle(nextFrame)
+    await page.settle(() => vi.advanceTimersByTime(READ_MS - 1))
+    const early = close.mock.calls.length
+    await page.settle(() => vi.advanceTimersByTime(1))
+    expect([folded, early, close.mock.calls.length]).toEqual([0, 0, 1])
+  } finally {
+    covering.now = false
+    vi.useRealTimers()
+  }
 })

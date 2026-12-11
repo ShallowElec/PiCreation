@@ -1,13 +1,21 @@
+import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { Store } from '../store'
 import { Chip as Tag } from '../ui/labels'
 import { besideBar, Chip, Choice, MenuAction, MenuItem } from './controls'
+import { ModelMenu, recipeRows } from './ModelPicker'
+import { CompareMenu } from './RecipeBar'
 
-// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// The page in a browser, which has no shell: the page's modules read the location at import. React checks the window
+// for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
@@ -106,13 +114,91 @@ it('a row of choices is one stop for Tab, on the choice picked, and is read out 
   ])
 })
 
-it('a menu action that cannot be picked now stays reachable with its reason as its tip, and a click does nothing', async () => {
-  const picked: string[] = []
-  const why = '拼图需要选中至少两张图片'
-  const page = mount(createElement(MenuAction, { icon: null, label: '拼图', disabled: why, onPick: () => picked.push('拼图') }))
-  await page.click('拼图')
-  expect({ row: page.tagged('button')[0], picked }).toMatchObject({ row: { 'aria-disabled': 'true', 'data-tip': why }, picked: [] })
-})
+const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+/** Model M, which runs here, and model N, whose engine is installed but not running. */
+const INFO = {
+  models: [
+    { id: 'm', name: 'M', backend: 'b', tiers: [''], capabilities: ['text-to-image'] },
+    { id: 'n', name: 'N', backend: 'c', tiers: [''], capabilities: ['text-to-image'] },
+  ],
+  backends: [
+    { id: 'b', name: '引擎', plugin: 'p', ready: true, offers },
+    {
+      id: 'c',
+      name: '停着的引擎',
+      plugin: 'q',
+      ready: false,
+      offers,
+      library: { items: [{ id: 'e', kind: 'engine', name: 'E', state: 'installed' }] },
+    },
+  ],
+  runsOn: {},
+} as unknown as BackendInfo
+const RECIPE = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, INFO)
+
+/** Each row that cannot be picked now: what it is mounted in, given where a pick lands, and the row's name. */
+const GREYED: [string, (picked: string[]) => Promise<ReturnType<typeof mount>>, string][] = [
+  [
+    'a menu action',
+    async (picked) =>
+      mount(
+        createElement(MenuAction, { icon: null, label: '拼图', disabled: '拼图需要选中至少两张图片', onPick: () => picked.push('拼图') }),
+      ),
+    '拼图',
+  ],
+  [
+    'a model in the 对比 menu',
+    async (picked) =>
+      mount(createElement(CompareMenu, { backend: INFO, recipe: RECIPE, roles: [], also: [], toggle: ({ model }) => picked.push(model) })),
+    '同时用 N 生成',
+  ],
+  [
+    'a model in the model picker, among the ones that cannot run',
+    async (picked) => {
+      vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
+      const session = {
+        document: { nodes: {}, edges: {} },
+        runs: [],
+        envs: [],
+        preferences: {},
+        principal: { scopes: ['view', 'edit', 'run'] },
+      }
+      const page = mount(
+        createElement(ModelMenu, {
+          store: new Store(session as unknown as Session, { state: 'idle' }),
+          doc: { nodes: {}, edges: {} },
+          info: INFO,
+          library: [],
+          gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
+          listed: recipeRows(INFO, RECIPE, []),
+          picked: 'm',
+          tier: '',
+          pick: (model) => picked.push(model),
+          close: () => undefined,
+          onKeys: () => undefined,
+        }),
+      )
+      await page.click('显示不可用的 1 个')
+      return page
+    },
+    'N',
+  ],
+]
+
+it.each(GREYED)(
+  '%s that cannot be picked now stays reachable with its reason as its tip, and a click does nothing',
+  async (_, shown, name) => {
+    const picked: string[] = []
+    const page = await shown(picked)
+    await page.click(name)
+    const greyed = page.tagged('button').filter((b) => b['aria-disabled'] === 'true')
+    expect({ shown: page.said().includes(name), tipped: greyed.map((b) => !!b['data-tip']), picked }).toEqual({
+      shown: true,
+      tipped: [true],
+      picked: [],
+    })
+  },
+)
 
 it('a chip that opens a menu ends in ⌄, and a static one has none', () => {
   const menu = renderToStaticMarkup(createElement(Chip, { label: '标准', children: () => null }))

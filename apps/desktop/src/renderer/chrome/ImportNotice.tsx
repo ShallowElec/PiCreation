@@ -5,7 +5,8 @@
  * for every picture that names it at once and undone in one step (ModelLine), as the 缺 N 项 menu of a card offers
  * them; for a LoRA or VAE, it is where the project says the file
  * came from (SourceWay). It stays until closed while a line offers a way forward, and with none left it closes by itself
- * once it has been read. It folds away while it would cover the card selected or the Agent's receipt.
+ * once it has been read. It folds away while it would cover the card selected or the Agent's receipt, and folded it is not
+ * being read, so its time to close starts again once it unfolds.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
@@ -56,16 +57,16 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
     if (offered.current && !offers) setHovered(notice.current?.matches(':hover') ?? false)
     offered.current = offers
   }, [offers])
+  const folded = useYielding(notice, view)
   useEffect(() => {
-    if (offers || hovered) return
+    if (offers || hovered || folded) return
     const later = setTimeout(close, READ_MS)
     return () => clearTimeout(later)
-  }, [offers, hovered, close])
-  useYielding(notice, view)
+  }, [offers, hovered, folded, close])
   return (
     <div
       ref={notice}
-      className="flyout import-notice"
+      className={`flyout import-notice${folded ? ' folded' : ''}`}
       role="status"
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
@@ -84,7 +85,7 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
         <ul className="import-needs">
           {models.map((m) => (
             <li key={m.ref}>
-              <span className="import-need-name" data-tip={m.name}>
+              <span className="import-need-name" data-tip={m.name} aria-description={m.name}>
                 {m.name}
               </span>
               <Chip>{m.kind === 'lora' || m.kind === 'vae' ? NEED_KIND[m.kind] : NEED_KIND.model}</Chip>
@@ -97,7 +98,7 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
           ))}
           {plugins.map((p) => (
             <li key={p.id}>
-              <span className="import-need-name ui-mono" data-tip={p.id}>
+              <span className="import-need-name ui-mono" data-tip={p.id} aria-description={p.id}>
                 {p.id}
               </span>
               <Chip>{NEED_KIND.plugin}</Chip>
@@ -122,16 +123,17 @@ function ModelLine({ store, pictures }: { store: Store; pictures: { id: string; 
 }
 
 /**
- * Folds the notice while it covers what it must not hide, measured once a frame at most, after anything on the page
+ * Whether the notice covers what it must not hide, so it folds: measured once a frame at most, after anything on the page
  * changes class or comes or goes (a card selected, a receipt shown), the camera moves the cards, or the window resizes.
  */
-function useYielding(notice: RefObject<HTMLElement | null>, view: View): void {
+function useYielding(notice: RefObject<HTMLElement | null>, view: View): boolean {
+  const [folded, setFolded] = useState(false)
   useEffect(() => {
     let frame = 0
     const measure = () => {
       frame = 0
       const el = notice.current
-      if (el) el.classList.toggle('folded', overlapsAny(el, UNDER_NOTICE))
+      if (el) setFolded(overlapsAny(el, UNDER_NOTICE))
     }
     const later = () => {
       if (frame === 0) frame = requestAnimationFrame(measure)
@@ -148,6 +150,7 @@ function useYielding(notice: RefObject<HTMLElement | null>, view: View): void {
       window.removeEventListener('resize', later)
     }
   }, [notice, view])
+  return folded
 }
 
 /** The host of an address, which is all a tip needs; the address is the bundle's word, so it may be no URL. */
