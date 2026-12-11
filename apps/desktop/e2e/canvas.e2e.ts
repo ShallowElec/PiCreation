@@ -445,6 +445,44 @@ test('the sample’s 9:7 picture at 100% keeps 重新生成 and every chip but �
   }
 })
 
+test('the sample tidied and fitted, its cards drawn compact, keeps 白瓷花瓶’s name whole beside its badges', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    // A desktop's window, in which the whole board fitted draws its cards compact, as the smallest one draws them blocks.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    const notice = window.locator('.import-notice')
+    // Swapped, every picture's recipe differs from what made it: 已改动 beside the vase's edit step.
+    await notice.locator('.import-needs li').getByRole('button', { name: '换成默认模型' }).click()
+    await notice.getByRole('button', { name: '关闭' }).click()
+    await window.keyboard.press('Shift+T')
+    await window.keyboard.press('Shift+Digit1')
+    await stillCamera(window)
+    const vase = node(window, '白瓷花瓶')
+    await expect(vase).toHaveAttribute('data-tier', 'compact')
+    await expect(vase.locator('.card2d-title .card2d-tag')).toHaveCount(2)
+    const name = vase.locator('.card2d-name')
+    const { scrollWidth, clientWidth } = await name.evaluate((e) => ({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth }))
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the one picture selected shows one whole line of its prompt, whose field scrolls the rest', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '黄昏时分海边悬崖上的白色灯塔，海浪拍打礁石，天空中有橙色和紫色的晚霞，远处有几只海鸥')
+    const field = window.locator('.node.selected .card2d-line .card2d-field')
+    const { viewport, line } = await field.evaluate((e) => ({ viewport: e.clientHeight, line: parseFloat(getComputedStyle(e).lineHeight) }))
+    expect(viewport).toBe(line)
+  } finally {
+    await app.close()
+  }
+})
+
 test('A then Enter starts a new picture with nothing written in its description', async () => {
   const app = await launch()
   try {

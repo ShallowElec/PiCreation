@@ -382,16 +382,20 @@ export function PromptField({
   useEffect(() => {
     if (asking) store.set({ writePrompt: null })
   }, [asking, store])
+  // A textarea scrolls its own padding, so a field that shows a set number of lines takes its padding from this wrapper
+  // instead, which leaves no part of the next line showing under the last.
   return (
-    <Text
-      className="card2d-field"
-      value={recipe.prompt}
-      focus={asking}
-      placeholder="描述你想要的画面，回车生成"
-      onCommit={(prompt) => void act.setRecipe(store, id, { prompt })}
-      onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
-      onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
-    />
+    <div className="prompt-field">
+      <Text
+        className="card2d-field"
+        value={recipe.prompt}
+        focus={asking}
+        placeholder="描述你想要的画面，回车生成"
+        onCommit={(prompt) => void act.setRecipe(store, id, { prompt })}
+        onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
+        onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
+      />
+    </div>
   )
 }
 
@@ -846,12 +850,15 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   return { blocked, needs, refusal, estimated }
 }
 
-/** The files and plugins `recipe` lacks to run here (`readiness`), with the fill that takes those offered; null for none. */
-function useLacks(store: Store, recipe: Recipe, made: Provenance | undefined) {
+/**
+ * The files and plugins `recipe` lacks to run here (`readiness`), with the fill that takes those offered; null for none,
+ * and for no recipe, as an imported picture has.
+ */
+export function useLacks(store: Store, recipe: Recipe | null, made: Provenance | undefined) {
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
   const plugins = useStore(store, (s) => s.plugins.plugins)
-  const ready = readiness(recipe, backend, library, plugins, made)
+  const ready = recipe && readiness(recipe, backend, library, plugins, made)
   return ready && 'needs' in ready ? ready : null
 }
 

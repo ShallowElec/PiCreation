@@ -79,6 +79,12 @@ function lines(text: string): number {
  */
 export const textBox = (text: string) => ({ w: TEXT_WORDS.width, h: TEXT_WORDS.inset + lines(text) * TEXT_WORDS.line })
 
+/**
+ * The box a text's card may grow to as it is written, its 12 lines. Growing pushes no card (the person's layout stays as
+ * they left it), so new texts are placed, and tidying lays texts out, with this room kept free below their words.
+ */
+export const TEXT_ROOM = { w: TEXT_WORDS.width, h: TEXT_WORDS.inset + LINES.max * TEXT_WORDS.line }
+
 export function readText(node: NodeRecord | undefined): TextParams | null {
   if (!node || node.type !== TEXT) return null
   const parsed = textParamsSchema.safeParse(node.params)

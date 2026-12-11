@@ -164,8 +164,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     pulse: (id) => view.pulse(id),
   })
 
+  // A text being written in is drawn, and its lines and toolbar placed, as tall as its words so far, which the document
+  // has only once its field is left.
+  const growing = useStore(store, (s) => s.growing)
+  const drawnCards = useMemo(() => {
+    const card = growing && cardById.get(growing.id)
+    return growing && card ? new Map(cardById).set(growing.id, { ...card, rect: { ...card.rect, h: growing.h } }) : cardById
+  }, [cardById, growing])
   /** The lines as last rendered, which the glide redraws to whatever it moves. */
-  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById }, worldRef, wires.changed)
+  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById: drawnCards }, worldRef, wires.changed)
   const { rectOf, restOf } = placed
 
   const projects = useLibrary(store, view, doc, () => {
