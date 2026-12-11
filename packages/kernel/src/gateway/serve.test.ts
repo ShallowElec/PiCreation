@@ -270,7 +270,7 @@ describe("the gateway's projects", () => {
     expect((await get(url, `/p/${'f'.repeat(16)}/`, cookie)).status).toBe(404)
   })
 
-  it.each(['admin/tokens.list', 'admin', 'mcp', 'pair', '?token=abc'])('never lets <base>%s reach the kernel', async (path) => {
+  it.each(['admin/tokens.list', 'admin', 'mcp/x', 'pair', '?token=abc'])('never lets <base>%s reach the kernel', async (path) => {
     const { url, cookie, ids } = await serverWith(1)
     await opened(url, ids[0]!, cookie)
     expect((await get(url, `/p/${ids[0]}/${path}`, cookie)).status).toBe(404)
@@ -1288,5 +1288,129 @@ describe('sharing a project', () => {
       { op: 'trash', account: memberId, dir },
     ])
       expect((await ask(url, project, cookie, asked)).error?.code).toBe('refused')
+  })
+})
+
+describe("a person's agent tokens", () => {
+  const SHELL = { 'x-picreation-shell': '1' }
+  const ALL = ['view', 'edit', 'run']
+
+  /**
+   * The owner and member 小红 signed in, she also on her desktop app, with her first project made: the owner's first
+   * project, her cookie and her desktop's token, her id and her project.
+   */
+  async function withDesktop() {
+    const people = await ownerAndMember()
+    const invite = (await callGateway(people.url, people.owner, 'members.reinvite', people.memberId)).body as { path: string; code: string }
+    const signedIn = await fetch(new URL(invite.path, people.url), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-picreation-client': 'desktop' },
+      body: JSON.stringify({ code: invite.code, name: '笔记本', kind: 'desktop' }),
+    })
+    const desktop = ((await signedIn.json()) as { token: string }).token
+    const home = (await get(people.url, '/', '', { authorization: `Bearer ${desktop}` })).headers.get('location')!
+    return { ...people, desktop, own: /^\/p\/([0-9a-f]{16})\/$/.exec(home)![1]! }
+  }
+
+  /** Asks the gateway for an agent token with `headers`, as the desktop app's main process does with its own. */
+  const create = (url: string, headers: Record<string, string>) =>
+    fetch(new URL('/gateway/rpc/agentTokens.create', url), {
+      method: 'POST',
+      headers: { 'x-picreation-client': 'desktop', ...headers },
+      body: JSON.stringify([{ name: 'Claude Code', kind: 'agent', scopes: ALL, ttlMs: null }]),
+    })
+  /** An agent token the desktop app holding `desktop` made: the token, its id, and where its MCP is. */
+  const agentOf = async (url: string, desktop: string) =>
+    (await (await create(url, { authorization: `Bearer ${desktop}`, ...SHELL })).json()) as {
+      token: string
+      info: { id: string }
+      mcp: { projects: { id: string; path: string }[] }
+    }
+  /** An MCP client's POST to project `id`'s MCP with `headers`. */
+  const mcp = (url: string, id: string, headers: Record<string, string>) =>
+    fetch(new URL(`/p/${id}/mcp`, url), { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' })
+
+  it("passes an agent's MCP request to its person's own project as their agent, which spends as them", async () => {
+    const { url, desktop, own, memberId } = await withDesktop()
+    const { token, info, mcp: where } = await agentOf(url, desktop)
+    expect(where.projects).toContainEqual(expect.objectContaining({ id: own, path: `/p/${own}/mcp` }))
+    const answer = await mcp(url, own, { authorization: `Bearer ${token}` })
+    const heard = (await answer.json()) as { url: string; headers: Record<string, string> }
+    expect(heard.url).toBe(`/p/${own}/mcp`)
+    expect(heard.headers['authorization']).not.toContain(token)
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toEqual({
+      agent: { id: info.id, name: 'Claude Code' },
+      account: { id: memberId, name: '小红' },
+      scopes: ALL,
+      root: join(root, 'people', memberId),
+      expiresAt: null,
+    })
+  })
+
+  it.each([
+    ['a project only shared with them', true],
+    ["another's project", false],
+  ])('refuses an agent %s as there is none', async (_, shared) => {
+    const { url, owner, desktop, project, memberId } = await withDesktop()
+    if (shared) await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    const { token } = await agentOf(url, desktop)
+    expect((await mcp(url, project, { authorization: `Bearer ${token}` })).status).toBe(404)
+  })
+
+  it.each([
+    ['no token', () => ({})],
+    ['the cookie', ({ cookie }: { cookie: string }) => ({ cookie })],
+    ["a device's token", ({ desktop }: { desktop: string }) => ({ authorization: `Bearer ${desktop}` })],
+  ])("refuses MCP with %s, which only an agent's token opens", async (_, headers) => {
+    const people = await withDesktop()
+    const answer = await mcp(people.url, people.own, headers(people))
+    expect([answer.status, answer.headers.get('www-authenticate')]).toEqual([401, 'Bearer'])
+  })
+
+  it.each(['/p/{own}/', '/p/{own}/events', '/gateway/events', '/'])("refuses an agent's token at %s", async (path) => {
+    const { url, desktop, own } = await withDesktop()
+    const { token } = await agentOf(url, desktop)
+    expect((await get(url, path.replace('{own}', own), '', { authorization: `Bearer ${token}` })).status).toBe(401)
+  })
+
+  it.each([
+    ["the desktop app's token without the shell's header", ({ desktop }: { desktop: string }) => ({ authorization: `Bearer ${desktop}` })],
+    ["a browser's cookie with the shell's header", ({ cookie }: { cookie: string }) => ({ cookie, ...SHELL })],
+  ])('makes no agent token for %s', async (_, headers) => {
+    const people = await withDesktop()
+    const answer = await create(people.url, headers(people))
+    expect([answer.status, ((await answer.json()) as { error: string }).error]).toEqual([403, '需桌面版：浏览器里不能创建访问令牌'])
+  })
+
+  it("closes an agent's open MCP stream once its token is revoked, and lets it in no more", async () => {
+    const { url, desktop, cookie, own } = await withDesktop()
+    const { token, info } = await agentOf(url, desktop)
+    const stream = (await get(url, `/p/${own}/mcp`, '', { authorization: `Bearer ${token}` })).body!.getReader()
+    expect(new TextDecoder().decode((await stream.read()).value)).toContain('event: hello')
+    expect((await callGateway(url, cookie, 'agentTokens.revoke', info.id)).status).toBe(200)
+    expect(
+      await stream.read().then(
+        ({ done }) => done,
+        () => true,
+      ),
+    ).toBe(true)
+    expect((await mcp(url, own, { authorization: `Bearer ${token}` })).status).toBe(401)
+  })
+
+  it("revokes a member's agent tokens as the owner disables them", async () => {
+    const { url, owner, desktop, own, memberId } = await withDesktop()
+    const { token } = await agentOf(url, desktop)
+    expect((await callGateway(url, owner, 'members.disable', memberId)).status).toBe(200)
+    expect((await callGateway(url, owner, 'agentTokens.list', memberId)).body).toEqual([])
+    expect((await mcp(url, own, { authorization: `Bearer ${token}` })).status).toBe(401)
+  })
+
+  it("lets the owner list and revoke a member's agent tokens, and a member see no one else's", async () => {
+    const { url, owner, cookie, desktop, ownerId, memberId } = await withDesktop()
+    const { info } = await agentOf(url, desktop)
+    expect((await callGateway(url, owner, 'agentTokens.list', memberId)).body).toEqual([expect.objectContaining({ id: info.id })])
+    expect((await callGateway(url, cookie, 'agentTokens.list', ownerId)).status).toBe(404)
+    expect((await callGateway(url, owner, 'agentTokens.revoke', info.id)).status).toBe(200)
+    expect((await callGateway(url, cookie, 'agentTokens.list', null)).body).toEqual([])
   })
 })
