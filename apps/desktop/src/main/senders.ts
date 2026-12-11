@@ -1,7 +1,8 @@
 /**
  * Which page may call each of the shell's channels. The window shows either this machine's kernel or a server, and a
  * server's page, with the plugins its owner installed, is not the user's own code: it reaches the clipboard, its own
- * uploads and drags, the user's browser for an https address, the way back to 本机 and signing out of that server, never
+ * uploads and drags, the user's browser for an https address, the way back to 本机 and signing out of that server, and
+ * asking for an agent token of the user's there, which main confirms natively and makes itself (`servers.ts`), never
  * remote access, share links on the network, updates, the model sites, the file manager, the kernel's port, or the
  * other servers and the accounts there. A call is told apart by the origin of the frame that sent it, which a page cannot choose.
  */
@@ -50,6 +51,7 @@ const AUDIENCE: Record<Channel, Page | 'both'> = {
   dragOutFetched: 'server',
   backToLocal: 'server',
   signOut: 'server',
+  createServerToken: 'server',
 }
 
 /** What the window shows: this machine's kernel or a server, at `origin`. */

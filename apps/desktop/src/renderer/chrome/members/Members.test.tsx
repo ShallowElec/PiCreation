@@ -2,7 +2,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
 import type { RequestedDownload } from '@picreation/kernel/shared/calls/worker'
 import type { MemberInfo } from '@picreation/kernel/shared/gateway'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
@@ -22,6 +22,11 @@ vi.hoisted(() => {
     },
   )
   vi.stubGlobal('fetch', () => Promise.resolve(new Response('{}')))
+})
+
+// No one has an agent token unless a test gives them one.
+beforeEach(() => {
+  vi.spyOn(gateway, 'agentTokens.list').mockResolvedValue([])
 })
 
 /** The store of the server's owner's page. */
@@ -126,4 +131,26 @@ it.each([
   expect(made).not.toHaveBeenCalled()
   await page.click(action)
   expect(made).toHaveBeenCalledExactlyOnceWith(MEMBER_ID)
+})
+
+it('lists a member’s agent tokens to the owner, and revokes one once its row asked again', async () => {
+  vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), person(MEMBER_ID, '小红', 'member')])
+  vi.spyOn(api, 'serverWorker').mockRejectedValue(new Error('worker away'))
+  const token = {
+    id: 't1',
+    account: MEMBER_ID,
+    name: '小红的 Cursor',
+    scopes: ['view' as const],
+    createdAt: 1,
+    expiresAt: null,
+    lastSeen: 2,
+  }
+  vi.spyOn(gateway, 'agentTokens.list').mockImplementation((account) => Promise.resolve(account === MEMBER_ID ? [token] : []))
+  const revoked = vi.spyOn(gateway, 'agentTokens.revoke').mockResolvedValue(undefined)
+  const page = mount(<Members store={ownerStore()} />)
+  await page.settle()
+  expect(page.text()).toContain('Agent 访问令牌小红的 Cursor仅查看')
+  await page.click('撤销')
+  await page.click('确认撤销')
+  expect(revoked).toHaveBeenCalledExactlyOnceWith('t1')
 })

@@ -3511,6 +3511,15 @@ input.number {
   font-weight: 600;
 }
 
+/* A member's agent tokens, under what their row measures: a row each, in line with the member's text. */
+.member-tokens {
+  margin-top: 6px;
+}
+
+.member-tokens .library-item {
+  padding: 6px 0;
+}
+
 /* What a row's thing measures, each value under its name, in a line that wraps. */
 .library-facts {
   display: flex;

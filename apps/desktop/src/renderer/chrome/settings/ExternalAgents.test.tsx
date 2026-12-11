@@ -1,9 +1,12 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { ROLES } from '@picreation/kernel/shared/auth'
+import type { AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
-import type { LocalPort } from '../../../shared/shell'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { LocalPort, ServerShell } from '../../../shared/shell'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { gateway } from '../../gateway'
 import { PlaceBackContext } from '../../places/stepIn'
 import { Store } from '../../store'
 import { ConfigPort, ExternalAgents } from './ExternalAgents'
@@ -16,11 +19,19 @@ const createToken = vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   return vi.fn()
 })
+/** The shell of a desktop window on a server, when the test puts the page in one; a browser has none. */
+const desk = vi.hoisted(() => ({ server: undefined as Partial<ServerShell> | undefined }))
 // The desktop app's window, whose shell makes tokens after its native confirmation.
 vi.mock(import('../../shell'), async (original) => ({
   ...(await original()),
   shell: { security: { createToken }, localPort: () => new Promise(() => undefined) } as never,
+  get serverShell() {
+    return desk.server as never
+  },
 }))
+afterEach(() => {
+  desk.server = undefined
+})
 const toasted = vi.hoisted(() => vi.fn())
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: toasted }))
 
@@ -74,4 +85,55 @@ it.each<[string, LocalPort | null, boolean]>([
   const html = renderToStaticMarkup(<ConfigPort local={local} />)
   expect(html.includes('端口 47620 被占用')).toBe(warned)
   expect(html.includes('临时端口 47621，应用恢复 47620 后需改回')).toBe(warned)
+})
+
+/** 外部 Agent of a member's page on a server, whose gateway keeps `tokens`. */
+async function memberSection(tokens: AgentTokenInfo[] = []) {
+  vi.spyOn(gateway, 'agentTokens.list').mockResolvedValue(tokens)
+  const session = {
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    plugins: { plugins: [] },
+    preferences: {},
+    principal: { scopes: [...ROLES.member] },
+    server: { name: '机房', role: 'member' },
+  }
+  const shown = mount(<ExternalAgents store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  await shown.settle()
+  return shown
+}
+
+const MINE: AgentTokenInfo = {
+  id: 't1',
+  account: 'b'.repeat(16),
+  name: '我的 Cursor',
+  scopes: ['view', 'edit'],
+  createdAt: 1,
+  expiresAt: null,
+}
+
+it('a member on a server in a browser sees their own tokens, and 创建 greyed with 需桌面版', async () => {
+  const shown = await memberSection([MINE])
+  expect(shown.text()).toContain('我的 Cursor')
+  expect(shown.tagged('button').find((b) => b['aria-label'] === '创建访问令牌')).toMatchObject({
+    'aria-disabled': 'true',
+    'data-tip': '需桌面版：浏览器里不能创建访问令牌',
+  })
+})
+
+it('a member on a server in the desktop app makes a token through its shell, which shows the config of their project', async () => {
+  const made = vi.fn().mockResolvedValue({
+    token: 'pa_shown_once',
+    info: MINE,
+    mcp: { origin: 'https://gpu.example.com', projects: [{ id: 'p1', name: '海报', path: '/p/0123456789abcdef/mcp' }] },
+  })
+  desk.server = { version: 2, createToken: made }
+  createToken.mockClear()
+  vi.stubGlobal('fetch', () => Promise.resolve(new Response('{}')))
+  const shown = await memberSection()
+  await shown.type('令牌名称', 'Claude Code')
+  await shown.click('创建访问令牌')
+  expect(made).toHaveBeenCalledWith(expect.objectContaining({ name: 'Claude Code', kind: 'agent' }))
+  expect(createToken).not.toHaveBeenCalled()
+  expect(shown.text()).toContain('https://gpu.example.com/p/0123456789abcdef/mcp --header "Authorization: Bearer pa_shown_once"')
 })

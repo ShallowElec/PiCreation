@@ -3,7 +3,8 @@
  * which takes no certificate for the server's host but the pinned one and adds the device's token to the requests for
  * the server's origin alone, as `Authorization`, never in a URL. Adding one reads the server's certificate in a
  * throwaway session first: it must match the invite's fingerprint, or, with none, the user compares and trusts it,
- * unless a public authority vouches for it. Main's own requests to a server go through its session, pin and all.
+ * unless a public authority vouches for it. Main's own requests to a server go through its session, pin and all, and
+ * only they keep the shell's header, which a server takes making an agent token on (`SHELL_HEADER`).
  *
  * A server reached over SSH is at the local end of a tunnel this machine's kernel keeps (`sshTunnel`), its host keys
  * pinned there standing for the certificate's pin. The tunnel is open while the server is the one chosen and shown, or
@@ -17,6 +18,8 @@ import { session, type Session } from 'electron'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
 import { cleanName } from '@picreation/kernel/shared/delivery'
+import type { TokenRequest } from '@picreation/kernel/shared/admin'
+import { SHELL_HEADER, type AgentMcp, type AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
 import type { SshServer } from '@picreation/kernel/shared/calls/machines'
 import type { ServerAdded, ServerProblem, ServerStatus, SshLogin } from '../shared/shell'
@@ -87,6 +90,11 @@ export class Servers {
   readonly #asking = new Map<string, number>()
   /** The latest watch on a tunnel (`watch`); any before it stops. */
   #watch = 0
+  /**
+   * The value main's own requests carry the shell's header with. A request that has no web contents is not always
+   * main's: a service worker the server's page registers has none either, and it cannot know this.
+   */
+  readonly #mark = randomBytes(16).toString('hex')
 
   /**
    * `ownProxy` takes a session out of the proxy the user set for this machine's kernel: a server is reached the way the
@@ -167,9 +175,15 @@ export class Servers {
       callback(said)
     })
     const token = await this.list.token(entry)
-    ses.webRequest.onBeforeSendHeaders((details, callback) =>
-      callback({ requestHeaders: withToken(details.url, entry.url, token, details.requestHeaders) }),
-    )
+    ses.webRequest.onBeforeSendHeaders((details, callback) => {
+      const headers = withToken(details.url, entry.url, token, details.requestHeaders)
+      // The page sends this desktop's token as main does, so the shell's header is all that tells main's request apart.
+      const main = details.webContentsId === undefined
+      const requestHeaders = Object.fromEntries(
+        Object.entries(headers).filter(([name, value]) => name.toLowerCase() !== SHELL_HEADER || (main && value === this.#mark)),
+      )
+      callback({ requestHeaders })
+    })
     // The server's page may write to the clipboard and go full screen; it is not given the camera, the microphone, the
     // location or notifications without the user's say. Nor may it read the clipboard: a read needs no gesture, so the
     // owner's plugins could read what the user copied, passwords too. Its 粘贴 asks the shell to paste instead, which
@@ -311,6 +325,19 @@ export class Servers {
     } finally {
       await this.#tunnels.close(ssh.alias)
     }
+  }
+
+  /** Makes agent token `request` of this desktop's account at server `entry`, as only main may (`SHELL_HEADER`). */
+  agentToken(entry: ServerEntry, request: TokenRequest): Promise<{ token: string; info: AgentTokenInfo; mcp: AgentMcp }> {
+    return this.#reach(entry, async (at) =>
+      answer(
+        await this.#fetch(at, '/gateway/rpc/agentTokens.create', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', [SHELL_HEADER]: this.#mark },
+          body: JSON.stringify([request]),
+        }),
+      ),
+    )
   }
 
   /** The names of the people other than this desktop's account with a page or call open at server `entry` now. */

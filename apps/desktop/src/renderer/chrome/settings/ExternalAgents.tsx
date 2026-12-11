@@ -1,28 +1,32 @@
 /**
  * 外部 Agent: the tokens MCP clients such as Claude Code act on the canvas with, what each may do, and the configs to
  * paste into a client. The page lists and revokes them; only the shell makes one, after a native confirmation no script
- * can answer, so page code cannot hand itself a token. In a browser the section gives the CLI's command instead.
+ * can answer, so page code cannot hand itself a token. In a browser the section gives the CLI's command instead. On a
+ * server the tokens are the person's own, kept by the gateway, and reach their own projects there; a browser lists and
+ * revokes them, as that only takes access away, and making one is the desktop app's.
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { McpLaunch } from '@picreation/kernel/shared/admin'
 import type { Principal, Scope } from '@picreation/kernel/shared/auth'
+import type { AgentMcp, AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
-import type { LocalPort, Shell } from '../../../shared/shell'
+import { SERVER_TOKENS_VERSION, type AgentTokenRequest, type LocalPort } from '../../../shared/shell'
 import * as act from '../../actions'
 import { download } from '../../actions/files'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
+import { gateway, pageProject, selfSigned } from '../../gateway'
 import { Close, IconButton } from '../../icons'
 import { isEnter } from '../../keys'
 import { useStay } from '../../modal'
 import { useBackTo } from '../../places/stepIn'
-import { shell } from '../../shell'
-import type { Store } from '../../store'
+import { serverShell, shell } from '../../shell'
+import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Switch } from '../../ui/inputs'
-import { Chip } from '../../ui/labels'
+import { Chip, Unavailable } from '../../ui/labels'
 import { PortTaken, useLocalPort } from './LocalConnection'
-import { mcpConfig, type McpClient } from './mcpConfig'
+import { httpConfig, mcpConfig, type HttpClient, type McpClient } from './mcpConfig'
 import { Group, Row, typedAmount } from './primitives'
 import { When } from './Remote'
 import { SettingsText } from './sections'
@@ -42,8 +46,17 @@ const CURRENCIES = [
   { value: 'USD', label: 'USD' },
 ]
 
+/** A token as the list shows it: the kernel's own (`Principal`) or, on a server, one the gateway keeps (`AgentTokenInfo`). */
+export type ListedToken = Pick<Principal, 'id' | 'name' | 'scopes' | 'limits' | 'lastUsedAt' | 'expiresAt'>
+
+/** A server's agent token as the list shows it. */
+export const listedToken = ({ lastSeen, ...token }: AgentTokenInfo): ListedToken => ({
+  ...token,
+  ...(lastSeen !== undefined && { lastUsedAt: lastSeen }),
+})
+
 /** What a token may do, a chip each: its tier, its allowance and whether its client may be asked. */
-function Grant({ principal: { scopes, limits } }: { principal: Principal }) {
+function Grant({ token: { scopes, limits } }: { token: ListedToken }) {
   const tier = TIERS.find((t) => t.scopes.length === scopes.length && t.scopes.every((s) => scopes.includes(s)))
   return (
     <>
@@ -54,55 +67,35 @@ function Grant({ principal: { scopes, limits } }: { principal: Principal }) {
   )
 }
 
+/** Where the section's tokens are kept: by this machine's kernel, or on a server by its gateway. */
+const KEPT = {
+  local: {
+    list: () => api.devices().then((all): ListedToken[] => all.filter((p) => p.kind === 'agent')),
+    revoke: (id: string) => api.revokeDevice(id),
+  },
+  server: {
+    list: () => gateway['agentTokens.list'](null).then((tokens) => tokens.map(listedToken)),
+    revoke: (id: string) => gateway['agentTokens.revoke'](id),
+  },
+}
+
 export function ExternalAgents({ store }: { store: Store }) {
-  const [tokens, setTokens] = useState<Principal[]>([])
-  const [revoking, setRevoking] = useState<string | null>(null)
-  const refresh = useCallback(() => void api.devices().then((all) => setTokens(all.filter((p) => p.kind === 'agent')), act.failed), [])
+  const kept = KEPT[useStore(store, (s) => (s.server ? 'server' : 'local'))]
+  const [tokens, setTokens] = useState<ListedToken[]>([])
+  const refresh = useCallback(() => void kept.list().then(setTokens, act.failed), [kept])
   useEffect(refresh, [refresh])
   return (
     <>
       {/* Where the settings search leads to the making of a token and to those given out (settingsIndex.ts). */}
       <div data-setting={'agentTokenNew' satisfies SettingId}>
-        {shell ? <NewToken store={store} security={shell.security} made={refresh} /> : <FromTheCommandLine />}
+        <Making store={store} onServer={kept === KEPT.server} made={refresh} />
       </div>
       <div data-setting={'agentTokens' satisfies SettingId}>
         <Group title="已发出的令牌" note="撤销后，Agent 的下一次调用即被拒绝，进行中的调用也会停止。">
           {tokens.length === 0 ? (
             <Row label="尚无访问令牌" note="创建的访问令牌列在这里，可以随时撤销。" />
           ) : (
-            <ul className="library">
-              {tokens.map((t) => (
-                <li key={t.id} className="library-item">
-                  <div className="library-text">
-                    <span className="library-name">
-                      {t.name}
-                      <Grant principal={t} />
-                    </span>
-                    <When principal={t} now={Date.now()} />
-                  </div>
-                  {revoking === t.id ? (
-                    <span className="links">
-                      <button
-                        className="link bad"
-                        onClick={() => {
-                          setRevoking(null)
-                          void api.revokeDevice(t.id).then(refresh, act.failed)
-                        }}
-                      >
-                        确认撤销
-                      </button>
-                      <button className="link quiet-link" onClick={() => setRevoking(null)}>
-                        取消
-                      </button>
-                    </span>
-                  ) : (
-                    <IconButton label="撤销" small onClick={() => setRevoking(t.id)}>
-                      <Close size={16} />
-                    </IconButton>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <TokenList tokens={tokens} revoke={(id) => void kept.revoke(id).then(refresh, act.failed)} />
           )}
         </Group>
       </div>
@@ -114,6 +107,94 @@ export function ExternalAgents({ store }: { store: Store }) {
         </Row>
       </Group>
     </>
+  )
+}
+
+/** Tokens given out, each with what it may do, when it was last used and until when it holds, and 撤销, asked again in its row. */
+export function TokenList({ tokens, revoke }: { tokens: ListedToken[]; revoke(id: string): void }) {
+  const [revoking, setRevoking] = useState<string | null>(null)
+  return (
+    <ul className="library">
+      {tokens.map((t) => (
+        <li key={t.id} className="library-item">
+          <div className="library-text">
+            <span className="library-name">
+              {t.name}
+              <Grant token={t} />
+            </span>
+            <When principal={t} now={Date.now()} />
+          </div>
+          {revoking === t.id ? (
+            <span className="links">
+              <button
+                className="link bad"
+                onClick={() => {
+                  setRevoking(null)
+                  revoke(t.id)
+                }}
+              >
+                确认撤销
+              </button>
+              <button className="link quiet-link" onClick={() => setRevoking(null)}>
+                取消
+              </button>
+            </span>
+          ) : (
+            <IconButton label="撤销" small onClick={() => setRevoking(t.id)}>
+              <Close size={16} />
+            </IconButton>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** How what a token just made reaches PiCreation: this machine's kernel as launched, or the person's projects on a server. */
+type Reach = { local: McpLaunch } | { server: AgentMcp }
+
+/** A token just made, shown this once. */
+interface Made {
+  token: string
+  reach?: Reach
+}
+
+/**
+ * Making a token where the page is: through the shell of the desktop app's window, on this machine's kernel or on a
+ * server, after its native confirmation; in a browser, the CLI's command on this machine's kernel, and greyed in place
+ * on a server, whose gateway takes it from the desktop app alone.
+ */
+function Making({ store, onServer, made }: { store: Store; onServer: boolean; made(): void }) {
+  if (onServer) {
+    // A server's page may be newer than the desktop app it opens in, whose shell then cannot make one.
+    if (!serverShell || serverShell.version < SERVER_TOKENS_VERSION)
+      return <InTheDesktopApp why={serverShell ? '更新桌面版后才能创建访问令牌' : '浏览器里不能创建访问令牌'} />
+    const { createToken } = serverShell
+    const create = async (request: AgentTokenRequest): Promise<Made | null> => {
+      const answer = await createToken(request)
+      return answer && { token: answer.token, reach: { server: answer.mcp } }
+    }
+    return <NewToken store={store} create={create} made={made} />
+  }
+  if (!shell) return <FromTheCommandLine />
+  const { createToken } = shell.security
+  const create = async (request: AgentTokenRequest): Promise<Made | null> => {
+    const answer = await createToken(request)
+    return answer && { token: answer.token, ...(answer.mcp && { reach: { local: answer.mcp } }) }
+  }
+  return <NewToken store={store} create={create} made={made} />
+}
+
+/** On a server in a browser, making a token where the desktop app has it, greyed with 需桌面版 and `why`. */
+function InTheDesktopApp({ why }: { why: string }) {
+  return (
+    <Group title="新建访问令牌">
+      <Row label="访问令牌" note="创建后只显示一次。">
+        <Unavailable look="link" why={why}>
+          创建访问令牌
+        </Unavailable>
+      </Row>
+    </Group>
   )
 }
 
@@ -134,13 +215,13 @@ function FromTheCommandLine() {
   )
 }
 
-function NewToken({ store, security, made }: { store: Store; security: Shell['security']; made(): void }) {
+function NewToken({ store, create: make, made }: { store: Store; create(request: AgentTokenRequest): Promise<Made | null>; made(): void }) {
   const [name, setName] = useState('')
   const [tier, setTier] = useState<Tier>(TIERS[1])
   const [amount, setAmount] = useState('')
   const [currency, setCurrency] = useState('CNY')
   const [elicit, setElicit] = useState(false)
-  const [created, setCreated] = useState<{ name: string; token: string; mcp?: McpLaunch } | null>(null)
+  const [created, setCreated] = useState<(Made & { name: string }) | null>(null)
 
   // Kept in this component only, so the token is gone once the person is done or leaves the section.
   if (created) return <Created store={store} {...created} onDone={() => setCreated(null)} />
@@ -149,7 +230,7 @@ function NewToken({ store, security, made }: { store: Store; security: Shell['se
     const allowance = tier.value === 'run' ? typedAmount(amount) : null
     if (allowance === undefined) return toast('额度需大于 0，或留空')
     const limits = { ...(allowance !== null && { allowance: { amount: allowance, currency } }), ...(elicit && { elicit }) }
-    const answer = await security.createToken({
+    const answer = await make({
       name: name.trim(),
       kind: 'agent',
       scopes: [...tier.scopes],
@@ -209,10 +290,14 @@ function NewToken({ store, security, made }: { store: Store; security: Shell['se
 }
 
 /** Each client's config, in the form it reads; stdio last, for clients that only start programs. */
-const CLIENTS = [
+const HTTP_CLIENTS = [
   { value: 'claude-code', label: 'Claude Code', config: 'Claude Code 命令', note: '在终端运行这条命令，所有项目都能使用。' },
   { value: 'cursor', label: 'Cursor', config: 'Cursor 配置', note: '合并进 ~/.cursor/mcp.json。' },
   { value: 'codex', label: 'Codex', config: 'Codex 配置', note: '加入 ~/.codex/config.toml。' },
+] as const satisfies readonly { value: HttpClient; label: string; config: string; note: string }[]
+
+const CLIENTS = [
+  ...HTTP_CLIENTS,
   {
     value: 'stdio',
     label: '高级',
@@ -222,11 +307,10 @@ const CLIENTS = [
 ] as const satisfies readonly { value: McpClient; label: string; config: string; note: string }[]
 
 type Client = (typeof CLIENTS)[number]
+type HttpClientDef = (typeof HTTP_CLIENTS)[number]
 
 /** The token just made, shown this once, and the config that carries it for the client picked. */
-function Created({ store, name, token, mcp, onDone }: { store: Store; name: string; token: string; mcp?: McpLaunch; onDone(): void }) {
-  const [client, setClient] = useState<Client>(CLIENTS[0])
-  const [local] = useLocalPort()
+function Created({ store, name, token, reach, onDone }: Made & { store: Store; name: string; onDone(): void }) {
   // Leaving would throw away a token shown this once, which stays valid: only 完成 leaves it, not Escape, the place's
   // 返回 or the ✦ row.
   const keep = () => toast('访问令牌只显示这一次，复制后点「完成」')
@@ -235,29 +319,80 @@ function Created({ store, name, token, mcp, onDone }: { store: Store; name: stri
   return (
     <Group title={`「${name}」的访问令牌`} note="访问令牌只显示这一次，点完成或离开这一页后无法再查看；遗失后撤销它，再新建一个。">
       <Copyable label="访问令牌" text={token} />
-      {mcp && (
-        <>
-          <Row
-            label="客户端"
-            note={
-              <SettingsText
-                store={store}
-                text="客户端经「设置 › 通用」中的本机端口连接，需保持 PiCreation 运行；多人共用的电脑上请用「高级」。"
-              />
-            }
-          >
-            <Choice value={client.value} options={[...CLIENTS]} onChange={(v) => setClient(CLIENTS.find((c) => c.value === v) ?? client)} />
-          </Row>
-          <Copyable label={client.config} note={client.note} text={mcpConfig(client.value, mcp, token)} />
-          {client.value !== 'stdio' && <ConfigPort local={local} />}
-        </>
-      )}
+      {reach &&
+        ('server' in reach ? (
+          <ServerConfig mcp={reach.server} token={token} />
+        ) : (
+          <LocalConfig store={store} mcp={reach.local} token={token} />
+        ))}
       <Row label="已复制到客户端" note="点完成后，访问令牌不再显示。">
         <button className="link" onClick={onDone}>
           完成
         </button>
       </Row>
     </Group>
+  )
+}
+
+/** The config for this machine's kernel, through its loopback port or, for 高级, its stdio proxy. */
+function LocalConfig({ store, mcp, token }: { store: Store; mcp: McpLaunch; token: string }) {
+  const [client, setClient] = useState<Client>(CLIENTS[0])
+  const [local] = useLocalPort()
+  return (
+    <>
+      <Row
+        label="客户端"
+        note={
+          <SettingsText
+            store={store}
+            text="客户端经「设置 › 通用」中的本机端口连接，需保持 PiCreation 运行；多人共用的电脑上请用「高级」。"
+          />
+        }
+      >
+        <Choice value={client.value} options={[...CLIENTS]} onChange={(v) => setClient(CLIENTS.find((c) => c.value === v) ?? client)} />
+      </Row>
+      <Copyable label={client.config} note={client.note} text={mcpConfig(client.value, mcp, token)} />
+      {client.value !== 'stdio' && <ConfigPort local={local} />}
+    </>
+  )
+}
+
+/**
+ * The config for one of the person's own projects on the server, the one this page is of when it is theirs: an agent
+ * token reaches each at its own address, over HTTP alone. A certificate the server made itself is named, as the client
+ * must be told to trust it.
+ */
+function ServerConfig({ mcp, token }: { mcp: AgentMcp; token: string }) {
+  const [client, setClient] = useState<HttpClientDef>(HTTP_CLIENTS[0])
+  const [project, setProject] = useState(() => (mcp.projects.find((p) => p.id === pageProject()) ?? mcp.projects[0])?.id)
+  const [fingerprint, setFingerprint] = useState<string | null>(null)
+  useEffect(() => void selfSigned().then((shown) => setFingerprint(shown?.certificate ?? null), act.failed), [])
+  const picked = mcp.projects.find((p) => p.id === project)
+  if (!picked) return <Row label="项目" note="这台服务器上还没有你自己的项目；Agent 只能连接你自己的项目。" />
+  const url = new URL(picked.path, mcp.origin ?? location.origin).href
+  return (
+    <>
+      <Row label="项目" note="Agent 只能连接你自己的项目，每个项目一个地址。">
+        <select className="pref-input" aria-label="项目" value={picked.id} onChange={(e) => setProject(e.target.value)}>
+          {mcp.projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row
+        label="客户端"
+        note={fingerprint ? `服务器用的是自签证书（SHA-256 指纹 ${fingerprint}），客户端要先信任这张证书才能连接。` : undefined}
+      >
+        <Choice
+          value={client.value}
+          options={[...HTTP_CLIENTS]}
+          onChange={(v) => setClient(HTTP_CLIENTS.find((c) => c.value === v) ?? client)}
+        />
+      </Row>
+      <Copyable label={client.config} note={client.note} text={httpConfig(client.value, url, token)} />
+    </>
   )
 }
 

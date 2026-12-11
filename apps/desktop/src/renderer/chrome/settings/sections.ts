@@ -58,6 +58,8 @@ export interface SectionDef {
    * settings, `admin` for the machine's. None for one that changes nothing, shown to every page.
    */
   needs?: Extract<Scope, 'own' | 'admin'>
+  /** What it needs on a server instead, where what it shows is each person's own and not the machine's. */
+  serverNeeds?: Extract<Scope, 'own' | 'admin'>
   /**
    * Shown to every page whose kernel runs on a server's worker (`serverState`) whatever it `needs`, as what it shows of
    * the worker is everyone's to see, read-only.
@@ -201,6 +203,8 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     intro: '外部 Agent 以你授予的权限操作画布；删除和超出额度的花费总要你在这里确认。',
     Component: ExternalAgents,
     needs: 'admin',
+    // A server's agent tokens are each person's, for their own projects there (`agentTokens.*`).
+    serverNeeds: 'own',
   },
   {
     id: 'members',
@@ -241,8 +245,9 @@ interface SectionsOn {
 
 /**
  * The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names, then
- * the component of its page module it names, on the plugin's page; only those a token of `scopes` may see, and on a
- * `worker` those that show it; a `serverOnly` one only on a `server`, whose gateway answers it with or without a worker.
+ * the component of its page module it names, on the plugin's page; only those a token of `scopes` may see, by what
+ * they need there (`serverNeeds` on a `server`), and on a `worker` those that show it; a `serverOnly` one only on a
+ * `server`, whose gateway answers it with or without a worker.
  */
 export function sectionsOf(entries: readonly Contribution[], scopes: readonly Scope[], on: SectionsOn = {}): Sections {
   const declared = entries.flatMap((e): SectionDef[] => {
@@ -263,9 +268,10 @@ export function sectionsOf(entries: readonly Contribution[], scopes: readonly Sc
     // A plugin's section shows its settings and credentials, which change the machine.
     return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin, fields, needs: 'admin' }]
   })
-  const [first, ...rest] = [...SECTIONS, ...declared].filter(
-    (s) => (!s.needs || scopes.includes(s.needs) || (on.worker && s.server)) && (!s.serverOnly || on.server),
-  )
+  const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => {
+    const needs = (on.server && s.serverNeeds) || s.needs
+    return (!needs || scopes.includes(needs) || (on.worker && s.server)) && (!s.serverOnly || on.server)
+  })
   if (!first) throw new Error('no settings section is open to every page')
   return [first, ...rest]
 }

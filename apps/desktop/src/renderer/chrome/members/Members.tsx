@@ -1,9 +1,10 @@
 /**
  * 成员, the server's owner's: everyone on the server with whether they are online, their devices, their GPU time this
- * month and, at a rate, what it comes to, their jobs waiting and what their folder holds; inviting someone, inviting a
- * member again, disabling one, and deleting one into the archive, from where they come back or go for good; and the
- * downloads members asked for (`Requests`). Who they are comes from the gateway (`members.list`); their time and jobs
- * from the worker, through the project's kernel (`onWorker`), and stay out when it cannot be reached.
+ * month and, at a rate, what it comes to, their jobs waiting, what their folder holds and their agent tokens, each of
+ * which the owner may revoke; inviting someone, inviting a member again, disabling one, and deleting one into the
+ * archive, from where they come back or go for good; and the downloads members asked for (`Requests`). Who they are
+ * comes from the gateway (`members.list`); their time and jobs from the worker, through the project's kernel
+ * (`onWorker`), and stay out when it cannot be reached.
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Cost } from '@picreation/plugin-api'
@@ -12,12 +13,13 @@ import type { InviteInfo, MemberInfo } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { reason } from '../../actions/commands'
-import { gateway, onGateway, onGatewayOpen } from '../../gateway'
+import { gateway, onGateway, onGatewayOpen, selfSigned } from '../../gateway'
 import { Again, IconButton, Off, Play, Trash, Undo } from '../../icons'
 import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Chip, CountBadge, Stat, StatusDot } from '../../ui/labels'
+import { listedToken, TokenList, type ListedToken } from '../settings/ExternalAgents'
 import { bytes, Foot, Group, Row, timeLeft } from '../settings/primitives'
 import { PairCode } from '../settings/Remote'
 import { Requests } from './Requests'
@@ -97,6 +99,7 @@ export function Members({ store }: { store: Store }) {
                       </Stat>
                     )}
                   </span>
+                  <MemberTokens m={m} />
                 </div>
                 {m.role === 'member' && <MemberActions m={m} onReinvite={() => reinvite(m)} />}
               </li>
@@ -188,6 +191,23 @@ function MemberActions({ m, onReinvite }: { m: MemberInfo; onReinvite(): void })
   )
 }
 
+/**
+ * Person `m`'s agent tokens, each with what it may do, when it was last used and 撤销; none shows nothing. Read again
+ * when they are disabled or enabled, as disabling revokes them all.
+ */
+function MemberTokens({ m }: { m: MemberInfo }) {
+  const [tokens, setTokens] = useState<ListedToken[]>([])
+  const read = useCallback(() => void gateway['agentTokens.list'](m.id).then((all) => setTokens(all.map(listedToken)), act.failed), [m.id])
+  useEffect(read, [read, m.disabled])
+  if (tokens.length === 0) return null
+  return (
+    <div className="member-tokens">
+      <small>Agent 访问令牌</small>
+      <TokenList tokens={tokens} revoke={(id) => void gateway['agentTokens.revoke'](id).then(read, act.failed)} />
+    </div>
+  )
+}
+
 /** 已归档: the members the owner deleted, whose folders wait in the archive to be restored or deleted for good. */
 function Archived({ members }: { members: MemberInfo[] }) {
   const [purging, setPurging] = useState<string | null>(null)
@@ -275,11 +295,7 @@ function Invite({
   useEffect(() => {
     if (shown) made.current?.scrollIntoView({ block: 'nearest' })
   }, [shown])
-  useEffect(() => {
-    void fetch('../../hello')
-      .then((res) => res.json() as Promise<{ fingerprints?: { spki: string } }>)
-      .then((hello) => setSpki(hello.fingerprints?.spki ?? null), act.failed)
-  }, [])
+  useEffect(() => void selfSigned().then((shown) => setSpki(shown?.spki ?? null), act.failed), [])
   const make = () => {
     const given = name.trim()
     if (!given) return
