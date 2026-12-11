@@ -8,7 +8,7 @@ import { shownTo } from './ask'
 import { accountOf, OWNER } from './auth'
 import type { AgentState } from './shared/agent'
 import type { Principal } from './shared/auth'
-import { EVENTS, type BackendInfo, type Channel, type CredentialInfo, type Events, type PersonNews } from './shared/api'
+import { EVENTS, type BackendInfo, type Channel, type CredentialInfo, type Events, type PersonNews, type PluginInfo } from './shared/api'
 
 export type PersonChannel = { [C in Channel]: (typeof EVENTS)[C]['kind'] extends 'person' ? C : never }[Channel]
 
@@ -33,17 +33,40 @@ export const isFor = (channel: Channel, payload: unknown, principal: Principal |
 export interface PersonViews {
   backend(account: string): BackendInfo
   credentials(plugin: string, account: string): CredentialInfo[]
+  /** Whether plugin `plugin`'s credentials are each person's (`personalCredentials`), not the machine's. */
+  personal(plugin: string): boolean
   agent(account: string): AgentState
+}
+
+/** Whether `principal` may run the machine; an in-process caller, with none, is the owner. */
+const runsMachine = (principal: Principal | undefined) => !principal || principal.scopes.includes('admin')
+
+/**
+ * A plugin as someone who may not run the machine sees it: their own keys, and nothing of the machine's. Its folder,
+ * programs and settings name paths, process ids and ports on the machine; its repair errors are the platform's words
+ * on anyone's requests, which can quote part of another person's key.
+ */
+function machineFree(
+  { dir: _dir, settings: _settings, processes: _processes, repair: _repair, ...plugin }: PluginInfo,
+  credentials: CredentialInfo[],
+) {
+  return { ...plugin, dir: '', settings: [], processes: [], credentials } satisfies PluginInfo
 }
 
 /** How each person channel reads for a hearer. */
 export function personalViews(of: PersonViews) {
   const views: { [C in PersonChannel]: (payload: Events[C], hearer: Hearer, account: string) => Events[C] } = {
     asks: (list, { principal, client }) => shownTo(list, principal, client),
-    plugins: (state, _hearer, account) => ({
-      ...state,
-      plugins: state.plugins.map((plugin) => ({ ...plugin, credentials: of.credentials(plugin.id, account) })),
-    }),
+    // Someone who may not run the machine keys only the plugins whose keys are each person's (`routes/plugins.ts`),
+    // such as a cloud platform's; an engine or an edit step on the machine is the owner's alone.
+    plugins: (state, { principal }, account) =>
+      runsMachine(principal)
+        ? { ...state, plugins: state.plugins.map((plugin) => ({ ...plugin, credentials: of.credentials(plugin.id, account) })) }
+        : {
+            ...state,
+            problems: [],
+            plugins: state.plugins.filter((plugin) => of.personal(plugin.id)).map((p) => machineFree(p, of.credentials(p.id, account))),
+          },
     backend: (_info, _hearer, account) => of.backend(account),
     agent: (_state, _hearer, account) => of.agent(account),
     llmSpent: () => [],
@@ -52,7 +75,8 @@ export function personalViews(of: PersonViews) {
   }
   return <C extends PersonChannel>(channel: C, payload: Events[C], hearer: Hearer): Events[C] => {
     const account = accountOf(hearer.principal)
-    if (account === OWNER && channel !== 'asks') return payload
+    // A token paired with the owner's own kernel is of the owner's account, and may still not run the machine.
+    if (account === OWNER && channel !== 'asks' && (channel !== 'plugins' || runsMachine(hearer.principal))) return payload
     return (views[channel] as (payload: Events[C], hearer: Hearer, account: string) => Events[C])(payload, hearer, account)
   }
 }

@@ -968,15 +968,25 @@ it('tells an owner’s page of the worker’s models as they change, and a membe
   })
 })
 
-it('gives an owner’s page the worker’s plugins and a member’s none of them', async () => {
-  await onServer(async (kernel) => {
-    await vi.waitFor(async () =>
-      expect(((await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session).plugins.plugins.map((p) => p.id)).toContain(
-        'picreation.fake-backend',
-      ),
-    )
-    expect(((await kernel.dispatch('session', [], { principal: MEMBER_PAGE })) as Session).plugins.plugins).toEqual([])
-  })
+it('gives an owner’s page the worker’s plugins and a member’s only those they key themselves, unkeyed', async () => {
+  const credentials = { apiKey: { type: 'secret', title: '密钥' } }
+  const archive = await pluginArchive('test.keyed', '1.0.0', { sites: ['sites/test.json'], credentials })
+  await onServer(
+    async (kernel) => {
+      const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+      await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+      await worker.dispatch('saveCredential', ['test.keyed', 'apiKey', 'the-machine’s'], {})
+      await vi.waitFor(async () => expect((await kernel.session()).plugins.plugins.map((p) => p.id)).toContain('test.keyed'))
+      const owner = (await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session
+      expect(owner.plugins.plugins.map((p) => p.id)).toContain('picreation.fake-backend')
+      const member = (await kernel.dispatch('session', [], { principal: MEMBER_PAGE })) as Session
+      // Plugins other tests installed on the worker may be listed too.
+      const listed = member.plugins.plugins
+      expect(listed.find((p) => p.id === 'test.keyed')).toMatchObject({ dir: '', credentials: [{ key: 'apiKey', saved: false }] })
+      expect(listed.map((p) => p.id)).not.toContain('picreation.fake-backend')
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
 })
 
 it('shows an owner’s page their own keys of a plugin whose keys are each person’s, not those the worker holds', async () => {
