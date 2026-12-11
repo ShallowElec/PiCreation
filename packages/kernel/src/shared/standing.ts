@@ -202,7 +202,7 @@ const runsListed = (b: BackendSummary, envs: Envs) => !!b.cloud || b.machine !==
  * plugin builds a Python environment is left out, as on the map: that plugin may recommend its release whatever the
  * machine.
  */
-const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
+export const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
 
 /** A platform's model: blocked only while no platform that offers it has a key that is good or not checked yet. */
 function platformStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>): ModelStanding {

@@ -10,6 +10,7 @@ import { mount } from '../../fakeDom'
 import { placeAt } from '../../places/places'
 import shellCss from '../../shell.css?raw'
 import { Store } from '../../store'
+import { toast } from '../../toast'
 import { ENGINE_LOGS, Engines, engineState, monthSpent, NodePacks, platformState, type EngineState, type PlatformState } from './Engine'
 import { bytes } from './primitives'
 
@@ -20,6 +21,7 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 const LIBRARY: LibraryState = {
   items: [
@@ -487,6 +489,52 @@ it('an engine not installed offers 安装 as its one primary action, and no way 
   // The card's next step, as the empty 云端平台 part below has its own.
   const install = shown.tagged('button').find((a) => a.class?.split(' ').includes('engine-install'))
   expect([install?.class?.split(' ').includes('primary'), shown.said().includes('打开文件夹')]).toEqual([true, false])
+})
+
+it('of the engines not installed, the one with a build recommended for this machine comes first and alone has the primary 安装', () => {
+  const store = placeStore({}, [])
+  const engine = (id: string, items: LibraryItem[]) => ({ id, name: id, plugin: id, ready: false, offers: {}, library: { items } })
+  store.set({
+    backend: {
+      models: [],
+      runsOn: {},
+      backends: [
+        // ComfyUI marks its release recommended whatever the machine, as it builds a Python environment.
+        engine('ComfyUI', [{ id: 'engine:comfy', kind: 'engine', name: 'v1', state: 'available', recommended: true, size: 3e9 }]),
+        engine('sd.cpp', [
+          { id: 'engine:cuda', kind: 'engine', name: 'cuda', state: 'available', size: 4e8 },
+          { id: 'engine:vulkan', kind: 'engine', name: 'vulkan', state: 'available', recommended: true, size: 51e6 },
+        ]),
+      ],
+    } as unknown as Store['state']['backend'],
+    envs: [{ plugin: 'ComfyUI', id: 'torch', name: '运行环境', state: 'absent', previous: false, bytes: 3e9 }],
+  })
+  const shown = mount(<Engines store={store} />)
+  // The empty 云端平台 part below has its own primary action.
+  const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
+  expect([shown.text().indexOf('sd.cpp') < shown.text().indexOf('ComfyUI'), installs.map((c) => c.includes('primary'))]).toEqual([
+    true,
+    [true, false],
+  ])
+})
+
+/** The place with one cloud platform that runs two models, its key saved and standing as `b` says. */
+const platformWith = (b: Partial<BackendSummary>) =>
+  place({ cloud: true, modelCount: 2, ...b }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: true }])
+
+it.each<[string, Partial<BackendSummary>]>([
+  ['the last check could not reach', { key: { state: 'unknown', reason: '无法连接平台', offline: true } }],
+  ['the kernel is checking the key of', { checking: true }],
+])('a platform %s does not say it can run its models', (_, b) => {
+  expect(platformWith(b).text()).not.toContain('可运行')
+})
+
+it('a key check that cannot reach the platform says so, though the card still shows the refusal it had', async () => {
+  vi.mocked(toast).mockClear()
+  vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'unknown', reason: '无法连接平台', offline: true })
+  const shown = platformWith({ name: '甲平台', key: { state: 'invalid', reason: 'API 密钥无效' } })
+  await shown.click('检查密钥')
+  expect([vi.mocked(toast).mock.calls, shown.text().includes('密钥无效')]).toEqual([[['连不上「甲平台」，没能重新检查密钥']], true])
 })
 
 it('an engine no build of which runs on this machine greys 安装 in place with 不支持 and why, and still lists its builds', async () => {
