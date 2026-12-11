@@ -1089,7 +1089,9 @@ describe('disabling and deleting a member', () => {
     expect((await callGateway(url, owner, 'members.disable', id)).status).toBe(200)
     expect((await callGateway(url, cookie, 'me')).status).toBe(401)
     expect(await workerCalls()).toContainEqual({ name: 'cancelAccount', args: [id] })
-    expect(await heard(/^\/p\/([0-9a-f]{16})\/$/.exec(home)![1]!)).toContainEqual({ type: 'cancelAccount', account: id })
+    // The kernels are told without an answer, so what a kernel heard is read once it has written it.
+    const project = /^\/p\/([0-9a-f]{16})\/$/.exec(home)![1]!
+    await vi.waitFor(async () => expect(await heard(project)).toContainEqual({ type: 'cancelAccount', account: id }))
   })
 
   it.each(['members.disable', 'members.delete'])('refuses %s of the owner', async (call) => {
