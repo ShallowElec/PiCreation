@@ -110,7 +110,8 @@ export class Navigation {
    * Glides to show `rect` whole and, once there, calls `arrived` and makes the picture or frame `pulse` flash once;
    * neither happens if the glide is cut short. It shows it in the part of the window the inspector leaves free while
    * the inspector is open, or, with `inspector`, will be once there, as when what is shown is selected on arrival; and
-   * right of a panel open at the left edge. With `whole`, in the whole window, whatever is open over it.
+   * right of a panel open at the left edge, unless the room left there would show it at less than half the size it
+   * has without the panel. With `whole`, in the whole window, whatever is open over it.
    */
   goTo(
     rect: Rect,
@@ -119,9 +120,15 @@ export class Navigation {
     const { viewport, insets } = this.#view
     const right = clearOfPanel(viewport, FLUSH, !o.whole && (o.inspector ?? insets.inspector) ? inspectorRest(viewport) : null)
     const left = o.whole ? 0 : Math.max(0, Math.min(insets.left - right.x, right.w))
-    const area = { ...right, x: right.x + left, w: right.w - left }
-    const fitted = fit(rect, area, o.pad ?? PAD, o.maxZoom ?? 1)
-    const target = { ...fitted, x: fitted.x + area.x, y: fitted.y + area.y }
+    // The padding never takes more than half the width, or a narrow area would leave what it shows a speck.
+    const fitIn = (area: Rect): Camera => {
+      const fitted = fit(rect, area, Math.max(0, Math.min(o.pad ?? PAD, area.w / 4)), o.maxZoom ?? 1)
+      return { ...fitted, x: fitted.x + area.x, y: fitted.y + area.y }
+    }
+    const under = fitIn(right)
+    const beside = fitIn({ ...right, x: right.x + left, w: right.w - left })
+    // The left panel only covers the window's bottom-left: overlapping it beats shrinking what is shown below half.
+    const target = beside.z >= under.z / 2 ? beside : under
     const { pulse, arrived } = o
     this.#jump(target, () => {
       arrived?.()

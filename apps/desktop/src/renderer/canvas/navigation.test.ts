@@ -104,6 +104,19 @@ it('a fit shows what it goes to right of a panel open at the left edge', () => {
   expect({ left: view.camera.x + A.x * z, right: view.camera.x + (A.x + A.w) * z }).toEqual({ left: 580, right: 880 })
 })
 
+// The search panel reaches to x 444; a hit is shown with 200 px round it and the inspector opening, 336 px wide.
+it.each<[string, number, number, boolean]>([
+  ['right of the panel with less padding in a 1280 px window', 1280, 0.78125, true],
+  ['over the panel rather than at under half its size in a 1100 px window', 1100, 1.19375, false],
+])('a fit by a left panel stays readable: %s', (_, w, z, clear) => {
+  const { view, nav } = setup()
+  view.viewport = { w, h: 800 }
+  view.insets.left = 444
+  nav.goTo({ x: 0, y: 0, w: 320, h: 200 }, { pad: 200, maxZoom: 1.5, inspector: true })
+  expect(view.camera.z).toBeCloseTo(z)
+  expect(view.camera.x >= 444).toBe(clear)
+})
+
 describe('camera history', () => {
   type Step = 'jumpB' | 'jumpC' | 'pan' | 'nudge' | 'zoom' | 'back' | 'forward' | 'settle' | 'land'
   // A pan moves the camera 700 px right of A, which brings the window's middle round here.
