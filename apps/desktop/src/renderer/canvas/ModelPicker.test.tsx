@@ -149,6 +149,91 @@ it('the model picked, and it alone, carries ✓', () => {
   expect({ checks: text.split('✓').length - 1, after: text.indexOf('✓') > text.indexOf('Nimbus') }).toEqual({ checks: 1, after: true })
 })
 
+/** Model `m` on platform `b`, whose key is `key`, and on platform `c`, which is as `c` says. */
+const onTwo = (key: BackendSummary['key'], c: Partial<BackendSummary>): BackendInfo => {
+  const info = offeredBy({ cloud: true, key })
+  return {
+    ...info,
+    models: [...info.models, { ...info.models[0]!, backend: 'c' }],
+    backends: [...info.backends, { id: 'c', name: '平台', plugin: 'q', ready: true, offers, cloud: true, ...c }],
+  }
+}
+
+it.each<[string, string, Partial<BackendSummary>]>([
+  ['not reached by the last check', '未连接', { key: { state: 'unknown', offline: true } }],
+  ['ready', '云端', {}],
+])('a model whose other platform refused its key and whose one left is %s says %s, never 2 个位置', (_, says, c) => {
+  const text = modelMenu(onTwo({ state: 'invalid', reason: '401' }, c), '').text()
+  expect({ says: text.includes(says), counted: text.includes('2 个位置') }).toEqual({ says: true, counted: false })
+})
+
+it.each<[string, () => ReturnType<typeof mount>]>([
+  ['the model picker', () => modelMenu(offeredBy({ cloud: true, key: { state: 'invalid', reason: '401' } }), 'm')],
+  [
+    'the chooser of where it runs',
+    () => {
+      const info = onTwo({ state: 'invalid', reason: '401' }, {})
+      return mount(
+        <PlaceChooser
+          store={storeOf(info)}
+          info={info}
+          doc={{ nodes: {}, edges: {} }}
+          library={[]}
+          gpu={{ devices: [], holders: [], others: [], pressure: 'ok' }}
+          model="m"
+          tier=""
+          ask
+          choose={() => undefined}
+          onKeys={() => undefined}
+        />,
+      )
+    },
+  ],
+])('a key the platform refused is changed, not filled in, from %s', (_, page) => {
+  const said = page().said()
+  expect({ change: said.includes('更换密钥'), fill: said.includes('填写密钥') }).toEqual({ change: true, fill: false })
+})
+
+it('a platform’s models, which name no family, are listed under 云端, never 其他', () => {
+  const info = offeredBy({})
+  const cloud = { id: 'p', name: 'Platform', plugin: 'p', ready: true, offers, cloud: true, key: { state: 'valid' } }
+  const models = [
+    { ...info.models[0]!, family: 'sdxl' },
+    ...['Kontext', 'Seedream'].map((name) => ({ id: name, name, backend: 'p', tiers: [''], capabilities: ['text-to-image'] })),
+  ]
+  const text = modelMenu({ ...info, models, backends: [...info.backends, cloud] } as BackendInfo, '').text()
+  expect({ cloud: text.indexOf('云端') < text.indexOf('Kontext'), other: text.includes('其他') }).toEqual({ cloud: true, other: false })
+})
+
+it('the chooser of where a picture runs tells the time its check says there, and marks that place with ✓', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 40 })
+  const info = { ...offeredBy({}), runsOn: { m: 'b' } }
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, info)
+  const store = storeOf(info, {
+    n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '海', recipe, results: [], current: 0, size: 320 } },
+  })
+  const page = mount(
+    <PlaceChooser
+      store={store}
+      info={info}
+      doc={store.state.doc}
+      library={[]}
+      gpu={{ devices: [], holders: [], others: [], pressure: 'ok' }}
+      model="m"
+      node="n"
+      tier=""
+      ask={false}
+      choose={() => undefined}
+      onKeys={() => undefined}
+    />,
+  )
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const text = page.text()
+  expect({ time: text.includes('约 40 秒'), checked: text.indexOf('✓') > text.indexOf('引擎') }).toEqual({ time: true, checked: true })
+})
+
 it('a model on a platform the last check did not reach stays a choice, and says 未连接 where it says 云端', () => {
   const page = modelMenu(offeredBy({ cloud: true, key: { state: 'unknown', offline: true } }), '')
   const row = page.tagged('button').find((a) => a['aria-label'] === 'M')

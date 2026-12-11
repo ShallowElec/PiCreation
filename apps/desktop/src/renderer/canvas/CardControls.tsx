@@ -469,12 +469,15 @@ export function TaskModelChoice({
 export function PlaceChoice({
   store,
   model,
+  node,
   refs,
   tier,
   close,
 }: {
   store: Store
   model: string
+  /** The picture whose 运行于 this is, whose check tells the time where it runs (PlaceChooser). */
+  node?: string | undefined
   refs?: Recipe['refs']
   tier: string
   close(): void
@@ -484,6 +487,7 @@ export function PlaceChoice({
     <PlaceChooser
       {...reads}
       model={model}
+      {...(node === undefined ? {} : { node })}
       {...(refs && { refs })}
       tier={tier}
       ask={placeOf(reads.info, model) === undefined}
@@ -530,10 +534,13 @@ export function ModelChip({
 export function PlaceChip({
   store,
   recipe,
+  node,
   choosing,
 }: {
   store: Store
   recipe: Recipe
+  /** The picture whose recipe it is; none for several at once, or one not made yet. */
+  node?: string | undefined
   choosing?: readonly [boolean, (open: boolean) => void] | undefined
 }) {
   const backend = useStore(store, (s) => s.backend)
@@ -550,7 +557,7 @@ export function PlaceChip({
       wide
       {...(choosing ? { shown: choosing } : {})}
     >
-      {(close) => <PlaceChoice store={store} model={recipe.model} refs={recipe.refs} tier={recipe.tier} close={close} />}
+      {(close) => <PlaceChoice store={store} model={recipe.model} node={node} refs={recipe.refs} tier={recipe.tier} close={close} />}
     </Chip>
   )
 }
@@ -623,6 +630,7 @@ export function ControlRow({
   settingsText,
   locked = false,
   runText,
+  node,
 }: {
   store: Store
   edit: RecipeEdit
@@ -642,6 +650,8 @@ export function ControlRow({
   /** What ⚙ says beside its icon, as a new picture's 对比 N, which widens it by its words and ⌄. */
   settingsText?: string | undefined
   locked?: boolean
+  /** The picture whose row it is; none for one not made yet. */
+  node?: string
 }) {
   const backend = useStore(store, (s) => s.backend)
   const model = backend.models.find((m) => m.id === recipe.model)
@@ -653,7 +663,7 @@ export function ControlRow({
   const shared = (
     <span className="card2d-shared">
       <ModelChip store={store} edit={edit} recipe={recipe} />
-      {placed && <PlaceChip store={store} recipe={recipe} choosing={choosing} />}
+      {placed && <PlaceChip store={store} recipe={recipe} node={node} choosing={choosing} />}
     </span>
   )
   const count = (
@@ -796,6 +806,7 @@ export function SoloControls({
       store={store}
       edit={act.pictureEdit(store, id)}
       recipe={recipe}
+      node={id}
       w={w}
       run={<RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} />}
       apart={

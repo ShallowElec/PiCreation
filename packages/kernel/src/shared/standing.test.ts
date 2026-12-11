@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BackendInfo, BackendSummary, EnvInfo, KeyCheck } from './api'
 import type { LibraryModel } from './models'
-import { modelStanding, newPictureRecipe, placeBlocker, unreached } from './standing'
+import { modelStanding, modelUnreached, newPictureRecipe, placeBlocker, unreached } from './standing'
 
 const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 
@@ -29,6 +29,19 @@ it.each<[string, Partial<BackendSummary>, Pick<EnvInfo, 'plugin' | 'state'>[], s
 ])('a model on %s stands as its engine or platform does', (_, backend, envs, state, away) => {
   const info = offeredBy(backend)
   expect({ state: placeBlocker(info, envs, 'm', 'b')?.state, away: !!unreached(info, 'b') }).toEqual({ state, away })
+})
+
+it.each<[string, KeyCheck, string | undefined]>([
+  ['offline', { state: 'unknown', offline: true }, '上次检查连不上「BFL」'],
+  ['ready', { state: 'valid' }, undefined],
+])('a model on a platform that refused its key and on one %s stands as the other does', (_, bfl, why) => {
+  const platform = (id: string, key: KeyCheck) => ({ id, name: id.toUpperCase(), plugin: id, ready: true, cloud: true, offers, key })
+  const info: BackendInfo = {
+    models: ['fal', 'bfl'].map((backend) => ({ id: 'kontext', name: 'Kontext', backend, tiers: [], capabilities: ['text-to-image'] })),
+    backends: [platform('fal', { state: 'invalid', reason: '401' }), platform('bfl', bfl)],
+    runsOn: {},
+  }
+  expect(modelUnreached(info, 'kontext')).toBe(why)
 })
 
 it('a file no installed engine runs offers first the engine with a build recommended for this machine, as without NVIDIA', () => {
