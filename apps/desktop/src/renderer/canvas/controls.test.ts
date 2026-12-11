@@ -49,6 +49,14 @@ it.each([
     { x: 928, top: 584, height: 300 },
   ],
   [
+    'beside its bar lifted whole, though two rows fit under its chip, when it is shorter than half the window',
+    box(500, 780, 560, 804),
+    box(400, 700, 920, 880),
+    MENU,
+    DESKTOP,
+    { x: 928, top: 584, height: 300 },
+  ],
+  [
     'beside its bar low in the window, with room to grow only down to the window’s bottom',
     box(500, 560, 560, 584),
     box(400, 300, 920, 600),
