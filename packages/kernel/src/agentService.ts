@@ -562,7 +562,7 @@ export class AgentService {
 
   async #run(running: Running, text: string, choice: Choice): Promise<void> {
     const { turn, session, conversation } = running
-    let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail'>
+    let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail' | 'failure'>
     const stopped = (reply: string): Pick<Ended, 'outcome' | 'reply' | 'message'> =>
       running.capped ? { outcome: 'capped', reply, message: CAPPED } : { outcome: 'aborted', reply }
     try {
@@ -607,12 +607,22 @@ export class AgentService {
    * How a turn whose model request failed ends: in words for the person, with what the provider said kept for 明细. A
    * login refused marks the provider's row until the person logs in again.
    */
-  async #failed(account: string, id: string, summary: TurnSummary): Promise<Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail'>> {
+  async #failed(
+    account: string,
+    id: string,
+    summary: TurnSummary,
+  ): Promise<Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail' | 'failure'>> {
     const person = this.#person(account)
     const provider = (await person.models.status()).find((p) => p.id === id)
     if (summary.failure === 'key') person.refused.add(id)
     const message = failedText(summary, provider?.name ?? id, provider?.loggedIn === 'oauth')
-    return { outcome: 'error', reply: summary.text, message, ...(summary.error ? { detail: summary.error } : {}) }
+    return {
+      outcome: 'error',
+      reply: summary.text,
+      message,
+      ...(summary.error ? { detail: summary.error } : {}),
+      ...(summary.failure ? { failure: summary.failure } : {}),
+    }
   }
 
   /**

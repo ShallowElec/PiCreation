@@ -1,7 +1,8 @@
 /**
  * A turn's receipt, above the prompt line: how the turn ended and what it spent, how many pictures it made and
  * changed, the model's last reply, 撤销这一轮 when it changed anything, the way on from how it ended (调整上限 for one
- * that reached its cap, 重试 for one that failed), and 明细, which unfolds the turn's actions upward as the ledger has
+ * that reached its cap, 重试 for one that failed but for a login refused, which fails again until the login is changed
+ * where its message leads), and 明细, which unfolds the turn's actions upward as the ledger has
  * them, each with what it was done to and what it cost, and what the model's provider said of a failed request. Below
  * the turn's line, each provider plugin an agent wrote that needs repair, with 让 Agent 修复.
  */
@@ -132,7 +133,7 @@ export function ReceiptCard({
             调整上限
           </button>
         )}
-        {receipt.outcome === 'error' && onRetry && (
+        {receipt.outcome === 'error' && receipt.failure !== 'key' && onRetry && (
           <button className="link" onClick={onRetry}>
             重试
           </button>
