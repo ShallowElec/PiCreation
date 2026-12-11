@@ -67,6 +67,7 @@ import {
   othersOf,
   OutputItems,
   outputsOf,
+  phaseOf,
   type QueuePlace,
   SeedItems,
   SizeItems,
@@ -217,7 +218,7 @@ function RunBadge({ run, queue, count }: { run: RunState | undefined; queue: Que
   const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? Math.ceil(run.etaSeconds) : null
   return (
     <span className="card2d-state running">
-      {run.phase ?? '生成中'}
+      {phaseOf(run)}
       {count > 1 && (
         <span className="card2d-eta" data-tip={`数量 ${count}`}>
           ×{count}

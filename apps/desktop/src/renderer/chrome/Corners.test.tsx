@@ -133,14 +133,23 @@ it.each([
   [4, '×4'],
   [1, null],
 ])('a queue row of a run that makes %i says how many with a badge: %s', async (count, badge) => {
-  const page = queued(count, { node: 'n1', state: 'running', progress: 0.5 })
+  const page = queued(count, { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 })
   await page.click('队列：1 项生成中')
   expect(/×\d+/.exec(page.text())?.[0] ?? null).toBe(badge)
 })
 
+it.each([
+  [{ index: 1, count: 2 }, '2/2'],
+  [{ index: 0, count: 1 }, null],
+])('a queue row of a run of edit steps at %o shows which step it is on with a badge: %s', async (step, badge) => {
+  const page = queued(1, { node: 'n1', state: 'running', kind: 'steps', progress: 0.5, step })
+  await page.click('队列：1 项生成中')
+  expect(/\d+\/\d+/.exec(page.text())?.[0] ?? null).toBe(badge)
+})
+
 it('the queue closes once its last run has left it', async () => {
   let store: Store | undefined
-  const page = queued(1, { node: 'n1', state: 'running', progress: 0.5 }, (s) => (store = s))
+  const page = queued(1, { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }, (s) => (store = s))
   await page.click('队列：1 项生成中')
   await page.settle(() => store?.set({ runs: new Map() }))
   expect(page.text()).not.toContain('队列为空')

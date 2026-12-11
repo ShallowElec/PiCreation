@@ -390,11 +390,27 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
   const result = currentResult(p)
   if (!result) return 'empty'
   if (!result.made) return 'fresh'
-  // How many a run makes is no part of any one result: asking for more next time leaves this one as it was made.
-  const recipe = !equal({ ...result.made.recipe, count: 0 }, { ...runRecipe(doc, node, p.recipe), count: 0 })
-  const key = (i: { role: string; node: string; asset: string | null }) => `${i.role}|${i.node}|${i.asset ?? ''}`
-  const inputs = !equal(currentInputs(doc, node).map(key).sort(), result.made.inputs.map(key).sort())
+  const was = madeFrom(result.made.recipe, result.made.inputs)
+  const now = madeFrom(runRecipe(doc, node, p.recipe), currentInputs(doc, node))
+  const recipe = !equal(was.recipe, now.recipe)
+  const inputs = !equal(was.inputs, now.inputs)
   return recipe && inputs ? 'stale-both' : recipe ? 'stale-recipe' : inputs ? 'stale-inputs' : 'fresh'
+}
+
+/**
+ * What a picture is made from, to compare with what it was made from another time: its recipe as it runs (`runRecipe`)
+ * and its inputs. How many a run makes is no part of any one result, as asking for more next time leaves this one as
+ * it was made, and the inputs count in no order.
+ */
+export const madeFrom = (recipe: Recipe, inputs: readonly { role: string; node: string; asset: string | null }[]) => ({
+  recipe: { ...recipe, count: 0 },
+  inputs: inputs.map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`).sort(),
+})
+
+/** What picture `node` is made from as it is now (`madeFrom`); undefined for one that is not made from a recipe. */
+export function madeNow(doc: ProjectDocument, node: string): ReturnType<typeof madeFrom> | undefined {
+  const p = readImage(doc.nodes[node])
+  return p?.recipe ? madeFrom(runRecipe(doc, node, p.recipe), currentInputs(doc, node)) : undefined
 }
 
 export const outputName: Record<MediaKind, string> = { image: '图片', video: '视频', audio: '声音' }

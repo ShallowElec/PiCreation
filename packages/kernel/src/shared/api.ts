@@ -178,19 +178,28 @@ export interface FailedStep {
   call: StepCallRecord
 }
 
+/**
+ * A picture's run: `kind` is what it does, making the picture or running its edit steps. A failed one is listed only
+ * while the picture is still made from what that run was (`madeFrom`): once its recipe or inputs change, the failure
+ * says nothing of a run of it now, and an undo that brings them back lists it again. Edit steps keep their failure
+ * (`step`) whatever changes, and a page tells by the step whether it still holds.
+ */
 export type RunState =
   /** `cost` is about what a priced run will cost, and once it has made something, what it has spent so far. */
-  | { node: string; state: 'queued'; cost?: Cost }
+  | { node: string; state: 'queued'; kind: RunKind; cost?: Cost }
   /**
-   * `phase` is what the backend is doing, in words, e.g. 加载模型. `preview` counts the previews so far; the newest is
-   * at `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
+   * `phase` is what the backend is doing, in words, e.g. 加载模型. `step` is, for a run of edit steps, the one under way,
+   * counting from 0, of the `count` the run goes through. `preview` counts the previews so far; the newest is at
+   * `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
    * `machine` the remote machine a run is on, by id, which pages tell from its state while the connection is lost.
    */
   | {
       node: string
       state: 'running'
+      kind: RunKind
       progress: number
       phase?: string
+      step?: { index: number; count: number }
       etaSeconds?: number
       preview?: number
       cost?: Cost

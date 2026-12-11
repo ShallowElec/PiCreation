@@ -53,14 +53,18 @@ export function RunStatus({
       {away ? (
         <Away m={away} submitting={run?.state === 'running' && run.phase === AWAY_SUBMITTING} />
       ) : (
-        <span className={`${className}${status?.bad ? ' bad' : ''}`}>
-          {status &&
-            (status.progress === undefined ? (
-              <SettingsText store={store} text={status.text} model={model} />
-            ) : (
-              <Meter value={status.progress} label={status.text} valueText={`${Math.round(status.progress * 100)}%`} progress />
-            ))}
-        </span>
+        <>
+          {/* A badge, not a 「失败：」 before the words: a backend's own message has colons of its own. */}
+          {status?.failed && <Status tone="danger">失败</Status>}
+          <span className={`${className}${status?.bad ? ' bad' : ''}`}>
+            {status &&
+              (status.progress === undefined ? (
+                <SettingsText store={store} text={status.text} model={model} />
+              ) : (
+                <Meter value={status.progress} label={status.text} valueText={`${Math.round(status.progress * 100)}%`} progress />
+              ))}
+          </span>
+        </>
       )}
       {status?.eta !== undefined && (
         <Stat label="剩余" mono>

@@ -324,7 +324,7 @@ describe('EditSteps.run', () => {
     ])
   })
 
-  it('reports progress as the share of all the steps, named by the step, whatever the plugin reports', async () => {
+  it('reports progress as the share of all the steps, which step it is and the phase as the plugin says it, whatever the plugin reports', async () => {
     const reported: unknown[] = []
     const run: Handler = (args, options) => {
       options?.progress?.('progress', null)
@@ -337,10 +337,11 @@ describe('EditSteps.run', () => {
       progress: (p) => reported.push(p),
       store: storing(),
     })
+    const second = { index: 1, count: 2 }
     expect(reported.slice(3)).toEqual([
-      { phase: '抠图 · 2/2', fraction: 0.5 },
-      { phase: '抠图 · 2/2', fraction: 0.5 },
-      { phase: '抠图 · 2/2 · 分析', fraction: 0.75 },
+      { fraction: 0.5, step: second },
+      { fraction: 0.5, step: second },
+      { phase: '分析', fraction: 0.75, step: second },
     ])
   })
 

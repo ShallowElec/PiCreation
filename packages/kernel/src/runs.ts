@@ -2,7 +2,7 @@
  * The run queue: one run at a time, in the order asked. A run takes its node's recipe and inputs as they are when it
  * is queued, so editing a node while it waits makes the result arrive already out of date, which is what happened.
  */
-import type { Actor } from '@picreation/core'
+import { equal, type Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
@@ -64,6 +64,11 @@ export interface RunHooks {
   job(node: string, kind: RunKind, origin?: RunOrigin): Run | string
   changed(runs: RunState[]): void
   /**
+   * What a generation of `node` is made from now, compared deeply (`madeFrom`): a failed generation keeps what it was
+   * made from, and is listed only while that is still so. None for a node not made from anything.
+   */
+  madeFrom?(node: string): unknown
+  /**
    * Refuses to start a run whose origin names no account, as a server's queue does: what it spends would be put down to
    * nobody, and weighed against nobody's budget.
    */
@@ -77,8 +82,21 @@ interface Job {
   /** Its place in the order runs were queued in, which tells it from the node's runs before and after it. */
   seq: number
   origin?: RunOrigin
+  /** For a generation, what its node was made from when it was queued (`RunHooks.madeFrom`). */
+  from?: unknown
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
   cost?: { cost: Cost; spent: boolean }
+}
+
+/** A run that failed: what it did, why, its place in the queue's order, what fixes it, and the step it stopped on. */
+interface Failure {
+  kind: RunKind
+  message: string
+  seq: number
+  fixes: Fix[]
+  step?: FailedStep
+  /** For a generation, what its node was made from (`RunHooks.madeFrom`). */
+  from?: unknown
 }
 
 /** Where one run is: waiting, under way, ended with an error, or over, having made what it made or been cancelled. */
@@ -97,7 +115,9 @@ interface Running {
 export class RunQueue {
   readonly #hooks: RunHooks
   readonly #waiting: Job[] = []
-  readonly #failed = new Map<string, { kind: RunKind; message: string; seq: number; fixes: Fix[]; step?: FailedStep }>()
+  readonly #failed = new Map<string, Failure>()
+  /** The nodes of the failures `states` last listed, to tell whether a change to the document lists other ones. */
+  #listed = ''
   /** The newest run queued for each node, kept once it ends. */
   readonly #latest = new Map<string, number>()
   readonly #listeners = new Set<() => void>()
@@ -115,8 +135,10 @@ export class RunQueue {
       states.push({
         node: job.node,
         state: 'running',
+        kind: job.kind,
         progress: progress.fraction,
         ...(progress.phase ? { phase: progress.phase } : {}),
+        ...(progress.step ? { step: progress.step } : {}),
         ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
         ...(preview ? { preview: preview.count } : {}),
         ...(job.cost ? { cost: job.cost.cost } : {}),
@@ -124,8 +146,9 @@ export class RunQueue {
         ...(progress.machine ? { machine: progress.machine } : {}),
       })
     }
-    for (const job of this.#waiting) states.push({ node: job.node, state: 'queued', ...(job.cost ? { cost: job.cost.cost } : {}) })
-    for (const [node, { kind, message, fixes, step }] of this.#failed)
+    for (const job of this.#waiting)
+      states.push({ node: job.node, state: 'queued', kind: job.kind, ...(job.cost ? { cost: job.cost.cost } : {}) })
+    for (const [node, { kind, message, fixes, step }] of this.#holding())
       states.push({
         node,
         state: 'failed',
@@ -135,6 +158,20 @@ export class RunQueue {
         ...(step ? { step } : {}),
       })
     return states
+  }
+
+  /** The failures that still hold, each while its node is made from what its run was (`RunHooks.madeFrom`). */
+  #holding(): [string, Failure][] {
+    return [...this.#failed].filter(([node, { from }]) => from === undefined || equal(from, this.#hooks.madeFrom?.(node)))
+  }
+
+  /**
+   * Lists the runs again when a change to the document has put a failure out of date, or an undo brought one back.
+   * Called after each change to the document.
+   */
+  recheck(): void {
+    const listed = this.#holding().map(([node]) => node)
+    if (listed.join('\n') !== this.#listed) this.#changed()
   }
 
   /** Fix `index` of those `node`'s failed run offers; undefined once it runs again, or for no such fix. */
@@ -156,18 +193,24 @@ export class RunQueue {
       if (this.#has(node)) continue
       this.#failed.delete(node)
       const seq = this.#next(node)
+      const from = kind === 'generate' ? this.#hooks.madeFrom?.(node) : undefined
       const run = this.#hooks.job(node, kind, origin)
-      if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [] })
-      else this.#waiting.push({ node, run, kind, seq, ...(origin ? { origin } : {}) })
+      const made = from === undefined ? {} : { from }
+      if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
+      else this.#waiting.push({ node, run, kind, seq, ...(origin ? { origin } : {}), ...made })
     }
     this.#changed()
     this.#pump()
   }
 
-  /** Queues a generation made elsewhere, such as one picked up after a restart, unless the node already has a run. */
-  add(node: string, run: Run, origin?: RunOrigin): void {
+  /**
+   * Queues a generation made elsewhere, such as one picked up after a restart, unless the node already has a run; `from`
+   * is what it is made from (`RunHooks.madeFrom`).
+   */
+  add(node: string, run: Run, origin?: RunOrigin, from?: unknown): void {
     if (this.#has(node)) return
-    this.#waiting.push({ node, run, kind: 'generate', seq: this.#next(node), ...(origin ? { origin } : {}) })
+    const made = from === undefined ? {} : { from }
+    this.#waiting.push({ node, run, kind: 'generate', seq: this.#next(node), ...(origin ? { origin } : {}), ...made })
     this.#changed()
     this.#pump()
   }
@@ -244,7 +287,9 @@ export class RunQueue {
   }
 
   #changed(): void {
-    this.#hooks.changed(this.states())
+    const states = this.states()
+    this.#listed = states.flatMap((s) => (s.state === 'failed' ? [s.node] : [])).join('\n')
+    this.#hooks.changed(states)
     for (const listener of this.#listeners) listener()
   }
 
@@ -274,6 +319,7 @@ export class RunQueue {
             message: error instanceof Error ? error.message : String(error),
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],
+            ...(job.from === undefined ? {} : { from: job.from }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),
           })
       })

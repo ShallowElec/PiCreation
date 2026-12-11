@@ -32,9 +32,9 @@ const picture = (id: string, model: string): NodeRecord => ({
 const nodes = { local: picture('local', 'moss-image'), cloud: picture('cloud', 'seedream') }
 
 it.each<[string, RunState[], boolean]>([
-  ['a local model running', [{ node: 'local', state: 'running', progress: 0.3 }], true],
-  ['a cloud model running', [{ node: 'cloud', state: 'running', progress: 0.3 }], false],
-  ['a local model only queued', [{ node: 'local', state: 'queued' }], false],
+  ['a local model running', [{ node: 'local', state: 'running', kind: 'generate', progress: 0.3 }], true],
+  ['a cloud model running', [{ node: 'cloud', state: 'running', kind: 'generate', progress: 0.3 }], false],
+  ['a local model only queued', [{ node: 'local', state: 'queued', kind: 'generate' }], false],
   ['no run', [], false],
 ])('says whether the GPU is busy with %s', (_, runs, busy) => {
   expect(isLocalGpuBusy(runs, nodes, info)).toBe(busy)
