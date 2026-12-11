@@ -18,7 +18,7 @@ import { Again, IconButton, Off, Play, Trash, Undo } from '../../icons'
 import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
-import { Chip, CountBadge, Stat, StatusDot } from '../../ui/labels'
+import { Chip, Stat, StatusDot } from '../../ui/labels'
 import { listedToken, TokenList, type ListedToken } from '../settings/ExternalAgents'
 import { bytes, Foot, Group, Row, timeLeft } from '../settings/primitives'
 import { PairCode } from '../settings/Remote'
@@ -89,9 +89,7 @@ export function Members({ store }: { store: Store }) {
                     {m.invited && <Chip tone="info">待接受</Chip>}
                   </span>
                   <span className="library-facts">
-                    <Stat label="设备">
-                      <CountBadge count={m.devices.length} />
-                    </Stat>
+                    <Stat label="设备">{m.devices.length}</Stat>
                     {typeof use === 'object' && use && <Usage m={m} use={use} />}
                     {m.disk !== undefined && (
                       <Stat label="占用空间" mono>

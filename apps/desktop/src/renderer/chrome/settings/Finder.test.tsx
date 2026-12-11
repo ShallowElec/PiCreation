@@ -1,4 +1,4 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
 import { expect, it, vi } from 'vitest'
@@ -25,7 +25,18 @@ const keys = vi.hoisted(() => {
   return keys
 })
 
-const SECTIONS = sectionsOf([], [...ROLES.owner])
+/** A section a plugin declares, which lives on its page in 插件. */
+const NOTES: Contribution<'settingsSections'> = {
+  plugin: 'test.notes',
+  version: '1.0.0',
+  enabled: true,
+  builtIn: false,
+  kind: 'settingsSections',
+  id: 'notes',
+  data: { name: '便签', group: '扩展', intro: '便签的设置。', fields: [] },
+}
+
+const SECTIONS = sectionsOf([NOTES], [...ROLES.owner])
 
 /** The settings place, its search above its section list, on a page whose token is its owner's. */
 function settings(sections: readonly SectionDef[] = SECTIONS) {
@@ -34,7 +45,23 @@ function settings(sections: readonly SectionDef[] = SECTIONS) {
   const session = {
     document: { nodes: {}, edges: {} },
     runs: [],
-    plugins: { plugins: [], problems: [] },
+    plugins: {
+      plugins: [
+        {
+          id: 'test.notes',
+          name: '便签',
+          version: '1.0.0',
+          dir: '',
+          builtIn: false,
+          enabled: true,
+          state: 'idle',
+          settings: [],
+          credentials: [],
+          processes: [],
+        },
+      ],
+      problems: [],
+    },
     contributions: { entries: [] },
     backend: { backends: [], models: [] },
     principal: { scopes: [...ROLES.owner] },
@@ -77,16 +104,16 @@ it.each([
 
 it('Escape on a page a search result opened in another place goes back to the search and its results', async () => {
   const { page, store, finder, press } = settings()
-  await page.type('搜索设置', '外部')
-  await page.click('外部 Agent插件')
+  await page.type('搜索设置', '便签的设置')
+  await page.click('便签插件')
   const at = store.state.place
-  expect(at.section).toBe('external-agents')
+  expect(at.section).toBe('test.notes.notes')
   page.show(<PluginsPlace store={store} where={at} sections={sectionsAt(at, SECTIONS).list} />)
   await page.settle()
   await press('Escape', {})
   expect(store.state.place.place).toBe('settings')
   page.show(finder())
-  expect(page.said()).toContain('外部 Agent插件')
+  expect(page.said()).toContain('便签插件')
 })
 
 it('settings opened again after the canvas, by way of another place, show their sections and not the last search', async () => {

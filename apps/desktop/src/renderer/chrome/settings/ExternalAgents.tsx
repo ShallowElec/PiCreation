@@ -14,9 +14,9 @@ import { SERVER_TOKENS_VERSION, type AgentTokenRequest, type LocalPort } from '.
 import * as act from '../../actions'
 import { download } from '../../actions/files'
 import { api } from '../../bridge'
-import { Choice } from '../../canvas/controls'
+import { Choice, Chip as MenuChip, MenuItem } from '../../canvas/controls'
 import { gateway, pageProject, selfSigned } from '../../gateway'
-import { Close, IconButton } from '../../icons'
+import { IconButton, Revoke } from '../../icons'
 import { loopback } from '../LanShare'
 import { isEnter } from '../../keys'
 import { useStay } from '../../modal'
@@ -27,7 +27,7 @@ import { toast } from '../../toast'
 import { Switch } from '../../ui/inputs'
 import { Chip, Unavailable } from '../../ui/labels'
 import { PortTaken, useLocalPort } from './LocalConnection'
-import { httpConfig, mcpConfig, type HttpClient, type McpClient } from './mcpConfig'
+import { httpConfig, mcpConfig, projectServer, type HttpClient, type McpClient } from './mcpConfig'
 import { Group, Row, typedAmount } from './primitives'
 import { When } from './Remote'
 import { SettingsText } from './sections'
@@ -84,7 +84,13 @@ export function ExternalAgents({ store }: { store: Store }) {
   const kept = KEPT[useStore(store, (s) => (s.server ? 'server' : 'local'))]
   const [tokens, setTokens] = useState<ListedToken[]>([])
   const refresh = useCallback(() => void kept.list().then(setTokens, act.failed), [kept])
-  useEffect(refresh, [refresh])
+  // A token is used from another window, the agent client's, so the list reads again as the person comes back to this
+  // one, and says when each was last used; the section shown again reads anew as it mounts.
+  useEffect(() => {
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [refresh])
   return (
     <>
       {/* Where the settings search leads to the making of a token and to those given out (settingsIndex.ts). */}
@@ -142,7 +148,7 @@ export function TokenList({ tokens, revoke }: { tokens: ListedToken[]; revoke(id
             </span>
           ) : (
             <IconButton label="撤销" small onClick={() => setRevoking(t.id)}>
-              <Close size={16} />
+              <Revoke />
             </IconButton>
           )}
         </li>
@@ -243,8 +249,10 @@ function NewToken({ store, create: make, made }: { store: Store; create(request:
     setName('')
     setCreated({ name: name.trim(), ...answer })
   }
-  // The kernel refuses a token without a name, which would only be said after the native confirmation.
+  // The kernel refuses a token without a name, which would only be said after the native confirmation. Greyed with a
+  // tip rather than `disabled`, which would keep the tip that says why from the pointer and the keyboard.
   const named = name.trim() !== ''
+  const unnamed = named ? undefined : '先填写名称'
   const submit = () => {
     if (named) void create().catch(act.failed)
   }
@@ -256,7 +264,7 @@ function NewToken({ store, create: make, made }: { store: Store; create(request:
           className="pref-input"
           value={name}
           maxLength={64}
-          placeholder="Claude Code"
+          placeholder="例如 Claude Code"
           aria-label="令牌名称"
           onChange={(e) => setName(e.currentTarget.value)}
           onKeyDown={(e) => isEnter(e) && submit()}
@@ -282,7 +290,13 @@ function NewToken({ store, create: make, made }: { store: Store; create(request:
         <Switch checked={elicit} label="客户端确认" onChange={setElicit} />
       </Row>
       <Row label="访问令牌" note="创建后只显示一次。">
-        <button className="link" disabled={!named} onClick={submit}>
+        <button
+          className={named ? 'link' : 'link unavailable'}
+          aria-disabled={named ? undefined : 'true'}
+          aria-description={unnamed}
+          data-tip={unnamed}
+          onClick={submit}
+        >
           创建访问令牌
         </button>
       </Row>
@@ -292,7 +306,12 @@ function NewToken({ store, create: make, made }: { store: Store; create(request:
 
 /** Each client's config, in the form it reads; stdio last, for clients that only start programs. */
 const HTTP_CLIENTS = [
-  { value: 'claude-code', label: 'Claude Code', config: 'Claude Code 命令', note: '在终端运行这条命令，所有项目都能使用。' },
+  {
+    value: 'claude-code',
+    label: 'Claude Code',
+    config: 'Claude Code 命令',
+    note: '在终端运行这条命令，在任何文件夹打开 Claude Code 都能使用。',
+  },
   { value: 'cursor', label: 'Cursor', config: 'Cursor 配置', note: '合并进 ~/.cursor/mcp.json。' },
   { value: 'codex', label: 'Codex', config: 'Codex 配置', note: '加入 ~/.codex/config.toml。' },
 ] as const satisfies readonly { value: HttpClient; label: string; config: string; note: string }[]
@@ -310,10 +329,13 @@ const CLIENTS = [
 type Client = (typeof CLIENTS)[number]
 type HttpClientDef = (typeof HTTP_CLIENTS)[number]
 
+/** The Claude Code command on a server adds the one project picked, under a name of its own, for every folder. */
+const PROJECT_COMMAND = '在终端运行这条命令，在任何文件夹打开 Claude Code 都能连接这个项目。'
+
 /** The token just made, shown this once, and the config that carries it for the client picked. */
 function Created({ store, name, token, reach, onDone }: Made & { store: Store; name: string; onDone(): void }) {
   // Leaving would throw away a token shown this once, which stays valid: only 完成 leaves it, not Escape, the place's
-  // 返回 or the ✦ row.
+  // 返回, 设置's section list and search, or the ✦ row.
   const keep = () => toast('访问令牌只显示这一次，复制后点「完成」')
   useBackTo('token-shown', keep)
   useStay(keep)
@@ -376,13 +398,22 @@ function ServerConfig({ mcp, token }: { mcp: AgentMcp; token: string }) {
   return (
     <>
       <Row label="项目" note="Agent 只能连接你自己的项目，每个项目一个地址。">
-        <select className="pref-input" aria-label="项目" value={picked.id} onChange={(e) => setProject(e.target.value)}>
-          {mcp.projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        <MenuChip label={picked.name} title="Agent 连接的项目">
+          {(close) =>
+            mcp.projects.map((p) => (
+              <MenuItem
+                key={p.id}
+                picked={p.id === picked.id}
+                onPick={() => {
+                  setProject(p.id)
+                  close()
+                }}
+              >
+                {p.name}
+              </MenuItem>
+            ))
+          }
+        </MenuChip>
       </Row>
       <Row
         label="客户端"
@@ -394,7 +425,11 @@ function ServerConfig({ mcp, token }: { mcp: AgentMcp; token: string }) {
           onChange={(v) => setClient(HTTP_CLIENTS.find((c) => c.value === v) ?? client)}
         />
       </Row>
-      <Copyable label={client.config} note={client.note} text={httpConfig(client.value, url.href, token)} />
+      <Copyable
+        label={client.config}
+        note={client.value === 'claude-code' ? PROJECT_COMMAND : client.note}
+        text={httpConfig(client.value, { name: projectServer(picked), url: url.href }, token)}
+      />
       {loopback(url.hostname) && (
         <Copyable
           label="SSH 隧道"

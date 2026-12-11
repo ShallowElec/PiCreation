@@ -16,7 +16,7 @@ it.each<[string, string | undefined, Where]>([
   ['engine', undefined, { place: 'engines', section: 'engine' }],
   ['plugins', 'test.bfl', { place: 'plugins', section: 'plugins', plugin: 'test.bfl' }],
   ['catalog', undefined, { place: 'plugins', section: 'catalog' }],
-  ['external-agents', undefined, { place: 'plugins', section: 'external-agents' }],
+  ['external-agents', undefined, { place: 'settings', section: 'external-agents' }],
   ['agent', undefined, { place: 'settings', section: 'agent' }],
   ['network', undefined, { place: 'settings', section: 'network' }],
   ['test.notes.notes', undefined, { place: 'plugins', section: 'test.notes.notes' }],
@@ -27,16 +27,11 @@ it.each<[string, string | undefined, Where]>([
 it.each<[string, Where, string[], string | undefined]>([
   ['the model library, opened bare, at its first', { place: 'models' }, ['models', 'downloads', 'sites'], 'models'],
   ['engines and platforms, one page', { place: 'engines' }, ['engine'], 'engine'],
-  [
-    'plugins, not at a section another place holds',
-    { place: 'plugins', section: 'models' },
-    ['plugins', 'catalog', 'external-agents'],
-    'plugins',
-  ],
+  ['plugins, not at a section another place holds', { place: 'plugins', section: 'models' }, ['plugins', 'catalog'], 'plugins'],
   [
     'settings, with every section no other place holds',
     { place: 'settings', section: 'keys' },
-    ['general', 'canvas', 'motion', 'new', 'keys', 'network', 'agent', 'devices', 'sharing'],
+    ['general', 'canvas', 'motion', 'new', 'keys', 'network', 'agent', 'devices', 'sharing', 'external-agents'],
     'keys',
   ],
   ['the canvas, with none', CANVAS, [], undefined],

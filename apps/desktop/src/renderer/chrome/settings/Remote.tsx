@@ -9,7 +9,7 @@ import type { Shell } from '../../../shared/shell'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Close, Copy, IconButton } from '../../icons'
+import { Copy, IconButton, Revoke } from '../../icons'
 import { pickPath, shell } from '../../shell'
 import { toast } from '../../toast'
 import { Chip, Stat, Unavailable } from '../../ui/labels'
@@ -202,7 +202,7 @@ function RemoteSettings({ security }: { security: Security }) {
                   </span>
                 ) : (
                   <IconButton label="撤销" small onClick={() => setRevoking(d.id)}>
-                    <Close size={16} />
+                    <Revoke />
                   </IconButton>
                 )}
               </li>

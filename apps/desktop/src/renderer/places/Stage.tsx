@@ -16,7 +16,7 @@ import { groupsOf, useSections, type SectionDef } from '../chrome/settings/secti
 import { modifiedCount } from '../chrome/settings/settingsIndex'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { Back } from '../icons'
-import { holdModal, ownsKeys } from '../modal'
+import { holdModal, ownsKeys, stayed } from '../modal'
 import { duration, motionOff } from '../motion'
 import { useStore, type Store } from '../store'
 import { Tabs } from '../ui/inputs'
@@ -237,6 +237,8 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
             key={s.id}
             aria-current={!modified && s.id === current?.id}
             onClick={() => {
+              // A page that shows something once, such as a token just made, is not left for another section either.
+              if (stayed()) return
               setModified(false)
               store.set({ place: { place, section: s.id } })
             }}

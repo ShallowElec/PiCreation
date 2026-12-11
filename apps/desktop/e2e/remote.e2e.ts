@@ -108,12 +108,12 @@ test('revoking a device signs its page out, which leads to pairing again', async
   }
 })
 
-/** Opens 插件 › 外部 Agent in the app's window. */
+/** Opens 设置 › 外部 Agent in the app's window. */
 async function openExternalAgents(window: Page) {
   await window.getByRole('button', { name: '页面' }).click()
-  await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
-  const card = window.getByRole('region', { name: '插件' })
-  await card.getByRole('button', { name: '外部 Agent', exact: true }).click()
+  await window.locator('.unfold').getByRole('button', { name: '设置', exact: true }).click()
+  const card = window.getByRole('region', { name: '设置' })
+  await card.locator('.place-nav').getByRole('button', { name: '外部 Agent', exact: true }).click()
   return card
 }
 
@@ -213,13 +213,13 @@ test('Escape, the place’s 返回 and the ✦ row keep the page of a token just
     await expect(token).toBeVisible()
     await card.locator('.place-back').click()
     await expect(token).toBeVisible()
-    await window.locator('.unfold').getByRole('button', { name: '设置', exact: true }).click()
+    await window.locator('.unfold').getByRole('button', { name: '模型库', exact: true }).click()
     await expect(token).toBeVisible()
     await card.getByRole('button', { name: '完成' }).click()
     await expect(card.locator('.mcp-config')).toHaveCount(0)
-    // Done with, the page gives the head back to 外部 Agent's own way back, to the plugins' list.
+    // Done with, the page gives the head back to the place's own way back, to the canvas.
     await card.locator('.place-back').click()
-    await expect(card.getByRole('tab', { name: /^已安装/ })).toBeVisible()
+    await expect(card).toBeHidden()
   } finally {
     await app.close()
   }

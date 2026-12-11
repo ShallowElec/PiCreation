@@ -245,9 +245,8 @@ test('a search for 访问令牌 finds the external agents’ tokens, and choosin
     const hits = place.getByRole('list', { name: '搜索结果' })
     await expect(hits.getByRole('button', { name: /^新建访问令牌/ })).toBeVisible()
     await hits.getByRole('button', { name: /^已发出的令牌/ }).click()
-    const plugins = window.getByRole('region', { name: '插件' })
-    await expect(plugins.getByRole('heading', { level: 2, name: '外部 Agent' })).toBeVisible()
-    await expect(plugins.getByRole('heading', { level: 3, name: '已发出的令牌' })).toBeInViewport()
+    await expect(place.getByRole('heading', { level: 2, name: '外部 Agent' })).toBeVisible()
+    await expect(place.getByRole('heading', { level: 3, name: '已发出的令牌' })).toBeInViewport()
   } finally {
     await app.close()
   }

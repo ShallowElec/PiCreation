@@ -35,9 +35,9 @@ export const ownsKeys = (name: string): boolean => (holds.findLast((h) => h.abov
 const stays: (() => void)[] = []
 
 /**
- * While the caller is drawn, the ✦ row does not take the window elsewhere and calls `refuse` instead: a page that shows
- * something once, such as a token just made, is not left by a click that would throw it away. Its own back and Escape
- * are its `useBackTo`'s (places/stepIn.ts).
+ * While the caller is drawn, the ✦ row and a place's section list and search do not take the window elsewhere and call
+ * `refuse` instead: a page that shows something once, such as a token just made, is not left by a click that would
+ * throw it away. Its own back and Escape are its `useBackTo`'s (places/stepIn.ts).
  */
 export function useStay(refuse: () => void): void {
   const latest = useRef(refuse)
