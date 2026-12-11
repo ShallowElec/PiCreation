@@ -233,15 +233,15 @@ const NO_CONFIG = /(Scheduler|Tokenizer|TokenizerFast|FeatureExtractor|Processor
 
 /**
  * The components of the diffusers folder `dir` that keep a config.json, as its model_index.json names them: its
- * models, not its scheduler, tokenizer or processor, nor one it sets to null. Null when the index is no JSON, as a
- * copy cut short leaves it.
+ * models, not its scheduler, tokenizer or processor, nor one it sets to null. Null when the index is gone or no JSON,
+ * as a copy cut short leaves it.
  */
 export async function configuredComponents(dir: string): Promise<string[] | null> {
   let index: unknown
   try {
     index = JSON.parse(await readStart(join(dir, 'model_index.json'), MAX_INDEX))
   } catch (error) {
-    if (error instanceof SyntaxError) return null
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
   }
   if (typeof index !== 'object' || index === null) return null

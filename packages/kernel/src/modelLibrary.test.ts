@@ -272,9 +272,16 @@ describe('ModelLibrary', () => {
     })
   })
 
-  it.each<[string, (bundle: string) => Promise<string[]>, ModelState]>([
+  it.each<[string, (bundle: string) => Promise<string[]>, ModelState, (string | null)?]>([
     ['downloading while a part of it is still queued', async (bundle) => [join(bundle, 'tokenizer/tokenizer_config.json')], 'downloading'],
-    ['incomplete with a part it downloaded gone', async (bundle) => (await rm(join(bundle, 'vae/config.json')), []), 'incomplete'],
+    ['incomplete with a part it downloaded gone', async (bundle) => (await rm(join(bundle, 'tokenizer/tokenizer.json')), []), 'incomplete'],
+    ['incomplete with the index it downloaded gone', async (bundle) => (await rm(join(bundle, 'model_index.json')), []), 'incomplete'],
+    [
+      'incomplete, of no family, with the part its family is told by gone',
+      async (bundle) => (await rm(join(bundle, 'tokenizer'), { recursive: true }), []),
+      'incomplete',
+      null,
+    ],
     [
       'incomplete when its index names a component it has no config of',
       async (bundle) => {
@@ -285,7 +292,7 @@ describe('ModelLibrary', () => {
       'incomplete',
     ],
     ['ready when whole', async () => [], 'ready'],
-  ])('lists a downloaded bundle of configs as no model of its own, of its family, %s', async (_, act, state) => {
+  ])('lists a downloaded bundle of configs as no model of its own, of its family, %s', async (_, act, state, family = 'moss-image') => {
     const bundle = join(dir, 'data/models/OpenMOSS-Team--MOSS-Image-SFT')
     // As MOSS-Image's: its scheduler and tokenizer keep no config.json.
     const index = {
@@ -317,7 +324,7 @@ describe('ModelLibrary', () => {
       updates: {},
     })
     expect(models.map(({ locations, kind, architecture, state }) => ({ locations, kind, architecture, state }))).toEqual([
-      { locations: [bundle], kind: 'other', architecture: 'moss-image', state },
+      { locations: [bundle], kind: 'other', ...(family === null ? {} : { architecture: family }), state },
     ])
   })
 

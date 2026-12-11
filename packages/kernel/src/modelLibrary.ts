@@ -851,7 +851,9 @@ export class ModelLibrary {
         .filter((parts) => !parts.some((p) => p.startsWith('.')))
         .map((parts) => parts.join('/'))
       const diffusers = entries.some((e) => e.name === 'model_index.json')
-      const bundle = diffusers && !paths.some(counted)
+      // One the app downloaded parts into is still a bundle with its index gone, which #bundleShort then finds short.
+      const fetched = Object.keys(this.#saved.sources).some((file) => file.startsWith(dir + sep))
+      const bundle = (diffusers || fetched) && !paths.some(counted)
       const short = bundle ? await this.#bundleShort(dir, paths) : diffusers && lacksWeights(paths)
       seen.push({
         path: dir,

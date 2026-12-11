@@ -99,14 +99,15 @@ export function libraryModels(h: Holdings): LibraryModel[] {
     const lacks = entry.kind === 'model' || entry.kind === 'video' ? (about.lacks ?? []) : []
     const missing = lacks.filter((p) => !holds(p, entry.architecture)).map((kind) => ({ kind, offers: offers(kind, offered.runsOn) }))
     const update = h.updates[entry.id]
+    // A bundle that lost the part its family is told by is unrecognised only for what it lacks.
     const state: ModelState = download
       ? 'downloading'
       : about.identifying
         ? 'identifying'
-        : entry.kind === 'other' && !entry.architecture
-          ? 'unrecognised'
-          : about.incomplete
-            ? 'incomplete'
+        : about.incomplete
+          ? 'incomplete'
+          : entry.kind === 'other' && !entry.architecture
+            ? 'unrecognised'
             : missing.length
               ? 'partial'
               : update
