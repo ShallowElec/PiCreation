@@ -601,21 +601,34 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     async function agentMcp(req: IncomingMessage, res: ServerResponse, url: URL, id: string) {
       if (req.headers.origin !== undefined) return turnAway(req, res, 'forbidden', 'MCP 不接受来自网页的请求')
       const bearer = bearerOf(req)
-      const agent = bearer === undefined ? null : agentTokens.verify(bearer)
-      const account = agent && accounts.get(agent.account)
-      if (!agent || !account || account.disabled) {
-        res.setHeader('www-authenticate', 'Bearer')
-        return turnAway(req, res, 'unauthorized', NO_AGENT_TOKEN)
+      const token = bearer === undefined ? null : agentTokens.verify(bearer)
+      /** The token, its person and the project while the token stands, its person is let in and owns the project. */
+      const check = () => {
+        const agent = token && agentTokens.get(token.id)
+        const account = agent && accounts.get(agent.account)
+        if (!agent || !account || account.disabled) return 'unauthorized'
+        const project = projects.get(id)
+        return project?.owner === account.id ? { agent, account, project } : 'not-found'
       }
-      const project = projects.get(id)
-      if (project?.owner !== account.id) return turnAway(req, res, 'not-found', NO_PROJECT)
+      const refuse = (why: 'unauthorized' | 'not-found') => {
+        if (why === 'not-found') return turnAway(req, res, why, NO_PROJECT)
+        res.setHeader('www-authenticate', 'Bearer')
+        return turnAway(req, res, why, NO_AGENT_TOKEN)
+      }
+      const first = check()
+      if (typeof first === 'string') return refuse(first)
       let state: KernelState
       try {
-        state = await kernels.ready(project)
+        state = await kernels.ready(first.project)
       } catch (error) {
         if (error instanceof Full) return turnAway(req, res, 'unavailable', SERVER_FULL)
         throw error
       }
+      // The token may have been revoked, or its person disabled or deleted, while the kernel started: closing what it
+      // had open could not reach this request, which was not held yet.
+      const still = check()
+      if (typeof still === 'string') return refuse(still)
+      const { agent, account } = still
       if (state.phase !== 'ready')
         return turnAway(req, res, 'unavailable', state.phase === 'failed' ? state.message : '这个项目没有运行：稍后再试')
       // Its event stream, `GET`, is no one using the project, as a page's is not.

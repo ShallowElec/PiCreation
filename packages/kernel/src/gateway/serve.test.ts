@@ -1397,6 +1397,22 @@ describe("a person's agent tokens", () => {
     expect((await mcp(url, own, { authorization: `Bearer ${token}` })).status).toBe(401)
   })
 
+  it.each([
+    ['token is revoked', 'cookie', 'agentTokens.revoke', 'token'],
+    ['person is disabled', 'owner', 'members.disable', 'memberId'],
+  ] as const)("passes on no MCP request of an agent whose %s while the project's kernel starts", async (_, by, call, of) => {
+    const people = await withDesktop()
+    const { url, cookie, desktop, own } = people
+    const { token, info } = await agentOf(url, desktop)
+    // The kernel waits for its folder's lock before it starts.
+    const release = await takeLock(join(root, 'kernels', own, '.lock'), false)
+    const answer = mcp(url, own, { authorization: `Bearer ${token}` })
+    await vi.waitFor(async () => expect(await (await get(url, `/p/${own}/`, cookie)).json()).toMatchObject({ error: '正在准备这个项目' }))
+    expect((await callGateway(url, people[by], call, of === 'token' ? info.id : people.memberId)).status).toBe(200)
+    await release()
+    expect((await answer).status).toBe(401)
+  })
+
   it("revokes a member's agent tokens as the owner disables them", async () => {
     const { url, owner, desktop, own, memberId } = await withDesktop()
     const { token } = await agentOf(url, desktop)
