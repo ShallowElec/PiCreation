@@ -7,7 +7,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { inputEdges, promptSource, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
-import { TEXT_BOX } from '@picreation/kernel/shared/text'
+import { textBox } from '@picreation/kernel/shared/text'
 import { fitInto, MAX_ZOOM, MIN_ZOOM, tiltedPoint, toScreen, type Camera, type Point, type Rect, type Viewport } from './camera'
 import { inspectorRest } from './geometry'
 
@@ -58,7 +58,10 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
     return { kind: 'input', edge: edge.id, from: edge.from.node, role, aspect: aspectOf(source ? shownResult(source) : undefined, 0.75) }
   })
   const text = promptSource(doc, id)
-  if (text) inputs.push({ kind: 'text', edge: text.edge.id, from: text.edge.from.node, aspect: TEXT_BOX.h / TEXT_BOX.w })
+  if (text) {
+    const box = textBox(text.text.text)
+    inputs.push({ kind: 'text', edge: text.edge.id, from: text.edge.from.node, aspect: box.h / box.w })
+  }
   const older = p.results.flatMap((r, index) => (index === p.current ? [] : [{ kind: 'result' as const, index, aspect: aspectOf(r, own) }]))
   older.reverse()
   const steps: FocusCard[] = p.steps.map((s) => ({ kind: 'step', step: s.id, aspect: aspectOf(p.outputs[s.id], own) }))
