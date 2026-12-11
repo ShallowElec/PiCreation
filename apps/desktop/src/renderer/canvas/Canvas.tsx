@@ -551,17 +551,39 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // A line drawn onto the new picture's card snaps to its port as onto any picture's: the card is where `landing` and
   // the draft's own lines have it.
   const wireRectOf = (id: string) => (id === DRAFT ? ghost : rectOf(id))
+  const grids = useMemo(
+    () => new Map(frames.filter((f) => !f.f.collapsed).map((f) => [f.node.id, membersOfFrame(f.node.id).filter((id) => byId.has(id))])),
+    [frames, membersOfFrame, byId],
+  )
+  // A frame's name keeps one size on screen at any zoom (`--inv`) over its top edge; its size is measured once until
+  // the canvas draws again, as a card's height is.
+  const nameSizes = new Map<string, { w: number; h: number } | null>()
+  const nameOf = (id: string): Rect | null => {
+    const world = worldRef.current
+    const box = rectOf(id)
+    if (!world || !box) return null
+    if (!nameSizes.has(id)) {
+      const el = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(id)}"] > .frame-name`)
+      nameSizes.set(id, el ? { w: el.offsetWidth, h: el.offsetHeight } : null)
+    }
+    const size = nameSizes.get(id)
+    const inv = Number(world.style.getPropertyValue('--inv')) || 1 / view.camera.z
+    return size ? { x: box.x, y: box.y - size.h * inv, w: size.w * inv, h: size.h * inv } : null
+  }
   useLayoutEffect(() => {
     wires.set({
       lines: wiresShown ? edges : [],
       rectOf: wireRectOf,
       boxOf: (id) => drawnAs(id, wireRectOf(id), true),
       // A card draws its title and prompt round its media, a picture its control row too, and a selected one more, which
-      // is measured; only cards whose media is near enough for that to reach `area` are looked at.
+      // is measured; only cards whose media is near enough for that to reach `area` are looked at. A frame's name is
+      // kept off as a card is: a wire through it cut the name in two.
       cardsIn: (area) =>
         index
           .query({ x: area.x, y: area.y - SELECTED_REACH, w: area.w, h: area.h + SELECTED_REACH + CARD_REACH })
-          .flatMap((id) => (hidden.has(id) ? [] : (drawnAs(id, rectOf(id), selected.has(id)) ?? []))),
+          .flatMap((id) => (hidden.has(id) ? [] : (drawnAs(id, rectOf(id), selected.has(id)) ?? [])))
+          .concat(frames.flatMap((f) => nameOf(f.node.id) ?? []).filter((r) => intersects(r, area))),
+      grids,
       selected,
       wire: edgeSelected,
       // A wire let go on empty canvas stays drawn, to the panel opened where it was let go, until the panel adds what it
@@ -734,10 +756,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         // On a wire's label the pointer is still on its wire, which keeps the label while it is used.
         if (!wiresShown || gestureRef.current || over.closest('.wire-label')) return
         wires.hover(over.closest('[data-node], button, .menu') ? null : local(e))
+        wires.hoverCard(over.closest('[data-node]')?.getAttribute('data-node') ?? null)
       }}
       onPointerLeave={() => {
         pointerHandlers.onPointerLeave()
         wires.hover(null)
+        wires.hoverCard(null)
       }}
       onClick={port.click}
       {...bring.handlers}
