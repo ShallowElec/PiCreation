@@ -125,16 +125,19 @@ export function Engines({ store }: { store: Store }) {
   // A kernel on a server shows its one machine, the server, whatever the preference.
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)
-  // A machine's backends show on its own card, not as this machine's engines. Of those not installed, one with a build
-  // recommended for this machine, as sd.cpp's without an NVIDIA GPU, leads.
-  const absent = (b: BackendSummary) =>
+  // A machine's backends show on its own card, not as this machine's engines. Of those not ready, one with a build
+  // recommended for this machine, as sd.cpp's without an NVIDIA GPU, leads, and keeps its place while it installs.
+  const state = (b: BackendSummary) =>
     engineState(
       b,
       envs.filter((e) => e.plugin === b.plugin),
-    ) === 'absent'
-  const local = ranked(backend.backends.filter(onThisMachine), (b) => (b.ready ? 0 : absent(b) && recommends(b, envs) ? 1 : 2))
+    )
+  const local = ranked(backend.backends.filter(onThisMachine), (b) => (b.ready ? 0 : recommends(b, envs) ? 1 : 2))
   // One 安装 is the place's next step, the recommended engine's or else the first that runs here; the others' are plain.
-  const lead = local.find((b) => absent(b) && !b.library?.unsupported)
+  // While an engine installs, that install is the step, and no other 安装 takes its place.
+  const lead = local.some((b) => state(b) === 'installing')
+    ? undefined
+    : local.find((b) => state(b) === 'absent' && !b.library?.unsupported)
   const cloud = useSteadyOrder(
     ranked(
       backend.backends.filter((b) => b.cloud),

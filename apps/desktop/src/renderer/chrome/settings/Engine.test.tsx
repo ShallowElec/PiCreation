@@ -491,7 +491,10 @@ it('an engine not installed offers 安装 as its one primary action, and no way 
   expect([install?.class?.split(' ').includes('primary'), shown.said().includes('打开文件夹')]).toEqual([true, false])
 })
 
-it('of the engines not installed, the one with a build recommended for this machine comes first and alone has the primary 安装', () => {
+it.each<[string, LibraryItem['state'], boolean[]]>([
+  ['not installed comes first and alone has the primary 安装', 'available', [true, false]],
+  ['being installed stays first, and no other 安装 becomes primary', 'downloading', [false]],
+])('of the engines not ready, the one with a build recommended for this machine %s', (_, recommended, primary) => {
   const store = placeStore({}, [])
   const engine = (id: string, items: LibraryItem[]) => ({ id, name: id, plugin: id, ready: false, offers: {}, library: { items } })
   store.set({
@@ -503,7 +506,7 @@ it('of the engines not installed, the one with a build recommended for this mach
         engine('ComfyUI', [{ id: 'engine:comfy', kind: 'engine', name: 'v1', state: 'available', recommended: true, size: 3e9 }]),
         engine('sd.cpp', [
           { id: 'engine:cuda', kind: 'engine', name: 'cuda', state: 'available', size: 4e8 },
-          { id: 'engine:vulkan', kind: 'engine', name: 'vulkan', state: 'available', recommended: true, size: 51e6 },
+          { id: 'engine:vulkan', kind: 'engine', name: 'vulkan', state: recommended, recommended: true, size: 51e6 },
         ]),
       ],
     } as unknown as Store['state']['backend'],
@@ -514,7 +517,7 @@ it('of the engines not installed, the one with a build recommended for this mach
   const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
   expect([shown.text().indexOf('sd.cpp') < shown.text().indexOf('ComfyUI'), installs.map((c) => c.includes('primary'))]).toEqual([
     true,
-    [true, false],
+    primary,
   ])
 })
 
