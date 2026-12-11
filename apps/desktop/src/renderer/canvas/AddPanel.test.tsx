@@ -16,8 +16,8 @@ vi.hoisted(() => {
 
 const FIELD = '搜索节点、模型、步骤、命令'
 
-/** A page that may edit an empty project with one plugin's edit step and nothing that runs. */
-function page() {
+/** A page that may edit an empty project with one plugin's edit step and nothing that runs, `recentAdds` added last. */
+function page(recentAdds: string[] = []) {
   const entries = [
     { kind: 'editSteps', plugin: 'cutout', id: 'remove-bg', enabled: true, data: { name: '去背景', media: ['image'], needs: [] } },
   ] as unknown as Contribution[]
@@ -27,18 +27,18 @@ function page() {
     backend: { models: [], backends: [], runsOn: {} },
     contributions: { entries },
     downloads: { downloads: [] },
-    preferences: { keys: {} },
+    preferences: { keys: {}, recentAdds },
     principal: { scopes: ['view', 'edit', 'run'] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
-function panel() {
+function panel(recentAdds?: string[]) {
   const picked: string[] = []
   let closed = 0
   const shown = mount(
     <AddPanel
-      store={page()}
+      store={page(recentAdds)}
       from={{ from: 'canvas' }}
       at={{ x: 0, y: 0 }}
       room={{ w: 1600, h: 900 }}
@@ -67,6 +67,11 @@ it('the Enter that adds a row types nothing into the description of the picture 
   const shown = panel()
   expect(await shown.press(FIELD, 'Enter')).toBe(true)
   expect(shown.picked).toEqual(['新建图片'])
+})
+
+it('最近 lists what the preferences kept as added last, as after a restart', () => {
+  // 新建画框 heads the list under 最近, before the 节点 it is otherwise among.
+  expect(panel(['node:frame']).text()).toContain('最近新建画框节点')
 })
 
 it('Tab completes the query to the row the arrows are on', async () => {

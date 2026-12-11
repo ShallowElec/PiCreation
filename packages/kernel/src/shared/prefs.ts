@@ -36,6 +36,7 @@ export const preferencesSchema = z.object({
   remoteMachines: z.boolean(),
   modelsView: z.enum(['grid', 'list']),
   modelsSort: modelQuerySchema.shape.sort.unwrap(),
+  recentAdds: z.array(z.string().min(1)),
 })
 
 /**
@@ -77,6 +78,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     remoteMachines: true,
     modelsView: 'grid',
     modelsSort: 'name',
+    recentAdds: [],
   }
 }
 
