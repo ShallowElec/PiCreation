@@ -3,23 +3,20 @@
  * each model its pictures still name that this machine does not have, and each plugin not installed. A model only remote
  * machines hold runs on one of them; one nothing offers has one way forward, the person's default model in its place,
  * for every picture that names it at once and undone in one step (ModelLine), as the 缺 N 项 menu of a card offers
- * them; for a LoRA or VAE, it is where the project says the file
- * came from (SourceWay). It stays until closed while a line offers a way forward, and with none left it closes by itself
- * once it has been read. It folds away while it would cover the card selected or the Agent's receipt, and folded it is not
- * being read, so its time to close starts again once it unfolds.
+ * them; a LoRA or VAE is taken out of the pictures that name it, in one step too (RemovePart). It stays until closed
+ * while a line offers a way forward, and with none left it closes by itself once it has been read. It folds away while
+ * it would cover the card selected or the Agent's receipt, and folded it is not being read, so its time to close starts
+ * again once it unfolds.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
+import type { ImportReport } from '@picreation/kernel/shared/api'
 import { readImage, type Provenance, type Recipe } from '@picreation/kernel/shared/image'
 import { NEED_KIND } from '@picreation/kernel/shared/readiness'
-import { onHosts } from '@picreation/kernel/shared/sites'
 import * as act from '../actions'
 import { useLacking } from '../canvas/CardControls'
-import { ModelWays, SwapModel } from '../canvas/RecipeBar'
+import { ModelWays, RemovePart, SwapModel } from '../canvas/RecipeBar'
 import type { View } from '../canvas/view'
 import * as icon from '../icons'
-import { placeAt } from '../places/places'
-import { useSiteRules } from '../registry'
 import { useStore, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
 import { overlapsAny } from './overlap'
@@ -92,7 +89,11 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
               {asModel.has(m.ref) ? (
                 <ModelLine store={store} pictures={pictures.filter((p) => p.recipe.model === m.ref)} />
               ) : (
-                <SourceWay store={store} model={m} />
+                <RemovePart
+                  store={store}
+                  ids={pictures.filter((p) => p.recipe.vae === m.ref || p.recipe.loras.some((l) => l.id === m.ref)).map((p) => p.id)}
+                  part={{ kind: m.kind === 'vae' ? 'vae' : 'lora', id: m.ref }}
+                />
               )}
             </li>
           ))}
@@ -151,34 +152,4 @@ function useYielding(notice: RefObject<HTMLElement | null>, view: View): boolean
     }
   }, [notice, view])
   return folded
-}
-
-/** The host of an address, which is all a tip needs; the address is the bundle's word, so it may be no URL. */
-const hostOf = (url: string) => url.replace(/^[a-z]+:\/\//i, '').split('/')[0] || url
-
-/**
- * 下载 from the first place the project says the model came from: a known site's model page opens in the 模型库's 发现
- * tab, which lists its files to download; any other https address opens in the browser. With no such address, the 模型库
- * searched for it by name. Only an https address leaves the app: a javascript: one would run in this page.
- */
-function SourceWay({ store, model }: { store: Store; model: NeededModel }) {
-  const { rules } = useSiteRules(store)
-  const source = model.sources[0]
-  if (source !== undefined && rules?.some((r) => onHosts(source, r.hosts)))
-    return (
-      <button className="link" data-tip={hostOf(source)} onClick={() => store.set({ place: { ...placeAt('sites'), page: source } })}>
-        下载
-      </button>
-    )
-  if (source !== undefined && /^https:\/\//i.test(source))
-    return (
-      <a className="link" href={source} target="_blank" rel="noreferrer" data-tip={hostOf(source)}>
-        下载
-      </a>
-    )
-  return (
-    <button className="link" onClick={() => store.set({ place: { ...placeAt('models'), search: model.name } })}>
-      在模型库中查看
-    </button>
-  )
 }

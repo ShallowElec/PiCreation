@@ -1,7 +1,6 @@
 import type { BackendInfo, ImportReport, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE, type Recipe } from '@picreation/kernel/shared/image'
-import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -170,61 +169,44 @@ it('offers to run a model only a remote machine holds there before 换成默认�
   })
 })
 
-const HF = 'https://huggingface.co/acme/detail-lora'
-const HUGGING_FACE: SiteShellRule = {
-  id: 'hf',
-  name: 'Hugging Face',
-  home: 'https://huggingface.co/',
-  hosts: ['huggingface.co'],
-  signIn: [],
-  downloads: [],
-}
+const SOURCE = 'https://huggingface.co/acme/detail'
 
 /** The report of the sample board, which lacks the one model, LoRA or VAE of kind `kind`, recorded as from `sources`. */
-const lacking = (kind: 'model' | 'lora' | 'vae', sources: string[]): ImportReport => {
+const lacking = (kind: 'model' | 'lora' | 'vae', sources = [SOURCE]): ImportReport => {
   const ref = { model: SDXL, lora: LORA, vae: VAE }[kind]
   return { ...report, models: [{ ref, name: 'Detail', kind, sources, present: false }] }
 }
 
 it.each([
-  ['a missing LoRA', 'lora'],
-  ['a missing VAE', 'vae'],
-] as const)('leads %s to 发现 at the model page it was recorded from, to download it', async (_, missing) => {
-  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
-  const store = sample(['mine'])
-  const page = mount(<ImportNotice view={new View()} store={store} report={lacking(missing, [HF])} close={() => undefined} />)
-  await page.settle()
-  await page.click('下载')
-  expect(store.state.place).toEqual({ place: 'models', section: 'sites', page: HF })
-})
+  ['LoRA', 'lora', { loras: [] }],
+  ['VAE', 'vae', { vae: '' }],
+] as const)(
+  'offers only to remove a missing %s, even with a source recorded, which takes it out of every picture in one step',
+  async (label, kind, removed) => {
+    const execute = vi
+      .spyOn(api, 'execute')
+      .mockClear()
+      .mockResolvedValue({ ok: true, rev: 1 } as never)
+    const page = mount(<ImportNotice view={new View()} store={sample(['mine'])} report={lacking(kind)} close={() => undefined} />)
+    await page.settle()
+    const said = page.said()
+    await page.click(`移除这个 ${label}`)
+    const items = ['a', 'b', 'c'].map((id) => ({ id, recipe: removed }))
+    expect({ said, links: page.links(), sent: execute.mock.calls }).toEqual({
+      said: ['关闭', `移除这个 ${label}`],
+      links: [],
+      sent: [[{ command: 'image.setRecipes', args: { items } }]],
+    })
+  },
+)
 
 it('greys 换成默认模型 as 未安装 when nothing here can run a picture, and leads to the 引擎与平台 instead of a download', async () => {
-  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
   const store = sample([])
-  const page = mount(<ImportNotice view={new View()} store={store} report={lacking('model', [HF])} close={() => undefined} />)
+  const page = mount(<ImportNotice view={new View()} store={store} report={lacking('model')} close={() => undefined} />)
   await page.settle()
   const said = page.said()
   await page.click('去引擎与平台')
   expect({ said, place: store.state.place }).toEqual({ said: ['关闭', '换成默认模型未安装', '去引擎与平台'], place: placeAt('engine') })
-})
-
-it('opens a recorded address of no known site in a new tab, to download the model there', async () => {
-  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
-  const elsewhere = 'https://example.com/detail.safetensors'
-  const page = mount(
-    <ImportNotice view={new View()} store={sample(['mine'])} report={lacking('lora', [elsewhere])} close={() => undefined} />,
-  )
-  await page.settle()
-  expect(page.links()).toEqual([{ name: '下载', href: elsewhere }])
-})
-
-it('searches the 模型库 for a missing LoRA whose source the project does not record', async () => {
-  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
-  const store = sample(['mine'])
-  const page = mount(<ImportNotice view={new View()} store={store} report={lacking('lora', [])} close={() => undefined} />)
-  await page.settle()
-  await page.click('在模型库中查看')
-  expect(store.state.place).toEqual({ place: 'models', section: 'models', search: 'Detail' })
 })
 
 it.each([

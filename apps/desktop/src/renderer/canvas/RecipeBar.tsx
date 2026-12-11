@@ -487,12 +487,65 @@ export function ModelWays({
   )
 }
 
+/** A LoRA or VAE pictures lack: by its ref while no file here answers to it, or by the id their recipes name it by. */
+type MissingPart = { kind: 'lora' | 'vae' } & ({ ref: ModelRef } | { id: string })
+
+/** `recipe` without `part`; a recipe with no VAE of its own uses the model's. */
+function without(recipe: Recipe, part: MissingPart): Recipe {
+  if ('ref' in part) {
+    const refs = recipe.refs.filter((r) => JSON.stringify(r) !== JSON.stringify(part.ref))
+    return { ...recipe, refs, ...(part.kind === 'vae' ? { vae: '' } : {}) }
+  }
+  return part.kind === 'lora'
+    ? { ...recipe, loras: recipe.loras.filter((l) => l.id !== part.id) }
+    : { ...recipe, vae: recipe.vae === part.id ? '' : recipe.vae }
+}
+
+/**
+ * The one way forward for a LoRA or VAE pictures `ids` lack: taken out of their recipes, as one step to undo. Never a
+ * download, as a missing model gets none (SwapModel), and a LoRA or VAE has no default to put in its place. A page
+ * that may not edit shows it greyed. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
+ */
+export function RemovePart({
+  store,
+  ids,
+  part,
+  close = () => undefined,
+}: {
+  store: Store
+  ids: readonly string[]
+  part: MissingPart
+  close?: () => void
+}) {
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const label = `移除这个 ${NEED_KIND[part.kind]}`
+  if (!mayEdit)
+    return (
+      <Unavailable look="link" reason="viewer" why="不能修改参数">
+        {label}
+      </Unavailable>
+    )
+  const remove = () => {
+    close()
+    const { doc } = store.state
+    const changes = ids.flatMap((id) => {
+      const recipe = readImage(doc.nodes[id])?.recipe
+      return recipe ? [{ id, recipe: without(recipe, part) }] : []
+    })
+    void act.setRecipes(store, changes)
+  }
+  return (
+    <button className="link" {...(part.kind === 'vae' ? { 'data-tip': '改用模型自带的 VAE' } : {})} onClick={remove}>
+      {label}
+    </button>
+  )
+}
+
 /**
  * One thing recipes lack, with what gets it: a file a backend here offers, the very one the recipe names, taken into it;
  * a model nothing here offers, a remote machine that holds it or the default model in its place in `pictures`, those
- * that lack it (ModelWays); a LoRA or VAE only a site may have found by its hash and queued or, with no hash, looked for on the sites in the 模型库's 发现;
- * the plugin installed from the catalog, turned back on or allowed to run. What came of a lookup shows in the row, as
- * the menu stays open.
+ * that lack it (ModelWays); a LoRA or VAE, taken out of them (RemovePart), beside a note when this machine has its file
+ * but no engine has loaded it; the plugin installed from the catalog, turned back on or allowed to run.
  */
 function NeedRow({
   store,
@@ -505,24 +558,17 @@ function NeedRow({
   need: Need
   pictures: readonly string[]
   onUse: () => void
-  /** Closes the menu the row is in, which a model's ways do before they act (ModelWays). */
+  /** Closes the menu the row is in, which its ways do before they act (ModelWays, RemovePart). */
   close: () => void
 }) {
-  const [note, setNote] = useState<string | null>(null)
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
-  // On a server a member asks its owner for a model's download, which starts once approved.
-  const mayAsk = useStore(store, (s) => s.serverState !== undefined && holds(s, 'own'))
   const hash = need.kind === 'plugin' ? undefined : shortHash(need.ref)
-  const get = async (ref: ModelRef) => {
-    setNote('查找中…')
-    setNote((await act.sites.fetchRef(ref)) ?? '下载中')
-  }
   const link = (label: string, onClick: () => void) => (
     <button className="link" onClick={onClick}>
       {label}
     </button>
   )
-  // Downloading a model and turning a plugin on change the machine: a page that may not shows where they would be.
+  // Turning a plugin on changes the machine: a page that may not shows where it would be.
   const machineLink = (label: string, onClick: () => void) =>
     mayAdmin ? (
       link(label, onClick)
@@ -531,8 +577,6 @@ function NeedRow({
         {label}
       </Unavailable>
     )
-  const downloadLink = (ref: ModelRef) =>
-    !mayAdmin && mayAsk ? link('请求下载', () => void get(ref)) : machineLink('下载', () => void get(ref))
   const quiet = (text: string) => <span className="quiet-inline">{text}</span>
   const action =
     need.kind === 'plugin' ? (
@@ -547,27 +591,22 @@ function NeedRow({
       link('使用本机文件', onUse)
     ) : need.kind === 'model' ? (
       <ModelWays store={store} need={need} pictures={pictures} onUse={onUse} close={close} />
-    ) : need.here === 'library' ? (
-      quiet('本机已有，引擎未加载')
-    ) : hash ? (
-      downloadLink(need.ref)
     ) : (
-      // Without a hash no site can be asked for the file, so the person looks for it on the sites themselves.
-      <>
-        {quiet('未记录哈希，无法查找')}
-        {machineLink('在模型库查找', () => store.set({ place: placeAt('sites') }))}
-      </>
+      <span className="need-ways">
+        {need.here === 'library' && quiet('本机已有，引擎未加载')}
+        <RemovePart store={store} ids={pictures} part={{ kind: need.kind, ref: need.ref }} close={close} />
+      </span>
     )
   // The hash tells the file apart only for someone comparing it with another tool's, so it waits in the name's tip.
   return (
     <div className="need-row">
       <span {...(hash ? { 'data-tip': `AutoV2 ${hash}` } : {})}>{needName(need)}</span>
-      {note ? quiet(note) : action}
+      {action}
     </div>
   )
 }
 
-/** A row's key, new once its need changes, so what came of a lookup gives way to what the need now takes. */
+/** A row's key, new once its need changes. */
 const needKey = (need: Need, i: number) => `${i}:${needName(need)}:${need.kind === 'plugin' ? need.state : need.here}`
 
 /**
