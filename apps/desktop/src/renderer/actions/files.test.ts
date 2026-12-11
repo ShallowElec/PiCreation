@@ -71,6 +71,67 @@ it('copying a picture stored as PNG puts its own bytes on the clipboard, without
   expect(createImageBitmap).not.toHaveBeenCalled()
 })
 
+it.each(['the desktop app', 'a browser'])(
+  'in %s, a copy overtaken by a later one leaves the later picture on the clipboard',
+  async (where) => {
+    const picture = (id: string, hash: string) => ({
+      id,
+      type: IMAGE,
+      position: { x: 0, y: 0 },
+      params: {
+        name: id,
+        recipe: null,
+        results: [{ asset: `${hash.repeat(64)}.png`, width: 64, height: 64 }],
+        current: 0,
+        size: 256,
+        steps: [],
+        outputs: {},
+      },
+    })
+    const session = { document: { nodes: { a: picture('a', 'c'), b: picture('b', 'd') }, edges: {} }, rev: 0, runs: [] }
+    // The first picture is slow to arrive, as a JPEG drawn again in a busy page is; the second comes at once.
+    let arriveA = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        const slow = url.includes('c'.repeat(64))
+        const res = new Response(new Uint8Array([slow ? 1 : 2]), { headers: { 'content-type': 'image/png' } })
+        return slow ? new Promise((resolve) => (arriveA = () => resolve(res))) : Promise.resolve(res)
+      }),
+    )
+    const written: number[][] = []
+    let copy = copyImage
+    if (where === 'the desktop app') {
+      vi.stubGlobal('window', { picreationShell: { copyImage: async (png: Uint8Array) => void written.push([...png]) } })
+      vi.stubGlobal('navigator', { platform: 'Linux' })
+      vi.resetModules()
+      copy = (await import('./files')).copyImage
+    } else {
+      vi.stubGlobal(
+        'ClipboardItem',
+        class {
+          items: Record<string, Promise<Blob> | Blob>
+          constructor(items: Record<string, Promise<Blob> | Blob>) {
+            this.items = items
+          }
+        },
+      )
+      // As a browser does, the write takes place only once every part of the item has arrived, and fails if one fails.
+      const write = async ([item]: { items: Record<string, Promise<Blob>> }[]) => {
+        written.push([...new Uint8Array(await (await item!.items['image/png']!).arrayBuffer())])
+      }
+      vi.stubGlobal('navigator', { clipboard: { write } })
+    }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+
+    const first = copy(store, 'a', '{"a":1}')
+    await copy(store, 'b', '{"b":1}')
+    arriveA()
+    await first
+    expect(written).toEqual([[2]])
+  },
+)
+
 it('exporting a recipe file says nothing it has not seen: the save dialog may yet be cancelled', () => {
   const backend = { models: [], backends: [], runsOn: {} } as unknown as BackendInfo
   const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, backend, '灯塔')
