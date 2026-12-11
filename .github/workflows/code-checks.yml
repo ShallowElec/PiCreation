@@ -79,6 +79,7 @@ jobs:
       # Saved as soon as it is downloaded: the cache action's own save runs only when the whole job passes.
       - if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
+        timeout-minutes: 5
         with:
           path: ~/ffmpeg-archive
           key: ffmpeg-${{ steps.ffmpeg.outputs.name }}
