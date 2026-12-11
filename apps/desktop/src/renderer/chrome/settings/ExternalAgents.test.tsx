@@ -121,11 +121,12 @@ it('a member on a server in a browser sees their own tokens, and 创建 greyed w
   })
 })
 
-it('a member on a server in the desktop app makes a token through its shell, which shows the config of their project', async () => {
+/** 外部 Agent of a member's page on a server in the desktop app, once a token is made there whose MCP starts at `origin`. */
+async function madeOnServer(origin: string) {
   const made = vi.fn().mockResolvedValue({
     token: 'pa_shown_once',
     info: MINE,
-    mcp: { origin: 'https://gpu.example.com', projects: [{ id: 'p1', name: '海报', path: '/p/0123456789abcdef/mcp' }] },
+    mcp: { origin, projects: [{ id: 'p1', name: '海报', path: '/p/0123456789abcdef/mcp' }] },
   })
   desk.server = { version: 2, createToken: made }
   createToken.mockClear()
@@ -133,7 +134,20 @@ it('a member on a server in the desktop app makes a token through its shell, whi
   const shown = await memberSection()
   await shown.type('令牌名称', 'Claude Code')
   await shown.click('创建访问令牌')
+  return { shown, made }
+}
+
+it('a member on a server in the desktop app makes a token through its shell, which shows the config of their project', async () => {
+  const { shown, made } = await madeOnServer('https://gpu.example.com')
   expect(made).toHaveBeenCalledWith(expect.objectContaining({ name: 'Claude Code', kind: 'agent' }))
   expect(createToken).not.toHaveBeenCalled()
   expect(shown.text()).toContain('https://gpu.example.com/p/0123456789abcdef/mcp --header "Authorization: Bearer pa_shown_once"')
+})
+
+it.each([
+  { server: 'on its loopback, reached through SSH', origin: 'http://127.0.0.1:47610', tunnel: true },
+  { server: 'at an address of its own', origin: 'https://gpu.example.com:47610', tunnel: false },
+])('the config of a server $server says whether its client needs its own SSH tunnel', async ({ origin, tunnel }) => {
+  const { shown } = await madeOnServer(origin)
+  expect(shown.text().includes('ssh -N -L 47610:127.0.0.1:47610 <服务器的 SSH 地址>')).toBe(tunnel)
 })

@@ -12,8 +12,11 @@ import { serverShell, shell } from '../shell'
 import { Switch } from '../ui/inputs'
 import { Unavailable } from '../ui/labels'
 
-/** Whether the page reached the kernel on this machine only, so a link made from its address works nowhere else. */
-export const loopback = (): boolean => ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+/**
+ * Whether `hostname`, the page's by default, is this machine's own, so a link made from it works nowhere else: the page
+ * then reached the kernel on this machine only.
+ */
+export const loopback = (hostname = location.hostname): boolean => ['127.0.0.1', 'localhost', '[::1]'].includes(hostname)
 
 const LABEL = '允许局域网打开分享链接'
 

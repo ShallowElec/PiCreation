@@ -17,6 +17,7 @@ import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { gateway, pageProject, selfSigned } from '../../gateway'
 import { Close, IconButton } from '../../icons'
+import { loopback } from '../LanShare'
 import { isEnter } from '../../keys'
 import { useStay } from '../../modal'
 import { useBackTo } from '../../places/stepIn'
@@ -360,7 +361,9 @@ function LocalConfig({ store, mcp, token }: { store: Store; mcp: McpLaunch; toke
 /**
  * The config for one of the person's own projects on the server, the one this page is of when it is theirs: an agent
  * token reaches each at its own address, over HTTP alone. A certificate the server made itself is named, as the client
- * must be told to trust it.
+ * must be told to trust it. A gateway on its machine's loopback (`--tls none`) is reached through SSH alone, and the
+ * desktop app's own tunnel ends on another port and closes with the window, so the client's computer needs a tunnel of
+ * its own on the gateway's port; without it the address is nothing, or another program that would get the token.
  */
 function ServerConfig({ mcp, token }: { mcp: AgentMcp; token: string }) {
   const [client, setClient] = useState<HttpClientDef>(HTTP_CLIENTS[0])
@@ -369,7 +372,7 @@ function ServerConfig({ mcp, token }: { mcp: AgentMcp; token: string }) {
   useEffect(() => void selfSigned().then((shown) => setFingerprint(shown?.certificate ?? null), act.failed), [])
   const picked = mcp.projects.find((p) => p.id === project)
   if (!picked) return <Row label="项目" note="这台服务器上还没有你自己的项目；Agent 只能连接你自己的项目。" />
-  const url = new URL(picked.path, mcp.origin ?? location.origin).href
+  const url = new URL(picked.path, mcp.origin ?? location.origin)
   return (
     <>
       <Row label="项目" note="Agent 只能连接你自己的项目，每个项目一个地址。">
@@ -391,7 +394,14 @@ function ServerConfig({ mcp, token }: { mcp: AgentMcp; token: string }) {
           onChange={(v) => setClient(HTTP_CLIENTS.find((c) => c.value === v) ?? client)}
         />
       </Row>
-      <Copyable label={client.config} note={client.note} text={httpConfig(client.value, url, token)} />
+      <Copyable label={client.config} note={client.note} text={httpConfig(client.value, url.href, token)} />
+      {loopback(url.hostname) && (
+        <Copyable
+          label="SSH 隧道"
+          note="这台服务器只能经 SSH 访问：先在 Agent 客户端所在的电脑上运行这条命令并保持连接，配置里的地址才连得上。"
+          text={`ssh -N -L ${url.port}:127.0.0.1:${url.port} <服务器的 SSH 地址>`}
+        />
+      )}
     </>
   )
 }
