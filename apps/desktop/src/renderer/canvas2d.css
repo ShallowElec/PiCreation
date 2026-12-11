@@ -194,6 +194,14 @@ body,
   color: var(--sr-warn);
 }
 
+/* At `compact` a warning gives the title its room: a dot in its colour, which says the word in its tip (Badges). */
+.card2d-tag.warn.dot {
+  width: calc(8px * var(--t));
+  height: calc(8px * var(--t));
+  padding: 0;
+  background: var(--sr-warn);
+}
+
 .card2d-liked {
   display: inline-flex;
   color: var(--liked);
@@ -459,11 +467,28 @@ body,
 }
 
 /*
- * The prompt of the one picture selected scrolls past one line, so selecting a card grows it only by the control row,
- * which placing and tidying keep free below it (CONTROL_ROW in shared/layout.ts); the inspector has the whole prompt.
+ * The prompt of the one picture selected shows one whole line and scrolls past it, so selecting a card grows it only by
+ * the control row, which placing and tidying keep free below it (CONTROL_ROW in shared/layout.ts); the inspector has
+ * the whole prompt. Its padding and frame are on the wrapper (PromptField), as a textarea scrolls its own padding and
+ * would show the top of the next line in it.
  */
+.node.card2d .card2d-line .prompt-field {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #ffffff06;
+  box-shadow: inset 0 0 0 1px var(--sr-field);
+}
+
+.node.card2d .card2d-line .prompt-field:focus-within {
+  box-shadow: inset 0 0 0 1px var(--sr-line-hi);
+}
+
 .node.card2d .card2d-line .card2d-field {
-  max-height: 32px;
+  max-height: 20px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 /* The controls: chips 26 tall and 6 apart that cut their value short rather than wrap; never more than two rows. */
@@ -979,6 +1004,15 @@ body,
 
 .card2d-words p.none {
   color: var(--sr-t4);
+}
+
+/*
+ * At `compact` the words are drawn twice as large, as the title is, so they still read; the card holds fewer lines of
+ * them (TextCard's COMPACT_WORDS), and its field scrolls past what it holds.
+ */
+.card2d.text[data-tier='compact'] .card2d-words :is(p, .card2d-field) {
+  font-size: 28px;
+  line-height: 40px;
 }
 
 /* Its margins take their 12 px of the card's height, so it scrolls in what is left. */

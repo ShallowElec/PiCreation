@@ -22,7 +22,7 @@ import {
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { readText, TEXT_WORDS } from '@picreation/kernel/shared/text'
+import { readText, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
@@ -50,6 +50,7 @@ import {
   ResultsStrip,
   runOrFix,
   SoloControls,
+  useLacks,
   useNeeding,
   type CardActions,
   type LeftOut,
@@ -329,8 +330,9 @@ function PictureCardView(props: CardProps) {
   // its own over the card; only then does the run key open the menu here.
   const covered = useStore(store, (s) => s.focus.depth)
   const needing = useNeeding(store, [id], solo && tier === 'full' && !covered)
-  // Open, it keeps the card's controls shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
-  const lacking = needing[0]
+  const made = p?.results[p.current]?.made?.provenance
+  // What it lacks shows whether or not the menu is open: in its control row while that shows, else by its title.
+  const lacks = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0
   // A text that gives the picture its description shows in place of its own, which stays under it.
   const from = readInputs(wired).get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
@@ -367,7 +369,11 @@ function PictureCardView(props: CardProps) {
   const older = p.results.length - 1
   const recipe = tier === 'full' ? p.recipe : null
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
-  const controls = !!recipe && (solo || choosing[0] || lacking || (hovered && !selected))
+  // The 缺 N 项 menu open keeps them shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
+  const controls = !!recipe && (solo || choosing[0] || needing[0] || (hovered && !selected))
+  // Its row says what it lacks where it shows: by the one selected's run button, or else by a chip in that button's
+  // place, but for the one selected on a page that may not run, which keeps its greyed button.
+  const lacksInRow = controls && (solo ? mayRun : lacks > 0)
   const prompt = <Prompt p={p} />
   const go = () => runOrFix(store, id, actions, { choose: () => choosing[1](true), lacking: () => needing[1](true) })
   // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
@@ -381,7 +387,7 @@ function PictureCardView(props: CardProps) {
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={p.name} rename={{ store, id }}>
         <SeenTag by={seenBy} />
-        <Badges p={p} stale={busy ? null : staleWhy(freshness)} liked={liked} />
+        <Badges p={p} stale={busy ? null : staleWhy(freshness)} liked={liked} lacks={lacksInRow ? 0 : lacks} compact={tier === 'compact'} />
       </TitleRow>
       <div
         className={`card2d-stack${dropHue ? ' drop' : ''}`}
@@ -439,7 +445,7 @@ function PictureCardView(props: CardProps) {
                       id={id}
                       recipe={recipe}
                       w={rect.w}
-                      made={p.results[p.current]?.made?.provenance}
+                      made={made}
                       run={run}
                       freshness={freshness}
                       also={also}
@@ -459,8 +465,8 @@ function PictureCardView(props: CardProps) {
                       settings={panel}
                       locked={!mayEdit}
                       run={
-                        lacking ? (
-                          <LacksMenu store={store} id={id} recipe={recipe} made={p.results[p.current]?.made?.provenance} shown={needing} />
+                        lacks && !solo ? (
+                          <LacksMenu store={store} id={id} recipe={recipe} made={made} shown={needing} />
                         ) : (
                           // The one selected on a page that may not run keeps its run button where it is, greyed, so
                           // the page says why rather than seeming to lack one.
@@ -498,10 +504,34 @@ function PictureCardView(props: CardProps) {
   )
 }
 
-/** What the title row says about a picture besides its name, each as its own badge; `stale` says why it is stale. */
-function Badges({ p, stale, liked }: { p: ImageParams; stale: string | null; liked: boolean }) {
+/**
+ * What the title row says about a picture besides its name, each as its own badge: `stale` says why it is stale, and
+ * `lacks` how many files and plugins it lacks to run here. At `compact`, where the title row is drawn twice as large,
+ * the name keeps its room: a warning is a dot and the edit steps lose their count, each saying it in its tip.
+ */
+function Badges({
+  p,
+  stale,
+  liked,
+  lacks,
+  compact,
+}: {
+  p: ImageParams
+  stale: string | null
+  liked: boolean
+  lacks: number
+  compact: boolean
+}) {
   const cost = p.results[p.current]?.made?.cost
   const steps = p.steps.length
+  const warn = (word: string, why: string) =>
+    compact ? (
+      <span className="card2d-tag warn dot" role="img" aria-label={word} data-tip={`${word}：${why}`} />
+    ) : (
+      <span className="card2d-tag warn" data-tip={why}>
+        {word}
+      </span>
+    )
   return (
     <>
       {cost && <span className="card2d-tag">{money(cost)}</span>}
@@ -509,14 +539,11 @@ function Badges({ p, stale, liked }: { p: ImageParams; stale: string | null; lik
       {steps > 0 && (
         <span className="card2d-tag" data-tip={`${steps} 个编辑步骤`}>
           <Pencil />
-          {steps}
+          {!compact && steps}
         </span>
       )}
-      {stale && (
-        <span className="card2d-tag warn" data-tip={stale}>
-          已改动
-        </span>
-      )}
+      {lacks > 0 && warn(`缺 ${lacks} 项`, '缺少的模型和插件')}
+      {stale && warn('已改动', stale)}
       {liked && (
         <span className="card2d-liked" role="img" aria-label="喜欢">
           <Heart filled />
@@ -769,6 +796,9 @@ function MenuGroup({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
+/** How much larger a text's words are drawn at `compact`, as its title is (`--t` in canvas2d.css), so they still read. */
+const COMPACT_WORDS = 2
+
 /**
  * The card of a text: its words, to write in while it is selected, and the port its line leaves by for the 文本 port of
  * each picture that takes them as its description. `feeds` says some picture does.
@@ -803,14 +833,32 @@ export const TextCard = memo(function TextCard({
   const node = useStore(store, (s) => s.doc.nodes[id])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const text = useMemo(() => readText(node), [node])
-  const writable = tier === 'full' && selected && mayEdit
+  // Near enough to read its words, it is near enough to write them: a text added zoomed out takes what is typed next.
+  const near = tier === 'full' || tier === 'compact'
+  const writable = near && selected && mayEdit
   const writing = useStore(store, (s) => s.writeText === id)
   // Its field took the keys as it showed; selected again later, the text is only selected.
   useEffect(() => {
     if (writing && writable) store.set({ writeText: null })
   }, [writing, writable, store])
+  // Written in, the card grows with its words before they are sent (`growing`); once the document has them, or the card
+  // is gone, it is as tall as the document's words again. A send refused, as when the person may no longer edit, leaves
+  // the words as they were, so the field's commit lets go of the height too once the page has caught up, whatever came of
+  // it: a draft's height around the old words would stay until they next changed.
+  const words = text?.text
+  useEffect(
+    () => () => {
+      if (store.state.growing?.id === id) store.set({ growing: null })
+    },
+    [words, store, id],
+  )
   if (!text) return null
-  const near = tier === 'full' || tier === 'compact'
+  const grow = (draft: string) => {
+    const { h } = textBox(draft)
+    const now = store.state.growing
+    if (now?.id !== id || now.h !== h) store.set({ growing: { id, h } })
+  }
+  const scale = tier === 'compact' ? COMPACT_WORDS : 1
   const hint = '写一段提示词，连到图片的文本插口'
   return (
     <div
@@ -826,12 +874,12 @@ export const TextCard = memo(function TextCard({
       )}
       <div className="card2d-box" style={{ height: rect.h }}>
         {/* Too far to read its words, it shows what it is, as a picture shows its thumbnail. */}
-        {(tier === 'compact' || tier === 'block') && (
+        {tier === 'block' && (
           <span className="card2d-kind" role="img" aria-label={text.name}>
             <TextGlyph />
           </span>
         )}
-        {tier === 'full' && (
+        {near && (
           <div className="card2d-words">
             {/* As a picture's prompt, a field only on the card selected; the others are plain text. */}
             {writable ? (
@@ -840,7 +888,17 @@ export const TextCard = memo(function TextCard({
                 value={text.text}
                 placeholder={hint}
                 autoFocus={writing}
-                onCommit={(words) => void act.setText(store, id, words)}
+                onCommit={(next) => {
+                  const draft = store.state.growing
+                  void act
+                    .setText(store, id, next)
+                    .then(() => store.caughtUp())
+                    .then(() => {
+                      // Written on since, the field's newer draft keeps its height.
+                      if (draft && store.state.growing === draft) store.set({ growing: null })
+                    })
+                }}
+                onDraft={grow}
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
               />
             ) : (
@@ -848,7 +906,11 @@ export const TextCard = memo(function TextCard({
               // scroll instead, as its field does.
               <p
                 className={`${text.text.trim() ? '' : 'none'}${selected ? ' scroll' : ''}`}
-                style={selected ? undefined : { WebkitLineClamp: Math.max(1, Math.floor((rect.h - TEXT_WORDS.inset) / TEXT_WORDS.line)) }}
+                style={
+                  selected
+                    ? undefined
+                    : { WebkitLineClamp: Math.max(1, Math.floor((rect.h - TEXT_WORDS.inset) / (TEXT_WORDS.line * scale))) }
+                }
               >
                 {text.text.trim() || hint}
               </p>

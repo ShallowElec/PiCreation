@@ -1,16 +1,20 @@
 /** Texts on the canvas: descriptions written once, which pictures take at their 文本 port. */
 import { cardRects, nodeRect, PROMPT, readImage } from '@picreation/kernel/shared/image'
-import { nextTextName, readText, TEXT, textBox, TEXT_OUT, type TextParams } from '@picreation/kernel/shared/text'
+import { nextTextName, readText, TEXT, TEXT_ROOM, textBox, TEXT_OUT, type TextParams } from '@picreation/kernel/shared/text'
 import { clearSpot } from '../canvas/geometry'
 import type { Store } from '../store'
 import { createdId, latestPrompt, send } from './commands'
 
-/** Adds an empty text with its middle at `at`, or the nearest place there clear of the cards on the canvas; its id, or null when it was refused. */
+/**
+ * Adds an empty text with its middle at `at`, or the nearest place there where the room its words may grow into
+ * (`TEXT_ROOM`) is clear of the cards on the canvas; its id, or null when it was refused.
+ */
 export async function createText(store: Store, at: { x: number; y: number }): Promise<string | null> {
   const params: TextParams = { name: nextTextName(store.state.doc), text: '' }
   const box = textBox(params.text)
-  const middle = clearSpot(at, box, cardRects(store.state.doc))
-  const position = { x: middle.x - box.w / 2, y: middle.y - box.h / 2 }
+  // The room hangs below the card, so its middle is that far below the card's for the card to be centred on `at`.
+  const middle = clearSpot({ x: at.x, y: at.y + (TEXT_ROOM.h - box.h) / 2 }, TEXT_ROOM, cardRects(store.state.doc))
+  const position = { x: middle.x - box.w / 2, y: middle.y - TEXT_ROOM.h / 2 }
   return createdId(await send('node.create', { type: TEXT, position, params }))
 }
 

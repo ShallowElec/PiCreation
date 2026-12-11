@@ -4,6 +4,7 @@ import { membersOf, type Box as Rect } from './frame'
 import { IMAGE } from './image'
 import { cardFootprint, cardRect, intersects, pictureFootprint } from './layout'
 import { VIEW } from './savedView'
+import { TEXT, textBox } from './text'
 import { tidy, tidyMoves, type Move } from './tidy'
 
 /** A small deterministic generator (mulberry32), so each seed is the same layout on every run. */
@@ -147,6 +148,21 @@ describe('tidyMoves', () => {
     const after = applied(doc, tidyMoves(doc, 'canvas')!).nodes
     const [fox, lighthouse] = [after.fox!, after.lighthouse!].map((n) => pictureFootprint({ ...n.position, w: 320, h: 240 }))
     expect(lighthouse!.y - (fox!.y + fox!.h)).toBe(24)
+  })
+
+  it('stacks texts far enough apart that one grown to its 12 lines does not meet the next', () => {
+    const text = (id: string, y: number): NodeRecord => ({ id, type: TEXT, position: { x: 0, y }, params: { name: id, text: '短' } })
+    const fox: NodeRecord = {
+      id: 'fox',
+      type: IMAGE,
+      position: { x: 900, y: 0 },
+      params: { name: 'fox', recipe: null, results: [], current: 0, size: 320 },
+    }
+    const wire = (from: string) => ({ id: from, from: { node: from, port: 'text' }, to: { node: 'fox', port: 'prompt' } })
+    const doc = { nodes: { a: text('a', 0), b: text('b', 100), fox }, edges: { a: wire('a'), b: wire('b') } }
+    const after = applied(doc, tidyMoves(doc, 'canvas')!).nodes
+    const grown = cardFootprint({ ...after.a!.position, ...textBox(Array.from({ length: 12 }, () => '行').join('\n')) })
+    expect(intersects(grown, cardFootprint(cardRect(after.b!)))).toBe(false)
   })
 
   it('refuses to tidy a selection into a frame it is not in', () => {
