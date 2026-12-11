@@ -20,18 +20,20 @@
  * project's own, which the project's kernel answers (see `proxy.ts`) to the account that owns it. Opening its page
  * starts the kernel when none runs: meanwhile the page says 正在准备这个项目 and asks again, and every other request is
  * 503 with `Retry-After`. Any other request while none runs is 503 这个项目已暂停：重新打开页面. The
- * kernel's admin channel, pairing, MCP and `?token=` are not reachable through it; uploads to it are refused while the
- * disk is below its floor (`disk.ts`). `/gateway/rpc/<name>` and `/gateway/events` are the gateway's own calls and
+ * kernel's admin channel, pairing and `?token=` are not reachable through it; uploads to it are refused while the
+ * disk is below its floor (`disk.ts`). `/p/<project>/mcp` is the project's MCP, which an external agent reaches with an
+ * agent token of the project's owner's (`agentTokens.ts`) and nothing else, its kernel started first as for its page. `/gateway/rpc/<name>` and `/gateway/events` are the gateway's own calls and
  * events for a signed-in device's pages (`rpc.ts`, `members.ts`). `GET /join` and `POST /join` let a new device of
  * someone with an account join it with a code from a device of theirs, and `POST /pair` the browser extension, from
  * its own pages (`pairing.ts`); `POST /rpc/<sites call>` is the extension's calls, made at its person's last project.
  * `/s/<share>…` is a share link, passed to its project's kernel (`shares.ts`). `/uploads/<id>…` is a large upload
  * in parts (`uploads.ts`). Everything else is 404. Each address may try 10 codes a minute. A device is signed in by its token as `Authorization: Bearer`, or as the cookie
  * `__Host-picreation`, Secure, over HTTPS (`picreation` over plain HTTP), HttpOnly and SameSite=Lax, so a project's
- * link opened from a chat arrives signed in; an extension's token reaches its calls alone. Every request but GET and
- * HEAD must come from the gateway's own pages (`Origin`, the public URL's behind a platform's proxy) or name its
- * client in `x-picreation-client`, which no other site's page can send without the gateway's leave, else 403; the
- * extension's pairing and calls, which take no cookie, come from its own origin. How the gateway speaks HTTPS, and
+ * link opened from a chat arrives signed in; an extension's token reaches its calls alone, and an agent token MCP
+ * alone. Every request but GET and HEAD must come from the gateway's own pages (`Origin`, the public URL's behind a
+ * platform's proxy) or name its client in `x-picreation-client`, which no other site's page can send without the
+ * gateway's leave, else 403; the extension's pairing and calls, which take no cookie, come from its own origin, and
+ * MCP from no page at all. How the gateway speaks HTTPS, and
  * whom a request through a proxy is from, is `tls.ts`'s.
  */
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises'
@@ -63,10 +65,11 @@ import { writeAtomic } from '../project'
 import { CALLS, PROTOCOL } from '../shared/api'
 import type { IdleState } from '../shared/calls/worker'
 import { ROLES, type Scope } from '../shared/auth'
-import { UPLOAD_PART, type DeviceKind } from '../shared/gateway'
+import { SHELL_HEADER, UPLOAD_PART, type DeviceKind } from '../shared/gateway'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
+import { agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
 import { Disk, diskSpace, floorOf, type DiskSpace } from './disk'
 import { INVITE_MS, Invites, SERVER_WINDOW_MS, type Refusal } from './invites'
@@ -165,6 +168,8 @@ const PAUSED = '这个项目已暂停：重新打开页面'
 const WRONG_PAIR_CODE = '配对码不对或已失效：在已经登录的设备上重新生成。'
 const NO_EXTENSION = '需要重新配对'
 const DISK_FULL = '服务器磁盘空间不足'
+const NO_AGENT_TOKEN = 'MCP 需要 Agent 令牌：Authorization: Bearer <令牌>'
+const AGENT_ONLY = 'Agent 令牌只能用于项目的 MCP：/p/<项目>/mcp'
 /**
  * The sites calls a member's extension may make: those a member may make on their page too, such as `downloadModel`,
  * which their kernel sends the worker as a request for the owner to approve. The rest fetch with the site tokens the
@@ -250,10 +255,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   try {
     const accounts = new Accounts(join(root, 'accounts.json'))
     const devices = new Devices(join(root, 'devices.json'), log)
+    const agentTokens = new AgentTokens(join(root, 'agent-tokens.json'), log)
     const invites = new Invites(join(root, 'invites.json'))
     const projects = new ProjectIndex(join(root, 'projects.json'))
     const settings = new Settings(join(root, 'server.json'), { idleProjectMinutes: options.idleProjectMinutes })
-    await Promise.all([accounts.load(), devices.load(), invites.load(), projects.load(), settings.load()])
+    await Promise.all([accounts.load(), devices.load(), agentTokens.load(), invites.load(), projects.load(), settings.load()])
     const people = new People(root, log)
     const space = options.diskSpace ?? diskSpace
     const halting = await readGatewayFile(join(root, WORKER_DIR))
@@ -344,7 +350,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       (account, channel, news) => streams.emit(channel, (c) => (c.account.id === account ? news : undefined)),
       log,
     )
-    /** The responses open for each device, which its revocation ends. */
+    /** The responses open for each device and agent token, which its revocation ends. */
     const open = new Map<string, Set<ServerResponse>>()
     const online = (id: string) => open.has(id)
     /** Where people reach the gateway behind a platform's proxy, which its own address is not. */
@@ -358,6 +364,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         name,
         accounts,
         devices,
+        agentTokens,
         invites,
         pairing,
         disk,
@@ -374,13 +381,17 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         log,
       }),
       ...sharingHandlers({ accounts, projects, kernels, workerAccounts: (project) => worker.nameAccounts(project), log }),
+      ...agentTokenHandlers({ tokens: agentTokens, accounts, projects, origin: inviteOrigin, log }),
     }
     const shareLinks = new ShareLinks({ projects, kernels, ...(options.web ? { web: options.web } : {}) })
     const uploads = new Uploads(root, now)
 
-    const stopRevoke = devices.onRevoke((id) => {
+    /** Ends what device or agent token `id` has open, as it is signed out or revoked. */
+    const close = (id: string) => {
       for (const res of open.get(id) ?? []) res.destroy()
-    })
+    }
+    const stopRevoke = devices.onRevoke(close)
+    const stopAgentRevoke = agentTokens.onRevoke(close)
     const track = (res: ServerResponse, id: string) => {
       const set = open.get(id) ?? new Set()
       open.set(id, set.add(res))
@@ -405,6 +416,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
      */
     const notSignedIn = (req: IncomingMessage, res: ServerResponse, link?: { href: string; text: string }) => {
       if (tokenOf(req) === undefined) return turnAway(req, res, 'unauthorized', NO_DEVICE, link)
+      if (bearerOf(req)?.startsWith('pa_')) return turnAway(req, res, 'unauthorized', AGENT_ONLY)
       if (bearerOf(req) !== undefined) return turnAway(req, res, 'unauthorized', REMOVED_DESKTOP, undefined, '此设备已被移除')
       turnAway(req, res, 'unauthorized', REMOVED, { href: '/join', text: '重新配对' }, '此设备已被移除')
     }
@@ -579,6 +591,66 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       })
     }
 
+    /**
+     * An external agent's MCP request to project `id`, with an agent token (`agentTokens.ts`): passed to the project's
+     * kernel as that agent, the kernel started first and waited for, as the agent has no page to ask again. Only the
+     * project's owner's tokens reach it: a project shared with them is another's, whose owner never let an agent in.
+     * No page may post to it, as none may to the kernel's own `/mcp` (`mcpRefusal`): a site's page in the browser of
+     * someone holding a token must not act as their agent.
+     */
+    async function agentMcp(req: IncomingMessage, res: ServerResponse, url: URL, id: string) {
+      if (req.headers.origin !== undefined) return turnAway(req, res, 'forbidden', 'MCP 不接受来自网页的请求')
+      const bearer = bearerOf(req)
+      const token = bearer === undefined ? null : agentTokens.verify(bearer)
+      /** The token, its person and the project while the token stands, its person is let in and owns the project. */
+      const check = () => {
+        const agent = token && agentTokens.get(token.id)
+        const account = agent && accounts.get(agent.account)
+        if (!agent || !account || account.disabled) return 'unauthorized'
+        const project = projects.get(id)
+        return project?.owner === account.id ? { agent, account, project } : 'not-found'
+      }
+      const refuse = (why: 'unauthorized' | 'not-found') => {
+        if (why === 'not-found') return turnAway(req, res, why, NO_PROJECT)
+        res.setHeader('www-authenticate', 'Bearer')
+        return turnAway(req, res, why, NO_AGENT_TOKEN)
+      }
+      const first = check()
+      if (typeof first === 'string') return refuse(first)
+      let state: KernelState
+      try {
+        state = await kernels.ready(first.project)
+      } catch (error) {
+        if (error instanceof Full) return turnAway(req, res, 'unavailable', SERVER_FULL)
+        throw error
+      }
+      // The token may have been revoked, or its person disabled or deleted, while the kernel started: closing what it
+      // had open could not reach this request, which was not held yet.
+      const still = check()
+      if (typeof still === 'string') return refuse(still)
+      const { agent, account } = still
+      if (state.phase !== 'ready')
+        return turnAway(req, res, 'unavailable', state.phase === 'failed' ? state.message : '这个项目没有运行：稍后再试')
+      // Its event stream, `GET`, is no one using the project, as a page's is not.
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        kernels.called(id)
+        rule?.activity()
+      }
+      track(res, agent.id)
+      const { scopes, limits, expiresAt } = agent
+      forward(req, res, `${url.pathname}${url.search}`, state.port, {
+        token: state.token,
+        person: {
+          agent: { id: agent.id, name: agent.name },
+          account: { id: account.id, name: account.name },
+          scopes,
+          root: join(root, 'people', account.id),
+          ...(limits ? { limits } : {}),
+          expiresAt,
+        },
+      })
+    }
+
     /** Sends `account` on to the project it opened last, or the newest it owns; one is made on its first visit. */
     async function home(res: ServerResponse, account: Account) {
       let project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
@@ -642,7 +714,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // Without the slash, the page's relative addresses would resolve against `/p/`.
       if (!rest) return res.writeHead(308, { location: `${base}${url.search}` }).end()
       // The kernel's own machine's ways in: its admin channel and MCP take this machine's word, and pairing and a
-      // launch token in the address would hand out a token of the kernel's own.
+      // launch token in the address would hand out a token of the kernel's own. Its MCP itself is `agentMcp`'s.
       if (/^\/(admin|mcp)(\/|$)|^\/pair$/.test(rest) || (rest === '/' && url.searchParams.has('token')))
         return turnAway(req, res, 'not-found', '没有这个页面')
       const page = req.method === 'GET' && req.headers.accept?.includes('text/html')
@@ -742,6 +814,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const safe = req.method === 'GET' || req.method === 'HEAD'
       const own = publicOrigin ?? `${secure(tls) ? 'https' : 'http'}://${req.headers.host}`
       const sites = /^\/rpc\/([^/]+)$/.exec(pathname)?.[1]
+      // Before the check of where a POST comes from: an MCP client is no page and names no client, and its token,
+      // which no browser sends by itself, is what lets it in.
+      const mcpOf = /^\/p\/([0-9a-f]{16})\/mcp$/.exec(pathname)?.[1]
+      if (mcpOf !== undefined) return agentMcp(req, res, url, mcpOf)
       // The browser extension pairs and makes its calls from its own pages, with its token and never a cookie; these
       // headers let it read the answers, and no site's page is given them.
       const { origin } = req.headers
@@ -783,7 +859,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if ((call !== undefined && req.method === 'POST') || (safe && pathname === '/gateway/events')) {
         const who = signedIn(req)
         if (!who) return notSignedIn(req, res)
-        if (call !== undefined) return gatewayCall(call, req, res, who, handlers)
+        // A desktop app's main process: its bearer token, which pages in a browser never send, and the header the
+        // desktop app keeps its pages from sending.
+        const shell = bearerOf(req) !== undefined && who.device.kind === 'desktop' && req.headers[SHELL_HEADER] !== undefined
+        if (call !== undefined) return gatewayCall(call, req, res, shell ? { ...who, shell } : who, handlers)
         track(res, who.device.id)
         return streams.open(res, who)
       }
@@ -864,6 +943,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         clearInterval(sweep)
         stopRenewing()
         stopRevoke()
+        stopAgentRevoke()
         await new Promise<void>((resolve, reject) => {
           server.close((error) => (error ? reject(error) : resolve()))
           server.closeAllConnections()

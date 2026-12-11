@@ -39,7 +39,8 @@
  *
  * The admin channel, `POST /admin/<name>`, takes no token but the admin secret, and only from this machine (see
  * `admin.ts`). External agents' MCP, `/mcp`, takes an agent's token and nothing else, also only from this machine (see
- * `mcp/server.ts`), and an agent's token opens nothing else: every other route answers it 401.
+ * `mcp/server.ts`), and an agent's token opens nothing else: every other route answers it 401. Behind a server's
+ * gateway, the agent a principal header names is held so too.
  *
  * A share link, `/s/<id>?k=<key>`, opens the share page with the share's own key, which opens nothing else:
  * `GET /s/<id>/data` (the share as viewer `v` sees it), `GET /s/<id>/p/<n>` and `/t/<n>` (its pictures, full and small)
@@ -572,13 +573,29 @@ export async function serve(
 
   /**
    * An external agent's MCP request. Only an agent's token opens it, never the cookie, the launch token or another
-   * kind's: a page of this kernel, or a site posting from the person's browser, must not act as an agent.
+   * kind's: a page of this kernel, or a site posting from the person's browser, must not act as an agent. Behind a
+   * server's gateway, the launch token with `PRINCIPAL_HEADER` naming an agent opens it too, never naming a person: the
+   * gateway let the agent's token in, and checked where the request came from, at its own address, which is not this
+   * machine's.
    */
   async function mcp(req: IncomingMessage, res: ServerResponse) {
-    const why = mcpRefusal(req.socket.remoteAddress, req.headers.host, req.headers.origin)
+    const named = req.headers[PRINCIPAL_HEADER]
+    const gated = principalHeader !== undefined && typeof named === 'string'
+    const why = !gated && mcpRefusal(req.socket.remoteAddress, req.headers.host, req.headers.origin)
     if (why) return failCall(res, 403, 'forbidden', why)
     const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
-    const principal = bearer === undefined ? null : kernel.authenticate(bearer)
+    let principal = bearer === undefined ? null : kernel.authenticate(bearer)
+    if (gated) {
+      if (principal?.kind !== 'owner') return failCall(res, STATUS.forbidden, 'forbidden', GATEWAY_ONLY)
+      try {
+        principal = principalFor(named, principal, principalHeader.people)
+        // Their budget and keys, which what the agent spends weighs on.
+        await kernel.loadPerson(accountOf(principal))
+      } catch (error) {
+        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+        throw error
+      }
+    }
     if (principal?.kind !== 'agent') {
       res.setHeader('www-authenticate', 'Bearer')
       return failCall(res, 401, 'forbidden', NO_AGENT_TOKEN)

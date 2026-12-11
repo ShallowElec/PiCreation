@@ -11,7 +11,7 @@
 import { request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http'
 import type { Readable } from 'node:stream'
 import { PRINCIPAL_HEADER } from '../auth'
-import type { DeviceRef, Scope } from '../shared/auth'
+import type { DeviceRef, Principal, Scope } from '../shared/auth'
 import { CLIENT_HEADER } from '../shared/rpc'
 
 /** Who a request is from, as the kernel reads it from `PRINCIPAL_HEADER` (`principalFor`). */
@@ -25,6 +25,21 @@ export interface Person {
   granted?: string[]
   /** The name of the project's owner, when the project is not theirs but shared with them. */
   projectOwner?: string
+}
+
+/**
+ * An external agent acting for a person with an agent token of theirs (`agentTokens.ts`), as the kernel reads it from
+ * `PRINCIPAL_HEADER`: by the token's id, so what it may spend and the questions it holds are the token's, and with
+ * its person's account and folder, as it spends as them and uses their paths alone.
+ */
+export interface AgentPerson {
+  agent: { id: string; name: string }
+  account: { id: string; name: string }
+  scopes: Scope[]
+  root: string
+  limits?: Principal['limits']
+  /** When the token stops working, which ends its streams at the kernel too. */
+  expiresAt: number | null
 }
 
 /** Headers about one connection, which are not passed on (RFC 9110 §7.6.1). */
@@ -52,7 +67,7 @@ function passed(headers: IncomingMessage['headers'], drop: (name: string) => boo
 }
 
 /** `person` as the header's value: JSON in ASCII alone, as a header carries no other text safely. */
-function personHeader(person: Person): string {
+function personHeader(person: Person | AgentPerson): string {
   return JSON.stringify(person).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
@@ -66,7 +81,7 @@ export function forward(
   res: ServerResponse,
   path: string,
   port: number,
-  as: { token: string; person: Person } | null,
+  as: { token: string; person: Person | AgentPerson } | null,
   body?: { stream: Readable; length: number },
 ): void {
   const headers = passed(

@@ -22,7 +22,7 @@ import {
   type Tool,
 } from '@modelcontextprotocol/server'
 import { isLoopback } from '../admin'
-import { accountOf } from '../auth'
+import { accountOf, namedAccount } from '../auth'
 import type { Principal } from '../shared/auth'
 import { KernelError } from '../shared/rpc'
 import { tierOf, type Dispatcher, type Scope, type Tier } from '../tools/dispatcher'
@@ -169,6 +169,7 @@ export function mcpHandler(options: McpOptions): Mcp {
         const context = {
           actor,
           account: accountOf(principal),
+          ...(principal.account === undefined ? {} : { accountName: namedAccount(principal).name }),
           ...(client === undefined ? {} : { client }),
           ...(turn === undefined ? {} : { turn }),
           ...caller,

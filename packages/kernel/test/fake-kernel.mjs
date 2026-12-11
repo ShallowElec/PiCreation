@@ -1,7 +1,7 @@
 // A project kernel as the gateway's tests run it: started with a project kernel's arguments, it reports ready over
 // IPC and answers every request with the launch token by echoing it as JSON, with the worker's address and the token
-// in its `--worker-token-file`, except `<base>events`, an event stream
-// that sends one event at once and never ends, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
+// in its `--worker-token-file`, except `<base>events` and `GET <base>mcp`, event streams
+// that send one event at once and never end, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
 // runs and agent turns under way, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
 // `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
 // asks it sends at once, as a kernel serving two pages may, and answers an array. A share link's requests,
@@ -127,7 +127,7 @@ function fakeKernel() {
 
   const server = createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${token}` && !req.url.startsWith(`${values.base}s/`)) return res.writeHead(401).end()
-    if (req.url === `${values.base}events`) {
+    if (req.url === `${values.base}events` || (req.method === 'GET' && req.url === `${values.base}mcp`)) {
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       res.write('event: hello\ndata: {}\n\n')
       return

@@ -1,12 +1,14 @@
 /**
  * What a server's gateway answers a page itself, rather than a project's kernel: who the person is, their devices and
- * joining a new one, the server's members, who a project is shared with, and its disk. Calls are `POST /gateway/rpc/<name>` with a JSON array of
- * arguments and events one Server-Sent Events stream at `GET /gateway/events`, both at the gateway's root, which a
- * page at `/p/<project>/` reaches as `../../gateway/…`. As with the kernel's (`calls/*`), each call names the scope it
- * needs and each channel the scope a stream needs to hear it; a person's scopes are their role's (`ROLES`).
+ * joining a new one, their agent tokens, the server's members, who a project is shared with, and its disk. Calls are
+ * `POST /gateway/rpc/<name>` with a JSON array of arguments and events one Server-Sent Events stream at
+ * `GET /gateway/events`, both at the gateway's root, which a page at `/p/<project>/` reaches as `../../gateway/…`. As
+ * with the kernel's (`calls/*`), each call names the scope it needs and each channel the scope a stream needs to hear
+ * it; a person's scopes are their role's (`ROLES`).
  */
 import { z } from 'zod'
-import type { Scope } from './auth'
+import { tokenRequestSchema } from './admin'
+import type { Principal, Scope } from './auth'
 import { call, type CallTable } from './rpc'
 
 export const DEVICE_KINDS = ['browser', 'desktop', 'extension'] as const
@@ -114,6 +116,47 @@ export interface ServerSettings {
  */
 export const UPLOAD_PART = 64 * 1024 * 1024
 
+/**
+ * The header only the desktop app's main process sends, beside its device's bearer token: making an agent token takes
+ * both, so that no page and no plugin's page code can make one, as on a single-user kernel (`calls/access.ts`). The
+ * desktop app strips it from every request a page makes.
+ */
+export const SHELL_HEADER = 'x-picreation-shell'
+
+/** What an agent token on a server may hold: it reads, changes and runs in its person's own projects, and no more. */
+export const AGENT_SCOPES = ['view', 'edit', 'run'] as const satisfies readonly Scope[]
+
+/** An agent token as its person and the owner see it; never the token itself, which `agentTokens.create` shows once. */
+export interface AgentTokenInfo {
+  id: string
+  /** The account it acts for and spends as. */
+  account: string
+  name: string
+  scopes: Scope[]
+  limits?: Principal['limits']
+  /** In ms since the epoch; `expiresAt` null never expires. */
+  createdAt: number
+  expiresAt: number | null
+  /** When an MCP client last used it, to the minute; absent before it was. */
+  lastSeen?: number
+}
+
+/**
+ * Where an MCP client reaches the projects an agent token opens: each of its person's own, at `path` under `origin`, or
+ * under the address the page is open at when there is no `origin` (as `InviteInfo.origin`).
+ */
+export interface AgentMcp {
+  origin?: string
+  projects: { id: string; name: string; path: string }[]
+}
+
+const agentTokenRequest = tokenRequestSchema
+  .refine((request) => request.kind === 'agent', { message: '这里只能创建 Agent 令牌', path: ['kind'] })
+  .refine((request) => request.scopes.every((scope) => (AGENT_SCOPES as readonly Scope[]).includes(scope)), {
+    message: 'Agent 令牌只能查看、修改和生成',
+    path: ['scopes'],
+  })
+
 export const GATEWAY_CALLS = {
   /** The caller's account, its role and the server's name. */
   me: call('view').returns<{ account: { id: string; name: string }; role: 'owner' | 'member'; server: string }>(),
@@ -136,8 +179,9 @@ export const GATEWAY_CALLS = {
   /** Signs anyone's device out. */
   'members.removeDevice': call('admin', z.string()).returns(),
   /**
-   * Disables a member: signs out each of their devices, closing their pages, and cancels their jobs and requested
-   * downloads on the worker, and their questions, agent turns and runs in every project's kernel. Never the owner.
+   * Disables a member: signs out each of their devices and revokes their agent tokens, closing their pages and agents'
+   * streams, and cancels their jobs and requested downloads on the worker, and their questions, agent turns and runs in
+   * every project's kernel. Never the owner.
    */
   'members.disable': call('admin', z.string()).returns(),
   /** Lets a disabled member in again; their devices stay signed out, so they sign in with a new invite. */
@@ -159,6 +203,15 @@ export const GATEWAY_CALLS = {
   'projects.share': call('own', z.string(), z.string(), z.enum(['edit', 'view'])).returns(),
   /** Stops sharing project `id`, of the caller's own, with `account`; their open pages close. */
   'projects.unshare': call('own', z.string(), z.string()).returns(),
+  /**
+   * Makes an agent token of the caller's, from the desktop app's main process alone (`SHELL_HEADER`); the token is in
+   * this answer only, with where its MCP client reaches the caller's projects.
+   */
+  'agentTokens.create': call('own', agentTokenRequest).returns<{ token: string; info: AgentTokenInfo; mcp: AgentMcp }>(),
+  /** The agent tokens of the caller's account with null, newest first, expired ones too; the owner may name anyone's. */
+  'agentTokens.list': call('own', z.string().nullable()).returns<AgentTokenInfo[]>(),
+  /** Revokes an agent token of the caller's, or the owner anyone's: it stops working at once, and its open MCP streams close. */
+  'agentTokens.revoke': call('own', z.string()).returns(),
   /** The server's disk. */
   'server.disk': call('view').returns<DiskInfo>(),
   /** How the server runs. */

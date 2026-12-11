@@ -1,0 +1,157 @@
+/**
+ * The agent tokens of a server's people, in `<root>/agent-tokens.json`, and the gateway's calls on them
+ * (`agentTokens.*` of `shared/gateway.ts`). A token lets an external agent's MCP client reach `/p/<project>/mcp` of
+ * the projects its person owns, as an agent of theirs that spends as them. It is `pa_<id>_<secret>`: as with devices
+ * (`devices.ts`), the id finds the entry and only the sha256 of the 32-byte secret is kept, so the file opens nothing.
+ *
+ * Each person makes, lists and revokes their own; the owner lists and revokes anyone's. A token is made only from the
+ * desktop app's main process (`Caller.shell`). An account holds at most 10 tokens that have not expired.
+ */
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import type { TokenRequest } from '../shared/admin'
+import type { Scope } from '../shared/auth'
+import type { AgentTokenInfo, GatewayCall } from '../shared/gateway'
+import { KernelError } from '../shared/rpc'
+import type { Accounts } from './accounts'
+import type { ProjectIndex } from './projects'
+import type { Caller, GatewayHandlers } from './rpc'
+import { listWriter, readList } from './store'
+
+export interface AgentToken extends AgentTokenInfo {
+  /** The sha256 of the token's secret, in hex. */
+  hash: string
+}
+
+export const AGENT_TOKEN_LIMIT = 10
+const NO_TOKEN = '没有这个令牌'
+/** As the desktop app's 外部 Agent shows it greyed in a browser. */
+const DESKTOP_ONLY = '需桌面版：浏览器里不能创建访问令牌'
+/** How often a token's last use is written down at most: an agent makes many requests a minute. */
+const TOUCH_MS = 60_000
+
+const TOKEN = /^pa_([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
+const sha256 = (text: string) => createHash('sha256').update(text).digest()
+const expired = (token: AgentTokenInfo, now: number) => token.expiresAt !== null && now >= token.expiresAt
+const shown = ({ hash: _, ...info }: AgentToken): AgentTokenInfo => info
+
+export class AgentTokens {
+  readonly #file: string
+  readonly #warn: (message: string) => void
+  readonly #tokens = new Map<string, AgentToken>()
+  readonly #revoked = new Set<(id: string) => void>()
+  readonly #save: () => Promise<void>
+
+  /** `warn` hears a failed write of when a token was last used, which costs nothing else. */
+  constructor(file: string, warn: (message: string) => void) {
+    this.#file = file
+    this.#warn = warn
+    this.#save = listWriter(file, 'tokens', () => [...this.#tokens.values()])
+  }
+
+  async load(): Promise<void> {
+    for (const token of await readList<AgentToken>(this.#file, 'tokens')) this.#tokens.set(token.id, token)
+  }
+
+  /**
+   * Makes a token of `account`; the token is in this answer only. Refused when the account holds `AGENT_TOKEN_LIMIT`
+   * that have not expired, checked before anything is written.
+   */
+  async add(account: string, { name, scopes, ttlMs, limits }: TokenRequest): Promise<{ info: AgentTokenInfo; token: string }> {
+    const now = Date.now()
+    if (this.of(account).filter((token) => !expired(token, now)).length >= AGENT_TOKEN_LIMIT)
+      throw new KernelError('refused', `访问令牌已达 ${AGENT_TOKEN_LIMIT} 个：先撤销一个`)
+    const id = randomBytes(8).toString('hex')
+    const secret = randomBytes(32).toString('base64url')
+    const token: AgentToken = {
+      id,
+      account,
+      name,
+      scopes: [...new Set<Scope>(scopes)],
+      ...(limits ? { limits } : {}),
+      createdAt: now,
+      expiresAt: ttlMs === null ? null : now + ttlMs,
+      hash: sha256(secret).toString('hex'),
+    }
+    this.#tokens.set(id, token)
+    await this.#save()
+    return { info: shown(token), token: `pa_${id}_${secret}` }
+  }
+
+  /** The token `token` is, used now; null for one unknown, revoked or expired. */
+  verify(token: string): AgentTokenInfo | null {
+    const [, id, secret] = TOKEN.exec(token) ?? []
+    const held = id === undefined ? undefined : this.#tokens.get(id)
+    if (!held || secret === undefined || !timingSafeEqual(sha256(secret), Buffer.from(held.hash, 'hex'))) return null
+    const now = Date.now()
+    if (expired(held, now)) return null
+    if (held.lastSeen === undefined || now - held.lastSeen >= TOUCH_MS) {
+      held.lastSeen = now
+      this.#save().catch((error: unknown) => this.#warn(`could not note when agent token ${id} was last used: ${String(error)}`))
+    }
+    return shown(held)
+  }
+
+  /** The tokens of `account`, newest first, expired ones too: their person sees them and revokes them. */
+  of(account: string): AgentTokenInfo[] {
+    return [...this.#tokens.values()]
+      .filter((token) => token.account === account)
+      .map(shown)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  get(id: string): AgentTokenInfo | undefined {
+    const token = this.#tokens.get(id)
+    return token && shown(token)
+  }
+
+  /** Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. */
+  async revoke(id: string): Promise<void> {
+    if (!this.#tokens.delete(id)) throw new KernelError('not-found', NO_TOKEN)
+    for (const listener of this.#revoked) listener(id)
+    await this.#save()
+  }
+
+  onRevoke(listener: (id: string) => void): () => void {
+    this.#revoked.add(listener)
+    return () => this.#revoked.delete(listener)
+  }
+}
+
+export type AgentTokenCall = Extract<GatewayCall, `agentTokens.${string}`>
+
+export interface AgentTokenOptions {
+  tokens: AgentTokens
+  accounts: Pick<Accounts, 'get'>
+  projects: Pick<ProjectIndex, 'ownedBy'>
+  /** Where the MCP's address starts, when the gateway knows it better than the page (`AgentMcp.origin`). */
+  origin(): string | undefined
+  log(line: string): void
+}
+
+export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, AgentTokenCall> {
+  /** Whether `caller` may see and revoke the tokens of `account`: their own, or anyone's for the owner. */
+  const reaches = (caller: Caller, account: string) => caller.account.id === account || caller.account.role === 'owner'
+  return {
+    'agentTokens.create': async (request, caller) => {
+      if (!caller.shell) throw new KernelError('forbidden', DESKTOP_ONLY)
+      const { account } = caller
+      const { info, token } = await o.tokens.add(account.id, request)
+      o.log(`made the agent token ${info.id} of ${account.id}, ${info.scopes.join(', ')}`)
+      const origin = o.origin()
+      const projects = o.projects.ownedBy(account.id).map(({ id, name }) => ({ id, name, path: `/p/${id}/mcp` }))
+      return { token, info, mcp: { ...(origin && { origin }), projects } }
+    },
+    'agentTokens.list': (account, caller) => {
+      const whose = account ?? caller.account.id
+      // Another person's tokens are no business of a member's; it says no more than that there is no such account.
+      if (!reaches(caller, whose) || !o.accounts.get(whose)) throw new KernelError('not-found', '没有这个成员')
+      return o.tokens.of(whose)
+    },
+    'agentTokens.revoke': async (id, caller) => {
+      const token = o.tokens.get(id)
+      if (!token || !reaches(caller, token.account)) throw new KernelError('not-found', NO_TOKEN)
+      await o.tokens.revoke(id)
+      o.log(`revoked the agent token ${id} of ${token.account}`)
+    },
+  }
+}

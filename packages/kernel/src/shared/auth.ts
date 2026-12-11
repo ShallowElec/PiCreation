@@ -63,6 +63,8 @@ export interface Principal {
    * for every token of a single-user kernel, the kernel owner's (`accountOf`).
    */
   account?: string
+  /** For kind `agent` on a server: the name of the person `account` is, as `name` is its token's (`namedAccount`). */
+  accountName?: string
   /** In ms since the epoch. */
   createdAt: number
   /** null never expires. */

@@ -1465,7 +1465,7 @@ describe('the MCP endpoint', () => {
    * Posts a request of protocol `era` to `/mcp` with `headers`; gives the status and the messages answered, one as JSON or
    * several as an event stream. Node's own client, as fetch sends a Host of its own whatever it is given.
    */
-  const post = (headers: Record<string, string>, method: string, params: object = {}, era: Era = '2025-11-25') =>
+  const post = (headers: Record<string, string>, method: string, params: object = {}, era: Era = '2025-11-25', at = base) =>
     new Promise<{ status: number; messages: { result?: unknown }[] }>((resolve, reject) => {
       const modern = era === '2026-07-28'
       const name = 'name' in params ? { 'mcp-name': String(params.name) } : {}
@@ -1481,7 +1481,7 @@ describe('the MCP endpoint', () => {
         'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
         'io.modelcontextprotocol/clientCapabilities': {},
       }
-      request(`${base}/mcp`, { method: 'POST', headers: sent }, (res) => {
+      request(`${at}/mcp`, { method: 'POST', headers: sent }, (res) => {
         let text = ''
         res
           .setEncoding('utf8')
@@ -1608,6 +1608,55 @@ describe('the MCP endpoint', () => {
       }
     },
   )
+
+  describe("behind a server's gateway, which names the agent of a person's token", () => {
+    let gated: Server
+    beforeAll(async () => {
+      gated = await serve(kernel, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
+    })
+    afterAll(() => gated.close())
+    const AGENT = 'abcdef0123456789'
+    const named = {
+      agent: () => ({ agent: { id: AGENT, name: 'Claude Code' }, expiresAt: null }),
+      person: () => ({ device: { id: 'd', name: 'd', kind: 'browser' } }),
+    }
+    /** The launch token naming `who` of the account xiaoming, as the gateway sends it from its own public address. */
+    const as = (who: keyof typeof named) => ({
+      ...auth,
+      host: 'picreation.example:47610',
+      'x-picreation-principal': JSON.stringify({
+        ...named[who](),
+        account: { id: 'xiaoming', name: 'xiaoming' },
+        scopes: ['view', 'edit', 'run'],
+        root: join(dir, 'xiaoming'),
+      }),
+    })
+
+    it.each([
+      ['the agent', 200, 'agent'],
+      ['a person', 401, 'person'],
+    ] as const)('answers %s it names at /mcp with %i', async (_, status, who) => {
+      expect((await post(as(who), 'tools/list', {}, undefined, `http://127.0.0.1:${gated.port}`)).status).toBe(status)
+    })
+
+    it('refuses the agent it names everywhere but /mcp', async () => {
+      const res = await fetch(`http://127.0.0.1:${gated.port}/rpc/session`, { method: 'POST', headers: as('agent'), body: '[]' })
+      expect(res.status).toBe(401)
+    })
+
+    it('puts what the agent it names does down to its person, not the owner', async () => {
+      await post(as('agent'), 'tools/call', { name: 'find_items', arguments: { text: '账' } }, undefined, `http://127.0.0.1:${gated.port}`)
+      const { project } = (await call('session')).body as Session
+      const ledger = join(project.dir, 'agent', 'ledger.jsonl')
+      await vi.waitFor(async () => {
+        const entries = (await readFile(ledger, 'utf8'))
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line) as { actor: string; account?: string })
+        expect(entries.filter((e) => e.actor === `external:${AGENT}`).map((e) => e.account)).toEqual(['xiaoming'])
+      })
+    })
+  })
 })
 
 describe('pairing a device', () => {
