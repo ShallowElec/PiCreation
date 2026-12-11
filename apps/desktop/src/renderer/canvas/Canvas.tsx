@@ -233,6 +233,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     itemsRef,
     items,
     byId,
+    restOf,
     solo,
     ghost,
     still: gesture === null,
@@ -591,24 +592,34 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const cardOf = (id: string) => cardAt(id, restOf(id))
   // The toolbar goes below a card whose top has no room, so it measures the card's control row, which a selected one shows.
   const drawnOf = (id: string) => drawnAt(id, restOf(id))
-  // What floats over the canvas along the bottom, on screen: the minimap and the zoom pill in the bottom-right corner,
-  // and the Agent's line and its receipt while they show (an empty dock has no size).
-  const floating = (): Rect[] => {
+  /** Where `elements` are drawn on the canvas's screen, those drawn at all. */
+  const measured = (elements: Element[]): Rect[] => {
     const root = rootRef.current
     if (!root) return []
     const at = root.getBoundingClientRect()
-    return [
-      ...root.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster'),
-      ...document.querySelectorAll('.agent-dock, .agent-dock .flyout.receipt'),
-    ]
+    return elements
       .map((el) => el.getBoundingClientRect())
       .filter((r) => r.width > 0 && r.height > 0)
       .map((r) => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }))
   }
-  // The toolbar keeps off them as off a card.
-  const cornerChrome = (): Rect[] => floating().map((r) => ({ ...toWorld(view.camera, r), w: r.w / view.camera.z, h: r.h / view.camera.z }))
+  // What floats over the canvas along the bottom, on screen: the minimap and the zoom pill in the bottom-right corner,
+  // and the Agent's line and its receipt while they show (an empty dock has no size).
+  const floating = (): Rect[] =>
+    measured([
+      ...(rootRef.current?.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster') ?? []),
+      ...document.querySelectorAll('.agent-dock, .agent-dock .flyout.receipt'),
+    ])
+  const inWorld = (r: Rect): Rect => ({ ...toWorld(view.camera, r), w: r.w / view.camera.z, h: r.h / view.camera.z })
+  const onScreen = (r: Rect | null): Rect | null => r && { ...toScreen(view.camera, r), w: r.w * view.camera.z, h: r.h * view.camera.z }
+  // The names of the frames not selected, which stand over the frames' top edges at one size at any zoom, so are measured.
+  const frameNames = (): Rect[] =>
+    measured(
+      [...(worldRef.current?.querySelectorAll('.frame-name') ?? [])].filter(
+        (el) => !selected.has(el.closest('[data-frame]')?.getAttribute('data-frame') ?? ''),
+      ),
+    ).map(inWorld)
   // The cards the toolbar could cover near world box `near`, as drawn, whose media the index has, which what they draw
-  // round it reaches past; and the chrome in the corner.
+  // round it reaches past; the frames' names; and the chrome in the corner, which it keeps off as off a card.
   const othersNear = (near: Rect) =>
     index
       .query({
@@ -618,7 +629,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         h: near.h + SELECTED_REACH + CARD_REACH,
       })
       .flatMap((id) => (selected.has(id) || hidden.has(id) ? [] : (drawnAs(id, restOf(id), true) ?? [])))
-      .concat(cornerChrome())
+      .concat(frameNames(), floating().map(inWorld))
   // The toolbar stays in reach: right of the tool rail, under the top bar, in the window and clear of the inspector.
   const toolbarRoom = (): Rect => {
     const panel = rootRef.current?.querySelector<HTMLElement>(':scope > .inspector')
@@ -894,7 +905,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               store={store}
               from={opened.from}
               at={opened.at}
-              room={view.viewport}
+              room={toolbarRoom()}
+              source={opened.from.from === 'canvas' ? null : onScreen(drawnOf(opened.from.node))}
               solo={solo}
               canEdit={canEdit}
               close={adding.close}

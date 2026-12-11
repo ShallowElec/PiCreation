@@ -109,11 +109,17 @@ export class Navigation {
   /**
    * Glides to show `rect` whole and, once there, calls `arrived` and makes the picture or frame `pulse` flash once;
    * neither happens if the glide is cut short. It shows it in the part of the window the inspector leaves free while
-   * the inspector is open, or, with `inspector`, will be once there, as when what is shown is selected on arrival.
+   * the inspector is open, or, with `inspector`, will be once there, as when what is shown is selected on arrival; and
+   * right of a panel open at the left edge. With `whole`, in the whole window, whatever is open over it.
    */
-  goTo(rect: Rect, o: { pulse?: string; arrived?: () => void; pad?: number; maxZoom?: number; inspector?: boolean } = {}): void {
+  goTo(
+    rect: Rect,
+    o: { pulse?: string; arrived?: () => void; pad?: number; maxZoom?: number; inspector?: boolean; whole?: boolean } = {},
+  ): void {
     const { viewport, insets } = this.#view
-    const area = clearOfPanel(viewport, FLUSH, (o.inspector ?? insets.inspector) ? inspectorRest(viewport) : null)
+    const right = clearOfPanel(viewport, FLUSH, !o.whole && (o.inspector ?? insets.inspector) ? inspectorRest(viewport) : null)
+    const left = o.whole ? 0 : Math.max(0, Math.min(insets.left - right.x, right.w))
+    const area = { ...right, x: right.x + left, w: right.w - left }
     const fitted = fit(rect, area, o.pad ?? PAD, o.maxZoom ?? 1)
     const target = { ...fitted, x: fitted.x + area.x, y: fitted.y + area.y }
     const { pulse, arrived } = o
@@ -134,7 +140,7 @@ export class Navigation {
    * whole window, inspector or not, as `here` saved it, so showing a view and saving it again keeps it the same.
    */
   show(area: Rect): void {
-    this.goTo(area, { pad: 0, maxZoom: MAX_ZOOM, inspector: false })
+    this.goTo(area, { pad: 0, maxZoom: MAX_ZOOM, whole: true })
   }
 
   fitAll(): void {

@@ -3,6 +3,7 @@
  * building commands themselves, so every way to do a thing (button, shortcut, drag) does it the same way.
  */
 export {
+  bringIntoSight,
   chooseVariant,
   connect,
   createNode,

@@ -8,8 +8,8 @@ import { serverShell } from '../../shell'
 import { holds, type Store } from '../../store'
 import type { MenuEntry } from '../AddPanel'
 import { roleOn, type AddFrom, type AddRow } from '../addRows'
-import { toWorld, type Point } from '../camera'
-import { cardRect, clearSpot } from '../geometry'
+import { toWorld, type Point, type Rect } from '../camera'
+import { cardRect, clearSpot, seenIn } from '../geometry'
 import { cardActions, lined, type CardAction, type PictureVerbs, type SelectionVerbs } from '../cardActions'
 import { newStep } from '../EditLayer'
 import { incoming, type Incoming } from '../incoming'
@@ -39,7 +39,7 @@ interface Adding {
   setSelection(ids: ReadonlySet<string>): void
   setEdgeSelected(id: string | null): void
   startDraft: DraftState['startDraft']
-  bring: Pick<BringIn, 'bringIn'>
+  bring: Pick<BringIn, 'bringIn' | 'inView'>
   enterEdit(id: string): void
   chooseStep(step: string): void
   /** What picture `id` can be made to do, as its toolbar does it. */
@@ -146,6 +146,11 @@ export function useAdding(a: Adding) {
     }
     const { world, from } = o
     const action = row.action
+    // A card added goes in the window as it is when there is room there; else the camera brings it in once it is made.
+    let shown: Rect | undefined
+    const inView = () => (shown ??= bring.inView(true))
+    const placed = (id: string | null, at: Point, size: { w: number; h: number }) =>
+      id && !seenIn({ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }, inView()) ? act.bringIntoSight(store, id) : undefined
     if (action.do === 'picture') {
       const recipe = action.model
         ? fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, store.state.backend)
@@ -153,11 +158,16 @@ export function useAdding(a: Adding) {
       const inputs = from.from === 'output' ? [{ from: from.node, role: roleOn(action.output, role) }] : []
       startDraft(world, inputs, recipe, from.from === 'input' ? { node: from.node, role: from.role } : undefined)
     } else if (action.do === 'frame') {
-      // As big as a picture, with room round it, for pictures to be put in.
-      const square = { x: world.x - act.NODE_SIZE / 2, y: world.y - act.NODE_SIZE / 2, w: act.NODE_SIZE, h: act.NODE_SIZE }
-      void act.frameOver(store, square).then((frame) => frame && setSelection(new Set([frame])))
+      // As big as a picture, with room round it, for pictures to be put in: clear of the cards, which it would take in.
+      const size = { w: act.NODE_SIZE, h: act.NODE_SIZE }
+      const middle = clearSpot(world, size, act.allRects(store), inView())
+      const square = { x: middle.x - size.w / 2, y: middle.y - size.h / 2, ...size }
+      void act.frameOver(store, square).then(async (frame) => {
+        await placed(frame, middle, size)
+        if (frame) setSelection(new Set([frame]))
+      })
     } else if (action.do === 'text') {
-      void act.createText(store, world).then((id) => {
+      void act.createText(store, world, inView()).then((id) => {
         if (!id) return
         setSelection(new Set([id]))
         store.set({ writeText: id })
@@ -172,8 +182,11 @@ export function useAdding(a: Adding) {
     } else if (action.do === 'node') {
       // A node's card is as big as its type makes it; it goes in the middle of `world`, clear of the cards there.
       const { w, h } = cardRect({ id: '', type: action.type, position: world, params: {} })
-      const middle = clearSpot(world, { w, h }, act.allRects(store))
-      void act.createNode(action.type, { x: middle.x - w / 2, y: middle.y - h / 2 }).then((id) => id && setSelection(new Set([id])))
+      const middle = clearSpot(world, { w, h }, act.allRects(store), inView())
+      void act.createNode(action.type, { x: middle.x - w / 2, y: middle.y - h / 2 }).then(async (id) => {
+        await placed(id, middle, { w, h })
+        if (id) setSelection(new Set([id]))
+      })
     } else if (action.do === 'step') {
       const p = readImage(store.state.doc.nodes[action.node])
       const step = newStep(action.step)

@@ -14,7 +14,7 @@ function fakeView({ later = false } = {}) {
   const view = {
     camera: { x: 0, y: 0, z: 1 } as Camera,
     viewport: { w: 1000, h: 800 },
-    insets: { bottomRight: { w: 0, h: 0 }, inspector: false as boolean },
+    insets: { bottomRight: { w: 0, h: 0 }, inspector: false as boolean, left: 0 },
     pulses: [] as string[],
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -94,6 +94,14 @@ it.each<[string, boolean, { inspector?: boolean }, Camera]>([
   view.insets.inspector = open
   nav.goTo(A, o)
   expect(view.camera).toEqual(camera)
+})
+
+it('a fit shows what it goes to right of a panel open at the left edge', () => {
+  const { view, nav } = setup()
+  view.insets.left = 460
+  nav.goTo(A)
+  const z = view.camera.z
+  expect({ left: view.camera.x + A.x * z, right: view.camera.x + (A.x + A.w) * z }).toEqual({ left: 580, right: 880 })
 })
 
 describe('camera history', () => {

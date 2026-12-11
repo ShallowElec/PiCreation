@@ -46,6 +46,11 @@ export interface BringIn {
    */
   bringIn(what: Incoming, at: Point, into?: { node: string; zone: Role }): void
   /**
+   * The part of the world in the window, short of its edges and, unless `placing`, of the room a bar takes under a
+   * picture: where what is brought in or added goes, its card measured with that bar, when there is room.
+   */
+  inView(placing?: boolean): Rect
+  /**
    * Pasting or dropping does nothing while a picture is open, edited or compared, a new one is being written, or the
    * library shows.
    */
@@ -86,10 +91,7 @@ export function useBringIn(b: Bring): BringIn {
     local,
   } = b
 
-  /**
-   * The part of the world in the window, short of its edges and of the room a bar takes under a picture. Where new
-   * pictures go (`placing`), their cards are measured with that bar (`pictureFootprint`), so only the edge is kept.
-   */
+  // Where new pictures go (`placing`), their cards are measured with their bar (`pictureFootprint`), so only the edge is kept.
   const inView = useCallback(
     (placing = false): Rect => {
       const { camera: c, viewport: v } = view
@@ -273,6 +275,7 @@ export function useBringIn(b: Bring): BringIn {
 
   return {
     bringIn,
+    inView,
     busyElsewhere,
     dropping,
     handlers: { onDragStart, onDragOver, onDragEnter, onDragLeave, onDrop },

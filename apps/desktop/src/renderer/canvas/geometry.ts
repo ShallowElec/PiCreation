@@ -1,6 +1,6 @@
 /** Where pictures sit on the canvas and how edges run between them. */
 import { socketsFor, type Role, type Socket } from '@picreation/kernel/shared/image'
-import { CONTROL_ROW, intersects, placeAround } from '@picreation/kernel/shared/layout'
+import { CONTROL_ROW, intersects, pictureFootprint, placeAround } from '@picreation/kernel/shared/layout'
 import type { Camera, Point, Rect } from './camera'
 
 // The kernel lays out a project's miniature in the library by the same boxes, and agents' pictures by the same rules.
@@ -10,6 +10,7 @@ export {
   besides,
   bounds,
   CARD_CHROME,
+  cardFootprint,
   cardRect,
   distributed,
   intersects,
@@ -21,11 +22,18 @@ export {
 
 /**
  * Where the middle of a new card of `size` asked for with its middle at `at` goes: there when it comes no nearer than a
- * gap to any of `others`, else at the nearest place that does, searched outward, so a new card never lands on another.
+ * gap to any of `others`, else at the nearest place that does, searched outward, so a new card never lands on another;
+ * inside world box `view` too when there is such a place there.
  */
-export function clearSpot(at: Point, size: { w: number; h: number }, others: Rect[]): Point {
-  const [corner] = placeAround([size], at, others)
+export function clearSpot(at: Point, size: { w: number; h: number }, others: Rect[], view?: Rect): Point {
+  const [corner] = placeAround([size], at, others, view)
   return corner ? { x: corner.x + size.w / 2, y: corner.y + size.h / 2 } : at
+}
+
+/** Whether a card on node box `r` lies in world box `view` whole, chrome and control row too, as `placeAround` looks for. */
+export function seenIn(r: Rect, view: Rect): boolean {
+  const f = pictureFootprint(r)
+  return f.x >= view.x && f.y >= view.y && f.x + f.w <= view.x + view.w && f.y + f.h <= view.y + view.h
 }
 
 /**
@@ -66,18 +74,24 @@ export function clearOf(card: Rect, room: Rect, cover: Rect | null, gap: number)
 
 /**
  * Where the selection toolbar, `size` on screen, goes for a selection drawn at `box` on screen: centred `gap` above it,
- * or `gap` below it when above leaves `room` or covers one of `others`, the other cards on screen, and below does
- * neither. When both do, it goes to whichever covers none of `others`, above if both cover one. Either way it is kept
- * inside `room`, over the selection if it must, so its actions are always in reach. Returns its top-left corner.
+ * or `gap` above what it would cover there when that is all no taller than itself, as a frame's name, or `gap` below
+ * the selection, the first of them that stays in `room` and covers none of `others`, the other cards and labels on
+ * screen. When none does, it goes to whichever of above and below covers none of `others`, above if both cover one.
+ * Either way it is kept inside `room`, over the selection if it must, so its actions are always in reach. Returns its
+ * top-left corner.
  */
 export function toolbarSpot(box: Rect, size: { w: number; h: number }, room: Rect, others: Rect[], gap: number): Point {
   const x = box.x + box.w / 2 - size.w / 2
   const above = { x, y: box.y - gap - size.h }
   const below = { x, y: box.y + box.h + gap }
-  const clear = (p: Point) => !others.some((o) => intersects({ ...p, ...size }, o))
+  const covered = (p: Point) => others.filter((o) => intersects({ ...p, ...size }, o))
+  const clear = (p: Point) => covered(p).length === 0
   const fits = (p: Point) => p.y >= room.y && p.y + size.h <= room.y + room.h && clear(p)
+  // A label is passed over, the toolbar still above the selection; a card above is not, which below would be nearer.
+  const labels = covered(above)
+  const over = labels.length > 0 && labels.every((o) => o.h <= size.h) ? { x, y: Math.min(...labels.map((o) => o.y)) - gap - size.h } : null
   // Pushed into the room, a toolbar out of it covers at most the selection, which beats covering another card.
-  const at = fits(above) ? above : fits(below) ? below : clear(above) || !clear(below) ? above : below
+  const at = fits(above) ? above : over && fits(over) ? over : fits(below) ? below : clear(above) || !clear(below) ? above : below
   const within = (v: number, from: number, to: number) => Math.max(from, Math.min(v, to))
   return { x: within(at.x, room.x, room.x + room.w - size.w), y: within(at.y, room.y, room.y + room.h - size.h) }
 }
