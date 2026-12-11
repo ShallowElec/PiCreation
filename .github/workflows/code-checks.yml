@@ -53,7 +53,48 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       # The video steps run FFmpeg, which the app takes from PATH before it would download its own; the runner has none.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # It is the build the app pins in runtimes.ts, read from there so a new pin changes the cache key too: apt-get
+      # depends on Ubuntu's mirrors, which once took 12.7 minutes of the job's 25.
+      - name: Find the app's FFmpeg build
+        id: ffmpeg
+        run: |
+          node <<'EOF' >> "$GITHUB_OUTPUT"
+          const src = require('node:fs').readFileSync('packages/kernel/src/runtimes.ts', 'utf8')
+          const pin = /const FFMPEG = \{[\s\S]*?release: '([^']+)'[\s\S]*?'linux-x64': \{\s*name: '([^']+)',\s*size: \d+,\s*sha256: '([0-9a-f]{64})'/.exec(src)
+          if (!pin) throw new Error('runtimes.ts no longer has the linux-x64 FFmpeg pin in the shape this step reads')
+          console.log(`url=${pin[1]}/${pin[2]}\nname=${pin[2]}\nsha256=${pin[3]}`)
+          EOF
+      - id: ffmpeg-cache
+        uses: actions/cache/restore@v6
+        timeout-minutes: 5
+        with:
+          path: ~/ffmpeg-archive
+          key: ffmpeg-${{ steps.ffmpeg.outputs.name }}
+      - if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        env:
+          URL: ${{ steps.ffmpeg.outputs.url }}
+          NAME: ${{ steps.ffmpeg.outputs.name }}
+        run: mkdir -p ~/ffmpeg-archive && curl -fsSL -o ~/ffmpeg-archive/"$NAME" "$URL"
+      # Saved as soon as it is downloaded: the cache action's own save runs only when the whole job passes.
+      - if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/ffmpeg-archive
+          key: ffmpeg-${{ steps.ffmpeg.outputs.name }}
+      # Checked on a cache hit too, so what is put on PATH is always the pinned build.
+      - name: Put FFmpeg on PATH
+        timeout-minutes: 5
+        env:
+          NAME: ${{ steps.ffmpeg.outputs.name }}
+          SHA256: ${{ steps.ffmpeg.outputs.sha256 }}
+        run: |
+          cd ~/ffmpeg-archive
+          echo "$SHA256  $NAME" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          tar -xJf "$NAME" -C "$RUNNER_TEMP/ffmpeg" --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe'
+          echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/ffmpeg/ffmpeg" -version | head -n 1
       # Each worker starts its own Xvfb on Linux (apps/desktop/e2e/app.ts).
       # Step-level, not job-level: continue-on-error on the job still reports a red check.
       - id: e2e
