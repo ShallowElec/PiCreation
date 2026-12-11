@@ -38,10 +38,11 @@ export function sendPage(res: ServerResponse, status: number, title: string, mai
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
       // Another site may not frame a page and have a person type a code into it unawares, and an invite's link may not
-      // leave it in a referrer.
+      // leave it in a referrer. The page's own form still names where it was posted from: under `no-referrer` a browser
+      // sends `Origin: null`, which a server refuses as it would another site's.
       'content-security-policy':
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
-      'referrer-policy': 'no-referrer',
+      'referrer-policy': 'same-origin',
     })
     .end(html)
 }
