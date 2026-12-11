@@ -10,17 +10,25 @@ import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
-import { engineBuilds, engineState, platformState, type EngineState, type PlatformState } from '@picreation/kernel/shared/standing'
+import {
+  engineBuilds,
+  engineState,
+  platformState,
+  recommends,
+  type EngineState,
+  type PlatformState,
+} from '@picreation/kernel/shared/standing'
 import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Again, Close, Engine as EngineIcon, Eye, IconButton, Layers, Log, Settings, Trash } from '../../icons'
+import { Again, Close, Engine as EngineIcon, Eye, IconButton, Key, Layers, Log, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
 import { dateTime, pasteText } from '../../labels'
 import { placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useProjectSpent, useStore, type Store } from '../../store'
+import { toast } from '../../toast'
 import { BLOCKED, blockedTip, Card, Chip, CountBadge, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
@@ -117,8 +125,19 @@ export function Engines({ store }: { store: Store }) {
   // A kernel on a server shows its one machine, the server, whatever the preference.
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)
-  // A machine's backends show on its own card, not as this machine's engines.
-  const local = ranked(backend.backends.filter(onThisMachine), (b) => (b.ready ? 0 : 1))
+  // A machine's backends show on its own card, not as this machine's engines. Of those not ready, one with a build
+  // recommended for this machine, as sd.cpp's without an NVIDIA GPU, leads, and keeps its place while it installs.
+  const state = (b: BackendSummary) =>
+    engineState(
+      b,
+      envs.filter((e) => e.plugin === b.plugin),
+    )
+  const local = ranked(backend.backends.filter(onThisMachine), (b) => (b.ready ? 0 : recommends(b, envs) ? 1 : 2))
+  // One 安装 is the place's next step, the recommended engine's or else the first that runs here; the others' are plain.
+  // While an engine installs, that install is the step, and no other 安装 takes its place.
+  const lead = local.some((b) => state(b) === 'installing')
+    ? undefined
+    : local.find((b) => state(b) === 'absent' && !b.library?.unsupported)
   const cloud = useSteadyOrder(
     ranked(
       backend.backends.filter((b) => b.cloud),
@@ -152,6 +171,7 @@ export function Engines({ store }: { store: Store }) {
                     plugin={pluginOf(b)}
                     envs={envs.filter((e) => e.plugin === b.plugin)}
                     wanted={b.plugin === wanted}
+                    lead={b === lead}
                   />
                 </div>
               ))}
@@ -283,7 +303,8 @@ function componentTip(c: ComponentInfo): string {
 
 /**
  * A backend that runs on this machine: where it stands, what it runs on, and what to do with it. Opened for its plugin
- * (`wanted`), as from 插件 to fill in where its engine runs, its settings show unfolded.
+ * (`wanted`), as from 插件 to fill in where its engine runs, its settings show unfolded. Its 安装 is the bright one
+ * only for the `lead` engine to install.
  */
 function EngineCard({
   store,
@@ -291,12 +312,14 @@ function EngineCard({
   plugin,
   envs,
   wanted,
+  lead,
 }: {
   store: Store
   b: BackendSummary
   plugin?: PluginInfo
   envs: EnvInfo[]
   wanted: boolean
+  lead: boolean
 }) {
   const configurable = (plugin?.settings.length ?? 0) + (plugin?.credentials.length ?? 0) > 0
   const [open, setOpen] = useState<'logs' | 'runtimes' | 'more' | null>(wanted && configurable ? 'more' : null)
@@ -326,6 +349,7 @@ function EngineCard({
   const here = b.problem ? sectionsNamedIn(b.problem, sections) : []
   const sendsHere = unlisted && here.length > 0 && here.every((id) => id === 'engine')
   const told = state === 'failed' || state === 'starting' || (state === 'unset' && connecting) || (unlisted && !sendsHere)
+  const install = lead ? 'pill primary engine-install' : 'pill engine-install'
   return (
     <Card className={`engine-card ${state}`}>
       <header className="engine-card-head">
@@ -377,14 +401,14 @@ function EngineCard({
       )}
       {state === 'absent' && unsupported && (
         // Greyed where 安装 would be, so the card still says what it lacks; 版本与设置 still lists every build.
-        <Unavailable look="pill primary engine-install" reason="unsupported" why={unsupported}>
+        <Unavailable look={install} reason="unsupported" why={unsupported}>
           安装
         </Unavailable>
       )}
       {state === 'absent' && !unsupported && (offered || absentEnvs.length > 0) && (
         // A build asks for its environments as it installs; without builds to offer, the environments are the install.
         <button
-          className="pill primary engine-install"
+          className={install}
           onClick={() => {
             if (offered) void act.library.download(offered.id, b.id)
             else for (const e of absentEnvs) void act.envs.install(e)
@@ -605,16 +629,23 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
   const [hint, setHint] = useState<string | null>(null)
   const doc = useStore(store, (s) => s.doc)
   const state = platformState(b)
-  const look = checking || b.checking ? { tone: 'info' as const, label: '检查中' } : PLATFORM_LOOK[state]
+  const asked = checking || b.checking === true
+  const look = asked ? { tone: 'info' as const, label: '检查中' } : PLATFORM_LOOK[state]
   const secret = plugin?.credentials.find((c) => c.type === 'secret')
   const others = plugin?.credentials.filter((c) => c !== secret) ?? []
   const spent = monthSpent(doc, b.id, new Date())
   const check = () => {
     setChecking(true)
-    return api
-      .checkKey(b.id)
-      .catch(act.failed)
-      .finally(() => setChecking(false))
+    return (
+      api
+        .checkKey(b.id)
+        // A refusal the platform gave before still shows, so only this says the check asked for did not get through.
+        .then((found) => {
+          if (found.state === 'unknown' && found.offline) toast(`连不上「${b.name}」，没能重新检查密钥`)
+        })
+        .catch(act.failed)
+        .finally(() => setChecking(false))
+    )
   }
   // The kernel asks the platform about a key once it is saved, and the card shows that check (`b.checking`).
   const save = (value: string) => {
@@ -637,7 +668,10 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
             {money(b.key.balance)}
           </Stat>
         )}
-        {b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
+        {/* As an engine's: a platform runs its models only with a key it takes or has not refused yet. */}
+        {!asked && (state === 'valid' || state === 'unchecked') && b.modelCount !== undefined && (
+          <Stat label="可运行">{b.modelCount} 个模型</Stat>
+        )}
         {/* Only the open project's pictures say what they cost: what other projects spent is not counted. */}
         <Stat label="本项目本月" mono>
           {spent.length ? spent.map(money).join(' + ') : '暂无'}
@@ -664,11 +698,11 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
                 <Eye />
               </IconButton>
             )}
-            <IconButton label="检查密钥" disabled={checking || b.checking} onClick={() => void check()}>
+            <IconButton label="检查密钥" disabled={asked} onClick={() => void check()}>
               <Again />
             </IconButton>
             <IconButton label="更换密钥" onClick={() => setReplacing(true)}>
-              <Settings />
+              <Key />
             </IconButton>
             {clearing ? (
               <span className="links">

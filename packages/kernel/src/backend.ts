@@ -1006,9 +1006,10 @@ export class Backends {
    * Asks `backend`'s platform whether it takes the key `account` saved for its plugin, through the balance call or,
    * where the platform does not tell the balance, its key check, both of which spend nothing; what it found shows with the backend on their pages until their credentials change. Only the
    * platform refusing the key makes it invalid: no connection, too many requests or an empty account say nothing of the
-   * key, so they leave a refusal of the same key standing. The key is masked out of the reason, as a platform's answer
-   * can echo it and the reason is shown. Asked again about the same key while a check of it is under way, as a page that
-   * saved it, the kernel's own first ask and the first-run map do at once, it answers with that check.
+   * key, so they leave a refusal of the same key standing on those pages; the caller still hears what this check found,
+   * so a person who asked again learns the platform was not reached. The key is masked out of the reason, as a
+   * platform's answer can echo it and the reason is shown. Asked again about the same key while a check of it is under
+   * way, as a page that saved it, the kernel's own first ask and the first-run map do at once, it answers with that check.
    */
   async checkKey(backend: string, account: string): Promise<KeyCheck> {
     const declared = this.#declared.find((d) => d.id === backend)
@@ -1042,8 +1043,9 @@ export class Backends {
         : { state: 'unknown', reason, ...(unreachable(message) ? { offline: true as const } : {}) }
     }
     const before = this.#person(account).keyChecks.get(backend)
-    if (check.state === 'unknown' && before?.of === of && before.check.state === 'invalid') return before.check
-    this.#person(account).keyChecks.set(backend, { of, check })
+    if (check.state !== 'unknown' || before?.of !== of || before.check.state !== 'invalid') {
+      this.#person(account).keyChecks.set(backend, { of, check })
+    }
     return check
   }
 
