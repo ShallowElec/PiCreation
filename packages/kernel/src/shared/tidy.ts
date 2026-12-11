@@ -6,7 +6,7 @@
 import type { NodeRecord, Position as Point, ProjectDocument } from '@picreation/core'
 import { frameAround, membersOf, readFrame, type Box as Rect } from './frame'
 import { nodeRect, readImage } from './image'
-import { bounds, CARD_CHROME, cardFootprint, cardRect, orderGroups, pictureFootprint } from './layout'
+import { bounds, CARD_CHROME, cardFootprint, cardRect, cardRoom, orderGroups, pictureFootprint } from './layout'
 import { VIEW } from './savedView'
 
 /** The space between tidied pieces, in world units: between cards, past their titles and ports (`cardFootprint`). */
@@ -119,12 +119,12 @@ const drawn = (node: NodeRecord): Rect | null => {
 }
 
 /**
- * The box node `node`'s card takes on the canvas, all it draws included: its title and ports, and a picture's control
- * row. Null for a frame or a saved view, which draw no card.
+ * The box node `node`'s card takes on the canvas, all it draws included: its title and ports, a picture's control row,
+ * and the room a text may grow into (`cardRoom`). Null for a frame or a saved view, which draw no card.
  */
 function footprintOf(node: NodeRecord): Rect | null {
   const rect = drawn(node)
-  return rect && (readImage(node) ? pictureFootprint(rect) : cardFootprint(rect))
+  return rect && (readImage(node) ? pictureFootprint(rect) : cardFootprint(cardRoom(node)))
 }
 
 /**

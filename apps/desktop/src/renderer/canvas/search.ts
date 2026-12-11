@@ -15,8 +15,11 @@ export interface Hit {
   /** The result that matched best; absent when it was the picture's own recipe. */
   result?: number
   score: number
-  /** The words it was found by in their field, as the hit's line of text shows them: `提示词：…海边的灯塔…`. */
-  match?: string
+  /**
+   * The words it was found by in their field, as the hit's line of text shows them, `提示词：…海边的灯塔…`, and where in
+   * that line the first word of the query is, from `from` up to `to`, to be marked.
+   */
+  match?: { text: string; from: number; to: number }
   /** Each filter it met, as the list of hits shows them, one chip each: `种子：41`. */
   why: string[]
 }
@@ -168,10 +171,11 @@ function apart(a: string, b: string): boolean {
 }
 
 /**
- * The match and the words either side of it, so the hit says what it was found by. A cut falls in front of a word's
- * first character and after a word's last, never inside a word or on the comma or space between two.
+ * The match and the words either side of it, so the hit says what it was found by, with where the match is in it. A cut
+ * falls in front of a word's first character and after a word's last, never inside a word or on the comma or space
+ * between two.
  */
-function snippet(text: string, at: number, length: number): string {
+function snippet(text: string, at: number, length: number): { text: string; from: number } {
   const char = (i: number) => text[i] ?? ''
   let from = at
   for (let room = BEFORE; from > 0 && columns(char(from - 1)) <= room; from--) room -= columns(char(from - 1))
@@ -179,7 +183,8 @@ function snippet(text: string, at: number, length: number): string {
   let to = at + length
   for (let room = AFTER; to < text.length && columns(char(to)) <= room; to++) room -= columns(char(to))
   if (to < text.length) while (to > at + length && !(apart(char(to - 1), char(to)) && WORD.test(char(to - 1)))) to--
-  return `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`
+  const lead = from > 0 ? '…' : ''
+  return { text: `${lead}${text.slice(from, to)}${to < text.length ? '…' : ''}`, from: lead.length + at - from }
 }
 
 /** Whether rank `a` comes before `b`, comparing in order. */
@@ -200,9 +205,9 @@ function meet(
   facet: Facet,
   query: ReturnType<typeof parse>,
   modelName: (id: string) => string,
-): { score: number; match?: string; why: string[] } | null {
+): { score: number; match?: Hit['match']; why: string[] } | null {
   const why: string[] = []
-  let match: string | undefined
+  let match: Hit['match']
   let score = 0
   for (const [i, word] of query.words.entries()) {
     let best: { score: number; at: number; label: string; text: string } | null = null
@@ -213,7 +218,11 @@ function meet(
     }
     if (!best) return null
     score += best.score
-    if (i === 0) match = `${best.label}：${snippet(best.text, best.at, word.length)}`
+    if (i === 0) {
+      const cut = snippet(best.text, best.at, word.length)
+      const from = best.label.length + 1 + cut.from
+      match = { text: `${best.label}：${cut.text}`, from, to: from + word.length }
+    }
   }
   for (const f of query.filters) {
     if (f.kind === 'liked') {
@@ -257,7 +266,7 @@ export function search(
     if (!p) continue
     // Of equally good matches, the result the picture shows, then the newest.
     const rank = (f: Facet, score: number) => [score, f.result === p.current ? 1 : 0, f.at ?? -1] as const
-    let best: { facet: Facet; score: number; match?: string; why: string[] } | null = null
+    let best: { facet: Facet; score: number; match?: Hit['match']; why: string[] } | null = null
     for (const facet of facets(ctx.doc, node.id, p)) {
       const met = meet(p.name, facet, parsed, modelName)
       if (met && (!best || ahead(rank(facet, met.score), rank(best.facet, best.score)))) best = { facet, ...met }

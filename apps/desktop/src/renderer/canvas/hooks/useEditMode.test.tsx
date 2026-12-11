@@ -79,6 +79,7 @@ function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement }
       itemsRef: useRef(items),
       items: [item],
       byId: items,
+      restOf: (id) => items.get(id)?.rect ?? null,
       solo: selected ? 'p' : null,
       ghost: null,
       still: true,

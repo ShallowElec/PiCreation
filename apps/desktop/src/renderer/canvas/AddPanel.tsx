@@ -14,7 +14,8 @@ import { useKeymap, useWhenContext } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Chip, Stat } from '../ui/labels'
 import { addRows, chipsOf, rolesAsked, SECTIONS, shownRows, type AddFrom, type AddRow, type Category } from './addRows'
-import type { Point } from './camera'
+import type { Point, Rect } from './camera'
+import { intersects } from './geometry'
 import { portName } from './wires'
 
 /** The panel's width and its greatest height. */
@@ -40,10 +41,17 @@ const RUNS_ON: Record<NonNullable<AddRow['runsOn']>, { name: string; Icon: () =>
   machine: { name: '远程', Icon: () => <icon.Machine /> },
 }
 
-/** `at` (on the canvas's screen) moved in as far as a box of `size` needs to stay `GAP` inside `room`. */
-export const inside = (at: Point, size: { w: number; h: number }, room: { w: number; h: number }): Point => ({
-  x: Math.max(GAP, Math.min(at.x, room.w - size.w - GAP)),
-  y: Math.max(GAP, Math.min(at.y, room.h - size.h - GAP)),
+/**
+ * `at` (on the canvas's screen) moved in as far as a box of `size` needs to stay `GAP` inside `room`, which starts at
+ * the screen's corner unless it says where.
+ */
+export const inside = (
+  at: Point,
+  size: { w: number; h: number },
+  { x = 0, y = 0, w, h }: { x?: number; y?: number; w: number; h: number },
+): Point => ({
+  x: Math.max(x + GAP, Math.min(at.x, x + w - size.w - GAP)),
+  y: Math.max(y + GAP, Math.min(at.y, y + h - size.h - GAP)),
 })
 
 /** Closes on a press anywhere outside `ref`'s element, and holds the canvas's keys while open. */
@@ -59,14 +67,15 @@ function useDismiss(ref: { current: HTMLElement | null }, close: () => void) {
 }
 
 /**
- * The add panel opened `from` somewhere, at `at` on the canvas whose size is `room`. `pick` does what a row does, with
- * the role chosen in the row of roles a wire let go on empty canvas asks for.
+ * The add panel opened `from` somewhere, at `at` on the canvas's screen, kept in `room` there, the part the inspector
+ * leaves. `pick` does what a row does, with the role chosen in the row of roles a wire let go on empty canvas asks for.
  */
 export function AddPanel({
   store,
   from,
   at,
   room,
+  source,
   solo,
   canEdit,
   close,
@@ -76,7 +85,9 @@ export function AddPanel({
   store: Store
   from: AddFrom
   at: Point
-  room: { w: number; h: number }
+  room: Rect
+  /** Where the card it was opened from is drawn on the screen, with its controls, which the preview keeps off. */
+  source?: Rect | null
   /** The one picture selected, whose edit steps it lists. */
   solo: string | null
   /** Whether picture `id` can be edited now. */
@@ -144,8 +155,12 @@ export function AddPanel({
   }
 
   const box = inside(at, PANEL, room)
-  // Beside the panel on the right, or on its left where the window has no room.
-  const cardLeft = box.x + PANEL.w + GAP + CARD_W <= room.w - GAP ? PANEL.w + GAP : -CARD_W - GAP
+  // Beside the panel on the right, or on its left where the room has none there. Where both would cover the card it was
+  // opened from, its run button and chips among them, it does not show: the rows still say what each adds.
+  const sides = [PANEL.w + GAP, -CARD_W - GAP]
+  const fits = (left: number) => box.x + left >= room.x + GAP && box.x + left + CARD_W <= room.x + room.w - GAP
+  const clear = (left: number) => !source || !intersects({ x: box.x + left, y: box.y, w: CARD_W, h: PANEL.h }, source)
+  const cardLeft = source ? sides.find((l) => fits(l) && clear(l)) : (sides.find(fits) ?? -CARD_W - GAP)
   let section: string | null = null
   return (
     <div
@@ -243,7 +258,7 @@ export function AddPanel({
           </span>
         ))}
       </footer>
-      {current && <AboutCard row={current} left={cardLeft} />}
+      {current && cardLeft !== undefined && <AboutCard row={current} left={cardLeft} />}
     </div>
   )
 }

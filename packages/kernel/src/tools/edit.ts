@@ -35,7 +35,7 @@ import {
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { KernelError } from '../shared/rpc'
 import type { Step } from '../shared/steps'
-import { nextTextName, readText, TEXT, textBox, TEXT_OUT, type TextParams } from '../shared/text'
+import { nextTextName, readText, TEXT, TEXT_ROOM, textBox, TEXT_OUT, type TextParams } from '../shared/text'
 import { frameAroundCards, tidyMoves } from '../shared/tidy'
 import type { Views } from '../views'
 import { handle } from './handles'
@@ -649,7 +649,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         // Left of the pictures it feeds, where their prompt ports are, as the page puts a text made from a port.
         const fed = bounds(feeds.map((id) => nodeRect(doc.nodes[id]!, pictureOf(ctx, id))))
         const box = textBox(params.text)
-        const position = fed ? { x: fed.x - box.w - 120, y: fed.y + fed.h / 2 - box.h / 2 } : place(ctx, [box], undefined)[0]!
+        // Placed on its own, it keeps free the room its words may grow into, as a text the page adds does.
+        const position = fed ? { x: fed.x - box.w - 120, y: fed.y + fed.h / 2 - box.h / 2 } : place(ctx, [TEXT_ROOM], undefined)[0]!
         // Each line is checked on the canvas as it will be, with the new text and the lines before it in place.
         let ahead: ProjectDocument = { ...doc, nodes: { ...doc.nodes, new: { id: 'new', type: TEXT, position, params } } }
         const replaced: string[] = []

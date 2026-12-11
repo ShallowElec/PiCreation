@@ -148,6 +148,11 @@ export interface State {
   /** The text the add panel just added, whose field takes the keys as it shows, as a new picture's does; null once it has. */
   writeText: string | null
   /**
+   * The height of the text whose field holds words not in the document yet: its card follows them as they are written
+   * (`textBox`), while nothing is sent until the field is left; null when no field does.
+   */
+  growing: { id: string; h: number } | null
+  /**
    * The card whose name is a field to rename it in, as a double-click on its name asks: the canvas holds the pointer,
    * so it hears the double-click, not the name; null once done.
    */
@@ -322,6 +327,7 @@ export class Store {
       bringIntoSight: null,
       openAdd: false,
       writeText: null,
+      growing: null,
       renameNode: null,
       tool: 'select',
       inspectorFolded: false,

@@ -280,6 +280,15 @@ export const reorder = (ids: string[], to: 'front' | 'back') => send('node.reord
 export const createNode = async (type: string, position: { x: number; y: number }) =>
   createdId(await send('node.create', { type, position }))
 
+/**
+ * Has the canvas bring node `id`, added where the window does not show it, into sight, once this copy of the document
+ * holds it to be drawn: the canvas looks for what it is asked to show among what it draws.
+ */
+export async function bringIntoSight(store: Store, id: string): Promise<void> {
+  await store.caughtUp()
+  store.set({ bringIntoSight: { ids: [id], clear: null } })
+}
+
 /** Tidies `target` (canvas/tidy.ts) as one undoable step, or says why it cannot. */
 export function tidy(doc: ProjectDocument, target: TidyTarget): void {
   const moves = tidyMoves(doc, target)

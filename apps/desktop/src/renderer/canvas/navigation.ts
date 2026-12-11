@@ -31,6 +31,11 @@ export const SETTLE_MS = 600
 const JUMP_MS = 320
 /** Space, in px, left around what a fit shows: the same as the canvas's other fits. */
 const PAD = 120
+/**
+ * The zoom a fit beside a left panel keeps to before it overlaps the panel instead: a square picture card is 160 px on
+ * screen there, which still draws its title row.
+ */
+const READABLE = 0.5
 /** No margin of its own beside the inspector: a fit's padding already keeps what it shows off the panel. */
 const FLUSH = { left: 0, top: 0, right: 0, bottom: 0, gap: 0 }
 
@@ -109,13 +114,26 @@ export class Navigation {
   /**
    * Glides to show `rect` whole and, once there, calls `arrived` and makes the picture or frame `pulse` flash once;
    * neither happens if the glide is cut short. It shows it in the part of the window the inspector leaves free while
-   * the inspector is open, or, with `inspector`, will be once there, as when what is shown is selected on arrival.
+   * the inspector is open, or, with `inspector`, will be once there, as when what is shown is selected on arrival; and
+   * right of a panel open at the left edge, unless the room left there would show it below READABLE and at less than
+   * half the size it has without the panel. With `whole`, in the whole window, whatever is open over it.
    */
-  goTo(rect: Rect, o: { pulse?: string; arrived?: () => void; pad?: number; maxZoom?: number; inspector?: boolean } = {}): void {
+  goTo(
+    rect: Rect,
+    o: { pulse?: string; arrived?: () => void; pad?: number; maxZoom?: number; inspector?: boolean; whole?: boolean } = {},
+  ): void {
     const { viewport, insets } = this.#view
-    const area = clearOfPanel(viewport, FLUSH, (o.inspector ?? insets.inspector) ? inspectorRest(viewport) : null)
-    const fitted = fit(rect, area, o.pad ?? PAD, o.maxZoom ?? 1)
-    const target = { ...fitted, x: fitted.x + area.x, y: fitted.y + area.y }
+    const right = clearOfPanel(viewport, FLUSH, !o.whole && (o.inspector ?? insets.inspector) ? inspectorRest(viewport) : null)
+    const left = o.whole ? 0 : Math.max(0, Math.min(insets.left - right.x, right.w))
+    // The padding on both sides never takes more than half the width, or a narrow area would leave what it shows a speck.
+    const fitIn = (area: Rect): Camera => {
+      const fitted = fit(rect, area, Math.max(0, Math.min(o.pad ?? PAD, area.w / 4)), o.maxZoom ?? 1)
+      return { ...fitted, x: fitted.x + area.x, y: fitted.y + area.y }
+    }
+    const under = fitIn(right)
+    const beside = fitIn({ ...right, x: right.x + left, w: right.w - left })
+    // The left panel only covers part of the window's left: overlapping it beats shrinking what is shown out of reading.
+    const target = beside.z >= Math.min(READABLE, under.z / 2) ? beside : under
     const { pulse, arrived } = o
     this.#jump(target, () => {
       arrived?.()
@@ -134,7 +152,7 @@ export class Navigation {
    * whole window, inspector or not, as `here` saved it, so showing a view and saving it again keeps it the same.
    */
   show(area: Rect): void {
-    this.goTo(area, { pad: 0, maxZoom: MAX_ZOOM, inspector: false })
+    this.goTo(area, { pad: 0, maxZoom: MAX_ZOOM, whole: true })
   }
 
   fitAll(): void {

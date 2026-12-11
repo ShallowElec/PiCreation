@@ -164,8 +164,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     pulse: (id) => view.pulse(id),
   })
 
+  // A text being written in is drawn, and its lines and toolbar placed, as tall as its words so far, which the document
+  // has only once its field is left.
+  const growing = useStore(store, (s) => s.growing)
+  const drawnCards = useMemo(() => {
+    const card = growing && cardById.get(growing.id)
+    return growing && card ? new Map(cardById).set(growing.id, { ...card, rect: { ...card.rect, h: growing.h } }) : cardById
+  }, [cardById, growing])
   /** The lines as last rendered, which the glide redraws to whatever it moves. */
-  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById }, worldRef, wires.changed)
+  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById: drawnCards }, worldRef, wires.changed)
   const { rectOf, restOf } = placed
 
   const projects = useLibrary(store, view, doc, () => {
@@ -226,6 +233,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     itemsRef,
     items,
     byId,
+    restOf,
     solo,
     ghost,
     still: gesture === null,
@@ -543,17 +551,39 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // A line drawn onto the new picture's card snaps to its port as onto any picture's: the card is where `landing` and
   // the draft's own lines have it.
   const wireRectOf = (id: string) => (id === DRAFT ? ghost : rectOf(id))
+  const grids = useMemo(
+    () => new Map(frames.filter((f) => !f.f.collapsed).map((f) => [f.node.id, membersOfFrame(f.node.id).filter((id) => byId.has(id))])),
+    [frames, membersOfFrame, byId],
+  )
+  // A frame's name keeps one size on screen at any zoom (`--inv`) over its top edge; its size is measured once until
+  // the canvas draws again, as a card's height is.
+  const nameSizes = new Map<string, { w: number; h: number } | null>()
+  const nameOf = (id: string): Rect | null => {
+    const world = worldRef.current
+    const box = rectOf(id)
+    if (!world || !box) return null
+    if (!nameSizes.has(id)) {
+      const el = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(id)}"] > .frame-name`)
+      nameSizes.set(id, el ? { w: el.offsetWidth, h: el.offsetHeight } : null)
+    }
+    const size = nameSizes.get(id)
+    const inv = Number(world.style.getPropertyValue('--inv')) || 1 / view.camera.z
+    return size ? { x: box.x, y: box.y - size.h * inv, w: size.w * inv, h: size.h * inv } : null
+  }
   useLayoutEffect(() => {
     wires.set({
       lines: wiresShown ? edges : [],
       rectOf: wireRectOf,
       boxOf: (id) => drawnAs(id, wireRectOf(id), true),
       // A card draws its title and prompt round its media, a picture its control row too, and a selected one more, which
-      // is measured; only cards whose media is near enough for that to reach `area` are looked at.
+      // is measured; only cards whose media is near enough for that to reach `area` are looked at. A frame's name is
+      // kept off as a card is: a wire through it cut the name in two.
       cardsIn: (area) =>
         index
           .query({ x: area.x, y: area.y - SELECTED_REACH, w: area.w, h: area.h + SELECTED_REACH + CARD_REACH })
-          .flatMap((id) => (hidden.has(id) ? [] : (drawnAs(id, rectOf(id), selected.has(id)) ?? []))),
+          .flatMap((id) => (hidden.has(id) ? [] : (drawnAs(id, rectOf(id), selected.has(id)) ?? [])))
+          .concat(frames.flatMap((f) => nameOf(f.node.id) ?? []).filter((r) => intersects(r, area))),
+      grids,
       selected,
       wire: edgeSelected,
       // A wire let go on empty canvas stays drawn, to the panel opened where it was let go, until the panel adds what it
@@ -584,24 +614,34 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const cardOf = (id: string) => cardAt(id, restOf(id))
   // The toolbar goes below a card whose top has no room, so it measures the card's control row, which a selected one shows.
   const drawnOf = (id: string) => drawnAt(id, restOf(id))
-  // What floats over the canvas along the bottom, on screen: the minimap and the zoom pill in the bottom-right corner,
-  // and the Agent's line and its receipt while they show (an empty dock has no size).
-  const floating = (): Rect[] => {
+  /** Where `elements` are drawn on the canvas's screen, those drawn at all. */
+  const measured = (elements: Element[]): Rect[] => {
     const root = rootRef.current
     if (!root) return []
     const at = root.getBoundingClientRect()
-    return [
-      ...root.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster'),
-      ...document.querySelectorAll('.agent-dock, .agent-dock .flyout.receipt'),
-    ]
+    return elements
       .map((el) => el.getBoundingClientRect())
       .filter((r) => r.width > 0 && r.height > 0)
       .map((r) => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }))
   }
-  // The toolbar keeps off them as off a card.
-  const cornerChrome = (): Rect[] => floating().map((r) => ({ ...toWorld(view.camera, r), w: r.w / view.camera.z, h: r.h / view.camera.z }))
+  // What floats over the canvas along the bottom, on screen: the minimap and the zoom pill in the bottom-right corner,
+  // and the Agent's line and its receipt while they show (an empty dock has no size).
+  const floating = (): Rect[] =>
+    measured([
+      ...(rootRef.current?.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster') ?? []),
+      ...document.querySelectorAll('.agent-dock, .agent-dock .flyout.receipt'),
+    ])
+  const inWorld = (r: Rect): Rect => ({ ...toWorld(view.camera, r), w: r.w / view.camera.z, h: r.h / view.camera.z })
+  const onScreen = (r: Rect | null): Rect | null => r && { ...toScreen(view.camera, r), w: r.w * view.camera.z, h: r.h * view.camera.z }
+  // The names of the frames not selected, which stand over the frames' top edges at one size at any zoom, so are measured.
+  const frameNames = (): Rect[] =>
+    measured(
+      [...(worldRef.current?.querySelectorAll('.frame-name') ?? [])].filter(
+        (el) => !selected.has(el.closest('[data-frame]')?.getAttribute('data-frame') ?? ''),
+      ),
+    ).map(inWorld)
   // The cards the toolbar could cover near world box `near`, as drawn, whose media the index has, which what they draw
-  // round it reaches past; and the chrome in the corner.
+  // round it reaches past; the frames' names; and the chrome in the corner, which it keeps off as off a card.
   const othersNear = (near: Rect) =>
     index
       .query({
@@ -611,7 +651,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         h: near.h + SELECTED_REACH + CARD_REACH,
       })
       .flatMap((id) => (selected.has(id) || hidden.has(id) ? [] : (drawnAs(id, restOf(id), true) ?? [])))
-      .concat(cornerChrome())
+      .concat(frameNames(), floating().map(inWorld))
   // The toolbar stays in reach: right of the tool rail, under the top bar, in the window and clear of the inspector.
   const toolbarRoom = (): Rect => {
     const panel = rootRef.current?.querySelector<HTMLElement>(':scope > .inspector')
@@ -716,10 +756,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         // On a wire's label the pointer is still on its wire, which keeps the label while it is used.
         if (!wiresShown || gestureRef.current || over.closest('.wire-label')) return
         wires.hover(over.closest('[data-node], button, .menu') ? null : local(e))
+        wires.hoverCard(over.closest('[data-node]')?.getAttribute('data-node') ?? null)
       }}
       onPointerLeave={() => {
         pointerHandlers.onPointerLeave()
         wires.hover(null)
+        wires.hoverCard(null)
       }}
       onClick={port.click}
       {...bring.handlers}
@@ -887,7 +929,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               store={store}
               from={opened.from}
               at={opened.at}
-              room={view.viewport}
+              room={toolbarRoom()}
+              source={opened.from.from === 'canvas' ? null : onScreen(drawnOf(opened.from.node))}
               solo={solo}
               canEdit={canEdit}
               close={adding.close}

@@ -434,7 +434,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       ? [<EditTools key="edit" store={store} edited={edited} />]
       : homes('find').map((item, i) =>
           item.key === 'search' && panel === 'search' ? (
-            <SearchPanel key={item.key} store={store} close={close} label={item.label} field={searchField} style={{}} />
+            <SearchPanel key={item.key} store={store} view={view} close={close} label={item.label} field={searchField} style={{}} />
           ) : (
             rowButton(item, i, true)
           ),
