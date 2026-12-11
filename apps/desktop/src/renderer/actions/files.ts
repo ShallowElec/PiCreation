@@ -121,6 +121,9 @@ export async function importRecipeFile(store: Store, at: { x: number; y: number 
 /** Whether the page has said it cannot copy pictures: the origin stays the same until it reloads, so once is enough. */
 let toldNoPictureClipboard = false
 
+/** How many pictures have started on their way to the clipboard; only the latest may still write. */
+let copies = 0
+
 /**
  * Puts picture `id`'s image, as it shows, on the system clipboard as a PNG for other apps, with `text` beside it: through
  * the desktop app's shell, or where a browser allows a page to write pictures.
@@ -138,12 +141,30 @@ export async function copyImage(store: Store, id: string, text: string): Promise
     toldNoPictureClipboard = true
     return
   }
-  const png = fetch(assetUrl(still)).then(async (res) => pngOf(await res.blob()))
-  if (shell) return shell.copyImage(await png, text)
-  // The picture is handed over as a promise, so the write starts while the copy still counts as the user's.
+  // A PNG goes as it is stored. Drawing it again encodes it in the page's idle time, which an animating canvas leaves
+  // little of, so the image reached the clipboard up to about 7 s after the copy.
+  const png = fetch(assetUrl(still)).then(async (res) => {
+    const blob = await res.blob()
+    return blob.type === 'image/png' ? new Uint8Array(await blob.arrayBuffer()) : pngOf(blob)
+  })
+  // A JPEG or WebP still takes seconds to encode, so a later copy of a PNG can finish first; the older one then writes
+  // nothing, or it would put its picture back over the newer one.
+  const mine = ++copies
+  if (shell) {
+    const bytes = await png
+    if (mine === copies) await shell.copyImage(bytes, text)
+    return
+  }
+  // The picture is handed over as a promise, so the write starts while the copy still counts as the user's. A copy
+  // overtaken by a later one rejects it, and the browser then writes neither the picture nor the text.
   const item = new ClipboardItem({
-    'image/png': png.then((b) => new Blob([b as Uint8Array<ArrayBuffer>], { type: 'image/png' })),
+    'image/png': png.then((b) => {
+      if (mine !== copies) throw new Error('overtaken by a later copy')
+      return new Blob([b as Uint8Array<ArrayBuffer>], { type: 'image/png' })
+    }),
     'text/plain': new Blob([text], { type: 'text/plain' }),
   })
-  await navigator.clipboard.write([item])
+  await navigator.clipboard.write([item]).catch((error: unknown) => {
+    if (mine === copies) throw error
+  })
 }
