@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { httpConfig, mcpConfig, type HttpClient, type McpClient } from './mcpConfig'
+import { httpConfig, mcpConfig, projectServer, type HttpClient, type McpClient } from './mcpConfig'
 
 const TOKEN = 'pc_abc_def'
 const URL = 'http://127.0.0.1:47620/mcp'
@@ -42,16 +42,35 @@ describe('the MCP client configs', () => {
     expect(read(mcpConfig(client, launch, TOKEN))).toEqual(expected)
   })
 
+  const POSTER = 'picreation-poster-012345'
+
   it.each<[HttpClient, (config: string) => unknown, unknown]>([
     [
       'claude-code',
       (config) => config,
-      `claude mcp add --transport http --scope user picreation ${PROJECT} --header "Authorization: Bearer ${TOKEN}"`,
+      `claude mcp add --transport http --scope user ${POSTER} ${PROJECT} --header "Authorization: Bearer ${TOKEN}"`,
     ],
-    ['cursor', server, { url: PROJECT, headers: { Authorization: `Bearer ${TOKEN}` } }],
-    ['codex', (config) => config, `[mcp_servers.picreation]\nurl = "${PROJECT}"\nhttp_headers = { "Authorization" = "Bearer ${TOKEN}" }\n`],
-  ])('reach a server project’s /mcp at its address, port and path as given, for %s', (client, read, expected) => {
-    expect(read(httpConfig(client, PROJECT, TOKEN))).toEqual(expected)
+    [
+      'cursor',
+      (config) => JSON.parse(config) as unknown,
+      { mcpServers: { [POSTER]: { url: PROJECT, headers: { Authorization: `Bearer ${TOKEN}` } } } },
+    ],
+    ['codex', (config) => config, `[mcp_servers.${POSTER}]\nurl = "${PROJECT}"\nhttp_headers = { "Authorization" = "Bearer ${TOKEN}" }\n`],
+  ])('reach a server project’s /mcp at its address, port and path as given, under its own name, for %s', (client, read, expected) => {
+    const name = projectServer({ id: '0123456789abcdef', name: 'Poster 海报' })
+    expect(read(httpConfig(client, { name, url: PROJECT }, TOKEN))).toEqual(expected)
+  })
+
+  it.each<[HttpClient, (config: string) => string | undefined]>([
+    ['claude-code', (config) => config.split(' ')[7]],
+    ['cursor', (config) => Object.keys((JSON.parse(config) as { mcpServers: object }).mcpServers)[0]],
+    ['codex', (config) => /^\[mcp_servers\.(.+)\]$/m.exec(config)?.[1]],
+  ])('keep two server projects, even of one name, under two names a client takes bare, for %s', (client, nameIn) => {
+    const names = ['0123456789abcdef', 'fedcba9876543210'].map((id) =>
+      nameIn(httpConfig(client, { name: projectServer({ id, name: '未命名项目' }), url: PROJECT }, TOKEN)),
+    )
+    expect(new Set(names).size).toBe(2)
+    for (const name of names) expect(name).toMatch(/^[a-z0-9-]{1,30}$/)
   })
 
   it.each(LAUNCHES)('run the stdio proxy from the paths as given on %s', (_, paths) => {

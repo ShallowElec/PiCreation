@@ -1,6 +1,6 @@
 /**
  * The 插件 place: the plugins on this machine and the ones the catalog offers, a tab each, and a page of its own for each
- * plugin and for 外部 Agent, which heads the installed list. A plugin's page says where it stands, its settings with the
+ * plugin. A plugin's page says where it stands, its settings with the
  * sections it declares, what it brings, the programs it runs, and its version.
  */
 import { useEffect, useState } from 'react'
@@ -9,7 +9,7 @@ import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
-import { Close, Code, Download, Engine, FolderOpen, Globe, IconButton, People, Trash } from '../../icons'
+import { Close, Code, Download, Engine, FolderOpen, Globe, IconButton, Trash } from '../../icons'
 import { dateTime } from '../../labels'
 import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
@@ -154,8 +154,7 @@ function UpdateRow({ store, plugin: p, update }: { store: Store; plugin: PluginI
 const enable = (p: PluginInfo, on: boolean) => void api.enablePlugin(p.id, on).catch(act.failed)
 
 /**
- * The 插件 place, at `where`: a plugin's page when it names a plugin or a section one declares, the 外部 Agent page, or
- * the tabs, 已安装 and 插件目录, each with its count. `sections` are the place's, as the page's token may see them.
+ * The 插件 place, at `where`: a plugin's page when it names a plugin or a section one declares, or the tabs, 已安装 and 插件目录, each with its count. `sections` are the place's, as the page's token may see them.
  */
 export function PluginsPlace({ store, where, sections }: { store: Store; where: Where; sections: readonly SectionDef[] }) {
   const info = useStore(store, (s) => s.plugins)
@@ -164,10 +163,9 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
   if (!sections.some((s) => s.id === 'plugins')) return null
   const at = sections.find((s) => s.id === where.section)
   const wanted = info.plugins.find((p) => p.id === (where.plugin ?? at?.plugin))
-  const agents = sections.find((s) => s.id === 'external-agents')
   // A page a settings search opened goes back to the search, not to a list it was never opened from.
   const back = () => store.set({ place: where.from ?? placeAt('plugins') })
-  const view = wanted ? `plugin:${wanted.id}` : at?.id === 'external-agents' ? at.id : 'list'
+  const view = wanted ? `plugin:${wanted.id}` : 'list'
   const tab = at?.id === 'catalog' ? 'catalog' : 'plugins'
   const draw = (view: string) => {
     if (view === 'list')
@@ -194,14 +192,13 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
                 {t === 'catalog' ? (
                   <CatalogTab store={store} read={read} installable={installable} />
                 ) : (
-                  <InstalledTab store={store} info={info} updates={updates} {...(agents && { agents })} />
+                  <InstalledTab store={store} info={info} updates={updates} />
                 )}
               </div>
             )}
           </Slide>
         </div>
       )
-    if (view === agents?.id) return <AgentsPage store={store} section={agents} onBack={back} />
     const shown = info.plugins.find((p) => `plugin:${p.id}` === view)
     return (
       shown && (
@@ -215,7 +212,7 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
       )
     )
   }
-  // A plugin's page and 外部 Agent's lie a step in from the lists: they come in from the side and go back out that way.
+  // A plugin's page lies a step in from the lists: they come in from the side and go back out that way.
   return (
     <Slide view={view} spot={(v) => ({ depth: v === 'list' ? 0 : 1, order: 0 })}>
       {draw}
@@ -229,43 +226,16 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
  */
 const useBackToList = (onBack: () => void) => useBackTo('plugin-page', useStepIn(onBack))
 
-/** 外部 Agent, a step in from 已安装's list. */
-function AgentsPage({ store, section, onBack }: { store: Store; section: SectionDef; onBack(): void }) {
-  useBackToList(onBack)
-  return (
-    section.Component && (
-      <div className="plugin-page">
-        <header className="settings-head">
-          <h2>{section.name}</h2>
-          <p>{section.intro}</p>
-        </header>
-        <section.Component store={store} />
-      </div>
-    )
-  )
-}
-
 /**
  * 已安装: once a plugin not built in is on, the notice that it has the app's rights, until the person has read it; then
- * 外部 Agent, then each plugin on this machine, a row each that opens its page, with its state and its switch; the
+ * each plugin on this machine, a row each that opens its page, with its state and its switch; the
  * folders that look like plugins but cannot be read; and, for a kernel that allows it, installing from a folder or an
  * archive.
  */
-function InstalledTab({
-  store,
-  info,
-  updates,
-  agents,
-}: {
-  store: Store
-  info: Plugins
-  updates: Map<string, CatalogPlugin>
-  agents?: SectionDef
-}) {
+function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; updates: Map<string, CatalogPlugin> }) {
   const { plugins, problems, allowsUnlisted } = info
   const [query, setQuery] = useState('')
   const listed = plugins.filter((p) => matches(query, p.name, p.description, p.id))
-  const agentsListed = agents && matches(query, agents.name, agents.intro)
   const noticed = useStore(store, (s) => s.preferences.pluginsNoticed)
   // A server's worker installs no plugin from a path of its own, only an archive sent from here.
   const onServer = useStore(store, (s) => s.serverState !== undefined)
@@ -287,17 +257,6 @@ function InstalledTab({
       <SearchField label="搜索插件" placeholder="名称、说明、标识" value={query} onChange={setQuery} />
       <Group>
         <ul className="library">
-          {agentsListed && (
-            <li className="library-item plugin">
-              <button className="plugin-open" aria-label={agents.name} onClick={() => open(placeAt(agents.id))}>
-                <span className="library-name">
-                  <People />
-                  {agents.name}
-                </span>
-                <small>{agents.intro}</small>
-              </button>
-            </li>
-          )}
           {listed.map((p) => {
             const why = whyText(p)
             const update = updates.get(p.id)
@@ -321,7 +280,7 @@ function InstalledTab({
             )
           })}
         </ul>
-        {query.trim() && !agentsListed && listed.length === 0 && <Row label="没有找到插件" note="换个名称或标识再试。" />}
+        {query.trim() && listed.length === 0 && <Row label="没有找到插件" note="换个名称或标识再试。" />}
       </Group>
       {problems.length > 0 && (
         <Group title="无法加载的插件" note="以下文件夹的结构类似插件，但无法读取其清单。">
