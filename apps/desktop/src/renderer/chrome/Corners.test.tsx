@@ -182,6 +182,29 @@ it.each([
   expect(page.text().includes('已导入「示例项目」')).toBe(shown)
 })
 
+it('a page started after the 模型库 was left at 发现 opens it at 发现 again', async () => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  let started: Store | undefined
+  const page = rail(
+    'canvas',
+    {
+      contributions: {
+        entries: [
+          ...APP_COMMANDS.map((c) => ({ ...app, kind: 'commands', id: c.id, data: c })),
+          ...APP_MENUS.map((m, i) => ({ ...app, kind: 'menus', id: String(i), data: m })),
+        ],
+      },
+      preferences: { keys: {}, remoteMachines: false, budget: null, modelsTab: 'sites' },
+      principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+    },
+    (store) => {
+      started = store
+    },
+  )
+  await page.click('模型库')
+  expect(started?.state.place).toEqual({ place: 'models', section: 'sites' })
+})
+
 it('a ✦ icon does not take the window from a page that keeps it, such as a token shown once, and the page says why', async () => {
   const entry = (kind: string, id: string, data: object) => ({
     plugin: APP,

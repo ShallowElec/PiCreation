@@ -16,8 +16,8 @@ import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
-import { CARD_CHROME, CONTROL_ROW, pictureFootprint } from '../shared/layout'
-import { readText, TEXT, TEXT_OUT } from '../shared/text'
+import { CARD_CHROME, cardRect, CONTROL_ROW, pictureFootprint } from '../shared/layout'
+import { readText, TEXT, textBox, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { undoAsking } from '../undo'
@@ -347,6 +347,17 @@ describe('edit tools', () => {
     expect(pictureIds().map((id) => runRecipe(doc(), id, picture(id)!.recipe!).prompt)).toEqual(['雪中灯塔', '雪中灯塔'])
     expect(session.bus.undoTurn('turn1', { actor: 'user' })).toMatchObject({ ok: true })
     expect(doc()).toEqual({ nodes: {}, edges: {} })
+  })
+
+  it('puts a text it adds left of the picture it feeds, its middle level with the picture’s by its own height', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const words = '雪中灯塔\n'.repeat(20)
+    await call('edit_texts', { texts: [{ create: words, feeds: ['p1'] }] })
+    const [first] = pictureIds()
+    const [text] = Object.values(doc().nodes).filter((n) => n.type === TEXT)
+    const [p, t] = [nodeRect(doc().nodes[first!]!, picture(first!)!), cardRect(text!)]
+    expect([t.x + t.w + 120, t.y + t.h / 2, t.h]).toEqual([p.x, p.y + p.h / 2, textBox(words).h])
   })
 
   it('changes the words and name of a text, which the pictures it feeds are then drawn from', async () => {

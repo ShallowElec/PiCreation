@@ -228,6 +228,28 @@ export async function classifyFolder(
   return family ? { kind: kindOf(family), architecture: family.id, ...lacking(names, 'folders', family) } : { kind: 'model' }
 }
 
+/** Classes whose components keep their settings in a file of another name than config.json, and hold no weights. */
+const NO_CONFIG = /(Scheduler|Tokenizer|TokenizerFast|FeatureExtractor|Processor)$/
+
+/**
+ * The components of the diffusers folder `dir` that keep a config.json, as its model_index.json names them: its
+ * models, not its scheduler, tokenizer or processor, nor one it sets to null. Null when the index is gone or no JSON,
+ * as a copy cut short leaves it.
+ */
+export async function configuredComponents(dir: string): Promise<string[] | null> {
+  let index: unknown
+  try {
+    index = JSON.parse(await readStart(join(dir, 'model_index.json'), MAX_INDEX))
+  } catch (error) {
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  if (typeof index !== 'object' || index === null) return null
+  return Object.entries(index).flatMap(([name, value]) =>
+    !name.startsWith('_') && Array.isArray(value) && typeof value[1] === 'string' && !NO_CONFIG.test(value[1]) ? [name] : [],
+  )
+}
+
 /** What the model file at `path` is; null when it is not a model file the library lists. */
 export async function classifyFile(
   path: string,

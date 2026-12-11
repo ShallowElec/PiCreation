@@ -145,8 +145,6 @@ export interface State {
   bringIntoSight: { ids: readonly string[]; clear: { x: number; y: number; w: number; h: number } | null } | null
   /** The add panel to open in the middle of the window, as A and the tool rail's ＋ ask; false once open. */
   openAdd: boolean
-  /** What the add panel added last, newest first, by its rows' keys; its 最近 lists them. Kept until the page reloads. */
-  recentAdds: readonly string[]
   /** The text the add panel just added, whose field takes the keys as it shows, as a new picture's does; null once it has. */
   writeText: string | null
   /**
@@ -323,7 +321,6 @@ export class Store {
       showNode: null,
       bringIntoSight: null,
       openAdd: false,
-      recentAdds: [],
       writeText: null,
       renameNode: null,
       tool: 'select',

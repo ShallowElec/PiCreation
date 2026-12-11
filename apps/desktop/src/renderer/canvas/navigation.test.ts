@@ -14,6 +14,7 @@ function fakeView({ later = false } = {}) {
   const view = {
     camera: { x: 0, y: 0, z: 1 } as Camera,
     viewport: { w: 1000, h: 800 },
+    insets: { bottomRight: { w: 0, h: 0 }, inspector: false as boolean },
     pulses: [] as string[],
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -81,6 +82,18 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+})
+
+// The window is 1000 px wide, so the inspector rests at its right, from x 664 (inspectorRest).
+it.each<[string, boolean, { inspector?: boolean }, Camera]>([
+  ['left of the inspector while it is open', true, {}, { x: 132, y: 250, z: 1 }],
+  ['left of an inspector that opens once there', false, { inspector: true }, { x: 132, y: 250, z: 1 }],
+  ['in the middle of the whole window with no inspector', false, {}, { x: 300, y: 250, z: 1 }],
+])('a fit shows what it goes to %s', (_, open, o, camera) => {
+  const { view, nav } = setup()
+  view.insets.inspector = open
+  nav.goTo(A, o)
+  expect(view.camera).toEqual(camera)
 })
 
 describe('camera history', () => {

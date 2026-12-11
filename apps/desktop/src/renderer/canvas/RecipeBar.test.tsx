@@ -11,7 +11,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { placeAt } from '../places/places'
 import { DraftCard, PictureCard } from './NodeCard'
-import { shapeOf, statusOf, TierItems } from './RecipeBar'
+import { RemovePart, shapeOf, statusOf, TierItems } from './RecipeBar'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
@@ -545,15 +545,17 @@ it.each<[string, string[], boolean]>([
 })
 
 /**
- * Picture `n` of `sketch`, which runs here, with a LoRA nothing here offers, hashed when `sha256` is given, and its
- * list of what it lacks open, on a page whose token holds `scopes`, of a server's kernel when `server`.
+ * Picture `n` of `sketch`, which runs here, with a LoRA or VAE nothing here offers, named by its hash beside a LoRA it
+ * has, and its list of what it lacks open, on a page whose token holds `scopes`.
  */
-async function loraLacking(scopes: Scope[], sha256?: string, server = false) {
+async function partLacking(kind: 'lora' | 'vae', scopes: Scope[]) {
   const store = firstRun()
   const backend = reported(true)
   const recipe = {
     ...defaultRecipe({ model: 'sketch', tier: 'high', width: 1024, height: 1024, count: 1 }, backend),
-    refs: [{ kind: 'lora' as const, name: '旧 LoRA', ...(sha256 ? { sha256 } : {}) }],
+    loras: [{ id: 'kept', strength: 0.5 }],
+    vae: kind === 'vae' ? '旧 VAE' : '',
+    refs: [{ kind, name: kind === 'vae' ? '旧 VAE' : '旧 LoRA', sha256: HELD }],
   }
   store.set({
     backend,
@@ -562,34 +564,38 @@ async function loraLacking(scopes: Scope[], sha256?: string, server = false) {
       edges: {},
     },
     principal: { ...store.state.principal, scopes },
-    ...(server ? { serverState: { online: true, view: null } } : {}),
   })
-  return { page: await lacksOpen(store), store }
+  return lacksOpen(store)
 }
 
-it.each<[string, Scope[], boolean, string, string | undefined, number]>([
-  [
-    'looks it up on the sites for a page that may administer the machine',
-    ['view', 'edit', 'run', 'own', 'admin'],
-    false,
-    '下载',
-    undefined,
-    1,
-  ],
-  ['is marked as the owner’s, and fetches nothing, for a page that may not', ['view', 'edit', 'run', 'own'], false, '下载', '仅所有者', 0],
-  ['asks the owner of a server, looking it up there, for a member’s page', ['view', 'edit', 'run', 'own'], true, '请求下载', undefined, 1],
-])('a missing LoRA’s download %s', async (_, scopes, server, label, tip, lookups) => {
-  const lookupModel = vi.spyOn(api, 'lookupModel').mockResolvedValue(null)
-  const { page } = await loraLacking(scopes, HELD, server)
-  expect(page.tagged('button').find((b) => b['data-tip'] === '仅所有者')?.['data-tip']).toBe(tip)
-  await page.click(label)
-  expect(lookupModel).toHaveBeenCalledTimes(lookups)
+const REMOVE = { lora: '移除这个 LoRA', vae: '移除这个 VAE' }
+
+it.each([
+  ['LoRA', 'lora', {}],
+  ['VAE, leaving the model’s own', 'vae', { vae: '' }],
+] as const)('a missing %s offers only to be removed, which takes it out of the recipe in one step', async (_, kind, cleared) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = await partLacking(kind, ['view', 'edit', 'run', 'own'])
+  const ways = page.said().filter((s) => [...GONE, ...Object.values(REMOVE)].includes(s))
+  await page.click(REMOVE[kind])
+  expect(ways).toEqual([REMOVE[kind]])
+  // Only the fields that change are sent: the LoRA the recipe has stays.
+  const sent = execute.mock.calls.map(([request]) => request)
+  expect(sent).toEqual([{ command: 'image.setRecipes', args: { items: [{ id: 'n', recipe: { refs: [], ...cleared } }] } }])
 })
 
-it('a missing LoRA with no hash to look it up by leads to the 模型库’s 发现 tab', async () => {
-  const { page, store } = await loraLacking(['view', 'edit', 'run', 'own', 'admin'])
-  await page.click('在模型库查找')
-  expect(store.state.place).toEqual({ place: 'models', section: 'sites' })
+it('移除 on a page that may only view is greyed as 仅查看, and changes nothing', async () => {
+  const execute = vi.spyOn(api, 'execute').mockClear()
+  const store = firstRun()
+  store.set({ principal: { ...store.state.principal, scopes: ['view'] } })
+  const page = mount(<RemovePart store={store} ids={['n']} part={{ kind: 'lora', id: 'gone' }} />)
+  await page.click(REMOVE.lora)
+  const [remove] = page.tagged('button')
+  expect({ greyed: remove?.['aria-disabled'], tip: remove?.['data-tip'], sent: execute.mock.calls }).toEqual({
+    greyed: 'true',
+    tip: '仅查看：不能修改参数',
+    sent: [],
+  })
 })
 
 it.each([

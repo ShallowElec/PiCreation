@@ -22,7 +22,7 @@ import {
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { readText } from '@picreation/kernel/shared/text'
+import { readText, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
@@ -657,7 +657,7 @@ export function DraftCard({
                 return (
                   <div key={input.from} className="input-row menu-field">
                     {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
-                    <span className="input-name" data-tip={name}>
+                    <span className="input-name" data-tip={name} aria-description={name}>
                       {name}
                     </span>
                     <RoleTag role={input.role} />
@@ -769,11 +769,6 @@ function MenuGroup({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
-/** World px of a text's card that its words do not fill: its padding, 12 each side, and its words' own, 6 each side. */
-const WORDS_INSET = 36
-/** World px of a line of a text's words. */
-const WORDS_LINE = 20
-
 /**
  * The card of a text: its words, to write in while it is selected, and the port its line leaves by for the 文本 port of
  * each picture that takes them as its description. `feeds` says some picture does.
@@ -849,10 +844,11 @@ export const TextCard = memo(function TextCard({
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
               />
             ) : (
-              // As many lines as the card holds, the last one ending in an ellipsis when there are more.
+              // As many lines as the card holds, the last one ending in an ellipsis when there are more; selected, its words
+              // scroll instead, as its field does.
               <p
-                className={text.text.trim() ? '' : 'none'}
-                style={{ WebkitLineClamp: Math.max(1, Math.floor((rect.h - WORDS_INSET) / WORDS_LINE)) }}
+                className={`${text.text.trim() ? '' : 'none'}${selected ? ' scroll' : ''}`}
+                style={selected ? undefined : { WebkitLineClamp: Math.max(1, Math.floor((rect.h - TEXT_WORDS.inset) / TEXT_WORDS.line)) }}
               >
                 {text.text.trim() || hint}
               </p>

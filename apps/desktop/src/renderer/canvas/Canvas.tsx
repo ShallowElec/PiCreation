@@ -51,6 +51,7 @@ import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useReview } from './hooks/useReview'
+import { useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import type { Navigation } from './navigation'
@@ -475,16 +476,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (plain()) startDraft(center(), [], act.modelRecipe(store, modelAsked))
   })
 
-  // A row of the queue or a search hit asks for its picture or text: the camera flies there, a stop Back returns from,
-  // and once it is, the node is selected and flashes, so the selection does not move the camera on again from wherever
-  // the flight had got to.
-  const showAsked = useStore(store, (s) => s.showNode)
-  useEffect(() => {
-    if (!showAsked) return
-    store.set({ showNode: null })
-    const rect = byId.get(showAsked)?.rect ?? cardById.get(showAsked)?.rect
-    if (rect) navigation.goTo(rect, { pad: 200, maxZoom: 1.5, pulse: showAsked, arrived: () => setSelection(new Set([showAsked])) })
-  }, [showAsked, store, byId, cardById, navigation, setSelection])
+  useShowNode({ store, navigation, byId, cardById, setSelection, inspectorShown })
 
   const pointerHandlers = usePointerGestures({
     state: gestureState,
@@ -574,6 +566,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             : null,
       tierOf: tiers.of,
       flowing,
+      springs: !motionOff(),
     })
   })
   const link = gesture?.kind === 'link' ? gesture : null
@@ -648,6 +641,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             : chosen.length >= 2 && pictures.length > 0
               ? { kind: 'pictures', ids: pictures, label: chosenLabel }
               : null
+  // Fits keep clear of the inspector while it is open (navigation.ts); a folded one is only its tab.
+  const inspectorOpen = inspected !== null && inspectorShown
+  useLayoutEffect(() => {
+    view.insets.inspector = inspectorOpen
+    return () => {
+      view.insets.inspector = false
+    }
+  }, [view, inspectorOpen])
   const one = solo ?? soloCard
   const toolbar =
     gesture || !selectionShown ? null : one ? (

@@ -135,7 +135,7 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
         {shown.map((e) => (
           <div key={e.seq} className={`log-line ${e.level}`}>
             <time>{clock(e.time)}</time>
-            <span className="log-source" data-tip={nameOf(e.source)}>
+            <span className="log-source" data-tip={nameOf(e.source)} aria-description={nameOf(e.source)}>
               {nameOf(e.source)}
             </span>
             {/* A line that names where to fix what it says, such as 「设置 › 运行环境」, leads there. */}

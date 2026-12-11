@@ -96,6 +96,32 @@ const PIECES = 24
 /** Screen px between the dots that travel along a wire into a running card, and the ms each takes to move that far. */
 const FLOW = 56
 const FLOW_MS = 2800
+/** How long, in ms, the end of a wire being dragged takes to spring to a port it snaps to. */
+const SNAP_MS = 160
+/**
+ * How far the end has gone, 0 to 1, at each share of SNAP_MS: starry's `--sr-spring`, which overshoots a little and
+ * settles, so a wire snaps as the panels spring.
+ */
+const SPRING = [
+  [0, 0],
+  [0.03, 0.06],
+  [0.075, 0.25],
+  [0.15, 0.6],
+  [0.23, 0.86],
+  [0.32, 1.01],
+  [0.4, 1.035],
+  [0.52, 1.01],
+  [0.7, 0.998],
+  [1, 1],
+] as const
+
+/** How far along the spring is at share `t` of its time, between the points of SPRING either side of it. */
+function sprung(t: number): number {
+  const i = SPRING.findIndex(([at]) => at >= t)
+  if (i <= 0) return i === 0 ? 0 : 1
+  const [[t0, k0], [t1, k1]] = [SPRING[i - 1]!, SPRING[i]!]
+  return k0 + ((k1 - k0) * (t - t0)) / (t1 - t0)
+}
 
 /** What each input port is called, its role's one name everywhere; it shows the first character. */
 export const portName: Record<Socket, string> = { ...roleName, [PROMPT]: '文本' }
@@ -404,6 +430,8 @@ export interface WireState {
   tierOf(id: string): Tier | undefined
   /** The cards a run is under way in, whose wires show what they take flowing in; none while nothing may move. */
   flowing: ReadonlySet<string>
+  /** Whether a wire being dragged springs to a port it snaps to; while nothing may move, it jumps there. */
+  springs: boolean
 }
 
 /** The colours a wire is drawn in, from the page's tokens. */
@@ -430,8 +458,18 @@ export class Wires {
     drawing: () => null,
     tierOf: () => undefined,
     flowing: new Set(),
+    springs: false,
   }
   private hovered: string | null = null
+  /**
+   * The port the wire being dragged snapped to last, `target port`, where its end was then and when: the end springs
+   * from there. Null while it is not snapped.
+   */
+  private snap: { port: string; from: Point; at: number } | null = null
+  /** Where the end of the wire being dragged was painted last; null while none is. */
+  private end: Point | null = null
+  /** The end of the wire being dragged is on its way to a port, so the wires are painted again on the next frame. */
+  private springing = false
   /** Where on screen the pointer hovers the wires from; null while it is over a card or off the canvas. */
   private pointer: Point | null = null
   /** A check of the wire under the pointer asked for the next frame. */
@@ -518,13 +556,29 @@ export class Wires {
       if (line.real && this.state.flowing.has(line.to)) stroke(curve, `oklch(${tokens.lit} ${roleHue[line.role]})`, 3, [0, FLOW], flow)
     }
     const from = drawing && this.state.rectOf(drawing.from)
-    if (drawing && from) {
-      const target = drawing.target && this.state.rectOf(drawing.target)
-      const curve = target
-        ? wireBetween(from, target, drawing.zone, this.around(drawing.from, from, drawing.target, target))
-        : [wireCurve(outputPort(from), drawing.at)]
-      if (target) stroke(curve, `oklch(${tokens.lit} ${roleHue[drawing.zone]})`, 2.5)
-      else stroke(curve, tokens.free, 1.5, [6, 5])
+    const target = drawing?.target && this.state.rectOf(drawing.target)
+    this.springing = false
+    if (!drawing || !from) {
+      this.snap = null
+      this.end = null
+    } else if (!target) {
+      this.snap = null
+      this.end = drawing.at
+      stroke([wireCurve(outputPort(from), drawing.at)], tokens.free, 1.5, [6, 5])
+    } else {
+      const port = `${drawing.target} ${drawing.zone}`
+      if (this.snap?.port !== port) this.snap = { port, from: this.end ?? drawing.at, at: performance.now() }
+      const t = this.state.springs ? (performance.now() - this.snap.at) / SNAP_MS : 1
+      this.springing = t < 1
+      // On its way it is a plain S to where its end has got; there, it is routed round the cards as any wire is.
+      const { from: start } = this.snap
+      const end = inputPort(target, drawing.zone)
+      const k = sprung(t)
+      const curve = this.springing
+        ? [wireCurve(outputPort(from), { x: start.x + (end.x - start.x) * k, y: start.y + (end.y - start.y) * k })]
+        : wireBetween(from, target, drawing.zone, this.around(drawing.from, from, drawing.target, target))
+      this.end = curve.at(-1)?.[3] ?? end
+      stroke(curve, `oklch(${tokens.lit} ${roleHue[drawing.zone]})`, 2.5)
     }
     for (const { line, curve } of drawn) {
       const label = this.labels.get(line.id)
@@ -537,10 +591,13 @@ export class Wires {
     }
   }
 
-  /** Whether a wire runs into a card a run is under way in, so the wires must be painted again on the next frame. */
+  /**
+   * Whether the wires must be painted again on the next frame: a wire runs into a card a run is under way in, or the
+   * wire being dragged is springing to a port.
+   */
   flows(): boolean {
     const { lines, flowing } = this.state
-    return flowing.size > 0 && lines.some((l) => l.real && flowing.has(l.to))
+    return this.springing || (flowing.size > 0 && lines.some((l) => l.real && flowing.has(l.to)))
   }
 
   /** The wire under screen point `p`, the nearest within WIRE_HIT px; null when none is. */

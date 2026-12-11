@@ -223,7 +223,7 @@ function FocusFailed({ id, run, mayRun }: { id: string; run: Extract<RunState, {
   return (
     <span className="focus-reason">
       <icon.Alert />
-      <span className="focus-reason-text" data-tip={run.message}>
+      <span className="focus-reason-text" data-tip={run.message} aria-description={run.message}>
         {run.message}
       </span>
       {run.kind === 'steps' && mayRun && (

@@ -12,9 +12,10 @@ async function boxOf(picture: Locator) {
 /**
  * How far the middle of the given pictures, taken together, is from the middle of the window, in pixels, once the camera
  * is at rest: a fit glides there, and a look on the way may already be within a pixel or two while it still moves, so
- * the next click would land on a card still moving.
+ * the next click would land on a card still moving. With the inspector open at the right, a fit shows the pictures in
+ * the part of the window left of it, so the middle is taken of the window up to the panel's left edge, `right`.
  */
-async function offCentre(window: Page, pictures: Locator[]): Promise<number> {
+async function offCentre(window: Page, pictures: Locator[], right?: number): Promise<number> {
   await stillCamera(window)
   // A box waits for its element as long as the test runs, so a picture whose card lost its media would use up the test
   // without naming the picture.
@@ -22,10 +23,10 @@ async function offCentre(window: Page, pictures: Locator[]): Promise<number> {
   if (boxes.some((b) => !b)) return Infinity
   const left = Math.min(...boxes.map((b) => b?.x ?? 0))
   const top = Math.min(...boxes.map((b) => b?.y ?? 0))
-  const right = Math.max(...boxes.map((b) => (b?.x ?? 0) + (b?.width ?? 0)))
+  const far = Math.max(...boxes.map((b) => (b?.x ?? 0) + (b?.width ?? 0)))
   const bottom = Math.max(...boxes.map((b) => (b?.y ?? 0) + (b?.height ?? 0)))
   const [w, h] = await window.evaluate(() => [innerWidth, innerHeight])
-  return Math.hypot((left + right) / 2 - (w ?? 0) / 2, (top + bottom) / 2 - (h ?? 0) / 2)
+  return Math.hypot((left + far) / 2 - (right ?? w ?? 0) / 2, (top + bottom) / 2 - (h ?? 0) / 2)
 }
 
 /**
@@ -126,8 +127,10 @@ test('Shift+1 brings every picture into view, and Shift+2 only the selected one'
     await window.keyboard.press('Shift+Digit1')
     await expect.poll(() => offCentre(window, both)).toBeLessThan(2)
     await node(window, '甲').click()
+    const inspector = window.getByRole('complementary', { name: '参数面板' })
+    await expect(inspector).toBeVisible()
     await window.keyboard.press('Shift+Digit2')
-    await expect.poll(() => offCentre(window, [media(window, '甲')])).toBeLessThan(2)
+    await expect.poll(async () => offCentre(window, [media(window, '甲')], (await boxOf(inspector)).x)).toBeLessThan(2)
   } finally {
     await app.close()
   }

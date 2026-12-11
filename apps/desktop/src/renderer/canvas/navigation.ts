@@ -6,11 +6,11 @@
  */
 import { useSyncExternalStore } from 'react'
 import { fit, MAX_ZOOM, toWorld, type Camera, type Rect, type Viewport } from './camera'
-import { bounds, orderGroups } from './geometry'
+import { bounds, clearOfPanel, inspectorRest, orderGroups } from './geometry'
 import type { View } from './view'
 
 /** The parts of the view navigation moves and listens to. */
-export type NavigableView = Pick<View, 'camera' | 'viewport' | 'subscribe' | 'fly' | 'pulse'>
+export type NavigableView = Pick<View, 'camera' | 'viewport' | 'insets' | 'subscribe' | 'fly' | 'pulse'>
 
 /** What the canvas holds that the camera can be sent to; the canvas keeps it current. */
 export interface Places {
@@ -31,6 +31,8 @@ export const SETTLE_MS = 600
 const JUMP_MS = 320
 /** Space, in px, left around what a fit shows: the same as the canvas's other fits. */
 const PAD = 120
+/** No margin of its own beside the inspector: a fit's padding already keeps what it shows off the panel. */
+const FLUSH = { left: 0, top: 0, right: 0, bottom: 0, gap: 0 }
 
 /**
  * Whether the camera moved far enough from `from` to `to` to be a different place: by half the window or more, or
@@ -106,10 +108,14 @@ export class Navigation {
 
   /**
    * Glides to show `rect` whole and, once there, calls `arrived` and makes the picture or frame `pulse` flash once;
-   * neither happens if the glide is cut short.
+   * neither happens if the glide is cut short. It shows it in the part of the window the inspector leaves free while
+   * the inspector is open, or, with `inspector`, will be once there, as when what is shown is selected on arrival.
    */
-  goTo(rect: Rect, o: { pulse?: string; arrived?: () => void; pad?: number; maxZoom?: number } = {}): void {
-    const target = fit(rect, this.#view.viewport, o.pad ?? PAD, o.maxZoom ?? 1)
+  goTo(rect: Rect, o: { pulse?: string; arrived?: () => void; pad?: number; maxZoom?: number; inspector?: boolean } = {}): void {
+    const { viewport, insets } = this.#view
+    const area = clearOfPanel(viewport, FLUSH, (o.inspector ?? insets.inspector) ? inspectorRest(viewport) : null)
+    const fitted = fit(rect, area, o.pad ?? PAD, o.maxZoom ?? 1)
+    const target = { ...fitted, x: fitted.x + area.x, y: fitted.y + area.y }
     const { pulse, arrived } = o
     this.#jump(target, () => {
       arrived?.()
@@ -123,9 +129,12 @@ export class Navigation {
     return { x: -camera.x / camera.z, y: -camera.y / camera.z, w: viewport.w / camera.z, h: viewport.h / camera.z }
   }
 
-  /** Glides to a saved view's area: it fills the window again, at whatever zoom that takes, as when it was saved. */
+  /**
+   * Glides to a saved view's area: it fills the window again, at whatever zoom that takes, as when it was saved. The
+   * whole window, inspector or not, as `here` saved it, so showing a view and saving it again keeps it the same.
+   */
   show(area: Rect): void {
-    this.goTo(area, { pad: 0, maxZoom: MAX_ZOOM })
+    this.goTo(area, { pad: 0, maxZoom: MAX_ZOOM, inspector: false })
   }
 
   fitAll(): void {

@@ -10,8 +10,9 @@ import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
 import { createKernel, type Kernel } from './kernel'
 import { folderIdentity, ModelLibrary, type HeldModel } from './modelLibrary'
+import { libraryModels } from './modelQuery'
 import type * as Classify from './classify'
-import type { LibraryEntry } from './shared/models'
+import type { LibraryEntry, ModelState } from './shared/models'
 
 /** While set, a scan opening a file waits on it, which lets a test act while a scan is under way. */
 const reading = vi.hoisted(() => ({ wait: undefined as ((path: string) => Promise<void>) | undefined }))
@@ -164,8 +165,11 @@ describe('ModelLibrary', () => {
     const folder = join(dir, 'data/models/LTX-2')
     await mkdir(folder, { recursive: true })
     await writeFile(join(folder, 'model_index.json'), JSON.stringify({ _class_name: 'LTX2Pipeline' }))
-    const { size, mtimeMs } = await stat(join(folder, 'model_index.json'))
-    const known = { [folder]: { size, modified: mtimeMs, format: 'folder', kind: 'video', architecture: 'ltx' } }
+    await safetensors(join(folder, 'transformer/model.safetensors'), ['w'])
+    const files = await Promise.all(['model_index.json', 'transformer/model.safetensors'].map((f) => stat(join(folder, f))))
+    const size = files.reduce((sum, f) => sum + f.size, 0)
+    const modified = Math.max(...files.map((f) => f.mtimeMs))
+    const known = { [folder]: { size, modified, format: 'folder', kind: 'video', architecture: 'ltx' } }
     await mkdir(join(dir, 'data'), { recursive: true })
     await writeFile(join(dir, 'data/library.json'), JSON.stringify({ imports: [], known, told: {}, cards: {}, sources: {} }))
     const library = await open()
@@ -191,6 +195,7 @@ describe('ModelLibrary', () => {
       const folder = join(dir, 'data/models/mochi-1')
       await mkdir(folder, { recursive: true })
       await writeFile(join(folder, 'model_index.json'), JSON.stringify({ _class_name: 'MochiPipeline' }))
+      await safetensors(join(folder, 'transformer/model.safetensors'), ['w'])
       const index = new Contributions(APP_MANIFEST, () => {})
       const library = await open(index)
       expect(library.list()).toMatchObject([{ path: folder, kind: 'model' }])
@@ -267,21 +272,73 @@ describe('ModelLibrary', () => {
     })
   })
 
-  it.each([
-    ['the app downloaded each of its files whole, as a bundle of configs a plugin lends to single-file models', true, undefined],
-    ['its files came from elsewhere', false, true],
-  ])('calls a model folder of configs and no weights incomplete unless %s', async (_, fetched, incomplete) => {
+  it.each<[string, (bundle: string) => Promise<string[]>, ModelState, (string | null)?]>([
+    ['downloading while a part of it is still queued', async (bundle) => [join(bundle, 'tokenizer/tokenizer_config.json')], 'downloading'],
+    ['incomplete with a part it downloaded gone', async (bundle) => (await rm(join(bundle, 'tokenizer/tokenizer.json')), []), 'incomplete'],
+    ['incomplete with the index it downloaded gone', async (bundle) => (await rm(join(bundle, 'model_index.json')), []), 'incomplete'],
+    [
+      'incomplete, of no family, with the part its family is told by gone',
+      async (bundle) => (await rm(join(bundle, 'tokenizer'), { recursive: true }), []),
+      'incomplete',
+      null,
+    ],
+    [
+      'incomplete when its index names a component it has no config of',
+      async (bundle) => {
+        const index = JSON.parse(await readFile(join(bundle, 'model_index.json'), 'utf8')) as object
+        await writeFile(join(bundle, 'model_index.json'), JSON.stringify({ ...index, unet: ['diffusers', 'UNet2DConditionModel'] }))
+        return []
+      },
+      'incomplete',
+    ],
+    ['ready when whole', async () => [], 'ready'],
+  ])('lists a downloaded bundle of configs as no model of its own, of its family, %s', async (_, act, state, family = 'moss-image') => {
     const bundle = join(dir, 'data/models/OpenMOSS-Team--MOSS-Image-SFT')
-    const files = ['model_index.json', 'transformer/config.json', 'vae/config.json', 'tokenizer/tokenizer.json']
+    // As MOSS-Image's: its scheduler and tokenizer keep no config.json.
+    const index = {
+      _class_name: 'MOSSImagePipeline',
+      scheduler: ['pipeline_moss_image', 'MOSSImageScheduler'],
+      text_encoder: ['transformers', 'Qwen3_5Model'],
+      tokenizer: ['transformers', 'Qwen2Tokenizer'],
+      transformer: ['pipeline_moss_image', 'MOSSImageTransformer'],
+      vae: ['diffusers', 'AutoencoderKLFlux2'],
+    }
+    const files = ['transformer/config.json', 'text_encoder/config.json', 'vae/config.json', 'tokenizer/tokenizer.json']
+    await mkdir(bundle, { recursive: true })
+    await writeFile(join(bundle, 'model_index.json'), JSON.stringify(index))
     for (const file of files) {
       await mkdir(dirname(join(bundle, file)), { recursive: true })
       await writeFile(join(bundle, file), '{}')
     }
     const library = await open()
-    for (const file of fetched ? files : []) await library.downloaded(join(bundle, file), { url: `https://hub.example/${file}` })
+    library.classify({ kind: 'model', architecture: 'moss-image', folder: ['transformer', 'text_encoder', 'tokenizer', 'vae'] })
+    for (const file of ['model_index.json', ...files]) await library.downloaded(join(bundle, file), { url: `https://hub.example/${file}` })
+    const queued = await act(bundle)
     await library.rescan()
-    const entry = library.list().find((e) => e.path === bundle)
-    expect(library.about(entry!.id).incomplete).toBe(incomplete)
+    const models = libraryModels({
+      entries: library.list(),
+      about: (id) => library.about(id),
+      info: { models: [], runsOn: {}, backends: [] },
+      libraries: [],
+      incoming: queued.map((path) => ({ path, name: 'tokenizer_config.json', bytes: 0 })),
+      updates: {},
+    })
+    expect(models.map(({ locations, kind, architecture, state }) => ({ locations, kind, architecture, state }))).toEqual([
+      { locations: [bundle], kind: 'other', ...(family === null ? {} : { architecture: family }), state },
+    ])
+  })
+
+  it('gives the hash it holds of a file only while the file is of the size and time of change it was hashed at', async () => {
+    const file = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    const library = await open()
+    const { size, mtimeMs } = await stat(file)
+    const sha256 = createHash('sha256')
+      .update(await readFile(file))
+      .digest('hex')
+    expect([library.hashed(file, { size, modified: mtimeMs }), library.hashed(file, { size, modified: mtimeMs + 1 })]).toEqual([
+      sha256,
+      undefined,
+    ])
   })
 
   it('lists a finished download with where it came from, the mirror that served it and the card its asker gave it', async () => {
@@ -659,7 +716,11 @@ describe('the 模型库 query', () => {
   })
 
   it.each([
-    ['only the configs a copy cut short left', ['transformer/config.json', 'vae/config.json'], 'incomplete'],
+    [
+      'only configs, which make it no model of its own but a bundle of configs',
+      ['transformer/config.json', 'vae/config.json'],
+      'unrecognised',
+    ],
     [
       'a component’s config without its weights',
       ['transformer/config.json', 'transformer/model.safetensors', 'vae/config.json'],

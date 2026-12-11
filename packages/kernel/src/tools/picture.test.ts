@@ -78,10 +78,10 @@ describe('composeView', () => {
       labelled.push(id)
       return id === 't' ? 'x1' : 'p1'
     })
-    // At 1024 / 4000 to the world, the text's 320×160 card covers 512–594 across and 320–361 down.
+    // At 1024 / 4000 to the world, the text's 320×76 card, two lines tall, covers 512–594 across and 320–339 down.
     const { at } = await pixels(made.data)
-    const card = at(585, 355)
-    const ground = at(700, 355)
+    const card = at(585, 335)
+    const ground = at(700, 335)
     expect([card.some((c, i) => Math.abs(c - (ground[i] ?? 0)) > 12), labelled.sort()]).toEqual([true, ['a', 't']])
   })
 })
