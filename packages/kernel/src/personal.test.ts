@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { isFor, personalViews, type PersonChannel } from './personal'
 import type { AgentState } from './shared/agent'
 import type { BackendInfo, CredentialInfo, Events } from './shared/api'
-import type { Principal } from './shared/auth'
+import { ROLES, type Principal } from './shared/auth'
 
 const of = (account?: string): Principal => ({
   id: account ?? 'device',
@@ -20,7 +20,13 @@ const credentialsOf = (plugin: string, account: string): CredentialInfo[] => [
   { plugin, key: 'apiKey', type: 'secret', title: `${account} 的密钥`, saved: account === 'b' },
 ]
 const agentOf = (account: string): AgentState => ({ providers: [], running: [], receipts: [{ turn: account }] }) as unknown as AgentState
-const personal = personalViews({ backend: backendOf, credentials: credentialsOf, agent: agentOf })
+// A cloud platform's keys are each person's; a local engine's are the machine's.
+const personal = personalViews({
+  backend: backendOf,
+  credentials: credentialsOf,
+  personal: (plugin) => plugin === 'acme.cloud',
+  agent: agentOf,
+})
 
 const plugins = { plugins: [{ id: 'acme.cloud', credentials: [] }], problems: [], allowsUnlisted: false } as unknown as Events['plugins']
 
@@ -39,4 +45,32 @@ it.each([
   ['someone it is only shared with does not', { ...of('b'), projectOwner: 'a' }, false],
 ])("a project's share links, whose ids open them: %s", (_, principal, hears) => {
   expect(isFor('shares', [], principal)).toBe(hears)
+})
+
+const machine = {
+  plugins: [
+    {
+      id: 'acme.cloud',
+      dir: '/srv/plugins/acme.cloud',
+      settings: [{ plugin: 'acme.cloud', key: 'cache', type: 'file', title: '缓存', value: '/srv/cache' }],
+      processes: [{ name: 'proxy', state: 'running', pid: 4242, port: 8188 }],
+      repair: { docs: 'https://acme.example/docs', errors: ['Incorrect API key provided: sk-own***wner'] },
+      credentials: [{ plugin: 'acme.cloud', key: 'apiKey', type: 'secret', title: '密钥', saved: true }],
+    },
+    { id: 'local.engine', dir: '/srv/plugins/local.engine', settings: [], processes: [], credentials: [] },
+  ],
+  problems: [{ dir: '/srv/plugins/broken', reason: '缺少 manifest.json' }],
+  allowsUnlisted: false,
+} as unknown as Events['plugins']
+
+it.each([
+  ['a member of a server', { ...of('b'), scopes: [...ROLES.member] }, 'b'],
+  // Of the owner's account without `admin`, as a token paired with the owner's kernel may be.
+  ['a token without admin on the owner’s kernel', { ...of(), scopes: [...ROLES.member] }, 'owner'],
+])('%s hears only the plugins they key themselves, with their own keys and nothing of the machine', (_, principal, account) => {
+  expect(personal('plugins', machine, { principal, client: undefined })).toEqual({
+    plugins: [{ id: 'acme.cloud', dir: '', settings: [], processes: [], credentials: credentialsOf('acme.cloud', account) }],
+    problems: [],
+    allowsUnlisted: false,
+  })
 })

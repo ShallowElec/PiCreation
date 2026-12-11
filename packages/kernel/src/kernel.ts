@@ -933,6 +933,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     backend: (account) => backends.info(account),
     credentials: (plugin, account) =>
       (serverAdmin && machineCredentials(plugin) ? serverAdmin.credentials(plugin) : undefined) ?? plugins.credentialsInfo(plugin, account),
+    personal: (plugin) => !machineCredentials(plugin),
     agent: (account) => agent.shown(account),
   })
   const asks = new Ask({

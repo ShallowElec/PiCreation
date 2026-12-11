@@ -93,7 +93,8 @@ export const APP_COMMANDS = [
   { id: 'importRecipes', title: '导入参数…', effect: 'edit', when: 'scope.edit' },
   { id: 'exportLiked', title: '导出喜欢的图片', effect: 'read' },
   { id: 'models', title: '模型库', effect: 'read', when: 'scope.admin' },
-  { id: 'engines', title: '引擎与平台', effect: 'read', when: 'scope.admin' },
+  // A member's shows the cloud platforms with their own keys.
+  { id: 'engines', title: '引擎与平台', effect: 'read', when: 'scope.own' },
   { id: 'plugins', title: '插件', effect: 'read', when: 'scope.admin' },
   { id: 'settings', title: '设置', effect: 'read' },
   // Only a server's page offers it, as the people are its gateway's.
