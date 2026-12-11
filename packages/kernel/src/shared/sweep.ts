@@ -4,7 +4,18 @@
  * it is, the seed included, so the grid shows what the axes change and nothing else.
  */
 import type { CheckResult, Cost } from '@picreation/plugin-api'
-import { canMake, fitChange, levelOf, modelBlocker, recipeSchema, sumCosts, type Offering, type Recipe, type Role } from './image'
+import {
+  canMake,
+  fitChange,
+  levelOf,
+  modelBlocker,
+  QUALITY_LEVELS,
+  recipeSchema,
+  sumCosts,
+  type Offering,
+  type Recipe,
+  type Role,
+} from './image'
 
 /** What an axis changes from cell to cell. */
 export type Axis =
@@ -40,8 +51,9 @@ export interface Cell {
   row: number
   col: number
   /**
-   * Why the cell cannot be what its name says, such as 「Turbo 没有质量「最高」」: its model would change a value of its
-   * axes (`unfit`). Its recipe is then fitted all the same, so it is not to be run as it stands.
+   * Why the cell's model cannot make it as its name says, such as 「Turbo 没有质量「最高」」: fitting it would change a
+   * value of its axes (`unfit`). Its recipe is then the one its name says all the same, never fitted to another cell's,
+   * so it is added without being started; at a 质量 its model has no tier of, a run of it is refused (`tierBlocker`).
    */
   blocked?: string
 }
@@ -136,7 +148,10 @@ function apply(recipe: Recipe, axis: Axis, i: number, catalog: Offering): Recipe
     case 'sampler':
       return { ...recipe, sampler: axis.values[i] ?? recipe.sampler }
     case 'quality': {
-      const tier = catalog.models.find((m) => m.id === recipe.model)?.tiers.find((t) => levelOf(t) === axis.values[i])
+      // A model with no tier of the level still gets the level's own id, so the cell says what it was meant to be.
+      const model = catalog.models.find((m) => m.id === recipe.model)
+      const level = QUALITY_LEVELS.find((l) => l.name === axis.values[i])
+      const tier = model?.tiers.find((t) => levelOf(t, model) === axis.values[i]) ?? level?.id
       return tier ? { ...recipe, tier } : recipe
     }
   }
@@ -169,8 +184,11 @@ function unfit(fitted: Recipe, axis: Axis, i: number, catalog: Offering): string
       return fitted.sampler === axis.values[i] ? null : `${name} 没有采样器「${axis.values[i]}」`
     case 'lora':
       return fitted.loras.some((l) => l.id === axis.id) ? null : `${axis.name} 不适用于这个模型`
-    case 'quality':
-      return levelOf(fitted.tier) === axis.values[i] ? null : `${name} 没有质量「${axis.values[i]}」`
+    case 'quality': {
+      const model = catalog.models.find((m) => m.id === fitted.model)
+      const has = model?.tiers.includes(fitted.tier) && levelOf(fitted.tier, model) === axis.values[i]
+      return has ? null : `${name} 没有质量「${axis.values[i]}」`
+    }
     case 'seed':
     case 'cfg':
     case 'model':
@@ -180,20 +198,40 @@ function unfit(fitted: Recipe, axis: Axis, i: number, catalog: Offering): string
   }
 }
 
+/** The place of 质量 level `name` in QUALITY_LEVELS, lowest first. */
+const rank = (name: string) => QUALITY_LEVELS.findIndex((l) => l.name === name)
+
 /**
- * The cells of `recipe` swept over `axes`, each fitted to its model in `catalog`, for a picture taking inputs in
- * `roles`. A model axis leaves out the models that cannot make the recipe's output or take those inputs, and says
- * which. A cell whose model would change one of its values, so it would not be what its name says, is still a cell, its
- * place in the grid kept, but `blocked` with why: one model lacking one 质量 leaves the rest of a grid worth making. A
- * recipe that draws a new seed each run gets one seed for all its cells unless a seed axis sets them.
+ * The grid of `recipe` swept over `axes` (`cellsOf`), refused when it has fewer than two cells: one picture compares
+ * nothing.
  */
 export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: readonly Role[], random: () => number = Math.random): Sweep {
+  const made = cellsOf(recipe, axes, catalog, roles, random)
+  return 'cells' in made && made.cells.length < 2 ? { refused: '至少要有两个值' } : made
+}
+
+/**
+ * The cells of `recipe` swept over `axes`, each fitted to its model in `catalog`, for a picture taking inputs in
+ * `roles`, however few. A model axis leaves out the models that cannot make the recipe's output or take those inputs,
+ * and says which; a 质量 axis runs from the lowest level up, in whatever order they were picked. A cell whose model
+ * would change one of its values, so it would not be what its name says, is still a cell, its place in the grid kept,
+ * but `blocked` with why: one model lacking one 质量 leaves the rest of a grid worth making. A recipe that draws a new
+ * seed each run gets one seed for all its cells unless a seed axis sets them.
+ */
+export function cellsOf(
+  recipe: Recipe,
+  axes: Axis[],
+  catalog: Offering,
+  roles: readonly Role[],
+  random: () => number = Math.random,
+): Sweep {
   if (!axes.length) return { refused: '先选一个轴' }
   if (axes.length > MAX_AXES) return { refused: `最多 ${MAX_AXES} 个轴` }
   // The second would overwrite what the first sets, so its cells would differ only in name.
   if (new Set(axes.map((a) => a.kind)).size < axes.length) return { refused: '两个轴不能是同一项' }
   const skipped: string[] = []
   const kept = axes.map((axis): Axis => {
+    if (axis.kind === 'quality') return { ...axis, values: [...axis.values].sort((a, b) => rank(a) - rank(b)) }
     if (axis.kind !== 'model') return axis
     const values = axis.values.filter(({ model, name }) => {
       const reason = !catalog.models.some((m) => m.id === model)
@@ -228,7 +266,9 @@ export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: re
       )
       const blocked = placed.map(({ axis, i }) => unfit(fitted, axis, i, catalog)).find((reason) => reason !== null)
       const name = placed.map(({ axis, i }) => valueName(axis, i)).join(' ')
-      cells.push({ recipe: fitted, name, row, col, ...(blocked && { blocked }) })
+      // Its values put back over what fitting changed, so the cell holds what its name says and not another's recipe.
+      const meant = blocked ? order.reduce((r, { axis, i }) => apply(r, axis, i, catalog), fitted) : fitted
+      cells.push({ recipe: meant, name, row, col, ...(blocked && { blocked }) })
     }
   }
   return { cells, skipped }
@@ -241,20 +281,22 @@ export interface PickCheck {
 }
 
 /**
- * About how long `cells` take and what they cost, each reckoned by the check of its own model among `checks`, its
- * pictures making `count` each: `seconds` is null unless every cell's check says, and `costs` null until every cell's
- * model has a check, since a model axis can hold paid models beside a free one. `refused` holds the checks that refuse.
+ * About how long `cells` take and what they cost, each reckoned by the check of its own model among `checks`, each
+ * cell making `count` pictures: `seconds` sums the cells whose check says, null when none does, and `partial` says some
+ * cell's time is left out of it; `costs` is null until every cell's model has a check, since a model axis can hold paid
+ * models beside a free one. `refused` holds the checks that refuse.
  */
 export function estimateSweep<C extends PickCheck>(
   cells: Cell[],
   checks: readonly C[] | null,
   count: number,
-): { seconds: number | null; costs: Cost[] | null; refused: C[] } {
+): { seconds: number | null; partial: boolean; costs: Cost[] | null; refused: C[] } {
   const of = cells.map(({ recipe: { model, tier } }) => checks?.find(({ pick }) => pick.model === model && pick.tier === tier))
   const fine = of.flatMap((c) => (c?.result.ok ? [c.result] : []))
-  const timed = fine.flatMap((r) => r.seconds ?? [])
+  const timed = fine.flatMap((r) => (r.seconds === undefined ? [] : [r.seconds * count]))
   return {
-    seconds: timed.length === cells.length ? timed.reduce((a, b) => a + b, 0) : null,
+    seconds: timed.length ? timed.reduce((a, b) => a + b, 0) : null,
+    partial: timed.length < cells.length,
     costs: of.every((c) => c !== undefined)
       ? sumCosts(fine.flatMap(({ cost }) => (cost ? [{ ...cost, amount: cost.amount * count }] : [])))
       : null,

@@ -226,12 +226,12 @@ const SWEEP_GAP = 40
 
 /**
  * Makes a sweep of picture `id`: a frame named `title` beside it, holding a picture for each cell at its row and
- * column, each with the source's inputs, added as one undo step. A `blocked` cell gets no picture, its place in the
- * frame left empty: its fitted recipe would make another cell's picture under its name, and a card holding it would
- * run as any other, by its own button or its frame's. Only the cells whose recipe `runs` here start, as the canvas
- * tells (`recipeStop`): the kernel would fail the others, and each keeps its card's way to what it lacks instead. The
- * budget weighs those before any cell is added, so a sweep declined adds nothing. Returns the frame and its box, or
- * null when nothing was made.
+ * column, each with the source's inputs, added as one undo step. A `blocked` cell is added with the recipe its name
+ * says but not started: its model cannot make it, the kernel refuses to run it as it stands, and its card says why
+ * until its model or value is changed in place. Of the others, only those whose recipe `runs` here start, as the
+ * canvas tells (`recipeStop`): the kernel would fail the rest, and each keeps its card's way to what it lacks instead.
+ * The budget weighs those that start before any cell is added, so a sweep declined adds nothing. Returns the frame and
+ * its box, or null when nothing was made.
  */
 export async function createSweep(
   store: Store,
@@ -258,8 +258,7 @@ export async function createSweep(
     }
     return { id: `cell-${i}`, type: IMAGE, position, params, cell: c }
   })
-  // Laid out from the origin first, so the frame's size is known before it is placed beside the source; framed with
-  // the blocked cells' places too, so the grid keeps its shape.
+  // Laid out from the origin first, so the frame's size is known before it is placed beside the source.
   const around = frameAroundCards(placed, title)
   if (!around) return null
   const { w, h } = around.params
@@ -270,14 +269,12 @@ export async function createSweep(
   })
   const at = besides(nodeRect(node, p), { w, h }, [...allRects(store), ...frames])
   const shift = { x: at.x - around.position.x, y: at.y - around.position.y }
-  const made = placed.filter(({ cell }) => !cell.blocked)
-  if (!made.length) return null
   // Told before the cells are added, so that the budget weighs only what starts.
-  const going = made.map(({ cell }) => runs(cell.recipe))
-  const planned = made.filter((_, i) => going[i]).map(({ cell }) => ({ on: id, recipe: cell.recipe }))
+  const going = placed.map(({ cell }) => !cell.blocked && runs(cell.recipe))
+  const planned = placed.filter((_, i) => going[i]).map(({ cell }) => ({ on: id, recipe: cell.recipe }))
   const granted = planned.length ? await started([], { planned }) : {}
   if (!granted) return null
-  const pictures = made.map(({ id: key, type, position, params }) => ({
+  const pictures = placed.map(({ id: key, type, position, params }) => ({
     key,
     type,
     position: { x: position.x + shift.x, y: position.y + shift.y },

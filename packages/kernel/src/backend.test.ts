@@ -16,7 +16,7 @@ import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
 import type { BackendInfo, KeyCheck, UpdatePolicy } from './shared/api'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
-import { placesOf, type Input, type Recipe } from './shared/image'
+import { levelOf, placesOf, type Input, type Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
 import {
   Backends,
@@ -217,7 +217,7 @@ describe('Backends', () => {
       ['cloud', true, undefined],
       ['off', undefined, undefined],
     ])
-    await backends.check(job([], { model: 'cloud:cloud:c' }), files)
+    await backends.check(job([], { model: 'cloud:cloud:c', tier: 'standard' }), files)
     expect(check).toHaveBeenCalledWith('cloud', expect.objectContaining({ model: 'c' }), { apiKey: 'k' })
   })
 
@@ -774,6 +774,27 @@ describe('Backends', () => {
     })
   })
 
+  it.each<[string, Record<string, 'turbo'> | undefined, string | undefined]>([
+    ['refuses a catalog with a tier that is no 质量 level, naming it', undefined, '模型「X」的质量「fast」没有对应的级别'],
+    ['offers a tier its catalog maps to a level as that level', { fast: 'turbo' }, undefined],
+  ])('%s', (_, levels, problem) => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
+    const model = { id: 'x', name: 'X', tiers: ['fast'], ...(levels && { levels }) }
+    const empty = { capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    backends.catalog('local', { ready: true, models: [model], ...empty })
+    const info = backends.info(OWNER)
+    const offered = info.models.find((m) => m.id === 'x')
+    expect({ problem: info.backends[0]?.problem?.split('：')[0], level: offered && levelOf('fast', offered) }).toEqual({
+      problem,
+      level: problem ? undefined : '极速',
+    })
+  })
+
   it.each([
     ['lacks only a model', { problem: '没有模型', noModels: true as const }, true],
     ['did not start', { problem: '引擎启动超时' }, undefined],
@@ -878,6 +899,16 @@ describe('Backends', () => {
       expect(places({ a: ['m'], b: [] }).backends.blocked(job([], { model: 'm', refs }).recipe, OWNER)).toBe(said)
     })
 
+    it('refuses a run, and its check, at a 质量 its model has no tier of, rather than fitting it to another', async () => {
+      const { backends, check } = places({ a: ['m'], b: [] })
+      const turbo = job([], { model: 'm', tier: 'turbo' })
+      expect({
+        run: backends.blocked(turbo.recipe, OWNER),
+        check: await backends.check(turbo, files),
+        asked: check.mock.calls.length,
+      }).toEqual({ run: 'M 没有质量「极速」', check: { ok: false, reason: 'M 没有质量「极速」' }, asked: 0 })
+    })
+
     it('lets a run be queued once its model has a place, and while the backends are still starting', () => {
       expect(places({ a: ['m'], b: [] }).backends.blocked(job([], { model: 'm' }).recipe, OWNER)).toBeNull()
       expect(
@@ -965,7 +996,7 @@ describe('Backends', () => {
 
     it('runs a recipe that names the model by its platform’s own id from before on the platform the person has a key for', async () => {
       const { backends, check } = platforms(['fal'])
-      await backends.check(job([], { model: 'cloud:fal:fal-ai/flux-pro/kontext' }), files)
+      await backends.check(job([], { model: 'cloud:fal:fal-ai/flux-pro/kontext', tier: 'standard' }), files)
       expect(check).toHaveBeenCalledWith('fal', expect.objectContaining({ model: 'fal-ai/flux-pro/kontext' }), { apiKey: 'k' })
     })
   })

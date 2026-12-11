@@ -667,7 +667,7 @@ export function ControlRow({
       </button>
     </span>
   )
-  const tierWord = tierName(recipe.tier)
+  const tierWord = tierName(recipe.tier, model)
   const tier = (
     <Chip label={<Value>{tierWord}</Value>} title={`质量：${tierWord}`}>
       {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}

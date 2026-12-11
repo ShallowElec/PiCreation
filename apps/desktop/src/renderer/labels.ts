@@ -1,15 +1,16 @@
 /** How the backend's words are shown. */
-import type { Capability, Choice, KnownCapability, Price } from '@picreation/plugin-api'
+import type { Capability, Choice, KnownCapability, ModelChoice, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
 import { levelOf, money, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { modelTitle as titleOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 
-export const tierName = (tier: string): string => levelOf(tier) ?? tier
+/** Tier `tier` of `model` by its 质量 level's name, as its model maps it; the id itself for one that is no level. */
+export const tierName = (tier: string, model?: Pick<ModelChoice, 'levels'>): string => levelOf(tier, model) ?? tier
 
 /** The 质量 a pick of a model is at, as its chip says it; none for a model with one tier, or one no backend offers. */
 export function pickTier(backend: Pick<BackendInfo, 'models'>, pick: Pick<Recipe, 'model' | 'tier'>): string | undefined {
   const m = backend.models.find((x) => x.id === pick.model)
-  return m && m.tiers.length > 1 ? tierName(pick.tier) : undefined
+  return m && m.tiers.length > 1 ? tierName(pick.tier, m) : undefined
 }
 
 /**

@@ -190,7 +190,13 @@ describe('trial_provider', () => {
     ],
     [
       'the cheaper tier',
-      [model('pix-1', { tiers: ['hd', 'standard'], price: [{ amount: 0.08, when: { tier: 'hd' } }, { amount: 0.02 }] })],
+      [
+        model('pix-1', {
+          tiers: ['hd', 'standard'],
+          levels: { hd: 'high' },
+          price: [{ amount: 0.08, when: { tier: 'hd' } }, { amount: 0.02 }],
+        }),
+      ],
       { model: 'pix-1', quality: 'standard' },
     ],
     [

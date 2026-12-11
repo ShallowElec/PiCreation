@@ -114,7 +114,7 @@ export function NewPictures({ store }: { store: Store }) {
         <Setting store={store} id="tier">
           <Choice
             value={settings.tier}
-            options={model.tiers.map((t) => ({ value: t, label: tierName(t) }))}
+            options={model.tiers.map((t) => ({ value: t, label: tierName(t, model) }))}
             onChange={(tier) => save({ tier })}
           />
         </Setting>

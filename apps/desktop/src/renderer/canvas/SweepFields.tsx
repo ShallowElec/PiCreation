@@ -7,6 +7,7 @@ import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { canMake, fitChange, levelOf, money, offersFor, QUALITY_LEVELS, type Recipe, type Role } from '@picreation/kernel/shared/image'
 import {
   axisName,
+  cellsOf,
   estimateSweep,
   parseNumbers,
   parseWords,
@@ -65,10 +66,11 @@ interface Blocked {
  * What a model, sampler or 质量 axis starts with: the recipe's own model, sampler or level, so a model axis adds
  * another model, perhaps a paid one, only when it is picked.
  */
-function ownPicks(kind: Listed, recipe: Recipe): string[] {
+function ownPicks(kind: Listed, recipe: Recipe, backend: BackendInfo): string[] {
   if (kind === 'model') return [recipe.model]
   if (kind === 'sampler') return [recipe.sampler]
-  const own = levelOf(recipe.tier)
+  const model = backend.models.find((m) => m.id === recipe.model)
+  const own = levelOf(recipe.tier, model)
   return own ? [own] : []
 }
 
@@ -86,8 +88,9 @@ interface Around {
  * leaves the rest of a grid of that level worth making.
  */
 function unfitWithAll(value: Axis, { recipe, backend, roles, beside }: Around): string | null {
-  // Seeds do not decide whether a cell fits, so a fixed draw keeps the grid's own draws as they are.
-  const made = sweep(recipe, beside?.values.length ? [value, beside] : [value], backend, roles, () => 0)
+  // Seeds do not decide whether a cell fits, so a fixed draw keeps the grid's own draws as they are. The cells of one
+  // value may be a single cell, which a grid to make would refuse.
+  const made = cellsOf(recipe, beside?.values.length ? [value, beside] : [value], backend, roles, () => 0)
   if ('refused' in made || made.cells.some((c) => !c.blocked)) return null
   return [...new Set(made.cells.map((c) => c.blocked))].join('；')
 }
@@ -162,7 +165,7 @@ function toAxis(
     case 'prompt':
       return { kind, search: draft.search.trim(), values: parseWords(text) }
     case 'model': {
-      const picks = draft.picks ?? ownPicks(kind, recipe)
+      const picks = draft.picks ?? ownPicks(kind, recipe, backend)
       // Beside a 质量 axis a cell's name takes its level from that axis, so the model's own would say it twice.
       const named = other.kind === 'quality' ? modelTitle : modelName
       const values = picks.map((model) => {
@@ -173,13 +176,17 @@ function toAxis(
     }
     case 'sampler':
     case 'quality':
-      return { kind, values: draft.picks ?? ownPicks(kind, recipe) }
+      return { kind, values: draft.picks ?? ownPicks(kind, recipe, backend) }
   }
 }
 
-/** One axis: its kind, then its values in the form the kind takes, which may hang on the grid's `other` axis. */
+/**
+ * One axis: its kind, then its values in the form the kind takes, which may hang on the grid's `other` axis, named
+ * `otherLabel`; the kind that axis has is greyed, as a grid of one kind twice is refused.
+ */
 function AxisFields({
   label,
+  otherLabel,
   draft,
   other,
   optional,
@@ -189,6 +196,7 @@ function AxisFields({
   change,
 }: {
   label: string
+  otherLabel: string
   draft: Draft
   other: Draft
   optional: boolean
@@ -202,7 +210,7 @@ function AxisFields({
   const loras = offersFor(backend, recipe.model).loras
   const lora = draft.lora || recipe.loras[0]?.id || loras[0]?.id || ''
   const listed = kind === 'model' || kind === 'sampler' || kind === 'quality' ? kind : null
-  const picks = draft.picks ?? (listed ? ownPicks(listed, recipe) : [])
+  const picks = draft.picks ?? (listed ? ownPicks(listed, recipe, backend) : [])
   return (
     <div className="sweep-axis">
       <span className="sweep-label">{label}</span>
@@ -216,6 +224,7 @@ function AxisFields({
                 if (k !== kind) change({ ...draft, kind: k, picks: null })
                 close()
               }}
+              {...(k && k !== kind && k === other.kind && { unsupported: `${otherLabel}已是${spaced(axisName[k])}` })}
             >
               {k ? axisName[k] : '无'}
             </MenuItem>
@@ -331,21 +340,40 @@ export function SweepFields({
     'cells' in plan
       ? summary(plan, recipe, checks, stop, (r) => modelName(backend, library.models, r))
       : // An axis waiting for its values is not a mistake: its empty field already hints what goes there.
-        { facts: [], lacks: null, notes: 'refused' in plan ? plan.refused : '', bad: 'refused' in plan }
+        { facts: [], lacks: null, unsupported: null, notes: 'refused' in plan ? plan.refused : '', bad: 'refused' in plan }
   return (
     <div className="sweep">
-      <AxisFields label="横轴" draft={drafts[0]} other={drafts[1]} optional={false} {...{ recipe, backend, roles }} change={change(0)} />
-      <AxisFields label="纵轴" draft={drafts[1]} other={drafts[0]} optional {...{ recipe, backend, roles }} change={change(1)} />
+      <AxisFields
+        label="横轴"
+        otherLabel="纵轴"
+        draft={drafts[0]}
+        other={drafts[1]}
+        optional={false}
+        {...{ recipe, backend, roles }}
+        change={change(0)}
+      />
+      <AxisFields
+        label="纵轴"
+        otherLabel="横轴"
+        draft={drafts[1]}
+        other={drafts[0]}
+        optional
+        {...{ recipe, backend, roles }}
+        change={change(1)}
+      />
       <div className="sweep-foot">
         <span className={`bar-status${status.bad ? ' bad' : ''}`}>
-          {status.facts.map((fact) => (
-            <Tag key={fact}>{fact}</Tag>
+          {status.facts.map(({ text, tip }) => (
+            <Tag key={text} tip={tip}>
+              {text}
+            </Tag>
           ))}
           {status.lacks && (
             <Tag tone="warn" tip={status.lacks.tip}>
               缺 {status.lacks.count} 项
             </Tag>
           )}
+          {status.unsupported && <StateBadge state="unsupported" why={status.unsupported} icon={<Off />} />}
           {status.notes}
         </span>
         <button
@@ -388,13 +416,17 @@ const othersIn = (cells: Cell[], recipe: Recipe): act.ModelPick[] =>
     .map(({ recipe: { model, tier } }) => ({ model, tier }))
     .filter((pick, i, picks) => !samePick(pick, recipe) && picks.findIndex((p) => samePick(p, pick)) === i)
 
+/** A Latin word, such as CFG, set off by a space from the Chinese before it, as the app writes it elsewhere. */
+const spaced = (word: string) => (/^[A-Za-z]/.test(word) ? ` ${word}` : word)
+
 /**
  * How many pictures (or videos) a grid of `recipe` makes, in what shape, about how long and what they take (花费未知
- * until each cell's model has its check, rather than a figure that leaves some out), each a fact of its own; how many
- * models cannot run here (`stop`) or are refused by their check, and cells their model cannot make as named
- * (`blocked`), as 缺 N 项 with each one's reason in its tip; and in a line, whose cells cannot be made and which values
- * it leaves out. It is bad only when none of them can run: a grid that some can run is still worth making, its shape
- * the comparison, a cell its model cannot make an empty place in it, and one that cannot run here left to run once fixed.
+ * until each cell's model has its check, rather than a figure that leaves some out; a time that leaves out the cells
+ * whose check tells none says so), each a fact of its own; the models that cannot run here (`stop`), as 缺 N 项 with
+ * each one's reason in its tip, and so those their check refuses; the cells their model cannot make as named
+ * (`blocked`), as 不支持 with why; and in a line, whose cells will not be made and which values it leaves out. It is bad only when none
+ * of them can run: a grid that some can run is still worth making, its shape the comparison, a cell its model cannot
+ * make added unstarted in its place, and one that cannot run here left to run once fixed.
  */
 function summary(
   { cells, skipped }: { cells: Cell[]; skipped: string[] },
@@ -411,22 +443,26 @@ function summary(
   const shape = count > 1 ? [cols, rows, count] : rows > 1 ? [cols, rows] : []
   const total = `${cells.length * count} ${unit}`
   const runs = fitting(cells)
-  const { seconds, costs, refused } = estimateSweep(runs, checks, count)
+  const { seconds, partial, costs, refused } = estimateSweep(runs, checks, count)
   const whys = cells.map((c) => {
-    if (c.blocked) return blockedTip('unsupported', c.blocked)
+    if (c.blocked) return null
     const no = refused.find(({ pick }) => pick.model === c.recipe.model && pick.tier === c.recipe.tier)
     return stop(c.recipe) ?? (no ? (no.result.reason ?? '不支持这些参数') : null)
   })
-  // Each that cannot run once, with why: a model by its name, a cell it cannot make by the values it is named by.
-  const lacks = new Map(cells.flatMap((c, i) => (whys[i] ? [[c.blocked ? c.name : nameOf(c.recipe), whys[i]] as const] : [])))
-  const blocked = whys.filter(Boolean).length
+  // Each model that cannot run once, by its name, with why.
+  const lacks = new Map(cells.flatMap((c, i) => (whys[i] ? [[nameOf(c.recipe), whys[i]] as const] : [])))
+  const unfit = [...new Set(cells.flatMap((c) => c.blocked ?? []))]
+  const out = cells.filter((c, i) => c.blocked || whys[i])
+  // A cell its model cannot make is named by its values, one its model cannot run by that model, each once.
+  const outNames = [...new Set(out.map((c) => (c.blocked ? c.name : nameOf(c.recipe))))]
+  const time = seconds === null ? null : Math.max(1, Math.round(seconds))
   const facts = [
-    shape.length ? `${shape.join(' × ')} = ${total}` : total,
-    runs.length && seconds !== null ? `约 ${Math.max(1, Math.round(seconds))} 秒` : '',
-    !costs ? '花费未知' : costs.length ? `预计花费 ${costs.map(money).join(' + ')}` : '',
-  ].filter(Boolean)
+    { text: shape.length ? `${shape.join(' × ')} = ${total}` : total },
+    ...(time === null ? [] : [partial ? { text: `至少 ${time} 秒`, tip: '部分格子没有预计时间，未计入' } : { text: `约 ${time} 秒` }]),
+    ...(!costs ? [{ text: '花费未知' }] : costs.length ? [{ text: `预计花费 ${costs.map(money).join(' + ')}` }] : []),
+  ]
   const notes = [
-    blocked ? `${[...lacks.keys()].map((name) => `「${name}」`).join('')}的 ${blocked * count} ${unit}无法生成` : '',
+    out.length ? `${outNames.map((name) => `「${name}」`).join('')}的 ${out.length * count} ${unit}无法生成` : '',
     skipped.length ? `跳过 ${skipped.join('；')}` : '',
   ]
     .filter(Boolean)
@@ -434,7 +470,8 @@ function summary(
   return {
     facts,
     lacks: lacks.size ? { count: lacks.size, tip: [...lacks].map(([name, why]) => `${name}：${why}`).join('\n') } : null,
+    unsupported: unfit.length ? unfit.join('；') : null,
     notes,
-    bad: blocked === cells.length,
+    bad: out.length === cells.length,
   }
 }

@@ -157,6 +157,15 @@ describe('sweep', () => {
       ],
     ],
     [
+      'a 质量 axis runs from the lowest level up, whatever order its levels were picked in',
+      [{ kind: 'quality', values: ['高', '极速', '最高'] }],
+      [
+        { name: '极速', row: 0, col: 0, has: { tier: 'turbo' } },
+        { name: '高', row: 0, col: 1, has: { tier: 'high' } },
+        { name: '最高', row: 0, col: 2, has: { tier: 'reference' } },
+      ],
+    ],
+    [
       'a 质量 axis across keeps its level on the model a model axis down picks',
       [
         { kind: 'quality', values: ['极速', '最高'] },
@@ -186,15 +195,17 @@ describe('sweep', () => {
       values: [
         { model: 'xl', tier: 'high', name: 'XL' },
         { model: 'flux', tier: 'high', name: 'Flux' },
+        { model: 'turbo', tier: 'high', name: 'Turbo' },
       ],
     }
     const result = sweep(recipe, [axis], catalog, ['control'])
     expect(result).toMatchObject({ skipped: ['Flux：当前模型没有可用的 ControlNet'] })
-    expect('cells' in result && result.cells.map((c) => c.name)).toEqual(['XL'])
+    expect('cells' in result && result.cells.map((c) => c.name)).toEqual(['XL', 'Turbo'])
   })
 
   it.each<[string, Axis[], string, Partial<Recipe>?]>([
     ['no axis', [], '先选一个轴'],
+    ['one axis with one value, which compares nothing', [{ kind: 'cfg', values: [3] }], '至少要有两个值'],
     [
       'three axes',
       [
@@ -272,13 +283,24 @@ describe('sweep', () => {
     ],
     [
       'a LoRA its model does not take',
-      [{ kind: 'lora', id: 'detail', name: 'Detail', values: [1] }],
-      [['Detail 1', 'Detail 不适用于这个模型']],
+      [{ kind: 'lora', id: 'detail', name: 'Detail', values: [0.5, 1] }],
+      [
+        ['Detail 0.5', 'Detail 不适用于这个模型'],
+        ['Detail 1', 'Detail 不适用于这个模型'],
+      ],
       { model: 'flux' },
     ],
   ])('keeps a cell its model cannot make as it is named, blocked with why: %s', (_, axes, expected, base = {}) => {
     const result = sweep({ ...recipe, ...base }, axes, catalog, ['control'], () => 0.5)
     expect('cells' in result && result.cells.map((c) => [c.name, c.blocked])).toEqual(expected)
+  })
+
+  it.each<[string, Axis[], Partial<Recipe>, Partial<Recipe>?]>([
+    ['a 质量 its model does not have', [xlAndTurbo, { kind: 'quality', values: ['高', '最高'] }], { model: 'turbo', tier: 'reference' }],
+    ['steps past what its model takes', [{ kind: 'steps', values: [20, 40] }], { model: 'turbo', steps: 40 }, { model: 'turbo' }],
+  ])('a cell its model cannot make holds the values its name says, not those fitting gives it: %s', (_, axes, has, base = {}) => {
+    const result = sweep({ ...recipe, ...base }, axes, catalog, [], () => 0.5)
+    expect('cells' in result && result.cells.find((c) => c.blocked)?.recipe).toMatchObject(has)
   })
 })
 
@@ -304,16 +326,21 @@ describe('estimateSweep', () => {
 
   it.each<[string, PickCheck[] | null, ReturnType<typeof estimateSweep>]>([
     [
-      "sums each cell's own model's check, times the count for its cost",
+      "sums each cell's own model's check, times the count for its time and its cost",
       [local, cloud],
-      { seconds: 28, costs: [{ amount: 2, currency: 'CNY' }], refused: [] },
+      { seconds: 56, partial: false, costs: [{ amount: 2, currency: 'CNY' }], refused: [] },
     ],
-    ["knows no cost while a model's check has not come", [local], { seconds: null, costs: null, refused: [] }],
+    [
+      "times the cells whose model's check has come, as partial, and knows no cost until all have",
+      [local],
+      { seconds: 16, partial: true, costs: null, refused: [] },
+    ],
     [
       'lists a model whose check refuses once',
       [local, { pick: cloud.pick, result: { ok: false, reason: '缺少 API 密钥' } }],
-      { seconds: null, costs: [], refused: [{ pick: cloud.pick, result: { ok: false, reason: '缺少 API 密钥' } }] },
+      { seconds: 16, partial: true, costs: [], refused: [{ pick: cloud.pick, result: { ok: false, reason: '缺少 API 密钥' } }] },
     ],
+    ['knows no time when no check says one', null, { seconds: null, partial: true, costs: null, refused: [] }],
   ])('%s', (_, checks, expected) => {
     expect(estimateSweep(grid, checks, 2)).toEqual(expected)
   })

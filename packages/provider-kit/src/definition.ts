@@ -26,6 +26,7 @@
  *
  * Paths into an answer are dotted keys, with `[]` for every item of an array: `data[].b64_json`.
  */
+import { QUALITY_LEVEL_IDS, unmappedTier } from '@picreation/plugin-api/quality'
 import { z } from 'zod'
 
 /**
@@ -177,8 +178,13 @@ const model = z.strictObject({
     .string()
     .regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/, 'an identity is lower case words, e.g. flux-1-kontext-pro')
     .optional(),
-  /** Quality tiers, best first; `tier` in templates. */
+  /**
+   * Quality tiers, best first; `tier` in templates, as written. Each is a level (`turbo`, `standard`, `high`,
+   * `reference`), `low` or `medium`, or mapped to a level in `levels`.
+   */
   tiers: z.array(z.string().min(1)).min(1).default(['standard']),
+  /** The level each tier id that is none is, such as `{ "fast": "turbo" }`: the app shows and compares levels. */
+  levels: z.record(z.string(), z.enum(QUALITY_LEVEL_IDS)).optional(),
   limits: z
     .strictObject({
       sizes: z
@@ -249,10 +255,17 @@ const providerSchema = z
     keyRefused: z.array(z.number().int().min(400).max(499)).default([401, 403]),
   })
   .superRefine((d, ctx) => {
-    for (const m of d.models)
+    for (const m of d.models) {
       for (const [capability, use] of Object.entries(m.uses))
         if (use && !d.operations[use.operation])
           ctx.addIssue({ code: 'custom', message: `model ${m.id} uses operation ${use.operation} for ${capability}, which is not defined` })
+      const tier = unmappedTier(m)
+      if (tier !== undefined)
+        ctx.addIssue({
+          code: 'custom',
+          message: `model ${m.id} has tier ${tier}, which is no quality level: map it in levels to ${QUALITY_LEVEL_IDS.join(', ')}`,
+        })
+    }
   })
 
 export type ProviderDefinition = z.output<typeof providerSchema>

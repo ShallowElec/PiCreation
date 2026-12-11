@@ -7,6 +7,7 @@
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, ModelRef } from '@picreation/plugin-api'
 import type { FieldTitles } from '@picreation/plugin-api/issues'
+import { qualityLevel, type QualityLevel } from '@picreation/plugin-api/quality'
 import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
 import { readFrame } from './frame'
@@ -183,18 +184,35 @@ export const RECIPE_TITLES = {
 } satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
 
 /**
- * The four 质量 levels, lowest first, each with the tier ids backends name it by. Backends name one level differently
- * (a platform's turbo is an engine's low), so a level, not a tier id, is what is the same across models.
+ * The four 质量 levels, lowest first, by their ids (`QUALITY_LEVEL_IDS`) and names. Backends name one level differently
+ * (a platform's turbo is an engine's low, or its own `fast`), so a level, not a tier id, is what is the same across models.
  */
-export const QUALITY_LEVELS: readonly { name: string; tiers: readonly string[] }[] = [
-  { name: '极速', tiers: ['low', 'turbo'] },
-  { name: '标准', tiers: ['medium', 'standard'] },
-  { name: '高', tiers: ['high'] },
-  { name: '最高', tiers: ['reference'] },
+export const QUALITY_LEVELS: readonly { id: QualityLevel; name: string }[] = [
+  { id: 'turbo', name: '极速' },
+  { id: 'standard', name: '标准' },
+  { id: 'high', name: '高' },
+  { id: 'reference', name: '最高' },
 ]
 
-/** The 质量 level tier `tier` is, by its name, or undefined for a tier id no level has. */
-export const levelOf = (tier: string): string | undefined => QUALITY_LEVELS.find((l) => l.tiers.includes(tier))?.name
+/**
+ * The 质量 level tier `tier` of `model` is, by its name (`qualityLevel`), or undefined for a tier id no level has. Without
+ * `model`, only the ids every model may use are known.
+ */
+export const levelOf = (tier: string, model?: Pick<ModelChoice, 'levels'>): string | undefined => {
+  const id = qualityLevel(tier, model)
+  return QUALITY_LEVELS.find((l) => l.id === id)?.name
+}
+
+/**
+ * Why `recipe`'s model cannot make it at its 质量: the model names its tiers and the recipe's is none of them, as in a
+ * grid's cell of a level the model lacks or an imported recipe. A run is refused then, never fitted to another tier,
+ * which would make a picture of another 质量 under this one. Null when it can, and for a model that names no tiers.
+ */
+export function tierBlocker(catalog: Offering, recipe: Pick<Recipe, 'model' | 'tier'>): string | null {
+  const model = catalog.models.find((m) => m.id === recipe.model)
+  if (!model?.tiers.length || model.tiers.includes(recipe.tier)) return null
+  return `${model.name} 没有质量「${levelOf(recipe.tier, model) ?? recipe.tier}」`
+}
 
 /**
  * A picture in the project's assets/ folder: the SHA-256 of its bytes and its format. Checked here too, so an id from a
