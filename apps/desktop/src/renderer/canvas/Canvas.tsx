@@ -51,6 +51,7 @@ import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useReview } from './hooks/useReview'
+import { useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import type { Navigation } from './navigation'
@@ -475,18 +476,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (plain()) startDraft(center(), [], act.modelRecipe(store, modelAsked))
   })
 
-  // A row of the queue or a search hit asks for its picture or text: the camera flies there, a stop Back returns from,
-  // and once it is, the node is selected and flashes, so the selection does not move the camera on again from wherever
-  // the flight had got to.
-  const showAsked = useStore(store, (s) => s.showNode)
-  useEffect(() => {
-    if (!showAsked) return
-    store.set({ showNode: null })
-    const rect = byId.get(showAsked)?.rect ?? cardById.get(showAsked)?.rect
-    // Selected on arrival, it has the inspector open beside it then, unless the inspector is folded.
-    const arrived = () => setSelection(new Set([showAsked]))
-    if (rect) navigation.goTo(rect, { pad: 200, maxZoom: 1.5, pulse: showAsked, arrived, inspector: inspectorShown })
-  }, [showAsked, store, byId, cardById, navigation, setSelection, inspectorShown])
+  useShowNode({ store, navigation, byId, cardById, setSelection, inspectorShown })
 
   const pointerHandlers = usePointerGestures({
     state: gestureState,
