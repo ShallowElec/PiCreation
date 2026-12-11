@@ -202,9 +202,13 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
     drawing: () => null,
     tierOf: () => 'full',
     flowing: new Set(),
+    springs: false,
     ...state,
   })
   const strokes: { colour: string; width: number; dashed: boolean }[] = []
+  /** Where each stroke ended. */
+  const ends: { x: number; y: number }[] = []
+  let last = { x: 0, y: 0 }
   const pen = { strokeStyle: '', lineWidth: 0, dash: [] as number[] }
   const ctx = {
     canvas: { width: 1000, height: 800 },
@@ -215,15 +219,18 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
       pen.lineWidth = w
     },
     setLineDash: (d: number[]) => (pen.dash = d),
-    stroke: () => strokes.push({ colour: pen.strokeStyle, width: pen.lineWidth * camera.z, dashed: pen.dash.length > 0 }),
+    stroke: () => {
+      strokes.push({ colour: pen.strokeStyle, width: pen.lineWidth * camera.z, dashed: pen.dash.length > 0 })
+      ends.push(last)
+    },
     setTransform: () => undefined,
     beginPath: () => undefined,
     moveTo: () => undefined,
-    bezierCurveTo: () => undefined,
+    bezierCurveTo: (_x1: number, _y1: number, _x2: number, _y2: number, x: number, y: number) => (last = { x, y }),
   } as unknown as CanvasRenderingContext2D
   const repaint = (at: Camera) => wires.paint(ctx, at, 1, { lit: 'L', rest: 'R', free: 'F' })
   repaint(camera)
-  return { wires, strokes, repaint }
+  return { wires, strokes, ends, repaint }
 }
 
 it('paints each wire in its role’s rest colour, a wire of a selected card lit and wider, a draft’s dashed', () => {
@@ -248,6 +255,31 @@ it('paints the wire being drawn dashed until it snaps to a port, then lit in tha
     [{ colour: 'F', width: 1.5, dashed: true }],
     [{ colour: 'oklch(L 165)', width: 2.5, dashed: false }],
   ])
+})
+
+it.each<[string, boolean, number, number, boolean]>([
+  ['at the pointer as it snaps', true, 0, 0, true],
+  // Starry's spring overshoots a little before it settles.
+  ['a little past the port halfway', true, 80, 1.01417, true],
+  ['at the port after 160 ms', true, 160, 1, false],
+  ['at the port at once while nothing may move', false, 0, 1, false],
+])('the end of a wire dragged onto a port is %s', (_, springs, ms, k, flows) => {
+  let now = 1000
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const at = { x: 300, y: 300 }
+  let target: string | null = null
+  const { wires, ends, repaint } = painted([], { springs, drawing: () => ({ from: 'a', at, target, zone: 'control' }) })
+  target = 'b'
+  repaint({ x: 0, y: 0, z: 1 })
+  now += ms
+  repaint({ x: 0, y: 0, z: 1 })
+  clock.mockRestore()
+  const port = inputPort(b.rect, 'control')
+  const end = ends.at(-1)
+  expect(end?.x).toBeCloseTo(at.x + (port.x - at.x) * k, 2)
+  expect(end?.y).toBeCloseTo(at.y + (port.y - at.y) * k, 2)
+  // Springing, the ground paints again on the next frame.
+  expect(wires.flows()).toBe(flows)
 })
 
 it.each<[string, { x: number; y: number }, string | null]>([

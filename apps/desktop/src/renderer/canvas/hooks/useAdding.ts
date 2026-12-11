@@ -141,7 +141,8 @@ export function useAdding(a: Adding) {
   const pick = (o: Extract<Opened, { kind: 'add' }>, row: AddRow, role: Role) => {
     close()
     if (row.section !== 'top' && row.section !== 'pictures') {
-      store.set({ recentAdds: [row.key, ...store.state.recentAdds.filter((k) => k !== row.key)].slice(0, RECENT) })
+      const recent = store.state.preferences.recentAdds
+      act.savePreferences(store, { recentAdds: [row.key, ...recent.filter((k) => k !== row.key)].slice(0, RECENT) })
     }
     const { world, from } = o
     const action = row.action

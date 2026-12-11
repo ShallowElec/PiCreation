@@ -483,8 +483,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (!showAsked) return
     store.set({ showNode: null })
     const rect = byId.get(showAsked)?.rect ?? cardById.get(showAsked)?.rect
-    if (rect) navigation.goTo(rect, { pad: 200, maxZoom: 1.5, pulse: showAsked, arrived: () => setSelection(new Set([showAsked])) })
-  }, [showAsked, store, byId, cardById, navigation, setSelection])
+    // Selected on arrival, it has the inspector open beside it then, unless the inspector is folded.
+    const arrived = () => setSelection(new Set([showAsked]))
+    if (rect) navigation.goTo(rect, { pad: 200, maxZoom: 1.5, pulse: showAsked, arrived, inspector: inspectorShown })
+  }, [showAsked, store, byId, cardById, navigation, setSelection, inspectorShown])
 
   const pointerHandlers = usePointerGestures({
     state: gestureState,
@@ -574,6 +576,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             : null,
       tierOf: tiers.of,
       flowing,
+      springs: !motionOff(),
     })
   })
   const link = gesture?.kind === 'link' ? gesture : null
@@ -648,6 +651,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             : chosen.length >= 2 && pictures.length > 0
               ? { kind: 'pictures', ids: pictures, label: chosenLabel }
               : null
+  // Fits keep clear of the inspector while it is open (navigation.ts); a folded one is only its tab.
+  const inspectorOpen = inspected !== null && inspectorShown
+  useLayoutEffect(() => {
+    view.insets.inspector = inspectorOpen
+    return () => {
+      view.insets.inspector = false
+    }
+  }, [view, inspectorOpen])
   const one = solo ?? soloCard
   const toolbar =
     gesture || !selectionShown ? null : one ? (

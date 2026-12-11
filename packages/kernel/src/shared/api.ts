@@ -280,6 +280,8 @@ export interface Preferences {
   modelsView: 'grid' | 'list'
   /** The order the 模型库 lists its models in, as last chosen there. */
   modelsSort: ModelSearch['sort']
+  /** What the canvas's add panel added last, newest first, by its rows' keys; its 最近 lists them. */
+  recentAdds: string[]
 }
 
 export interface AgentPreferences {
