@@ -157,7 +157,7 @@ function SaveDot({ store }: { store: Store }) {
         ? ['neutral', '正在保存']
         : ['ok', '已保存']
   return (
-    <span className="save-dot" data-tip={label}>
+    <span className="save-dot" data-tip={label} aria-description={label}>
       <StatusDot tone={tone} label={label} />
     </span>
   )

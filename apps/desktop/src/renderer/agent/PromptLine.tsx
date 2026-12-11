@@ -167,7 +167,7 @@ function Running({ turn }: { turn: AgentTurn }) {
   const { label, tip, text } = spendText(turn)
   return (
     <>
-      <span className="agent-status" data-tip={turn.status}>
+      <span className="agent-status" data-tip={turn.status} aria-description={turn.status}>
         {turn.status}
       </span>
       <span className="agent-spend" data-tip={tip}>
