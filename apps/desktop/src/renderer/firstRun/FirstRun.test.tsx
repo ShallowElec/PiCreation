@@ -314,12 +314,12 @@ it('platform rows keep their place while a key is saved on the map', async () =>
   expect(inOrder()).toBe(true)
 })
 
-it('a key the kernel is asking about shows 正在检查, and the map waits for the answer before it calls the cloud ready', async () => {
+it('a key the kernel is asking about shows 检查中, and the map waits for the answer before it calls the cloud ready', async () => {
   const page = mount(
     <FirstRun store={firstRun({ platform: { missing: undefined, checking: true } })} onFirstPicture={none} onDone={none} />,
   )
   await page.settle()
-  expect(page.text()).toContain('正在检查')
+  expect(page.text()).toContain('检查中')
   expect(page.text()).not.toContain('双击新建图片')
 })
 
@@ -389,22 +389,50 @@ it('更换密钥 puts the keys in the new key’s field, and Escape in the row k
   expect(page.text()).toContain('密钥有效')
 })
 
-it('on a key the platform refused, 更换密钥 takes the keys to the open field, and Escape on the row’s 取消 closes it', async () => {
+it('a refused key’s open field offers 取消, not 更换密钥, and Escape drops what was typed and leaves the keys in the row', async () => {
   const store = firstRun({ platform: { missing: undefined, key: { state: 'unknown' } } })
   const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
   await page.settle()
-  const focused = focusedFields()
-  // The platform refuses the key, which opens the field for another before 更换密钥 is pressed.
+  // The platform refuses the key, which opens the field for another before anything is pressed.
   const { backend } = store.state
   const refused = { state: 'invalid' as const, reason: '平台说：密钥不存在' }
   await page.settle(() => store.set({ backend: { ...backend, backends: backend.backends.map((b) => ({ ...b, key: refused })) } }))
-  expect(focused).toEqual([])
-  await page.click('更换密钥')
-  expect(focused).toEqual(['云的API 密钥'])
-  expect(page.text()).not.toContain('平台说：密钥不存在')
+  expect(page.said()).not.toContain('更换密钥')
+  await page.type('云的API 密钥', 'sk-typo')
+  expect(page.said()).toContain('保存')
+  // On the field's 取消, as a key sent to a field goes through React's handling of old browsers' typing (`focusedFields`).
   await page.fire('keydown', '取消', { key: 'Escape' })
+  expect(page.tagged('input').filter((i) => i['aria-label'] === '云的API 密钥' && i.value)).toEqual([])
+  expect(page.said()).not.toContain('保存')
   expect(page.said()).toContain('更换密钥')
-  expect(page.text()).toContain('平台说：密钥不存在')
+  // Focus went back to 更换密钥, so a further key still lands in the row.
+  await page.key('Escape')
+})
+
+it.each([
+  ['asks for a key where none is saved', { missing: 'API 密钥' }, '粘贴 API 密钥'],
+  [
+    'asks for a new key where the saved one was refused',
+    { missing: undefined, key: { state: 'invalid' as const, reason: '平台说：密钥不存在' } },
+    '粘贴新的密钥',
+  ],
+])('a platform’s key field %s', async (_, platform, placeholder) => {
+  const page = mount(<FirstRun store={firstRun({ platform })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.tagged('input').find((i) => i['aria-label'] === '云的API 密钥')?.placeholder).toBe(placeholder)
+})
+
+it('清除密钥 hands the keys to its 取消, so Escape takes back 确认清除', async () => {
+  const save = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
+  const page = mount(
+    <FirstRun store={firstRun({ platform: { missing: undefined, key: { state: 'valid' } } })} onFirstPicture={none} onDone={none} />,
+  )
+  await page.settle()
+  await page.click('清除密钥')
+  await page.key('Escape')
+  expect(page.said()).not.toContain('确认清除')
+  expect(page.said()).toContain('清除密钥')
+  expect(save).not.toHaveBeenCalled()
 })
 
 it('says under a platform’s key field where to get a key, in the line its reasons take, which stays as they come and go', async () => {
@@ -416,6 +444,7 @@ it('says under a platform’s key field where to get a key, in the line its reas
   await page.settle()
   const lines = () => page.tagged('p').filter((p) => p.class?.includes('first-run-reason')).length
   expect([page.text().includes('平台说：密钥不存在'), lines()]).toEqual([true, 1])
+  await page.click('取消')
   await page.click('更换密钥')
   expect([page.text().includes(description), lines()]).toEqual([true, 1])
   expect(page.tagged('input').some((i) => i['data-tip'])).toBe(false)
@@ -536,12 +565,27 @@ it.each([
   expect(page.text()).toContain(`剩余 ${bytes(free)}`)
 })
 
-it.each([
-  ['a member of a server is asked only about the cloud, never about this machine or a folder', 'member', false],
-  ['the owner of a server is asked about the machine and the folders as on a desktop', 'owner', true],
-] as const)('%s', async (_, role, asked) => {
-  const page = mount(<FirstRun store={firstRun({ role })} onFirstPicture={none} onDone={none} />)
+it('a member of a server is asked only about the cloud, never about this machine or a folder', async () => {
+  const page = mount(<FirstRun store={firstRun({ role: 'member' })} onFirstPicture={none} onDone={none} />)
   await page.settle()
   expect(page.text()).toContain('用云端')
-  for (const question of ['在本机运行', '用已有的', '项目位置']) expect(page.text().includes(question)).toBe(asked)
+  for (const question of ['在本机运行', '在服务器上运行', '用已有的', '项目位置']) expect(page.text()).not.toContain(question)
+})
+
+it('the owner of a server is asked about the server, never about this computer or the folders kept per account', async () => {
+  const store = firstRun({ role: 'owner', noGpu: true })
+  store.set({ app: { ...store.state.app, projects: '/srv/picreation/people/3f9a0c2e5b7d1846/projects' } })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('在服务器上运行')
+  expect(page.text()).toContain('服务器上没有找到 NVIDIA 显卡')
+  expect(page.text()).not.toContain('这台电脑')
+  expect(page.text()).not.toContain('people/')
+})
+
+it('on a server the owner is offered an engine of the server’s that runs without the GPU the plans need', async () => {
+  const engines = [{ ...engineOf('cpu', '只用 CPU，很慢'), machine: 'server' }]
+  const page = mount(<FirstRun store={firstRun({ role: 'owner', noGpu: true, engines })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.said()).toContain('安装引擎')
 })

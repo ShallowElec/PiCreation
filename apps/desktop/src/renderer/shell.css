@@ -7037,12 +7037,16 @@ body:has(.deliver-card) .first-run {
   margin-left: auto;
 }
 
-/* 清除密钥 and the 确认清除 and 取消 it turns into take the same room, so 更换密钥 beside them does not move. */
+/*
+ * 清除密钥 keeps the room of the 确认清除 and 取消 it turns into, so 更换密钥 beside them does not move. The room is at
+ * least theirs, never at most: in a wider font they push the row's end out rather than run into 获取密钥, which stays
+ * the row's gap away from 取消.
+ */
 .first-run-clear {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: calc(6em + 10px);
+  min-width: calc(6em + 10px);
 }
 
 button.first-run-row {
