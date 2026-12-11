@@ -25,10 +25,14 @@ async function shareCard({ shell, owner, nodes = {} }: { shell?: object; owner?:
   vi.resetModules()
   // The card listens on the window for Escape and places itself in the window's size; the address chip's menu too.
   const nothing = () => undefined
+  const onWindow: { type: string; listener: (event: object) => void }[] = []
   vi.stubGlobal('window', {
     HTMLIFrameElement: class {},
-    addEventListener: nothing,
-    removeEventListener: nothing,
+    addEventListener: (type: string, listener: (event: object) => void) => onWindow.push({ type, listener }),
+    removeEventListener: (type: string, listener: (event: object) => void) => {
+      const at = onWindow.findIndex((l) => l.type === type && l.listener === listener)
+      if (at !== -1) onWindow.splice(at, 1)
+    },
     ...(shell ? { picreationShell: shell } : {}),
   })
   const writeText = vi.fn((_text: string) => Promise.resolve())
@@ -83,7 +87,14 @@ async function shareCard({ shell, owner, nodes = {} }: { shell?: object; owner?:
     await page.click('复制链接')
     return writeText.mock.calls.at(-1)?.[0]
   }
-  return { page, store, list, revoke, copied, openShares }
+  /** Presses Escape as the window hears it: each listener in the order they were added, until one stops it. */
+  const escape = () =>
+    page.settle(() => {
+      let stopped = false
+      const event = { key: 'Escape', stopPropagation: nothing, preventDefault: nothing, stopImmediatePropagation: () => (stopped = true) }
+      for (const { type, listener } of [...onWindow]) if (type === 'keydown' && !stopped) listener(event)
+    })
+  return { page, store, list, revoke, copied, escape, openShares }
 }
 
 /** The share card, opened. */
@@ -118,6 +129,28 @@ it('lists every network address under the address chip by its network, and makes
   await page.click('Tailscale100.64.0.7:47630')
   expect(items()).toEqual([])
   expect(await copied()).toBe('http://100.64.0.7:47630/s/abc?k=key')
+})
+
+it('closes only the address chip’s menu on Escape, leaving the share card open', async () => {
+  const lanShare = () => Promise.resolve({ ...ON, urls: ['http://192.168.1.5:47630/', 'http://100.64.0.7:47630/'] })
+  const { page, escape } = await opened({ shell: { kernel: 'local', security: { lanShare, setLanShare: lanShare } } })
+  await page.click('192.168.1.5:47630')
+  const items = () => page.tagged('button').filter((b) => b.role === 'menuitemradio')
+  expect(items()).toHaveLength(2)
+
+  await escape()
+  expect([items(), page.said().includes('关闭 Esc')]).toEqual([[], true])
+})
+
+it('offers one 复制链接 for a link just made, besides those of the links already given out', async () => {
+  const { page, store } = await shareCard({ nodes: { a: picture('a', '灯塔') } })
+  const { openDelivery } = await import('./ExportCard')
+  await page.settle(() => openDelivery(store, 'share', { picks: [{ node: 'a' }] }))
+  vi.spyOn((await import('../bridge')).api, 'createShare').mockResolvedValue({ ...SHARE, id: 'new' })
+  await page.click('创建链接')
+  // The links given out, SHARE among them, each keep their own.
+  const copies = page.said().filter((name) => name === '复制链接')
+  expect([copies.length, page.text().includes('已分享')]).toEqual([2, true])
 })
 
 it('marks the switch as the desktop app’s in a browser on this machine', async () => {

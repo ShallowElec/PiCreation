@@ -17,7 +17,7 @@ import { Choice } from '../canvas/controls'
 import { nodeRect } from '../canvas/geometry'
 import type { Navigation } from '../canvas/navigation'
 import { isTyping } from '../keys'
-import { holdModal } from '../modal'
+import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { useStore, type Store } from '../store'
 import { CountBadge } from '../ui/labels'
@@ -217,6 +217,8 @@ function Card({
   useEffect(() => {
     if (closing) return
     const key = (e: KeyboardEvent) => {
+      // A menu open in a field of the question takes its keys, Escape to close it and Enter to pick from it.
+      if (!ownsKeys('ask')) return
       const target = e.target instanceof HTMLElement ? e.target : null
       const choice = target?.closest('[data-choice]')?.getAttribute('data-choice')
       const result = keyAnswer(ask, e, {

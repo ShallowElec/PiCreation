@@ -4,8 +4,9 @@
  * with a focused picture, a card or the cluster beside them would draw over them, and a panel that scrolls, such as the
  * inspector, would cut off the part past its edges and scroll sideways to their hidden tips.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import { holdModal, ownsKeys } from './modal'
 
 export interface Box {
   left: number
@@ -94,7 +95,8 @@ export function moveInMenu(menu: Element, key: string): boolean {
 /**
  * A menu opened from `anchor`, in the top layer at `where` the window has room for it. It follows its anchor as the
  * camera or a panel's scroll moves it, and as it grows. A press outside both, Escape, or Tab past its first or last
- * control calls `close`.
+ * control calls `close`. While open it holds the keyboard, above what it opened in, so Escape closes only the menu and
+ * not also the card, the question or the browser it is part of.
  *
  * Drawn at the end of the page, it is not next in the order Tab moves in, so it takes the keyboard's focus as it opens:
  * its search field, else the choice picked, else its first control. Closed from the keyboard with the focus inside, it
@@ -122,7 +124,11 @@ export function Popover({
   latest.current = { where, close }
   // Whether the keyboard, not the pointer, was last used: what closes the menu, from where the focus goes on.
   const byKey = useRef(false)
+  // Its own name, so that of two menus open, the one opened last takes Escape.
+  const name = `menu ${useId()}`
   useEffect(() => {
+    // Drawn in the top layer, over every card and question, it is `above` them.
+    const release = holdModal(name, true)
     const away = (e: PointerEvent) => {
       byKey.current = false
       const target = e.target as Node
@@ -130,17 +136,20 @@ export function Popover({
     }
     const key = (e: KeyboardEvent) => {
       byKey.current = true
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
+      if (e.key !== 'Escape' || !ownsKeys(name)) return
+      // Also from the window's other listeners: the card around the menu may hear the key after this one, by when the
+      // menu has closed and, its hold released between the two, Escape would seem the card's own.
+      e.stopImmediatePropagation()
       latest.current.close()
     }
     document.addEventListener('pointerdown', away, true)
     window.addEventListener('keydown', key, true)
     return () => {
+      release()
       document.removeEventListener('pointerdown', away, true)
       window.removeEventListener('keydown', key, true)
     }
-  }, [anchor])
+  }, [anchor, name])
   useLayoutEffect(() => {
     const menu = ref.current
     const back = anchor.current?.querySelector<HTMLElement>(FOCUSABLE)

@@ -1949,6 +1949,27 @@ test('R reviews the results of a picture, and → → Enter makes the third one 
   }
 })
 
+test('the review’s 网格 button stays put from the result the picture shows to another', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    await window.keyboard.press('r')
+    const review = window.getByRole('dialog', { name: '浏览结果' })
+    const grid = review.getByRole('button', { name: /^网格/ })
+    const pick = review.getByRole('button', { name: /^设为当前/ })
+    await expect(review.locator('.review-label')).toContainText('1 / 4')
+    await expect(pick).toHaveCount(0)
+    const shown = await grid.boundingBox()
+    await window.keyboard.press('ArrowRight')
+    await expect(review.locator('.review-label')).toContainText('2 / 4')
+    await expect(pick).toBeVisible()
+    expect((await grid.boundingBox())?.x).toBeCloseTo(shown?.x ?? NaN, 0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('review has its own way back in the top left, and the tool rail is hidden until it is taken', async () => {
   const app = await launch()
   try {

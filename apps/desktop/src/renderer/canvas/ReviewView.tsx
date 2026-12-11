@@ -387,12 +387,15 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           >
             <Export />
           </TextButton>
-          {mayEdit &&
-            (isCurrent ? (
-              <Chip icon={<Check />}>当前</Chip>
-            ) : (
-              <TextButton label="设为当前" keys={key('reviewPick')} primary disabled={!picks} onClick={commands.pick} />
-            ))}
+          {mayEdit && (
+            <span className="review-pick">
+              {isCurrent ? (
+                <Chip icon={<Check />}>当前</Chip>
+              ) : (
+                <TextButton label="设为当前" keys={key('reviewPick')} primary disabled={!picks} onClick={commands.pick} />
+              )}
+            </span>
+          )}
           <hr />
           <IconButton label={`只看喜欢的 ${key('reviewLikedOnly')}`} pressed={review.likedOnly} onClick={commands.likedOnly}>
             <LikedOnly filled={review.likedOnly} />

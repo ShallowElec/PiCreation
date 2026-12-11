@@ -254,17 +254,23 @@ function fit(text: string, size: number, width: number): string {
  */
 const APART = '\u3000'
 
-/** The line under a picture on a sheet: model, steps (or a video's length) and seed, or that it was imported. */
-const sheetLine = (p: Picture) =>
-  p.recipe
-    ? [
-        p.modelName,
-        p.kind === 'image' ? `${p.recipe.steps} 步` : `${p.kind === 'video' ? '视频' : '声音'} ${Math.round(p.duration ?? 0)} 秒`,
-        p.seed === undefined ? '' : `种子 ${p.seed}`,
-      ]
-        .filter(Boolean)
-        .join(APART)
-    : '导入的图片'
+/**
+ * The line under a picture on a sheet, fitted to `width` at `size`: model, steps (or a video's length) and seed, or that
+ * it was imported. A long model name is cut alone, to the room the facts after it leave, so they always show.
+ */
+function sheetLine(p: Picture, size: number, width: number): string {
+  if (!p.recipe) return fit('导入的图片', size, width)
+  const facts = [
+    p.kind === 'image' ? `${p.recipe.steps} 步` : `${p.kind === 'video' ? '视频' : '声音'} ${Math.round(p.duration ?? 0)} 秒`,
+    p.seed === undefined ? '' : `种子 ${p.seed}`,
+  ]
+    .filter(Boolean)
+    .join(APART)
+  const room = width - ems(`${APART}${facts}`) * size
+  // Too narrow a tile for even a character of the name and its ellipsis: the facts alone.
+  if (!p.modelName || room < 2 * size) return fit(facts, size, width)
+  return `${fit(p.modelName, size, room)}${APART}${facts}`
+}
 
 /** The largest side a sheet may have: WebP stops at 16383 pixels. */
 const SHEET_MAX = 16000
@@ -313,7 +319,7 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
       return [
         `<rect x="${x}" y="${y}" width="${t}" height="${frame}" rx="${radius}" fill="${theme.tile}"/>`,
         `<text x="${x}" y="${nameY}" ${font} font-size="${nameSize}" font-weight="500" fill="${theme.text}">${xml(fit(p.name, nameSize, t))}</text>`,
-        `<text x="${x}" y="${nameY + lineSize * 1.45}" ${font} font-size="${lineSize}" fill="${theme.quiet}">${xml(fit(sheetLine(p), lineSize, t))}</text>`,
+        `<text x="${x}" y="${nameY + lineSize * 1.45}" ${font} font-size="${lineSize}" fill="${theme.quiet}">${xml(sheetLine(p, lineSize, t))}</text>`,
       ]
     }),
   ]
