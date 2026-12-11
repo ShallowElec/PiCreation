@@ -488,8 +488,10 @@ export class EditSteps implements StepRuns {
       ...(fps === undefined ? {} : { fps }),
     }
     const base = { id: step.id, output: plan.output, ...shown }
-    const blocker = plan.blocker ?? sizeBlocker(plan.output)
-    if (blocker) return { check: { ...base, blocker, costs: [] }, output }
+    // A plan's own blocker is the plugin's word on what the step lacks; past the size cap, the app refuses.
+    if (plan.blocker) return { check: { ...base, blocker: plan.blocker, costs: [] }, output }
+    const tooLarge = sizeBlocker(plan.output)
+    if (tooLarge) return { check: { ...base, blocker: tooLarge, refused: true, costs: [] }, output }
     // What a plan's redraw may read, as a run may: its input, when it has run, and the files its settings name.
     const files = { paths: [prepared.call.input.path, ...Object.values(prepared.call.assets)].filter(Boolean) }
     try {
@@ -504,7 +506,7 @@ export class EditSteps implements StepRuns {
         check: {
           ...base,
           costs,
-          ...(refused ? { blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型' } : {}),
+          ...(refused ? { blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型', refused: true } : {}),
           ...(runs.length ? { runs } : {}),
           ...(note ? { note } : {}),
         },

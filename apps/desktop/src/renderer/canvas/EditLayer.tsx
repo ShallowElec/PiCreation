@@ -29,7 +29,7 @@ import { CropFrame, type Crop } from './CropTool'
 import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
 import { phaseOf } from './RecipeBar'
-import { StepSettings, type Sides } from './StepForm'
+import { StepSettings, type Sides, type StepInputSize } from './StepForm'
 import { TrimBar, type Trim } from './TrimBar'
 
 /** The edit steps plugins contribute, by kind; see `useEditSteps`. */
@@ -421,6 +421,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       id={id}
       kind={kinds.get(link.step.kind)}
       link={link}
+      input={inputSize(links, checks, step)}
       runTo={runTo(links, checks, step, run)}
       running={runningStep(links, run) === step ? run : undefined}
       media={mediaOf(p)}
@@ -491,21 +492,31 @@ function AddStepItems({
 }
 
 /**
- * What a step's state badge says of step `link`, and its tone: how far `running`, the run on it, has got, that the run
- * failed on it (`failed`), or else its state; null for a current one.
+ * What a step's state badge says of step `link`, its tone and its tip: how far `running`, the run on it, has got, that
+ * its model refuses it (`check`), that it lacks a setting, that the run failed on it (`failed`), or else its state;
+ * null for a current one. What it lacks reads neutral until a run was tried and stopped on it, as a new step lacks it
+ * before anyone did anything wrong.
  */
 function stepBadge(
   link: Link,
-  blocker: string | undefined,
+  check: Pick<StepCheck, 'blocker' | 'refused'> | undefined,
   running?: RunState,
   failed?: string,
-): { text: string; tone: 'neutral' | 'warn' | 'danger' } | null {
+): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string } | null {
   if (link.step.on && running) return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral' }
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
-  if (failed !== undefined) return { text: '失败', tone: 'danger' }
   if (link.fresh) return null
-  if (blocker) return { text: '待设置', tone: 'warn' }
+  const blocked = blockerWords(check)
+  if (blocked) return { text: blocked.word, tone: check?.refused || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
+  if (failed !== undefined) return { text: '失败', tone: 'danger', tip: `失败：${failed}` }
   return { text: stepWord(link), tone: link.output ? 'warn' : 'neutral' }
+}
+
+/** Step check `check`'s blocker as a state word and its 「状态：原因」 tip: 不支持 for a refusal, else 待设置. */
+function blockerWords(check: Pick<StepCheck, 'blocker' | 'refused'> | undefined): { word: string; tip: string } | undefined {
+  if (!check?.blocker) return undefined
+  const word = check.refused ? BLOCKED.unsupported : '待设置'
+  return { word, tip: `${word}：${check.blocker}` }
 }
 
 /** Step `link`'s state in one word, the same on its card and in its panel: whether it is on, current, and ran before. */
@@ -542,7 +553,7 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
             const still = l.output && stillOf(l.output)
             const badge = stepBadge(
               l,
-              checks.get(l.step.id)?.blocker,
+              checks.get(l.step.id),
               running === l.step.id ? run : undefined,
               failed?.step === l.step.id ? failed.message : undefined,
             )
@@ -552,7 +563,11 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
                   {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="step-empty" />}
                   <span className="inspector-step-text">
                     <span className="inspector-step-name">{name}</span>
-                    {badge && <Badge tone={badge.tone}>{badge.text}</Badge>}
+                    {badge && (
+                      <Badge tone={badge.tone} tip={badge.tip}>
+                        {badge.text}
+                      </Badge>
+                    )}
                   </span>
                 </button>
                 <Switch
@@ -616,10 +631,26 @@ export function failedStep(links: Link[], run: RunState | undefined): { step: st
   return changed ? undefined : { step: link.step.id, message: run.message }
 }
 
+/**
+ * The size of the picture step `step` of `links` reads: its input's, or while the step before it has not made that, the
+ * size that step plans (`checks`), so what its panel works out from the size, such as a crop held to a ratio, is of
+ * the picture it will read. Null while neither is known.
+ */
+function inputSize(
+  links: readonly (Link & { in: Frame | undefined })[],
+  checks: ReadonlyMap<string, StepCheck>,
+  step: string,
+): StepInputSize | null {
+  const at = links.findIndex((l) => l.step.id === step)
+  const input = links[at]?.in
+  if (input) return input
+  const before = links.slice(0, at).filter((l) => l.step.on)
+  return checks.get(before.at(-1)?.step.id ?? '')?.output ?? null
+}
+
 /** Why the first of steps `links` that cannot run yet (`checks`) cannot, as a run's button says it; undefined when all can. */
 function blockedBy(links: readonly Link[], checks: ReadonlyMap<string, StepCheck>): string | undefined {
-  const blocker = links.map((l) => checks.get(l.step.id)?.blocker).find((b) => b !== undefined)
-  return blocker === undefined ? undefined : `待设置：${blocker}`
+  return links.map((l) => blockerWords(checks.get(l.step.id))?.tip).find((b) => b !== undefined)
 }
 
 /**
@@ -842,6 +873,7 @@ function Timeline({
           id={id}
           kind={kinds.get(chosen.step.kind)}
           link={chosen}
+          input={inputSize(links, checks, chosen.step.id)}
           runTo={runTo(links, checks, chosen.step.id, run)}
           running={running === chosen.step.id ? run : undefined}
           media={media}
@@ -868,7 +900,7 @@ function Timeline({
               key={l.step.id}
               link={l}
               kind={kinds.get(l.step.kind)}
-              blocker={checks.get(l.step.id)?.blocker}
+              check={checks.get(l.step.id)}
               chosen={step === l.step.id}
               running={running === l.step.id ? run : undefined}
               failed={failed?.step === l.step.id ? failed.message : undefined}
@@ -913,7 +945,7 @@ function Timeline({
 function StepCard({
   link,
   kind,
-  blocker,
+  check,
   chosen,
   running,
   failed,
@@ -929,7 +961,7 @@ function StepCard({
 }: {
   link: Link
   kind: Contribution<'editSteps'> | undefined
-  blocker: string | undefined
+  check: StepCheck | undefined
   chosen: boolean
   running: RunState | undefined
   /** Why the picture's run failed on this step, when it did. */
@@ -949,7 +981,7 @@ function StepCard({
   const { step, output, fresh } = link
   const still = output && stillOf(output)
   const name = kind?.data.name ?? MISSING
-  const state = stepBadge(link, blocker, running, failed)?.text ?? ''
+  const state = stepBadge(link, check, running, failed)
   return (
     <div
       className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}${lifted ? ' lifted' : ''}${kind ? '' : ' missing'}`}
@@ -959,14 +991,11 @@ function StepCard({
       <span className="step-link" />
       <button className="step-face" onClick={onChoose} onPointerDown={onDragStart} aria-label={name}>
         {still ? <img src={thumbUrl(still)} alt="" draggable={false} className={fresh ? '' : 'stale'} /> : <span className="step-empty" />}
-        {state &&
-          (failed === undefined ? (
-            <span className="step-state">{state}</span>
-          ) : (
-            <span className="step-state bad" data-tip={`${state}：${failed}`}>
-              {state}
-            </span>
-          ))}
+        {state && (
+          <span className={`step-state${state.tone === 'danger' ? ' bad' : ''}`} data-tip={state.tip}>
+            {state.text}
+          </span>
+        )}
       </button>
       <span className="step-name">{name}</span>
       <span className="step-tools">
@@ -1016,6 +1045,7 @@ function StepPanel({
   id,
   kind,
   link,
+  input,
   runTo,
   running,
   media,
@@ -1030,7 +1060,9 @@ function StepPanel({
   store: Store
   id: string
   kind: Contribution<'editSteps'> | undefined
-  link: Link & { in?: Frame | undefined }
+  link: Link
+  /** The size of the picture the step reads (`inputSize`). */
+  input: StepInputSize | null
   /** Why 运行到这一步 cannot run, when it is offered (`runTo`). */
   runTo: { blocked?: string } | undefined
   /** The picture's run, while it is on this step. */
@@ -1056,6 +1088,8 @@ function StepPanel({
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
   const selecting = useMaskTool().status
   const tool = kind && Object.values(kind.data.settings).some((f) => f.type === 'mask') ? selecting : null
+  // A setting still to fill in is no error until a run stops on it (`failed`); a refusal, or a check that failed, is.
+  const bad = tool ? tool.bad : failed !== undefined || !!check?.refused || (!check?.blocker && !!problem)
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
   const variants = link.output?.variants ?? []
@@ -1089,7 +1123,7 @@ function StepPanel({
             store={store}
             step={kind}
             settings={settings}
-            input={link.in ? { width: link.in.width, height: link.in.height, kind: media, duration: link.in.duration } : null}
+            input={input && { width: input.width, height: input.height, kind: media, duration: input.duration }}
             check={check}
             models={models}
             cannotSelect={cannotSelect}
@@ -1147,9 +1181,7 @@ function StepPanel({
             </IconButton>
           </>
         ) : (
-          <span className={`bar-status${(tool ? tool.bad : failed || blocker) ? ' bad' : ''}`}>
-            {tool?.text ?? failed ?? blocker ?? stepWord(link)}
-          </span>
+          <span className={`bar-status${bad ? ' bad' : ''}`}>{tool?.text ?? failed ?? blocker ?? stepWord(link)}</span>
         )}
         {/*
          * The timeline's run button runs every step that waits; this one stops after this step, as a cloud step costs.

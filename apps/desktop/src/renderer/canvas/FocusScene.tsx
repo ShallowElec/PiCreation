@@ -501,12 +501,19 @@ export const FocusScene = memo(function FocusScene({
   )
 })
 
+/** Why each of the first groups (focus.ts) is greyed while it is empty, as 「状态：原因」: what would fill it. */
+const EMPTY_GROUP = ['暂无输入：把别的图连进来', '暂无历史：再生成一次', '暂无编辑步骤：没有已启用的插件能编辑它']
+
+/** The group of edit steps, by its place among the groups (focus.ts). */
+const STEPS_GROUP = 2
+
 /**
  * The bar along the bottom of the focus view: a group per button, its key, its name and how many it holds; over it,
  * while every group is empty, what fills them, in one sentence. Not after a failed run, whose reason under the picture
- * is what to read then.
+ * is what to read then. An empty group is greyed with why, except 编辑 while the picture can be edited (`edit`): it
+ * opens the editor, as E does.
  */
-export function FocusBar({ store, focus }: { store: Store; focus: FocusView }) {
+export function FocusBar({ store, focus, edit }: { store: Store; focus: FocusView; edit: (() => void) | undefined }) {
   const { groups, choice, choose } = focus
   const failed = useStore(store, (s) => s.runs.get(focus.id)?.state === 'failed')
   return (
@@ -514,20 +521,26 @@ export function FocusBar({ store, focus }: { store: Store; focus: FocusView }) {
       {!failed && groups.every((g) => !g.cards.length) && (
         <p className="focus-hint">把别的图连进来、再生成一次或按 E 加编辑步骤，它们会排在这张图周围。</p>
       )}
-      {groups.map((g, i) => (
-        <button
-          key={i}
-          type="button"
-          className={choice?.group === i ? 'on' : undefined}
-          aria-pressed={choice?.group === i}
-          disabled={!g.cards.length}
-          onClick={() => choose(chooseGroup(groups, choice, i))}
-        >
-          <kbd>{i + 1}</kbd>
-          {g.name}
-          {g.count > 0 && <CountBadge count={g.count} />}
-        </button>
-      ))}
+      {groups.map((g, i) => {
+        const opens = !g.cards.length && i === STEPS_GROUP && edit
+        // Greyed with aria-disabled, as disabled would keep its tip from the pointer.
+        const empty = !g.cards.length && !opens
+        return (
+          <button
+            key={i}
+            type="button"
+            className={choice?.group === i ? 'on' : undefined}
+            aria-pressed={choice?.group === i}
+            aria-disabled={empty ? 'true' : undefined}
+            data-tip={empty ? EMPTY_GROUP[i] : undefined}
+            onClick={() => (opens ? opens() : choose(chooseGroup(groups, choice, i)))}
+          >
+            <kbd>{i + 1}</kbd>
+            {g.name}
+            {g.count > 0 && <CountBadge count={g.count} />}
+          </button>
+        )
+      })}
     </nav>
   )
 }

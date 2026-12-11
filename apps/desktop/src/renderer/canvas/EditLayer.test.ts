@@ -355,6 +355,48 @@ it('a step that cannot run yet greys the run button, which says what the step la
   expect(page.said().filter((name) => name.startsWith('运行') || name.startsWith('待设置'))).toEqual(['待设置：还没有填写指令'])
 })
 
+const failedOnSteps: RunState = { node: 'p', state: 'failed', kind: 'steps', message: '还没有填写指令' }
+it.each<[string, Partial<StepCheck>, RunState[], string, string]>([
+  ['lacks a setting reads 待设置, not as an error', { blocker: '还没有填写指令' }, [], 'step-state', '待设置：还没有填写指令'],
+  [
+    'lacks a setting a run stopped on reads 待设置 in red',
+    { blocker: '还没有填写指令' },
+    [failedOnSteps],
+    'step-state bad',
+    '待设置：还没有填写指令',
+  ],
+  [
+    'its model refuses reads 不支持 in red',
+    { blocker: '显存不足：2304×1792 超过 4 MP', refused: true },
+    [],
+    'step-state bad',
+    '不支持：显存不足：2304×1792 超过 4 MP',
+  ],
+])('a step that %s on its card, and names why on its card and the run button', async (_, check, runs, badge, tip) => {
+  const page = await timeline([{ id: 's', costs: [], ...check }], runs)
+  const state = page.tagged('span').find((a) => a.class?.startsWith('step-state'))
+  expect({ badge: state?.class, tip: state?.['data-tip'], run: page.said().includes(tip) }).toEqual({ badge, tip, run: true })
+})
+
+it('a new step that lacks a setting says what in its panel’s foot, not in the error colour', async () => {
+  const page = await timeline([{ id: 's', blocker: '还没有填写指令', costs: [] }], [], 's')
+  expect(page.tagged('span').find((a) => a.class?.startsWith('bar-status'))?.class).toBe('bar-status')
+})
+
+it('a crop ratio chosen before the step before it has run is cut from the size that step plans', async () => {
+  // At revision 0, which every store has reached, so no later test waits for this one's write to come back.
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 0, result: null })
+  const checks = [
+    { id: 'pad', output: { width: 2016, height: 1152 }, costs: [] },
+    { id: 's', costs: [] },
+  ]
+  const page = await timeline(checks, [], 's', { crop: { type: 'crop', title: '裁剪' } })
+  await page.click('1:1')
+  const [request] = execute.mock.calls.at(-1) ?? []
+  const crop = (request?.args as { steps: Step[] } | undefined)?.steps[1]?.settings.crop as { x: number; w: number; h: number }
+  expect([Math.round(crop.x * 2016), Math.round(crop.w * 2016), crop.h]).toEqual([432, 1152, 1])
+})
+
 it.each([
   ['a steps run that failed shows the failure on the step it stopped at', 'steps', '失败：显存不足'],
   ['a generation that failed leaves the step cards without a failure', 'generate', undefined],

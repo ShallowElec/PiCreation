@@ -80,6 +80,11 @@ export interface StepCheck {
   id: string
   /** Why it cannot run, in words for the user. */
   blocker?: string
+  /**
+   * Its blocker is a refusal: its model or the app cannot do what the step asks as it is set, such as a picture too
+   * large for the engine's memory. Otherwise the blocker is something the step still lacks, which setting it mends.
+   */
+  refused?: true
   output?: { width: number; height: number; duration?: number }
   /** What its engine calls would cost, by currency. */
   costs: Cost[]

@@ -815,7 +815,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       </div>
       {wiresShown && <WireLabels store={store} wires={wires} tiers={tiers} select={setEdgeSelected} />}
       {toolbar}
-      {inFocus && <FocusBar store={store} focus={focus} />}
+      {inFocus && <FocusBar store={store} focus={focus} edit={canEdit(focus.id) ? () => enterEdit(focus.id) : undefined} />}
       {inspected && (
         <Inspector
           store={store}

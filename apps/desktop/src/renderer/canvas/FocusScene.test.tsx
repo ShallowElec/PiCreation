@@ -7,7 +7,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import type { FocusChoice } from './focus'
 import type { CardActions } from './CardControls'
-import { FocusScene, focusKeysOf, useFocusView, type FocusView } from './FocusScene'
+import { FocusBar, FocusScene, focusKeysOf, useFocusView, type FocusView } from './FocusScene'
 import { keyHandlers } from './useCanvasKeys'
 import { View } from './view'
 
@@ -159,4 +159,17 @@ it.each([
       .text()
       .includes('当前'),
   ).toBe(current)
+})
+
+it('in a focus view with nothing around the picture, 编辑 opens the editor as E does, and 输入 says why it is greyed', async () => {
+  const { store, shown } = await focused(docOf(1, 0))
+  const edit = vi.fn()
+  const page = mount(<FocusBar store={store} focus={shown()} edit={edit} />)
+  await page.click('3编辑')
+  const input = page.tagged('button').find((b) => b['data-tip']?.startsWith('暂无输入'))
+  expect({ opened: edit.mock.calls.length, greyed: input?.['aria-disabled'], tip: input?.['data-tip'] }).toEqual({
+    opened: 1,
+    greyed: 'true',
+    tip: '暂无输入：把别的图连进来',
+  })
 })

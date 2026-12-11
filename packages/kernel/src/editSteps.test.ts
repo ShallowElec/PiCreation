@@ -206,6 +206,20 @@ describe('EditSteps.check', () => {
     expect(await editSteps(handlers, backends).check(job([s]))).toMatchObject([{ id: 's', blocker }])
   })
 
+  it.each<[string, Handler, Partial<EditStepsDeps['backends']>, true | undefined]>([
+    [
+      'the engine refuses',
+      () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'image-to-image', width: 1024, height: 768 }] }),
+      { checkRedraw: async () => ({ ok: false, reason: '显存不足：2304×1792 超过 4 MP' }) },
+      true,
+    ],
+    ['it would make a picture past the size cap', () => ({ output: { width: 20000, height: 768 }, calls: [] }), {}, true],
+    ['its plan says what it lacks', () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }), {}, undefined],
+  ])('a step is blocked as a refusal only when %s', async (_, plan, backends, refused) => {
+    const [check] = await editSteps({ 'cut.plan': plan }, backends).check(job([step('s')]))
+    expect(check?.refused).toBe(refused)
+  })
+
   it('checks each step with the output the step before it plans', async () => {
     const plan = vi.fn(([call]: unknown[]) => {
       const { width, height } = (call as StepCall).input

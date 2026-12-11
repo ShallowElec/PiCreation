@@ -151,6 +151,34 @@ it.each([
 })
 
 it.each([
+  ['the ratio the stored crop has, before any is chosen', { x: 0.25, y: 0, w: 0.5, h: 1 }, { width: 2048, height: 1024 }, null, '1:1'],
+  ['自由 after a ratio is chosen while the picture’s size is not known, as nothing was cut', null, null, '1:1', '自由'],
+])('a crop’s ratios show %s', async (_, crop, size, click, shown) => {
+  const adjust = {
+    plugin: 'p',
+    kind: 'editSteps',
+    id: 'adjust',
+    data: { name: '裁剪与调整', version: 1, settings: { crop: { type: 'crop', title: '裁剪' } } },
+  } as unknown as Contribution<'editSteps'>
+  const page = mount(
+    <StepSettings
+      store={store()}
+      step={adjust}
+      settings={{ crop }}
+      input={size && { ...size, kind: 'image' }}
+      check={undefined}
+      models={offering}
+      cannotSelect={undefined}
+      onChange={() => undefined}
+    />,
+  )
+  if (click) await page.click(click)
+  // Buttons in the same order as their names.
+  const checked = page.tagged('button').findIndex((b) => b.role === 'radio' && String(b['aria-checked']) === 'true')
+  expect(page.said()[checked]).toBe(shown)
+})
+
+it.each([
   ['greyed with no crop', null, true],
   ['ready with one', { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, false],
 ])('a crop’s 重置 is always there, so the panel does not shift: %s', (_, crop, disabled) => {
