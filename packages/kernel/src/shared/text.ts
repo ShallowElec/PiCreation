@@ -20,23 +20,55 @@ export type TextParams = z.infer<typeof textParamsSchema>
 export const TEXT_WORDS = { width: 320, line: 20, inset: 2 * 12 + 2 * 6 }
 /** Fewest and most lines a text's card holds: an empty one still reads as a place to write, a long one scrolls. */
 const LINES = { min: 2, max: 12 }
+/** The ems a line of words holds: the 280 px are 20 ems of the 14 px type. */
+const LINE_EMS = 20
+/** Characters drawn a full em wide: CJK, kana, hangul, full-width forms and emoji. A line may break between any two. */
+const WIDE_CHARS = String.raw`\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}`
+const WIDE = new RegExp(`[${WIDE_CHARS}]`, 'u')
+/** A line's pieces: runs of spaces, each wide character on its own, and the words between them, cut after a / or -. */
+const PIECES = new RegExp(` +|[${WIDE_CHARS}]|[^ ${WIDE_CHARS}/-]*[/-]+|[^ ${WIDE_CHARS}/-]+`, 'gu')
 /**
- * Width units a line of words holds before it wraps, a CJK or full-width character taking 2 and any other 1. A CJK
- * character is the type's 14 px, so 20 of them fill the 280 px; 38 leaves room for a wider Latin word wrapping early.
+ * Other characters in ems, at the widest that the fonts #root names or falls back to draw them (Inter, Noto Sans CJK SC,
+ * Segoe UI, Noto Sans and Liberation Sans, measured in Chrome). Any other, capitals and accented letters among them, 0.8.
  */
-const LINE_UNITS = 38
-/** Characters drawn a full em wide: CJK, kana, hangul, full-width forms and emoji. */
-const WIDE =
-  /[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u
+const EMS: readonly (readonly [RegExp, number])[] = [
+  [/[@%mwMW]/, 1.05],
+  [/[ .,:;!'()[\]ijlI]/, 0.37],
+  [/["\-{}/\\frt]/, 0.5],
+  [/[a-z0-9_?*|`]/, 0.65],
+]
+const ems = (ch: string) => (WIDE.test(ch) ? 1 : (EMS.find(([chars]) => chars.test(ch))?.[1] ?? 0.8))
 
-/** The lines `text` takes on its card, estimated: the kernel places texts too and has no page to measure them on. */
+/**
+ * The lines `text` takes on its card, estimated: the kernel places texts too and has no page to measure them on. It
+ * wraps as the card does (`pre-wrap`, `overflow-wrap: anywhere`), a piece that does not fit what is left of a line
+ * starting the next, and takes each character at its widest, so it errs tall and words under the cap never scroll.
+ */
 function lines(text: string): number {
   let count = 0
   for (const line of text.split('\n')) {
-    let units = 0
-    for (const ch of line) units += WIDE.test(ch) ? 2 : 1
-    // Rounded up, so words that fit under the cap never scroll.
-    count += Math.max(1, Math.ceil(units / LINE_UNITS))
+    count += 1
+    let x = 0
+    for (const piece of line.match(PIECES) ?? []) {
+      const w = [...piece].reduce((sum, ch) => sum + ems(ch), 0)
+      // Spaces hang past the line's end rather than wrap.
+      if (piece.startsWith(' ') || x + w <= LINE_EMS) {
+        x += w
+        continue
+      }
+      if (x > 0) {
+        count += 1
+        x = 0
+      }
+      // Only a word longer than a whole line breaks inside, wherever it reaches the edge.
+      for (const ch of piece) {
+        if (x + ems(ch) > LINE_EMS) {
+          count += 1
+          x = 0
+        }
+        x += ems(ch)
+      }
+    }
   }
   return Math.min(LINES.max, Math.max(LINES.min, count))
 }
