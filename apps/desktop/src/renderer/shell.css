@@ -3497,10 +3497,14 @@ input.number {
   width: 220px;
 }
 
-/* A person of a server, by the first letter of their name on a colour of their own (`--hue`, from their account). */
+/*
+ * A person of a server, by the first letter of their name on a colour of their own (`--hue`, from their account), beside
+ * their name: centred in the row, it would sit beside their agent tokens once those make the row tall.
+ */
 .member-dot {
   display: grid;
   flex: none;
+  align-self: flex-start;
   place-items: center;
   width: 30px;
   height: 30px;

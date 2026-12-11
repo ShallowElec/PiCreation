@@ -101,12 +101,12 @@ it.each([
   expect(shown.said().includes('从文件夹安装…')).toBe(offered)
 })
 
-it('the tabs count the plugins installed and those the catalog offers, and 外部 Agent heads the installed list', async () => {
+it('the tabs count the plugins installed and those the catalog offers, and the installed list holds only plugins', async () => {
   const shown = await place(
     storeFor([plugin()], { catalog: { plugins: [entry({ id: 'acme.new' }), entry({ id: 'acme.other' })] } }),
     INSTALLED,
   )
-  expect(shown.said().slice(0, 4)).toEqual(['已安装1', '插件目录2', '外部 Agent', '印章'])
+  expect(shown.said().slice(0, 3)).toEqual(['已安装1', '插件目录2', '印章'])
 })
 
 it.each<[string, Partial<PluginInfo>, string[]]>([
@@ -404,6 +404,6 @@ it.each<[string, string, string[]]>([
   const plugins = [plugin(), plugin({ id: 'acme.mark', name: '水印', description: 'Adds a watermark' })]
   const shown = await place(storeFor(plugins), INSTALLED)
   await shown.type('搜索插件', query)
-  expect(shown.said().filter((name) => name === '印章' || name === '水印' || name === '外部 Agent')).toEqual(rows)
+  expect(shown.said().filter((name) => name === '印章' || name === '水印')).toEqual(rows)
   expect(shown.text().includes('没有找到插件')).toBe(rows.length === 0)
 })

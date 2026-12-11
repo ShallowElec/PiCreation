@@ -3,7 +3,7 @@
  * in, and below it the filter that shows only what differs from its default, with how many do.
  */
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
-import { useEscapeBack } from '../../modal'
+import { stayed, useEscapeBack } from '../../modal'
 import { useStore, type Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
 import { Chip, CountBadge } from '../../ui/labels'
@@ -39,6 +39,8 @@ export function Finder({
   // The search stays, so the next result is one click away; Escape empties it. A result in another place goes back to
   // it, as the window comes from here.
   const choose = (hit: Hit) => {
+    // A page that shows something once, such as a token just made, is not left for a result, or for what was modified.
+    if (stayed()) return
     onModified(false)
     const { place } = store.state
     store.set({ place: hit.where.place === 'settings' || hit.where.place === 'canvas' ? hit.where : { ...hit.where, from: place } })
@@ -90,7 +92,7 @@ export function Finder({
         <>
           {children}
           <div className="settings-modified">
-            <Chip selected={modified} onClick={() => onModified(!modified)}>
+            <Chip selected={modified} onClick={() => stayed() || onModified(!modified)}>
               只看已修改的
               <CountBadge count={count} tone={count ? 'accent' : 'neutral'} />
             </Chip>

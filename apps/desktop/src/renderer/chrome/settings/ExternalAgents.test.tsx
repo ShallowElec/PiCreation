@@ -12,12 +12,17 @@ import { Store } from '../../store'
 import { ConfigPort, ExternalAgents } from './ExternalAgents'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
-// commit, and `act` warns unless told it runs in a test.
-const createToken = vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+// commit, and `act` warns unless told it runs in a test. The window's focus listeners are kept, for a test to focus it.
+const { createToken, focused } = vi.hoisted(() => {
+  const focused = new Set<() => void>()
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: () => void) => type === 'focus' && focused.add(listener),
+    removeEventListener: (_: string, listener: () => void) => focused.delete(listener),
+  })
   vi.stubGlobal('location', { hostname: '127.0.0.1', origin: 'http://127.0.0.1:47620' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  return vi.fn()
+  return { createToken: vi.fn(), focused }
 })
 /** The shell of a desktop window on a server, when the test puts the page in one; a browser has none. */
 const desk = vi.hoisted(() => ({ server: undefined as Partial<ServerShell> | undefined }))
@@ -54,6 +59,14 @@ async function section(backs: (() => void)[] = []) {
 it('whether the client may be asked to confirm is a switch', async () => {
   const shown = await section()
   expect(shown.tagged('button').find((a) => a['aria-label'] === '客户端确认')?.role).toBe('switch')
+})
+
+it('创建访问令牌 without a name is greyed, with a tip that says to name it first', async () => {
+  const shown = await section()
+  const tipped = () => shown.tagged('button').filter((b) => b['data-tip'] === '先填写名称')
+  expect(tipped()).toEqual([expect.objectContaining({ 'aria-disabled': 'true', 'aria-description': '先填写名称' })])
+  await shown.type('令牌名称', 'Claude Code')
+  expect(tipped()).toEqual([])
 })
 
 it('a token is not asked for until it has a name', async () => {
@@ -119,6 +132,17 @@ it('a member on a server in a browser sees their own tokens, and 创建 greyed w
     'aria-disabled': 'true',
     'data-tip': '需桌面版：浏览器里不能创建访问令牌',
   })
+})
+
+it('the tokens are read again as the window comes back into focus, so each says when it was last used', async () => {
+  // The sections the tests before mounted stay, and would read too.
+  focused.clear()
+  const shown = await memberSection([MINE])
+  const list = vi.mocked(gateway['agentTokens.list'])
+  list.mockClear().mockResolvedValue([{ ...MINE, lastSeen: Date.now() }])
+  await shown.settle(() => focused.forEach((listener) => listener()))
+  expect(list).toHaveBeenCalledOnce()
+  expect(shown.text()).not.toContain('尚未使用')
 })
 
 /** 外部 Agent of a member's page on a server in the desktop app, once a token is made there whose MCP starts at `origin`. */

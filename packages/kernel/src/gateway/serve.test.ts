@@ -50,8 +50,9 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-async function start({ newOwnerInvite = false, maxProjects = 8 } = {}): Promise<Gateway> {
+async function start({ newOwnerInvite = false, maxProjects = 8, pluginCatalog = '' } = {}): Promise<Gateway> {
   const gateway = await startGateway({
+    ...(pluginCatalog ? { pluginCatalog } : {}),
     root,
     host: '127.0.0.1',
     port: 0,
@@ -170,6 +171,8 @@ describe('the gateway', () => {
 
   it.each([
     ['no origin', {}],
+    // What a browser sends for a page whose referrer policy is `no-referrer`: it names no page at all.
+    ['the origin null', { origin: 'null' }],
     ['another site', { origin: 'https://example.com' }],
   ])('refuses a POST with %s and no client header', async (_, headers: Record<string, string>) => {
     await start()
@@ -875,6 +878,28 @@ describe('share links and the disk', () => {
     expect([heard.headers['authorization'], heard.headers['x-picreation-principal']]).toEqual([undefined, undefined])
   })
 
+  it.each([
+    ["the share page's own origin", (url: string) => new URL(url).origin, 200],
+    // What a browser sends for a request of a `no-referrer` page in any mode but fetch's default `cors`.
+    ['the origin null', () => 'null', 403],
+    ['another site', () => 'https://example.com', 403],
+  ])('answers a like posted from %s with %i', async (_, origin, status) => {
+    const { url, cookie, ids } = await serverWith(1)
+    const [a] = ids as [string]
+    await opened(url, a, cookie)
+    await fetch(new URL(`/p/${a}/shares`, url), {
+      method: 'POST',
+      headers: { cookie, 'x-picreation-client': 'tab-1' },
+      body: JSON.stringify(['k3J9xQ2bLm0p']),
+    })
+    const like = await fetch(new URL('/s/k3J9xQ2bLm0p/like?k=key', url), {
+      method: 'POST',
+      headers: { origin: origin(url), 'content-type': 'application/json' },
+      body: JSON.stringify({ picture: 0, liked: true, viewer: 'viewer-one' }),
+    })
+    expect(like.status).toBe(status)
+  })
+
   it('starts no kernel for a link of no share', async () => {
     const { url } = await serverWith(1)
     expect((await fetch(new URL('/s/k3J9xQ2bLm0p/data?k=key', url))).status).toBe(404)
@@ -1017,6 +1042,17 @@ describe("the server's worker", () => {
     expect(args).toContain('--no-halt')
     // The floor of a 1 TB disk is 5 % of it, 50 GB.
     expect(args[args.indexOf('--disk-floor') + 1]).toBe('50000000000')
+  })
+
+  it("runs its worker and each project's kernel on the plugin catalog it is given", async () => {
+    const catalog = join(root, 'catalog.json')
+    const { url } = await start({ pluginCatalog: catalog })
+    const { link, code } = await ownerInvite()
+    const cookie = (await redeem(link, code)).headers.get('set-cookie')!.split(';')[0]!
+    const { heard } = await echoed(url, (await get(url, '/', cookie)).headers.get('location')!, cookie, PAGE)
+    const args = await workerArgs()
+    expect(args[args.indexOf('--plugin-catalog') + 1]).toBe(catalog)
+    expect(heard).toMatchObject({ catalog })
   })
 
   it("makes each project's kernel a client of the worker that may name the project's people only", async () => {

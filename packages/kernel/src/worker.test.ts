@@ -655,6 +655,27 @@ it('is not answered by a kernel that is not a worker', async () => {
   }
 })
 
+it('logs a machine connecting as news, which leaves the count of unseen warnings as it was', async () => {
+  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(other, 'data'), projectsDir: join(other, 'projects'), version: '1.2.3' })
+  try {
+    const { unseen } = await kernel.logs()
+    const machine = await kernel.machinesAdd({ name: '机房', transport: { kind: 'direct', url: base, token: TOKEN }, billed: false })
+    await vi.waitFor(async () => {
+      const { machines } = await kernel.machinesList()
+      expect(machines.find((m) => m.id === machine.id)?.state.state).toBe('connected')
+    })
+    const logs = await kernel.logs()
+    expect(logs.entries.filter((e) => e.message.includes('机房')).map((e) => [e.level, e.message])).toEqual([
+      ['info', `machine 机房 (${machine.id}): connected`],
+    ])
+    expect(logs.unseen).toBe(unseen)
+  } finally {
+    await kernel.close()
+    await rm(other, { recursive: true, force: true })
+  }
+})
+
 it('runs a kernel on a server’s worker with nothing of its own machine: no machine but 服务器, no runtimes, no model scan', async () => {
   const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   // A model the kernel would list from its own folder, were it to look through it.
@@ -968,15 +989,25 @@ it('tells an owner’s page of the worker’s models as they change, and a membe
   })
 })
 
-it('gives an owner’s page the worker’s plugins and a member’s none of them', async () => {
-  await onServer(async (kernel) => {
-    await vi.waitFor(async () =>
-      expect(((await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session).plugins.plugins.map((p) => p.id)).toContain(
-        'picreation.fake-backend',
-      ),
-    )
-    expect(((await kernel.dispatch('session', [], { principal: MEMBER_PAGE })) as Session).plugins.plugins).toEqual([])
-  })
+it('gives an owner’s page the worker’s plugins and a member’s only those they key themselves, unkeyed', async () => {
+  const credentials = { apiKey: { type: 'secret', title: '密钥' } }
+  const archive = await pluginArchive('test.keyed', '1.0.0', { sites: ['sites/test.json'], credentials })
+  await onServer(
+    async (kernel) => {
+      const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+      await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+      await worker.dispatch('saveCredential', ['test.keyed', 'apiKey', 'the-machine’s'], {})
+      await vi.waitFor(async () => expect((await kernel.session()).plugins.plugins.map((p) => p.id)).toContain('test.keyed'))
+      const owner = (await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session
+      expect(owner.plugins.plugins.map((p) => p.id)).toContain('picreation.fake-backend')
+      const member = (await kernel.dispatch('session', [], { principal: MEMBER_PAGE })) as Session
+      // Plugins other tests installed on the worker may be listed too.
+      const listed = member.plugins.plugins
+      expect(listed.find((p) => p.id === 'test.keyed')).toMatchObject({ dir: '', credentials: [{ key: 'apiKey', saved: false }] })
+      expect(listed.map((p) => p.id)).not.toContain('picreation.fake-backend')
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
 })
 
 it('shows an owner’s page their own keys of a plugin whose keys are each person’s, not those the worker holds', async () => {

@@ -838,7 +838,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     downloadsChanged: () => emit('downloads', downloads()),
     enabled: () => machinePreferences().remoteMachines,
     emit: (state) => emit('machines', state),
-    log: (message) => logs.add('kernel', 'warn', message),
+    log: (message, level) => logs.add('kernel', level ?? 'warn', message),
     project: () => session?.project.dir,
     charge: projectCharge({
       open: () => session?.project.dir,
@@ -933,6 +933,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     backend: (account) => backends.info(account),
     credentials: (plugin, account) =>
       (serverAdmin && machineCredentials(plugin) ? serverAdmin.credentials(plugin) : undefined) ?? plugins.credentialsInfo(plugin, account),
+    personal: (plugin) => !machineCredentials(plugin),
     agent: (account) => agent.shown(account),
   })
   const asks = new Ask({

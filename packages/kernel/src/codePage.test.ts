@@ -1,6 +1,6 @@
 import type { ServerResponse } from 'node:http'
 import { expect, it } from 'vitest'
-import { codePage } from './codePage'
+import { codePage, sendPage } from './codePage'
 
 type Listener = (event: { inputType?: string; data?: string; key?: string; preventDefault(): void }) => void
 
@@ -56,4 +56,14 @@ it.each([
   boxes[from]!.focus()
   boxes[from]!.fire('keydown', { key })
   expect(boxes.indexOf(page.focused!)).toBe(to)
+})
+
+it("a code page's own form is sent with its origin, while other sites get no referrer", () => {
+  let sent: Record<string, string> = {}
+  const res = {
+    writeHead: (_: number, headers: Record<string, string>) => ((sent = headers), res),
+    end: () => res,
+  } as unknown as ServerResponse
+  sendPage(res, 200, '加入', '')
+  expect(sent['referrer-policy']).toBe('same-origin')
 })

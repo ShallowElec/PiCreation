@@ -182,6 +182,19 @@ it.each([
   expect(page.text().includes('已导入「示例项目」')).toBe(shown)
 })
 
+it('a member’s ✦ row opens 引擎与平台, for their own cloud keys, and not the machine’s 模型库 or 插件', () => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const said = rail('canvas', {
+    contributions: {
+      entries: [
+        ...APP_COMMANDS.map((c) => ({ ...app, kind: 'commands', id: c.id, data: c })),
+        ...APP_MENUS.map((m, i) => ({ ...app, kind: 'menus', id: String(i), data: m })),
+      ],
+    },
+  }).said()
+  expect(['引擎与平台', '模型库', '插件'].map((place) => said.some((name) => name.startsWith(place)))).toEqual([true, false, false])
+})
+
 it('a page started after the 模型库 was left at 发现 opens it at 发现 again', async () => {
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
   let started: Store | undefined

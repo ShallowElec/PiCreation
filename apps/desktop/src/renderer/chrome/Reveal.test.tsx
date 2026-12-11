@@ -102,3 +102,33 @@ it("本机连接's port is marked in a browser and is a field in the desktop app
   expect(desktop.tagged('button')).toEqual([])
   expect(desktop.tagged('input').map((i) => i['aria-label'])).toEqual(['本机端口'])
 })
+
+it('检查更新 in a desktop window on a server is marked as not checked there, not as needing the desktop app', async () => {
+  vi.resetModules()
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: { kernel: 'server' } })
+  const { mount } = await import('../fakeDom')
+  const server = mount(await about())
+  const marked = server.tagged('button').filter((b) => b['aria-disabled'] === 'true')
+  expect(marked.map((b) => [b['aria-label'], b['data-tip']])).toEqual([['检查更新', '不支持：连着服务器时不检查更新，回到本机再检查']])
+})
+
+it.each([
+  ['in a browser', {}],
+  ['in a desktop window', { picreationShell: { kernel: 'server' } }],
+])("a server's page leaves 本机连接 out of 通用 %s", async (_, given) => {
+  vi.resetModules()
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, ...given })
+  const [{ mount }, { General }, { Store }] = await Promise.all([import('../fakeDom'), import('./settings/General'), import('../store')])
+  const session = {
+    runs: [],
+    principal: { scopes: ['view', 'own', 'admin'] },
+    preferences: {},
+    app: { name: 'PiCreation', version: '1.0.0' },
+    project: { dir: '/projects/灯塔' },
+    server: { name: '机房', role: 'owner' },
+  }
+  const general = mount(<General store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  await general.settle()
+  expect(general.text()).toContain('软件更新')
+  expect(general.text()).not.toContain('本机连接')
+})

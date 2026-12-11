@@ -784,7 +784,8 @@ export const EVENTS = {
   /** Problems the kernel hit on its own, such as a failed save, in words for the user. */
   error: machine<string>('view'),
   backend: person<BackendInfo>('view'),
-  plugins: person<Plugins>('admin'),
+  /** The plugins; whoever may not run the machine hears only those they key themselves, with their own keys (`personal.ts`). */
+  plugins: person<Plugins>('own'),
   /** Everything the app and the plugins declare, after the plugins were (re)loaded. */
   contributions: machine<ContributionsState>('view'),
   /** The app's runtimes; it needs `admin`, as their calls do, and names where each is on the kernel's machine. */

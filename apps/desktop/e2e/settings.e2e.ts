@@ -9,7 +9,7 @@ import { cameraOf, launch, makePicture, node, stillCamera, test } from './app'
 const PLACES: [string, string[]][] = [
   ['模型库', ['模型', '下载', '发现']],
   ['引擎与平台', []],
-  ['设置', ['通用', '画布与输入', '外观与动画', '新图片默认值', '快捷键', '网络', 'Agent']],
+  ['设置', ['通用', '画布与输入', '外观与动画', '新图片默认值', '快捷键', '网络', 'Agent', '外部 Agent']],
 ]
 
 test('every place opens from its icon, and every section of it from its side list with its heading', async () => {
@@ -245,9 +245,8 @@ test('a search for 访问令牌 finds the external agents’ tokens, and choosin
     const hits = place.getByRole('list', { name: '搜索结果' })
     await expect(hits.getByRole('button', { name: /^新建访问令牌/ })).toBeVisible()
     await hits.getByRole('button', { name: /^已发出的令牌/ }).click()
-    const plugins = window.getByRole('region', { name: '插件' })
-    await expect(plugins.getByRole('heading', { level: 2, name: '外部 Agent' })).toBeVisible()
-    await expect(plugins.getByRole('heading', { level: 3, name: '已发出的令牌' })).toBeInViewport()
+    await expect(place.getByRole('heading', { level: 2, name: '外部 Agent' })).toBeVisible()
+    await expect(place.getByRole('heading', { level: 3, name: '已发出的令牌' })).toBeInViewport()
   } finally {
     await app.close()
   }

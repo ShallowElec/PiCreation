@@ -48,7 +48,6 @@ const HOMES = new Map<string, Away>([
   ['engine', 'engines'],
   ['plugins', 'plugins'],
   ['catalog', 'plugins'],
-  ['external-agents', 'plugins'],
   ['members', 'members'],
   ['queue', 'members'],
   ['server', 'members'],
