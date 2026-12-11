@@ -110,7 +110,7 @@ it('finds a picture not made yet by the words of the text that gives it its desc
   const edge = { id: 'e', from: { node: 'note', port: TEXT_OUT }, to: { node: 'fed', port: PROMPT } }
   const doc = { nodes: { ...DOC.nodes, note, fed }, edges: { e: edge } }
   const hits = search('snow', { doc, models: MODELS, now: NOW })
-  expect(hits.map((h) => [h.node, h.match]).sort()).toEqual([
+  expect(hits.map((h) => [h.node, h.match?.text]).sort()).toEqual([
     ['fed', '提示词：misty snow at dusk'],
     ['note', '提示词：misty snow at dusk'],
   ])
@@ -140,10 +140,10 @@ it('says which result matched and where', () => {
   const [seed] = search('seed:41', { doc: DOC, models: MODELS, now: NOW })
   expect(seed).toMatchObject({ node: 'lighthouse', result: 0, why: ['种子：41'] })
   const [text] = search('dawn model:flux', { doc: DOC, models: MODELS, now: NOW })
-  expect([text?.match, text?.why]).toEqual(['提示词：misty forest at dawn', ['模型：FLUX.1 Dev']])
+  expect([text?.match?.text, text?.why]).toEqual(['提示词：misty forest at dawn', ['模型：FLUX.1 Dev']])
   // Named by its description, it says the description, not the name the list shows anyway.
   const [named] = search('mountain', { doc: DOC, models: MODELS, now: NOW })
-  expect(named?.match).toBe('提示词：mountain')
+  expect(named?.match?.text).toBe('提示词：mountain')
 })
 
 const LONG =
@@ -170,5 +170,5 @@ it.each([
   ],
 ])('a hit shows %s', (_, query, prompt, why) => {
   const doc = { nodes: { p: picture('p', recipe(prompt), []) }, edges: {} }
-  expect(search(query, { doc, models: [], now: NOW })[0]?.match).toBe(`提示词：${why}`)
+  expect(search(query, { doc, models: [], now: NOW })[0]?.match?.text).toBe(`提示词：${why}`)
 })

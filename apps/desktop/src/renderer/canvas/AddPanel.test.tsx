@@ -41,7 +41,7 @@ function panel(recentAdds?: string[]) {
       store={page(recentAdds)}
       from={{ from: 'canvas' }}
       at={{ x: 0, y: 0 }}
-      room={{ w: 1600, h: 900 }}
+      room={{ x: 0, y: 0, w: 1600, h: 900 }}
       solo={null}
       canEdit={() => true}
       close={() => closed++}
@@ -106,6 +106,34 @@ it.each([
   const preventDefault = vi.fn()
   await shown.fire('mousedown', name, { button: 0, preventDefault })
   expect(preventDefault).toHaveBeenCalledTimes(kept ? 1 : 0)
+})
+
+// The inspector rests from x 1260; a wire was let go 230 px right of its picture, whose card ends at x 770.
+it.each([
+  ['beside the picture its wire came from', { x: 400, y: 200, w: 370, h: 500 }],
+  ['further from the picture its wire came from', { x: 100, y: 200, w: 370, h: 500 }],
+])('the add panel and its preview stay left of the inspector and off the card %s', (_, source) => {
+  const room = { x: 64, y: 56, w: 1180, h: 836 }
+  const shown = mount(
+    <AddPanel
+      store={page()}
+      from={{ from: 'output', node: 'p' }}
+      at={{ x: 1000, y: 300 }}
+      room={room}
+      source={source}
+      solo={null}
+      canEdit={() => true}
+      close={() => undefined}
+      pick={() => undefined}
+    />,
+  )
+  const px = (style: Record<string, unknown> | undefined, side: string) => (style ? parseFloat(String(style[side])) : null)
+  const panel = { x: px(shown.styleOf('add-panel'), 'left') ?? 0, y: px(shown.styleOf('add-panel'), 'top') ?? 0, w: 340, h: 460 }
+  const left = px(shown.styleOf('add-about'), 'left')
+  const preview = left === null ? null : { x: panel.x + left, y: panel.y, w: 260, h: 460 }
+  const crosses = (r: { x: number; y: number; w: number; h: number }) =>
+    r.x + r.w > room.x + room.w || (r.x < source.x + source.w && source.x < r.x + r.w)
+  expect([crosses(panel), !!preview && crosses(preview)]).toEqual([false, false])
 })
 
 it('a right-click menu does what its entry says once, and closes', async () => {

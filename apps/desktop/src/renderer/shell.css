@@ -1711,6 +1711,13 @@ input.number {
   color: var(--sr-t3);
 }
 
+/* The query's words in it stand out by weight and the hit's own text colour, not a highlighter's block. */
+.flyout .hit-match mark {
+  background: none;
+  color: var(--sr-t1);
+  font-weight: 600;
+}
+
 .icon-button .mark {
   position: absolute;
   right: 0;

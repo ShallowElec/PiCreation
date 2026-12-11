@@ -30,7 +30,7 @@ import {
   taskBlocker,
   type StepKinds,
 } from '../EditLayer'
-import { besides, bounds, cardRoom, clearOf, freeOf, inspectorRest, pictureFootprint, writable } from '../geometry'
+import { besides, bounds, cardFootprint, cardRoom, clearOf, freeOf, inspectorRest, pictureFootprint, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
@@ -119,6 +119,8 @@ interface EditMode {
   itemsRef: RefObject<ReadonlyMap<string, Picture>>
   items: readonly Picture[]
   byId: ReadonlyMap<string, Picture>
+  /** Where node `id`, a picture, another card or a frame, rests on the canvas; null when it is not drawn. */
+  restOf(id: string): Rect | null
   /** The one selected picture, if what is selected is one picture. */
   solo: string | null
   /** Where the new picture being written will be, while one is. */
@@ -133,7 +135,7 @@ interface EditMode {
 
 /** What a picture can be asked to do from its card and its bar: run, vary, open its depth, be edited or drawn from. */
 export function useEditMode(m: EditMode) {
-  const { store, view, state, rootRef, itemsRef, items, byId, solo, ghost, still, setSelection, startDraft, steps } = m
+  const { store, view, state, rootRef, itemsRef, items, byId, restOf, solo, ghost, still, setSelection, startDraft, steps } = m
   const { editing, editingRef, setEditing } = state
 
   const actions: NodeActions = useMemo(
@@ -388,10 +390,12 @@ export function useEditMode(m: EditMode) {
     if (!sightAsked) return
     store.set({ bringIntoSight: null })
     const root = rootRef.current
+    // A text, another card or a frame added out of sight comes the same way, with what it draws round it.
     const box = bounds(
       sightAsked.ids.flatMap((id) => {
         const picture = byId.get(id)
-        return picture ? [pictureFootprint(picture.rect)] : []
+        const rest = picture?.rect ?? restOf(id)
+        return rest ? [picture ? pictureFootprint(rest) : cardFootprint(rest)] : []
       }),
     )
     if (!root || !box) return
@@ -409,7 +413,7 @@ export function useEditMode(m: EditMode) {
     const free = line && freeOf(beside, [{ x: line.x - g, y: line.y - g, w: line.w + 2 * g, h: line.h + 2 * g }])
     const next = free && free.w > 0 && free.h > 0 ? writable(shown, cam, free, null, g, 0) : writable(shown, cam, beside, line, g, 0)
     if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 360)
-  }, [sightAsked, store, rootRef, byId, view])
+  }, [sightAsked, store, rootRef, byId, restOf, view])
 
   return { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, chooseStepBy, holdCompare, moveChosen, drawFrom }
 }

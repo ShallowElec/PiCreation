@@ -1,9 +1,11 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { TEXT } from '@picreation/kernel/shared/text'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
+import { search } from '../canvas/search'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { SearchPanel } from './SearchPanel'
+import { MatchLine, SearchPanel } from './SearchPanel'
 
 // The page in a browser: its modules read the window and location at import. React checks the window for a focused
 // iframe on each commit, and `act` warns unless told it runs in a test.
@@ -16,9 +18,13 @@ vi.hoisted(() => {
 
 const FIELD = '搜索图片和文本'
 
+const text = (id: string, words: string) => ({ id, type: TEXT, position: { x: 0, y: 0 }, params: { name: id, text: words } })
+
+/** The view the search says how far it reaches over. */
+const view = () => ({ insets: { bottomRight: { w: 0, h: 0 }, inspector: false, left: 0 } })
+
 /** A project of two texts that both say fox. */
 function page() {
-  const text = (id: string, words: string) => ({ id, type: TEXT, position: { x: 0, y: 0 }, params: { name: id, text: words } })
   const session = {
     document: { nodes: { a: text('a', 'a red fox'), b: text('b', 'a fox in snow') }, edges: {} },
     runs: [],
@@ -33,9 +39,17 @@ function page() {
 
 it('the search closes after an arrow key chose a hit, and the page stays', async () => {
   const store = page()
-  const shown = mount(<SearchPanel store={store} close={() => undefined} label="搜索" field={{ current: null }} style={{}} />)
+  const shown = mount(<SearchPanel store={store} view={view()} close={() => undefined} label="搜索" field={{ current: null }} style={{}} />)
   await shown.type(FIELD, 'fox')
   await shown.press(FIELD, 'ArrowDown')
   shown.show(<p>画布</p>)
   expect(shown.text()).toBe('画布')
+})
+
+it('the hit for golden marks golden in the words it was found by', () => {
+  const doc = { nodes: { t: text('t', 'a cinematic golden light') }, edges: {} }
+  const [hit] = search('golden', { doc, models: [], now: 0 })
+  expect(hit?.match && renderToStaticMarkup(<MatchLine match={hit.match} />)).toBe(
+    '<span class="hit-match">提示词：a cinematic <mark>golden</mark> light</span>',
+  )
 })

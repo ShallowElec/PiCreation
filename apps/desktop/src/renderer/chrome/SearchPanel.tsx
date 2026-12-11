@@ -9,9 +9,10 @@
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, stillOf } from '@picreation/kernel/shared/image'
 import { readText } from '@picreation/kernel/shared/text'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { TILES } from '../canvas/AddPanel'
 import { search, type Hit } from '../canvas/search'
+import type { View } from '../canvas/view'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
 import { useStore, type Store } from '../store'
@@ -44,14 +45,28 @@ export function useSearchHits(store: Store): Hit[] | null {
   return useMemo(() => (query.trim() ? search(query, { doc, models, now: Date.now() }) : null), [query, doc, models])
 }
 
+/** The line a hit was found by, its words found marked. */
+export function MatchLine({ match: { text, from, to } }: { match: NonNullable<Hit['match']> }) {
+  return (
+    <span className="hit-match">
+      {text.slice(0, from)}
+      <mark>{text.slice(from, to)}</mark>
+      {text.slice(to)}
+    </span>
+  )
+}
+
 export function SearchPanel({
   store,
+  view,
   close,
   label,
   field,
   style,
 }: {
   store: Store
+  /** Where it says how far it reaches over the canvas from the left, so a hit the camera glides to is shown right of it. */
+  view: Pick<View, 'insets'>
   close: () => void
   /** The row item's label, with its key. */
   label: string
@@ -73,6 +88,17 @@ export function SearchPanel({
   }, [chosen])
   // Closed, it lets every picture back.
   useEffect(() => () => store.set({ search: '' }), [store])
+  const root = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const parts = [root.current?.querySelector('.search-box'), root.current?.querySelector('.flyout')]
+    view.insets.left = Math.max(0, ...parts.map((el) => el?.getBoundingClientRect().right ?? 0))
+  })
+  useEffect(
+    () => () => {
+      view.insets.left = 0
+    },
+    [view],
+  )
   const shown = hits?.slice(0, SHOWN) ?? []
   const go = (hit: Hit) => store.set({ showNode: hit.node })
   const ask = (next: string) => {
@@ -107,7 +133,7 @@ export function SearchPanel({
     }
   }
   return (
-    <div className="search" style={style}>
+    <div ref={root} className="search" style={style}>
       <button className="icon-button on" aria-label={label} data-tip={label} aria-expanded onClick={close}>
         <icon.Search />
       </button>
@@ -172,7 +198,7 @@ export function SearchPanel({
                   )}
                   <b>{p?.name ?? text?.name}</b>
                   <span className="hit-why">
-                    {hit.match && <span className="hit-match">{hit.match}</span>}
+                    {hit.match && <MatchLine match={hit.match} />}
                     {hit.why.map((why) => (
                       <Chip key={why}>{why}</Chip>
                     ))}

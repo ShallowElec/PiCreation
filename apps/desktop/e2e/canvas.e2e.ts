@@ -2241,6 +2241,37 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
   }
 })
 
+test('the toolbar of a cell in the top row of a grid keeps off the grid’s name', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '海边的灯塔')
+    await expect(node(window, '海边的灯塔')).toBeVisible()
+    const bar = inspectorOf(window)
+    await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
+    await bar.getByRole('button', { name: '参数网格', exact: true }).click()
+    await bar.getByLabel('横轴的值').fill('3, 5')
+    await bar.locator('[data-tip="纵轴参数"]').click()
+    await window.getByRole('menuitemradio', { name: '种子' }).click()
+    await bar.getByLabel('纵轴的值').fill('1, 2')
+    await bar.getByRole('button', { name: '生成网格' }).click()
+    await expect(node(window, 'CFG 3 种子 1')).toBeVisible({ timeout: 20_000 })
+    // Everything in the window, then a step further out, so there is room above the grid for the toolbar.
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Shift+Digit1')
+    await stillCamera(window)
+    await window.getByRole('button', { name: /^缩小/ }).click()
+    await stillCamera(window)
+    await node(window, 'CFG 3 种子 1').click()
+    const toolbar = window.locator('.toolbar2d-pill')
+    await expect(toolbar).toBeVisible()
+    await stillCamera(window)
+    expect(overlap(await toolbar.boundingBox(), await window.locator('.frame .frame-name').boundingBox())).toBe(false)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a sweep of one model at two 质量 levels lands as two pictures named by their level', async () => {
   const app = await launch()
   try {

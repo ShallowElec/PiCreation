@@ -68,6 +68,8 @@ describe('toolbarSpot', () => {
       [asDrawn({ x: 500, y: 200, w: 320, h: 120 }, 180, false)],
       { x: 560, y: 712 },
     ],
+    // A frame's name, 23 px high, from 330 to 353, which the toolbar centred above would cover.
+    ['above the name of a frame there, still over the selection', card, [{ x: 480, y: 330, w: 150, h: 23 }], { x: 560, y: 282 }],
     ['below the selection when above would leave the window', { ...card, y: 60 }, [], { x: 560, y: 372 }],
     ['inside the window when the selection runs off its side', { ...card, x: 1500 }, [], { x: 1384, y: 352 }],
     ['at the window’s top, over the selection, when below does not fit either', { x: 500, y: 40, w: 320, h: 900 }, [], { x: 560, y: 56 }],

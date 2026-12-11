@@ -14,7 +14,7 @@ function fakeView({ later = false } = {}) {
   const view = {
     camera: { x: 0, y: 0, z: 1 } as Camera,
     viewport: { w: 1000, h: 800 },
-    insets: { bottomRight: { w: 0, h: 0 }, inspector: false as boolean },
+    insets: { bottomRight: { w: 0, h: 0 }, inspector: false as boolean, left: 0 },
     pulses: [] as string[],
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -94,6 +94,28 @@ it.each<[string, boolean, { inspector?: boolean }, Camera]>([
   view.insets.inspector = open
   nav.goTo(A, o)
   expect(view.camera).toEqual(camera)
+})
+
+it('a fit shows what it goes to right of a panel open at the left edge', () => {
+  const { view, nav } = setup()
+  view.insets.left = 460
+  nav.goTo(A)
+  const z = view.camera.z
+  expect({ left: view.camera.x + A.x * z, right: view.camera.x + (A.x + A.w) * z }).toEqual({ left: 580, right: 880 })
+})
+
+// The search panel reaches to x 444; a hit is shown with 200 px round it and the inspector opening, 336 px wide.
+it.each<[string, number, number, boolean]>([
+  ['right of the panel with less padding in a 1280 px window', 1280, 0.78125, true],
+  ['right of the panel at half size, where it still reads, in a 1100 px window', 1100, 0.5, true],
+  ['over the panel rather than at under half size in a 900 px window', 900, 0.88125, false],
+])('a fit by a left panel stays readable: %s', (_, w, z, clear) => {
+  const { view, nav } = setup()
+  view.viewport = { w, h: 800 }
+  view.insets.left = 444
+  nav.goTo({ x: 0, y: 0, w: 320, h: 200 }, { pad: 200, maxZoom: 1.5, inspector: true })
+  expect(view.camera.z).toBeCloseTo(z)
+  expect(view.camera.x >= 444).toBe(clear)
 })
 
 describe('camera history', () => {
