@@ -66,8 +66,45 @@ export function lines(
   ]
 }
 
+/** The pictures in each open frame, by frame. */
+type Grids = ReadonlyMap<string, readonly string[]>
+
+/**
+ * Lines that run into a grid as one wire, `id`: one source's, in one role, into every picture of `frame`, a frame
+ * holding two or more, from outside it.
+ */
+interface Bundle {
+  id: string
+  frame: string
+  lines: Line[]
+}
+
+/**
+ * The bundles among `lines`. A source feeding a grid feeds each cell alike, and a wire into each, routed one by one
+ * through the grid's rows, ran over the other cells' ports and titles: at 3×2 they could not be told apart.
+ */
+function bundles(lines: readonly Line[], grids: Grids, rectOf: (id: string) => Rect | null): Bundle[] {
+  const frameOf = new Map([...grids].flatMap(([frame, cells]) => (cells.length > 1 ? cells.map((c) => [c, frame] as const) : [])))
+  const groups = new Map<string, { frame: string; lines: Line[] }>()
+  for (const line of lines) {
+    const frame = line.real ? frameOf.get(line.to) : undefined
+    if (!frame) continue
+    const key = `${line.ends[0]} ${line.role} ${frame}`
+    groups.set(key, { frame, lines: [...(groups.get(key)?.lines ?? []), line] })
+  }
+  return [...groups].flatMap(([key, { frame, lines: group }]) => {
+    const fed = new Set(group.map((l) => l.to))
+    const box = rectOf(frame)
+    const source = rectOf(group[0]!.ends[0])
+    const within = !!box && !!source && holds(box, { x: source.x + source.w / 2, y: source.y + source.h / 2 })
+    return !within && grids.get(frame)?.every((c) => fed.has(c)) ? [{ id: `grid ${key}`, frame, lines: group }] : []
+  })
+}
+
 /** World px from a card's edge to its ports' centres. */
 const PORT_OUT = 14
+/** World px from a port's centre to the outer edge of the box its card draws with its ports (`withPorts`). */
+const PORT_EDGE = CARD_CHROME.left - PORT_OUT
 /** World px between the centres of two input ports. */
 const PORT_GAP = 32
 /** Screen px within which a wire being dragged snaps to a port it may take. */
@@ -167,8 +204,11 @@ export interface Around {
  * the window, and a U under a card below ran through that card. Measuring what the cards draw costs a look at the page,
  * so only a wire that runs back asks for its ends.
  */
-export function wireBetween(from: Rect, to: Rect, role: Socket, around: Around): Path {
-  const [a, b] = [outputPort(from), inputPort(to, role)]
+export const wireBetween = (from: Rect, to: Rect, role: Socket, around: Around): Path =>
+  wireTo(outputPort(from), inputPort(to, role), around)
+
+/** The wire from output port `a` to `b`, a card's input port or the edge of a grid, routed as `wireBetween` says. */
+function wireTo(a: Point, b: Point, around: Around): Path {
   if (b.x >= a.x) {
     const s = wireCurve(a, b)
     // The cards at the ends hold the ports the S starts and ends at; those it may run past are the others.
@@ -204,6 +244,9 @@ function route(a: Point, b: Point, level: number, down: boolean, ends: readonly 
   const boxes = [...ends, ...around.cardsIn(reach)].map(withPorts)
   const near = (moved: number, from: number, i: number) => i < ends.length || Math.abs(moved - from) <= DETOUR
   // Moving one leg on lengthens the others, which may then meet a card, so they are checked again until none moves.
+  // Where a card the stub runs across leaves a gap by the port, the side turns in the middle of it, as between the
+  // columns of a grid, whose cards stand closer than BEND.
+  const [gapOut, gapIn] = [(r: Rect) => (a.x + PORT_EDGE + r.x) / 2, (r: Rect) => (r.x + r.w + b.x - PORT_EDGE) / 2]
   for (let round = 0; round < ROUTES; round++) {
     let moved = false
     for (const [i, r] of boxes.entries()) {
@@ -211,9 +254,15 @@ function route(a: Point, b: Point, level: number, down: boolean, ends: readonly 
       if (meets(r, [right, right], [a.y, across]) && !meets(r, [right, right], [a.y, a.y]) && near(r.x + r.w + UNDER, a.x + BEND, i)) {
         right = r.x + r.w + UNDER
         moved = true
+      } else if (meets(r, [right, right], [a.y, across]) && r.x - (a.x + PORT_EDGE) > 2 * CLEAR && gapOut(r) < right) {
+        right = gapOut(r)
+        moved = true
       }
       if (meets(r, [left, left], [b.y, across]) && !meets(r, [left, left], [b.y, b.y]) && near(r.x - UNDER, b.x - BEND, i)) {
         left = r.x - UNDER
+        moved = true
+      } else if (meets(r, [left, left], [b.y, across]) && b.x - PORT_EDGE - (r.x + r.w) > 2 * CLEAR && gapIn(r) > left) {
+        left = gapIn(r)
         moved = true
       }
       const past = down ? r.y + r.h + UNDER : r.y - UNDER
@@ -230,10 +279,35 @@ function route(a: Point, b: Point, level: number, down: boolean, ends: readonly 
 /** Whether point `p` lies in box `r`. */
 const holds = (r: Rect, p: Point): boolean => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
 
-/** Whether curve `c` comes within CLEAR of box `r`, at any of the points it is cut into. */
+/**
+ * Whether curve `c` comes within CLEAR of box `r`, along the straight pieces it is cut into: a steep S steps farther
+ * between its points than a frame's name is tall.
+ */
 function crosses(c: Curve, r: Rect): boolean {
   const near = { x: r.x - CLEAR, y: r.y - CLEAR, w: r.w + 2 * CLEAR, h: r.h + 2 * CLEAR }
-  return Array.from({ length: PIECES + 1 }, (_, i) => along(c, i / PIECES)).some((p) => holds(near, p))
+  const points = Array.from({ length: PIECES + 1 }, (_, i) => along(c, i / PIECES))
+  return points.some((p, i) => i > 0 && cuts(points[i - 1]!, p, near))
+}
+
+/** Whether the straight piece from `p` to `q` comes into box `r`, as the piece is clipped to it (Liang–Barsky). */
+function cuts(p: Point, q: Point, r: Rect): boolean {
+  let [from, to] = [0, 1]
+  const [dx, dy] = [q.x - p.x, q.y - p.y]
+  for (const [k, room] of [
+    [-dx, p.x - r.x],
+    [dx, r.x + r.w - p.x],
+    [-dy, p.y - r.y],
+    [dy, r.y + r.h - p.y],
+  ] as const) {
+    if (k === 0) {
+      if (room < 0) return false
+      continue
+    }
+    if (k < 0) from = Math.max(from, room / k)
+    else to = Math.min(to, room / k)
+    if (from > to) return false
+  }
+  return true
 }
 
 /** Card box `r` with the ports that hang out of either side of it. */
@@ -300,19 +374,30 @@ function pointOn(p: Path, t: number): Point {
 
 export const wireMiddle = (p: Path): Point => pointOn(p, 0.5)
 
-/** Where along a wire its label may sit: from its middle out to a fifth of the way from either end, nearest first. */
-const LABEL_AT = [0.5, ...Array.from({ length: 15 }, (_, i) => [0.48 - i * 0.02, 0.52 + i * 0.02]).flat()]
+/** Where along a wire its label may sit: from its middle out to either end, nearest first. */
+const LABEL_AT = [0.5, ...Array.from({ length: 24 }, (_, i) => [0.48 - i * 0.02, 0.52 + i * 0.02]).flat()]
 
 /**
  * Where on wire `c` its label, `pad` world px out from its middle each way, goes: the point nearest the middle where it
- * covers none of `cards`, the boxes the cards near it draw, with their ports hanging out of either side, so it sits on a
- * stretch of the wire that shows (wires run under the cards) and never on a title or a control; else the middle.
+ * covers the least of `cards`, the boxes the cards near it draw, with their ports hanging out of either side, so it sits
+ * on a stretch of the wire that shows (wires run under the cards) and not on a title or a control. A wire threading a
+ * grid may have no stretch quite clear; there the label still covers as little as it can, rather than the middle,
+ * which may be a title.
  */
 export function labelSpot(c: Path, cards: readonly Rect[], pad: { x: number; y: number }): Point {
   const boxes = cards.map(withPorts)
-  const clear = (p: Point) => !boxes.some((b) => intersects({ x: p.x - pad.x, y: p.y - pad.y, w: 2 * pad.x, h: 2 * pad.y }, b))
-  return LABEL_AT.map((t) => pointOn(c, t)).find(clear) ?? wireMiddle(c)
+  const covered = (p: Point) => {
+    const label = { x: p.x - pad.x, y: p.y - pad.y, w: 2 * pad.x, h: 2 * pad.y }
+    return boxes.reduce((sum, b) => sum + overlap(label, b), 0)
+  }
+  const spots = LABEL_AT.map((t) => pointOn(c, t))
+  const cover = spots.map(covered)
+  return spots[cover.indexOf(Math.min(...cover))]!
 }
+
+/** The area boxes `a` and `b` share. */
+const overlap = (a: Rect, b: Rect): number =>
+  Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
 
 /** A box the wire lies within: it never leaves the box round its ends and control points. */
 function curveBox(c: Path): Rect {
@@ -418,8 +503,10 @@ export interface WireState {
   rectOf(id: string): Rect | null
   /** The box node `id` draws now, its title and its prompt or control row with its media, as `rectOf` has it. */
   boxOf(id: string): Rect | null
-  /** The boxes the cards draw now that may reach into world box `area`. */
+  /** The boxes the cards draw now that may reach into world box `area`, and the frames' names there. */
   cardsIn(area: Rect): Rect[]
+  /** The pictures in each open frame: a source wired into all of one's, two or more, runs into it as one wire. */
+  grids: Grids
   /** The selected nodes, whose wires are lit. */
   selected: ReadonlySet<string>
   /** The wire selected, lit too. */
@@ -432,6 +519,13 @@ export interface WireState {
   flowing: ReadonlySet<string>
   /** Whether a wire being dragged springs to a port it snaps to; while nothing may move, it jumps there. */
   springs: boolean
+}
+
+/** A wire as painted: a line's, or a grid's one wire (`line` then stands for it), into `cells`. */
+interface Drawn {
+  line: Line
+  curve: Path
+  cells?: readonly string[]
 }
 
 /** The colours a wire is drawn in, from the page's tokens. */
@@ -453,6 +547,7 @@ export class Wires {
     rectOf: () => null,
     boxOf: () => null,
     cardsIn: () => [],
+    grids: new Map(),
     selected: new Set(),
     wire: null,
     drawing: () => null,
@@ -461,6 +556,8 @@ export class Wires {
     springs: false,
   }
   private hovered: string | null = null
+  /** The card the pointer is over: a grid's cells show their own wires while it is their source or one of them. */
+  private card: string | null = null
   /**
    * The port the wire being dragged snapped to last, `target port`, where its end was then and when: the end springs
    * from there. Null while it is not snapped.
@@ -496,14 +593,36 @@ export class Wires {
     return () => this.listeners.delete(listener)
   }
 
-  /** The document's wires and the draft's, each between its ends as drawn now. */
-  private drawn(): { line: Line; curve: Path }[] {
-    const { lines, rectOf } = this.state
-    return lines.map((line) => {
-      const a = rectOf(line.ends[0]) ?? line.a
-      const b = line.real ? (rectOf(line.ends[1]) ?? line.b) : line.b
-      return { line, curve: wireBetween(a, b, line.role, this.around(line.ends[0], a, line.real ? line.ends[1] : null, b)) }
+  /**
+   * The document's wires and the draft's, each between its ends as drawn now. The lines into a grid run as one wire to
+   * its frame's left edge, level with their role's port, with the cells' ports showing they are fed; each cell's own
+   * shows while their source or one of the cells is hovered or selected, or one of them is the wire hovered or selected.
+   */
+  private drawn(): Drawn[] {
+    const { lines, rectOf, selected, wire } = this.state
+    const near = (id: string) => id === this.card || selected.has(id)
+    // One of them hovered keeps them showing as the pointer leaves the card for that wire, to pick it.
+    const closed = bundles(lines, this.state.grids, rectOf).filter(
+      (b) => !b.lines.some((l) => near(l.from) || near(l.ends[0]) || near(l.to) || l.id === wire || l.id === this.hovered),
+    )
+    const hidden = new Set(closed.flatMap((b) => b.lines.map((l) => l.id)))
+    const trunks = closed.flatMap(({ id, frame, lines: [first, ...rest] }): Drawn[] => {
+      const box = rectOf(frame)
+      if (!first || !box) return []
+      const a = rectOf(first.ends[0]) ?? first.a
+      const edge = { x: box.x, y: box.y + box.h / 2 + (slot(first.role) - 1) * PORT_GAP }
+      const line = { ...first, id, to: frame, ends: [first.ends[0], frame] as const }
+      const curve = wireTo(outputPort(a), edge, this.around(first.ends[0], a, frame, box))
+      return [{ line, curve, cells: [first, ...rest].map((l) => l.to) }]
     })
+    return lines
+      .filter((line) => !hidden.has(line.id))
+      .map((line): Drawn => {
+        const a = rectOf(line.ends[0]) ?? line.a
+        const b = line.real ? (rectOf(line.ends[1]) ?? line.b) : line.b
+        return { line, curve: wireBetween(a, b, line.role, this.around(line.ends[0], a, line.real ? line.ends[1] : null, b)) }
+      })
+      .concat(trunks)
   }
 
   /** What a wire between `from` on `a` and `to` (none for the draft's) on `b` routes round, as the cards draw now. */
@@ -549,11 +668,12 @@ export class Wires {
     const flow = FLOW * (1 - (performance.now() % FLOW_MS) / FLOW_MS)
     const drawing = this.state.drawing()
     const drawn = this.drawn()
-    for (const { line, curve } of drawn) {
+    for (const { line, curve, cells = [line.to] } of drawn) {
       if (line.id === drawing?.rewire || !intersects(curveBox(curve), seen)) continue
       const lit = this.lit(line)
       stroke(curve, `oklch(${lit ? tokens.lit : tokens.rest} ${roleHue[line.role]})`, lit ? 2.5 : 1.5, line.real ? [] : [6, 5])
-      if (line.real && this.state.flowing.has(line.to)) stroke(curve, `oklch(${tokens.lit} ${roleHue[line.role]})`, 3, [0, FLOW], flow)
+      if (line.real && cells.some((id) => this.state.flowing.has(id)))
+        stroke(curve, `oklch(${tokens.lit} ${roleHue[line.role]})`, 3, [0, FLOW], flow)
     }
     const from = drawing && this.state.rectOf(drawing.from)
     const target = drawing?.target && this.state.rectOf(drawing.target)
@@ -605,8 +725,9 @@ export class Wires {
     const world = toWorld(this.camera, p)
     const reach = WIRE_HIT / this.camera.z
     let best: { id: string; d: number } | null = null
-    for (const { line, curve } of this.drawn()) {
-      if (!line.real) continue
+    // A grid's one wire is no line of the document's to pick; its cells' own show from the cards.
+    for (const { line, curve, cells } of this.drawn()) {
+      if (!line.real || cells) continue
       const box = curveBox(curve)
       if (!intersects({ x: box.x - reach, y: box.y - reach, w: box.w + 2 * reach, h: box.h + 2 * reach }, { ...world, w: 0, h: 0 }))
         continue
@@ -625,6 +746,13 @@ export class Wires {
     const hovered = p && this.at(p)
     if (hovered === this.hovered) return
     this.hovered = hovered
+    this.changed()
+  }
+
+  /** The pointer is over card `id`, or over none (null). */
+  hoverCard(id: string | null): void {
+    if (id === this.card) return
+    this.card = id
     this.changed()
   }
 
