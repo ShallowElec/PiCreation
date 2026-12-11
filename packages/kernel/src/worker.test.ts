@@ -666,7 +666,9 @@ it('logs a machine connecting as news, which leaves the count of unseen warnings
       expect(machines.find((m) => m.id === machine.id)?.state.state).toBe('connected')
     })
     const logs = await kernel.logs()
-    expect(logs.entries.filter((e) => e.message.includes('机房')).map((e) => [e.level, e.message])).toEqual([['info', '已连接「机房」']])
+    expect(logs.entries.filter((e) => e.message.includes('机房')).map((e) => [e.level, e.message])).toEqual([
+      ['info', `machine 机房 (${machine.id}): connected`],
+    ])
     expect(logs.unseen).toBe(unseen)
   } finally {
     await kernel.close()

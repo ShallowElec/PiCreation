@@ -777,9 +777,9 @@ it('writes each connect, drop, reconnect and stop of a machine to the log once, 
     await reaches(c, machine.id, 'stopped')
     const named = `machine 机房 (${machine.id}): `
     expect(c.logs).toEqual([
-      '已连接「机房」',
+      `${named}connected`,
       expect.stringContaining(`${named}the connection went: `),
-      '已重新连接「机房」',
+      `${named}reconnected`,
       `${named}the connection went as its worker was shutting the machine down: stopped`,
     ])
     expect(c.logs.join('\n')).not.toContain(new URL(relay.url).host)
