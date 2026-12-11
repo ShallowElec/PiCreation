@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { newHome, test } from './app'
+import { catalogIn, newHome, test } from './app'
 
 // The browser is Chrome, launched once for the file by Playwright's worker-scoped `browser` (see browser.e2e.ts). The
 // gateway's pages are posted by the browser itself here: a test that sends the form with a hand-made `Origin` never sees
@@ -19,11 +19,13 @@ const HOME = /\/p\/[0-9a-f]{16}\/$/
  * a test that times out never stops it.
  */
 function startServer(): Promise<{ url: string; link: string; code: string; stop(): Promise<void> }> {
+  const home = newHome()
   const gateway: ChildProcess = spawn(
     process.execPath,
     [
       join(workspace, 'packages/kernel/dist/cli.js'),
-      ...['serve', '--root', newHome(), '--port', '0', '--tls', 'none', '--name', '测试服务器', '--owner-name', '阿明'],
+      ...['serve', '--root', home, '--port', '0', '--tls', 'none', '--name', '测试服务器', '--owner-name', '阿明'],
+      ...['--plugin-catalog', catalogIn(home)],
     ],
     { stdio: ['ignore', 'pipe', 'inherit'], detached: process.platform !== 'win32' },
   )
