@@ -14,7 +14,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'nod
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Contributions } from './contributions'
-import { classifyFile, classifyFolder, familyOrder, type Family, type Part } from './classify'
+import { classifyFile, classifyFolder, configuredComponents, familyOrder, type Family, type Part } from './classify'
 import { writeAtomic } from './project'
 import {
   cardSchema,
@@ -79,7 +79,10 @@ export interface About extends Omit<Marks, 'kind' | 'architecture'> {
   lacks?: Part[]
   /** A model folder whose identity is still being worked out from its weights. */
   identifying?: true
-  /** A diffusers folder without weights its configs call for (`lacksWeights`), which loads as no model. */
+  /**
+   * A diffusers folder without weights its configs call for (`lacksWeights`), which loads as no model, or a bundle of
+   * configs that lacks a part.
+   */
   incomplete?: true
   added?: number
   /** The type the person set, which the entry already shows. */
@@ -121,8 +124,13 @@ interface Seen {
   size: number
   modified: number
   tool?: string
-  /** A diffusers folder without weights it needs (`lacksWeights`). */
+  /** A diffusers folder without weights it needs (`lacksWeights`), or a bundle that lacks a part (`#bundleShort`). */
   incomplete?: true
+  /**
+   * A diffusers folder of configs and no weights, such as the configs and tokenizer a plugin lends to single-file
+   * models: no model of its own, so it is listed as `other`, of the family it was classified with.
+   */
+  bundle?: true
 }
 
 /**
@@ -440,6 +448,17 @@ export class ModelLibrary {
     if (folder === undefined || folder === this.#default) return undefined
     if ((await stat(folder).catch(() => null))?.isDirectory()) return undefined
     return `找不到下载位置 ${folder}：接上磁盘后重试，或在「模型库」中更改位置`
+  }
+
+  /**
+   * The SHA-256 held for the file `path`, a model file's or a model folder's weight's, while it is still `size` bytes
+   * changed at `modified`, the ones the hash was taken at; undefined when none is held for those.
+   */
+  hashed(path: string, { size, modified }: { size: number; modified: number }): string | undefined {
+    const known = this.#saved.known[path]
+    // A folder's is its identity, from its weights, never one file's bytes.
+    const held = [known?.format === 'folder' ? undefined : known, this.#saved.weights?.[path]]
+    return held.find((h) => h?.sha256 !== undefined && h.size === size && h.modified === modified)?.sha256
   }
 
   #downloadFolderOf(file: string): string | undefined {
@@ -831,16 +850,16 @@ export class ModelLibrary {
         .map((f) => relative(dir, join(f.parentPath, f.name)).split(sep))
         .filter((parts) => !parts.some((p) => p.startsWith('.')))
         .map((parts) => parts.join('/'))
-      // Files the app downloaded whole one by one were each asked for as they are, such as the configs and tokenizer of
-      // a bundle a plugin lends to single-file models, and a cancel deletes what it downloaded: no remains of a model.
-      const fetched = paths.every((p) => this.#saved.sources[join(dir, ...p.split('/'))] !== undefined)
-      const short = entries.some((e) => e.name === 'model_index.json') && !fetched && lacksWeights(paths)
+      const diffusers = entries.some((e) => e.name === 'model_index.json')
+      const bundle = diffusers && !paths.some(counted)
+      const short = bundle ? await this.#bundleShort(dir, paths) : diffusers && lacksWeights(paths)
       seen.push({
         path: dir,
         folder: true,
         size: sizes.reduce((sum, s) => sum + s.size, 0),
         modified: Math.max(0, ...sizes.map((s) => s.mtimeMs)),
         ...(tool ? { tool } : {}),
+        ...(bundle ? { bundle: true as const } : {}),
         ...(short ? { incomplete: true as const } : {}),
       })
       return
@@ -855,6 +874,17 @@ export class ModelLibrary {
         if (info?.isFile()) seen.push({ path, folder: false, size: info.size, modified: info.mtimeMs, ...(tool ? { tool } : {}) })
       }
     }
+  }
+
+  /**
+   * Whether the bundle `dir`, whose files are `paths` relative to it with `/`, lacks a part: a file the app downloaded
+   * into it is gone, or a component its model_index.json names has no config.json.
+   */
+  async #bundleShort(dir: string, paths: string[]): Promise<boolean> {
+    const listed = new Set(paths.map((p) => join(dir, ...p.split('/'))))
+    if (Object.keys(this.#saved.sources).some((file) => file.startsWith(dir + sep) && !listed.has(file))) return true
+    const components = await configuredComponents(dir)
+    return !components || components.some((c) => !paths.includes(`${c}/config.json`))
   }
 
   /** Works out the files' and folders' hashes one at a time, smallest first, until all are known or the library closes. */
@@ -968,7 +998,7 @@ export class ModelLibrary {
         ...(k.sha256 ? { sha256: k.sha256 } : {}),
         path: s.path,
         copies: [],
-        kind: set?.kind ?? said?.kind ?? k.kind,
+        kind: set?.kind ?? (s.bundle ? 'other' : (said?.kind ?? k.kind)),
         ...(architecture ? { architecture } : {}),
         format: k.format,
         size: s.size,

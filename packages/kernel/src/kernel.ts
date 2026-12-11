@@ -672,6 +672,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
           .rescan()
           .catch((error: unknown) => logs.add('kernel', 'warn', `could not look through the model folders: ${String(error)}`)),
       blocked: (file): Promise<string | undefined> => library.unreachable(file),
+      hashed: (file, at): string | undefined => library.hashed(file, at),
       error: (message) => logs.add('kernel', 'error', message),
     },
     network,

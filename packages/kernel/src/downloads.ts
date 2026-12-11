@@ -122,6 +122,11 @@ export interface QueueEvents {
   finished(download: Wanted, served?: Served): Promise<void>
   /** A cancel deleted `file`, which was done and which `finished` was told of. */
   deleted?(file: string): void
+  /**
+   * The SHA-256 held for `file` while it is still `size` bytes changed at `modified`, as the model library worked it out,
+   * so a file there already is not read again to check it: a model's weights take minutes to hash.
+   */
+  hashed?(file: string, at: { size: number; modified: number }): string | undefined
   /** Why nothing can go to `file` now, as the user reads it, which fails its download before anything is fetched. */
   blocked?(file: string): Promise<string | undefined>
   /** Whether `folder` stays even when a cancel leaves it empty, as the folder downloads go to, which the app lists. */
@@ -688,6 +693,9 @@ export class Downloads {
     const info = await stat(item.file).catch(() => null)
     if (!info?.isFile() || (item.size !== undefined && info.size !== item.size)) return false
     if (!item.sha256) return item.size !== undefined
+    // A held hash of other bytes means another file is there, which is fetched again without reading it.
+    const held = this.#events.hashed?.(item.file, { size: info.size, modified: info.mtimeMs })
+    if (held !== undefined) return held === item.sha256
     verifying()
     return (await sha256Of(item.file)) === item.sha256
   }
