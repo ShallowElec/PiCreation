@@ -10,7 +10,17 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSPropert
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, money, readImage, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
-import { callOf, chain, staleSteps, staleUpTo, type Link, type Output, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import {
+  callOf,
+  chain,
+  staleSteps,
+  staleUpTo,
+  type Link,
+  type Output,
+  type Step,
+  type StepCause,
+  type StepCheck,
+} from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
@@ -492,14 +502,14 @@ function AddStepItems({
 }
 
 /**
- * What a step's state badge says of step `link`, its tone and its tip: how far `running`, the run on it, has got, that
- * its model refuses it (`check`), that it lacks a setting, that the run failed on it (`failed`), or else its state;
- * null for a current one. What it lacks reads neutral until a run was tried and stopped on it, as a new step lacks it
- * before anyone did anything wrong.
+ * What a step's state badge says of step `link`, its tone and its tip: how far `running`, the run on it, has got, why
+ * it cannot run (`check`), that the run failed on it (`failed`), or else its state; null for a current one. What it
+ * lacks reads neutral until a run was tried and stopped on it, as a new step lacks it before anyone did anything wrong;
+ * a refusal or a fault reads as an error at once.
  */
 function stepBadge(
   link: Link,
-  check: Pick<StepCheck, 'blocker' | 'refused'> | undefined,
+  check: Pick<StepCheck, 'blocker' | 'cause'> | undefined,
   running?: RunState,
   failed?: string,
 ): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string } | null {
@@ -507,15 +517,18 @@ function stepBadge(
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
   if (link.fresh) return null
   const blocked = blockerWords(check)
-  if (blocked) return { text: blocked.word, tone: check?.refused || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
+  if (blocked) return { text: blocked.word, tone: check?.cause || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
   if (failed !== undefined) return { text: '失败', tone: 'danger', tip: `失败：${failed}` }
   return { text: stepWord(link), tone: link.output ? 'warn' : 'neutral' }
 }
 
-/** Step check `check`'s blocker as a state word and its 「状态：原因」 tip: 不支持 for a refusal, else 待设置. */
-function blockerWords(check: Pick<StepCheck, 'blocker' | 'refused'> | undefined): { word: string; tip: string } | undefined {
+/** A step blocker's state word by its cause (`StepCheck.cause`); one it lacks, with no cause, is 待设置. */
+const CAUSE_WORDS: Record<StepCause, string> = { refused: BLOCKED.unsupported, fault: '异常' }
+
+/** Step check `check`'s blocker as a state word and its 「状态：原因」 tip. */
+function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undefined): { word: string; tip: string } | undefined {
   if (!check?.blocker) return undefined
-  const word = check.refused ? BLOCKED.unsupported : '待设置'
+  const word = check.cause ? CAUSE_WORDS[check.cause] : '待设置'
   return { word, tip: `${word}：${check.blocker}` }
 }
 
@@ -1088,8 +1101,8 @@ function StepPanel({
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
   const selecting = useMaskTool().status
   const tool = kind && Object.values(kind.data.settings).some((f) => f.type === 'mask') ? selecting : null
-  // A setting still to fill in is no error until a run stops on it (`failed`); a refusal, or a check that failed, is.
-  const bad = tool ? tool.bad : failed !== undefined || !!check?.refused || (!check?.blocker && !!problem)
+  // A setting still to fill in is no error until a run stops on it (`failed`); a refusal or a fault (`cause`) is.
+  const bad = tool ? tool.bad : failed !== undefined || !!check?.cause || (!check?.blocker && !!problem)
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
   const variants = link.output?.variants ?? []

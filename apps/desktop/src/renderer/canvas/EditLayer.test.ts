@@ -367,20 +367,24 @@ it.each<[string, Partial<StepCheck>, RunState[], string, string]>([
   ],
   [
     'its model refuses reads 不支持 in red',
-    { blocker: '显存不足：2304×1792 超过 4 MP', refused: true },
+    { blocker: '显存不足：2304×1792 超过 4 MP', cause: 'refused' },
     [],
     'step-state bad',
     '不支持：显存不足：2304×1792 超过 4 MP',
   ],
+  ['whose plugin failed reads 异常 in red', { blocker: '插件出错：boom', cause: 'fault' }, [], 'step-state bad', '异常：插件出错：boom'],
 ])('a step that %s on its card, and names why on its card and the run button', async (_, check, runs, badge, tip) => {
   const page = await timeline([{ id: 's', costs: [], ...check }], runs)
   const state = page.tagged('span').find((a) => a.class?.startsWith('step-state'))
   expect({ badge: state?.class, tip: state?.['data-tip'], run: page.said().includes(tip) }).toEqual({ badge, tip, run: true })
 })
 
-it('a new step that lacks a setting says what in its panel’s foot, not in the error colour', async () => {
-  const page = await timeline([{ id: 's', blocker: '还没有填写指令', costs: [] }], [], 's')
-  expect(page.tagged('span').find((a) => a.class?.startsWith('bar-status'))?.class).toBe('bar-status')
+it.each<[string, Partial<StepCheck>, string]>([
+  ['a new step that lacks a setting, not in the error colour', { blocker: '还没有填写指令' }, 'bar-status'],
+  ['a step whose plugin failed, in the error colour', { blocker: '插件出错：boom', cause: 'fault' }, 'bar-status bad'],
+])('says why %s in its panel’s foot', async (_, check, status) => {
+  const page = await timeline([{ id: 's', costs: [], ...check }], [], 's')
+  expect(page.tagged('span').find((a) => a.class?.startsWith('bar-status'))?.class).toBe(status)
 })
 
 it('a crop ratio chosen before the step before it has run is cut from the size that step plans', async () => {

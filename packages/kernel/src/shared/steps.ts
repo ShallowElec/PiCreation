@@ -75,16 +75,21 @@ export interface ModelOnBackend {
   backend: string
 }
 
+/** Why a step cannot run, by kind, when it is not a setting it lacks (`StepCheck.cause`). */
+export type StepCause = 'refused' | 'fault'
+
 /** What a step would do as it is now, for its card and its panel (`checkSteps`). */
 export interface StepCheck {
   id: string
   /** Why it cannot run, in words for the user. */
   blocker?: string
   /**
-   * Its blocker is a refusal: its model or the app cannot do what the step asks as it is set, such as a picture too
-   * large for the engine's memory. Otherwise the blocker is something the step still lacks, which setting it mends.
+   * What kind of blocker it is, when it is not something the step still lacks, which setting it mends: `refused`, its
+   * model or the app cannot do what the step asks as it is set, such as a picture too large for the engine's memory or
+   * a video step on a picture; `fault`, its plugin cannot answer, being missing, off or older than the step, or it, or
+   * the check of its engine calls, failed.
    */
-  refused?: true
+  cause?: StepCause
   output?: { width: number; height: number; duration?: number }
   /** What its engine calls would cost, by currency. */
   costs: Cost[]
