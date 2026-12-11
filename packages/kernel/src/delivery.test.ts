@@ -230,6 +230,25 @@ describe('contact sheets', () => {
     }
   })
 
+  it('cuts a long model name alone under a picture, so its steps and seed still show', async () => {
+    const sha256 = 'f'.repeat(64)
+    const name = 'juggernaut-xl-v9-rundiffusion-photo-2-40'
+    const made = { ...recipe('a', 3), steps: 30, model: `sha256:${sha256}`, refs: [{ kind: 'model' as const, name, sha256 }] }
+    const id = await picture('灯塔', made)
+    const composite = vi.spyOn(sharp.prototype as Sharp, 'composite')
+    try {
+      await kernel.saveSheet(
+        { pictures: [{ node: id }], title: '', columns: 1, tile: 320, background: 'white', format: 'png' },
+        await folder(),
+      )
+      const svg = composite.mock.calls.flatMap(([layers]) => layers ?? []).map((l) => String(l.input))
+      expect(name).toHaveLength(40)
+      expect(svg.join('')).toMatch(/juggernaut[^<]*…\u300030 步\u3000种子 3</)
+    } finally {
+      composite.mockRestore()
+    }
+  })
+
   it('refuses a sheet larger than an image file can hold', async () => {
     const ids = await Promise.all(Array.from({ length: 16 }, (_, i) => picture(String(i), null, 48, 64)))
     const o = {

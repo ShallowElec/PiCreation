@@ -3,7 +3,7 @@ import { covered, holdModal, ownsKeys } from './modal'
 
 const releases: (() => void)[] = []
 const hold = (name: string, above?: boolean) => {
-  const release = holdModal(name, above)
+  const release = holdModal(name, { above })
   releases.push(release)
   return release
 }

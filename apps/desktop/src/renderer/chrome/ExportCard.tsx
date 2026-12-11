@@ -695,20 +695,16 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
     <>
       <div className="deliver-body">
         {share && url ? (
+          // Copied by the card's main button; a second copy icon here would do the same.
           <Option label="链接">
-            <span className="deliver-link">
-              <input
-                ref={link}
-                className="deliver-input"
-                aria-label="分享链接"
-                readOnly
-                value={url}
-                onFocus={(e) => e.currentTarget.select()}
-              />
-              <IconButton label="复制链接" small onClick={() => void copy()}>
-                <Copy />
-              </IconButton>
-            </span>
+            <input
+              ref={link}
+              className="deliver-input"
+              aria-label="分享链接"
+              readOnly
+              value={url}
+              onFocus={(e) => e.currentTarget.select()}
+            />
           </Option>
         ) : (
           picked && (
