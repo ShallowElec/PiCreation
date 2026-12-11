@@ -43,14 +43,14 @@ function LoginState({ p }: { p: AgentProvider }) {
 
 /**
  * The login buttons of a provider, one per method it offers, each naming its method, so the list shows how each logs in.
- * A login the provider refused is made again: its key changed, its account logged in anew.
+ * The login the provider refused is made again: its key changed, or its account logged in anew. The other method was
+ * not refused, so it keeps its own name.
  */
 export function loginButtons(p: AgentProvider): { type: AgentProvider['auth'][number]; label: string }[] {
-  const again = p.refused && p.loggedIn !== null
-  return p.auth.map((type) => ({
-    type,
-    label: type === 'api_key' ? (again ? '更换密钥' : 'API 密钥登录') : again ? '重新登录' : '账号登录',
-  }))
+  return p.auth.map((type) => {
+    const again = p.refused && p.loggedIn === type
+    return { type, label: type === 'api_key' ? (again ? '更换密钥' : 'API 密钥登录') : again ? '重新登录' : '账号登录' }
+  })
 }
 
 /**

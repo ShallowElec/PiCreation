@@ -239,7 +239,8 @@ function Card({
   return (
     <div ref={card} className={inline ? 'flyout ask inline' : 'flyout ask'} role="alertdialog" aria-label={ask.title} inert={closing}>
       <header className="ask-head">
-        <span className="quiet">{ask.origin.label}</span>
+        {/* A login's question is titled as what asks it, 「登录 OpenAI」, which is said once. The span stays, so a count sits right. */}
+        <span className="quiet">{ask.origin.label === ask.title ? null : ask.origin.label}</span>
         {waiting > 1 && (
           <span data-tip={`${waiting} 个询问等待回答`}>
             <CountBadge count={waiting} />

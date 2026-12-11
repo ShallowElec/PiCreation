@@ -56,6 +56,7 @@ it.each<[string, Partial<Receipt>, string[]]>([
   ['a turn that only deleted a picture can be undone', { wrote: true }, ['撤销这一轮']],
   ['a turn that reached its cap leads to the cap', { outcome: 'capped' }, ['调整上限']],
   ['a turn that failed can be asked again', { outcome: 'error' }, ['重试']],
+  ['a turn its provider refused the key of leads only to the settings', { outcome: 'error', failure: 'key' }, []],
 ])('the receipt: %s', (_, receipt, offered) => {
   const { shown } = line(receipt)
   expect(shown.said().filter((name) => ['撤销这一轮', '调整上限', '重试'].includes(name))).toEqual(offered)

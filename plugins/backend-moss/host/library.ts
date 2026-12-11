@@ -48,6 +48,9 @@ const readJson = (path: string) =>
     .then((text) => JSON.parse(text) as unknown)
     .catch(() => null)
 
+/** What a list that could not be refreshed shows instead, by whose it is. */
+const SHOWN = { saved: '显示的是上次保存的', bundled: '显示的是应用自带的' }
+
 const active = (d: DownloadInfo) => d.state === 'queued' || d.state === 'running' || d.state === 'paused'
 
 export class MossLibrary implements Library {
@@ -69,6 +72,8 @@ export class MossLibrary implements Library {
   /** Why an install failed after its download, or why a download could not be asked for. */
   readonly #failed = new Map<string, string>()
   #problem: string | undefined
+  /** Whose model list is shown, which a failed refresh names: the one last fetched and saved, or the one the plugin ships. */
+  #catalogFrom: 'saved' | 'bundled' | undefined
 
   constructor(dataDir: string, hooks: LibraryHooks) {
     this.#dir = dataDir
@@ -82,8 +87,12 @@ export class MossLibrary implements Library {
   /** Reads what is kept and installed, then looks for updates in the background. */
   async start(): Promise<void> {
     this.#saved = { ...((await readJson(join(this.#dir, 'library.json'))) as Saved | null) }
-    this.#catalog =
-      newest(readCatalog(await readJson(bundled)), readCatalog(await readJson(join(this.#dir, 'catalog.json')))) ?? this.#catalog
+    const saved = readCatalog(await readJson(join(this.#dir, 'catalog.json')))
+    const shown = newest(readCatalog(await readJson(bundled)), saved)
+    if (shown) {
+      this.#catalog = shown
+      this.#catalogFrom = shown === saved ? 'saved' : 'bundled'
+    }
     await rm(join(this.#engineDir, '.staging'), { recursive: true, force: true })
     await this.#check()
     this.#hooks.downloads.onProgress(() => this.#changed())
@@ -402,7 +411,7 @@ export class MossLibrary implements Library {
 
   async refresh(): Promise<void> {
     const failed = (await Promise.all([this.#checkCatalog(), this.#checkRelease()])).filter(Boolean)
-    this.#problem = failed.length ? `${failed.join('，')}，显示的是上次保存的` : undefined
+    this.#problem = failed.length ? failed.join('；') : undefined
     await this.#check()
     this.#changed()
   }
@@ -418,7 +427,9 @@ export class MossLibrary implements Library {
       const fetched = readCatalog(response.json())
       if (!fetched) throw new Error('not a catalog')
       await writeAtomic(join(this.#dir, 'catalog.json'), JSON.stringify(fetched))
-      this.#catalog = newest(this.#catalog, fetched) ?? fetched
+      const shown = newest(this.#catalog, fetched) ?? fetched
+      if (shown === fetched) this.#catalogFrom = 'saved'
+      this.#catalog = shown
       this.#saved.refreshed = new Date().toISOString()
       await this.#save()
       return undefined
@@ -427,7 +438,7 @@ export class MossLibrary implements Library {
         `could not refresh the model list from ${CATALOG_URL}: ${error instanceof Error ? error.message : String(error)}`,
         'info',
       )
-      return '模型列表更新失败'
+      return this.#catalogFrom ? `模型列表更新失败，${SHOWN[this.#catalogFrom]}` : '模型列表更新失败'
     }
   }
 
@@ -442,7 +453,8 @@ export class MossLibrary implements Library {
     } catch (error) {
       // As #checkCatalog's: GitHub's rate limit refusing the look is nothing the person has to see in the log.
       this.#hooks.log(`could not check for engine releases: ${error instanceof Error ? error.message : String(error)}`, 'info')
-      return '引擎版本列表更新失败'
+      // No engine list ships with the plugin, so one is shown only once a check has saved it.
+      return this.#saved.release ? `引擎版本列表更新失败，${SHOWN.saved}` : '引擎版本列表更新失败'
     }
   }
 }
