@@ -346,6 +346,19 @@ describe('Session', () => {
     expect(generate).not.toHaveBeenCalled()
   })
 
+  it('tells the pages a failed generation only while its picture is made from what it failed with, an undo bringing it back', async () => {
+    const refused: SessionBackends = { ...backends, blocked: () => '平台拒绝了提示词' }
+    const { session, create, runs } = await open(APP_NODE_TYPES, refused)
+    const id = create(params())
+    session.runs.start([id])
+    const told = [runs().map((r) => r.state)]
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { prompt: '新提示词' } } }, undefined)
+    told.push(runs().map((r) => r.state))
+    session.bus.undo({ actor: 'user' })
+    told.push(runs().map((r) => r.state))
+    expect(told).toEqual([['failed'], [], ['failed']])
+  })
+
   it('makes a picture a text feeds from the text’s description, keeping its own under it', async () => {
     const { session, create, idle } = await open()
     const id = create(params())

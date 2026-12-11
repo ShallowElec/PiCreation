@@ -1,4 +1,5 @@
 import type { NodeRecord } from '@picreation/core'
+import type { RunState } from '@picreation/kernel/shared/api'
 import { IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -6,9 +7,10 @@ import { mount } from '../fakeDom'
 import { Clip, ImageNode, seeThrough } from './ImageNode'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
-// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. A veil asks the window
+// whether motion is reduced.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, devicePixelRatio: 1 })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, devicePixelRatio: 1, matchMedia: () => ({ matches: false }) })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -122,4 +124,46 @@ it('the picture edited shows only the state its timeline shows, with no older re
     }),
   )
   expect(page.tagged('img').map((i) => i.src)).toEqual([`assets/${results[2]?.asset}`])
+})
+
+it.each<[string, RunState['kind'], { input: unknown; veil: unknown }]>([
+  ['runs its edit steps shows the picture they read, dimmed, under a thin veil', 'steps', { input: '0.55', veil: '0.35' }],
+  ['is made covers the picture with the whole veil', 'generate', { input: undefined, veil: '1' }],
+])('a picture that %s', (_, kind, shown) => {
+  // A veil reads its own style as it thins.
+  vi.stubGlobal('getComputedStyle', (element: { style: object }) => element.style)
+  // The step has not run on the picture yet: what the picture shows is what it reads.
+  const p = { ...cutOut('transparent'), outputs: {} }
+  const page = mount(null)
+  // The veil draws its noise into canvases of its own, which need pixels to write.
+  const create = document.createElement.bind(document)
+  vi.spyOn(document, 'createElement').mockImplementation((tag: string) =>
+    Object.assign(create(tag), {
+      getContext: () =>
+        new Proxy(
+          { createImageData: () => ({ data: [] }) },
+          { get: (c, k) => (c as Record<PropertyKey, unknown>)[k] ?? (() => undefined) },
+        ),
+    }),
+  )
+  page.show(
+    createElement(ImageNode, {
+      node: { id: 'p' } as NodeRecord,
+      p,
+      rect: { x: 0, y: 0, w: 260, h: 260 },
+      run: { node: 'p', state: 'running', kind, progress: 0.2 },
+      selected: true,
+      zoom: 1,
+      lod: 'full',
+      quiet: false,
+      pulse: null,
+      dimmed: false,
+      agent: false,
+    }),
+  )
+  expect({
+    src: page.tagged('img').map((i) => i.src),
+    input: page.styleOf('step-input')?.opacity,
+    veil: page.styleOf('veil')?.opacity,
+  }).toEqual({ src: [`thumbs/512/${MADE}`], ...shown })
 })

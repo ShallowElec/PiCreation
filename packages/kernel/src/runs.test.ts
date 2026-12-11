@@ -76,7 +76,16 @@ describe('RunQueue', () => {
     await settle()
     expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足' }])
     runs.start(['a'])
-    expect(states()).toEqual([{ node: 'a', state: 'running', progress: 0 }])
+    expect(states()).toEqual([{ node: 'a', state: 'running', kind: 'generate', progress: 0 }])
+  })
+
+  it.each(['generate', 'steps'] as const)('says a %s run is one while it waits and runs', (kind) => {
+    const { runs, states } = queue()
+    runs.start(['a', 'b'], kind)
+    expect(states().map((s) => [s.state, s.kind])).toEqual([
+      ['running', kind],
+      ['queued', kind],
+    ])
   })
 
   it.each(['generate', 'steps'] as const)('says a failed run was a %s run', async (kind) => {
@@ -101,13 +110,14 @@ describe('RunQueue', () => {
   it.each([
     ['the GPU memory in use', { vram: { usedBytes: 14 * 2 ** 30, totalBytes: 16 * 2 ** 30 } }],
     ['the remote machine it is on', { machine: 'm-aaaaaaaaaa' }],
+    ['the edit step it is on', { step: { index: 1, count: 2 } }],
   ])('shows %s that a running run reports with its progress', (_, reported) => {
     const { runs, states } = queue()
     runs.add('a', (_signal, progress) => {
       progress({ fraction: 0.5, ...reported })
       return new Promise(() => undefined)
     })
-    expect(states()).toEqual([{ node: 'a', state: 'running', progress: 0.5, ...reported }])
+    expect(states()).toEqual([{ node: 'a', state: 'running', kind: 'generate', progress: 0.5, ...reported }])
   })
 
   it('cancels a running node without reporting a failure, and moves on', async () => {
@@ -117,7 +127,7 @@ describe('RunQueue', () => {
     await settle()
     expect(done).toEqual([])
     expect(ctl.started).toEqual(['a', 'b'])
-    expect(states()).toEqual([{ node: 'b', state: 'running', progress: 0 }])
+    expect(states()).toEqual([{ node: 'b', state: 'running', kind: 'generate', progress: 0 }])
   })
 
   it.each([
@@ -144,7 +154,13 @@ describe('RunQueue', () => {
   ])('%s', async (_, steps, cost) => {
     const { runs, ctl, states, settle } = queue()
     await steps(runs, ctl.run('a'), ctl.run('a'), settle)
-    expect(states().find((s) => s.node === 'a')).toEqual({ node: 'a', state: 'running', progress: 0, ...(cost ? { cost } : {}) })
+    expect(states().find((s) => s.node === 'a')).toEqual({
+      node: 'a',
+      state: 'running',
+      kind: 'generate',
+      progress: 0,
+      ...(cost ? { cost } : {}),
+    })
   })
 
   it('keeps the newest preview of a run only while that run lasts, so a late one never reaches the next run', async () => {
@@ -159,6 +175,30 @@ describe('RunQueue', () => {
     ctl.preview('a', new Uint8Array([3]))
     expect(runs.preview('a')).toBeNull()
     expect(runs.preview('b')).toBeNull()
-    expect(states()[0]).toEqual({ node: 'b', state: 'running', progress: 0 })
+    expect(states()[0]).toEqual({ node: 'b', state: 'running', kind: 'generate', progress: 0 })
+  })
+
+  it.each([
+    ['a generation that failed, once what its node is made from changes, and again once it is back', 'generate', [true, false, true]],
+    ['a failure of edit steps, whatever the node is made from', 'steps', [true, true, true]],
+  ] as const)('lists %s', async (_, kind, listed) => {
+    let made = { prompt: '猫' }
+    const lists: boolean[] = []
+    const runs = new RunQueue({
+      job: () => () => Promise.reject(new Error('平台拒绝了提示词')),
+      changed: (s) => lists.push(s.some((r) => r.state === 'failed')),
+      madeFrom: () => made,
+    })
+    runs.start(['a'], kind)
+    await new Promise((r) => setTimeout(r, 0))
+    const shown = () => runs.states().some((r) => r.state === 'failed')
+    const seen = [shown()]
+    made = { prompt: '狗' }
+    runs.recheck()
+    seen.push(shown())
+    made = { prompt: '猫' }
+    runs.recheck()
+    seen.push(shown())
+    expect({ seen, told: lists.at(-1) }).toEqual({ seen: listed, told: listed.at(-1) })
   })
 })

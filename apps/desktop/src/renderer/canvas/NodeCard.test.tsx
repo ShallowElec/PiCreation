@@ -129,8 +129,8 @@ it('a fresh picture made for nothing has only its name in its title row', async 
 })
 
 it.each<[string, RunState, string]>([
-  ['waits in the queue', { node: 'n1', state: 'queued' }, '排队中'],
-  ['runs', { node: 'n1', state: 'running', progress: 0.4, phase: '加载模型', etaSeconds: 5.2 }, '加载模型40%约 6 秒'],
+  ['waits in the queue', { node: 'n1', state: 'queued', kind: 'generate' }, '排队中'],
+  ['runs', { node: 'n1', state: 'running', kind: 'generate', progress: 0.4, phase: '加载模型', etaSeconds: 5.2 }, '加载模型40%约 6 秒'],
   ['failed', { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }, '失败'],
 ])('a card whose run %s says so on its picture', async (_, run, says) => {
   const page = mount(card(storeWith(picture(), [run])))
@@ -460,8 +460,12 @@ it.each<[string, string, { warned: boolean; tip: string }]>([
 
 it.each<[string, RunState[], boolean]>([
   ['not made yet shows its empty picture', [], true],
-  ['waiting shows its place in the queue there instead', [{ node: 'n1', state: 'queued' }], false],
-  ['under way shows its progress there instead', [{ node: 'n1', state: 'running', progress: 0.07, phase: '采样' }], false],
+  ['waiting shows its place in the queue there instead', [{ node: 'n1', state: 'queued', kind: 'generate' }], false],
+  [
+    'under way shows its progress there instead',
+    [{ node: 'n1', state: 'running', kind: 'generate', progress: 0.07, phase: '采样' }],
+    false,
+  ],
 ])('a picture %s', async (_, runs, empty) => {
   const page = mount(soloCard(storeWith(picture({ results: [] }), runs)))
   await page.settle()
@@ -506,11 +510,21 @@ it.each([
 })
 
 it.each<[string, RunState[], string, string | null]>([
-  ['behind a run that says its time left', [{ node: 'n0', state: 'running', progress: 0.5, etaSeconds: 12.2 }], '2', '约 13 秒后开始'],
-  ['behind a run that says no time left, of a model with no usual time', [{ node: 'n0', state: 'running', progress: 0.5 }], '2', null],
+  [
+    'behind a run that says its time left',
+    [{ node: 'n0', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 12.2 }],
+    '2',
+    '约 13 秒后开始',
+  ],
+  [
+    'behind a run that says no time left, of a model with no usual time',
+    [{ node: 'n0', state: 'running', kind: 'generate', progress: 0.5 }],
+    '2',
+    null,
+  ],
   ['first in line', [], '1', '即将开始'],
 ])('a card waiting %s says its place in the queue, and when it starts where that is known', async (_, ahead, place, starts) => {
-  const page = mount(card(storeWith(picture(), [...ahead, { node: 'n1', state: 'queued' }])))
+  const page = mount(card(storeWith(picture(), [...ahead, { node: 'n1', state: 'queued', kind: 'generate' }])))
   await page.settle()
   expect({
     place: page.text().includes(`排队中第 ${place} 位`),
@@ -524,15 +538,15 @@ it.each([
   [3, '×3'],
   [1, null],
 ])('a card whose run of %i pictures is under way says how many beside what it does: %s', async (count, times) => {
-  const run: RunState = { node: 'n1', state: 'running', progress: 0.33 }
+  const run: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.33 }
   const page = mount(card(storeWith(picture({ recipe: { ...recipe, count } }), [run])))
   await page.settle()
   expect(/生成中(×\d)?33%/.exec(page.text())?.[1] ?? null).toBe(times)
 })
 
 it.each<[string, RunState, string]>([
-  ['under way offers to stop it', { node: 'n1', state: 'running', progress: 0.2 }, '停止生成'],
-  ['waiting offers to take it out of the queue', { node: 'n1', state: 'queued' }, '取消排队'],
+  ['under way offers to stop it', { node: 'n1', state: 'running', kind: 'generate', progress: 0.2 }, '停止生成'],
+  ['waiting offers to take it out of the queue', { node: 'n1', state: 'queued', kind: 'generate' }, '取消排队'],
 ])('a card whose run is %s, by name, in place of its run button', async (_, run, label) => {
   actions.cancel.mockClear()
   const page = mount(soloCard(storeWith(picture(), [run])))

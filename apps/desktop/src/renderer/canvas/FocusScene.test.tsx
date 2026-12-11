@@ -6,7 +6,8 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import type { FocusChoice } from './focus'
-import { focusKeysOf, useFocusView, type FocusView } from './FocusScene'
+import type { CardActions } from './CardControls'
+import { FocusScene, focusKeysOf, useFocusView, type FocusView } from './FocusScene'
 import { keyHandlers } from './useCanvasKeys'
 import { View } from './view'
 
@@ -114,4 +115,48 @@ it('a card chosen in a focus view gives way to the picture as a run asks for the
   const chosen = shown().choice
   await settle(() => store.set({ writePrompt: 'p' }))
   expect({ chosen, now: shown().choice }).toEqual({ chosen: { group: 1, card: 0 }, now: null })
+})
+
+it.each([
+  ['with a result names it 当前', 1, true],
+  ['with none yet, as after its first run failed, names nothing 当前', 0, false],
+])('a picture in its focus view %s', (_, results, current) => {
+  const doc = docOf(results, 0)
+  const store = new Store(
+    {
+      document: doc,
+      rev: 0,
+      runs: [],
+      preferences: {},
+      contributions: { entries: [] },
+      downloads: { downloads: [] },
+      principal: { scopes: ['view', 'edit', 'run'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const view = new View()
+  view.setViewport({ w: 1600, h: 1000 })
+  function Scene() {
+    const focus = useFocusView({ store, view, doc, id: 'p', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true, shown: true })
+    if (!focus) throw new Error('no focus view')
+    const none = () => undefined
+    return (
+      <FocusScene
+        store={store}
+        doc={doc}
+        focus={focus}
+        open
+        leaving={false}
+        kinds={new Map()}
+        more={none}
+        actions={{} as CardActions}
+        also={undefined}
+      />
+    )
+  }
+  expect(
+    mount(<Scene />)
+      .text()
+      .includes('当前'),
+  ).toBe(current)
 })
