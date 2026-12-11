@@ -55,9 +55,10 @@ export class View {
   /**
    * What stands over the canvas, read when needed, so setting it emits nothing. `bottomRight` is the room, in screen px
    * from the window's edges, that something fixed in a corner takes (the minimap), so what brings a bar into sight
-   * stops short of it. `inspector` says the inspector is open where `inspectorRest` puts it, so a fit keeps clear of it.
+   * stops short of it. `inspector` says the inspector is open where `inspectorRest` puts it, and `left` how far from the
+   * left edge a panel open there reaches (the search's), so a fit keeps clear of both.
    */
-  insets: { bottomRight: Viewport; inspector: boolean } = { bottomRight: { w: 0, h: 0 }, inspector: false }
+  insets: { bottomRight: Viewport; inspector: boolean; left: number } = { bottomRight: { w: 0, h: 0 }, inspector: false, left: 0 }
   #pulses = 0
   #pulseEnd: ReturnType<typeof setTimeout> | undefined
   readonly #listeners = new Set<() => void>()

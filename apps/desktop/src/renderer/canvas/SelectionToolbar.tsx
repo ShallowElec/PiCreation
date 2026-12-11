@@ -57,8 +57,9 @@ export function SelectionToolbar({
       const corner = toScreen(cam, b)
       const shown = { ...corner, w: b.w * cam.z, h: b.h * cam.z }
       const size = { w: pill.offsetWidth, h: pill.offsetHeight }
-      // Where it may go, above or below, in the world, to find the cards it could cover.
-      const reach = (GAP + size.h) / cam.z
+      // Where it may go, above or below, in the world, to find the cards it could cover; above a label too (toolbarSpot),
+      // which is no taller than itself.
+      const reach = (2 * GAP + 3 * size.h) / cam.z
       const near = { x: b.x + b.w / 2 - size.w / 2 / cam.z, y: b.y - reach, w: size.w / cam.z, h: b.h + 2 * reach }
       const covered = others(near).map((o) => ({ ...toScreen(cam, o), w: o.w * cam.z, h: o.h * cam.z }))
       const at = toolbarSpot(shown, size, room(), covered, GAP)

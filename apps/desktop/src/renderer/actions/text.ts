@@ -1,21 +1,26 @@
 /** Texts on the canvas: descriptions written once, which pictures take at their 文本 port. */
 import { cardRects, nodeRect, PROMPT, readImage } from '@picreation/kernel/shared/image'
 import { nextTextName, readText, TEXT, TEXT_ROOM, textBox, TEXT_OUT, type TextParams } from '@picreation/kernel/shared/text'
-import { clearSpot } from '../canvas/geometry'
+import type { Rect } from '../canvas/camera'
+import { clearSpot, seenIn } from '../canvas/geometry'
 import type { Store } from '../store'
-import { createdId, latestPrompt, send } from './commands'
+import { bringIntoSight, createdId, latestPrompt, send } from './commands'
 
 /**
  * Adds an empty text with its middle at `at`, or the nearest place there where the room its words may grow into
- * (`TEXT_ROOM`) is clear of the cards on the canvas; its id, or null when it was refused.
+ * (`TEXT_ROOM`) is clear of the cards on the canvas, inside world box `view` when there is room there. One that has to
+ * go where `view` does not reach is brought into sight before this returns, so its field takes the keys in view. Its
+ * id, or null when it was refused.
  */
-export async function createText(store: Store, at: { x: number; y: number }): Promise<string | null> {
+export async function createText(store: Store, at: { x: number; y: number }, view?: Rect): Promise<string | null> {
   const params: TextParams = { name: nextTextName(store.state.doc), text: '' }
   const box = textBox(params.text)
   // The room hangs below the card, so its middle is that far below the card's for the card to be centred on `at`.
-  const middle = clearSpot({ x: at.x, y: at.y + (TEXT_ROOM.h - box.h) / 2 }, TEXT_ROOM, cardRects(store.state.doc))
+  const middle = clearSpot({ x: at.x, y: at.y + (TEXT_ROOM.h - box.h) / 2 }, TEXT_ROOM, cardRects(store.state.doc), view)
   const position = { x: middle.x - box.w / 2, y: middle.y - TEXT_ROOM.h / 2 }
-  return createdId(await send('node.create', { type: TEXT, position, params }))
+  const id = createdId(await send('node.create', { type: TEXT, position, params }))
+  if (id && view && !seenIn({ ...position, ...TEXT_ROOM }, view)) await bringIntoSight(store, id)
+  return id
 }
 
 /**
