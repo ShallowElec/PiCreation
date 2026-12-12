@@ -6,6 +6,7 @@ import type * as act from '../../actions'
 import { api } from '../../bridge'
 import { modelName } from '../../labels'
 import { useStore, type Store } from '../../store'
+import { stepChecksKey } from '../EditLayer'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
 export interface ModelCheck {
@@ -115,4 +116,38 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key])
   return result
+}
+
+/**
+ * What picture `id`'s edit steps that are on would cost when its run button makes it again, which runs them after it
+ * (`Session.generate`): what `checkSteps` says, up to the first that cannot run, as the kernel weighs them for the
+ * budget. They are checked from the picture they read now, which the new one replaces; none while no step is on. A
+ * check that fails adds nothing, as in the kernel's estimate: the run reports what goes wrong.
+ */
+export function useStepsCost(store: Store, id: string): Cost[] {
+  const key = useStore(store, (s) => {
+    const p = readImage(s.doc.nodes[id])
+    return p?.steps.some((step) => step.on) ? stepChecksKey(p, s.backend) : null
+  })
+  const [costs, setCosts] = useState<Cost[]>([])
+  useEffect(() => {
+    if (key === null) return
+    let live = true
+    const timer = setTimeout(() => {
+      const on = new Set(readImage(store.state.doc.nodes[id])?.steps.flatMap((step) => (step.on ? [step.id] : [])))
+      void api.checkSteps(id).then(
+        (checks) => {
+          const run = checks.filter((c) => on.has(c.id))
+          const until = run.findIndex((c) => c.blocker !== undefined)
+          if (live) setCosts(sumCosts((until < 0 ? run : run.slice(0, until)).flatMap((c) => c.costs)))
+        },
+        () => live && setCosts([]),
+      )
+    }, CHECK_AFTER_MS)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [store, id, key])
+  return key === null ? [] : costs
 }

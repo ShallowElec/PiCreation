@@ -98,7 +98,6 @@ export interface Spending {
   readonly bus: { readonly document: ProjectDocument }
   readonly runs: {
     states(): RunState[]
-    start(nodes: string[], kind: 'generate', origin: RunOrigin): void
     origin(node: string): RunOrigin | undefined
   }
   readonly ledger: Pick<Ledger, 'outsideRuns' | 'add' | 'spentBy'>
@@ -106,6 +105,11 @@ export interface Spending {
   estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
+  /**
+   * Makes pictures `nodes` again for `origin`, each with its edit steps after it; `weighed` is what the gate weighed
+   * each at, by node, which its steps' engine calls use up of what its pictures did not.
+   */
+  generate(nodes: string[], origin: RunOrigin, weighed: Map<string, Cost[]>): void
   /**
    * Runs `node`'s edit steps for `origin`, up to step `until` when given; `weighed` is what the gate weighed them at,
    * which their engine calls use up.
@@ -248,7 +252,7 @@ export class SpendGate {
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'steps')
         for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [], request.until)
-      else session.runs.start(request.nodes, 'generate', origin)
+      else session.generate(request.nodes, origin, each)
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
     await outside

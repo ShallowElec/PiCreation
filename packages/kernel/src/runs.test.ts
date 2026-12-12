@@ -109,16 +109,16 @@ describe('RunQueue', () => {
   })
 
   it.each([
-    ['the GPU memory in use', { vram: { usedBytes: 14 * 2 ** 30, totalBytes: 16 * 2 ** 30 } }],
-    ['the remote machine it is on', { machine: 'm-aaaaaaaaaa' }],
-    ['the edit step it is on', { step: { index: 1, count: 2 } }],
-  ])('shows %s that a running run reports with its progress', (_, reported) => {
+    ['the GPU memory in use', { vram: { usedBytes: 14 * 2 ** 30, totalBytes: 16 * 2 ** 30 } }, 'generate'],
+    ['the remote machine it is on', { machine: 'm-aaaaaaaaaa' }, 'generate'],
+    ['the edit step it is on, as a run of steps once a generation reaches its picture’s steps', { step: { index: 1, count: 2 } }, 'steps'],
+  ] as const)('shows %s that a running run reports with its progress', (_, reported, kind) => {
     const { runs, states } = queue()
     runs.add('a', (_signal, progress) => {
       progress({ fraction: 0.5, ...reported })
       return new Promise(() => undefined)
     })
-    expect(states()).toEqual([{ node: 'a', state: 'running', kind: 'generate', progress: 0.5, ...reported }])
+    expect(states()).toEqual([{ node: 'a', state: 'running', kind, progress: 0.5, ...reported }])
   })
 
   it('cancels a running node without reporting a failure, and moves on', async () => {

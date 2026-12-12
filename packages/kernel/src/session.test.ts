@@ -1217,6 +1217,53 @@ describe('Session', () => {
       expect(runs()).toEqual([expect.objectContaining({ state: 'failed', step: { id: 'b', input: read, call: callOf(blocked) } })])
     })
 
+    describe('when the picture is made again', () => {
+      it('runs its steps out of date on the new picture in the same run, ending on their output', async () => {
+        const { session, id, idle, image } = await edited([step('a')])
+        session.generate([id])
+        await idle()
+        const made = image()?.results[image()!.current]?.asset
+        expect(edits).toEqual([`a<${made}`])
+        expect(shownResult(image()!)?.asset).toBe(image()?.outputs['a']?.asset)
+      })
+
+      it('stops at the first step that cannot run, as a failed run of steps that keeps the new picture', async () => {
+        const blocked = step('b', BLOCKED)
+        const { session, id, idle, runs, image } = await edited([step('a'), blocked])
+        session.generate([id])
+        await idle()
+        expect(image()?.results).toHaveLength(2)
+        const read = image()?.outputs['a']?.asset
+        expect(runs()).toEqual([
+          expect.objectContaining({ state: 'failed', kind: 'steps', step: { id: 'b', input: read, call: callOf(blocked) } }),
+        ])
+      })
+
+      it('is refused by the budget gate before the picture is made when its priced steps take it past the budget', async () => {
+        const { session, id, idle, image } = await edited([step('u', PAID)], { model: 'moss-image-sft' })
+        const ask = vi.fn(async () => ({ action: 'decline' }) as const)
+        const spend = new SpendGate({ session: () => session, budget: () => yuan(0.4), ask, warn: (m) => expect.fail(m) })
+        await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [id] })).rejects.toMatchObject({ code: 'refused' })
+        await idle()
+        expect([ask.mock.calls.length, image()?.results.length, edits]).toEqual([1, 1, []])
+      })
+
+      it('does not add the new picture twice when the app quits during its steps and the run is picked up', async () => {
+        const stalling: SessionBackends = {
+          ...backends,
+          steps: { ...stepsOf(), run: (_, hooks) => new Promise((_, reject) => hooks.signal.addEventListener('abort', reject)) },
+        }
+        const first = await edited([step('a')], {}, stalling)
+        first.session.generate([first.id])
+        await vi.waitUntil(() => first.image()?.results.length === 2)
+        await first.session.close(true)
+        const { session, idle } = await open()
+        session.resume()
+        await idle()
+        expect(readImage(session.bus.document.nodes[first.id])?.results).toHaveLength(2)
+      })
+    })
+
     it('runs a video’s steps on the video and shows the video a step makes, with its length, rate and poster', async () => {
       /** A file the project takes for an MP4: an `ftyp` box first. */
       const mp4 = async (name: string) => {

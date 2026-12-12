@@ -141,7 +141,8 @@ export class RunQueue {
       states.push({
         node: job.node,
         state: 'running',
-        kind: job.kind,
+        // A generation goes on to its picture's edit steps (`Session.generate`); pages show those as a run of steps.
+        kind: progress.step ? 'steps' : job.kind,
         progress: progress.fraction,
         ...(progress.phase ? { phase: progress.phase } : {}),
         ...(progress.step ? { step: progress.step } : {}),
@@ -314,6 +315,8 @@ export class RunQueue {
     this.#changed()
     const progress = (p: Progress) => {
       running.progress = p
+      // Edit steps show the outputs they store, which a preview of the picture made before them would cover.
+      if (p.step) delete running.preview
       this.#changed()
     }
     // A preview read after its run ended belongs to no run, so it is dropped with the run.
@@ -327,7 +330,8 @@ export class RunQueue {
       .catch((error: unknown) => {
         if (!running.abort.signal.aborted)
           this.#failed.set(job.node, {
-            kind: job.kind,
+            // A generation that made its picture and stopped on an edit step failed as a run of steps, retried on its own.
+            kind: error instanceof RunFailure && error.step ? 'steps' : job.kind,
             message: error instanceof Error ? error.message : String(error),
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],

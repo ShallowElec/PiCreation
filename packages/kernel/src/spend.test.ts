@@ -53,13 +53,13 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
     bus: { document },
     runs: {
       states: () => queued.map((node) => ({ node, state: 'queued' as const, kind: 'generate' as const })),
-      start: (nodes, _kind, origin) => {
-        for (const node of nodes.filter((n) => !queued.includes(n))) {
-          queued.push(node)
-          origins.set(node, origin)
-        }
-      },
       origin: (node) => origins.get(node),
+    },
+    generate: (nodes, origin) => {
+      for (const node of nodes.filter((n) => !queued.includes(n))) {
+        queued.push(node)
+        origins.set(node, origin)
+      }
     },
     ledger: {
       outsideRuns: () => [...llm, ...entries.flatMap((e) => e.cost)],
