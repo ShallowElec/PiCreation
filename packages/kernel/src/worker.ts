@@ -299,7 +299,8 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[]): Backend
 /**
  * The worker's key for the ids it gives choices of no file (`workerNaming`), `<data>/ids.key`: made on its first start,
  * readable by its user only, and read after, so a recipe's id names the same choice after a restart. Rejects when the
- * file holds anything but a key, as every id would change silently with another.
+ * file holds anything but a key, as every id would change silently with another. The key is written whole beside it and
+ * linked in, so a start that dies writing it leaves no key cut short.
  */
 export async function idsKey(dataDir: string): Promise<Buffer> {
   const file = join(dataDir, IDS_KEY_FILE)
@@ -310,13 +311,22 @@ export async function idsKey(dataDir: string): Promise<Buffer> {
   if (read === null) {
     const key = randomBytes(IDS_KEY_BYTES)
     await mkdir(dataDir, { recursive: true })
-    // Never over a key another start made meanwhile.
-    await writeFile(file, key, { mode: 0o600, flag: 'wx' })
+    const temp = `${file}.${randomBytes(8).toString('hex')}.tmp`
+    await writeFile(temp, key, { mode: 0o600, flag: 'wx' })
+    try {
+      // Unlike a rename, a link is never made over a key another start made meanwhile; that one is read instead.
+      await link(temp, file)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return idsKey(dataDir)
+      throw error
+    } finally {
+      await rm(temp, { force: true })
+    }
     return key
   }
   if (read.length !== IDS_KEY_BYTES)
     throw new Error(
-      `${file} holds ${read.length} bytes, not a key of ${IDS_KEY_BYTES}; restore it, or remove it and pick the workflows again`,
+      `${file} holds ${read.length} bytes, not a key of ${IDS_KEY_BYTES}. Delete it and start the worker again to make a new key; the worker: ids of its workflows and other choices of no file then change, so pick them again where they are used`,
     )
   return read
 }

@@ -38,6 +38,7 @@ import { API_VERSION } from '@picreation/plugin-api'
 import {
   atMostEvery,
   bootedAt,
+  idsKey,
   listedByWorker,
   lockWorker,
   personPlugins,
@@ -56,8 +57,12 @@ vi.mock('sharp', () => {
   return { default: () => undefined }
 })
 
-// Lets a test hold a removal back, to run two workers' steps in a chosen order.
-const fs = vi.hoisted(() => ({ beforeRm: undefined as ((path: string) => Promise<void>) | undefined }))
+// Lets a test hold a removal back, to run two workers' steps in a chosen order, and stand in for a write.
+const fs = vi.hoisted(() => ({
+  beforeRm: undefined as ((path: string) => Promise<void>) | undefined,
+  writeFile: undefined as
+    ((write: typeof FsPromises.writeFile, ...args: Parameters<typeof FsPromises.writeFile>) => Promise<void>) | undefined,
+}))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>()
   return {
@@ -66,6 +71,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       await fs.beforeRm?.(String(args[0]))
       return actual.rm(...args)
     },
+    writeFile: (...args: Parameters<typeof actual.writeFile>) =>
+      fs.writeFile ? fs.writeFile(actual.writeFile, ...args) : actual.writeFile(...args),
   }
 })
 
@@ -699,13 +706,28 @@ it.each([
   expect(withoutFolders(`cannot list ${path}`, ['/home/ann', '/home/ann/.picreation'])).toBe('cannot list <folder>')
 })
 
-it('refuses to start with an ids.key that is no key, naming the file', async () => {
+it('makes a whole ids.key after a start that died writing one', async () => {
+  const data = join(dir, 'died-ids-key')
+  // A start killed mid-write leaves what it wrote so far.
+  fs.writeFile = async (write, file, bytes) => {
+    await write(file, (bytes as Uint8Array).subarray(0, 5))
+    throw new Error('killed')
+  }
+  try {
+    await expect(idsKey(data)).rejects.toThrow('killed')
+  } finally {
+    fs.writeFile = undefined
+  }
+  expect(await idsKey(data)).toHaveLength(32)
+})
+
+it('refuses to start with an ids.key that is no key, naming the file and saying to delete it', async () => {
   const data = join(dir, 'bad-ids-key')
   await mkdir(data, { recursive: true })
   await writeFile(join(data, 'ids.key'), 'short')
   await expect(
     createKernel({ dataDir: data, worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [], fakeBackend: true }),
-  ).rejects.toThrow(join(data, 'ids.key'))
+  ).rejects.toThrow(`${join(data, 'ids.key')} holds 5 bytes, not a key of 32. Delete it`)
 })
 
 it.each(['cny', '¥', 'RMB1', 'CN', ''])('refuses a GPU rate in the currency %j, which is no ISO 4217 code', async (currency) => {
