@@ -83,6 +83,27 @@ it.each([
   ])
 })
 
+it('says how long a code has left in words, with no space before 后失效', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.resolve(Response.json({}))),
+  )
+  vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true })])
+  vi.spyOn(gateway, 'devices.pairStart').mockResolvedValue({ code: '123456', expiresAt: Date.now() + 299_000 })
+  const page = mount(<Devices />)
+  await page.settle()
+  await page.click('生成配对码')
+  expect(page.text()).toMatch(/\d+ 分 \d+ 秒后失效/)
+})
+
+it('removes a device with the revoke icon, as tokens and members are', async () => {
+  vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true })])
+  const page = mount(<Devices />)
+  await page.settle()
+  // Revoke's stroke through a link, which the bin does not draw.
+  expect(page.tagged('path').map((p) => p.d)).toContain('M4 4l16 16')
+})
+
 it('shows a device signed out while the stream was down once it reopens', async () => {
   const list = vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true }), device('d2', '平板')])
   const page = mount(<Devices />)

@@ -40,7 +40,7 @@ import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createServer as createSecureServer, type Server as SecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
-import { hostname } from 'node:os'
+import { hostname, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Readable } from 'node:stream'
 import { parseArgs } from 'node:util'
@@ -1021,6 +1021,19 @@ function tlsOf(values: {
 }
 
 /**
+ * The owner's name until they change it: the system user that runs the server, which the person who set it up knows
+ * as theirs, where 所有者 would only repeat the role shown beside it. A user with no entry in the system's user list,
+ * as a container run under a bare uid is, has no name, and the role stands in.
+ */
+function systemUser(): string {
+  try {
+    return userInfo().username
+  } catch {
+    return '所有者'
+  }
+}
+
+/**
  * `picreation-kernel serve`: runs the gateway on `--root` until SIGINT or SIGTERM, with the projects' kernels run from
  * `kernel`, the kernel's own `cli.js`, and answers 0; or until SIGUSR2 with `<root>/update.json` asks it to stop for
  * an update (`update.ts`), and answers `UPDATE_EXIT`.
@@ -1033,7 +1046,7 @@ export async function serveCommand(argv: string[], print: (line: string) => void
       host: { type: 'string', default: '127.0.0.1' },
       port: { type: 'string', default: '47610' },
       name: { type: 'string', default: hostname() },
-      'owner-name': { type: 'string', default: '所有者' },
+      'owner-name': { type: 'string' },
       'new-owner-invite': { type: 'boolean', default: false },
       web: { type: 'string' },
       'builtin-plugins': { type: 'string' },
@@ -1079,7 +1092,7 @@ export async function serveCommand(argv: string[], print: (line: string) => void
     port,
     ...(tls ? { tls } : {}),
     name: values.name,
-    ownerName: values['owner-name'],
+    ownerName: values['owner-name'] ?? systemUser(),
     newOwnerInvite: values['new-owner-invite'],
     kernel,
     ...(values.web ? { web: resolve(values.web) } : {}),
