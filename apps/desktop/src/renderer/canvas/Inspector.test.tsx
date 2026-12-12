@@ -296,7 +296,7 @@ it('a failed picture in its focus view says why under it, beside 重试, in plac
   const page = mount(<Focused />)
   await page.settle()
   expect({
-    why: page.tagged('span').find((a) => a.class === 'focus-reason-text')?.['data-tip'],
+    why: page.tagged('span').find((a) => a.class === 'focus-reason-why')?.['data-tip'],
     retry: page.said().filter((b) => b.startsWith('重试')).length,
     hint: page.tagged('p').some((a) => a.class === 'focus-hint'),
   }).toEqual({ why: '显存不足', retry: 1, hint: false })

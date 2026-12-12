@@ -169,11 +169,12 @@ export class RunQueue {
 
   /**
    * The failures that still hold: a generation's while its node is made from what its run was (`RunHooks.madeFrom`), a
-   * run of edit steps' while the step it stopped on is as it was (`RunHooks.steps`).
+   * run of edit steps' while the step it stopped on is as it was (`RunHooks.steps`). One refused before it reached a step
+   * holds while a step is out of date, as the page's `failedStep` shows it, so it clears once there is none to run.
    */
   #holding(): [string, Failure][] {
-    return [...this.#failed].filter(([node, { from, step }]) => {
-      if (step && this.#hooks.steps) return failedAt(this.#hooks.steps(node), step) !== undefined
+    return [...this.#failed].filter(([node, { kind, from, step }]) => {
+      if (kind === 'steps' && this.#hooks.steps) return failedAt(this.#hooks.steps(node), step) !== undefined
       return from === undefined || equal(from, this.#hooks.madeFrom?.(node))
     })
   }

@@ -411,7 +411,7 @@ test('a step card chosen in a focus view has the step’s settings in the inspec
 type Box = { x: number; y: number; width: number; height: number }
 const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
 
-test('in a 1024×640 window a failed 抠图’s reason in focus stays clear of 重新生成 and the step cards, and goes once its 背景 changes', async () => {
+test('in a 1024×640 window a failed 抠图’s reason in focus stays clear of 重新生成 and of the cards, keeps its 重试 whole, and goes once its 背景 changes', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -446,6 +446,13 @@ test('in a 1024×640 window a failed 抠图’s reason in focus stays clear of �
     expect(apart(strip, run)).toBe(true)
     expect(strip.y >= run.y - 1 && strip.y + strip.height <= run.y + run.height + 1).toBe(true)
     expect(cards.filter((card) => !apart(card, strip) || !apart(card, run))).toEqual([])
+    // The whole row reaches neither the inputs at its left nor the steps below.
+    const row = await box(scene.locator('.focus-run'))
+    const inputs = await Promise.all((await scene.locator('.focus-card.input, .focus-card.text').all()).map(box))
+    expect([...inputs, ...cards].filter((card) => !apart(card, row))).toEqual([])
+    // Under that narrow picture the words and the 失败 give way, the steps' own 重试 never.
+    const retry = await box(reason.getByRole('button', { name: '重试' }))
+    expect(retry.x >= strip.x - 1 && retry.x + retry.width <= strip.x + strip.width + 1).toBe(true)
     // The step card chosen puts the step's settings in the inspector.
     await scene.getByRole('button', { name: '抠图' }).click()
     await inspectorOf(window).getByRole('radio', { name: '白色' }).click()

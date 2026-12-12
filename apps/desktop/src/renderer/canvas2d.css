@@ -2532,9 +2532,10 @@ body,
 
 /*
  * The picture's run button, under it as on its card, with a failed run's reason beside it in the same row. Stacked,
- * the reason pushed the button down onto the step cards: the layout keeps room under the picture in world px
- * (focus.ts RUN), but these controls keep their size on screen, so the smaller the view, the more room a second line
- * takes in the world.
+ * the reason pushed the button down onto the step cards: these controls keep their size on screen, so the smaller the
+ * view, the more room a second line takes in the world. The row's 10 px offset and 30 px height are focus.ts RUN_ROW,
+ * which the step cards stand clear of. It is no wider than the room under the picture (--run-room, focus.ts runRoom),
+ * so it stays clear of the inputs at its left; the reason gives way, the button (.card2d-go) never.
  */
 .focus-run {
   position: absolute;
@@ -2546,22 +2547,23 @@ body,
   gap: 8px;
   /* Its own width, not what is left of the picture's right of its middle, which would wrap the button's words. */
   width: max-content;
+  max-width: var(--run-room, none);
   cursor: default;
   zoom: var(--control, 1);
 }
 
 /*
  * One line, as tall as the run button beside it (.card2d-go), so a failure takes no more room under the picture than
- * the button does, and at most 320 px wide, so the row stays clear of the tool rail and the inspector in a 1024×640
- * window. Its tip says the whole of it, and the inspector's 状态 says it at length.
+ * the button does. Its tip says the whole of it, and the inspector's 状态 says it at length. In a row too narrow even for
+ * its 重试 alone, it is cut at its end rather than drawn over the button.
  */
 .focus-reason {
   display: flex;
   align-items: center;
-  gap: 8px;
-  max-width: 320px;
+  min-width: 0;
+  overflow: hidden;
   height: 30px;
-  padding: 0 4px 0 10px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(--sr-err-soft);
   color: var(--sr-t1);
@@ -2569,7 +2571,25 @@ body,
   line-height: 18px;
 }
 
+/*
+ * The 失败 and the words, which give way together, the words first, down to nothing: one box, its space around them
+ * margins inside it, so that none of it is left to push the 重试 (.chip) out of a narrow row. The soft red still says
+ * the run failed.
+ */
+.focus-reason-why {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.focus-reason-why > :first-child {
+  margin-left: 6px;
+}
+
 .focus-reason-text {
+  margin-right: 8px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
