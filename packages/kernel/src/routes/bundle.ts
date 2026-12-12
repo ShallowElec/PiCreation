@@ -7,6 +7,7 @@ import { freeName } from '../delivery'
 import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
 import type { Project } from '../project'
+import type { ImportReport } from '../shared/api'
 import { BUNDLE_EXTENSION, type bundleCalls } from '../shared/calls/bundle'
 import { cleanName, day } from '../shared/delivery'
 import { IMAGE } from '../shared/image'
@@ -16,8 +17,37 @@ import type { PreparedDownloads } from './delivery'
 /** Where uploads to `POST /projects/import` wait to be imported. */
 const uploadsOf = (dataDir: string): string => join(dataDir, 'uploads')
 
+/**
+ * Unpacks the bundle at `archive` into a project of its own and opens it, as `by` asked. Reads `archive` as given:
+ * `importProject` jails a path a page sends first; the kernel's own sample board is not the person's to be jailed to.
+ */
+export async function unpackProject(
+  {
+    workspace,
+    openProject,
+    backends,
+    plugins,
+    library,
+  }: Pick<KernelParts, 'workspace' | 'openProject' | 'backends' | 'plugins' | 'library'>,
+  archive: string,
+  by: CallContext,
+): Promise<ImportReport> {
+  const { dir, name, document, manifest } = await unpackBundle(archive, workspace.projects, (base) => workspace.freeName(base))
+  const opened = await openProject(dir, name, by)
+  const info = backends.info(accountOf(by.principal))
+  const found = plugins.info().plugins
+  return {
+    dir,
+    name,
+    pictures: Object.values(document.nodes).filter((n) => n.type === IMAGE).length,
+    models: manifest.models.map((m) => ({ ...m, present: hasModel(m, info, library.list()) })),
+    plugins: manifest.plugins.map((p) => ({ ...p, installed: found.some((f) => f.id === p.id) })),
+    ...opened,
+  }
+}
+
 export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof bundleCalls> {
-  const { version, dataDir, current, workspace, projects, backends, library, contributions, plugins, openProject } = parts
+  const { version, dataDir, current, workspace, projects, backends, library, contributions } = parts
 
   /** The project in `dir`, the open one without it, and its document as its file has it: a bundle is read from the file. */
   async function saved(dir: string | undefined): Promise<{ project: Project; document: ProjectDocument }> {
@@ -30,20 +60,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
     return { project: s.project, document: s.bus.document }
   }
 
-  async function unpack(archive: string, by: CallContext) {
-    const { dir, name, document, manifest } = await unpackBundle(archive, workspace.projects, (base) => workspace.freeName(base))
-    const opened = await openProject(dir, name, by)
-    const info = backends.info(accountOf(by.principal))
-    const found = plugins.info().plugins
-    return {
-      dir,
-      name,
-      pictures: Object.values(document.nodes).filter((n) => n.type === IMAGE).length,
-      models: manifest.models.map((m) => ({ ...m, present: hasModel(m, info, library.list()) })),
-      plugins: manifest.plugins.map((p) => ({ ...p, installed: found.some((f) => f.id === p.id) })),
-      ...opened,
-    }
-  }
+  const unpack = (archive: string, by: CallContext) => unpackProject(parts, archive, by)
 
   return {
     async exportProject(given, ctx) {

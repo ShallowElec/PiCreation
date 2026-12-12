@@ -12,8 +12,8 @@ import { FORMAT } from './formats'
 import { serve } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { RequestFolders } from './requestFolders'
-import type { BackendInfo } from './shared/api'
-import type { Principal } from './shared/auth'
+import type { BackendInfo, ImportReport } from './shared/api'
+import { ROLES, type Principal } from './shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, readImage, type ImageParams, type Recipe } from './shared/image'
 import { intersects, pictureFootprint } from './shared/layout'
 import { readiness } from './shared/readiness'
@@ -322,6 +322,34 @@ describe('the sample board', () => {
         there: kept,
         trashed: 0,
       })
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('opens for a person kept to their own folder on a server, though the app’s board lies outside it', async () => {
+    const root = join(dir, 'people', 'm')
+    await mkdir(root, { recursive: true })
+    const member: Principal = {
+      id: 'm',
+      name: '成员',
+      kind: 'person',
+      scopes: [...ROLES.member],
+      account: 'm',
+      root,
+      createdAt: 0,
+      expiresAt: null,
+    }
+    const app = await createKernel({
+      dataDir: join(dir, 'app'),
+      projectsDir: appProjects(),
+      version: '1.2.3',
+      principalHeader: true,
+      sampleBoard: await bundleOf(entries()),
+    })
+    try {
+      const report = (await app.dispatch('openSampleBoard', [], { principal: member })) as ImportReport
+      expect([report.dir, (await app.session()).project.dir]).toEqual([join(appProjects(), '带来的'), join(appProjects(), '带来的')])
     } finally {
       await app.close()
     }

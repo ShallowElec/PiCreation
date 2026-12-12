@@ -70,7 +70,7 @@ function serve({
   const sites = {
     siteOffer: vi.fn(() => (site === 'silent' ? new Promise<SiteStep>(() => {}) : Promise.resolve(step))),
     downloadModel: vi.fn(async () => ({ queued: [], already: [] })),
-    importProject: vi.fn(),
+    unpack: vi.fn(),
   }
   const envs = {
     info: vi.fn((): EnvInfo => ({ plugin: 'picreation.local', id: 'torch', name: '运行环境', state: env, previous: false })),

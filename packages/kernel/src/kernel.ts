@@ -68,7 +68,7 @@ import { bindCalls } from './routes'
 import { agentRoutes } from './routes/agent'
 import { assetsRoutes, importImage } from './routes/assets'
 import { backendsRoutes } from './routes/backends'
-import { bundleRoutes, uploadProject } from './routes/bundle'
+import { bundleRoutes, unpackProject, uploadProject } from './routes/bundle'
 import { componentsRoutes } from './routes/components'
 import { deliveryRoutes, PreparedDownloads, type Download } from './routes/delivery'
 import { documentRoutes } from './routes/document'
@@ -1219,21 +1219,23 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     download: async (request) => siteHandlers.downloadModel(request, {}),
   }))
     tools.register(tool)
-  const bundleHandlers = bundleRoutes(parts, prepared)
   const handlers = {
     ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
     ...runtimesRoutes(parts),
-    ...bundleHandlers,
+    ...bundleRoutes(parts, prepared),
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),
     ...downloadsRoutes(parts),
     ...componentsRoutes(parts),
     ...filesRoutes(parts),
-    ...firstRunRoutes({ ...parts, sampleBoard: options.sampleBoard }, { ...siteHandlers, ...bundleHandlers }),
+    ...firstRunRoutes(
+      { ...parts, sampleBoard: options.sampleBoard },
+      { ...siteHandlers, unpack: (archive, by) => unpackProject(parts, archive, by) },
+    ),
     ...deliveryRoutes(parts, prepared),
     ...logsRoutes(parts),
     ...machinesRoutes(parts),

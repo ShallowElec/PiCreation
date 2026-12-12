@@ -1,9 +1,8 @@
 import { totalmem } from 'node:os'
-import type { Contribution } from '../shared/api'
+import type { Contribution, ImportReport } from '../shared/api'
 import { accountOf } from '../auth'
 import { countModels, cudaDevice, diskOf, fits } from '../firstRun'
 import type { KernelParts } from '../parts'
-import type { bundleCalls } from '../shared/calls/bundle'
 import type { firstRunCalls } from '../shared/calls/firstRun'
 import type { sitesCalls } from '../shared/calls/sites'
 import type { StarterPlan } from '../shared/firstRun'
@@ -12,7 +11,8 @@ import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import { NEW_PROJECT } from '../workspace'
 
 type SiteHandlers = Pick<Handlers<typeof sitesCalls>, 'siteOffer' | 'downloadModel'>
-type BundleHandlers = Pick<Handlers<typeof bundleCalls>, 'importProject'>
+/** Unpacks and opens the bundle at a path the kernel was given, which is not the caller's to be jailed to (`unpackProject`). */
+type Unpack = { unpack: (archive: string, by: CallContext) => Promise<ImportReport> }
 type Plan = Contribution<'starterPlans'>
 
 const planId = (plan: Plan) => `${plan.plugin}/${plan.id}`
@@ -43,7 +43,7 @@ export function firstRunRoutes(
     /** The project bundle of the sample board the app came with; see KernelOptions. */
     sampleBoard?: string | undefined
   },
-  calls: SiteHandlers & BundleHandlers,
+  calls: SiteHandlers & Unpack,
   ramBytes: () => number = totalmem,
 ): Handlers<typeof firstRunCalls> {
   /**
@@ -140,8 +140,9 @@ export function firstRunRoutes(
       // apart from the sample, and in the trash as one more to bring back by mistake; with nothing in it, it goes.
       const { project, bus } = current()
       const left = UNTITLED.test(project.name) && Object.keys(bus.document.nodes).length === 0 ? project.dir : null
-      // Unpacked as any project file is, into a folder of its own that never lands on one already there.
-      const report = await calls.importProject({ path: sampleBoard }, ctx)
+      // Unpacked as any project file is, into a folder of its own that never lands on one already there. Not through
+      // `importProject`, which keeps a person on a server to their own folder: the app's board is outside every one.
+      const report = await calls.unpack(sampleBoard, ctx)
       // On a server the sample opens in a page of its own, and this kernel keeps the empty project open.
       if (left !== null && !projects.isOpen(left))
         // The sample is open by now, which a project left behind does not undo.
