@@ -111,6 +111,8 @@ export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
   /** The id a project names a model, LoRA, VAE or ControlNet by now, for one it may name it by from before; see Backends.current. */
   current: CurrentIds
+  /** Whether a backend has yet to report, so an id `current` does not know may still be one it offers; see Backends.starting. */
+  starting(): boolean
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
   priced(job: Job): boolean
   /** Why a run of `recipe` for `account` would not start, so it is refused before it is queued; see Backends.blocked. */
@@ -344,7 +346,8 @@ export class Session {
    * A server's session keeps no path in the project, which every member who opens it is sent: an id no backend knows
    * that holds one, from before the server's ids were path-free or from a project made on someone's own machine, is
    * named as the picture knows its file instead (`pathFree`), its grid axes too. One that comes to a name alone then
-   * reads as an import names a file it cannot find (`pathFreeRecipe`), so the picture says what it lacks.
+   * reads as an import names a file it cannot find (`pathFreeRecipe`), so the picture says what it lacks. That waits
+   * until every backend has reported: the id may be one a backend still starting offers, and it cannot be undone.
    */
   renameModels(): void {
     const known: CurrentIds = (kind, id) => this.#backends.current(kind, id)
@@ -355,7 +358,7 @@ export class Session {
       })
       return renamed.every((m, i) => m === models[i]) ? models : renamed
     }
-    const server = this.#accountNeeded
+    const server = this.#accountNeeded && !this.#backends.starting()
     for (const [id, node] of Object.entries(this.bus.document.nodes)) {
       const p = readImage(node)
       if (!p) continue

@@ -1708,6 +1708,19 @@ describe('Session.renameModels', () => {
       expect(session.bus.document).toBe(before)
     })
 
+    it('names on a server’s kernel an id that holds a path only once every backend has reported', async () => {
+      let starting = true
+      const { session, create } = await open(APP_NODE_TYPES, { ...backends, starting: () => starting }, true)
+      const model = `path:${ROOT}/m.safetensors`
+      const id = create(params({ model }))
+      const named = () => readImage(session.bus.document.nodes[id])!.recipe?.model
+      session.renameModels()
+      const whileStarting = named()
+      starting = false
+      session.renameModels()
+      expect([whileStarting, named()]).toEqual([model, 'm'])
+    })
+
     it('has a picture on a server lack, by its name, a LoRA no hash is known of', async () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
       const id = create(params({ loras: [{ id: lora, strength: 0.5 }] }))

@@ -519,6 +519,7 @@ it.each([
         {
           runner: (assetPath) => c.backends.runner(assetPath),
           current: (kind, id) => c.backends.current(kind, id),
+          starting: () => c.backends.starting(),
           check: (j, assetPath) => c.backends.check(j, assetPath),
           priced: (j) => c.backends.priced(j),
           blocked: (recipe, account) => c.backends.blocked(recipe, account),
