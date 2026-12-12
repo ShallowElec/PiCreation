@@ -190,13 +190,21 @@ function MemberActions({ m, onReinvite }: { m: MemberInfo; onReinvite(): void })
 }
 
 /**
- * Person `m`'s agent tokens, each with what it may do, when it was last used and 撤销; none shows nothing. Read again
- * when they are disabled or enabled, as disabling revokes them all.
+ * Person `m`'s agent tokens, each with what it may do, when it was last used and 撤销; none shows nothing. They follow
+ * the gateway's news of them, a token made, revoked (disabling revokes them all) or used anywhere.
  */
 function MemberTokens({ m }: { m: MemberInfo }) {
   const [tokens, setTokens] = useState<ListedToken[]>([])
   const read = useCallback(() => void gateway['agentTokens.list'](m.id).then((all) => setTokens(all.map(listedToken)), act.failed), [m.id])
-  useEffect(read, [read, m.disabled])
+  useEffect(() => {
+    // What the stream told while it was down is lost, so the list is read again when it is back.
+    const stops = [
+      onGateway('agentTokens', (news) => news.account === m.id && setTokens(news.tokens.map(listedToken))),
+      onGatewayOpen(read),
+    ]
+    read()
+    return () => stops.forEach((stop) => stop())
+  }, [m.id, read])
   if (tokens.length === 0) return null
   return (
     <div className="member-tokens">

@@ -9,6 +9,9 @@ import { absolutePath, call, type CallTable } from '../rpc'
  */
 const forMachine = z.literal('machine').optional()
 
+/** How a person on a server sees the folder they are kept to, where their browsing starts and the paths they see do. */
+export const OWN_FOLDER = '我的文件夹'
+
 export const filesCalls = {
   /** What is in a folder, for picking paths without a native dialog. */
   listFolder: call('own', absolutePath('文件夹'), forMachine).returns<Folder>(),

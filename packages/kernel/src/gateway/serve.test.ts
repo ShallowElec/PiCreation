@@ -635,15 +635,20 @@ async function member(url: string, owner: string, name: string): Promise<string>
   return (await redeem(new URL(invite.path, url).href, invite.code)).headers.get('set-cookie')!.split(';')[0]!
 }
 
-/** The gateway's event stream of the device holding `cookie`: `next` waits for the next event on `channel`. */
+/**
+ * The gateway's event stream of the device holding `cookie`: `next` waits for the next event on `channel`, and
+ * `passed` is what the stream told before it.
+ */
 async function gatewayEvents(url: string, cookie: string) {
   const reader = (await fetch(new URL('/gateway/events', url), { headers: { cookie } })).body!.getReader()
   let text = ''
   return {
+    passed: '',
     async next<T>(channel: string): Promise<T> {
       for (;;) {
         const found = new RegExp(`event: ${channel}\\ndata: (.*)\\n\\n`).exec(text)
         if (found) {
+          this.passed = text.slice(0, found.index)
           text = text.slice(found.index + found[0].length)
           return JSON.parse(found[1]!) as T
         }
@@ -671,6 +676,14 @@ async function joining(url: string, cookie: string) {
   const waiting = (await asksToJoin(url, code)).headers.get('set-cookie')!.split(';')[0]!
   return { code, waiting, join: await stream.next<{ id: string; name: string; kind: string }>('join') }
 }
+
+/** The desktop app's main process pairing with `code`, with `headers` besides its own. */
+const desktopPairs = (url: string, code: string, headers: Record<string, string> = {}) =>
+  fetch(new URL('/pair', url), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-picreation-client': 'desktop', ...headers },
+    body: JSON.stringify({ code, name: '笔记本' }),
+  })
 
 const EXTENSION = 'chrome-extension://abcdefghijklmnop'
 
@@ -780,6 +793,27 @@ describe("a server's members and their devices", () => {
     const answer = await get(url, '/join', waiting)
     const token = /picreation=(pd_[^;]+)/.exec(answer.headers.get('set-cookie') ?? '')?.[1]
     expect(token === undefined ? [] : [(await get(url, '/', `picreation=${token}`)).status]).toEqual(statuses)
+  })
+
+  it('pairs a desktop app with a code from a signed-in device, once that device approves, as a desktop device', async () => {
+    const { url, cookie } = await signedInOwner()
+    const stream = await gatewayEvents(url, cookie)
+    const { code } = (await callGateway(url, cookie, 'devices.pairStart')).body as { code: string }
+    const paired = desktopPairs(url, code)
+    await callGateway(url, cookie, 'devices.approve', (await stream.next<{ id: string }>('join')).id)
+    const { token, account } = (await (await paired).json()) as { token: string; account: { role: string } }
+    const devices = (await callGateway(url, cookie, 'devices.list')).body as { id: string; kind: string }[]
+    expect([account.role, devices.find((d) => token.startsWith(`pd_${d.id}_`))?.kind]).toEqual(['owner', 'desktop'])
+  })
+
+  it.each([
+    ['from a page of the server', (url: string) => ({ origin: new URL(url).origin }), (code: string) => code],
+    ['with a wrong code', () => ({}), (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, '0')],
+  ])('refuses a desktop pairing %s', async (_, headers, typed) => {
+    const { url, cookie } = await signedInOwner()
+    const { code } = (await callGateway(url, cookie, 'devices.pairStart')).body as { code: string }
+    const answer = await desktopPairs(url, typed(code), headers(url))
+    expect([answer.ok, ((await callGateway(url, cookie, 'devices.list')).body as unknown[]).length]).toEqual([false, 1])
   })
 
   it.each([
@@ -1367,6 +1401,27 @@ describe("a person's agent tokens", () => {
   /** An MCP client's POST to project `id`'s MCP with `headers`. */
   const mcp = (url: string, id: string, headers: Record<string, string>) =>
     fetch(new URL(`/p/${id}/mcp`, url), { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' })
+
+  it('tells the person and the owner of a token made and revoked, and no other member', async () => {
+    const { url, owner, cookie, desktop, memberId } = await withDesktop()
+    const other = await member(url, owner, '小蓝')
+    const [theirs, owners, others] = await Promise.all([gatewayEvents(url, cookie), gatewayEvents(url, owner), gatewayEvents(url, other)])
+    const { info } = await agentOf(url, desktop)
+    await callGateway(url, cookie, 'agentTokens.revoke', info.id)
+    type News = { account: string; tokens: { id: string }[] }
+    const heard = async (stream: typeof theirs) => [await stream.next<News>('agentTokens'), await stream.next<News>('agentTokens')]
+    const told = [
+      { account: memberId, tokens: [{ id: info.id }] },
+      { account: memberId, tokens: [] },
+    ]
+    expect(await heard(theirs)).toMatchObject(told)
+    expect(await heard(owners)).toMatchObject(told)
+    // Something of their own that the other member does hear, told after the token's news.
+    const { code } = (await callGateway(url, other, 'devices.pairStart')).body as { code: string }
+    await asksToJoin(url, code)
+    await others.next('join')
+    expect(others.passed).not.toContain('agentTokens')
+  })
 
   it("passes an agent's MCP request to its person's own project as their agent, which spends as them", async () => {
     const { url, desktop, own, memberId } = await withDesktop()

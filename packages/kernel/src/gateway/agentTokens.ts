@@ -39,6 +39,7 @@ export class AgentTokens {
   readonly #warn: (message: string) => void
   readonly #tokens = new Map<string, AgentToken>()
   readonly #revoked = new Set<(id: string) => void>()
+  readonly #changed = new Set<(account: string) => void>()
   readonly #save: () => Promise<void>
 
   /** `warn` hears a failed write of when a token was last used, which costs nothing else. */
@@ -74,6 +75,7 @@ export class AgentTokens {
     }
     this.#tokens.set(id, token)
     await this.#save()
+    this.#told(account)
     return { info: shown(token), token: `pa_${id}_${secret}` }
   }
 
@@ -87,6 +89,7 @@ export class AgentTokens {
     if (held.lastSeen === undefined || now - held.lastSeen >= TOUCH_MS) {
       held.lastSeen = now
       this.#save().catch((error: unknown) => this.#warn(`could not note when agent token ${id} was last used: ${String(error)}`))
+      this.#told(held.account)
     }
     return shown(held)
   }
@@ -106,14 +109,30 @@ export class AgentTokens {
 
   /** Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. */
   async revoke(id: string): Promise<void> {
-    if (!this.#tokens.delete(id)) throw new KernelError('not-found', NO_TOKEN)
+    const token = this.#tokens.get(id)
+    if (!token) throw new KernelError('not-found', NO_TOKEN)
+    this.#tokens.delete(id)
     for (const listener of this.#revoked) listener(id)
+    this.#told(token.account)
     await this.#save()
   }
 
   onRevoke(listener: (id: string) => void): () => void {
     this.#revoked.add(listener)
     return () => this.#revoked.delete(listener)
+  }
+
+  /**
+   * Calls `listener` with the account whose tokens changed: one made or revoked, or its last use noted, which is at
+   * most once a minute a token.
+   */
+  onChange(listener: (account: string) => void): () => void {
+    this.#changed.add(listener)
+    return () => this.#changed.delete(listener)
+  }
+
+  #told(account: string): void {
+    for (const listener of this.#changed) listener(account)
   }
 }
 

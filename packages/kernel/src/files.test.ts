@@ -33,6 +33,15 @@ describe('listFolder', () => {
     ])
   })
 
+  it('starts the trail of a person kept to their folder at that folder, as 我的文件夹, with nothing of the server above it', async () => {
+    const own = join(dir, 'people', 'a')
+    await mkdir(join(own, 'projects'), { recursive: true })
+    expect((await listFolder(join(own, 'projects'), own)).trail).toEqual([
+      { name: '我的文件夹', path: own },
+      { name: 'projects', path: join(own, 'projects') },
+    ])
+  })
+
   it('lists any folder the user can read, also outside the projects', async () => {
     expect((await listFolder('/')).trail).toEqual([{ name: '根目录', path: '/' }])
   })

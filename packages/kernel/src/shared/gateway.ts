@@ -241,6 +241,11 @@ export const GATEWAY_EVENTS = {
   members: { scope: 'admin' },
   /** The server's disk, when it fell below the floor or rose above it again. */
   server: { scope: 'view' },
+  /**
+   * A person's agent tokens, after one was made, revoked or used: heard by that person's streams and the owner's,
+   * who lists everyone's, and no one else's.
+   */
+  agentTokens: { scope: 'own' },
 } as const satisfies Record<string, { scope: Scope }>
 
 export interface GatewayEvents {
@@ -249,6 +254,7 @@ export interface GatewayEvents {
   devices: DeviceInfo[]
   members: MemberInfo[]
   server: DiskInfo
+  agentTokens: { account: string; tokens: AgentTokenInfo[] }
 }
 
 export type GatewayChannel = keyof GatewayEvents

@@ -25,7 +25,7 @@
  * agent token of the project's owner's (`agentTokens.ts`) and nothing else, its kernel started first as for its page. `/gateway/rpc/<name>` and `/gateway/events` are the gateway's own calls and
  * events for a signed-in device's pages (`rpc.ts`, `members.ts`). `GET /join` and `POST /join` let a new device of
  * someone with an account join it with a code from a device of theirs, and `POST /pair` the browser extension, from
- * its own pages (`pairing.ts`); `POST /rpc/<sites call>` is the extension's calls, made at its person's last project.
+ * its own pages, and the desktop app, from its main process (`pairing.ts`); `POST /rpc/<sites call>` is the extension's calls, made at its person's last project.
  * `/s/<share>…` is a share link, passed to its project's kernel (`shares.ts`). `/uploads/<id>…` is a large upload
  * in parts (`uploads.ts`). Everything else is 404. Each address may try 10 codes a minute. A device is signed in by its token as `Authorization: Bearer`, or as the cookie
  * `__Host-picreation`, Secure, over HTTPS (`picreation` over plain HTTP), HttpOnly and SameSite=Lax, so a project's
@@ -168,6 +168,7 @@ const NO_PROJECT = '没有这个项目'
 const SERVER_FULL = '服务器正忙：稍后再试'
 const PAUSED = '这个项目已暂停：重新打开页面'
 const WRONG_PAIR_CODE = '配对码不对或已失效：在已经登录的设备上重新生成。'
+const DESKTOP_PAIR = '配对码在桌面应用的「连接服务器」或本服务器的「我已有账号」页面输入'
 const NO_EXTENSION = '需要重新配对'
 const DISK_FULL = '服务器磁盘空间不足'
 const NO_AGENT_TOKEN = 'MCP 需要 Agent 令牌：Authorization: Bearer <令牌>'
@@ -397,6 +398,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
     const stopRevoke = devices.onRevoke(close)
     const stopAgentRevoke = agentTokens.onRevoke(close)
+    const stopAgentNews = agentTokens.onChange((account) =>
+      streams.emit('agentTokens', (c) =>
+        c.account.id === account || c.account.role === 'owner' ? { account, tokens: agentTokens.of(account) } : undefined,
+      ),
+    )
     const track = (res: ServerResponse, id: string) => {
       const set = open.get(id) ?? new Set()
       open.set(id, set.add(res))
@@ -536,18 +542,19 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     /**
-     * The browser extension's pairing, from its own pages: JSON `{ code, name }` with a code from a signed-in device,
-     * answered `{ token, expiresAt: null }` once a device of the account approved it, as the kernel's `/pair` answers.
-     * The request waits until then; the extension going away gives the join up.
+     * A new device pairing with a code from a signed-in device of its person's, JSON `{ code, name }`: the browser
+     * extension from its own pages, answered `{ token, expiresAt: null }` as the kernel's `/pair` answers, or the
+     * desktop app's main process, answered `{ token, account }` as an invite redeemed is. Each answers once a device of
+     * the account approved it; the request waits until then, and the device going away gives the join up.
      */
-    async function pairExtension(req: IncomingMessage, res: ServerResponse) {
+    async function pairDevice(req: IncomingMessage, res: ServerResponse, kind: 'extension' | 'desktop') {
       const address = addressOf(req)
       if (!mayTry(address)) return turnAway(req, res, 'busy', TOO_MANY)
       const text = await smallBody(req)
       const sent = text === null ? null : redemptionOf(text, true)
       if (!sent) return turnAway(req, res, 'invalid', 'a pairing is { code, name? }')
       const { code, name } = sent
-      const joined = /^\d{6}$/.test(code) ? pairing.join(code, deviceName(req, name), 'extension', address) : { refused: 'wrong' as const }
+      const joined = /^\d{6}$/.test(code) ? pairing.join(code, deviceName(req, name), kind, address) : { refused: 'wrong' as const }
       if ('refused' in joined) {
         const busy = joined.refused === 'busy'
         return turnAway(req, res, busy ? 'busy' : 'invalid', busy ? BUSY : WRONG_PAIR_CODE)
@@ -555,9 +562,14 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const gone = new AbortController()
       res.on('close', () => gone.abort())
       const claim = await pairing.settled(joined.id, joined.secret, gone.signal)
-      if (claim.state === 'approved') return json(res, 200, { token: claim.token, expiresAt: null })
+      if (claim.state === 'approved') {
+        if (kind === 'extension') return json(res, 200, { token: claim.token, expiresAt: null })
+        // The account was there when a device of it approved; deleted since, its new device went with it.
+        const account = accounts.get(claim.account)
+        if (account) return json(res, 200, { token: claim.token, account: { id: account.id, name: account.name, role: account.role } })
+      }
       if (res.destroyed) return
-      if (claim.state === 'rejected') return turnAway(req, res, 'forbidden', '没有获准加入')
+      if (claim.state === 'rejected' || claim.state === 'approved') return turnAway(req, res, 'forbidden', '没有获准加入')
       turnAway(req, res, 'refused', '等待批准已超时：重新生成配对码')
     }
 
@@ -838,7 +850,14 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
             })
             .end()
         if (req.method !== 'POST') return turnAway(req, res, 'not-found', '没有这个页面')
-        return sites === undefined ? pairExtension(req, res) : sitesCall(req, res, sites)
+        return sites === undefined ? pairDevice(req, res, 'extension') : sitesCall(req, res, sites)
+      }
+      // A desktop device token works as the shell's with `SHELL_HEADER` (agent tokens), so only the desktop app's main
+      // process may pair one: a page always names its origin, and no other site's page may send the client header.
+      if (pathname === '/pair') {
+        if (req.method !== 'POST' || origin !== undefined || req.headers[CLIENT_HEADER] !== 'desktop')
+          return turnAway(req, res, 'forbidden', DESKTOP_PAIR)
+        return pairDevice(req, res, 'desktop')
       }
       if (!safe && origin !== own && req.headers[CLIENT_HEADER] === undefined) return turnAway(req, res, 'forbidden', FOREIGN)
       if (safe && pathname === '/hello')
@@ -949,6 +968,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         stopRenewing()
         stopRevoke()
         stopAgentRevoke()
+        stopAgentNews()
         await new Promise<void>((resolve, reject) => {
           server.close((error) => (error ? reject(error) : resolve()))
           server.closeAllConnections()

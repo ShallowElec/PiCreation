@@ -3,7 +3,8 @@
  * which takes no certificate for the server's host but the pinned one and adds the device's token to the requests for
  * the server's origin alone, as `Authorization`, never in a URL. Adding one reads the server's certificate in a
  * throwaway session first: it must match the invite's fingerprint, or, with none, the user compares and trusts it,
- * unless a public authority vouches for it. Main's own requests to a server go through its session, pin and all, and
+ * unless a public authority vouches for it. A person's own new desktop pairs the same way, with the server's address
+ * and a code from a signed-in device of theirs in place of the invite's link and code. Main's own requests to a server go through its session, pin and all, and
  * only they keep the shell's header, which a server takes making an agent token on (`SHELL_HEADER`).
  *
  * A server reached over SSH is at the local end of a tunnel this machine's kernel keeps (`sshTunnel`), its host keys
@@ -62,14 +63,19 @@ async function answer<T>(res: Response): Promise<T> {
   return body
 }
 
-/** Redeems `invite` at `origin` through session `probe`, signing this desktop in. */
-async function redeem(probe: Session, origin: string, invite: Invite) {
-  return answer<{ token: string; account: ServerEntry['account'] }>(
-    await probe.fetch(`${origin}/i/${invite.id}`, {
+/**
+ * Signs this desktop in at `origin` through session `probe`: by redeeming `invite`, or for a pairing, by asking to join
+ * with its code, which waits until a signed-in device of the person's lets this one in.
+ */
+async function signIn(probe: Session, origin: string, invite: Invite) {
+  const ask = (path: string, body: object) =>
+    probe.fetch(`${origin}${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [CLIENT_HEADER]: 'desktop' },
-      body: JSON.stringify({ code: invite.code, name: hostname(), kind: 'desktop' }),
-    }),
+      body: JSON.stringify({ code: invite.code, name: hostname(), ...body }),
+    })
+  return answer<{ token: string; account: ServerEntry['account'] }>(
+    await (invite.id === undefined ? ask('/pair', {}) : ask(`/i/${invite.id}`, { kind: 'desktop' })),
   )
 }
 
@@ -269,7 +275,10 @@ export class Servers {
     }
   }
 
-  /** Signs this desktop in with the invite in `text`; `trust` is a fingerprint the user compared and accepted. */
+  /**
+   * Signs this desktop in with the invite or pairing in `text` (`parseInvite`); `trust` is a fingerprint the user
+   * compared and accepted. A pairing answers once a signed-in device of the person's approved it.
+   */
   async add(text: string, trust?: string): Promise<ServerAdded> {
     const invite = parseInvite(text)
     const expected = invite.spki ?? trust
@@ -293,7 +302,7 @@ export class Servers {
       throw new Error(`无法连接 ${invite.origin}：${message(error)}`, { cause: error })
     }
     if (hello.server !== true) throw new Error(`${invite.origin} 不是 PiCreation 服务器`)
-    const issued = await redeem(probe, invite.origin, invite)
+    const issued = await signIn(probe, invite.origin, invite)
     const server = { url: invite.origin, name: hello.name ?? host, account: issued.account, ...(expected && { spki: expected }) }
     const entry = await this.list.add(server, issued.token)
     this.problems.delete(entry.id)
@@ -309,7 +318,7 @@ export class Servers {
     const invite = parseInvite(text)
     const link = new URL(invite.origin)
     // A gateway that speaks HTTPS would need its certificate pinned as well, and the tunnel already hides the traffic.
-    if (link.protocol !== 'http:') throw new Error('经 SSH 连接的服务器要用 --tls none 启动，它的邀请链接形如 http://127.0.0.1:端口/i/…')
+    if (link.protocol !== 'http:') throw new Error('经 SSH 连接的服务器要用 --tls none 启动，它的地址形如 http://127.0.0.1:端口')
     const ssh: SshServer = { ...login, remote: Number(link.port || 80) }
     const url = `http://127.0.0.1:${await this.#tunnels.open(ssh)}`
     try {
@@ -318,7 +327,7 @@ export class Servers {
         await probe.fetch(`${url}/hello`, { signal: AbortSignal.timeout(HELLO_MS) }),
       )
       if (hello.server !== true) throw new Error(`${login.host} 上的端口 ${ssh.remote} 不是 PiCreation 服务器`)
-      const issued = await redeem(probe, url, invite)
+      const issued = await signIn(probe, url, invite)
       const entry = await this.list.add({ url, name: hello.name ?? login.host, account: issued.account, ssh }, issued.token)
       this.problems.delete(entry.id)
       return entry.id
