@@ -31,10 +31,11 @@ import {
   chooseGroup,
   findCard,
   focusCamera,
+  focusFit,
   focusGroups,
-  focusLayout,
   HISTORY,
   LIFT,
+  runRoom,
   type FocusCard,
   type FocusChoice,
   type FocusGroup,
@@ -113,7 +114,11 @@ export function useFocusView({
   // Only an older result chosen takes room beside the picture, so the camera moves over to it as it is picked and back
   // once it is put down, and the view with none chosen stays centred on the picture and its stack.
   const olderChosen = choice?.group === HISTORY
-  const layout = useMemo(() => focusLayout({ x, y, w, h }, groups, tilted, olderChosen), [x, y, w, h, groups, tilted, olderChosen])
+  // Laid out for the window, as the run row under the picture keeps its size on screen whatever the view's zoom.
+  const layout = useMemo(
+    () => focusFit({ x, y, w, h }, groups, tilted, olderChosen, viewport, inspector),
+    [x, y, w, h, groups, tilted, olderChosen, viewport, inspector],
+  )
   const frame = useMemo<FocusFrame | null>(
     () =>
       id
@@ -217,14 +222,15 @@ function FocusRun({
 /**
  * Why picture `id`'s run failed, in one line under its picture in the focus view, the whole of it in the tip; the
  * inspector's 状态 says it at length. A failed generation's 重试 is the run button beside it (runLabel); a failure of
- * the edit steps is retried here, by running the steps alone, on a page that may run.
+ * the edit steps is retried here, by running the steps alone, on a page that may run. In a narrow row the why gives way
+ * whole, its words and then its 失败, so the 重试 stays.
  */
 function FocusFailed({ id, run, mayRun }: { id: string; run: Extract<RunState, { state: 'failed' }>; mayRun: boolean }) {
   return (
     <span className="focus-reason">
-      <Status tone="danger">失败</Status>
-      <span className="focus-reason-text" data-tip={run.message} aria-description={run.message}>
-        {run.message}
+      <span className="focus-reason-why" data-tip={run.message} aria-description={run.message}>
+        <Status tone="danger">失败</Status>
+        <span className="focus-reason-text">{run.message}</span>
       </span>
       {run.kind === 'steps' && mayRun && (
         <button className="chip" onClick={() => void act.runSteps(id)}>
@@ -386,8 +392,16 @@ export const FocusScene = memo(function FocusScene({
       ref={scene}
       className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
       // Its tabs and names keep at least the size they have at 100 %: at the view's own zoom, a small window shrank their
-      // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control).
-      style={{ '--away': `${3 * rect.w}px`, '--ui': Math.max(1, 1 / zoom), '--control': 1 / zoom } as CSSProperties}
+      // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control), in a row no
+      // wider than the room under the picture shows (--run-room, runRoom).
+      style={
+        {
+          '--away': `${3 * rect.w}px`,
+          '--ui': Math.max(1, 1 / zoom),
+          '--control': 1 / zoom,
+          '--run-room': `${runRoom(rect.w) * zoom}px`,
+        } as CSSProperties
+      }
       aria-hidden={!open}
     >
       <svg className="focus-wires" width="1" height="1" aria-hidden="true">
