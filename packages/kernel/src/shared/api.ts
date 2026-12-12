@@ -44,7 +44,7 @@ import type { ExportProgress, ShareInfo } from './delivery'
 import type { Input, Provenance, Recipe } from './image'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
-import type { Step, StepCallRecord } from './steps'
+import type { FailedStep, Step } from './steps'
 import type { ThumbWidth } from './thumbs'
 import type { ViewCommand } from './view'
 
@@ -168,21 +168,11 @@ export interface BackendInfo {
 export type RunKind = 'generate' | 'steps'
 
 /**
- * The edit step a run of a picture's steps stopped on: its id, the picture it read and its call as it ran. A page shows
- * the failure on the step only while it still reads that picture with that call; once either changes, it is waiting to
- * run again, not failed.
- */
-export interface FailedStep {
-  id: string
-  input: string
-  call: StepCallRecord
-}
-
-/**
  * A picture's run: `kind` is what it does, making the picture or running its edit steps. A failed one is listed only
- * while the picture is still made from what that run was (`madeFrom`): once its recipe or inputs change, the failure
- * says nothing of a run of it now, and an undo that brings them back lists it again. Edit steps keep their failure
- * (`step`) whatever changes, and a page tells by the step whether it still holds.
+ * while it still holds: a generation while the picture is still made from what that run
+ * was (`madeFrom`), a run of edit steps while the step it stopped on still reads the same picture with the same call
+ * (`failedAt`). Once either changes, the failure says nothing of a run of it now, and an undo that brings it back lists
+ * it again.
  */
 export type RunState =
   /** `cost` is about what a priced run will cost, and once it has made something, what it has spent so far. */

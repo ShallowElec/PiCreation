@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { draftAt, launch, makePicture, node, stillCamera, test, TWO_RUNS } from './app'
 
 /** The panel of the selection's settings along the right edge. */
@@ -403,6 +403,58 @@ test('a step card chosen in a focus view has the step’s settings in the inspec
       return Object.values(document.nodes).flatMap((n) => (n.params.steps ?? []).map((s) => s.settings.factor))
     })
     expect(factors).toEqual([3])
+  } finally {
+    await app.close()
+  }
+})
+
+type Box = { x: number; y: number; width: number; height: number }
+const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
+
+test('in a 1024×640 window a failed 抠图’s reason in focus stays clear of 重新生成 and the step cards, and goes once its 背景 changes', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
+    // Flat, so each box measured is the one drawn, not the bounds of a tilted one.
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await window.locator('.import-notice').getByRole('button', { name: '关闭' }).click()
+    await stillCamera(window)
+    await node(window, '白瓷花瓶').locator('.card2d-media').click()
+    await window.keyboard.press('e')
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '抠图' }).click()
+    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
+    // The sample's pictures are WebP, which the demo engine cannot read.
+    const why = '演示引擎只能读取 PNG 图片'
+    await expect(window.locator('.step-panel')).toContainText(why)
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await window.keyboard.press('Enter')
+    await atRest(window)
+    const scene = window.locator('.focus-scene.open')
+    const reason = scene.locator('.focus-reason')
+    await expect(reason).toContainText(why)
+    const box = async (locator: Locator) => (await locator.boundingBox())!
+    const [strip, run] = await Promise.all([box(reason), box(scene.locator('.focus-run .card2d-run'))])
+    const cards = await Promise.all((await scene.locator('.focus-card.step').all()).map(box))
+    // The picture as made, the sample's 局部重绘 and the 抠图.
+    expect(cards).toHaveLength(3)
+    // Beside the button and no taller, so the failure takes no room under the picture that the button does not.
+    expect(apart(strip, run)).toBe(true)
+    expect(strip.y >= run.y - 1 && strip.y + strip.height <= run.y + run.height + 1).toBe(true)
+    expect(cards.filter((card) => !apart(card, strip) || !apart(card, run))).toEqual([])
+    // The step card chosen puts the step's settings in the inspector.
+    await scene.getByRole('button', { name: '抠图' }).click()
+    await inspectorOf(window).getByRole('radio', { name: '白色' }).click()
+    await expect(reason).toHaveCount(0)
+    await window.keyboard.press('Escape')
+    await expect(scene).toHaveCount(0)
+    const inspector = inspectorOf(window)
+    await expect(inspector.locator('.inspector-name')).toHaveText('白瓷花瓶')
+    await expect(inspector.getByText('失败')).toHaveCount(0)
   } finally {
     await app.close()
   }
