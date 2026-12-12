@@ -253,8 +253,8 @@ test('a crashing plugin component is contained', async () => {
     await expect(page.getByRole('button', { name: '加一（0）' })).toHaveCount(0)
     await window.keyboard.press('Escape')
     await expect(window.locator('.place')).toHaveCount(0)
-    // Folded, the star's row no longer takes the first click on the canvas.
-    await window.getByRole('button', { name: '页面', expanded: true }).click()
+    // Left, the place folds the star's row, which no longer takes the first click on the canvas.
+    await expect(window.getByRole('button', { name: '页面', expanded: false })).toBeVisible()
     await makePicture(window, [0.5, 0.5], '雪山')
     await expect(node(window, '雪山')).toBeVisible()
   } finally {
