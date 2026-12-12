@@ -33,7 +33,7 @@ import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import type { ModelPick } from '../actions'
 import { ChevronDown, Clock, Close, Copy, Film, Frame, Models, Pencil, Pick, Picture, Plugin, Text as TextGlyph, Unlink } from '../icons'
-import { modelTitle, tierName } from '../labels'
+import { modelTitle, tierName, vaeName } from '../labels'
 import { placeAt } from '../places/places'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
@@ -722,6 +722,7 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
     )
   }
   const at = made.provenance?.backend.id
+  const vae = vaeName(offersFor(backend, recipe.model), library, made.provenance?.models ?? [], recipe.vae)
   const sampling = ['sampler', 'scheduler', 'vae', 'steps', 'cfg'] as const
   const samplingName = { sampler: '采样器', scheduler: '调度器', vae: 'VAE', steps: '步数', cfg: 'CFG' }
   // The settings without a row of their own say what differs in a row each, with their value then.
@@ -734,7 +735,7 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
         {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
         {row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
         {row('seed', '种子', ['seed'], made.seed)}
-        {sampling.map((f) => row(f, samplingName[f], [f], f === 'vae' ? recipe.vae || '模型自带' : recipe[f]))}
+        {sampling.map((f) => row(f, samplingName[f], [f], f === 'vae' ? vae : recipe[f]))}
         {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
         {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
       </div>

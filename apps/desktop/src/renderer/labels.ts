@@ -1,9 +1,9 @@
 /** How the backend's words are shown. */
 import type { Capability, Choice, KnownCapability, ModelChoice, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
-import { levelOf, money, offersFor, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { levelOf, money, offersFor, sameFamily, type Provenance, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
-import { modelTitle as titleOf, type LibraryEntry } from '@picreation/kernel/shared/models'
+import { autoV2, modelTitle as titleOf, refHash, type LibraryEntry } from '@picreation/kernel/shared/models'
 import type { Names } from '@picreation/kernel/shared/sweep'
 
 /** Tier `tier` of `model` by its 质量 level's name, as its model maps it; the id itself for one that is no level. */
@@ -40,6 +40,21 @@ export function modelTitle(
 
 /** A LoRA's name among the LoRAs a backend offers, as `offersFor` gives them. */
 export const loraName = (offers: Pick<Offers, 'loras'>, id: string): string => offers.loras.find((l) => l.id === id)?.name ?? id
+
+/**
+ * What VAE `id` of a recipe is called: as a backend offers it, else as the model library has it, else as a result made
+ * with it recorded it; '' is the model's own. Never by its id, which is a hash, or a path on the machine that ran it.
+ */
+export function vaeName(offers: Pick<Offers, 'vaes'>, library: readonly LibraryEntry[], made: Provenance['models'], id: string): string {
+  if (!id) return '模型自带'
+  const sha256 = refHash(id)
+  return (
+    offers.vaes.find((v) => v.id === id)?.name ??
+    library.find((m) => m.id === id)?.card.name ??
+    made.find((m) => m.kind === 'vae' && m.id === id)?.name ??
+    (sha256 === undefined ? id.replace(/^.*[\\/]/, '') : `AutoV2 ${autoV2(sha256)}`)
+  )
+}
 
 /** How a parameter grid's cells name their models and LoRAs, in the grid form and as a cell's name follows its values. */
 export const gridNames = (backend: BackendInfo): Names => ({

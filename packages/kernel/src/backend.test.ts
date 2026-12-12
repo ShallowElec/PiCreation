@@ -1172,6 +1172,53 @@ describe('Backends', () => {
       expect(backends.provenance(queued)?.models.map((m) => `${m.id} ${m.name}`)).toEqual([`${SDXL} SDXL`, `${INK} Ink`])
     })
 
+    const VAE = `sha256:${'c'.repeat(64)}`
+    const DEPTH = `sha256:${'d'.repeat(64)}`
+    it.each([
+      ['vae', VAE, '/models/vae/fix.safetensors', { vae: VAE }, { vae: '/models/vae/fix.safetensors' }],
+      [
+        'control',
+        DEPTH,
+        '/models/controlnet/depth.safetensors',
+        { control: { ...recipe.control, adapter: DEPTH } },
+        { control: expect.objectContaining({ adapter: '/models/controlnet/depth.safetensors' }) },
+      ],
+    ] as const)('lists a hashed %s file by its entry and runs it as its backend names it', async (kind, id, path, asked, sent) => {
+      const generate = vi.fn(async (_backend: string, request: GenerateRequest) => ({
+        outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }],
+      }))
+      const backends = new Backends(
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+      )
+      backends.attach([{ id: 'diffusers', name: 'Diffusers', plugin: 'diffusers', version: '1.0.0' }], {
+        generate,
+      } as unknown as BackendCalls)
+      backends.libraryModels([...library, entry(id, path, kind)])
+      backends.catalog('diffusers', {
+        ...empty,
+        ready: true,
+        models: [{ id: named.diffusers.model, name: 'SDXL', tiers: [], file: '/models/sdxl.safetensors' }],
+        loras: [],
+        vaes: [{ id: '/models/vae/fix.safetensors', name: 'fix', file: '/models/vae/fix.safetensors' }],
+        controls: [
+          { id: '/models/controlnet/depth.safetensors', name: 'depth', kinds: ['depth'], file: '/models/controlnet/depth.safetensors' },
+        ],
+      })
+      const offers = backends.info(OWNER).backends[0]?.offers
+      expect((kind === 'vae' ? offers?.vaes : offers?.controls)?.map((c) => c.id)).toEqual([id])
+      const hooks = {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      }
+      await backends.runner(files).generate(job([input('control', 'c.png')], { model: SDXL, count: 1, ...asked }), hooks)
+      expect(generate).toHaveBeenCalledWith('diffusers', expect.objectContaining(sent), expect.anything())
+    })
+
     it('moves where a model runs, chosen under the id a backend gave it, to its entry, and keeps that', () => {
       const { backends, save } = three()
       expect(backends.info(OWNER).runsOn).toEqual({ [SDXL]: 'comfyui' })

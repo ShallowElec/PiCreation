@@ -88,6 +88,20 @@ describe('writing the recipe into a picture', () => {
     expect(fields['Version']).toBe('PiCreation 1.4.0')
   })
 
+  it.each([
+    ['names the VAE as the result recorded it', [vae], 'SDXL VAE'],
+    ['leaves out a VAE the result did not record', [], undefined],
+  ])('the parameters line %s, never by its id', (_, models, name) => {
+    const line = parameters(
+      meta({
+        recipe: { ...recipe, vae: `sha256:${vae.sha256}` },
+        provenance: provenance(models.map((m) => ({ ...m, id: `sha256:${m.sha256}` }))),
+      }),
+    )
+    const fields = Object.fromEntries((line?.split('\n')[2] ?? '').split(/, (?=[A-Z][A-Za-z ]*: )/).map((f) => f.split(/: (.*)/s)))
+    expect(fields['VAE']).toBe(name)
+  })
+
   it('splices XMP into a JPEG without changing a pixel', async () => {
     const noise = Buffer.from(Array.from({ length: 96 * 64 * 3 }, (_, i) => (i * 7919) % 251))
     const jpeg = await sharp(noise, { raw: { width: 96, height: 64, channels: 3 } })

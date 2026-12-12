@@ -93,14 +93,24 @@ export function formerRefs(backend: string, cloud: boolean, choice: Choice, mode
   return [choice.id, ...paths.map((p) => `path:${p}`), ...(cloud ? [cloudModelId(backend, choice.id)] : [])]
 }
 
-/** The id recipes name a model or LoRA by now, for an id one may have named it by before; undefined when none is known. */
-export type CurrentIds = (kind: 'model' | 'lora', id: string) => string | undefined
+/** The kinds of a backend's choices that recipes name by `modelRef`, as a result's provenance lists them. */
+export type ChoiceKind = 'model' | 'lora' | 'vae' | 'control'
 
-/** `r` with its model and LoRAs named by the ids `current` gives them; `r` itself when every id in it is current. */
+/** The id recipes name a model, LoRA, VAE or ControlNet by now, for an id one may have named it by before; undefined when none is known. */
+export type CurrentIds = (kind: ChoiceKind, id: string) => string | undefined
+
+/**
+ * `r` with its model, LoRAs, VAE and ControlNet named by the ids `current` gives them; `r` itself when every id in it
+ * is current. A VAE or ControlNet of '' is the model's own, or the backend's first, and stays ''.
+ */
 export function renamedRecipe(r: Recipe, current: CurrentIds): Recipe {
-  const model = (r.model && current('model', r.model)) || r.model
-  const loras = r.loras.map((l) => ({ ...l, id: current('lora', l.id) ?? l.id }))
-  return model === r.model && loras.every((l, i) => l.id === r.loras[i]?.id) ? r : { ...r, model, loras }
+  const now = (kind: ChoiceKind, id: string) => (id && current(kind, id)) || id
+  const model = now('model', r.model)
+  const loras = r.loras.map((l) => ({ ...l, id: now('lora', l.id) }))
+  const vae = now('vae', r.vae)
+  const adapter = now('control', r.control.adapter)
+  if (model === r.model && loras.every((l, i) => l.id === r.loras[i]?.id) && vae === r.vae && adapter === r.control.adapter) return r
+  return { ...r, model, loras, vae, control: adapter === r.control.adapter ? r.control : { ...r.control, adapter } }
 }
 
 /** The SHA-256 a model id names, when it is a library entry's id of a hashed file. */

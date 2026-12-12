@@ -32,7 +32,17 @@ import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import type { Account } from './shared/calls/worker'
 import { capabilitiesOf, fitBlocker, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
-import { autoV2, entryOf, familyOf, formerRefs, modelRef, modelTitle, renamedRecipe, type LibraryEntry } from './shared/models'
+import {
+  autoV2,
+  entryOf,
+  familyOf,
+  formerRefs,
+  modelRef,
+  modelTitle,
+  renamedRecipe,
+  type ChoiceKind,
+  type LibraryEntry,
+} from './shared/models'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
@@ -441,7 +451,7 @@ interface Person {
   asked: Map<string, string>
 }
 
-/** How a backend's models, or its LoRAs, are named: by the id recipes name each by, and the other way. */
+/** How a backend's choices of one kind are named: by the id recipes name each by, and the other way. */
 interface Names {
   /** The backend's own id of each. */
   own: Map<string, string>
@@ -453,11 +463,12 @@ export class Backends {
   /** Each backend's catalog as it reported it, in its own ids. */
   readonly #reportedCatalogs = new Map<string, BackendCatalog>()
   /**
-   * Each backend's catalog with its models and LoRAs named as recipes name them (`modelRef`), so one file is one model
-   * whichever backend runs it. Everything but the requests sent to a backend (`#inOwnIds`) goes by these.
+   * Each backend's catalog with its models, LoRAs, VAEs and ControlNets named as recipes name them (`modelRef`), so one
+   * file is one choice whichever backend runs it. Everything but the requests sent to a backend (`#inOwnIds`) goes by
+   * these.
    */
   readonly #catalogs = new Map<string, BackendCatalog>()
-  readonly #names = new Map<string, { models: Names; loras: Names }>()
+  readonly #names = new Map<string, Record<ChoiceKind, Names>>()
   /** Models whose id changed while a backend was chosen for them, by the id they had, so a recipe follows that backend. */
   readonly #renamed = new Map<string, string>()
   /** The backends that have reported at least once, or dropped out before they did: none of them is starting. */
@@ -689,7 +700,7 @@ export class Backends {
     this.#logError(this.#declared.find((d) => d.id === backend)?.plugin ?? backend, `refused the catalog of ${backend}: ${problem}`)
   }
 
-  /** `backend`'s catalog as recipes name its models and LoRAs, from what it reported and what the library holds now. */
+  /** `backend`'s catalog as recipes name its choices, from what it reported and what the library holds now. */
   #unify(backend: string): void {
     const reported = this.#reportedCatalogs.get(backend)
     if (!reported) {
@@ -697,10 +708,8 @@ export class Backends {
       this.#names.delete(backend)
       return
     }
-    const names: { models: Names; loras: Names } = {
-      models: { own: new Map(), current: new Map() },
-      loras: { own: new Map(), current: new Map() },
-    }
+    const none = (): Names => ({ own: new Map(), current: new Map() })
+    const names: Record<ChoiceKind, Names> = { model: none(), lora: none(), vae: none(), control: none() }
     const named = <C extends Choice>(choices: C[], { own, current }: Names): C[] =>
       choices.flatMap((c) => {
         const id = modelRef(backend, !!reported.cloud, c, this.#files)
@@ -711,34 +720,46 @@ export class Backends {
         own.set(id, c.id)
         return [{ ...c, id }]
       })
-    this.#catalogs.set(backend, { ...reported, models: named(reported.models, names.models), loras: named(reported.loras, names.loras) })
+    this.#catalogs.set(backend, {
+      ...reported,
+      models: named(reported.models, names.model),
+      loras: named(reported.loras, names.lora),
+      vaes: named(reported.vaes, names.vae),
+      controls: named(reported.controls, names.control),
+    })
     this.#names.set(backend, names)
   }
 
-  /** `request` with its model and LoRAs as `backend` names them. */
+  /** `request` with its model, LoRAs, VAE and ControlNet as `backend` names them. */
   #inOwnIds(backend: string, request: GenerateRequest): GenerateRequest {
     const names = this.#names.get(backend)
     if (!names) return request
+    const own = (kind: ChoiceKind, id: string) => names[kind].own.get(this.#now(kind, id)) ?? id
+    const { control } = request
     return {
       ...request,
-      model: names.models.own.get(this.#now('model', request.model)) ?? request.model,
-      loras: request.loras.map((l) => ({ ...l, id: names.loras.own.get(this.#now('lora', l.id)) ?? l.id })),
+      model: own('model', request.model),
+      // '' is the model's own VAE, which no backend lists.
+      vae: request.vae && own('vae', request.vae),
+      loras: request.loras.map((l) => ({ ...l, id: own('lora', l.id) })),
+      ...(control ? { control: { ...control, adapter: own('control', control.adapter) } } : {}),
     }
   }
 
   /**
-   * The id recipes name a model or LoRA by now, for an id a recipe made before may name it by; undefined while no listed
-   * backend has it. When several backends had it under one id, it follows the backend chosen for it, else the first.
+   * The id recipes name a model, LoRA, VAE or ControlNet by now, for an id a recipe made before may name it by;
+   * undefined while no listed backend has it. When several backends had a model under one id, it follows the backend
+   * chosen for it, else the first.
    */
-  current(kind: 'model' | 'lora', id: string): string | undefined {
-    const names = this.#listed().flatMap((b) => this.#names.get(b)?.[kind === 'model' ? 'models' : 'loras'] ?? [])
+  current(kind: ChoiceKind, id: string): string | undefined {
+    const names = this.#listed().flatMap((b) => this.#names.get(b)?.[kind] ?? [])
     if (names.some((n) => n.own.has(id))) return id
     if (kind === 'model' && this.#renamed.has(id)) return this.#renamed.get(id)
     return names.find((n) => n.current.has(id))?.current.get(id)
   }
 
   /**
-   * `recipe` named as recipes name its model and LoRAs now. A run takes its recipe when it is queued, or before a
+   * `recipe` named as recipes name its choices now. A run takes its recipe when it is queued, or before a
    * restart, so by the time it runs or keeps what it made, a file may have been hashed or an id brought up to date.
    */
   currentRecipe(recipe: Recipe): Recipe {
@@ -746,7 +767,7 @@ export class Backends {
   }
 
   /** `id`'s id now, or `id` itself while no listed backend has it. */
-  #now(kind: 'model' | 'lora', id: string): string {
+  #now(kind: ChoiceKind, id: string): string {
     return this.current(kind, id) ?? id
   }
 
@@ -760,7 +781,7 @@ export class Backends {
     const moved: Record<string, string> = {}
     const kept: Record<string, string> = {}
     for (const [id, backend] of Object.entries(person.choices)) {
-      const now = this.#names.get(backend)?.models.current.get(id) ?? id
+      const now = this.#names.get(backend)?.model.current.get(id) ?? id
       if (now === id) kept[id] = backend
       else {
         moved[now] = backend

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { netSchema, preferencesSchema, renamedSettings } from './prefs'
+import type { ChoiceKind } from './models'
 
 const net = (proxy: string) => netSchema.safeParse({ proxy, bandwidth: 0, parallel: 2 }).success
 
@@ -41,7 +42,7 @@ it.each([
   ['keeps a default model no backend knows as it is', 'gone.safetensors', 'gone.safetensors'],
   ['keeps a default model already named by its id now', 'sha256:a', 'sha256:a'],
 ])('%s', (_, model, now) => {
-  const current = (kind: 'model' | 'lora', id: string) => (kind === 'model' && id === 'sdxl.safetensors' ? 'sha256:a' : undefined)
+  const current = (kind: ChoiceKind, id: string) => (kind === 'model' && id === 'sdxl.safetensors' ? 'sha256:a' : undefined)
   const settings = { model, tier: 'high', width: 1024, height: 768, count: 1 }
   expect(renamedSettings(settings, current)).toEqual({ ...settings, model: now })
 })
