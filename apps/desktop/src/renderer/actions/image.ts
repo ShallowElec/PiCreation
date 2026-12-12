@@ -251,7 +251,17 @@ export async function createSweep(
   // Cells are pitched by all a card draws, its title, ports and control row, so none lands on its neighbour's.
   const footprint = pictureFootprint({ x: 0, y: 0, w: p.size, h: cellH })
   const placed = cells.map((c, i) => {
-    const params: ImageParams = { name: c.name, recipe: c.recipe, results: [], current: 0, size: p.size, from: id, steps: [], outputs: {} }
+    const params: ImageParams = {
+      name: c.name,
+      recipe: c.recipe,
+      results: [],
+      current: 0,
+      size: p.size,
+      from: id,
+      steps: [],
+      outputs: {},
+      ...(c.gridAxes && { gridAxes: c.gridAxes }),
+    }
     const position = {
       x: c.col * (footprint.w + SWEEP_GAP),
       y: c.row * (footprint.h + SWEEP_GAP) + (cellH - heightOf(c.recipe)) / 2,
