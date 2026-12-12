@@ -417,8 +417,8 @@ test('重新生成 on a sample picture opens what it lacks, whose 换成默认�
     await window.locator('.need-row').getByRole('button', { name: '换成默认模型' }).click()
     await expect(foot.locator('.readiness .chip')).toHaveCount(0)
     await run.click()
-    // The button gives way to the run under way, which the undo of the swap leaves going.
-    await expect(run).toHaveCount(0)
+    // The button gives way to the stop of the run under way, which the undo of the swap leaves going.
+    await expect(run).toHaveText(/停止生成|取消排队/)
     await window.keyboard.press('Control+z')
     await expect(inspectorOf(window).getByRole('button', { name: SAMPLE_MODEL })).toBeVisible()
   } finally {

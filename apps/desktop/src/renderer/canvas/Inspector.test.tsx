@@ -547,11 +547,11 @@ it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: st
     '生成 1/2 张',
     { ran: ['a'], menu: false, chosen: null, selected: [] },
   ],
-  ['none while each lacks a model, opening what they lack', lacking, '全部生成', { ran: [], menu: true, chosen: null, selected: [] }],
+  ['none while each lacks a model, opening what they lack', lacking, '全部重新生成', { ran: [], menu: true, chosen: null, selected: [] }],
   [
     'none while none is told where it runs, selecting the first to choose where',
     () => storeWith([picture('a'), picture('b')], [], twoPlaces()),
-    '全部生成',
+    '全部重新生成',
     { ran: [], menu: false, chosen: 'a', selected: [['a']] },
   ],
 ])('全部生成 of several pictures runs %s', async (_, made, label, outcome) => {
@@ -590,6 +590,41 @@ it.each([
   const page = mount(inspector(store, { kind: 'pictures', ids, label: '已选 7 张' }))
   await page.settle()
   expect(page.said()).toContain(label)
+})
+
+it.each([
+  ['全部重新生成 once each has a result', picture('b'), '全部重新生成'],
+  ['全部生成 while one has none yet', { ...picture('b'), params: { ...picture('b').params, results: [] } }, '全部生成'],
+])('the run button of several pictures reads %s', async (_, b, label) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const page = mount(inspector(storeWith([picture('a'), b], [], offered), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  await page.settle()
+  expect(page.said()).toContain(label)
+})
+
+it('a queued picture whose card holds no run button has its place in the queue and a worded 取消排队 in the foot', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = storeWith([picture('n0'), picture('n1')], [], offered)
+  store.set({
+    runs: new Map([
+      ['n0', { node: 'n0', state: 'running', kind: 'generate', progress: 0.5 }],
+      ['n1', { node: 'n1', state: 'queued', kind: 'generate' }],
+    ]),
+  })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  // Words, not an icon's label: the 状态 above says 位置 for the place, so 排队中 over it is the foot's.
+  expect({ place: page.text().includes('排队中第 2 位'), cancel: page.text().includes('取消排队') }).toEqual({ place: true, cancel: true })
+})
+
+it('比例 of a size the model offers no preset of names its shape, its size in px in the tip', async () => {
+  const page = mount(inspector(storeWith([picture('n1', made({ width: 1152, height: 896 }))]), { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect({
+    shape: page.said().includes('9:7'),
+    px: page.said().some((name) => name.includes('1152×896')),
+    tip: page.tagged('button').some((b) => b['data-tip'] === '尺寸 1152 × 896'),
+  }).toEqual({ shape: true, px: false, tip: true })
 })
 
 it.each<[string, BackendInfo, string, (store: Store) => unknown, unknown]>([
