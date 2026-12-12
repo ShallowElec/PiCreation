@@ -1499,6 +1499,7 @@ describe("a person's agent tokens", () => {
     { token: 'for 31 days', asked: { ttlMs: 31 * DAY, limits: ALLOWANCE }, from: 'own', status: 400 },
     { token: 'for good', asked: { ttlMs: null, limits: ALLOWANCE }, from: 'own', status: 400 },
     { token: 'that may run, without an allowance', asked: { ttlMs: DAY }, from: 'own', status: 400 },
+    { token: 'that may ask its client', asked: { ttlMs: DAY, limits: { ...ALLOWANCE, elicit: true } }, from: 'own', status: 400 },
     { token: 'from another site’s page', asked: { ttlMs: DAY, limits: ALLOWANCE }, from: 'https://example.com', status: 403 },
   ])("answers $status to a browser's ask for a token $token", async ({ asked, from, status }) => {
     const { url, cookie } = await withDesktop()

@@ -155,12 +155,14 @@ export interface AgentTokenOptions {
 
 /**
  * Refuses a token a page asks for unless it is the gateway's own page, and the token stops working within
- * `PAGE_TOKEN_DAYS` and, when it may run, carries an allowance.
+ * `PAGE_TOKEN_DAYS`, when it may run carries an allowance, and never asks its own client: a page-made token taken
+ * by someone else would otherwise approve its own spending past the allowance.
  */
 function fromPage({ ttlMs, scopes, limits }: TokenRequest, caller: Caller): void {
   if (!caller.page) throw new KernelError('forbidden', ELSEWHERE)
   if (ttlMs === null || ttlMs > PAGE_TTL_MS) throw new KernelError('invalid', `在浏览器里创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效`)
   if (scopes.includes('run') && !limits?.allowance) throw new KernelError('invalid', '在浏览器里创建可生成的访问令牌要设额度')
+  if (limits?.elicit) throw new KernelError('invalid', '在浏览器里创建的访问令牌不能在 Agent 客户端中确认')
 }
 
 export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, AgentTokenCall> {

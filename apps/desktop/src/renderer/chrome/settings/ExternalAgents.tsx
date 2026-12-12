@@ -233,7 +233,7 @@ function FromTheCommandLine() {
 
 /**
  * The form a token is made with. `inPage`, the page confirms it itself, as the gateway that makes it takes it from a
- * page only for `PAGE_TOKEN_DAYS` at most and, when it may run, with an allowance.
+ * page only for `PAGE_TOKEN_DAYS` at most, when it may run with an allowance, and never one that asks its client.
  */
 function NewToken({
   store,
@@ -323,9 +323,11 @@ function NewToken({
           <Choice value={currency} options={CURRENCIES} onChange={setCurrency} />
         </Row>
       )}
-      <Row label="客户端确认" note="PiCreation 未打开时在 Agent 客户端中确认；密钥仍只能在此输入。">
-        <Switch checked={elicit} label="客户端确认" onChange={setElicit} />
-      </Row>
+      {!inPage && (
+        <Row label="客户端确认" note="PiCreation 未打开时在 Agent 客户端中确认；密钥仍只能在此输入。">
+          <Switch checked={elicit} label="客户端确认" onChange={setElicit} />
+        </Row>
+      )}
       {inPage && (
         <Row label="有效期" note={`在浏览器里创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效，到期后需新建。`}>
           <Choice value={days} options={PAGE_EXPIRIES} onChange={setDays} />

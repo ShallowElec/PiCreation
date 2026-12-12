@@ -155,6 +155,11 @@ it('a member on a server in a browser makes a token for 30 days once they confir
   expect(shown.text()).toContain('pa_shown_once')
 })
 
+it('a token made in a browser offers no 客户端确认, which the gateway refuses on one', async () => {
+  const shown = await memberSection()
+  expect(shown.tagged('button').some((b) => b['aria-label'] === '客户端确认')).toBe(false)
+})
+
 it('the tokens are read again as the window comes back into focus, so each says when it was last used', async () => {
   // The sections the tests before mounted stay, and would read too.
   focused.clear()
