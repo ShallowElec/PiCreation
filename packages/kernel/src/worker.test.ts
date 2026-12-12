@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir, uptime } from 'node:os'
@@ -1124,8 +1124,11 @@ it(
   async () => {
     // Where a server keeps its data, often in its owner's home folder: nothing a member gets may say where.
     const root = await mkdtemp(join(tmpdir(), 'home-owner-'))
-    const plugins = await mkdtemp(join(dir, 'library-plugins-'))
-    await symlink(fileURLToPath(new URL('../test/fixtures/library-engine', import.meta.url)), join(plugins, 'library-engine'))
+    // A copy, not a link: the kernel resolves links, and the plugin's own path must lie under the root too.
+    const plugins = join(root, 'plugins')
+    await cp(fileURLToPath(new URL('../test/fixtures/library-engine', import.meta.url)), join(plugins, 'library-engine'), {
+      recursive: true,
+    })
     const data = join(root, 'worker')
     await mkdir(join(data, 'models'), { recursive: true })
     await writeFile(join(data, 'models', 'owned.safetensors'), 'the owner’s weights')
