@@ -117,11 +117,17 @@ export interface ServerSettings {
 export const UPLOAD_PART = 64 * 1024 * 1024
 
 /**
- * The header only the desktop app's main process sends, beside its device's bearer token: making an agent token takes
- * both, so that no page and no plugin's page code can make one, as on a single-user kernel (`calls/access.ts`). The
+ * The header only the desktop app's main process sends, beside its device's bearer token: with both, an agent token is
+ * made as the desktop app asks, after its native confirmation, which no page and no plugin's page code can answer. The
  * desktop app strips it from every request a page makes.
  */
 export const SHELL_HEADER = 'x-picreation-shell'
+
+/**
+ * The longest an agent token made on a page of the server, with no native confirmation, holds: a token a compromised
+ * page carried off stops working by then.
+ */
+export const PAGE_TOKEN_DAYS = 30
 
 /** What an agent token on a server may hold: it reads, changes and runs in its person's own projects, and no more. */
 export const AGENT_SCOPES = ['view', 'edit', 'run'] as const satisfies readonly Scope[]
@@ -204,8 +210,9 @@ export const GATEWAY_CALLS = {
   /** Stops sharing project `id`, of the caller's own, with `account`; their open pages close. */
   'projects.unshare': call('own', z.string(), z.string()).returns(),
   /**
-   * Makes an agent token of the caller's, from the desktop app's main process alone (`SHELL_HEADER`); the token is in
-   * this answer only, with where its MCP client reaches the caller's projects.
+   * Makes an agent token of the caller's, from the desktop app's main process (`SHELL_HEADER`) or from a page of the
+   * server, which confirms it in the page: one from a page holds `PAGE_TOKEN_DAYS` at most and, when it may run, has
+   * an allowance. The token is in this answer only, with where its MCP client reaches the caller's projects.
    */
   'agentTokens.create': call('own', agentTokenRequest).returns<{ token: string; info: AgentTokenInfo; mcp: AgentMcp }>(),
   /** The agent tokens of the caller's account with null, newest first, expired ones too; the owner may name anyone's. */
@@ -241,6 +248,13 @@ export const GATEWAY_EVENTS = {
   members: { scope: 'admin' },
   /** The server's disk, when it fell below the floor or rose above it again. */
   server: { scope: 'view' },
+  /**
+   * A person's agent tokens, after one was made, revoked or used: heard by that person's streams and the owner's,
+   * who lists everyone's, and no one else's.
+   */
+  agentTokens: { scope: 'own' },
+  /** An agent token of the person's was made, heard by their devices other than the one that made it. */
+  agentTokenMade: { scope: 'own' },
 } as const satisfies Record<string, { scope: Scope }>
 
 export interface GatewayEvents {
@@ -249,6 +263,9 @@ export interface GatewayEvents {
   devices: DeviceInfo[]
   members: MemberInfo[]
   server: DiskInfo
+  agentTokens: { account: string; tokens: AgentTokenInfo[] }
+  /** The token's name, and the name of the device it was made on. */
+  agentTokenMade: { name: string; device: string }
 }
 
 export type GatewayChannel = keyof GatewayEvents

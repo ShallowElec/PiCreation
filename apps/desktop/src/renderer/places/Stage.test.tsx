@@ -11,8 +11,15 @@ import { Stage } from './Stage'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. The stage reads
-// its own transform while it slides.
+// its own transform while it slides. A page on a server listens to the gateway's stream, which no test here tells anything.
 vi.hoisted(() => {
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      addEventListener() {}
+      removeEventListener() {}
+    },
+  )
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('getComputedStyle', () => ({ transform: 'none', scrollMarginTop: '0px' }))
@@ -103,6 +110,38 @@ it('a member on a server finds 外部 Agent in 设置’s list, which opens to t
   await page.click('外部 Agent')
   expect(page.text()).toContain('我的 Cursor')
   expect(page.said()).toContain('创建访问令牌')
+})
+
+it('a member’s 引擎与平台 says it holds the cloud platforms’ keys and spend, not this machine’s engines or runtimes', async () => {
+  const store = new Store(
+    {
+      runs: [],
+      llmSpent: [],
+      document: { nodes: {}, edges: {} },
+      backend: { models: [], backends: [] },
+      plugins: { plugins: [], problems: [] },
+      contributions: { entries: [] },
+      app: { version: '1.0.0' },
+      preferences: defaultPreferences('1.0.0'),
+      settings: defaultSettings([]),
+      downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
+      principal: { scopes: [...ROLES.member] },
+      server: { name: '机房', role: 'member' },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  store.set({ place: { place: 'engines', section: 'engine' } })
+  const page = mount(
+    <Stage store={store} view={new View()}>
+      {null}
+    </Stage>,
+  )
+  await page.settle()
+  expect([page.text().includes('云端平台的密钥与花费。'), page.text().includes('本机'), page.text().includes('运行环境')]).toEqual([
+    true,
+    false,
+    false,
+  ])
 })
 
 it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>]>([

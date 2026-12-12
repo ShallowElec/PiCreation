@@ -1,14 +1,14 @@
 /**
  * 我的设备, on a server: the person's own devices signed in to it, this one marked, each of which they can sign out; and
- * a code for adding another, which the new device types at the server's address under 我已有账号, and which a page of
- * theirs then lets in (`joinAsk`). The server's owner sees everyone's devices in 成员 instead.
+ * a code for adding another, which the new device types at the server's address under 我已有账号, or a desktop app
+ * with that address in 连接服务器, and which a page of theirs then lets in (`joinAsk`). The server's owner sees everyone's devices in 成员 instead.
  */
 import { useEffect, useState, type ComponentType } from 'react'
 import type { DeviceInfo, DeviceKind } from '@picreation/kernel/shared/gateway'
 import * as act from '../../actions'
-import { gateway, onGateway, onGatewayOpen } from '../../gateway'
+import { gateway, onGateway, onGatewayOpen, selfSigned } from '../../gateway'
 import { signOut } from '../../shell'
-import { Globe, IconButton, Monitor, Plugin, Trash } from '../../icons'
+import { Globe, IconButton, Monitor, Plugin, Revoke } from '../../icons'
 import { Chip, Stat } from '../../ui/labels'
 import { PairCode } from './Remote'
 import { Foot, Group, Row, timeLeft } from './primitives'
@@ -73,7 +73,7 @@ export function Devices() {
                   </span>
                 ) : (
                   <IconButton label="移除" small onClick={() => setRemoving(d.id)}>
-                    <Trash />
+                    <Revoke />
                   </IconButton>
                 )}
               </li>
@@ -88,11 +88,12 @@ export function Devices() {
 }
 
 /**
- * 添加设备: a six-digit code while it waits to be typed, with the time it has left. It goes once it lapses, or once a
- * device more than when it was made is signed in, as one that used it is.
+ * 添加设备: a six-digit code while it waits to be typed, with the time it has left, and beside it the fingerprint of a
+ * certificate the server made itself, which a desktop app checks and pins as an invite's. It goes once it lapses, or
+ * once a device more than when it was made is signed in, as one that used it is.
  */
 function AddDevice({ count }: { count: number }) {
-  const [code, setCode] = useState<{ code: string; expiresAt: number; count: number } | null>(null)
+  const [code, setCode] = useState<{ code: string; expiresAt: number; count: number; spki: string | null } | null>(null)
   const [now, setNow] = useState(Date.now)
   const left = code ? Math.max(0, code.expiresAt - now) : 0
   const waiting = code !== null && left > 0 && count <= code.count
@@ -102,9 +103,9 @@ function AddDevice({ count }: { count: number }) {
     return () => clearInterval(tick)
   }, [waiting])
   const start = () =>
-    void gateway['devices.pairStart']().then((made) => {
+    void Promise.all([gateway['devices.pairStart'](), selfSigned()]).then(([made, shown]) => {
       setNow(Date.now())
-      setCode({ ...made, count })
+      setCode({ ...made, count, spki: shown?.spki ?? null })
     }, act.failed)
   if (!waiting)
     return (
@@ -117,8 +118,24 @@ function AddDevice({ count }: { count: number }) {
       </Group>
     )
   return (
-    <Group title="添加设备" note={`在新设备上打开 ${location.origin}，选「我已有账号」并输入配对码，然后在这里允许它加入。`}>
-      <Row label="配对码" note={`${timeLeft(Math.ceil(left / 1000))} 后失效`} detail={<PairCode code={code.code} />}>
+    <Group
+      title="添加设备"
+      note={`在新设备的浏览器里打开 ${location.origin}，选「我已有账号」，或在桌面应用的「连接服务器」里填这个地址，输入配对码，然后在这里允许它加入。`}
+    >
+      <Row
+        label="配对码"
+        note={`${timeLeft(Math.ceil(left / 1000))}后失效`}
+        detail={
+          <span className="library-facts">
+            <PairCode code={code.code} />
+            {code.spki && (
+              <Stat label="证书指纹" mono>
+                {code.spki}
+              </Stat>
+            )}
+          </span>
+        }
+      >
         <button className="link" onClick={start}>
           重新生成
         </button>

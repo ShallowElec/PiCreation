@@ -1,9 +1,9 @@
 /**
- * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine, with the runtimes it uses,
- * and the runtimes none of them uses, a card for each remote machine while the preference `remoteMachines` is on, and
- * for each cloud platform, what the project spent and may spend, and the whole log, which has no other home. Ready
- * cards come first; each card that is not ready says what to do next. Adding a machine takes the place's page over
- * until it is done.
+ * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine (on a server's page, the
+ * server), with the runtimes it uses, and the runtimes none of them uses, a card for each remote machine while the
+ * preference `remoteMachines` is on, and for each cloud platform, what the project spent and may spend, and the whole
+ * log, which has no other home. Ready cards come first; each card that is not ready says what to do next. Adding a
+ * machine takes the place's page over until it is done.
  */
 import { useCallback, useState, type ClipboardEvent } from 'react'
 import type { ProjectDocument } from '@picreation/core'
@@ -30,9 +30,11 @@ import { Reveal } from '../Reveal'
 import { holds, useProjectSpent, useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { BLOCKED, blockedTip, Card, Chip, CountBadge, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
+import { SecretInput } from '../../ui/inputs'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
-import { EngineRuntimes, onThisMachine, OtherRuntimes, uses } from './Components'
+import { EngineRuntimes, OtherRuntimes, useOwnEngines, uses } from './Components'
+import { ENV_TONE } from './EnvRows'
 import { GpuPanel } from './GpuPanel'
 import { LogPanel } from '../LogPanel'
 import { LibraryRow } from './libraryRow'
@@ -102,6 +104,12 @@ export function monthSpent(doc: ProjectDocument, backend: string, now: Date): Co
   )
 }
 
+/** The machine whose engines the place lists, and the GPU they generate with: on a server's page, the server. */
+const OWN_MACHINE = {
+  here: { name: '本机', gpu: '这台电脑的显卡' },
+  server: { name: '服务器', gpu: '服务器的显卡' },
+} as const
+
 /** The whole log at the foot of the place, where the place's count of new lines and a page's error lead. */
 export const ENGINE_LOGS: Where = { ...placeAt('engine'), setting: 'logs' }
 
@@ -132,7 +140,8 @@ export function Engines({ store }: { store: Store }) {
       b,
       envs.filter((e) => e.plugin === b.plugin),
     )
-  const local = ranked(backend.backends.filter(onThisMachine), (b) => (b.ready ? 0 : recommends(b, envs) ? 1 : 2))
+  const local = ranked(useOwnEngines(store), (b) => (b.ready ? 0 : recommends(b, envs) ? 1 : 2))
+  const here = OWN_MACHINE[useStore(store, (s) => (s.server ? 'server' : 'here'))]
   // One 安装 is the place's next step, the recommended engine's or else the first that runs here; the others' are plain.
   // While an engine installs, that install is the step, and no other 安装 takes its place.
   const lead = local.some((b) => state(b) === 'installing')
@@ -156,11 +165,11 @@ export function Engines({ store }: { store: Store }) {
       {mayAdmin && (
         <>
           <GpuHead gpu={gpu} />
-          <section className="engines-part" aria-label="本机引擎">
-            <h3>本机引擎</h3>
+          <section className="engines-part" aria-label={`${here.name}引擎`}>
+            <h3>{here.name}引擎</h3>
             {finding && <p className="quiet">正在查找引擎…</p>}
             {!finding && local.length === 0 && (
-              <Missing store={store} title="还没有本机引擎" text="本机引擎由插件提供，用这台电脑的显卡生成。" />
+              <Missing store={store} title={`还没有${here.name}引擎`} text={`${here.name}引擎由插件提供，用${here.gpu}生成。`} />
             )}
             <div className="engine-grid">
               {local.map((b) => (
@@ -259,8 +268,6 @@ const UPDATE_CHOICES: { value: UpdatePolicy; label: string }[] = [
   { value: 'auto', label: '自动' },
   { value: 'pinned', label: '固定版本' },
 ]
-
-const ENV_TONE: Record<EnvInfo['state'], Tone> = { ready: 'ok', installing: 'info', outdated: 'warn', failed: 'danger', absent: 'neutral' }
 
 /** What a runtime not installed needs, in its chip's tip: 「未安装：需下载 51 MB」, when its size is known. */
 const toDownload = (size: number | undefined) => blockedTip('uninstalled', size ? `需下载 ${bytes(size)}` : undefined)
@@ -630,7 +637,14 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
   const doc = useStore(store, (s) => s.doc)
   const state = platformState(b)
   const asked = checking || b.checking === true
-  const look = asked ? { tone: 'info' as const, label: '检查中' } : PLATFORM_LOOK[state]
+  // A platform the kernel refused, as for a 质量 its plugin does not map, or whose plugin offers it not, runs nothing
+  // whatever its key: the card says so and why, before anything about the key.
+  const refusal = b.ready ? undefined : b.problem
+  const look: Look = refusal
+    ? { tone: 'neutral', label: BLOCKED.unsupported, tip: blockedTip('unsupported', refusal) }
+    : asked
+      ? { tone: 'info', label: '检查中' }
+      : PLATFORM_LOOK[state]
   const secret = plugin?.credentials.find((c) => c.type === 'secret')
   const others = plugin?.credentials.filter((c) => c !== secret) ?? []
   const spent = monthSpent(doc, b.id, new Date())
@@ -657,10 +671,12 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
       .catch(act.failed)
   }
   return (
-    <Card className={`engine-card platform ${state}`}>
+    <Card className={`engine-card platform ${refusal ? 'refused' : state}`}>
       <header className="engine-card-head">
         <h4>{b.name}</h4>
-        <Status tone={look.tone}>{look.label}</Status>
+        <Status tone={look.tone} tip={look.tip}>
+          {look.label}
+        </Status>
       </header>
       <span className="engine-stats">
         {b.key?.state === 'valid' && b.key.balance && (
@@ -669,7 +685,7 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
           </Stat>
         )}
         {/* As an engine's: a platform runs its models only with a key it takes or has not refused yet. */}
-        {!asked && (state === 'valid' || state === 'unchecked') && b.modelCount !== undefined && (
+        {!refusal && !asked && (state === 'valid' || state === 'unchecked') && b.modelCount !== undefined && (
           <Stat label="可运行">{b.modelCount} 个模型</Stat>
         )}
         {/* Only the open project's pictures say what they cost: what other projects spent is not counted. */}
@@ -677,6 +693,11 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
           {spent.length ? spent.map(money).join(' + ') : '暂无'}
         </Stat>
       </span>
+      {refusal && (
+        <p className="engine-problem bad">
+          <SettingsText store={store} text={refusal} />
+        </p>
+      )}
       {b.key && 'reason' in b.key && b.key.reason && (
         <p className={b.key.state === 'invalid' ? 'engine-problem bad' : 'engine-problem'}>{b.key.reason}</p>
       )}
@@ -785,13 +806,10 @@ function KeyField({
   return (
     <div className="platform-key-field">
       <span className="platform-key-row">
-        <input
-          type="password"
+        <SecretInput
           value={draft}
           aria-label={title}
           placeholder={pasteText(title)}
-          autoComplete="off"
-          spellCheck={false}
           autoFocus={cancel !== undefined}
           onChange={(e) => setDraft(e.currentTarget.value)}
           onPaste={paste}

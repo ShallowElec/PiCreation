@@ -28,7 +28,7 @@ import type { Rect } from '../canvas/camera'
 import { Choice, NumberField, Slider } from '../canvas/controls'
 import { clearOfPanel } from '../canvas/geometry'
 import { CancelButton, Copy, Heart, IconButton, Revoke } from '../icons'
-import { dateTime } from '../labels'
+import { dateTime, shownPath } from '../labels'
 import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { isNarrow } from '../narrow'
@@ -308,13 +308,14 @@ function bytes(n: number): string {
 }
 
 /** What was written, and where, with a way to see it. */
-function Written({ result }: { result: ExportResult }) {
+function Written({ store, result }: { store: Store; result: ExportResult }) {
+  const root = useStore(store, (s) => s.principal.root)
   return (
     <div className="deliver-done" role="status">
       <span>
         已保存 {result.files} 个文件，共 {bytes(result.bytes)}
       </span>
-      <small className="path">{result.folder}</small>
+      <small className="path">{shownPath(result.folder, root)}</small>
       <Reveal path={result.folder} link="link" />
     </div>
   )
@@ -473,7 +474,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
         </div>
       )}
       {state && 'files' in state ? (
-        <Written result={state} />
+        <Written store={store} result={state} />
       ) : (
         busy && (
           <div className="deliver-progress" role="status">
@@ -625,7 +626,7 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
           <Choice value={o.format} options={FORMAT_OPTIONS} onChange={(v) => set({ format: v as Format })} />
         </Option>
       </div>
-      {saved && <Written result={saved} />}
+      {saved && <Written store={store} result={saved} />}
       <Actions>
         {serverShell ? (
           <button className="deliver-primary" disabled={!preview} onClick={() => preview && act.download(preview)}>

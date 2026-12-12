@@ -73,8 +73,11 @@ export interface Principal {
   lastUsedAt?: number
 }
 
-/** What a page learns about who it is in `session()`; by `id` it tells itself from the others present (`Presence`). */
-export type PrincipalInfo = Pick<Principal, 'id' | 'name' | 'kind' | 'scopes' | 'account'>
+/**
+ * What a page learns about who it is in `session()`; by `id` it tells itself from the others present (`Presence`). A
+ * person on a server learns their `root`, so the paths the page shows start at 我的文件夹 rather than at the server's own.
+ */
+export type PrincipalInfo = Pick<Principal, 'id' | 'name' | 'kind' | 'scopes' | 'account' | 'root'>
 
 /** A device signed in to a server, as a request from it names it. */
 export interface DeviceRef {

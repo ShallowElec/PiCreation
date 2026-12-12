@@ -5,6 +5,7 @@ import { pageAsks, visibleAsks } from './ask/asks'
 import { client } from './bridge'
 import { followGateway, gateway } from './gateway'
 import { Store } from './store'
+import type { ToastAction } from './toast'
 
 /**
  * The gateway's one event stream as the page opened it: `send` delivers an event on a channel to it, `open` tells it
@@ -32,6 +33,9 @@ const stream = vi.hoisted(() => {
     reset: () => listeners.clear(),
   }
 })
+
+const toasted = vi.hoisted(() => vi.fn<(text: string, ms?: number, action?: ToastAction) => void>())
+vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: toasted }))
 
 afterEach(() => {
   vi.useRealTimers()
@@ -94,4 +98,13 @@ it('stops asking about a join that lapsed while the computer slept once the stre
   vi.setSystemTime(JOIN.expiresAt + 1)
   stream.open()
   expect(asked()).toEqual([])
+})
+
+it('says an agent token made on another device of the person’s, with 查看 leading to 外部 Agent', async () => {
+  const { store } = await page()
+  stream.send('agentTokenMade', { name: 'Claude Code', device: '书房的电脑' })
+  const [text, , action] = toasted.mock.lastCall ?? []
+  expect(text).toBe('新令牌已创建：「Claude Code」，来自「书房的电脑」；不是本人创建的请撤销')
+  action?.run()
+  expect(store.state.place).toMatchObject({ place: 'settings', section: 'external-agents' })
 })

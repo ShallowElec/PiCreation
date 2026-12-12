@@ -9,9 +9,8 @@ import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
 import { Ledger } from './ledger'
 import { Session } from './session'
-import type { BackendInfo, EnvInfo } from './shared/api'
+import type { Channel, Session as SessionInfo } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
-import type { FoundFolder, LibraryEntry } from './shared/models'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
 
@@ -144,9 +143,7 @@ it('has no main backend: a backend named moss that has not reported holds back n
     version: '1.2.3',
   })
   try {
-    const offered = new Promise<void>((resolve) => kernel.on('backend', (info) => info.models.length > 0 && !info.starting && resolve()))
-    await offered
-    const { backend } = await kernel.session()
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0 && !backend.starting)
     expect(backend.models.map((m) => [m.id, m.backend])).toEqual([['cloud:cloud:c', 'cloud']])
     expect(backend.backends.find((b) => b.id === 'moss')?.problem).toBe('插件没有提供这个引擎')
     const recipe = newPictureRecipe(defaultSettings([]), backend, '灯塔')
@@ -179,10 +176,7 @@ it('is not starting for ever when a plugin declares a backend but has no code to
     version: '1.2.3',
   })
   try {
-    // The plugins may have been found before the kernel was handed over, with nothing more to tell.
-    const settled = new Promise<void>((resolve) => kernel.on('backend', (info) => !info.starting && resolve()))
-    if ((await kernel.session()).backend.starting) await settled
-    const { backend } = await kernel.session()
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => !backend.starting)
     expect(backend.backends.map((b) => [b.id, b.problem])).toEqual([['disk', '插件没有可运行的代码']])
   } finally {
     await kernel.close()
@@ -294,13 +288,12 @@ it('classifies models by the families an enabled plugin declares', async () => {
     fakeBackend: true,
   })
   try {
-    const named = await new Promise<LibraryEntry>((resolve) =>
-      kernel.on('models', ({ models }) => {
-        const entry = models.find((m) => m.architecture === 'mochi')
-        if (entry) resolve(entry)
-      }),
-    )
-    expect(named).toMatchObject({ path: join(dir, 'data/models/mochi-1'), kind: 'video', format: 'folder' })
+    const { models } = await sessionOnce(kernel, 'models', ({ models }) => models.models.some((m) => m.architecture === 'mochi'))
+    expect(models.models.find((m) => m.architecture === 'mochi')).toMatchObject({
+      path: join(dir, 'data/models/mochi-1'),
+      kind: 'video',
+      format: 'folder',
+    })
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -330,13 +323,8 @@ it('offers the tool folders an enabled plugin declares', async () => {
     fakeBackend: true,
   })
   try {
-    const offered = await new Promise<FoundFolder>((resolve) =>
-      kernel.on('models', ({ found }) => {
-        const folder = found.find((f) => f.tool === 'Tool')
-        if (folder) resolve(folder)
-      }),
-    )
-    expect(offered.path).toBe(join(dir, 'tool/models'))
+    const { models } = await sessionOnce(kernel, 'models', ({ models }) => models.found.some((f) => f.tool === 'Tool'))
+    expect(models.found.find((f) => f.tool === 'Tool')?.path).toBe(join(dir, 'tool/models'))
   } finally {
     vi.unstubAllEnvs()
     await kernel.close()
@@ -379,25 +367,26 @@ async function withEnvs(test: (kernel: Kernel, data: string) => Promise<void>, p
 }
 
 /**
- * Resolves with `kernel`'s Python environments once `ok` holds of them, looking now and each time it tells they changed:
- * it lists a plugin's once it has read the plugins, which takes a busy machine a while.
+ * Resolves with `kernel`'s session once `ok` holds of it, looking now and each time `channel` tells of a change:
+ * `createKernel` resolves without waiting for the plugins to start or the library's first scan to end, so on a busy
+ * machine they can have told before the test listens, or only after.
  */
-function envsOnce(kernel: Kernel, ok: (envs: EnvInfo[]) => boolean): Promise<EnvInfo[]> {
+function sessionOnce(kernel: Kernel, channel: Channel, ok: (session: SessionInfo) => boolean): Promise<SessionInfo> {
   return new Promise((resolve, reject) => {
     const check = () =>
-      kernel.session().then(({ envs }) => {
-        if (!ok(envs)) return
+      kernel.session().then((session) => {
+        if (!ok(session)) return
         off()
-        resolve(envs)
+        resolve(session)
       }, reject)
-    const off = kernel.on('envs', () => void check())
+    const off = kernel.on(channel, () => void check())
     void check()
   })
 }
 
 it('lists the Python environments a plugin declares, built from its lock', () =>
   withEnvs(async (kernel) => {
-    expect(await envsOnce(kernel, (envs) => envs.length > 0)).toEqual([
+    expect((await sessionOnce(kernel, 'envs', ({ envs }) => envs.length > 0)).envs).toEqual([
       { plugin: 'test.envs', id: 'torch', name: 'Torch 运行环境', state: 'absent', previous: false },
     ])
   }))
@@ -405,10 +394,10 @@ it('lists the Python environments a plugin declares, built from its lock', () =>
 it('deletes the Python environments of a plugin it uninstalls', () =>
   withEnvs(
     async (kernel, data) => {
-      await envsOnce(kernel, (envs) => envs.some((env) => env.state === 'outdated'))
+      await sessionOnce(kernel, 'envs', ({ envs }) => envs.some((env) => env.state === 'outdated'))
       await kernel.removePlugin('test.envs')
       expect(await readdir(join(data, 'envs'))).toEqual([])
-      await envsOnce(kernel, (envs) => envs.length === 0)
+      await sessionOnce(kernel, 'envs', ({ envs }) => envs.length === 0)
     },
     async (data) => {
       // An environment built earlier, from a lock the plugin has moved on from.
@@ -490,7 +479,7 @@ it('tells a server how many runs are under way each time the number changes', { 
     busyChanged,
   })
   try {
-    const backend = await new Promise<BackendInfo>((resolve) => kernel.on('backend', (b) => b.backends.some((x) => x.ready) && resolve(b)))
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.backends.some((x) => x.ready))
     // A video, whose 30 steps leave time to see it running.
     const base = defaultRecipe({ model: '', tier: '', width: 320, height: 180, count: 1 }, backend, '海浪')
     const recipe = fitRecipe({ ...base, output: 'video', duration: 2, fps: 8 }, backend)
@@ -688,11 +677,7 @@ describe('a picture waiting on the models it names', () => {
       pluginDirs: [join(dir, 'plugins')],
       version: '1.2.3',
     })
-    await new Promise<void>((resolve) =>
-      kernel.on('plugins', ({ plugins }) => {
-        if (plugins.some((p) => p.id === 'test.lands' && p.state === 'active')) resolve()
-      }),
-    )
+    await sessionOnce(kernel, 'plugins', ({ plugins }) => plugins.plugins.some((p) => p.id === 'test.lands' && p.state === 'active'))
     return kernel
   }
 
@@ -752,11 +737,7 @@ describe('a picture waiting on the models it names', () => {
 describe('a plugin command', () => {
   /** Resolves once plugin test.notes runs. */
   const notesRunning = (kernel: Kernel) =>
-    new Promise<void>((resolve) =>
-      kernel.on('plugins', ({ plugins }) => {
-        if (plugins.some((p) => p.id === 'test.notes' && p.state === 'active')) resolve()
-      }),
-    )
+    sessionOnce(kernel, 'plugins', ({ plugins }) => plugins.plugins.some((p) => p.id === 'test.notes' && p.state === 'active'))
 
   /**
    * A kernel with plugin test.notes, whose command addNote adds a node and addPair adds two; resolves once the plugin

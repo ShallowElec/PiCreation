@@ -90,6 +90,12 @@ export interface ServersState {
 /** How a server answers now: `changed` when it presents another certificate than the one pinned. */
 export type ServerStatus = 'online' | 'offline' | 'changed'
 
+/**
+ * An invite's link, `https://<server>/i/<32 hex>`, and its parts; pasted text without one pairs a person's own new
+ * device by the server's address and a code instead (`Servers.add`).
+ */
+export const INVITE_LINK = /\b(https?:\/\/[^\s/]+)\/i\/([0-9a-f]{32})\b/
+
 /** What adding a server came to. Fingerprints are the SPKI's, as `spkiPin` writes them. */
 export type ServerAdded =
   | { state: 'added'; id: string }
@@ -112,7 +118,10 @@ export interface Servers {
   status(id: string): Promise<ServerStatus>
   /** Moves the window to server `id`, or with null to 本机; the next start opens there too. */
   choose(id: string | null): Promise<void>
-  /** Signs this desktop in with a pasted invite: its link, code and fingerprint; `trust` is a presented one accepted. */
+  /**
+   * Signs this desktop in with a pasted invite: its link, code and fingerprint, or for pairing a person's own new
+   * device, the server's address and a code from a signed-in device; `trust` is a presented fingerprint accepted.
+   */
   add(invite: string, trust?: string): Promise<ServerAdded>
   /**
    * Signs this desktop in with a pasted invite to a server reached over SSH as `login`, whose host keys the user

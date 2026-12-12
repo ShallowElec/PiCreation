@@ -10,6 +10,7 @@ import { Choice } from '../../canvas/controls'
 import { pickPath } from '../../shell'
 import { PluginMount } from '../../plugins/PluginMount'
 import { useStore, type Store } from '../../store'
+import { SecretInput } from '../../ui/inputs'
 import { Group, Row, type Mark } from './primitives'
 import { SettingsText } from './sections'
 import { fieldId } from './settingsIndex'
@@ -44,13 +45,11 @@ export function CredentialRow({ c, detail, mark }: { c: CredentialInfo; detail?:
   return (
     <Row label={c.title} note={c.description} detail={detail ?? where} {...(mark && { mark })}>
       <span className="credential">
-        <input
-          type={c.type === 'secret' ? 'password' : 'text'}
+        <SecretInput
+          masked={c.type === 'secret'}
           value={draft}
           aria-label={c.title}
           placeholder={c.type === 'secret' && c.saved ? '•••••••• 已保存' : c.optional ? '选填' : '必填'}
-          autoComplete="off"
-          spellCheck={false}
           onChange={(e) => setDraft(e.currentTarget.value)}
           onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && changed && save(draft)}
         />

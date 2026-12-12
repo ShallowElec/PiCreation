@@ -2,7 +2,7 @@ import type { Capability, Choice } from '@picreation/plugin-api'
 import type { BackendModel } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Result } from '@picreation/kernel/shared/image'
 import { describe, expect, it } from 'vitest'
-import { byFamily, capabilityTags, dateTime, modelName, modelTitle, needsText, pasteText, priceText, runSeconds } from './labels'
+import { byFamily, capabilityTags, dateTime, modelName, modelTitle, needsText, pasteText, priceText, runSeconds, shownPath } from './labels'
 
 describe('priceText', () => {
   it.each([
@@ -161,4 +161,19 @@ describe('byFamily', () => {
 
 it('writes a moment as it is written in Chinese, with a 24-hour clock', () => {
   expect(dateTime(new Date(2026, 11, 2, 19, 37, 10).getTime())).toBe('2026/12/2 19:37:10')
+})
+
+describe('shownPath', () => {
+  it.each([
+    ['their folder itself', '/r/people/a', '我的文件夹'],
+    ['a folder inside theirs', '/r/people/a/projects/海报', '我的文件夹/projects/海报'],
+    ['a folder beside theirs whose name starts with it', '/r/people/ab/projects', '…/projects'],
+    ['a project shared with them from another person', '/r/people/b/projects/海报', '…/海报'],
+  ])('shows a person on a server %s without the server above it', (_, path, shown) => {
+    expect(shownPath(path, '/r/people/a')).toBe(shown)
+  })
+
+  it('shows a path whole where no folder keeps the person', () => {
+    expect(shownPath('/home/me/PiCreation', undefined)).toBe('/home/me/PiCreation')
+  })
 })

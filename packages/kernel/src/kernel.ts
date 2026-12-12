@@ -68,7 +68,7 @@ import { bindCalls } from './routes'
 import { agentRoutes } from './routes/agent'
 import { assetsRoutes, importImage } from './routes/assets'
 import { backendsRoutes } from './routes/backends'
-import { bundleRoutes, uploadProject } from './routes/bundle'
+import { bundleRoutes, unpackProject, uploadProject } from './routes/bundle'
 import { componentsRoutes } from './routes/components'
 import { deliveryRoutes, PreparedDownloads, type Download } from './routes/delivery'
 import { documentRoutes } from './routes/document'
@@ -112,6 +112,7 @@ import {
 import { isPictureAsset, runnableModels } from './shared/image'
 import { statusProblem } from './shared/http'
 import type { DownloadsState, NetSettings } from './shared/models'
+import type { FirstRunInfo } from './shared/firstRun'
 import { onHosts } from './shared/sites'
 import { newPictureRecipe } from './shared/standing'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
@@ -547,6 +548,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
     // On a server a call that names no one is no one's, and signs in with no one's keys.
     options.principalHeader ? undefined : OWNER,
+    (plugin, message) => logs.add(plugin, 'error', message),
   )
   const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
   /**
@@ -1218,21 +1220,23 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     download: async (request) => siteHandlers.downloadModel(request, {}),
   }))
     tools.register(tool)
-  const bundleHandlers = bundleRoutes(parts, prepared)
   const handlers = {
     ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
     ...runtimesRoutes(parts),
-    ...bundleHandlers,
+    ...bundleRoutes(parts, prepared),
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),
     ...downloadsRoutes(parts),
     ...componentsRoutes(parts),
     ...filesRoutes(parts),
-    ...firstRunRoutes({ ...parts, sampleBoard: options.sampleBoard }, { ...siteHandlers, ...bundleHandlers }),
+    ...firstRunRoutes(
+      { ...parts, sampleBoard: options.sampleBoard },
+      { ...siteHandlers, unpack: (archive, by) => unpackProject(parts, archive, by) },
+    ),
     ...deliveryRoutes(parts, prepared),
     ...logsRoutes(parts),
     ...machinesRoutes(parts),
@@ -1249,6 +1253,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const dispatch = serverAdmin
     ? async (name: string, args: unknown, ctx: CallContext): Promise<unknown> => {
         const forwarded = serverAdmin.forwarded(name, args, ctx)
+        if (forwarded && name === 'firstRun')
+          return serverAdmin.firstRun(answerHere(name, args, ctx) as Promise<FirstRunInfo>, ctx.principal)
         if (forwarded)
           return forwarded.name === 'downloadsApprove'
             ? serverAdmin.approve(forwarded.args[0], ctx)

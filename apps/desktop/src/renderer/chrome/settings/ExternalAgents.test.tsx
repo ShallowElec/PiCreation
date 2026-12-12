@@ -12,8 +12,9 @@ import { Store } from '../../store'
 import { ConfigPort, ExternalAgents } from './ExternalAgents'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
-// commit, and `act` warns unless told it runs in a test. The window's focus listeners are kept, for a test to focus it.
-const { createToken, focused } = vi.hoisted(() => {
+// commit, and `act` warns unless told it runs in a test. The window's focus listeners are kept, for a test to focus it,
+// and the gateway stream's, for a test to tell them news.
+const { createToken, focused, tell } = vi.hoisted(() => {
   const focused = new Set<() => void>()
   vi.stubGlobal('window', {
     HTMLIFrameElement: class {},
@@ -22,7 +23,20 @@ const { createToken, focused } = vi.hoisted(() => {
   })
   vi.stubGlobal('location', { hostname: '127.0.0.1', origin: 'http://127.0.0.1:47620' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  return { createToken: vi.fn(), focused }
+  const listening = new Map<string, Set<(event: { data: string }) => void>>()
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      addEventListener(channel: string, listener: (event: { data: string }) => void) {
+        listening.set(channel, (listening.get(channel) ?? new Set()).add(listener))
+      }
+      removeEventListener(channel: string, listener: (event: { data: string }) => void) {
+        listening.get(channel)?.delete(listener)
+      }
+    },
+  )
+  const tell = (channel: string, payload: unknown) => listening.get(channel)?.forEach((heard) => heard({ data: JSON.stringify(payload) }))
+  return { createToken: vi.fn(), focused, tell }
 })
 /** The shell of a desktop window on a server, when the test puts the page in one; a browser has none. */
 const desk = vi.hoisted(() => ({ server: undefined as Partial<ServerShell> | undefined }))
@@ -108,7 +122,7 @@ async function memberSection(tokens: AgentTokenInfo[] = []) {
     runs: [],
     plugins: { plugins: [] },
     preferences: {},
-    principal: { scopes: [...ROLES.member] },
+    principal: { scopes: [...ROLES.member], account: MINE.account },
     server: { name: '机房', role: 'member' },
   }
   const shown = mount(<ExternalAgents store={new Store(session as unknown as Session, { state: 'idle' })} />)
@@ -125,13 +139,25 @@ const MINE: AgentTokenInfo = {
   expiresAt: null,
 }
 
-it('a member on a server in a browser sees their own tokens, and 创建 greyed with 需桌面版', async () => {
+it('a member on a server in a browser sees their own tokens', async () => {
   const shown = await memberSection([MINE])
   expect(shown.text()).toContain('我的 Cursor')
-  expect(shown.tagged('button').find((b) => b['aria-label'] === '创建访问令牌')).toMatchObject({
-    'aria-disabled': 'true',
-    'data-tip': '需桌面版：浏览器里不能创建访问令牌',
-  })
+})
+
+it('a member on a server in a browser makes a token for 30 days once they confirm it in the page with 创建', async () => {
+  const made = vi.spyOn(gateway, 'agentTokens.create').mockResolvedValue({ token: 'pa_shown_once', info: MINE, mcp: { projects: [] } })
+  const shown = await memberSection()
+  await shown.type('令牌名称', 'Claude Code')
+  await shown.click('创建访问令牌')
+  expect([made.mock.calls.length, shown.text().includes('创建访问令牌「Claude Code」')]).toEqual([0, true])
+  await shown.click('创建')
+  expect(made).toHaveBeenCalledWith(expect.objectContaining({ name: 'Claude Code', ttlMs: 30 * 24 * 60 * 60 * 1000 }))
+  expect(shown.text()).toContain('pa_shown_once')
+})
+
+it('a token made in a browser offers no 客户端确认, which the gateway refuses on one', async () => {
+  const shown = await memberSection()
+  expect(shown.tagged('button').some((b) => b['aria-label'] === '客户端确认')).toBe(false)
 })
 
 it('the tokens are read again as the window comes back into focus, so each says when it was last used', async () => {
@@ -143,6 +169,14 @@ it('the tokens are read again as the window comes back into focus, so each says 
   await shown.settle(() => focused.forEach((listener) => listener()))
   expect(list).toHaveBeenCalledOnce()
   expect(shown.text()).not.toContain('尚未使用')
+})
+
+it('a member’s list follows the gateway’s news of their own tokens, made or revoked elsewhere, and of no one else’s', async () => {
+  const shown = await memberSection([MINE])
+  await shown.settle(() => tell('agentTokens', { account: 'c'.repeat(16), tokens: [] }))
+  expect(shown.text()).toContain('我的 Cursor')
+  await shown.settle(() => tell('agentTokens', { account: MINE.account, tokens: [{ ...MINE, id: 't2', name: '新的 Claude Code' }] }))
+  expect([shown.text().includes('我的 Cursor'), shown.text().includes('新的 Claude Code')]).toEqual([false, true])
 })
 
 /** 外部 Agent of a member's page on a server in the desktop app, once a token is made there whose MCP starts at `origin`. */

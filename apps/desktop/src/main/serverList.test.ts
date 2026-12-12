@@ -36,8 +36,18 @@ it.each([
     { origin: 'https://gpu.example.com', id: ID, code: '123456' },
   ],
   ['over this machine’s loopback', `http://127.0.0.1:52011/i/${ID}\n654321`, { origin: 'http://127.0.0.1:52011', id: ID, code: '654321' }],
+  ['as a pairing: the address and a code from a signed-in device', 'https://h:1 123456', { origin: 'https://h:1', code: '123456' }],
+  [
+    'as a pairing with the fingerprint shown beside the code',
+    `https://203.0.113.7:47610/\n配对码 042917\n证书指纹 ${PIN}`,
+    { origin: 'https://203.0.113.7:47610', code: '042917', spki: PIN },
+  ],
 ])('reads an invite pasted %s', (_, text, invite) => {
   expect(parseInvite(text)).toEqual(invite)
+})
+
+it('takes a mistyped invite link for no pairing, whose code would count against the codes waiting', () => {
+  expect(() => parseInvite('https://h:1/i/0123 123456')).toThrow('没有找到邀请链接')
 })
 
 it('refuses an invite whose token would cross a network over plain HTTP', () => {

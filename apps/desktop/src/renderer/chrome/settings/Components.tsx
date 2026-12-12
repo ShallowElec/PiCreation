@@ -5,17 +5,47 @@
  */
 import { useState } from 'react'
 import type { BackendSummary, ComponentInfo, Contribution } from '@picreation/kernel/shared/api'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
-import { BLOCKED, blockedTip, Chip, Stat, Status } from '../../ui/labels'
+import { BLOCKED, blockedTip, Chip, Stat, Status, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { EnvRows } from './EnvRows'
 import { bytes, Foot, Group } from './primitives'
 
 type Engine = Pick<BackendSummary, 'id' | 'plugin' | 'name'>
 
-/** A backend that runs on this machine, not in the cloud or on a remote machine, which has a card of its own. */
-export const onThisMachine = (b: BackendSummary) => !b.cloud && b.machine === undefined
+/**
+ * How a shared runtime stands, as its row's state: its dot, its word, and in the tip what the word is too short to say.
+ * One that downloads shows its progress instead.
+ */
+function lookOf(c: ComponentInfo): { tone: Tone; word: string; tip?: string } | undefined {
+  switch (c.state) {
+    case 'system':
+      return { tone: 'ok', word: '本机已安装' }
+    case 'installed':
+      return { tone: 'ok', word: '已下载' }
+    case 'update':
+      return { tone: 'warn', word: '可更新', tip: `可更新至 ${c.latest}` }
+    case 'missing':
+      return c.problem ? { tone: 'danger', word: '检查失败' } : { tone: 'neutral', word: BLOCKED.uninstalled }
+    case 'failed':
+      return { tone: 'danger', word: '安装失败' }
+    case 'unavailable':
+      return { tone: 'neutral', word: BLOCKED.unsupported, tip: blockedTip('unsupported', c.problem) }
+    case 'downloading':
+      return undefined
+  }
+}
+
+/**
+ * The engines of the machine the page manages, not in the cloud or on a remote machine, which has a card of its own: this
+ * one's, or on a server's page the server's, which its kernel lists as `<id>@server` and acts on there.
+ */
+export function useOwnEngines(store: Store): BackendSummary[] {
+  const machine = useStore(store, (s) => (s.server ? SERVER_MACHINE : undefined))
+  return useStore(store, (s) => s.backend.backends).filter((b) => !b.cloud && b.machine === machine)
+}
 
 /** Whether engine `b` uses runtime `c`: its plugin provides it, or its manifest names it among the backend's runtimes. */
 export function uses(entries: readonly Contribution[], b: Engine, c: ComponentInfo): boolean {
@@ -36,18 +66,9 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
   // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
   const speed = (downloading && progress?.bytesPerSecond) || undefined
   const onDisk = c.state === 'system' || c.state === 'installed' || c.state === 'update'
-  const said =
-    c.state === 'system'
-      ? '本机已安装'
-      : c.state === 'installed'
-        ? '已下载'
-        : c.state === 'update'
-          ? `可更新至 ${c.latest}`
-          : c.state === 'failed'
-            ? `安装失败：${c.problem ?? ''}`
-            : c.problem
-              ? `检查失败：${c.problem}`
-              : '未安装'
+  const look = lookOf(c)
+  // What went wrong is a sentence of its own under the row, not a tip: an error stays in sight.
+  const problem = c.state === 'failed' || c.state === 'missing' ? c.problem : undefined
   const size = c.state === 'missing' && !c.problem ? c.size : undefined
   const disk = c.state === 'installed' || c.state === 'update' ? c.disk : undefined
   const remove = () => void act.components.remove(c.id).finally(() => setRemoving(false))
@@ -57,19 +78,16 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
         <span className="library-name">
           {c.name}
           {c.cuda !== undefined && <Chip>CUDA {c.cuda}</Chip>}
-          {c.state === 'unavailable' && (
-            <Status tone="neutral" tip={blockedTip('unsupported', c.problem)}>
-              {BLOCKED.unsupported}
+          {look && (
+            <Status tone={look.tone} tip={look.tip}>
+              {look.word}
             </Status>
           )}
         </span>
         <small>{c.purpose}</small>
         {c.licence && <small>{c.licence}</small>}
-        {c.state === 'unavailable' ? null : downloading ? (
-          <Meter value={fraction} progress label="下载中" valueText={`${Math.round(fraction * 100)}%`} />
-        ) : (
-          <small className={c.state === 'failed' || (c.state === 'missing' && c.problem) ? 'bad' : ''}>{said}</small>
-        )}
+        {downloading && <Meter value={fraction} progress label="下载中" valueText={`${Math.round(fraction * 100)}%`} />}
+        {problem && <small className="bad">{problem}</small>}
         {((onDisk && (c.version || c.path)) || size !== undefined || disk !== undefined || speed !== undefined) && (
           <span className="library-facts">
             {onDisk && c.version && (
@@ -147,7 +165,7 @@ export function EngineRuntimes({ store, b }: { store: Store; b: Engine }) {
   const entries = useStore(store, (s) => s.contributions.entries)
   const components = useStore(store, (s) => s.components)
   const envs = useStore(store, (s) => s.envs).filter((e) => e.plugin === b.plugin)
-  const engines = useStore(store, (s) => s.backend.backends).filter(onThisMachine)
+  const engines = useOwnEngines(store)
   const others = (c: ComponentInfo) => engines.filter((o) => o.id !== b.id && uses(entries, o, c)).map((o) => o.name)
   return (
     <Group title="运行环境" note="优先用本机已装的版本，缺少时才下载；几个引擎共用的只下载一份。">
@@ -170,7 +188,7 @@ export function EngineRuntimes({ store, b }: { store: Store; b: Engine }) {
  */
 export function OtherRuntimes({ store }: { store: Store }) {
   const entries = useStore(store, (s) => s.contributions.entries)
-  const engines = useStore(store, (s) => s.backend.backends).filter(onThisMachine)
+  const engines = useOwnEngines(store)
   const components = useStore(store, (s) => s.components).filter((c) => !engines.some((b) => uses(entries, b, c)))
   const envs = useStore(store, (s) => s.envs).filter((e) => !engines.some((b) => b.plugin === e.plugin))
   const plugins = useStore(store, (s) => s.plugins.plugins)

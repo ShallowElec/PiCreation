@@ -1,8 +1,8 @@
 /**
- * The kit's controls: an on/off switch, a search field and tabs. A choice of two to four is `Choice` in
+ * The kit's controls: an on/off switch, a search field, a field for a secret and tabs. A choice of two to four is `Choice` in
  * canvas/controls.tsx, and an icon button is `IconButton` in icons.tsx.
  */
-import type { KeyboardEvent } from 'react'
+import type { ComponentProps, KeyboardEvent } from 'react'
 import { Search } from '../icons'
 import { CountBadge } from './labels'
 
@@ -51,6 +51,31 @@ export const SearchField = ({
     <input type="search" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
   </label>
 )
+
+/**
+ * A field for a key, a token or a password, which is not the browser's to keep: a text field masked by its look rather
+ * than a password field, as browsers offer to save a password field's value whatever its `autocomplete` says, and the
+ * marks ask the common password managers to leave it alone as well. As from a password field, its value is not copied
+ * out. `masked={false}` is the same field for a credential that is no secret, such as an account's name.
+ */
+export const SecretInput = ({ masked = true, ...field }: Omit<ComponentProps<'input'>, 'type' | 'className'> & { masked?: boolean }) => {
+  const refuse = masked ? (e: { preventDefault(): void }) => e.preventDefault() : undefined
+  return (
+    <input
+      {...field}
+      type="text"
+      className={masked ? 'ui-secret' : undefined}
+      autoComplete="off"
+      autoCapitalize="off"
+      spellCheck={false}
+      data-1p-ignore=""
+      data-lpignore="true"
+      data-bwignore=""
+      onCopy={refuse}
+      onCut={refuse}
+    />
+  )
+}
 
 export interface Tab {
   value: string

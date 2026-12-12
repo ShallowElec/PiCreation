@@ -1,21 +1,23 @@
 /**
  * 外部 Agent: the tokens MCP clients such as Claude Code act on the canvas with, what each may do, and the configs to
- * paste into a client. The page lists and revokes them; only the shell makes one, after a native confirmation no script
- * can answer, so page code cannot hand itself a token. In a browser the section gives the CLI's command instead. On a
- * server the tokens are the person's own, kept by the gateway, and reach their own projects there; a browser lists and
- * revokes them, as that only takes access away, and making one is the desktop app's.
+ * paste into a client. The page lists and revokes them; on this machine only the shell makes one, after a native
+ * confirmation no script can answer, so page code cannot hand itself a token, and in a browser the section gives the
+ * CLI's command instead. On a server the tokens are the person's own, kept by the gateway, and reach their own projects
+ * there; most people reach it from a browser alone, so a page with no shell that makes one asks the gateway itself,
+ * after a confirmation in the page, for a token the gateway bounds (`PAGE_TOKEN_DAYS`, an allowance) and tells the
+ * person's other devices of.
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { McpLaunch } from '@picreation/kernel/shared/admin'
 import type { Principal, Scope } from '@picreation/kernel/shared/auth'
-import type { AgentMcp, AgentTokenInfo } from '@picreation/kernel/shared/gateway'
+import { PAGE_TOKEN_DAYS, type AgentMcp, type AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
 import { SERVER_TOKENS_VERSION, type AgentTokenRequest, type LocalPort } from '../../../shared/shell'
 import * as act from '../../actions'
 import { download } from '../../actions/files'
 import { api } from '../../bridge'
 import { Choice, Chip as MenuChip, MenuItem } from '../../canvas/controls'
-import { gateway, pageProject, selfSigned } from '../../gateway'
+import { gateway, onGateway, onGatewayOpen, pageProject, selfSigned } from '../../gateway'
 import { IconButton, Revoke } from '../../icons'
 import { loopback } from '../LanShare'
 import { isEnter } from '../../keys'
@@ -25,7 +27,7 @@ import { serverShell, shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Switch } from '../../ui/inputs'
-import { Chip, Unavailable } from '../../ui/labels'
+import { Chip } from '../../ui/labels'
 import { PortTaken, useLocalPort } from './LocalConnection'
 import { httpConfig, mcpConfig, projectServer, type HttpClient, type McpClient } from './mcpConfig'
 import { Group, Row, typedAmount } from './primitives'
@@ -42,6 +44,10 @@ const TIERS = [
 
 type Tier = (typeof TIERS)[number]
 
+/** The terms a token made on a server's page may hold for, the longest the gateway takes first. */
+const PAGE_EXPIRIES = [PAGE_TOKEN_DAYS, 7, 1].map((days) => ({ value: String(days), label: `${days} 天` }))
+const DAY_MS = 24 * 60 * 60 * 1000
+
 const CURRENCIES = [
   { value: 'CNY', label: 'CNY' },
   { value: 'USD', label: 'USD' },
@@ -57,7 +63,7 @@ export const listedToken = ({ lastSeen, ...token }: AgentTokenInfo): ListedToken
 })
 
 /** What a token may do, a chip each: its tier, its allowance and whether its client may be asked. */
-function Grant({ token: { scopes, limits } }: { token: ListedToken }) {
+function Grant({ token: { scopes, limits } }: { token: Pick<ListedToken, 'scopes' | 'limits'> }) {
   const tier = TIERS.find((t) => t.scopes.length === scopes.length && t.scopes.every((s) => scopes.includes(s)))
   return (
     <>
@@ -83,6 +89,7 @@ const KEPT = {
 export function ExternalAgents({ store }: { store: Store }) {
   const kept = KEPT[useStore(store, (s) => (s.server ? 'server' : 'local'))]
   const [tokens, setTokens] = useState<ListedToken[]>([])
+  const own = useStore(store, (s) => s.principal.account)
   const refresh = useCallback(() => void kept.list().then(setTokens, act.failed), [kept])
   // A token is used from another window, the agent client's, so the list reads again as the person comes back to this
   // one, and says when each was last used; the section shown again reads anew as it mounts.
@@ -91,6 +98,16 @@ export function ExternalAgents({ store }: { store: Store }) {
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
   }, [refresh])
+  // On a server, tokens are made, revoked and used from the person's other devices and the owner's page too: the
+  // gateway tells of each, and what it told while its stream was down is read again when it is back.
+  useEffect(() => {
+    if (kept !== KEPT.server) return
+    const stops = [
+      onGateway('agentTokens', (news) => news.account === own && setTokens(news.tokens.map(listedToken))),
+      onGatewayOpen(refresh),
+    ]
+    return () => stops.forEach((stop) => stop())
+  }, [kept, own, refresh])
   return (
     <>
       {/* Where the settings search leads to the making of a token and to those given out (settingsIndex.ts). */}
@@ -166,16 +183,21 @@ interface Made {
   reach?: Reach
 }
 
+/** A token the page asks a server's gateway for itself, once the person confirmed it in the page. */
+async function fromPage({ ttlDays, ...request }: AgentTokenRequest): Promise<Made> {
+  const answer = await gateway['agentTokens.create']({ ...request, ttlMs: ttlDays === null ? null : ttlDays * DAY_MS })
+  return { token: answer.token, reach: { server: answer.mcp } }
+}
+
 /**
  * Making a token where the page is: through the shell of the desktop app's window, on this machine's kernel or on a
- * server, after its native confirmation; in a browser, the CLI's command on this machine's kernel, and greyed in place
- * on a server, whose gateway takes it from the desktop app alone.
+ * server, after its native confirmation; on a server with no such shell, from the page after a confirmation in it; in a
+ * browser on this machine's kernel, the CLI's command.
  */
 function Making({ store, onServer, made }: { store: Store; onServer: boolean; made(): void }) {
   if (onServer) {
     // A server's page may be newer than the desktop app it opens in, whose shell then cannot make one.
-    if (!serverShell || serverShell.version < SERVER_TOKENS_VERSION)
-      return <InTheDesktopApp why={serverShell ? '更新桌面版后才能创建访问令牌' : '浏览器里不能创建访问令牌'} />
+    if (!serverShell || serverShell.version < SERVER_TOKENS_VERSION) return <NewToken store={store} create={fromPage} made={made} inPage />
     const { createToken } = serverShell
     const create = async (request: AgentTokenRequest): Promise<Made | null> => {
       const answer = await createToken(request)
@@ -190,19 +212,6 @@ function Making({ store, onServer, made }: { store: Store; onServer: boolean; ma
     return answer && { token: answer.token, ...(answer.mcp && { reach: { local: answer.mcp } }) }
   }
   return <NewToken store={store} create={create} made={made} />
-}
-
-/** On a server in a browser, making a token where the desktop app has it, greyed with 需桌面版 and `why`. */
-function InTheDesktopApp({ why }: { why: string }) {
-  return (
-    <Group title="新建访问令牌">
-      <Row label="访问令牌" note="创建后只显示一次。">
-        <Unavailable look="link" why={why}>
-          创建访问令牌
-        </Unavailable>
-      </Row>
-    </Group>
-  )
 }
 
 function FromTheCommandLine() {
@@ -222,32 +231,57 @@ function FromTheCommandLine() {
   )
 }
 
-function NewToken({ store, create: make, made }: { store: Store; create(request: AgentTokenRequest): Promise<Made | null>; made(): void }) {
+/**
+ * The form a token is made with. `inPage`, the page confirms it itself, as the gateway that makes it takes it from a
+ * page only for `PAGE_TOKEN_DAYS` at most, when it may run with an allowance, and never one that asks its client.
+ */
+function NewToken({
+  store,
+  create: make,
+  made,
+  inPage = false,
+}: {
+  store: Store
+  create(request: AgentTokenRequest): Promise<Made | null>
+  made(): void
+  inPage?: boolean
+}) {
   const [name, setName] = useState('')
   const [tier, setTier] = useState<Tier>(TIERS[1])
   const [amount, setAmount] = useState('')
   const [currency, setCurrency] = useState('CNY')
   const [elicit, setElicit] = useState(false)
+  const [days, setDays] = useState(String(PAGE_TOKEN_DAYS))
+  const [asking, setAsking] = useState<AgentTokenRequest | null>(null)
   const [created, setCreated] = useState<(Made & { name: string }) | null>(null)
 
   // Kept in this component only, so the token is gone once the person is done or leaves the section.
   if (created) return <Created store={store} {...created} onDone={() => setCreated(null)} />
 
-  const create = async () => {
-    const allowance = tier.value === 'run' ? typedAmount(amount) : null
-    if (allowance === undefined) return toast('额度需大于 0，或留空')
-    const limits = { ...(allowance !== null && { allowance: { amount: allowance, currency } }), ...(elicit && { elicit }) }
-    const answer = await make({
-      name: name.trim(),
-      kind: 'agent',
-      scopes: [...tier.scopes],
-      ttlDays: null,
-      ...(Object.keys(limits).length > 0 && { limits }),
-    })
+  const finish = async (request: AgentTokenRequest) => {
+    const answer = await make(request)
     if (!answer) return
     made()
     setName('')
-    setCreated({ name: name.trim(), ...answer })
+    setCreated({ name: request.name, ...answer })
+  }
+  if (asking)
+    return <ConfirmToken request={asking} onCreate={() => finish(asking).then(() => setAsking(null))} onCancel={() => setAsking(null)} />
+
+  const create = async () => {
+    const allowance = tier.value === 'run' ? typedAmount(amount) : null
+    if (allowance === undefined) return toast('额度需大于 0，或留空')
+    if (inPage && tier.value === 'run' && allowance === null) return toast('在浏览器里创建可生成的访问令牌要填额度')
+    const limits = { ...(allowance !== null && { allowance: { amount: allowance, currency } }), ...(elicit && { elicit }) }
+    const request: AgentTokenRequest = {
+      name: name.trim(),
+      kind: 'agent',
+      scopes: [...tier.scopes],
+      ttlDays: inPage ? Number(days) : null,
+      ...(Object.keys(limits).length > 0 && { limits }),
+    }
+    if (inPage) return setAsking(request)
+    await finish(request)
   }
   // The kernel refuses a token without a name, which would only be said after the native confirmation. Greyed with a
   // tip rather than `disabled`, which would keep the tip that says why from the pointer and the keyboard.
@@ -274,7 +308,10 @@ function NewToken({ store, create: make, made }: { store: Store; create(request:
         <Choice value={tier.value} options={[...TIERS]} onChange={(v) => setTier(TIERS.find((t) => t.value === v) ?? tier)} />
       </Row>
       {tier.value === 'run' && (
-        <Row label="额度" note="额度内的花费直接执行，超出先询问；留空则每次询问。">
+        <Row
+          label="额度"
+          note={inPage ? '额度内的花费直接执行，超出先询问；在浏览器里创建时必填。' : '额度内的花费直接执行，超出先询问；留空则每次询问。'}
+        >
           <input
             className="pref-input budget"
             value={amount}
@@ -286,9 +323,16 @@ function NewToken({ store, create: make, made }: { store: Store; create(request:
           <Choice value={currency} options={CURRENCIES} onChange={setCurrency} />
         </Row>
       )}
-      <Row label="客户端确认" note="PiCreation 未打开时在 Agent 客户端中确认；密钥仍只能在此输入。">
-        <Switch checked={elicit} label="客户端确认" onChange={setElicit} />
-      </Row>
+      {!inPage && (
+        <Row label="客户端确认" note="PiCreation 未打开时在 Agent 客户端中确认；密钥仍只能在此输入。">
+          <Switch checked={elicit} label="客户端确认" onChange={setElicit} />
+        </Row>
+      )}
+      {inPage && (
+        <Row label="有效期" note={`在浏览器里创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效，到期后需新建。`}>
+          <Choice value={days} options={PAGE_EXPIRIES} onChange={setDays} />
+        </Row>
+      )}
       <Row label="访问令牌" note="创建后只显示一次。">
         <button
           className={named ? 'link' : 'link unavailable'}
@@ -299,6 +343,43 @@ function NewToken({ store, create: make, made }: { store: Store; create(request:
         >
           创建访问令牌
         </button>
+      </Row>
+    </Group>
+  )
+}
+
+/**
+ * A token the page is about to ask the gateway for, said back as it will be made: what it may do, for how long, and
+ * that the person's other devices will hear of it. Only 创建 makes it.
+ */
+function ConfirmToken({ request, onCreate, onCancel }: { request: AgentTokenRequest; onCreate(): Promise<void>; onCancel(): void }) {
+  // A second click while the first is answered would make a second token.
+  const [sending, setSending] = useState(false)
+  const create = () => {
+    if (sending) return
+    setSending(true)
+    void onCreate()
+      .catch(act.failed)
+      .finally(() => setSending(false))
+  }
+  return (
+    <Group
+      title={`创建访问令牌「${request.name}」`}
+      note="持有它的 Agent 能以你的身份连接你在这台服务器上的项目，到期或撤销前一直有效；你的其他设备会收到通知。"
+    >
+      <Row label="权限">
+        <Grant token={request} />
+        {request.ttlDays !== null && <Chip>{request.ttlDays} 天有效</Chip>}
+      </Row>
+      <Row label="访问令牌" note="创建后只显示一次。">
+        <span className="links">
+          <button className="link" aria-disabled={sending ? 'true' : undefined} onClick={create}>
+            创建
+          </button>
+          <button className="link quiet-link" onClick={onCancel}>
+            取消
+          </button>
+        </span>
       </Row>
     </Group>
   )

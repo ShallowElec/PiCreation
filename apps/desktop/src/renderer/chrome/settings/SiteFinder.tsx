@@ -164,7 +164,7 @@ export function ExtensionPairing({ security }: { security: Shell['security'] | u
               <CopyButton label="复制配对码" text={code} />
             </span>
           )}
-          <p className="quiet">{clock ? `仅限一次，${clock} 后失效` : '已过期'}</p>
+          <p className="quiet">{clock ? `仅限一次，${clock}后失效` : '已过期'}</p>
           <button className="link" onClick={pair}>
             重新生成
           </button>

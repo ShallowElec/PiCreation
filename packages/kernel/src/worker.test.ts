@@ -17,6 +17,7 @@ import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, ServerInfo, Session } from './shared/api'
 import type { PendingAsk } from './shared/ask'
+import type { FirstRunInfo } from './shared/firstRun'
 import type { ModelDownloadResult, SiteStep } from './shared/sites'
 import { ROLES, type Principal } from './shared/auth'
 import {
@@ -86,7 +87,12 @@ beforeAll(async () => {
     fakeBackend: true,
     allowUnlistedPlugins: true,
   })
-  const ready = new Promise<BackendInfo>((resolve) => worker.on('backend', (b) => b.backends.some((x) => x.ready) && resolve(b)))
+  // The fake backend may have started before `createKernel` resolved, with nothing more to tell: look as well as listen.
+  const ready = new Promise<BackendInfo>((resolve, reject) => {
+    const check = (backend: BackendInfo) => backend.backends.some((x) => x.ready) && resolve(backend)
+    worker.on('backend', check)
+    worker.dispatch('workerState', [], {}).then((state) => check((state as WorkerState).backend), reject)
+  })
   server = await serve(worker, { host: '127.0.0.1', port: 0 })
   base = `http://127.0.0.1:${server.port}`
   const model = (await ready).models.find((m) => m.backend === 'fake')?.id ?? ''
@@ -1062,6 +1068,69 @@ it('refuses to install a plugin from a path, as only its catalog and its store a
 it('browses its folders for the admin only', async () => {
   expect(await call(TOKEN, 'folderRoots', 'machine')).not.toEqual([])
   await expect(call(await kernelClient(['alice']), 'listFolder', dir, 'machine')).rejects.toMatchObject({ code: 'forbidden' })
+})
+
+it('answers its machine’s first run to the admin and to no kernel client', async () => {
+  await expect(call(TOKEN, 'firstRun')).resolves.toMatchObject({ plans: [], disk: { path: join(dir, 'data', 'models') } })
+  const a = await kernelClient(['alice'])
+  for (const [name, ...args] of [['firstRun'], ['starterSize', 'p/plan']])
+    await expect(call(a, name!, ...args)).rejects.toMatchObject({ code: 'forbidden' })
+})
+
+/** What a server's worker on a machine with an RTX 4090 tells its admin of its first run: the plan that fits it. */
+const SERVER_FIRST_RUN: FirstRunInfo = {
+  gpu: { name: 'NVIDIA GeForce RTX 4090', vramBytes: 24 * 2 ** 30 },
+  plans: [
+    {
+      id: 'acme.moss/sdxl',
+      vramGb: 12,
+      licence: { id: 'openrail++', name: 'OpenRAIL++', commercial: true },
+      engine: { plugin: 'acme.moss', env: 'torch', name: 'MOSS' },
+      model: { name: 'SDXL', page: 'https://huggingface.co/acme/sdxl' },
+    },
+  ],
+  found: [],
+  disk: { path: '/srv/picreation/worker/models', freeBytes: 1, totalBytes: 2 },
+  projectsDisk: { freeBytes: 1, totalBytes: 2 },
+  sampleBoard: false,
+}
+
+it('answers an owner’s first run on a server with its worker’s GPU and plans, and a member’s with neither', async () => {
+  // A worker that has its admin's first run and no other call, so the GPU it tells is the one the test names.
+  const fake = createServer((req, res) => {
+    const answer = req.url === '/rpc/firstRun' && req.headers.authorization === 'Bearer admin-token' ? SERVER_FIRST_RUN : null
+    res
+      .writeHead(answer ? 200 : 404, { 'content-type': 'application/json' })
+      .end(JSON.stringify(answer ?? { code: 'not-found', error: '' }))
+  })
+  await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve))
+  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({
+    dataDir: join(other, 'data'),
+    projectsDir: join(other, 'projects'),
+    version: '1.2.3',
+    principalHeader: true,
+    sampleBoard: join(other, 'sample.picreation'),
+    clientOf: { url: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`, token: 'client-token', adminToken: 'admin-token' },
+  })
+  try {
+    const owner = (await kernel.dispatch('firstRun', [], { principal: OWNER_PAGE })) as FirstRunInfo
+    const member = (await kernel.dispatch('firstRun', [], { principal: MEMBER_PAGE })) as FirstRunInfo
+    // Where the pictures go and the sample are the project kernel's own.
+    expect(owner).toMatchObject({
+      gpu: SERVER_FIRST_RUN.gpu,
+      plans: SERVER_FIRST_RUN.plans,
+      disk: SERVER_FIRST_RUN.disk,
+      sampleBoard: true,
+    })
+    expect(owner.projectsDisk).toEqual(member.projectsDisk)
+    expect([member.gpu, member.plans, member.sampleBoard]).toEqual([undefined, [], true])
+  } finally {
+    await kernel.close()
+    fake.closeAllConnections()
+    await new Promise((resolve) => fake.close(resolve))
+    await rm(other, { recursive: true, force: true })
+  }
 })
 
 it.each<[string, Record<string, string[]>, string[], boolean]>([

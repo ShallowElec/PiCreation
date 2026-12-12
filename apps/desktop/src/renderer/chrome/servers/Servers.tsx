@@ -1,13 +1,21 @@
 /**
  * 服务器, the desktop app's place for where the window works: 本机, this machine's own kernel, or a server signed in to
- * with an invite, each with how it answers. Choosing one moves the window there. Only the window on this machine sees
+ * with an invite, or by a code from a signed-in device of the person's own, each with how it answers. Choosing one moves the window there. Only the window on this machine sees
  * and manages the servers; a server's own page offers the way back to 本机 alone. A server may be reached over SSH
  * instead of over the network: its host keys are compared and the app's key installed as for a machine, through this
  * machine's kernel, which then keeps the tunnel.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { HostKeyInfo, SshTarget } from '@picreation/kernel/shared/calls/machines'
-import type { ServerAdded, ServerProblem, Servers, ServerStatus, ServersState, ServerView } from '../../../shared/shell'
+import {
+  INVITE_LINK,
+  type ServerAdded,
+  type ServerProblem,
+  type Servers,
+  type ServerStatus,
+  type ServersState,
+  type ServerView,
+} from '../../../shared/shell'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
@@ -15,7 +23,7 @@ import { IconButton, Machine, Terminal, Trash } from '../../icons'
 import { backToLocal, servers } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
-import { Switch } from '../../ui/inputs'
+import { SecretInput, Switch } from '../../ui/inputs'
 import { Chip, Stat, Status, type Tone } from '../../ui/labels'
 import { Problem } from '../settings/Machines'
 import { Group, Row } from '../settings/primitives'
@@ -204,7 +212,7 @@ function ServerRow({
       </Row>
       {removing && (
         <div className="machine-remove">
-          <p>移除后，这台电脑在服务器上登出，需要新的邀请才能再连接。</p>
+          <p>移除后，这台电脑在服务器上登出，需要新的邀请或配对码才能再连接。</p>
           <button className="pill danger" onClick={remove}>
             移除
           </button>
@@ -288,6 +296,12 @@ function Trouble({
 }
 
 /**
+ * What connecting with `text` waits for: a pairing waits until a signed-in device of the person's lets this one in,
+ * which may take minutes, so it says where.
+ */
+const connecting = (text: string) => (INVITE_LINK.test(text) ? '正在连接…' : '在已登录的设备上批准…')
+
+/**
  * A form's step on. While `why` says what the form still needs, it stays where it is, greyed, with that as its tip:
  * `disabled` would keep the tip from the pointer and the keyboard. While the step runs, `busy`, it takes no click.
  */
@@ -306,17 +320,20 @@ function Go({ why, busy, onClick, children }: { why: string | undefined; busy: b
   )
 }
 
-/** 连接服务器: by an invite over the network, or over SSH. */
+/** 连接服务器: by an invite, or a person's own device by a pairing code, over the network or over SSH. */
 function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [via, setVia] = useState('network')
   return (
-    <Group title="连接服务器" note="粘贴所有者发来的邀请；服务器只监听 127.0.0.1 时改用 SSH。">
+    <Group
+      title="连接服务器"
+      note="粘贴所有者发来的邀请；已有账号时，也可以填服务器地址和已登录设备上生成的配对码。服务器只监听 127.0.0.1 时改用 SSH。"
+    >
       <div className="servers-add">
         <Choice
           label="连接方式"
           value={via}
           options={[
-            { value: 'network', label: '邀请链接' },
+            { value: 'network', label: '通过网络' },
             { value: 'ssh', label: '通过 SSH' },
           ]}
           onChange={setVia}
@@ -327,16 +344,19 @@ function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   )
 }
 
-/** The invite as pasted: its link, its code, and the certificate's fingerprint if it has one. */
+/**
+ * The invite as pasted: its link, its code, and the certificate's fingerprint if it has one; or the server's address
+ * with a pairing code and the fingerprint shown beside it.
+ */
 function InviteField({ text, busy, onChange }: { text: string; busy: boolean; onChange(text: string): void }) {
   return (
     <label className="add-input">
-      <span className="add-field-label">邀请</span>
+      <span className="add-field-label">邀请或配对码</span>
       <textarea
         className="ui-mono"
         rows={4}
         value={text}
-        placeholder={'https://服务器地址/i/…\n邀请码  123456\n证书指纹  ABCD-…'}
+        placeholder={'https://服务器地址/i/…  或  https://服务器地址\n邀请码或配对码  123456\n证书指纹  ABCD-…'}
         spellCheck={false}
         disabled={busy}
         onChange={(e) => onChange(e.target.value)}
@@ -439,14 +459,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
             <label className="add-input">
               <span className="add-field-label">密码</span>
               <span className="add-input-box">
-                <input
-                  type="password"
-                  value={password}
-                  placeholder="未装密钥时填写"
-                  autoComplete="off"
-                  disabled={busy}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
+                <SecretInput value={password} placeholder="未装密钥时填写" disabled={busy} onChange={(e) => setPassword(e.target.value)} />
                 <Chip>只用一次</Chip>
               </span>
             </label>
@@ -458,11 +471,11 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
       <div className="add-actions">
         {scan ? (
           <Go
-            why={!same ? '先核对主机指纹，一致再打开上面的开关' : !text.trim() ? '先粘贴所有者发来的邀请' : undefined}
+            why={!same ? '先核对主机指纹，一致再打开上面的开关' : !text.trim() ? '先粘贴邀请或配对码' : undefined}
             busy={busy}
             onClick={() => connect(scan)}
           >
-            {busy ? '正在连接…' : '信任并连接'}
+            {busy ? connecting(text) : '信任并连接'}
           </Go>
         ) : (
           <Go why={target ? undefined : (parseError ?? '先填写 SSH 登录命令')} busy={busy} onClick={() => target && read(target)}>
@@ -506,7 +519,9 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
       />
       {asked?.state === 'trust' && (
         <>
-          <p className="quiet">这台服务器用的是自签证书，邀请里没有它的指纹。请向所有者核对下面的指纹，一致再信任。</p>
+          <p className="quiet">
+            这台服务器用的是自签证书，粘贴的内容里没有它的指纹。请向所有者或在已登录的设备上核对下面的指纹，一致再信任。
+          </p>
           <Stat label="服务器出示的指纹" mono>
             {asked.presented}
           </Stat>
@@ -518,9 +533,9 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
       )}
       {asked?.state === 'mismatch' && (
         <>
-          <Problem text="证书指纹与邀请不一致，未连接。请向所有者核对邀请。" />
+          <Problem text="证书指纹与粘贴的不一致，未连接。请重新核对指纹。" />
           <span className="engine-chips">
-            <Stat label="邀请里的指纹" mono>
+            <Stat label="粘贴的指纹" mono>
               {asked.expected}
             </Stat>
             <Stat label="服务器出示的指纹" mono>
@@ -533,11 +548,11 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
       <div className="add-actions">
         {asked?.state === 'trust' ? (
           <Go why={same ? undefined : '先向所有者核对指纹，一致再打开上面的开关'} busy={busy} onClick={() => add(asked.presented)}>
-            {busy ? '正在连接…' : '信任并连接'}
+            {busy ? connecting(text) : '信任并连接'}
           </Go>
         ) : (
-          <Go why={text.trim() ? undefined : '先粘贴所有者发来的邀请'} busy={busy} onClick={() => add()}>
-            {busy ? '正在连接…' : '连接'}
+          <Go why={text.trim() ? undefined : '先粘贴邀请或配对码'} busy={busy} onClick={() => add()}>
+            {busy ? connecting(text) : '连接'}
           </Go>
         )}
       </div>

@@ -424,6 +424,11 @@ button.unavailable[aria-disabled].pill.primary:hover {
   user-select: text;
 }
 
+/* A secret's characters drawn as dots, as a password field draws them (`SecretInput`); the grey hint stays readable. */
+.ui-secret {
+  -webkit-text-security: disc;
+}
+
 .ui-tabs {
   display: flex;
   gap: 6px;

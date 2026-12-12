@@ -10,18 +10,27 @@ import { Store } from '../../store'
 import { gpuTime, Members } from './Members'
 import { fileFormat } from './Requests'
 
-vi.hoisted(() => {
+/** The gateway's event stream: `tell` sends its listeners an event on `channel`. */
+const stream = vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { origin: 'https://gpu.example' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const listening = new Map<string, Set<(event: { data: string }) => void>>()
   vi.stubGlobal(
     'EventSource',
     class {
-      addEventListener() {}
-      removeEventListener() {}
+      addEventListener(channel: string, listener: (event: { data: string }) => void) {
+        listening.set(channel, (listening.get(channel) ?? new Set()).add(listener))
+      }
+      removeEventListener(channel: string, listener: (event: { data: string }) => void) {
+        listening.get(channel)?.delete(listener)
+      }
     },
   )
   vi.stubGlobal('fetch', () => Promise.resolve(new Response('{}')))
+  return {
+    tell: (channel: string, payload: unknown) => listening.get(channel)?.forEach((heard) => heard({ data: JSON.stringify(payload) })),
+  }
 })
 
 // No one has an agent token unless a test gives them one.
@@ -131,6 +140,19 @@ it.each([
   expect(made).not.toHaveBeenCalled()
   await page.click(action)
   expect(made).toHaveBeenCalledExactlyOnceWith(MEMBER_ID)
+})
+
+it('drops a member’s token revoked elsewhere as the gateway tells of it, and keeps its news from another member’s list', async () => {
+  vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), person(MEMBER_ID, '小红', 'member')])
+  vi.spyOn(api, 'serverWorker').mockRejectedValue(new Error('worker away'))
+  const token = { id: 't1', account: MEMBER_ID, name: '小红的 Cursor', scopes: ['view' as const], createdAt: 1, expiresAt: null }
+  vi.spyOn(gateway, 'agentTokens.list').mockImplementation((account) => Promise.resolve(account === MEMBER_ID ? [token] : []))
+  const page = mount(<Members store={ownerStore()} />)
+  await page.settle()
+  await page.settle(() => stream.tell('agentTokens', { account: OWNER_ID, tokens: [] }))
+  expect(page.text()).toContain('小红的 Cursor')
+  await page.settle(() => stream.tell('agentTokens', { account: MEMBER_ID, tokens: [] }))
+  expect(page.text()).not.toContain('小红的 Cursor')
 })
 
 it('lists a member’s agent tokens to the owner, and revokes one once its row asked again', async () => {

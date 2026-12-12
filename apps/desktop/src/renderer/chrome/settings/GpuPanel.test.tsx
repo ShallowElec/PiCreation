@@ -45,8 +45,19 @@ it.each([
   expect(found.reduce((a, b) => a + b, 0)).toBeCloseTo(100)
 })
 
-it('the other programs are named with what each holds, where the driver says', () => {
-  expect(renderToStaticMarkup(<GpuPanel gpu={GPU} />)).toContain('blender 3.0 GB、krita.exe')
+it('the other programs show once each by name, with how many and what they hold when it is worth a number', () => {
+  const others = [...[1, 2, 3].map((pid) => ({ pid, name: 'electron', bytes: 20 * 2 ** 20 })), { pid: 4, name: 'blender', bytes: 3 * GiB }]
+  const html = renderToStaticMarkup(<GpuPanel gpu={{ ...GPU, others }} />)
+  const chips = [...html.matchAll(/<span class="ui-chip ui-neutral"[^>]*>(.*?)<\/span><\/?(?:span|li)/g)].map((m) =>
+    m[1]?.split(/<[^>]+>/).filter(Boolean),
+  )
+  expect({ chips, joined: html.includes('、') }).toEqual({
+    chips: [
+      ['electron', '3'],
+      ['blender', '3.0 GB'],
+    ],
+    joined: false,
+  })
 })
 
 /** The `onClick` of every element in `node` labelled `label`, in order. */

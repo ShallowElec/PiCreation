@@ -2,6 +2,7 @@
 import type { Capability, Choice, KnownCapability, ModelChoice, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
 import { levelOf, money, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
 import { modelTitle as titleOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 
 /** Tier `tier` of `model` by its 质量 level's name, as its model maps it; the id itself for one that is no level. */
@@ -68,6 +69,19 @@ export const capabilityName = (c: Capability): string | undefined => named[c]
 
 /** A moment as people in China write it: 2026/12/2 19:37:10. */
 export const dateTime = (time: number | string): string => new Date(time).toLocaleString('zh-CN', { hour12: false })
+
+/**
+ * A path on the kernel's machine as the page shows it. On a server, one inside the person's folder `root` starts at
+ * 我的文件夹; any other shows only its last folder, as the rest would show how the server is laid out. Calls still take
+ * the path itself.
+ */
+export function shownPath(path: string, root: string | undefined): string {
+  if (!root || !path) return path
+  const rest = path.startsWith(root) ? path.slice(root.length) : null
+  if (rest === '') return OWN_FOLDER
+  if (rest !== null && /^[/\\]/.test(rest)) return `${OWN_FOLDER}/${rest.slice(1).replaceAll('\\', '/')}`
+  return `…/${path.split(/[/\\]/).findLast(Boolean) ?? ''}`
+}
 
 /** The tags of what a model can do in the model menu, in the order they show, each with the capabilities that earn it. */
 const CAPABILITY_TAGS: [string, Capability[]][] = [
