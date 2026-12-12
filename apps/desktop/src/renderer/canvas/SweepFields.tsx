@@ -413,7 +413,8 @@ function planOf(drafts: [Draft, Draft], recipe: Recipe, backend: BackendInfo, ro
     if (typeof axis === 'string') return { refused: axis }
     axes.push(axis)
   }
-  if (drafts.some(untouched)) return { waiting: true }
+  // An untouched axis waits only while the grid lacks the second cell it would give; beside two values it is the grid.
+  if (drafts.some(untouched) && axes.reduce((n, a) => n * a.values.length, 1) < 2) return { waiting: true }
   const made = sweep(recipe, axes, backend, roles, random)
   return 'cells' in made ? { ...made, title: `参数网格：${axes.map((a) => axisName[a.kind]).join(' × ')}` } : made
 }

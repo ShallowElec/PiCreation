@@ -1294,6 +1294,17 @@ async function modelByQuality() {
   return page
 }
 
+it('a model axis left on the picture’s own model beside two 质量 levels makes a grid of two', async () => {
+  const page = await modelByQuality()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  const grid = gridButton(page)
+  expect({ count: page.text().includes('1 × 2 = 2 张'), disabled: 'disabled' in (grid ?? {}), waits: grid?.['aria-disabled'] }).toEqual({
+    count: true,
+    disabled: false,
+    waits: undefined,
+  })
+})
+
 it('参数网格’s model menu greys only a model with none of the 质量 levels picked, and says why', async () => {
   const page = await modelByQuality()
   const greyed = page.tagged('button').flatMap((b) => (b['aria-disabled'] && /Half|Lite/.test(b['data-tip'] ?? '') ? [b['data-tip']] : []))
