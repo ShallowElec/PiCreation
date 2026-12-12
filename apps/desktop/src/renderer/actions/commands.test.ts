@@ -64,6 +64,31 @@ it('a description on its way is the latest until the document shows it, after wh
   await vi.waitFor(() => expect(latestPrompt(store, 'p')).toBe('a dog'))
 })
 
+it.each([
+  ['the name the grid gave it follows the new model', '高 映射模型', '高 MOSS-Image SFT'],
+  ['a name typed by hand stays', '海边那张', undefined],
+])('a grid cell whose model changes: %s, in the same command as the model', async (_, name, renamed) => {
+  const node = picture('灯塔')
+  const params = { ...(node.params as ImageParams), name, gridAxes: [{ kind: 'quality' as const }, { kind: 'model' as const }] }
+  const session = {
+    document: { nodes: { p: { ...node, params: { ...params, recipe: { ...params.recipe!, tier: 'high' } } } }, edges: {} },
+    rev: 0,
+    runs: [],
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const models = [
+    { id: 'm', name: '映射模型', tiers: ['high'], capabilities: ['text-to-image'], backend: 'k' },
+    { id: 'sft', name: 'MOSS-Image SFT', tiers: ['high'], capabilities: ['text-to-image'], backend: 'k' },
+  ]
+  store.set({ backend: { models, backends: [] } as unknown as BackendInfo })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  await setRecipe(store, 'p', { model: 'sft' })
+  // One command is one undo step: undoing it puts back the model and the name together.
+  expect(execute.mock.calls.map(([request]) => request)).toEqual([
+    { command: 'image.setRecipe', args: { id: 'p', recipe: { model: 'sft' }, ...(renamed && { name: renamed }) } },
+  ])
+})
+
 const step = (id: string) => ({ id, on: true, kind: 'blur', version: 1, settings: {} }) as unknown as Step
 
 /** A page at revision 1 with picture `p`, which 小明 has open too, and `actor`'s write of its steps at revision 2. */

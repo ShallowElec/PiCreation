@@ -13,6 +13,7 @@ import {
   recipeSchema,
   sumCosts,
   unfitWords,
+  type GridAxis,
   type Offering,
   type Recipe,
   type Role,
@@ -49,6 +50,8 @@ export interface Cell {
   recipe: Recipe
   /** Its axes' values one after another, such as 「CFG 5 种子 2」: a name, so words and no marks between them. */
   name: string
+  /** What `name` was built from, for it to follow the cell's values (`cellName`); none where a word was replaced. */
+  gridAxes?: GridAxis[]
   row: number
   col: number
   /**
@@ -59,8 +62,11 @@ export interface Cell {
   blocked?: string
 }
 
-/** A sweep's cells, and the models a model axis left out with why; or why there is no sweep. */
-export type Sweep = { cells: Cell[]; skipped: string[] } | { refused: string }
+/**
+ * A sweep's cells, and the models a model axis left out with why; or why there is no sweep; or that an axis has no
+ * values yet, which is no mistake: the grid waits for them.
+ */
+export type Sweep = { cells: Cell[]; skipped: string[] } | { refused: string } | { waiting: true }
 
 const MAX_AXES = 2
 /** More would take long and cost much for a grid too dense to read. */
@@ -112,7 +118,8 @@ export function parseNumbers(kind: keyof typeof numberSchema, text: string, rand
 function valueName(axis: Axis, i: number): string {
   switch (axis.kind) {
     case 'seed':
-      return `种子 ${axis.values[i]}`
+      // A seed axis has no such value; a cell set since to draw a new seed each run has none (`cellName`).
+      return `种子 ${axis.values[i] ?? '随机'}`
     case 'cfg':
       return `CFG ${axis.values[i]}`
     case 'steps':
@@ -126,6 +133,48 @@ function valueName(axis: Axis, i: number): string {
     case 'quality':
       return axis.values[i] ?? ''
   }
+}
+
+/** How the page names a model, with its 质量 as a word or without, and a LoRA among those its model takes. */
+export interface Names {
+  model(pick: Pick<Recipe, 'model' | 'tier' | 'refs'>, withTier: boolean): string
+  lora(recipe: Recipe, id: string): string
+}
+
+/** Beside a 质量 axis a cell's name takes its level from that axis, so its model's own would say it twice. */
+export const modelWithTier = (kinds: readonly (AxisKind | null)[]): boolean => !kinds.includes('quality')
+
+/**
+ * The name a grid cell of `recipe` has by the axes it was named by, built as `cellsOf` built it, with `names`; null
+ * when the recipe no longer holds a value one of them names, as a LoRA taken out, or a 质量 no level has.
+ */
+export function cellName(recipe: Recipe, gridAxes: readonly GridAxis[], catalog: Offering, names: Names): string | null {
+  const withTier = modelWithTier(gridAxes.map((a) => a.kind))
+  const words = gridAxes.map((a) => {
+    switch (a.kind) {
+      case 'seed':
+        return valueName({ kind: a.kind, values: recipe.seed === null ? [] : [recipe.seed] }, 0)
+      case 'cfg':
+      case 'steps':
+        return valueName({ kind: a.kind, values: [recipe[a.kind]] }, 0)
+      case 'sampler':
+        return valueName({ kind: a.kind, values: [recipe.sampler] }, 0)
+      case 'model':
+        return valueName({ kind: a.kind, values: [{ model: recipe.model, tier: recipe.tier, name: names.model(recipe, withTier) }] }, 0)
+      case 'quality': {
+        const level = levelOf(
+          recipe.tier,
+          catalog.models.find((m) => m.id === recipe.model),
+        )
+        return level ? valueName({ kind: a.kind, values: [level] }, 0) : null
+      }
+      case 'lora': {
+        const lora = recipe.loras.find((l) => l.id === a.id)
+        return lora ? valueName({ kind: a.kind, id: a.id, name: names.lora(recipe, a.id), values: [lora.strength] }, 0) : null
+      }
+    }
+  })
+  return words.includes(null) ? null : words.join(' ')
 }
 
 /** `recipe` with the `i`th value of `axis`, its model's tiers looked up in `catalog`. */
@@ -160,7 +209,6 @@ function apply(recipe: Recipe, axis: Axis, i: number, catalog: Offering): Recipe
 
 /** Why `axis` cannot be swept on `recipe`, or null when it can. */
 function axisBlocker(recipe: Recipe, axis: Axis): string | null {
-  if (!axis.values.length) return `${inText(axis.kind).trimStart()}还没有值`
   if (axis.kind !== 'prompt') return null
   if (!axis.search) return '先写要替换的词'
   return recipe.prompt.includes(axis.search) ? null : `提示词里没有「${axis.search}」`
@@ -229,6 +277,7 @@ export function cellsOf(
   if (axes.length > MAX_AXES) return { refused: `最多 ${MAX_AXES} 个轴` }
   // The second would overwrite what the first sets, so its cells would differ only in name.
   if (new Set(axes.map((a) => a.kind)).size < axes.length) return { refused: '两个轴不能是同一项' }
+  if (axes.some((a) => !a.values.length)) return { waiting: true }
   const skipped: string[] = []
   const kept = axes.map((axis): Axis => {
     if (axis.kind === 'quality') return { ...axis, values: [...axis.values].sort((a, b) => rank(a) - rank(b)) }
@@ -245,14 +294,19 @@ export function cellsOf(
     return { ...axis, values }
   })
   for (const axis of kept) {
-    const reason = axisBlocker(recipe, axis)
-    if (reason) return { refused: axis.kind === 'model' && skipped.length ? `没有能用的模型：${skipped.join('；')}` : reason }
+    // A model axis is empty here only when every model it had was left out.
+    const reason = axis.values.length ? axisBlocker(recipe, axis) : `没有能用的模型：${skipped.join('；')}`
+    if (reason) return { refused: reason }
   }
   const [across, down] = kept
   const cols = across?.values.length ?? 1
   const rows = down?.values.length ?? 1
   if (cols * rows > MAX_CELLS) return { refused: tooMany(cols * rows) }
   const base = recipe.seed === null && !kept.some((a) => a.kind === 'seed') ? { ...recipe, seed: newSeed(random) } : recipe
+  const named = kept.flatMap((a): GridAxis[] =>
+    a.kind === 'prompt' ? [] : [a.kind === 'lora' ? { kind: a.kind, id: a.id } : { kind: a.kind }],
+  )
+  const gridAxes = named.length === kept.length ? named : undefined
   const cells: Cell[] = []
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
@@ -269,7 +323,7 @@ export function cellsOf(
       const name = placed.map(({ axis, i }) => valueName(axis, i)).join(' ')
       // The values fitting changed put back, and only those: a prompt's word set again would be replaced again.
       const meant = unfits.reduce((r, { axis, i }) => apply(r, axis, i, catalog), fitted)
-      cells.push({ recipe: meant, name, row, col, ...(blocked && { blocked }) })
+      cells.push({ recipe: meant, name, row, col, ...(gridAxes && { gridAxes }), ...(blocked && { blocked }) })
     }
   }
   return { cells, skipped }
