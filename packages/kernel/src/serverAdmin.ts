@@ -17,6 +17,7 @@ import { CALLS, type CredentialInfo, type Events, type Session } from './shared/
 import type { Principal } from './shared/auth'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { SERVER_MACHINE } from './shared/calls/machines'
+import type { FirstRunInfo } from './shared/firstRun'
 import { pickleFormat, type RequestedDownload, type WorkerState } from './shared/calls/worker'
 import { KernelError, parseArgs, type CallContext } from './shared/rpc'
 import { servedByWorker } from './worker'
@@ -105,6 +106,16 @@ export class ServerAdmin {
       if (error instanceof Unreachable) throw new KernelError('unavailable', `无法连接服务器的后台服务：${error.message}`)
       throw error
     }
+  }
+
+  /**
+   * The first run as an owner's page on the server sees it: the GPU, the plans that fit it, the model folders and the
+   * models' disk are the machine's, from its worker; the disk of the person's projects and the sample board are those
+   * of this kernel, which `here` answers.
+   */
+  async firstRun(here: Promise<FirstRunInfo>, principal: Principal | undefined): Promise<FirstRunInfo> {
+    const [machine, own] = await Promise.all([this.call('firstRun', [], principal) as Promise<FirstRunInfo>, here])
+    return { ...machine, projectsDisk: own.projectsDisk, sampleBoard: own.sampleBoard }
   }
 
   /**

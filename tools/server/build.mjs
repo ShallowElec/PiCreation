@@ -51,6 +51,8 @@ await cp(plugins, join(app, 'plugins'), {
     return !parts.includes('node_modules') && !parts.includes('test') && !/\.test\.ts$|^tsconfig\.json$|^package\.json$/.test(file)
   },
 })
+// The sample board the first run offers, as the desktop app ships it.
+await cp(join(desktop, 'resources', 'sample-board.picreation'), join(app, 'sample-board.picreation'))
 // The scripts are laid out here as in the install: bin/ and run.sh only run app/'s, which come with each version.
 for (const script of ['bin/picreation-server', 'run.sh', 'app/bin/picreation-server', 'app/run.sh']) {
   await mkdir(dirname(join(top, script)), { recursive: true })

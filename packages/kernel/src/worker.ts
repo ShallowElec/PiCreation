@@ -93,6 +93,11 @@ const SERVED: ReadonlySet<string> = new Set([
   'removePlugin',
   'listFolder',
   'folderRoots',
+  // What the server offers its owner to start with: the plans that fit its GPU, the other tools' folders on it, and the
+  // disk its models go to; and starting one there.
+  'firstRun',
+  'starterSize',
+  'startStarter',
 ])
 
 /** Whether a worker answers call `name` of the kernel's calls (`CALLS`). */
@@ -105,6 +110,12 @@ const STORED = /^store:([0-9a-f]{64})$/
 
 /** What a plugin declares that only its machine runs; a kernel on the server never runs a plugin that declares any. */
 export const MACHINE_KINDS = ['components', 'pythonEnvs', 'starterPlans', 'mirrors', 'toolFolders'] as const
+
+/**
+ * Served calls only the admin may make, though a kernel client holds their scope: the server's first run is its owner's,
+ * and tells the paths of its folders and reads model sites for it.
+ */
+const OWNER_ONLY: ReadonlySet<string> = new Set(['firstRun', 'starterSize'])
 
 /** The calls on a download (`downloadsCalls`) the account that asked for it may make, as well as the admin. */
 const REQUESTER_CALLS: ReadonlySet<string> = new Set(['pauseDownload', 'resumeDownload', 'cancelDownload', 'downloadFirst'])
@@ -197,6 +208,7 @@ export function workerDispatch(
   return async (name, args, ctx) => {
     if (Object.hasOwn(workerCalls, name)) return own(name, args, ctx)
     if (!SERVED.has(name)) throw new KernelError('not-found', `a worker has no call ${name}`)
+    if (OWNER_ONLY.has(name)) requireScope(ctx.principal, 'admin')
     if (name === 'installPlugin') {
       // Before the store is looked in, so a client that may not install learns nothing of what it holds.
       requireScope(ctx.principal, 'admin')

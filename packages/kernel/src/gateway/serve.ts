@@ -127,6 +127,8 @@ export interface GatewayOptions {
   builtInPlugins?: string
   /** Where the worker and the project kernels read the plugin catalog; without it, the published one (`CATALOG_URL`). */
   pluginCatalog?: string
+  /** The sample board the first run offers to open, which every project kernel is given; without it, none is offered. */
+  sampleBoard?: string
   /** How many project kernels may run at once. */
   maxProjects: number
   /**
@@ -301,7 +303,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const kernels: Kernels = new Kernels({
       root,
       entry: options.kernel,
-      args: ['--server-name', name, ...(options.web ? ['--web', options.web] : []), ...plugins],
+      args: [
+        '--server-name',
+        name,
+        ...(options.web ? ['--web', options.web] : []),
+        ...(options.sampleBoard ? ['--sample-board', options.sampleBoard] : []),
+        ...plugins,
+      ],
       workerArgs: (project) => worker.clientFor(project, projects),
       max: options.maxProjects,
       idleMs: () => settings.get().idleProjectMinutes * 60_000,
@@ -990,8 +998,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 const USAGE = `picreation-kernel serve --root <dir> [--host 127.0.0.1] [--port 47610] [--name <server name>] [--owner-name <name>]
   [--tls self-signed | --tls own --tls-cert <cert.pem> --tls-key <key.pem>
     | --tls platform --public-url https://… --trust-proxy <address or range>[,…] | --tls none]
-  [--new-owner-invite] [--web <dir>] [--builtin-plugins <dir>] [--plugin-catalog <url|path>] [--max-projects 8]
-  [--idle-project-minutes 15]`
+  [--new-owner-invite] [--web <dir>] [--builtin-plugins <dir>] [--plugin-catalog <url|path>]
+  [--sample-board <file.picreation>] [--max-projects 8] [--idle-project-minutes 15]`
 
 /** The `--tls` mode the flags ask for; none when they name none, so the host's default applies. */
 function tlsOf(values: {
@@ -1030,6 +1038,7 @@ export async function serveCommand(argv: string[], print: (line: string) => void
       web: { type: 'string' },
       'builtin-plugins': { type: 'string' },
       'plugin-catalog': { type: 'string' },
+      'sample-board': { type: 'string' },
       'max-projects': { type: 'string', default: '8' },
       'idle-project-minutes': { type: 'string', default: '15' },
       tls: { type: 'string' },
@@ -1076,6 +1085,7 @@ export async function serveCommand(argv: string[], print: (line: string) => void
     ...(values.web ? { web: resolve(values.web) } : {}),
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     ...(values['plugin-catalog'] ? { pluginCatalog: values['plugin-catalog'] } : {}),
+    ...(values['sample-board'] ? { sampleBoard: resolve(values['sample-board']) } : {}),
     maxProjects,
     idleProjectMinutes,
     print,
