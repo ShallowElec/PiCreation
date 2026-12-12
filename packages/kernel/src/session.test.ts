@@ -10,7 +10,17 @@ import type { ProjectDocument } from '@picreation/core'
 import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
 import { TEXT } from './shared/text'
-import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Offering } from './shared/image'
+import {
+  currentResult,
+  freshness,
+  IMAGE,
+  projectCost,
+  readImage,
+  shownResult,
+  stepChain,
+  type ImageParams,
+  type Offering,
+} from './shared/image'
 import { callOf, type Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
@@ -333,6 +343,39 @@ describe('Session', () => {
     ])
     expect(p?.current).toBe(0)
     expect(freshness(session.bus.document, id)).toBe('fresh')
+  })
+
+  /** Picture `a`, already made once, and picture `b`, which uses it as 参考. */
+  async function chained() {
+    const opened = await open()
+    const { session, create, idle } = opened
+    const a = create(params({ count: 1 }))
+    const b = create(params({ count: 1, prompt: '灯塔下的船' }))
+    session.runs.start([a])
+    await idle()
+    session.execute({ command: 'edge.connect', args: { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } } }, undefined)
+    const image = (id: string) => readImage(session.bus.document.nodes[id])!
+    const made = (id: string) => currentResult(image(id))?.made
+    return { ...opened, a, b, made, asset: (id: string) => currentResult(image(id))?.asset }
+  }
+
+  it.each([
+    ['upstream first', (a: string, b: string) => [a, b]],
+    ['the picture that uses the other first', (a: string, b: string) => [b, a]],
+  ])('makes a picture after the one it uses in one call, from its new picture, asked %s', async (_, order) => {
+    const { session, idle, a, b, made, asset } = await chained()
+    session.generate(order(a, b))
+    await idle()
+    expect(made(b)?.inputs.map((i) => i.asset)).toEqual([asset(a)])
+    expect(freshness(session.bus.document, b)).toBe('fresh')
+  })
+
+  it('leaves a picture whose prompt was edited while it waited changed in its recipe only', async () => {
+    const { session, idle, a, b } = await chained()
+    session.generate([a, b])
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { prompt: '雨中的船' } } }, undefined)
+    await idle()
+    expect(freshness(session.bus.document, b)).toBe('stale-recipe')
   })
 
   it('refuses a run whose model has nowhere to run before it is queued, so nothing is sent to a backend', async () => {

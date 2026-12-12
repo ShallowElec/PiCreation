@@ -1,6 +1,7 @@
 /**
- * The run queue: one run at a time, in the order asked. A run takes its node's recipe and inputs as they are when it
- * is queued, so editing a node while it waits makes the result arrive already out of date, which is what happened.
+ * The run queue: one run at a time, in the order asked. A run takes its node's recipe as it is when it is queued, so
+ * editing a node while it waits makes the result arrive already out of date, which is what happened; it takes its inputs
+ * as they are when it starts, so a picture queued after the ones it uses reads what their runs made.
  */
 import { equal, type Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
@@ -88,7 +89,7 @@ interface Job {
   /** Its place in the order runs were queued in, which tells it from the node's runs before and after it. */
   seq: number
   origin?: RunOrigin
-  /** For a generation, what its node was made from when it was queued (`RunHooks.madeFrom`). */
+  /** For a generation, what its node is made from when it starts (`RunHooks.madeFrom`), or what `add` was told. */
   from?: unknown
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
   cost?: { cost: Cost; spent: boolean }
@@ -207,11 +208,11 @@ export class RunQueue {
       if (this.#has(node)) continue
       this.#failed.delete(node)
       const seq = this.#next(node)
-      const from = kind === 'generate' ? this.#hooks.madeFrom?.(node) : undefined
       const run = this.#hooks.job(node, kind, origin)
-      const made = from === undefined ? {} : { from }
-      if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
-      else this.#waiting.push({ node, run, kind, seq, ...(origin ? { origin } : {}), ...made })
+      if (typeof run === 'string') {
+        const from = kind === 'generate' ? this.#hooks.madeFrom?.(node) : undefined
+        this.#failed.set(node, { kind, message: run, seq, fixes: [], ...(from === undefined ? {} : { from }) })
+      } else this.#waiting.push({ node, run, kind, seq, ...(origin ? { origin } : {}) })
     }
     this.#changed()
     this.#pump()
@@ -311,6 +312,9 @@ export class RunQueue {
     if (this.#running) return
     const job = this.#waiting.shift()
     if (!job) return
+    // Taken as the run reads its inputs (`Session.#generate`), so its failure holds against what it was made from; a
+    // run picked up after a restart was told that by `add`.
+    if (job.kind === 'generate') job.from ??= this.#hooks.madeFrom?.(job.node)
     const running: Running = { job, progress: { fraction: 0 }, abort: new AbortController() }
     this.#running = running
     this.#changed()
