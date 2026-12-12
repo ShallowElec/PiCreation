@@ -147,14 +147,21 @@ const VAULT_WAIT_MS = 5000
 const VAULT_RETRY_MS = 20
 
 /**
+ * What the server keeps for a person at the top of their folder: their vault and its key (`personVault`) and their
+ * preferences (`People`). They are the gateway's and the kernels', never the person's files, so `jailed` refuses them
+ * to the person and `listFolder` leaves them out: moved or exported, the vault would take their keys with it.
+ */
+export const PERSON_FILES = { vault: 'vault', key: 'vault.key', prefs: 'prefs.json' } as const
+
+/**
  * The vault of one person on a server, in their folder `dir`: `vault/credentials.bin`, keyed by `vault.key` beside it
  * (`readKey`), never by the machine, so it opens in a new container. Every project kernel the person has open reads and
  * writes it: a change re-reads the file under the lock `vault/.lock`, changes it and replaces it whole, so two kernels
  * saving different keys at once both keep theirs, and a read takes the file afresh once another kernel replaced it.
  */
 export function personVault(dir: string): Vault {
-  const file = join(dir, 'vault', 'credentials.bin')
-  const key = join(dir, 'vault.key')
+  const file = join(dir, PERSON_FILES.vault, 'credentials.bin')
+  const key = join(dir, PERSON_FILES.key)
   let kept: { secrets: Secrets; of: string } = { secrets: {}, of: '' }
   /** Which file is there: each change puts a new one in its place, so its inode tells one from the next. */
   const version = () => {
@@ -175,7 +182,7 @@ export function personVault(dir: string): Vault {
   const locked = async (): Promise<() => Promise<void>> => {
     for (const deadline = Date.now() + VAULT_WAIT_MS; ; await delay(VAULT_RETRY_MS)) {
       try {
-        return await takeLock(join(dir, 'vault', '.lock'), false)
+        return await takeLock(join(dir, PERSON_FILES.vault, '.lock'), false)
       } catch (error) {
         if (!(error instanceof Held) || Date.now() > deadline) throw error
       }
