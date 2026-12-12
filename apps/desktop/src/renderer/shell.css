@@ -7109,6 +7109,11 @@ body:has(.deliver-card) .first-run {
   margin-left: auto;
 }
 
+/* Text links have no hit-area padding of their own: 确认清除 and 取消 keep a link's usual 10px apart, not one string. */
+.first-run-row-end > .link + .link {
+  margin-left: 8px;
+}
+
 button.first-run-row {
   width: 100%;
   font: inherit;
