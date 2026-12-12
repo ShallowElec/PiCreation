@@ -8,7 +8,7 @@
 import { execFile } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, link, mkdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
+import { copyFile, link, mkdir, open, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -21,7 +21,7 @@ import { requestSchema, within, type Downloads } from './downloads'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
 import type { IdleShutdown } from './idleShutdown'
-import { Held, sweepTakeovers as sweepLockTakeovers, takeLock } from './lock'
+import { createWhole, Held, sweepTakeovers as sweepLockTakeovers, takeLock } from './lock'
 import { toldSchema, type ModelLibrary } from './modelLibrary'
 import { writeAtomic } from './project'
 import type { BackendInfo, PluginInfo } from './shared/api'
@@ -299,8 +299,9 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[]): Backend
 /**
  * The worker's key for the ids it gives choices of no file (`workerNaming`), `<data>/ids.key`: made on its first start,
  * readable by its user only, and read after, so a recipe's id names the same choice after a restart. Rejects when the
- * file holds anything but a key, as every id would change silently with another. The key is written whole beside it and
- * linked in, so a start that dies writing it leaves no key cut short.
+ * file holds anything but a key, as every id would change silently with another. The key is written and synced beside
+ * it and linked in (`createWhole`), so neither a start that dies writing it nor a power cut leaves a key cut short,
+ * except on a file system with no links, where it is written in place.
  */
 export async function idsKey(dataDir: string): Promise<Buffer> {
   const file = join(dataDir, IDS_KEY_FILE)
@@ -312,13 +313,16 @@ export async function idsKey(dataDir: string): Promise<Buffer> {
     const key = randomBytes(IDS_KEY_BYTES)
     await mkdir(dataDir, { recursive: true })
     const temp = `${file}.${randomBytes(8).toString('hex')}.tmp`
-    await writeFile(temp, key, { mode: 0o600, flag: 'wx' })
     try {
-      // Unlike a rename, a link is never made over a key another start made meanwhile; that one is read instead.
-      await link(temp, file)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return idsKey(dataDir)
-      throw error
+      const handle = await open(temp, 'wx', 0o600)
+      try {
+        await writeFile(handle, key)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+      // Never over a key another start made meanwhile; that one is read instead.
+      if (!(await createWhole(file, temp, key))) return idsKey(dataDir)
     } finally {
       await rm(temp, { force: true })
     }
@@ -326,7 +330,7 @@ export async function idsKey(dataDir: string): Promise<Buffer> {
   }
   if (read.length !== IDS_KEY_BYTES)
     throw new Error(
-      `${file} holds ${read.length} bytes, not a key of ${IDS_KEY_BYTES}. Delete it and start the worker again to make a new key; the worker: ids of its workflows and other choices of no file then change, so pick them again where they are used`,
+      `${file} holds ${read.length} bytes, not a key of ${IDS_KEY_BYTES}. Delete it and start the worker again to make a new key. Its worker: ids (workflows and other choices of no file) then change, so pick them again where they are used.`,
     )
   return read
 }
@@ -343,6 +347,8 @@ export const workerNaming =
 
 /** How far a path in an engine's words runs: up to a space, a quote, a bracket or a comma. */
 const PATH_RUN = String.raw`[^\s"'\`<>()[\]{},;]*`
+/** What may come right before a path: what ends one, or `=` and `:` as in `HOME=/home/ann`; never part of a longer path. */
+const PATH_START = String.raw`(?<![^\s"'\`<>()[\]{},;=:])`
 
 /** What stands for a path that is one of the folders itself, whose last part, such as the owner's user name, says too much. */
 const A_FOLDER = '<folder>'
@@ -350,7 +356,8 @@ const A_FOLDER = '<folder>'
 /**
  * `text` with each path in one of `folders` cut to its last part, and each path that is one of them to `A_FOLDER`: an
  * engine's words about a file of the worker's, as in a failure, would tell its clients where the owner keeps things.
- * The root alone is no folder here, as it would cut every path.
+ * Punctuation that ends a sentence or a field after a path is kept outside it. The root alone is no folder here, as it
+ * would cut every path.
  */
 export function withoutFolders(text: string, folders: readonly string[]): string {
   const roots = folders
@@ -360,11 +367,12 @@ export function withoutFolders(text: string, folders: readonly string[]): string
     .sort((a, b) => b.length - a.length)
   return roots.reduce((cut, root) => {
     const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    return cut.replace(new RegExp(`${escaped}${PATH_RUN}`, 'g'), (path) => {
+    return cut.replace(new RegExp(`${PATH_START}${escaped}${PATH_RUN}`, 'g'), (run) => {
+      const [, path = run, after = ''] = /^(.*?)([.:!?|]*)$/.exec(run) ?? []
       const rest = path.slice(root.length)
-      // `/home/ann` does not hold `/home/anna/x`.
-      if (!/^(?:[\\/]|$)/.test(rest)) return path
-      return rest.split(/[\\/]/).findLast((part) => part !== '') ?? A_FOLDER
+      // `/home/ann` does not hold `/home/anna/x` or `/home/ann.bak`.
+      if (!/^(?:[\\/]|$)/.test(rest)) return run
+      return (rest.split(/[\\/]/).findLast((part) => part !== '') ?? A_FOLDER) + after
     })
   }, text)
 }

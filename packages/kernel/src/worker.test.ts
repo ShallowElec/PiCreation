@@ -57,11 +57,12 @@ vi.mock('sharp', () => {
   return { default: () => undefined }
 })
 
-// Lets a test hold a removal back, to run two workers' steps in a chosen order, and stand in for a write.
+// Lets a test hold a removal back, to run two workers' steps in a chosen order, and stand in for a write or a link.
 const fs = vi.hoisted(() => ({
   beforeRm: undefined as ((path: string) => Promise<void>) | undefined,
   writeFile: undefined as
     ((write: typeof FsPromises.writeFile, ...args: Parameters<typeof FsPromises.writeFile>) => Promise<void>) | undefined,
+  link: undefined as (() => Promise<void>) | undefined,
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>()
@@ -73,6 +74,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     },
     writeFile: (...args: Parameters<typeof actual.writeFile>) =>
       fs.writeFile ? fs.writeFile(actual.writeFile, ...args) : actual.writeFile(...args),
+    link: (...args: Parameters<typeof actual.link>) => (fs.link ? fs.link() : actual.link(...args)),
   }
 })
 
@@ -585,11 +587,14 @@ it.each([
 })
 
 /**
- * A worker on `data` whose one engine offers a workflow by its path, names a file of `data` in what it says of a run
- * and one in the home folder in its run's phase, once that engine is listed; and the workflow's id as the worker lists
- * it.
+ * A worker on `data` whose one engine offers a workflow by its path, says `failure` of a run and its check (by default
+ * naming a file of `data`) and names one in the home folder in its run's phase, once that engine is listed; and the
+ * workflow's id as the worker lists it.
  */
-async function pathsWorker(data: string): Promise<{ kernel: Kernel; flow: string }> {
+async function pathsWorker(
+  data: string,
+  failure = (_plugin: string) => `cannot open ${join(data, 'models', 'x.safetensors')}`,
+): Promise<{ kernel: Kernel; flow: string }> {
   const plugins = join(dir, `plugins-${basename(data)}`)
   await mkdir(join(plugins, 'paths'), { recursive: true })
   const manifest = {
@@ -601,7 +606,7 @@ async function pathsWorker(data: string): Promise<{ kernel: Kernel; flow: string
     host: 'host.mjs',
     contributes: { backends: [{ id: 'paths', name: 'paths' }] },
   }
-  const said = JSON.stringify(`cannot open ${join(data, 'models', 'x.safetensors')}`)
+  const said = JSON.stringify(failure(join(plugins, 'paths')))
   await writeFile(join(plugins, 'paths', 'manifest.json'), JSON.stringify(manifest))
   await writeFile(
     join(plugins, 'paths', 'host.mjs'),
@@ -699,11 +704,40 @@ it('tells a kernel client a job’s phase with the worker’s files by their nam
 })
 
 it.each([
-  ['the folder', '/home/ann'],
-  ['the folder with a slash', '/home/ann/'],
-  ['a folder inside another', '/home/ann/.picreation'],
-])('cuts a path that is %s to no part of it', (_, path) => {
-  expect(withoutFolders(`cannot list ${path}`, ['/home/ann', '/home/ann/.picreation'])).toBe('cannot list <folder>')
+  ['/home/ann', '<folder>'],
+  ['/home/ann/', '<folder>'],
+  ['/home/ann/.picreation', '<folder>'],
+  ['/home/ann:', '<folder>:'],
+  ['/home/ann.', '<folder>.'],
+  ['HOME=/home/ann.', 'HOME=<folder>.'],
+  ['/home/ann/x.png.', 'x.png.'],
+  ['/home/anna/x', '/home/anna/x'],
+  ['/home/ann.bak', '/home/ann.bak'],
+  ['/var/home/ann/x', '/var/home/ann/x'],
+])('tells %j in an engine’s words as %j', (path, cut) => {
+  expect(withoutFolders(`cannot list ${path} now`, ['/home/ann', '/home/ann/.picreation'])).toBe(`cannot list ${cut} now`)
+})
+
+it.each<[string, (plugin: string, temp: string) => string, string]>([
+  ['its plugin’s folder', (plugin) => `cannot import ${join(plugin, 'nodes', 'a.py')}`, 'cannot import a.py'],
+  ['its own temp folder', (_, temp) => `cannot write ${join(temp, 'x.png')}`, 'cannot write x.png'],
+])('tells a job’s failure with a file in %s by its name', async (where, failure, cut) => {
+  const temp = join(dir, 'own-temp')
+  await mkdir(temp, { recursive: true })
+  const before = process.env.TMPDIR
+  process.env.TMPDIR = temp
+  const { kernel, flow } = await pathsWorker(join(dir, `fails-in-${where.replace(/\W/g, '-')}`), (plugin) => failure(plugin, temp))
+  const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  try {
+    const { job } = (await kernel.dispatch('jobsSubmit', ['paths', { ...request, model: flow }, 'k'], {})) as { job: string }
+    const ended = (await events(job, 0, TOKEN, `http://127.0.0.1:${served.port}`)).at(-1)
+    expect(ended).toMatchObject({ type: 'failed', reason: cut })
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = before
+    await served.close()
+    await kernel.close()
+  }
 })
 
 it('makes a whole ids.key after a start that died writing one', async () => {
@@ -718,7 +752,19 @@ it('makes a whole ids.key after a start that died writing one', async () => {
   } finally {
     fs.writeFile = undefined
   }
+  expect((await readdir(data)).filter((name) => name.endsWith('.tmp'))).toEqual([])
   expect(await idsKey(data)).toHaveLength(32)
+})
+
+it('makes ids.key where the file system has no links', async () => {
+  const data = join(dir, 'no-links-ids-key')
+  fs.link = () => Promise.reject(Object.assign(new Error('operation not permitted'), { code: 'EPERM' }))
+  try {
+    const key = await idsKey(data)
+    expect(await readFile(join(data, 'ids.key'))).toEqual(key)
+  } finally {
+    fs.link = undefined
+  }
 })
 
 it('refuses to start with an ids.key that is no key, naming the file and saying to delete it', async () => {

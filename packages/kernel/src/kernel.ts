@@ -9,7 +9,7 @@ import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { DownloadRequest, LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -466,8 +466,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const requested = options.worker ? new DownloadRequests(join(dataDir, 'download-requests.json'), () => serverNews?.changed()) : null
   // A worker's clients know a choice of no file by an id that holds none of its paths, the same after a restart.
   const naming = options.worker ? workerNaming(await idsKey(dataDir)) : undefined
-  /** An engine's words as a worker tells them to its clients: the paths in its owner's folders cut to their names. */
-  const told = (text: string) => withoutFolders(text, [homedir(), dataDir, ...library.state().folders.map((folder) => folder.path)])
+  /**
+   * An engine's words as a worker tells them to its clients: the paths in its owner's folders cut to their names. Its
+   * plugins' folders count, as an engine installed elsewhere names its own files, and so does the temp folder when it is
+   * one of its own, unlike `/tmp`.
+   */
+  const told = (text: string) =>
+    withoutFolders(text, [
+      homedir(),
+      dataDir,
+      ...library.state().folders.map((folder) => folder.path),
+      ...plugins.workerPlugins().map((plugin) => plugin.dir),
+      ...(['/', '/tmp'].includes(tmpdir()) ? [] : [tmpdir()]),
+    ])
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files
     ? new WorkerJobs({
