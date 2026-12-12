@@ -788,7 +788,7 @@ it.each<[string, object[], string, string]>([
   [
     'its model refuses says 不支持, and why',
     [{ id: 's1', blocker: '显存不足：1792×2304 超过 4 MP', cause: 'refused', costs: [] }],
-    '不支持：显存不足：1792×2304 超过 4 MP',
+    '不支持：显存不足，1792×2304 超过 4 MP',
     '不支持',
   ],
 ])('a picture whose one edit step %s on its ✎ badge', async (_, checks, tip, word) => {
