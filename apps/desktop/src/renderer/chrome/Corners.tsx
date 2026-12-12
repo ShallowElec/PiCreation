@@ -143,6 +143,15 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     setPanel(null)
     setAgentOpen(false)
   }, [away, library, setAgentOpen])
+  // The row is a way out of the canvas, taken once a place is left or a picture is edited or looked into; left unfolded,
+  // it would wait over the canvas for a choice already made.
+  const editing = edited !== null
+  useEffect(() => {
+    if (!away) setUnfolded(false)
+  }, [away])
+  useEffect(() => {
+    if (editing || open) setUnfolded(false)
+  }, [editing, open])
   const openLogs = useStore(store, (s) => s.openLogs)
   useEffect(() => {
     if (!openLogs) return

@@ -2,6 +2,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import shellCss from '../shell.css?raw'
 import { mount } from '../fakeDom'
 import { canDragOut, dragOut } from '../shell'
 import { Store } from '../store'
@@ -182,10 +183,27 @@ it('one picture selected offers what 导出 holds for several, with 拼图 greye
   })
   expect(rows).toEqual([
     ['导出图片', 'offered'],
-    ['拼图', '拼图需要选中至少两张图片'],
+    ['拼图', '再选一张图片才能拼图'],
     ['分享链接', 'offered'],
     ['导出参数', 'offered'],
   ])
+})
+
+/** The side shell.css puts the tip of an element of classes `classes` on: beside it where a rule naming one says so. */
+function tipSide(classes: string) {
+  const named = new Set(classes.split(' ').map((name) => `.${name}`))
+  const rules = shellCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^}]*)\}/g)
+  const beside = [...rules].some(
+    ([, selectors = '', body = '']) => selectors.split(',').some((s) => named.has(s.trim())) && /--tip-side:\s*right/.test(body),
+  )
+  return beside ? 'right' : 'above'
+}
+
+it('拼图 greyed in the toolbar’s ⋯ of one picture says what to do in a tip beside the menu, not over the row above', async () => {
+  const toolbar = mount(<CardTools store={page(['view', 'edit', 'run', 'own'], true)} id="p" verbs={{ variant: none, draw: none }} />)
+  await toolbar.click('更多')
+  const row = toolbar.tagged('button').find((b) => b['aria-disabled'] === 'true' && b['data-tip']?.includes('拼图'))
+  expect({ tip: row?.['data-tip'], side: tipSide(row?.class ?? '') }).toEqual({ tip: '再选一张图片才能拼图', side: 'right' })
 })
 
 it('the right-click menu of a picture sets 删除 and the plugins’ entries apart by a line', async () => {
