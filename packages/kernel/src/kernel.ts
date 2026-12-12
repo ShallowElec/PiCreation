@@ -9,6 +9,7 @@ import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { DownloadRequest, LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -129,7 +130,18 @@ import { registerReadTools } from './tools/read'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
-import { atMostEvery, listedByWorker, personPlugins, serverViews, sweepTakeovers, workerDispatch, workerRoutes } from './worker'
+import {
+  atMostEvery,
+  idsKey,
+  listedByWorker,
+  personPlugins,
+  serverViews,
+  sweepTakeovers,
+  withoutFolders,
+  workerDispatch,
+  workerNaming,
+  workerRoutes,
+} from './worker'
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
 import { DownloadRequests } from './workerRequests'
@@ -452,6 +464,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const workerClients = options.worker ? new WorkerClients(dataDir) : null
   // Its clients ask again what their people asked for once told the server's state changed.
   const requested = options.worker ? new DownloadRequests(join(dataDir, 'download-requests.json'), () => serverNews?.changed()) : null
+  // A worker's clients know a choice of no file by an id that holds none of its paths, the same after a restart.
+  const naming = options.worker ? workerNaming(await idsKey(dataDir)) : undefined
+  /** An engine's words as a worker tells them to its clients: the paths in its owner's folders cut to their names. */
+  const told = (text: string) => withoutFolders(text, [homedir(), dataDir, ...library.state().folders.map((folder) => folder.path)])
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files
     ? new WorkerJobs({
@@ -462,6 +478,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),
+        told,
         activity: () => {
           idle?.activity()
           serverNews?.changed()
@@ -549,6 +566,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // On a server a call that names no one is no one's, and signs in with no one's keys.
     options.principalHeader ? undefined : OWNER,
     (plugin, message) => logs.add(plugin, 'error', message),
+    naming,
   )
   const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
   /**
@@ -1307,6 +1325,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               views: servedViews,
               persons: personsNow,
               floor: options.worker ? (options.diskFloor ?? 0) : 0,
+              told,
               state: () => ({
                 backend: listedByWorker(backends.info(OWNER), library.list()),
                 models: { ...library.state(), updates: updates.current() },

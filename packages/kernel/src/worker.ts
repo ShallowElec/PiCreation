@@ -6,8 +6,9 @@
  * can read; other clients have tokens of their own (`workerClients.ts`), and any number of them run on it at once.
  */
 import { execFile } from 'node:child_process'
+import { createHmac, randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, link, mkdir, readFile, rm, stat, statfs } from 'node:fs/promises'
+import { copyFile, link, mkdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -55,6 +56,9 @@ export const WORKER_PROTOCOL = 3
 const WORKER_FILE = 'worker.json'
 /** Holds the pid of the worker running on a data folder, so a second one is refused. */
 const LOCK_FILE = 'worker.pid'
+/** The key of the ids a worker gives choices of no file (`idsKey`), and its length. */
+const IDS_KEY_FILE = 'ids.key'
+const IDS_KEY_BYTES = 32
 
 /** What `<data>/worker.json` holds while a worker runs; its client reads it back through ssh (`ssh/bootstrap.ts`). */
 export const workerFileSchema = z.object({
@@ -270,15 +274,17 @@ export function personPlugins({
 
 /**
  * `info` as a worker lists it to its client: each choice of a file carries the SHA-256 its model library worked out,
- * which the client knows the model by wherever its copies are; one whose file the library has not hashed, or does not
- * hold, is left out until it has, as a path of the worker's would otherwise name the model in the client's recipes.
+ * which the client knows the model by wherever its copies are, and not the file, which is a path of the worker's; one
+ * whose file the library has not hashed, or does not hold, is left out until it has, as that path would otherwise name
+ * the model in the client's recipes.
  */
 export function listedByWorker(info: BackendInfo, models: ModelEntry[]): BackendInfo {
   const listed = <C extends Choice>(choices: C[]): C[] =>
     choices.flatMap((c) => {
       if (c.file === undefined && c.fileName === undefined) return [c]
       const sha256 = entryOf(c, models)?.sha256
-      return sha256 === undefined ? [] : [{ ...c, sha256 }]
+      const { file: _file, fileName: _fileName, ...choice } = c
+      return sha256 === undefined ? [] : [{ ...choice, sha256 } as C]
     })
   return {
     ...info,
@@ -288,6 +294,64 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[]): Backend
       offers: { ...b.offers, vaes: listed(b.offers.vaes), loras: listed(b.offers.loras), controls: listed(b.offers.controls) },
     })),
   }
+}
+
+/**
+ * The worker's key for the ids it gives choices of no file (`workerNaming`), `<data>/ids.key`: made on its first start,
+ * readable by its user only, and read after, so a recipe's id names the same choice after a restart. Rejects when the
+ * file holds anything but a key, as every id would change silently with another.
+ */
+export async function idsKey(dataDir: string): Promise<Buffer> {
+  const file = join(dataDir, IDS_KEY_FILE)
+  const read = await readFile(file).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  })
+  if (read === null) {
+    const key = randomBytes(IDS_KEY_BYTES)
+    await mkdir(dataDir, { recursive: true })
+    // Never over a key another start made meanwhile.
+    await writeFile(file, key, { mode: 0o600, flag: 'wx' })
+    return key
+  }
+  if (read.length !== IDS_KEY_BYTES)
+    throw new Error(
+      `${file} holds ${read.length} bytes, not a key of ${IDS_KEY_BYTES}; restore it, or remove it and pick the workflows again`,
+    )
+  return read
+}
+
+/**
+ * How a worker names a choice of no file whose own id holds a path (`Backends`' `naming`), such as a workflow: `worker:`
+ * and 24 hex digits of an HMAC of the backend and the id under `key`. A plain hash of the path could be confirmed by
+ * guessing the path.
+ */
+export const workerNaming =
+  (key: Buffer) =>
+  (backend: string, id: string): string =>
+    `worker:${createHmac('sha256', key).update(`${backend}\0${id}`).digest('hex').slice(0, 24)}`
+
+/** How far a path in an engine's words runs: up to a space, a quote, a bracket or a comma. */
+const PATH_RUN = String.raw`[^\s"'\`<>()[\]{},;]*`
+
+/**
+ * `text` with each path in one of `folders` cut to its last part: an engine's words about a file of the worker's, as in
+ * a failure, would tell its clients where the owner keeps things. The root alone is no folder here, as it would cut
+ * every path.
+ */
+export function withoutFolders(text: string, folders: readonly string[]): string {
+  const roots = folders
+    .map((folder) => folder.replace(/[\\/]+$/, ''))
+    .filter((folder) => folder !== '')
+    // A folder inside another goes first, so the path is cut at its own last part either way.
+    .sort((a, b) => b.length - a.length)
+  return roots.reduce((cut, root) => {
+    const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return cut.replace(new RegExp(`${escaped}${PATH_RUN}`, 'g'), (path) =>
+      // `/home/ann` does not hold `/home/anna/x`.
+      /^(?:[\\/]|$)/.test(path.slice(root.length)) ? (path.split(/[\\/]/).findLast((part) => part !== '') ?? path) : path,
+    )
+  }, text)
 }
 
 /** What the people using the worker see of it (`ServerView`), and the names of the accounts its downloads are for. */
@@ -395,6 +459,7 @@ export function workerRoutes({
   views,
   persons,
   floor,
+  told,
 }: {
   version: string
   dataDir: string
@@ -416,6 +481,8 @@ export function workerRoutes({
   persons: () => PersonPlugin[]
   /** The free bytes of its disk below which it takes no new job and no download a kernel client starts; 0 for none. */
   floor: number
+  /** An engine's words as the worker tells them to a client, its folders cut out (`withoutFolders`). */
+  told: (text: string) => string
 }): Handlers<typeof workerCalls> {
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
   const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
@@ -500,7 +567,10 @@ export function workerRoutes({
     usage: ({ since }, ctx) => usage.totals(since ?? 0, (account) => mayName(clients, ctx, account)),
     setGpuRate: (to) => rate.set(to),
     estimateGpuSeconds: (model) => usage.estimate(model),
-    backendCheck: (backend, request) => backends.checkOn(backend, asked(request)),
+    async backendCheck(backend, request) {
+      const checked = await backends.checkOn(backend, asked(request))
+      return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
+    },
     backendDescribe: (backend, request) => backends.describeOn(backend, asked(request)),
     async downloadsStart(request, given, ctx) {
       const { into: _into, ...wanted } = read(downloadSchema, request)

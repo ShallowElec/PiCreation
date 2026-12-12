@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir, uptime } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Choice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
@@ -202,9 +202,9 @@ it.each<[string, string | undefined, number]>([
   expect((await fetch(`${base}/files/${key}`, { method: 'PUT', headers, body })).status).toBe(status)
 })
 
-/** The events of job `job` from number `from`, sent until it ends, as the client of `token` hears them. */
-async function events(job: string, from = 0, token = TOKEN): Promise<JobEvent[]> {
-  const text = await (await fetch(`${base}/jobs/${job}/events?from=${from}`, { headers: { authorization: `Bearer ${token}` } })).text()
+/** The events of job `job` from number `from`, sent until it ends, as the client of `token` hears them from `at`. */
+async function events(job: string, from = 0, token = TOKEN, at = base): Promise<JobEvent[]> {
+  const text = await (await fetch(`${at}/jobs/${job}/events?from=${from}`, { headers: { authorization: `Bearer ${token}` } })).text()
   return [...text.matchAll(/^data: (.*)$/gm)].map(([, data]) => JSON.parse(data ?? '') as JobEvent)
 }
 
@@ -572,6 +572,105 @@ it.each([
   ).rejects.toThrow(join(data, 'gpu-rate.json'))
 })
 
+/**
+ * A worker on `data` whose one engine offers a workflow by its path and names a file of `data` in what it says of a run,
+ * once that engine is listed; and the workflow's id as the worker lists it.
+ */
+async function pathsWorker(data: string): Promise<{ kernel: Kernel; flow: string }> {
+  const plugins = join(dir, `plugins-${basename(data)}`)
+  await mkdir(join(plugins, 'paths'), { recursive: true })
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.paths',
+    version: '0.1.0',
+    name: 'paths',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id: 'paths', name: 'paths' }] },
+  }
+  const said = JSON.stringify(`cannot open ${join(data, 'models', 'x.safetensors')}`)
+  await writeFile(join(plugins, 'paths', 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(
+    join(plugins, 'paths', 'host.mjs'),
+    `export function activate(context) {
+      context.backends.register({
+        id: 'paths',
+        catalog: () => ({ ready: true, models: [{ id: ${JSON.stringify(`workflow:${data}/flows/a.json`)}, name: 'a', tiers: ['standard'] }],
+          capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+        onCatalog: () => () => {},
+        check: async () => ({ ok: false, reason: ${said} }),
+        generate: async () => { throw new Error(${said}) },
+      })
+    }`,
+  )
+  const kernel = await createKernel({
+    dataDir: data,
+    worker: true,
+    version: '1.2.3',
+    token: TOKEN,
+    pluginDirs: [plugins],
+    fakeBackend: true,
+    allowUnlistedPlugins: true,
+  })
+  const listed = await new Promise<BackendInfo>((resolve, reject) => {
+    const check = (backend: BackendInfo) => backend.models.some((m) => m.backend === 'paths') && resolve(backend)
+    kernel.on('backend', check)
+    kernel.dispatch('workerState', [], {}).then((state) => check((state as WorkerState).backend), reject)
+  })
+  return { kernel, flow: listed.models.find((m) => m.backend === 'paths')?.id ?? '' }
+}
+
+it('lists a workflow under the same id of no path when started again on its data folder', async () => {
+  const data = join(dir, 'named')
+  const flows: string[] = []
+  for (const _ of [1, 2]) {
+    const { kernel, flow } = await pathsWorker(data)
+    flows.push(flow)
+    await kernel.close()
+  }
+  expect(flows[0]).toMatch(/^worker:[0-9a-f]{24}$/)
+  expect(flows[1]).toBe(flows[0])
+})
+
+it.each<[string, (kernel: Kernel, request: JobRequest, client: { principal?: Principal }, at: string, token: string) => Promise<unknown>]>([
+  [
+    'a job’s failure',
+    async (kernel, request, client, at, token) => {
+      const { job } = (await kernel.dispatch('jobsSubmit', ['paths', request, 'fails', ALICE], client)) as { job: string }
+      const ended = (await events(job, 0, token, at)).at(-1)
+      return ended?.type === 'failed' ? ended.reason : ended
+    },
+  ],
+  [
+    'a check’s reason',
+    async (kernel, request, client) => ((await kernel.dispatch('backendCheck', ['paths', request], client)) as { reason?: string }).reason,
+  ],
+])('tells a kernel client %s with the worker’s files by their names', async (_, said) => {
+  const data = join(dir, 'says-paths')
+  const { kernel, flow } = await pathsWorker(data)
+  const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  try {
+    const clients = new WorkerClients(data)
+    const { client, token } = await clients.add('kernel', '项目')
+    await clients.setAccounts(client.id, ['alice'])
+    const principal = clients.verify(token) ?? undefined
+    const told = await said(kernel, { ...request, model: flow }, { principal }, `http://127.0.0.1:${served.port}`, token)
+    expect(told).toBe('cannot open x.safetensors')
+  } finally {
+    await served.close()
+    await kernel.close()
+  }
+})
+
+it('refuses to start with an ids.key that is no key, naming the file', async () => {
+  const data = join(dir, 'bad-ids-key')
+  await mkdir(data, { recursive: true })
+  await writeFile(join(data, 'ids.key'), 'short')
+  await expect(
+    createKernel({ dataDir: data, worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [], fakeBackend: true }),
+  ).rejects.toThrow(join(data, 'ids.key'))
+})
+
 it.each(['cny', '¥', 'RMB1', 'CN', ''])('refuses a GPU rate in the currency %j, which is no ISO 4217 code', async (currency) => {
   await expect(worker.dispatch('setGpuRate', [{ amount: 1, currency }], {})).rejects.toMatchObject({ code: 'invalid' })
 })
@@ -598,7 +697,7 @@ it.each<[string, Pick<Choice, 'file' | 'fileName'>, string | null]>([
   ['a choice known by its file’s name only with the SHA-256 of the one file of that name', { fileName: 'a.safetensors' }, 'a'.repeat(64)],
   ['no choice of a file not hashed yet', { file: '/w/b.safetensors' }, null],
   ['no choice of a file its library does not hold', { file: '/w/elsewhere.safetensors' }, null],
-])('lists to its client %s, among the models and the offers alike', (_, file, sha256) => {
+])('lists to its client %s and not its file, among the models and the offers alike', (_, file, sha256) => {
   const library = [
     { id: `sha256:${'a'.repeat(64)}`, sha256: 'a'.repeat(64), path: '/w/a.safetensors' },
     { id: 'path:/w/b.safetensors', path: '/w/b.safetensors' },
@@ -623,18 +722,15 @@ it.each<[string, Pick<Choice, 'file' | 'fileName'>, string | null]>([
         name: 'b',
         plugin: 'p',
         ready: true,
-        offers: { vaes: [choice], loras: [choice], controls: [], samplers: [], schedulers: [] },
+        offers: { vaes: [choice], loras: [choice], controls: [{ ...choice, kinds: ['depth'] }], samplers: [], schedulers: [] },
       },
     ],
   } satisfies BackendInfo
   const listed = listedByWorker(info, library)
-  const hashes = (choices: Choice[] = []) => choices.map((c) => c.sha256)
-  const shown = sha256 === null ? [] : [sha256]
-  expect([hashes(listed.models), hashes(listed.backends[0]?.offers.vaes), hashes(listed.backends[0]?.offers.loras)]).toEqual([
-    shown,
-    shown,
-    shown,
-  ])
+  const offers = listed.backends[0]?.offers
+  const seen = (choices: Choice[] = []) => choices.map((c) => [c.sha256, c.file, c.fileName])
+  const shown = sha256 === null ? [] : [[sha256, undefined, undefined]]
+  expect([seen(listed.models), seen(offers?.vaes), seen(offers?.loras), seen(offers?.controls)]).toEqual([shown, shown, shown, shown])
 })
 
 it('lists to its client a choice of no file, such as a workflow, as it is', () => {
