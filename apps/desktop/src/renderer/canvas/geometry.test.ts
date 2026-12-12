@@ -73,12 +73,22 @@ describe('toolbarSpot', () => {
     ['below the selection when above would leave the window', { ...card, y: 60 }, [], { x: 560, y: 372 }],
     ['inside the window when the selection runs off its side', { ...card, x: 1500 }, [], { x: 1384, y: 352 }],
     ['at the window’s top, over the selection, when below does not fit either', { x: 500, y: 40, w: 320, h: 900 }, [], { x: 560, y: 56 }],
-    // Below leaves the room by 6 px: pushed into it, the toolbar comes over the selection's edge, not the card above.
+    // The selection runs past the window's foot: pushed into it from below, the toolbar would lie on its control row.
     [
-      'below the selection, inside the window, when above covers a card and below does not fit',
-      { ...card, y: 120, h: 790 },
+      'above the selection, over the card there, when the selection runs out of the window at the foot',
+      { ...card, y: 120, h: 900 },
       [{ x: 500, y: 0, w: 320, h: 110 }],
-      { x: 560, y: 908 },
+      { x: 560, y: 72 },
+    ],
+    // A cell at the top of a grid under the top bar: its frame's name, 96–121, left of its middle, and another cell under it.
+    [
+      'above the selection slid right, past the name of a frame there, when above the name leaves the window',
+      { x: 400, y: 140, w: 420, h: 300 },
+      [
+        { x: 380, y: 96, w: 180, h: 25 },
+        { x: 400, y: 470, w: 420, h: 300 },
+      ],
+      { x: 572, y: 92 },
     ],
   ])('puts the toolbar %s', (_, box, others, at) => {
     expect(toolbarSpot(box, size, room, others, 12)).toEqual(at)

@@ -81,7 +81,12 @@ function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit }: Prop
           }}
         />
       ) : (
-        <span className="frame-name" {...(mayEdit ? { onDoubleClick: () => setRenaming(true), 'data-tip': '双击改名' } : {})}>
+        // The tip names it whole, as far out it is cut to its frame's width (shell.css).
+        <span
+          className="frame-name"
+          data-tip={mayEdit ? `${f.name}\n双击改名` : f.name}
+          {...(mayEdit ? { onDoubleClick: () => setRenaming(true) } : {})}
+        >
           {f.name}
         </span>
       )}

@@ -4,7 +4,7 @@
  * Keys, the ✦ 视图 panel and its saved views, questions about a picture, searches and the queue's rows all go through
  * here, so every jump can be undone with Back.
  */
-import { useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { fit, MAX_ZOOM, toWorld, type Camera, type Rect, type Viewport } from './camera'
 import { bounds, clearOfPanel, inspectorRest, orderGroups } from './geometry'
 import type { View } from './view'
@@ -48,6 +48,40 @@ function apart(from: Camera, to: Camera, view: Viewport): boolean {
   const middle = { x: view.w / 2, y: view.h / 2 }
   const [a, b] = [toWorld(from, middle), toWorld(to, middle)]
   return Math.abs(a.x - b.x) * to.z >= view.w / 2 || Math.abs(a.y - b.y) * to.z >= view.h / 2
+}
+
+/**
+ * `camera` moved up by as far as `shown`, a box on screen, runs past the foot of `room`, and not zoomed: what grows
+ * downwards as it is written in, as a text does, keeps the line being written in sight. Moved at once, not glided, as
+ * each keystroke moves it a line's height at most.
+ */
+export function keepInView(camera: Camera, shown: Rect, room: Rect): Camera {
+  const past = shown.y + shown.h - (room.y + room.h)
+  return past > 0 ? { ...camera, y: camera.y - past } : camera
+}
+
+/**
+ * Keeps the foot of the text being written in, `growing` with its height so far, inside `room` (`keepInView`) as it
+ * grows. Only a new height or another text moves the camera: any other render while its field is open, as its words
+ * reaching the document when the field is left, a run's result or someone else's edit, leaves the camera where the
+ * person put it. `shown` is where a card is drawn on screen.
+ */
+export function useKeepGrowingInView(
+  view: Pick<View, 'camera' | 'setCamera'>,
+  growing: { id: string; h: number } | null,
+  shown: (id: string) => Rect | null,
+  room: () => Rect,
+): void {
+  const handled = useRef<typeof growing>(null)
+  useLayoutEffect(() => {
+    if (!growing || growing === handled.current) return
+    handled.current = growing
+    const box = shown(growing.id)
+    if (!box) return
+    const moved = keepInView(view.camera, box, room())
+    // Set even where it already is, the camera would cut short a glide under way.
+    if (moved !== view.camera) view.setCamera(moved)
+  })
 }
 
 const contains = (r: Rect, p: { x: number; y: number }) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
