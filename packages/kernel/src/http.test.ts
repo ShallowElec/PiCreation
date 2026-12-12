@@ -10,7 +10,7 @@ import type { NodeRecord } from '@picreation/core'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { basePath, RPC_BODY_LIMIT, serve, type Server } from './http'
+import { basePath, platform, RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
 import type { KernelReport, ShellMessage } from './cli'
 import { GatewayLink, type GatewayAsk } from './gatewayLink'
@@ -626,6 +626,21 @@ describe('the HTTP layer', () => {
     )
     expect(state.entries).toContainEqual(expect.objectContaining({ plugin: 'acme.keys-only', id: 'token', enabled: false }))
     expect(state.entries).toContainEqual(expect.objectContaining({ plugin: 'picreation.fake-backend', id: 'fake', enabled: true }))
+  })
+})
+
+describe('a device named by its browser', () => {
+  it.each([
+    ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Chrome（Linux）'],
+    [
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+      'Edge（Windows）',
+    ],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15', 'Safari（Mac）'],
+    ['Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0', 'Firefox（Linux）'],
+    ['curl/8.11.0', '新设备'],
+  ])('names %s as %s', (userAgent, name) => {
+    expect(platform(userAgent)).toBe(name)
   })
 })
 

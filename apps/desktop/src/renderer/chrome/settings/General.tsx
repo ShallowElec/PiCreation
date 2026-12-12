@@ -9,8 +9,9 @@ import { Storage } from './Storage'
 /**
  * 通用: the app and its updates, where projects go, the kernel's port on this machine, remote access, and remote
  * machines. Where projects go is the person's own (`own`); the others change the machine (`admin`). A page with
- * neither sees only the app's version. A server's page has no port on this machine to set: the port is of this
- * computer's own kernel, which the server's page does not run on, so it is left out rather than marked unavailable.
+ * neither sees only the app's version. A server's page has no port on this machine to set and no remote access: both
+ * are of this computer's own kernel, which the server's page does not run on, so they are left out rather than marked
+ * unavailable. The server is reached through its gateway, and a person adds a device of theirs in 我的设备.
  */
 export function General({ store }: { store: Store }) {
   const own = useStore(store, (s) => holds(s, 'own'))
@@ -21,7 +22,7 @@ export function General({ store }: { store: Store }) {
       <About store={store} />
       {own && <Storage store={store} />}
       {admin && !server && <LocalConnection />}
-      {admin && <Remote />}
+      {admin && !server && <Remote />}
       {admin && <RemoteCompute store={store} />}
     </>
   )

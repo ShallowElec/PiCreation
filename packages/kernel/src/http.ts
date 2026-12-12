@@ -215,7 +215,17 @@ function refuse(req: IncomingMessage, res: ServerResponse, reason: string, statu
   res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(page)
 }
 
-/** A device's name as a person will read it in the list of devices, by the platform its browser names. */
+/**
+ * A device's name as a person will read it in the list of devices: its browser and the platform the browser names, as
+ * 「Chrome（Linux）」. Edge and Opera also name Chrome, and Chrome names Safari, so each is tried before the one it names.
+ */
+const BROWSERS: [RegExp, string][] = [
+  [/Edg(e|A|iOS)?\//, 'Edge'],
+  [/OPR\/|Opera/, 'Opera'],
+  [/Firefox\/|FxiOS\//, 'Firefox'],
+  [/Chrome\/|CriOS\//, 'Chrome'],
+  [/Safari\//, 'Safari'],
+]
 const PLATFORMS: [RegExp, string][] = [
   [/iPhone/, 'iPhone'],
   [/iPad/, 'iPad'],
@@ -225,7 +235,11 @@ const PLATFORMS: [RegExp, string][] = [
   [/CrOS/, 'ChromeOS'],
   [/Linux/, 'Linux'],
 ]
-export const platform = (userAgent = '') => PLATFORMS.find(([pattern]) => pattern.test(userAgent))?.[1] ?? '新设备'
+export function platform(userAgent = ''): string {
+  const [browser, system] = [BROWSERS, PLATFORMS].map((names) => names.find(([pattern]) => pattern.test(userAgent))?.[1])
+  if (browser && system) return `${browser}（${system}）`
+  return browser ?? system ?? '新设备'
+}
 
 /** The page a browser without a token is shown: six boxes for the code and the device's name. */
 function pairingPage(req: IncomingMessage, res: ServerResponse, status = 200, problem?: string): void {

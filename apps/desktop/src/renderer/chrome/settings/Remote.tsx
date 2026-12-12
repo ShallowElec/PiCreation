@@ -15,7 +15,7 @@ import { toast } from '../../toast'
 import { Chip, Stat, Unavailable } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
 import { Switch } from '../../ui/inputs'
-import { Foot, Group, PortInput, Row } from './primitives'
+import { Foot, Group, PortInput, Row, timeLeft } from './primitives'
 import { dateTime } from '../../labels'
 
 type Security = Shell['security']
@@ -220,8 +220,8 @@ const LOOK_MS = 2000
 
 /**
  * A pairing code while it waits to be typed: `start` makes one with `make` (null when the user declined) and keeps it;
- * `clock` is the time it has left as m:ss, null once it expired; `joined` is the device that redeemed it, found by
- * `refresh` reading `devices` again while the code waits.
+ * `clock` is the time it has left in words (4 分 59 秒), null once it expired; `joined` is the device that redeemed it,
+ * found by `refresh` reading `devices` again while the code waits.
  */
 export function usePairingCode(devices: Principal[], refresh: () => void) {
   const [code, setCode] = useState<{ code: string; expiresAt: number; since: number } | null>(null)
@@ -241,7 +241,7 @@ export function usePairingCode(devices: Principal[], refresh: () => void) {
   const seconds = Math.ceil(left / 1000)
   return {
     code: code?.code,
-    clock: left > 0 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : null,
+    clock: left > 0 ? timeLeft(seconds) : null,
     joined,
     async start(make: () => Promise<{ code: string; expiresAt: number } | null>) {
       const since = Date.now()
@@ -291,7 +291,7 @@ function Pairing({ security, devices, refresh }: { security: Security; devices: 
       ) : (
         <Row
           label={joined ? `${joined.name} 已连接` : '配对码'}
-          note={joined ? undefined : clock ? `${clock} 后失效` : '已过期'}
+          note={joined ? undefined : clock ? `${clock}后失效` : '已过期'}
           detail={!joined && clock && <PairCode code={code} />}
         >
           {joined ? (

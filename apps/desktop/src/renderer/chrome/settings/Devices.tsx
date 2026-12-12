@@ -8,7 +8,7 @@ import type { DeviceInfo, DeviceKind } from '@picreation/kernel/shared/gateway'
 import * as act from '../../actions'
 import { gateway, onGateway, onGatewayOpen, selfSigned } from '../../gateway'
 import { signOut } from '../../shell'
-import { Globe, IconButton, Monitor, Plugin, Trash } from '../../icons'
+import { Globe, IconButton, Monitor, Plugin, Revoke } from '../../icons'
 import { Chip, Stat } from '../../ui/labels'
 import { PairCode } from './Remote'
 import { Foot, Group, Row, timeLeft } from './primitives'
@@ -73,7 +73,7 @@ export function Devices() {
                   </span>
                 ) : (
                   <IconButton label="移除" small onClick={() => setRemoving(d.id)}>
-                    <Trash />
+                    <Revoke />
                   </IconButton>
                 )}
               </li>
@@ -124,7 +124,7 @@ function AddDevice({ count }: { count: number }) {
     >
       <Row
         label="配对码"
-        note={`${timeLeft(Math.ceil(left / 1000))} 后失效`}
+        note={`${timeLeft(Math.ceil(left / 1000))}后失效`}
         detail={
           <span className="library-facts">
             <PairCode code={code.code} />

@@ -115,7 +115,7 @@ it('检查更新 in a desktop window on a server is marked as not checked there,
 it.each([
   ['in a browser', {}],
   ['in a desktop window', { picreationShell: { kernel: 'server' } }],
-])("a server's page leaves 本机连接 out of 通用 %s", async (_, given) => {
+])("a server's page leaves this computer's 本机连接 and 远程访问 out of 通用 %s", async (_, given) => {
   vi.resetModules()
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, ...given })
   const [{ mount }, { General }, { Store }] = await Promise.all([import('../fakeDom'), import('./settings/General'), import('../store')])
@@ -130,5 +130,5 @@ it.each([
   const general = mount(<General store={new Store(session as unknown as Session, { state: 'idle' })} />)
   await general.settle()
   expect(general.text()).toContain('软件更新')
-  expect(general.text()).not.toContain('本机连接')
+  expect(['本机连接', '允许其他设备访问', '生成配对码'].filter((shown) => general.text().includes(shown))).toEqual([])
 })
