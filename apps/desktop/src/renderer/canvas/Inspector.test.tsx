@@ -904,20 +904,29 @@ it.each([
   ['as the backend of its model offers it', vaeOffered, [], undefined],
   ['as the model library has it', backend, [{ id: VAE, card: { name: '清透' } }], undefined],
   ['as the result made with it recorded it', backend, [], [{ kind: 'vae' as const, id: VAE, name: '清透' }]],
-])('an older result’s VAE reads by its name %s, never by its id', (_, info, library, models) => {
-  const node = picture('n1')
-  const provenance = models && { app: '0.1.0', backend: { id: 'a', plugin: 'p', version: '1.0.0' }, models }
-  const result = (at: string) => ({
-    asset: `${at.repeat(64)}.png`,
-    width: 4,
-    height: 3,
-    made: { recipe: made({ vae: VAE }), inputs: [], seed: 7, ...(provenance ? { provenance } : {}) },
-  })
-  const store = storeWith([{ ...node, params: { ...node.params, results: [result('c'), result('d')], current: 1 } }], [], info)
-  store.set({ models: { ...store.state.models, models: library as unknown as LibraryEntry[] } })
-  const page = mount(inspector(store, { kind: 'focus', id: 'n1', card: { kind: 'result', index: 0, aspect: 0.75 } }))
-  expect([page.text().includes('VAE清透'), page.text().includes('sha256:')]).toEqual([true, false])
-})
+])(
+  'an older result’s VAE reads by its name %s, never by its id, also where it differs from the current one’s',
+  (_, info, library, models) => {
+    const node = picture('n1')
+    const provenance = models && { app: '0.1.0', backend: { id: 'a', plugin: 'p', version: '1.0.0' }, models }
+    const result = (vae: string, at: string) => ({
+      asset: `${at.repeat(64)}.png`,
+      width: 4,
+      height: 3,
+      made: { recipe: made({ vae }), inputs: [], seed: 7, ...(provenance ? { provenance } : {}) },
+    })
+    const results = [result(VAE, 'c'), result('', 'd')]
+    const store = storeWith([{ ...node, params: { ...node.params, results, current: 1 } }], [], info)
+    store.set({ models: { ...store.state.models, models: library as unknown as LibraryEntry[] } })
+    const page = mount(inspector(store, { kind: 'focus', id: 'n1', card: { kind: 'result', index: 0, aspect: 0.75 } }))
+    const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
+    expect([page.text().includes('VAE清透'), page.text().includes('sha256:'), marked.map((a) => a['data-tip'])]).toEqual([
+      true,
+      false,
+      ['VAE：清透 → 模型自带'],
+    ])
+  },
+)
 
 it('a picture open in its focus view has its run button on the picture, so the inspector’s foot holds none', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
