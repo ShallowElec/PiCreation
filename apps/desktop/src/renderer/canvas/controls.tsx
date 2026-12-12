@@ -272,7 +272,7 @@ function clearOfInspector(from: Element, screen: Size): Size {
  * its ⌄ says it opens one, which a static chip (`ui/labels`) has not. The menu closes on a pick, a click elsewhere or
  * Escape. `title` shows as the app's tip and is read out as its
  * description; `name` names a chip whose label is an icon. `warn` marks a setting that keeps the recipe from running;
- * `wide` gives the menu room for rows of details, and opens it where it covers none of the bar's rows (`besideBar`).
+ * `wide` gives the menu room for rows of details, and opens it where it covers none of the bar's rows (`besideBar`), nor, on a card, the inspector.
  * `ofRun` marks the menu of what a card's run button lacks, which on a card opens off that button (`offRun`).
  * `menuClass` styles a menu that needs more than the others: it opens in the top layer, away from the chip's styles.
  */
@@ -301,12 +301,14 @@ export function Chip({
   const own = useState(false)
   const [open, setOpen] = shown ?? own
   const root = useRef<HTMLSpanElement>(null)
-  // On a card, its whole card is its bar: a menu over the card would hide the picture and the prompt it is for.
+  // On a card, its whole card is its bar: a menu over the card would hide the picture and the prompt it is for. Nor
+  // does a card's menu cover the inspector, which shows the same recipe and stays open beside it.
   const where = (chip: Box, menu: Size, screen: Size) => {
     const card = root.current?.closest('.card2d')
     if (ofRun && card) return offRun(chip, card.getBoundingClientRect(), menu, clearOfInspector(card, screen))
+    if (wide && card) return besideBar(chip, card.getBoundingClientRect(), menu, clearOfInspector(card, screen))
     return wide
-      ? besideBar(chip, root.current?.closest('.bar, .card2d')?.getBoundingClientRect() ?? chip, menu, screen)
+      ? besideBar(chip, root.current?.closest('.bar')?.getBoundingClientRect() ?? chip, menu, screen)
       : place(chip, menu, screen, 'below', 'start', 6)
   }
   return (

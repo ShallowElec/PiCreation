@@ -54,7 +54,7 @@ import { useReview } from './hooks/useReview'
 import { useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
-import type { Navigation } from './navigation'
+import { keepInView, type Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 import { useViewChannel } from './viewReport'
@@ -73,6 +73,16 @@ const CARD_REACH = 2 * CARD_CHROME.top
 const SELECTED_REACH = 200
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
 const halfStep = (z: number) => 2 ** (Math.round(Math.log2(z) * 2) / 2)
+
+/**
+ * The part of canvas `root`, as `view` shows it, that stays in reach: right of the tool rail, under the top bar, in the
+ * window and clear of the inspector.
+ */
+function roomOf(root: HTMLElement | null, view: View): Rect {
+  const panel = root?.querySelector<HTMLElement>(':scope > .inspector')
+  const rests = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
+  return clearOfPanel(view.viewport, TOOLBAR_EDGE, rests ?? null)
+}
 
 export function Canvas({ store, view, navigation }: { store: Store; view: View; navigation: Navigation }) {
   const doc = useStore(store, (s) => s.doc)
@@ -301,12 +311,22 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const projectDir = useStore(store, (s) => s.project.dir)
   useLayoutEffect(() => navigation.setScope(projects.shown ? null : projectDir), [navigation, projects.shown, projectDir])
   useLayoutEffect(() => {
+    // A selected card is fitted as it is drawn close up: with its title, its prompt and a picture's control row, which
+    // being selected shows, as measured while it is drawn in full; else with the row's usual height.
+    const fitted = (id: string, rect: Rect): Rect => {
+      const el = tiers.of(id) === 'full' ? worldRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`) : null
+      return asDrawn(cardBox(rect, 'full'), el ? drawnBox(el, rect, 'full').h : null, byId.has(id))
+    }
     navigation.places = {
       all: () => [...byId.values(), ...cardById.values()].map((i) => i.rect),
-      selected: () => [...selected].flatMap((id) => byId.get(id)?.rect ?? cardById.get(id)?.rect ?? frameById.get(id)?.box ?? []),
+      selected: () =>
+        [...selected].flatMap((id) => {
+          const card = byId.get(id) ?? cardById.get(id)
+          return card ? fitted(id, card.rect) : (frameById.get(id)?.box ?? [])
+        }),
       groups: () => frames.map((f) => f.box),
     }
-  }, [navigation, byId, cardById, frameById, frames, selected])
+  }, [navigation, byId, cardById, frameById, frames, selected, tiers])
   useViewChannel({
     store,
     view,
@@ -652,12 +672,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       })
       .flatMap((id) => (selected.has(id) || hidden.has(id) ? [] : (drawnAs(id, restOf(id), true) ?? [])))
       .concat(frameNames(), floating().map(inWorld))
-  // The toolbar stays in reach: right of the tool rail, under the top bar, in the window and clear of the inspector.
-  const toolbarRoom = (): Rect => {
-    const panel = rootRef.current?.querySelector<HTMLElement>(':scope > .inspector')
-    const rests = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
-    return clearOfPanel(view.viewport, TOOLBAR_EDGE, rests ?? null)
-  }
+  const toolbarRoom = (): Rect => roomOf(rootRef.current, view)
   // The window less all that floats over it, where an agent's pictures go (viewReport).
   const freeArea = (): Rect => freeOf(toolbarRoom(), floating())
   const focusCard = inFocus && focus.choice ? focus.groups[focus.choice.group]?.cards[focus.choice.card] : undefined
@@ -689,6 +704,19 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       view.insets.inspector = false
     }
   }, [view, inspectorOpen])
+  // A text written in past the room's foot brings its foot, where the line being written is, back into the room as it
+  // grows, at once: a glide would trail behind the typing.
+  useLayoutEffect(() => {
+    const card = growing && drawnCards.get(growing.id)
+    if (!card) return
+    const el = worldRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(card.node.id)}"]`) ?? null
+    const box = drawnBox(el, card.rect, tiers.of(card.node.id) ?? 'full')
+    const { camera } = view
+    const shown = { ...toScreen(camera, box), w: box.w * camera.z, h: box.h * camera.z }
+    const moved = keepInView(camera, shown, roomOf(rootRef.current, view))
+    // Set even where it already is, the camera would cut short a glide under way.
+    if (moved !== camera) view.setCamera(moved)
+  }, [growing, drawnCards, tiers, view])
   const one = solo ?? soloCard
   const toolbar =
     gesture || !selectionShown ? null : one ? (

@@ -50,6 +50,16 @@ function apart(from: Camera, to: Camera, view: Viewport): boolean {
   return Math.abs(a.x - b.x) * to.z >= view.w / 2 || Math.abs(a.y - b.y) * to.z >= view.h / 2
 }
 
+/**
+ * `camera` moved up by as far as `shown`, a box on screen, runs past the foot of `room`, and not zoomed: what grows
+ * downwards as it is written in, as a text does, keeps the line being written in sight. Moved at once, not glided, as
+ * each keystroke moves it a line's height at most.
+ */
+export function keepInView(camera: Camera, shown: Rect, room: Rect): Camera {
+  const past = shown.y + shown.h - (room.y + room.h)
+  return past > 0 ? { ...camera, y: camera.y - past } : camera
+}
+
 const contains = (r: Rect, p: { x: number; y: number }) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
 
 const distance = (r: Rect, p: { x: number; y: number }) =>

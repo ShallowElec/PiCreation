@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Camera, Rect } from './camera'
 import { orderGroups } from './geometry'
-import { HISTORY_LIMIT, Navigation, SETTLE_MS, type NavigableView } from './navigation'
+import { HISTORY_LIMIT, keepInView, Navigation, SETTLE_MS, type NavigableView } from './navigation'
 
 /**
  * A view which records what it was asked to do. Its glides land at once, or with `later` stop halfway until `land()`,
@@ -102,6 +102,12 @@ it('a fit shows what it goes to right of a panel open at the left edge', () => {
   nav.goTo(A)
   const z = view.camera.z
   expect({ left: view.camera.x + A.x * z, right: view.camera.x + (A.x + A.w) * z }).toEqual({ left: 580, right: 880 })
+})
+
+it('a text grown 100 px past the room’s foot moves the camera up by 100, at the same zoom', () => {
+  const camera = { x: 40, y: -300, z: 1.5 }
+  const room = { x: 64, y: 56, w: 1528, h: 936 }
+  expect(keepInView(camera, { x: 600, y: 800, w: 320, h: 292 }, room)).toEqual({ x: 40, y: -400, z: 1.5 })
 })
 
 // The search panel reaches to x 444; a hit is shown with 200 px round it and the inspector opening, 336 px wide.

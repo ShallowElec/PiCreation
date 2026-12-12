@@ -12,9 +12,10 @@ import { ModelMenu, recipeRows } from './ModelPicker'
 import { CompareMenu } from './RecipeBar'
 
 // The page in a browser, which has no shell: the page's modules read the location at import. React checks the window
-// for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens on the
+// window for Escape.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -128,6 +129,35 @@ it('the menu of what a card lacks, opened by its run button near the inspector, 
   const drawn = box(at.x, top, at.x + menu.width, top + menu.height)
   const meets = (a: typeof drawn, b: typeof drawn) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
   expect({ run: meets(drawn, run), inspector: meets(drawn, inspector) }).toEqual({ run: false, inspector: false })
+})
+
+it('a wide chip on a card opens its menu clear of the inspector beside the card', async () => {
+  // A card selected in a window 1600 × 900 whose inspector starts at x 1260, with its 运行于 chip in its control row.
+  const rect = (left: number, top: number, right: number, bottom: number) => ({
+    ...box(left, top, right, bottom),
+    width: right - left,
+    height: bottom - top,
+  })
+  const inspector = { getBoundingClientRect: () => rect(1260, 60, 1580, 880) }
+  const canvas = { querySelector: (query: string) => (query === ':scope > .inspector' ? inspector : null) }
+  const card = { getBoundingClientRect: () => rect(800, 300, 1120, 860), closest: (query: string) => (query === '.canvas' ? canvas : null) }
+  const page = mount(null)
+  // The fake page lays nothing out: the chip's parts sit in the card's row, and the menu takes a wide menu's size.
+  const make = document.createElement
+  document.createElement = ((tag: string) => {
+    const made = make(tag)
+    if (tag === 'span')
+      Object.assign(made, {
+        closest: (query: string) => (query.split(', ').includes('.card2d') ? card : null),
+        getBoundingClientRect: () => rect(900, 800, 1000, 826),
+      })
+    if (tag === 'div') Object.assign(made, { offsetWidth: MENU.width, scrollHeight: MENU.height })
+    return made
+  }) as typeof document.createElement
+  page.show(createElement(Chip, { label: '演示引擎', wide: true, children: () => '本机' }))
+  await page.click('演示引擎')
+  const left = parseFloat(String(page.styleOf('menu')?.left))
+  expect(left + MENU.width).toBeLessThanOrEqual(1260)
 })
 
 it('a row of choices is one stop for Tab, on the choice picked, and is read out by its name', () => {
