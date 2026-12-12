@@ -27,15 +27,15 @@ const RATIO_TOLERANCE = 1e-3
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
 /**
- * The ratios a crop can be held to: width over height, of the picture's own (`aspect`) for 原图; null for 自由. Each is
- * by its name, as the panel shows it.
+ * The ratios a crop can be held to: width over height, of the picture's own (`aspect`) for 原比例; null for 自由. Each
+ * is by its name, as the panel shows it.
  */
 const RATIOS: { name: string; of(aspect: number): number | null }[] = [
   { name: '自由', of: () => null },
   { name: '1:1', of: () => 1 },
   { name: '4:3', of: () => 4 / 3 },
   { name: '16:9', of: () => 16 / 9 },
-  { name: '原图', of: (aspect) => aspect },
+  { name: '原比例', of: (aspect) => aspect },
 ]
 
 // The ratio chosen is the tool's, as the mask's brush size is: the panel chooses it, the frame on the picture holds it.
@@ -147,18 +147,22 @@ export function draggedCrop(
 }
 
 /**
- * Crop `c` (the whole picture when there is none) of a picture `aspect` wide for each unit high, held to `ratio` (width
- * over height, in pixels), as a change to `c` that `settle` leaves: `c` itself when it has that ratio already, else the
- * largest crop of it that `c` holds, about its middle, so choosing a ratio never brings back what was cropped away.
+ * The largest crop of `ratio` (width over height, in pixels) in the whole of a picture `aspect` wide for each unit high,
+ * centred on crop `c`'s middle (the picture's, for none) and kept inside the picture, as a change to `c` that `settle`
+ * leaves. It is cut from the whole picture rather than from `c`, as ratio presets in image editors are, so trying one
+ * ratio after another never shrinks the crop step by step, and the picture's own ratio gives the whole picture back.
  */
 export function fitRatio(c: Crop | null, ratio: number, aspect: number): Crop | null {
   const { x, y, w, h } = c ?? WHOLE
   // In the units the ratio is in: the picture's height is 1, its width `aspect`.
-  const [boxW, boxH] = [w * aspect, h]
-  if (Math.abs(boxW / boxH / ratio - 1) < RATIO_TOLERANCE) return c
-  const width = Math.min(boxW, boxH * ratio)
-  const height = width / ratio
-  return settle(c, { x: x + (w - width / aspect) / 2, y: y + (h - height) / 2, w: width / aspect, h: height })
+  const width = Math.min(aspect, ratio)
+  const [share, height] = [width / aspect, width / ratio]
+  return settle(c, {
+    x: clamp(x + w / 2 - share / 2, 0, 1 - share),
+    y: clamp(y + h / 2 - height / 2, 0, 1 - height),
+    w: share,
+    h: height,
+  })
 }
 
 /**
@@ -240,8 +244,8 @@ export function CropFrame({
 
 /**
  * The ratios to hold a crop to, for a picture `input` pixels in size: choosing one other than 自由 makes the crop the
- * largest of it around the crop's middle, as one change. With no size known nothing can be cut to a ratio, so only
- * 自由 shows chosen.
+ * largest of it in the whole picture around the crop's middle (`fitRatio`), as one change. With no size known nothing
+ * can be cut to a ratio, so only 自由 shows chosen.
  */
 export function CropRatios({
   crop,

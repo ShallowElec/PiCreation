@@ -25,15 +25,26 @@ it.each([
 })
 
 it.each([
-  ['the crop there is, about its middle', crop(0.6, 0, 0.4, 1), crop(0.6, 0.1, 0.4, 0.8)],
-  ['the whole picture, with no crop', null, crop(0.25, 0, 0.5, 1)],
-])('a ratio chosen makes the largest crop of it inside %s', (_, from, to) => {
+  ['the crop there is', crop(0.2, 0.2, 0.2, 0.4), crop(0.05, 0, 0.5, 1)],
+  ['the crop there is, kept inside the picture', crop(0.6, 0, 0.4, 1), crop(0.5, 0, 0.5, 1)],
+  ['the picture’s middle, with no crop', null, crop(0.25, 0, 0.5, 1)],
+])('a ratio chosen makes the largest crop of it in the whole picture, about %s', (_, from, to) => {
   expect(rounded(fitRatio(from, 1, 2)!)).toEqual(to)
 })
 
-it('a ratio the crop already has keeps the crop', () => {
-  const square = crop(0.2, 0.1, 0.5, 0.5)
-  expect(fitRatio(square, 1, 1)).toBe(square)
+it('ratios chosen one after another each cut from the whole picture, not from the crop before', () => {
+  // A square picture 1536 pixels a side, cropped to 16:9 across its middle.
+  const pixels = (c: Crop | null) => c && [Math.round(c.w * 1536), Math.round(c.h * 1536)]
+  const wide = crop(0, (1 - 9 / 16) / 2, 1, 9 / 16)
+  const fourThree = fitRatio(wide, 4 / 3, 1)
+  expect(pixels(fourThree)).toEqual([1536, 1152])
+  // 1:1 and 原比例, the picture's own ratio, are the whole picture here, which is no crop.
+  expect(fitRatio(fourThree, 1, 1)).toBeNull()
+})
+
+it('a ratio the crop already has at its largest keeps the crop', () => {
+  const square = crop(0.5, 0, 0.5, 1)
+  expect(fitRatio(square, 1, 2)).toBe(square)
 })
 
 const kept = crop(0.1, 0.1, 0.5, 0.5)
@@ -58,7 +69,7 @@ it.each([
 })
 
 it.each([
-  ['原图', 2, 2],
+  ['原比例', 2, 2],
   ['16:9 on 1920×1080', 16 / 9, 1920 / 1080],
 ])('a ratio the whole picture already has leaves no crop: %s', (_, ratio, aspect) => {
   expect(fitRatio(null, ratio, aspect)).toBeNull()
