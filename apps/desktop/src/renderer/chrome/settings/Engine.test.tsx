@@ -439,6 +439,12 @@ it('a runtime this machine cannot run says 不支持, with why on hover, and the
   expect([shown.text().includes('CUDA 12'), shown.text().includes('没有 NVIDIA 显卡')]).toEqual([true, false])
 })
 
+it('a runtime with a newer version says 可更新 as a state pill, whose tip names the version', () => {
+  const shown = runtimesPlace({ 甲: [], 乙: [] }, [{ id: 'spare-lib', name: '备用库', state: 'update', latest: '2.0' }])
+  const pill = shown.tagged('span').find((a) => a['data-tip'] === '可更新至 2.0')
+  expect([pill?.class?.split(' ').includes('ui-status'), shown.text().includes('可更新至')]).toEqual([true, false])
+})
+
 it('removing a runtime under one engine names the other engine that uses it before it is removed', async () => {
   const removed = vi.spyOn(api, 'componentRemove').mockResolvedValue(undefined)
   const shown = runtimesPlace({ 甲: ['shared-lib'], 乙: ['shared-lib'] }, [{ id: 'shared-lib', name: '共用库' }], 'absent')
@@ -542,6 +548,18 @@ it.each<[string, Partial<BackendSummary>]>([
   ['the kernel is checking the key of', { checking: true }],
 ])('a platform %s does not say it can run its models', (_, b) => {
   expect(platformWith(b).text()).not.toContain('可运行')
+})
+
+it('a platform whose catalog the kernel refused says why under 不支持, and neither 未验证 nor what it could run', () => {
+  const problem = '模型「X」的质量「fast」没有对应的级别：插件要在 levels 里把它对应到 极速、标准、高 或 最高'
+  const shown = platformWith({ ready: false, problem, modelCount: 0, key: { state: 'unknown' } })
+  const tips = shown.tagged('span').map((a) => a['data-tip'])
+  expect({
+    said: shown.text().includes(problem),
+    tip: tips.includes(`不支持：${problem}`),
+    unchecked: shown.text().includes('未验证'),
+    runs: shown.text().includes('可运行'),
+  }).toEqual({ said: true, tip: true, unchecked: false, runs: false })
 })
 
 it('a key check that cannot reach the platform says so, though the card still shows the refusal it had', async () => {

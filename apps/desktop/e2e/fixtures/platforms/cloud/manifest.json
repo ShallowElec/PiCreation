@@ -8,7 +8,12 @@
   "contributes": {
     "backends": [{ "id": "test-cloud", "name": "测试平台" }],
     "credentials": {
-      "apiKey": { "type": "secret", "title": "API 密钥", "description": "测试用：以 good- 开头的密钥有效。" }
+      "apiKey": {
+        "type": "secret",
+        "title": "API 密钥",
+        "description": "测试用：以 good- 开头的密钥有效。",
+        "getKeyUrl": "https://example.com/keys"
+      }
     }
   }
 }

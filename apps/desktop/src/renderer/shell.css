@@ -3961,6 +3961,11 @@ input.number {
   margin-top: 0;
 }
 
+/* A saved key's buttons stay under the platform's words, where the field for a new key stands. */
+.engine-card.platform .engine-actions {
+  margin-top: 0;
+}
+
 /* The download's size, beside 安装 on the pill's own colour, a step quieter. */
 .engine-install .ui-mono {
   opacity: 0.7;
@@ -6972,6 +6977,14 @@ body:has(.deliver-card) .first-run {
   width: 100%;
 }
 
+/* A way alone, as a member's cloud, keeps a card's width in the middle rather than a band across the window. */
+.first-run-paths > :only-child {
+  justify-self: center;
+  width: 100%;
+  max-width: 420px;
+  box-sizing: border-box;
+}
+
 .first-run-path {
   display: flex;
   flex-direction: column;
@@ -7085,23 +7098,20 @@ body:has(.deliver-card) .first-run {
   min-width: 6em;
 }
 
+/*
+ * The icon buttons' own round hit areas already space their icons, so they sit close: a saved key's row, its state, two
+ * icons and 获取密钥 stays on one line in the cloud way's card at three cards a row.
+ */
 .first-run-row-end {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 2px;
   margin-left: auto;
 }
 
-/*
- * 清除密钥 keeps the room of the 确认清除 and 取消 it turns into, so 更换密钥 beside them does not move. The room is at
- * least theirs, never at most: in a wider font they push the row's end out rather than run into 获取密钥, which stays
- * the row's gap away from 取消.
- */
-.first-run-clear {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: calc(6em + 10px);
+/* Text links have no hit-area padding of their own: 确认清除 and 取消 keep a link's usual 10px apart, not one string. */
+.first-run-row-end > .link + .link {
+  margin-left: 8px;
 }
 
 button.first-run-row {

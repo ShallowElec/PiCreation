@@ -795,6 +795,25 @@ describe('Backends', () => {
     })
   })
 
+  it('logs why a catalog was refused under its plugin once, however often the plugin reports it again', () => {
+    const logged: [string, string][] = []
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+      undefined,
+      undefined,
+      OWNER,
+      (plugin, message) => logged.push([plugin, message]),
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
+    const empty = { capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    const report = () => backends.catalog('local', { ready: true, models: [{ id: 'x', name: 'X', tiers: ['fast'] }], ...empty })
+    report()
+    report()
+    expect(logged.map(([plugin, message]) => [plugin, message.includes('「fast」')])).toEqual([['p', true]])
+  })
+
   it.each([
     ['lacks only a model', { problem: '没有模型', noModels: true as const }, true],
     ['did not start', { problem: '引擎启动超时' }, undefined],

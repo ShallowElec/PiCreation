@@ -73,3 +73,15 @@ it('a delete that fails is asked to be confirmed again', async () => {
   await rows.click('确认删除')
   expect(rows.said()).toEqual(['修复', '删除'])
 })
+
+it.each([
+  ['absent', '未安装'],
+  ['ready', '可用'],
+  ['failed', '安装失败'],
+] as const)('an environment %s says how it stands as a state pill, %s, and a failure’s reason under it', (state, word) => {
+  const html = renderToStaticMarkup(<EnvRows envs={[env(state, false)]} plugins={[]} />)
+  const pills = [...html.matchAll(/<span class="ui-chip ui-status[^"]*"[^>]*>(.*?)<\/span><\/span>/g)].map((m) =>
+    m[1]?.replace(/<[^>]*>/g, ''),
+  )
+  expect({ pills, reason: html.includes('<small class="bad">下载中断</small>') }).toEqual({ pills: [word], reason: state === 'failed' })
+})

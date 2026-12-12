@@ -3,22 +3,24 @@ import { useState, type ReactNode } from 'react'
 import type { EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { Again, Close, Download, IconButton, Trash, Undo } from '../../icons'
-import { Chip } from '../../ui/labels'
+import { BLOCKED, Chip, Status, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 
-function said(env: EnvInfo): string {
-  switch (env.state) {
-    case 'absent':
-      return '未安装'
-    case 'installing':
-      return '安装中'
-    case 'ready':
-      return '可用'
-    case 'outdated':
-      return '可更新'
-    case 'failed':
-      return ['失败', env.problem].filter(Boolean).join('：')
-  }
+/** How an environment stands, as its dot's colour, here and on its engine's card. */
+export const ENV_TONE: Record<EnvInfo['state'], Tone> = {
+  ready: 'ok',
+  installing: 'info',
+  outdated: 'warn',
+  failed: 'danger',
+  absent: 'neutral',
+}
+
+const ENV_WORD: Record<EnvInfo['state'], string> = {
+  absent: BLOCKED.uninstalled,
+  installing: '安装中',
+  ready: '可用',
+  outdated: '可更新',
+  failed: '安装失败',
 }
 
 /**
@@ -40,9 +42,10 @@ function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string | undefined }) {
         <span className="library-name">
           {env.name}
           {plugin && <Chip>{plugin}</Chip>}
+          <Status tone={ENV_TONE[state]}>{ENV_WORD[state]}</Status>
         </span>
         {env.note && <small>{env.note}</small>}
-        <small className={state === 'failed' ? 'bad' : ''}>{said(env)}</small>
+        {state === 'failed' && env.problem && <small className="bad">{env.problem}</small>}
         {state === 'installing' && (
           <Meter
             value={env.progress?.fraction ?? 0}

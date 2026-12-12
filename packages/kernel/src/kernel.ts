@@ -548,6 +548,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
     // On a server a call that names no one is no one's, and signs in with no one's keys.
     options.principalHeader ? undefined : OWNER,
+    (plugin, message) => logs.add(plugin, 'error', message),
   )
   const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
   /**

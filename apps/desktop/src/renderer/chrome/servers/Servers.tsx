@@ -23,7 +23,7 @@ import { IconButton, Machine, Terminal, Trash } from '../../icons'
 import { backToLocal, servers } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
-import { Switch } from '../../ui/inputs'
+import { SecretInput, Switch } from '../../ui/inputs'
 import { Chip, Stat, Status, type Tone } from '../../ui/labels'
 import { Problem } from '../settings/Machines'
 import { Group, Row } from '../settings/primitives'
@@ -459,14 +459,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
             <label className="add-input">
               <span className="add-field-label">密码</span>
               <span className="add-input-box">
-                <input
-                  type="password"
-                  value={password}
-                  placeholder="未装密钥时填写"
-                  autoComplete="off"
-                  disabled={busy}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
+                <SecretInput value={password} placeholder="未装密钥时填写" disabled={busy} onChange={(e) => setPassword(e.target.value)} />
                 <Chip>只用一次</Chip>
               </span>
             </label>
