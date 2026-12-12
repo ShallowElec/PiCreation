@@ -478,6 +478,12 @@ export function runBlocker(doc: ProjectDocument, node: string): string | null {
   const nameOf = (input: { node: string }) => readImage(doc.nodes[input.node])?.name ?? '?'
   const misplaced = inputs.find((i) => !rolesFor(output).includes(i.role))
   if (misplaced) return `「${nameOf(misplaced)}」不能作${outputName[output]}的${roleName[misplaced.role]}：改接或断开`
+  return inputBlocker(doc, inputs)
+}
+
+/** Why a run cannot send `inputs`: one whose source shows nothing yet, or something that is not a picture; else null. */
+export function inputBlocker(doc: ProjectDocument, inputs: readonly { node: string; asset: string | null }[]): string | null {
+  const nameOf = (input: { node: string }) => readImage(doc.nodes[input.node])?.name ?? '?'
   const missing = inputs.find((i) => i.asset === null)
   if (missing) return `输入「${nameOf(missing)}」还没有图片`
   const moving = inputs.find((i) => i.asset !== null && !isPictureAsset(i.asset))

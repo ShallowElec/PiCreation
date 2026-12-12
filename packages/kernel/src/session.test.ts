@@ -346,8 +346,8 @@ describe('Session', () => {
   })
 
   /** Picture `a`, already made once, and picture `b`, which uses it as 参考. */
-  async function chained() {
-    const opened = await open()
+  async function chained(using = backends) {
+    const opened = await open(APP_NODE_TYPES, using)
     const { session, create, idle } = opened
     const a = create(params({ count: 1 }))
     const b = create(params({ count: 1, prompt: '灯塔下的船' }))
@@ -376,6 +376,47 @@ describe('Session', () => {
     session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { prompt: '雨中的船' } } }, undefined)
     await idle()
     expect(freshness(session.bus.document, b)).toBe('stale-recipe')
+  })
+
+  it('sends a picture the lines it was queued with and their price, and leaves it changed in its inputs, when a 底图 is connected while it waits', async () => {
+    /** The roles each run sent; a run with a 底图 costs ¥1 a picture, one without ¥0.2. */
+    const sent: string[][] = []
+    const runner = backends.runner(() => null)
+    const pricedByRole: SessionBackends = {
+      ...backends,
+      runner: () => ({
+        generate: (job, hooks) => {
+          sent.push(job.inputs.map((i) => i.role))
+          const cost = yuan(job.inputs.some((i) => i.role === 'init') ? 1 : 0.2)
+          return runner.generate(job, { ...hooks, made: (index, made) => hooks.made(index, { ...made, cost }) })
+        },
+      }),
+    }
+    const { session, idle, create, a, b, made } = await chained(pricedByRole)
+    const base = create({ ...params({ count: 1 }), name: '底图', results: [{ asset: await photo(session), width: 40, height: 30 }] })
+    session.generate([a, b])
+    session.execute({ command: 'edge.connect', args: { from: { node: base, port: 'image' }, to: { node: b, port: 'init' } } }, undefined)
+    await idle()
+    expect({ sent: sent.at(-1), cost: made(b)?.cost, freshness: freshness(session.bus.document, b) }).toEqual({
+      sent: ['reference'],
+      cost: yuan(0.2),
+      freshness: 'stale-inputs',
+    })
+  })
+
+  it('fails a picture whose input shows something that is not a picture by the time its run starts', async () => {
+    const { session, idle, create, a, b } = await chained()
+    const video = { kind: 'video' as const, asset: `${'1'.repeat(64)}.mp4`, width: 40, height: 30, duration: 5, fps: 24 }
+    const poster = { ...params({ count: 1 }), name: '海报', results: [{ asset: await photo(session), width: 40, height: 30 }, video] }
+    const source = create(poster)
+    session.execute(
+      { command: 'edge.connect', args: { from: { node: source, port: 'image' }, to: { node: b, port: 'control' } } },
+      undefined,
+    )
+    session.generate([a, b])
+    session.execute({ command: 'image.setCurrent', args: { id: source, index: 1 } }, undefined)
+    await idle()
+    expect(session.runs.states()).toEqual([{ node: b, state: 'failed', kind: 'generate', message: '输入「海报」不是图片' }])
   })
 
   it('lists the failure of a picture that waited for a new picture of the one it uses', async () => {

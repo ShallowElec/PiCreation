@@ -13,6 +13,7 @@ import type { ObjectPoint } from './shared/calls/document'
 import {
   currentInputs,
   currentResult,
+  inputBlocker,
   inputEdges,
   isPictureAsset,
   kindOf,
@@ -21,6 +22,7 @@ import {
   readImage,
   runBlocker,
   runRecipe,
+  shownResult,
   stepChain,
   sumCosts,
   type ImageParams,
@@ -645,21 +647,29 @@ export class Session {
   /**
    * Makes a job's pictures from where `kept` got to, keeping each step on disk, and adds them to its node at the end;
    * then runs the node's edit steps that are on (`generate`), with what is left of `weighed` once the pictures are paid.
-   * A `fresh` run, one just queued, reads its inputs again as it starts and tells the queue so (`RunQueue.madeFrom`); one
-   * picked up after a restart keeps its job.
+   * A `fresh` run, one just queued, reads again as it starts the pictures its inputs show and tells the queue so
+   * (`RunQueue.madeFrom`), failing when one is no longer a picture; one picked up after a restart keeps its job.
    */
   #generate(start: KeptRun, weighed: Cost[] = [], fresh = false): Run {
     let kept = start
     const run: Run = async (signal, progress, preview) => {
-      // A run ahead of it in the queue may have made a new picture it uses. Its recipe stays as queued: the budget gate
-      // weighed that, and an edit made while it waited leaves its result out of date (runs.ts).
+      // A run ahead of it in the queue may have made a new picture it uses, so each input takes what its source shows
+      // now. Its recipe and its lines stay as queued: the budget gate weighed them and the queue checked their roles, and
+      // a line or an edit changed while it waited leaves its result out of date (runs.ts).
       if (fresh) {
         const doc = this.bus.document
-        const { node, recipe } = kept.job
-        kept = { ...kept, job: { ...kept.job, inputs: usedInputs(doc, node) } }
-        this.#keep(kept)
+        const { recipe, inputs: queued } = kept.job
+        const inputs = queued.map((i) => {
+          const source = readImage(doc.nodes[i.node])
+          const result = source && shownResult(source)
+          return { ...i, asset: result ? result.asset : null }
+        })
         // As `madeNow` puts it, so a failure holds while the node is made from the recipe sent and the inputs read.
-        this.runs.madeFrom(run, madeFrom(recipe, currentInputs(doc, node)))
+        this.runs.madeFrom(run, madeFrom(recipe, inputs))
+        const blocker = inputBlocker(doc, inputs)
+        if (blocker) throw new Error(blocker)
+        kept = { ...kept, job: { ...kept.job, inputs: inputs.filter((i): i is Input => i.asset !== null) } }
+        this.#keep(kept)
       }
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.

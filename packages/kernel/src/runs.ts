@@ -1,8 +1,8 @@
 /**
- * The run queue: one run at a time, in the order asked. A run takes its node's recipe as it is when it is queued, so
- * editing a node while it waits makes the result arrive already out of date, which is what happened; a generation takes
- * its inputs as they are when it starts, so a picture queued after the ones it uses reads what their runs made, and says
- * so (`madeFrom`).
+ * The run queue: one run at a time, in the order asked. A run takes its node's recipe and inputs as they are when it is
+ * queued, so editing a node or its lines while it waits makes the result arrive already out of date, which is what
+ * happened; a generation takes the picture each input shows when it starts, so a picture queued after the ones it uses
+ * reads what their runs made, and says so (`madeFrom`).
  */
 import { equal, type Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
