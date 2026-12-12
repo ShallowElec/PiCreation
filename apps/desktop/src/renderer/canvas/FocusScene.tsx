@@ -170,7 +170,7 @@ export function focusKeysOf(focus: FocusView, { mayEdit, edit }: { mayEdit: bool
  * inspector's foot says only what a run takes. In its place, a run that waits or is under way is cancelled by a button
  * that says so, as the view has the room. A run that waits on where it runs opens the inspector's 运行于 chooser, as the
  * inspector's own button did; one that lacks a file or plugin opens its 缺 N 项 menu, as the run key does while the view
- * is `open`. A failed run says why above it (FocusFailed).
+ * is `open`. A failed run says why beside it (FocusFailed).
  */
 function FocusRun({
   store,
@@ -216,8 +216,8 @@ function FocusRun({
 
 /**
  * Why picture `id`'s run failed, in one line under its picture in the focus view, the whole of it in the tip; the
- * inspector's 状态 says it at length. A failed generation's 重试 is the run button under it (runLabel); a failure of the
- * edit steps is retried here, by running the steps alone, on a page that may run.
+ * inspector's 状态 says it at length. A failed generation's 重试 is the run button beside it (runLabel); a failure of
+ * the edit steps is retried here, by running the steps alone, on a page that may run.
  */
 function FocusFailed({ id, run, mayRun }: { id: string; run: Extract<RunState, { state: 'failed' }>; mayRun: boolean }) {
   return (

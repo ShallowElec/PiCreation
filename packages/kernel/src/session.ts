@@ -193,6 +193,10 @@ export class Session {
         return run
       },
       madeFrom: (node) => madeNow(this.bus.document, node),
+      steps: (node) => {
+        const p = readImage(this.bus.document.nodes[node])
+        return p ? stepChain(p) : []
+      },
       changed: open((runs) => {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
