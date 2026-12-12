@@ -275,6 +275,7 @@ export class ModelLibrary {
   #timer: NodeJS.Timeout | undefined
   #saving = Promise.resolve()
   #closed = false
+  readonly #folders: boolean
 
   constructor(
     file: string,
@@ -284,7 +285,13 @@ export class ModelLibrary {
     contributions: Pick<Contributions, 'list'>,
     /** Whether files of a model folder are still downloading; such a folder is left out until they are all there. */
     pending: (folder: string) => boolean = () => false,
+    /**
+     * With `folders: false`, a library of no folder of its own, as a kernel on a server's worker has: the worker holds
+     * the models, and its pages are not told where on the server the kernel keeps its data.
+     */
+    { folders = true }: { folders?: boolean } = {},
   ) {
+    this.#folders = folders
     this.#contributions = contributions
     this.#pending = pending
     this.#families = this.#familyOrder()
@@ -317,16 +324,15 @@ export class ModelLibrary {
   state(): ModelsState {
     const count = (path: string) => this.#seen.filter((s) => inside(s.path, path)).length
     const scanned = this.#seen.length > 0 || !this.#scanning
+    const folders = this.#folders ? [{ path: this.dir, own: true as const }, ...this.#saved.imports] : []
     return {
       models: this.#all,
-      folders: [
-        ...[{ path: this.dir, own: true as const }, ...this.#saved.imports].map((i): ModelFolder => ({
-          ...i,
-          ...(scanned ? { count: count(i.path) } : {}),
-          ...(this.#missing.has(i.path) ? { problem: MISSING } : {}),
-        })),
-      ],
-      found: this.#found.filter((f) => !this.#saved.imports.some((i) => inside(f.path, i.path))),
+      folders: folders.map((i): ModelFolder => ({
+        ...i,
+        ...(scanned ? { count: count(i.path) } : {}),
+        ...(this.#missing.has(i.path) ? { problem: MISSING } : {}),
+      })),
+      found: this.#folders ? this.#found.filter((f) => !this.#saved.imports.some((i) => inside(f.path, i.path))) : [],
       busy: this.#scanning || this.#hashing !== null,
     }
   }

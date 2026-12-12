@@ -4,7 +4,7 @@
  * any other tool would write it.
  */
 import type { Choice } from '@picreation/plugin-api'
-import { entryFor, type LibraryEntry } from './models'
+import { entryOf, type LibraryEntry } from './models'
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u
 
@@ -67,10 +67,13 @@ export function dropTriggers(prompt: string, words: readonly string[]): string {
   return text
 }
 
-/** The trigger words the library's card gives LoRA `id`, found through the file its backend runs it from. */
+/**
+ * The trigger words the library's card gives LoRA `id`, found by its hash first: a member's page on a server has no
+ * file of the server's, only the hash.
+ */
 export function loraTriggers(loras: readonly Choice[], library: LibraryEntry[], id: string): string[] {
-  const file = loras.find((l) => l.id === id)?.file
-  return (file === undefined ? undefined : entryFor(library, file)?.card.triggerWords) ?? []
+  const choice = loras.find((l) => l.id === id)
+  return (choice && entryOf(choice, library)?.card.triggerWords) ?? []
 }
 
 /** Every trigger word of the LoRAs a recipe `uses`, once each, in their order. */

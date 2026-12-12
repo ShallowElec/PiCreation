@@ -660,6 +660,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (message) => logs.add('kernel', 'warn', message),
     contributions,
     (folder) => queue.pending(folder),
+    { folders: !clientOf },
   )
   const updates = new SiteUpdates({
     file: join(dataDir, 'site-updates.json'),

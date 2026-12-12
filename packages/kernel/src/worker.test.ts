@@ -15,10 +15,14 @@ import { useProxy } from './download'
 import { GatewayLink } from './gatewayLink'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
-import type { BackendInfo, ServerInfo, Session } from './shared/api'
+import { extract } from './extract'
+import { isFor, isPersonChannel } from './personal'
+import { CHANNELS, EVENTS, type BackendInfo, type ServerInfo, type Session } from './shared/api'
+import { defaultRecipe, IMAGE, readImage } from './shared/image'
 import type { PendingAsk } from './shared/ask'
 import type { FirstRunInfo } from './shared/firstRun'
 import type { ModelDownloadResult, SiteStep } from './shared/sites'
+import type { ModelsPage, ModelsState } from './shared/models'
 import { ROLES, type Principal } from './shared/auth'
 import {
   ACCOUNT_HEADER,
@@ -1090,6 +1094,151 @@ it('tells an owner’s page of the worker’s models as they change, and a membe
     expect(member).not.toContain(join(elsewhere, 'told.safetensors'))
   })
 })
+
+it('tells a member’s page of no model folder, though the kernel has a data folder on the server, and an owner’s page of the worker’s', async () => {
+  const elsewhere = await mkdtemp(join(dir, 'models-'))
+  await writeFile(join(elsewhere, 'foldered.safetensors'), 'weights of a folder')
+  await onServer(async (kernel) => {
+    const heard: ModelsState[] = []
+    kernel.on('models', (models) => heard.push(models), MEMBER_PAGE)
+    await kernel.dispatch('importModels', [[join(elsewhere, 'foldered.safetensors')]], { principal: OWNER_PAGE })
+    await vi.waitFor(() => expect(heard.length).toBeGreaterThan(0))
+    const { models } = (await kernel.dispatch('session', [], { principal: MEMBER_PAGE })) as Session
+    const page = (await kernel.dispatch('queryModels', [{}], { principal: MEMBER_PAGE })) as ModelsPage
+    expect([...heard, models].map(({ folders, found }) => ({ folders, found }))).toEqual(
+      [...heard, models].map(() => ({ folders: [], found: [] })),
+    )
+    expect(page.disk.folders).toEqual({})
+    await vi.waitFor(async () =>
+      expect(((await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session).models.folders.map((f) => f.path)).toContain(
+        join(elsewhere, 'foldered.safetensors'),
+      ),
+    )
+  })
+})
+
+it(
+  'lets no path of the server’s reach a member’s page that runs a workflow with a VAE and a ControlNet, nor an export of theirs',
+  // A worker, its plugin's process and a kernel on it start one after the other.
+  { timeout: 30_000 },
+  async () => {
+    // Where a server keeps its data, often in its owner's home folder: nothing a member gets may say where.
+    const root = await mkdtemp(join(tmpdir(), 'home-owner-'))
+    const plugins = await mkdtemp(join(dir, 'library-plugins-'))
+    await symlink(fileURLToPath(new URL('../test/fixtures/library-engine', import.meta.url)), join(plugins, 'library-engine'))
+    const data = join(root, 'worker')
+    await mkdir(join(data, 'models'), { recursive: true })
+    await writeFile(join(data, 'models', 'owned.safetensors'), 'the owner’s weights')
+    const owned = await createKernel({
+      dataDir: data,
+      worker: true,
+      version: '1.2.3',
+      token: TOKEN,
+      pluginDirs: [plugins],
+      fakeBackend: true,
+      allowUnlistedPlugins: true,
+    })
+    const served = await serve(owned, { host: '127.0.0.1', port: 0 })
+    const stops: (() => void)[] = []
+    let kernel: Kernel | undefined
+    try {
+      const { client, token } = await new WorkerClients(data).add('kernel', '项目')
+      await new WorkerClients(data).setAccounts(client.id, ['m'])
+      const own = join(root, 'people', 'm')
+      const member: Principal = { ...MEMBER_PAGE, root: own }
+      await mkdir(own, { recursive: true })
+      kernel = await createKernel({
+        dataDir: join(root, 'kernels', 'k'),
+        projectsDir: join(own, 'projects'),
+        version: '1.2.3',
+        principalHeader: true,
+        clientOf: { url: `http://127.0.0.1:${served.port}`, token },
+      })
+      const on = kernel
+      const as = { principal: member, client: 'tab-m' }
+      // Each channel as the member's event stream sends it (`http.ts`).
+      const heard: unknown[] = []
+      for (const channel of CHANNELS.filter((c) => member.scopes.includes(EVENTS[c].scope)))
+        stops.push(
+          on.on(
+            channel,
+            (payload) => {
+              if (!isFor(channel, payload, member)) return
+              heard.push(isPersonChannel(channel) ? on.personal(channel, payload as never, as) : payload)
+            },
+            member,
+          ),
+        )
+      const session = async () => (await on.dispatch('session', [], as)) as Session
+      const execute = async (command: string, args: unknown) => {
+        const outcome = (await on.dispatch('execute', [{ command, args }], as)) as { ok: boolean; message?: string; result?: unknown }
+        if (!outcome.ok) throw new Error(outcome.message)
+        return outcome.result as { id: string }
+      }
+      const { backend, flow, vae, control } = await vi.waitFor(
+        async () => {
+          const { backend } = await session()
+          const flow = backend.models.find((m) => m.name === 'a')
+          const offers = backend.backends.find((b) => b.id === flow?.backend)?.offers
+          const [vae, control] = [offers?.vaes[0], offers?.controls[0]]
+          if (!flow || !vae || !control) throw new Error('the engine’s choices are not listed yet')
+          return { backend, flow, vae, control }
+        },
+        { timeout: 20_000 },
+      )
+      const asset = await on.importImage(
+        await readFile(fileURLToPath(new URL('../test/fixtures/library-engine/picture.png', import.meta.url))),
+      )
+      const results = [{ asset, width: 1, height: 1 }]
+      const layout = await execute('node.create', {
+        type: IMAGE,
+        position: { x: 0, y: 0 },
+        params: { name: '构图', recipe: null, results, current: 0, size: 100, steps: [], outputs: {} },
+      })
+      const recipe = {
+        ...defaultRecipe({ model: flow.id, tier: 'standard', width: 64, height: 64, count: 1 }, backend, '灯塔'),
+        vae: vae.id,
+        control: { adapter: control.id, kind: 'depth', strength: 1, start: 0, end: 1 },
+      }
+      const picture = await execute('node.create', {
+        type: IMAGE,
+        position: { x: 400, y: 0 },
+        params: { name: '灯塔', recipe, results: [], current: 0, size: 260, steps: [], outputs: {} },
+      })
+      await execute('edge.connect', { from: { node: layout.id, port: 'image' }, to: { node: picture.id, port: 'control' } })
+      await on.dispatch('run', [[picture.id]], as)
+      await vi.waitFor(
+        async () => {
+          const now = await session()
+          const failed = now.runs.find((r) => r.state === 'failed')
+          if (failed) throw new Error(`the run failed: ${failed.message}`)
+          expect(readImage(now.document.nodes[picture.id])?.results).toHaveLength(1)
+        },
+        { timeout: 20_000 },
+      )
+      const { path } = (await on.dispatch('exportProject', [{ folder: own }], as)) as { path: string }
+      await extract(path, join(own, 'unpacked'))
+      const manifest = JSON.parse(await readFile(join(own, 'unpacked', 'picreation-project.json'), 'utf8')) as {
+        models: unknown
+      }
+      const after = await session()
+      const told = JSON.stringify({
+        session: after,
+        heard,
+        models: await on.dispatch('queryModels', [{}], as),
+        document: await readFile(join(after.project.dir, 'project.json'), 'utf8'),
+        exported: manifest.models,
+      }).replaceAll(own, '<the member’s own folder>')
+      expect([told.includes(root), told.includes('/flows/')]).toEqual([false, false])
+    } finally {
+      for (const stop of stops) stop()
+      await kernel?.close()
+      await served.close()
+      await owned.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
 
 it('gives an owner’s page the worker’s plugins and a member’s only those they key themselves, unkeyed', async () => {
   const credentials = { apiKey: { type: 'secret', title: '密钥' } }
