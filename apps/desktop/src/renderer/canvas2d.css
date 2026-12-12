@@ -2506,8 +2506,8 @@ body,
 
 /*
  * One line, as tall as the run button beside it (.card2d-go), so a failure takes no more room under the picture than
- * the button does. Its tip says the whole of it, and the inspector's 状态 says it at length. In a row narrower than
- * its chips, it is cut at its end rather than drawn over the button.
+ * the button does. Its tip says the whole of it, and the inspector's 状态 says it at length. In a row too narrow even for
+ * its 重试 alone, it is cut at its end rather than drawn over the button.
  */
 .focus-reason {
   display: flex;
@@ -2522,6 +2522,18 @@ body,
   color: var(--sr-t1);
   font-size: 13px;
   line-height: 18px;
+}
+
+/*
+ * The 失败 and the words, which give way together, the words first, down to nothing: one box, so that no padding or gap
+ * of theirs is left to push the 重试 (.chip) out of a narrow row. The soft red still says the run failed.
+ */
+.focus-reason-why {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .focus-reason-text {

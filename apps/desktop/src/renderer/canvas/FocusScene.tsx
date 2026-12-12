@@ -221,14 +221,15 @@ function FocusRun({
 /**
  * Why picture `id`'s run failed, in one line under its picture in the focus view, the whole of it in the tip; the
  * inspector's 状态 says it at length. A failed generation's 重试 is the run button beside it (runLabel); a failure of
- * the edit steps is retried here, by running the steps alone, on a page that may run.
+ * the edit steps is retried here, by running the steps alone, on a page that may run. In a narrow row the why gives way
+ * whole, its words and then its 失败, so the 重试 stays.
  */
 function FocusFailed({ id, run, mayRun }: { id: string; run: Extract<RunState, { state: 'failed' }>; mayRun: boolean }) {
   return (
     <span className="focus-reason">
-      <Status tone="danger">失败</Status>
-      <span className="focus-reason-text" data-tip={run.message} aria-description={run.message}>
-        {run.message}
+      <span className="focus-reason-why" data-tip={run.message} aria-description={run.message}>
+        <Status tone="danger">失败</Status>
+        <span className="focus-reason-text">{run.message}</span>
       </span>
       {run.kind === 'steps' && mayRun && (
         <button className="chip" onClick={() => void act.runSteps(id)}>
