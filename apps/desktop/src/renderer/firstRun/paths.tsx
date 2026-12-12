@@ -17,6 +17,7 @@ import { Close, IconButton, Key, Trash } from '../icons'
 import { pasteText } from '../labels'
 import { placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
+import { SecretInput } from '../ui/inputs'
 import { BLOCKED, Chip, CountBadge, Stat, Status, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { licenceLink } from './licence'
@@ -104,15 +105,13 @@ function KeyField({
   }
   return (
     <span className="first-run-key">
-      <input
+      <SecretInput
         ref={field}
-        type={credential.type === 'secret' ? 'password' : 'text'}
+        masked={credential.type === 'secret'}
         value={draft}
         aria-label={`${platform}的${credential.title}`}
         placeholder={stored ? '粘贴新的密钥' : pasteText(credential.title)}
         aria-description={credential.description}
-        autoComplete="off"
-        spellCheck={false}
         disabled={saving}
         onChange={(e) => setDraft(e.currentTarget.value)}
         onPaste={(e) => {
@@ -170,16 +169,22 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   useEffect(() => {
     if (replacing) field.current?.focus()
   }, [replacing])
-  // 清除密钥 is gone once pressed: its 取消 takes the keys, so Escape still reaches the row.
+  // 清除密钥 is gone once pressed: its 取消 takes the keys, so Escape still reaches the row. Taken back, the keys go to
+  // 更换密钥 again, which is drawn only once clearing has ended.
+  const back = useRef(false)
   useEffect(() => {
     if (clearing) keep.current?.focus()
+    else if (back.current) toggle.current?.focus()
+    back.current = false
   }, [clearing])
   const open = state === 'none' || (shown ?? state === 'invalid')
   const stored = state !== 'none'
   const close = () => {
     setShown(false)
-    setClearing(false)
-    toggle.current?.focus()
+    if (clearing) {
+      back.current = true
+      setClearing(false)
+    } else toggle.current?.focus()
   }
   const reason = b.key && 'reason' in b.key ? b.key.reason : undefined
   // While a key is typed in again, the line says where to get one rather than what was wrong with the last.
@@ -211,39 +216,30 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
             {money(b.key.balance)}
           </Stat>
         )}
+        {/* While a clear waits to be confirmed, its two buttons are the row's whole end, so nothing keeps room for them. */}
         <span className="first-run-row-end">
-          {credential && stored && (
+          {credential && clearing ? (
             <>
-              <IconButton
-                ref={toggle}
-                label={open ? '取消' : '更换密钥'}
+              <button
+                className="link bad"
                 onClick={() => {
-                  if (open) close()
-                  else {
-                    setClearing(false)
-                    setShown(true)
-                  }
+                  setClearing(false)
+                  void api.saveCredential(credential.plugin, credential.key, '').catch(act.failed)
                 }}
               >
-                {open ? <Close size={16} /> : <Key />}
-              </IconButton>
-              <span className="first-run-clear">
-                {clearing ? (
-                  <>
-                    <button
-                      className="link bad"
-                      onClick={() => {
-                        setClearing(false)
-                        void api.saveCredential(credential.plugin, credential.key, '').catch(act.failed)
-                      }}
-                    >
-                      确认清除
-                    </button>
-                    <button ref={keep} className="link quiet-link" onClick={close}>
-                      取消
-                    </button>
-                  </>
-                ) : (
+                确认清除
+              </button>
+              <button ref={keep} className="link quiet-link" onClick={close}>
+                取消
+              </button>
+            </>
+          ) : (
+            <>
+              {credential && stored && (
+                <>
+                  <IconButton ref={toggle} label={open ? '取消' : '更换密钥'} onClick={() => (open ? close() : setShown(true))}>
+                    {open ? <Close size={16} /> : <Key />}
+                  </IconButton>
                   <IconButton
                     label="清除密钥"
                     onClick={() => {
@@ -253,11 +249,11 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
                   >
                     <Trash />
                   </IconButton>
-                )}
-              </span>
+                </>
+              )}
+              {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
             </>
           )}
-          {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
         </span>
       </span>
       <p className={`first-run-note first-run-reason${said && b.key?.state === 'invalid' ? ' error' : ''}`}>
@@ -355,7 +351,7 @@ function totalOf(parts: Part[]): number | null | undefined {
   return parts.reduce((sum, p) => sum + (p.bytes ?? 0), 0)
 }
 
-const sizeText = (size: number | null | undefined) => (size === undefined ? '正在读取' : size === null ? '大小未知' : bytes(size))
+const sizeText = (size: number | null | undefined) => (size === undefined ? '读取中' : size === null ? '大小未知' : bytes(size))
 
 /**
  * Why `size` bytes do not fit on the models' disk with `free` bytes left; undefined while they fit, or while the size or

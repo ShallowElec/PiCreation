@@ -8,12 +8,35 @@ import type { BackendSummary, ComponentInfo, Contribution } from '@picreation/ke
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
-import { BLOCKED, blockedTip, Chip, Stat, Status } from '../../ui/labels'
+import { BLOCKED, blockedTip, Chip, Stat, Status, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { EnvRows } from './EnvRows'
 import { bytes, Foot, Group } from './primitives'
 
 type Engine = Pick<BackendSummary, 'id' | 'plugin' | 'name'>
+
+/**
+ * How a shared runtime stands, as its row's state: its dot, its word, and in the tip what the word is too short to say.
+ * One that downloads shows its progress instead.
+ */
+function lookOf(c: ComponentInfo): { tone: Tone; word: string; tip?: string } | undefined {
+  switch (c.state) {
+    case 'system':
+      return { tone: 'ok', word: '本机已安装' }
+    case 'installed':
+      return { tone: 'ok', word: '已下载' }
+    case 'update':
+      return { tone: 'warn', word: '可更新', tip: `可更新至 ${c.latest}` }
+    case 'missing':
+      return c.problem ? { tone: 'danger', word: '检查失败' } : { tone: 'neutral', word: BLOCKED.uninstalled }
+    case 'failed':
+      return { tone: 'danger', word: '安装失败' }
+    case 'unavailable':
+      return { tone: 'neutral', word: BLOCKED.unsupported, tip: blockedTip('unsupported', c.problem) }
+    case 'downloading':
+      return undefined
+  }
+}
 
 /**
  * The engines of the machine the page manages, not in the cloud or on a remote machine, which has a card of its own: this
@@ -43,18 +66,9 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
   // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
   const speed = (downloading && progress?.bytesPerSecond) || undefined
   const onDisk = c.state === 'system' || c.state === 'installed' || c.state === 'update'
-  const said =
-    c.state === 'system'
-      ? '本机已安装'
-      : c.state === 'installed'
-        ? '已下载'
-        : c.state === 'update'
-          ? `可更新至 ${c.latest}`
-          : c.state === 'failed'
-            ? `安装失败：${c.problem ?? ''}`
-            : c.problem
-              ? `检查失败：${c.problem}`
-              : '未安装'
+  const look = lookOf(c)
+  // What went wrong is a sentence of its own under the row, not a tip: an error stays in sight.
+  const problem = c.state === 'failed' || c.state === 'missing' ? c.problem : undefined
   const size = c.state === 'missing' && !c.problem ? c.size : undefined
   const disk = c.state === 'installed' || c.state === 'update' ? c.disk : undefined
   const remove = () => void act.components.remove(c.id).finally(() => setRemoving(false))
@@ -64,19 +78,16 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
         <span className="library-name">
           {c.name}
           {c.cuda !== undefined && <Chip>CUDA {c.cuda}</Chip>}
-          {c.state === 'unavailable' && (
-            <Status tone="neutral" tip={blockedTip('unsupported', c.problem)}>
-              {BLOCKED.unsupported}
+          {look && (
+            <Status tone={look.tone} tip={look.tip}>
+              {look.word}
             </Status>
           )}
         </span>
         <small>{c.purpose}</small>
         {c.licence && <small>{c.licence}</small>}
-        {c.state === 'unavailable' ? null : downloading ? (
-          <Meter value={fraction} progress label="下载中" valueText={`${Math.round(fraction * 100)}%`} />
-        ) : (
-          <small className={c.state === 'failed' || (c.state === 'missing' && c.problem) ? 'bad' : ''}>{said}</small>
-        )}
+        {downloading && <Meter value={fraction} progress label="下载中" valueText={`${Math.round(fraction * 100)}%`} />}
+        {problem && <small className="bad">{problem}</small>}
         {((onDisk && (c.version || c.path)) || size !== undefined || disk !== undefined || speed !== undefined) && (
           <span className="library-facts">
             {onDisk && c.version && (

@@ -4,7 +4,7 @@ import type { GpuState } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
 import * as act from '../../actions'
 import { IconButton, Sweep } from '../../icons'
-import { Status } from '../../ui/labels'
+import { Chip, CountBadge, Status } from '../../ui/labels'
 import { Group } from './primitives'
 
 type Device = GpuState['devices'][number]
@@ -36,6 +36,30 @@ function segmentsOf(device: Device, holders: GpuState['holders'], othersBytes: n
     { key: 'others', label: '其他程序', bytes: others, kind: 'others' },
     { key: 'free', label: '空闲', bytes: left, kind: 'free' },
   ]
+}
+
+/** Below this a program's share is not worth a number: 0.0 GB says nothing. */
+const SHOWN_BYTES = 0.1 * 2 ** 30
+
+/** Another program on the GPU: its processes of one name, how many, and what they hold together when known. */
+interface Program {
+  name: string
+  count: number
+  bytes: number | undefined
+}
+
+/**
+ * The other programs once each by name, with how many processes share it and what they hold together, as one program
+ * often runs as several, a browser or Electron app as a dozen.
+ */
+function byName(others: GpuState['others']): Program[] {
+  const named = new Map<string, Program>()
+  for (const { name, bytes } of others) {
+    const seen = named.get(name)
+    const held = bytes === undefined ? seen?.bytes : (seen?.bytes ?? 0) + bytes
+    named.set(name, { name, count: (seen?.count ?? 0) + 1, bytes: held })
+  }
+  return [...named.values()]
 }
 
 const tone = (i: number) => ({ '--tone': i }) as CSSProperties
@@ -108,7 +132,15 @@ export function GpuPanel({ gpu }: { gpu: GpuState }) {
           <li className="library-item">
             <div className="library-text">
               <span className="library-name">其他程序</span>
-              <small>{gpu.others.map((o) => [o.name, o.bytes !== undefined && gb(o.bytes)].filter(Boolean).join(' ')).join('、')}</small>
+              <span className="engine-chips">
+                {byName(gpu.others).map((o) => (
+                  <Chip key={o.name}>
+                    {o.name}
+                    {o.count > 1 && <CountBadge count={o.count} />}
+                    {o.bytes !== undefined && o.bytes >= SHOWN_BYTES && <span className="ui-mono">{gb(o.bytes)}</span>}
+                  </Chip>
+                ))}
+              </span>
             </div>
           </li>
         )}

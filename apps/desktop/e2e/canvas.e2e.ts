@@ -182,12 +182,15 @@ test('with nothing able to run, the sample’s notice names its model and keeps 
   }
 })
 
-/** A first run as the tests above have it, nothing able to make a picture, in the smallest window the app allows. */
-async function smallFirstRun() {
+/**
+ * A first run as the tests above have it, nothing able to make a picture, in the smallest window the app allows; `env`
+ * adds to the app's environment, such as plugins of a test's own.
+ */
+async function smallFirstRun(env: Record<string, string> = {}) {
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
   writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
-  const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '', ...env })
   const window = await app.firstWindow()
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
   await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
@@ -241,6 +244,33 @@ test('a platform’s key field on the first-run map shows the focus ring when Ta
     await map.page().keyboard.press('Tab')
     await expect(row.locator('input')).toBeFocused()
     expect(await row.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid')
+  } finally {
+    await app.close()
+  }
+})
+
+test('in the smallest window a refused key’s row on the first-run map, its field closed, is no taller than a valid key’s', async () => {
+  const platforms = fileURLToPath(new URL('./fixtures/platforms', import.meta.url))
+  const { app, window, map } = await smallFirstRun({ PICREATION_PLUGIN_DIRS: platforms })
+  try {
+    const cloud = map.getByRole('region', { name: '用云端' })
+    await cloud.getByRole('button', { name: /更多平台/ }).click()
+    const platform = cloud.locator('.first-run-platform', { hasText: '测试平台' })
+    const row = platform.locator('.first-run-row')
+    const heightWith = async (key: string, said: string) => {
+      await platform.getByLabel('测试平台的API 密钥').fill(key)
+      await window.keyboard.press('Enter')
+      await expect(row.getByText(said, { exact: true })).toBeVisible()
+      return (await row.boundingBox())?.height ?? Infinity
+    }
+    // The fixture's platform takes a key that starts with good- and refuses any other. A refused key opens its field,
+    // which 取消 closes, leaving the row with 更换密钥, 清除密钥 and 获取密钥 as a valid key's row has them.
+    await heightWith('bad-0123456789', '密钥无效')
+    await platform.getByRole('button', { name: '取消' }).click()
+    const refused = (await row.boundingBox())?.height ?? Infinity
+    await platform.getByRole('button', { name: '更换密钥' }).click()
+    const valid = await heightWith('good-0123456789', '密钥有效')
+    expect(refused).toBeLessThanOrEqual(valid)
   } finally {
     await app.close()
   }

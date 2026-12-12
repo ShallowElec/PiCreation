@@ -13,7 +13,7 @@ import { Choice } from '../../canvas/controls'
 import { Check, Engine as EngineIcon, Folder, Globe, Terminal } from '../../icons'
 import { useBackTo, useStepIn } from '../../places/stepIn'
 import { useStore, type State, type Store } from '../../store'
-import { Switch } from '../../ui/inputs'
+import { SecretInput, Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { IdleShutdown } from './MachineBilling'
@@ -343,14 +343,7 @@ function Connect({
         <label className="add-input">
           <span className="add-field-label">密码</span>
           <span className="add-input-box">
-            <input
-              type="password"
-              value={password}
-              placeholder="登录密码，不会保存"
-              autoComplete="off"
-              disabled={!open}
-              onChange={(e) => setPassword(e.target.value)}
-            />
+            <SecretInput value={password} placeholder="登录密码，不会保存" disabled={!open} onChange={(e) => setPassword(e.target.value)} />
             <Chip>只用一次</Chip>
           </span>
         </label>

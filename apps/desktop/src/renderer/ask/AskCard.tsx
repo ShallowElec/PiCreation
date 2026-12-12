@@ -20,6 +20,7 @@ import { isTyping } from '../keys'
 import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { useStore, type Store } from '../store'
+import { SecretInput } from '../ui/inputs'
 import { CountBadge } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { Details } from './Details'
@@ -327,13 +328,11 @@ function FieldRow({
       case 'secret':
       case 'number':
         return (
-          <input
-            type={field.type === 'secret' ? 'password' : 'text'}
+          <SecretInput
+            masked={field.type === 'secret'}
             inputMode={field.type === 'number' ? 'decimal' : undefined}
             value={typeof value === 'string' ? value : ''}
             aria-label={field.title}
-            autoComplete="off"
-            spellCheck={false}
             onChange={(e) => onChange(e.currentTarget.value)}
           />
         )

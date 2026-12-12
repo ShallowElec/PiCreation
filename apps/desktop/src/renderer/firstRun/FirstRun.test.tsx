@@ -164,10 +164,10 @@ it.each([
   expect(page.text()).toContain(said)
 })
 
-it('the found folders and the disk show while the model site has not answered', async () => {
+it('the found folders and the disk show while the model site has not answered, whose size reads 读取中', async () => {
   const page = mount(<FirstRun store={firstRun({ site: 'silent' })} onFirstPicture={none} onDone={none} />)
   await page.settle()
-  expect(page.text()).toContain('正在读取')
+  expect(page.text()).toContain('读取中')
   expect(page.said()).toContain('使用选中的')
   expect(page.text()).toContain('模型位置')
 })
@@ -433,6 +433,22 @@ it('清除密钥 hands the keys to its 取消, so Escape takes back 确认清除
   expect(page.said()).not.toContain('确认清除')
   expect(page.said()).toContain('清除密钥')
   expect(save).not.toHaveBeenCalled()
+})
+
+it('while a clear waits to be confirmed, 确认清除 and 取消 are the row’s whole end, and taken back the keys return to 更换密钥', async () => {
+  const platform = { missing: undefined, key: { state: 'valid' as const } }
+  const page = mount(
+    <FirstRun store={firstRun({ platform, getKeyUrl: 'https://cloud.example/keys' })} onFirstPicture={none} onDone={none} />,
+  )
+  await page.settle()
+  await page.click('清除密钥')
+  const asking = {
+    said: page.said().filter((name) => ['更换密钥', '清除密钥', '确认清除', '取消'].includes(name)),
+    links: page.links().filter((l) => l.name === '获取密钥').length,
+  }
+  const focused = focusedFields()
+  await page.click('取消')
+  expect({ asking, focused }).toEqual({ asking: { said: ['确认清除', '取消'], links: 0 }, focused: ['更换密钥'] })
 })
 
 it('says under a platform’s key field where to get a key, in the line its reasons take, which stays as they come and go', async () => {

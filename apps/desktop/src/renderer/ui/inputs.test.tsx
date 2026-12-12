@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
-import { Switch, Tabs } from './inputs'
+import { SecretInput, Switch, Tabs } from './inputs'
+import uiCss from './ui.css?raw'
 
 // React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
@@ -32,6 +33,16 @@ it('a switch flips on and off with each click', async () => {
 it('a switch is a button read out as on or off, so the keyboard reaches and flips it as it does any button', () => {
   const html = renderToStaticMarkup(<Switch checked label="小地图" onChange={() => undefined} />)
   expect(html).toMatch(/^<button type="button" [^>]*role="switch" aria-checked="true" aria-label="小地图"/)
+})
+
+it('a secret field is no password field, which a browser offers to save, and draws its value as dots', () => {
+  const html = renderToStaticMarkup(<SecretInput value="sk-1" aria-label="API 密钥" onChange={() => undefined} />)
+  const masks = [...uiCss.matchAll(/\.ui-secret\s*\{([^}]*)\}/g)].map((m) => m[1]?.trim())
+  expect({ password: html.includes('type="password"'), masked: html.includes('class="ui-secret"'), masks }).toEqual({
+    password: false,
+    masked: true,
+    masks: ['-webkit-text-security: disc;'],
+  })
 })
 
 const TABS = [

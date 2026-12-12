@@ -30,9 +30,11 @@ import { Reveal } from '../Reveal'
 import { holds, useProjectSpent, useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { BLOCKED, blockedTip, Card, Chip, CountBadge, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
+import { SecretInput } from '../../ui/inputs'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
 import { EngineRuntimes, OtherRuntimes, useOwnEngines, uses } from './Components'
+import { ENV_TONE } from './EnvRows'
 import { GpuPanel } from './GpuPanel'
 import { LogPanel } from '../LogPanel'
 import { LibraryRow } from './libraryRow'
@@ -266,8 +268,6 @@ const UPDATE_CHOICES: { value: UpdatePolicy; label: string }[] = [
   { value: 'auto', label: '自动' },
   { value: 'pinned', label: '固定版本' },
 ]
-
-const ENV_TONE: Record<EnvInfo['state'], Tone> = { ready: 'ok', installing: 'info', outdated: 'warn', failed: 'danger', absent: 'neutral' }
 
 /** What a runtime not installed needs, in its chip's tip: 「未安装：需下载 51 MB」, when its size is known. */
 const toDownload = (size: number | undefined) => blockedTip('uninstalled', size ? `需下载 ${bytes(size)}` : undefined)
@@ -637,7 +637,14 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
   const doc = useStore(store, (s) => s.doc)
   const state = platformState(b)
   const asked = checking || b.checking === true
-  const look = asked ? { tone: 'info' as const, label: '检查中' } : PLATFORM_LOOK[state]
+  // A platform the kernel refused, as for a 质量 its plugin does not map, or whose plugin offers it not, runs nothing
+  // whatever its key: the card says so and why, before anything about the key.
+  const refusal = b.ready ? undefined : b.problem
+  const look: Look = refusal
+    ? { tone: 'neutral', label: BLOCKED.unsupported, tip: blockedTip('unsupported', refusal) }
+    : asked
+      ? { tone: 'info', label: '检查中' }
+      : PLATFORM_LOOK[state]
   const secret = plugin?.credentials.find((c) => c.type === 'secret')
   const others = plugin?.credentials.filter((c) => c !== secret) ?? []
   const spent = monthSpent(doc, b.id, new Date())
@@ -664,10 +671,12 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
       .catch(act.failed)
   }
   return (
-    <Card className={`engine-card platform ${state}`}>
+    <Card className={`engine-card platform ${refusal ? 'refused' : state}`}>
       <header className="engine-card-head">
         <h4>{b.name}</h4>
-        <Status tone={look.tone}>{look.label}</Status>
+        <Status tone={look.tone} tip={look.tip}>
+          {look.label}
+        </Status>
       </header>
       <span className="engine-stats">
         {b.key?.state === 'valid' && b.key.balance && (
@@ -676,7 +685,7 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
           </Stat>
         )}
         {/* As an engine's: a platform runs its models only with a key it takes or has not refused yet. */}
-        {!asked && (state === 'valid' || state === 'unchecked') && b.modelCount !== undefined && (
+        {!refusal && !asked && (state === 'valid' || state === 'unchecked') && b.modelCount !== undefined && (
           <Stat label="可运行">{b.modelCount} 个模型</Stat>
         )}
         {/* Only the open project's pictures say what they cost: what other projects spent is not counted. */}
@@ -684,6 +693,11 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
           {spent.length ? spent.map(money).join(' + ') : '暂无'}
         </Stat>
       </span>
+      {refusal && (
+        <p className="engine-problem bad">
+          <SettingsText store={store} text={refusal} />
+        </p>
+      )}
       {b.key && 'reason' in b.key && b.key.reason && (
         <p className={b.key.state === 'invalid' ? 'engine-problem bad' : 'engine-problem'}>{b.key.reason}</p>
       )}
@@ -792,13 +806,10 @@ function KeyField({
   return (
     <div className="platform-key-field">
       <span className="platform-key-row">
-        <input
-          type="password"
+        <SecretInput
           value={draft}
           aria-label={title}
           placeholder={pasteText(title)}
-          autoComplete="off"
-          spellCheck={false}
           autoFocus={cancel !== undefined}
           onChange={(e) => setDraft(e.currentTarget.value)}
           onPaste={paste}
