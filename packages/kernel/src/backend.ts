@@ -39,6 +39,7 @@ import {
   formerRefs,
   modelRef,
   modelTitle,
+  pathIn,
   renamedRecipe,
   type ChoiceKind,
   type LibraryEntry,
@@ -367,18 +368,6 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
   }
 }
 
-/** A path on the kernel's machine: POSIX, in the home folder, on a Windows drive, or on a share. */
-const ABSOLUTE = /^(?:\/(?!\/)|~[\\/]|[A-Za-z]:[\\/]|\\\\)/
-/** An id that names a path after a prefix of its own, such as ComfyUI's `workflow:/home/…/flux.json`. */
-const PREFIXED = /^([A-Za-z][\w+.-]*:)(.*)$/s
-
-/** The path `value` names, alone or after an id's prefix, and that prefix; undefined when it names none. */
-function pathIn(value: string): { prefix: string; path: string } | undefined {
-  if (ABSOLUTE.test(value)) return { prefix: '', path: value }
-  const [, prefix = '', rest = ''] = PREFIXED.exec(value) ?? []
-  return ABSOLUTE.test(rest) ? { prefix, path: rest } : undefined
-}
-
 /**
  * `value` as a page may show it: every string that is a path, alone or after an id's prefix, cut to its file name,
  * which is all a page needs to tell the files apart, and every occurrence of one of `secrets` masked. A string equal to
@@ -444,6 +433,11 @@ function validOutputs(made: Made, dir: string): Made {
 export interface RunsOnStore {
   get(account: string): Record<string, string>
   save(account: string, choices: Record<string, string>): Promise<void>
+  /**
+   * A server's, whose people's pages are sent their choices: it keeps none of a model whose id holds a path no backend
+   * knows, as one from before the server's ids were path-free does (`#rekeyPerson`).
+   */
+  pathFree?: boolean
 }
 
 /** One person's part: the backend each model runs on as they chose it, by model id, and their last key check of each. */
@@ -556,6 +550,8 @@ export class Backends {
   attach(declared: DeclaredBackend[], calls: BackendCalls): void {
     this.#declared = [...declared, ...this.#declared.filter((d) => this.#proxies.has(d.id))]
     this.#plugins = calls
+    // When the plugins declare no backend, none is starting from now, and no catalog will come to rekey.
+    this.#rekey()
     this.#emit()
   }
 
@@ -792,19 +788,26 @@ export class Backends {
     for (const [account, person] of this.#people) this.#rekeyPerson(account, person)
   }
 
-  /** Where models run as `account` chose them under ids they no longer go by: each choice moves to the model's id now, and is kept. */
+  /**
+   * Where models run as `account` chose them under ids they no longer go by: each choice moves to the model's id now, and
+   * is kept. A `pathFree` store's choice of a model whose id holds a path no backend knows is dropped, once every backend
+   * has reported: one still starting may yet know it, or rename it.
+   */
   #rekeyPerson(account: string, person: Person): void {
     const moved: Record<string, string> = {}
     const kept: Record<string, string> = {}
+    let dropped = false
+    const dropping = this.#runsOn.pathFree && !this.starting()
     for (const [id, backend] of Object.entries(person.choices)) {
       const now = this.#names.get(backend)?.model.current.get(id) ?? id
-      if (now === id) kept[id] = backend
+      if (now === id && dropping && pathIn(id) && this.current('model', id) === undefined) dropped = true
+      else if (now === id) kept[id] = backend
       else {
         moved[now] = backend
         this.#renamed.set(id, now)
       }
     }
-    if (!Object.keys(moved).length) return
+    if (!Object.keys(moved).length && !dropped) return
     // A choice already made under the new id stands.
     person.choices = { ...moved, ...kept }
     this.#keep(account, person)
@@ -905,9 +908,9 @@ export class Backends {
 
   /**
    * The plugins are still being found or a backend has not reported yet, so which models can run is not known: the
-   * one the person's default model runs on may be the slowest to start.
+   * one the person's default model runs on may be the slowest to start, and an id none knows yet may be one it offers.
    */
-  #starting(): boolean {
+  starting(): boolean {
     return !this.#plugins || !this.#declared.every((d) => this.#reported.has(d.id))
   }
 
@@ -1021,7 +1024,7 @@ export class Backends {
           offers: { vaes, loras, samplers, schedulers, controls },
         }
       }),
-      ...(this.#starting() ? { starting: true as const } : {}),
+      ...(this.starting() ? { starting: true as const } : {}),
     }
   }
 
@@ -1505,7 +1508,7 @@ export class Backends {
       blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready}`
     }
     if (blocked) return blocked
-    if (this.#starting()) return '引擎启动中，稍后重试'
+    if (this.starting()) return '引擎启动中，稍后重试'
     return `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
   }
 
@@ -1562,7 +1565,7 @@ export class Backends {
    * (`#started`), which refuses it then.
    */
   blocked(recipe: Recipe, account: string | undefined): string | null {
-    if (this.#starting()) return null
+    if (this.starting()) return null
     if (this.#placeOf(recipe.model, account) === undefined) return this.#unplaced(recipe)
     // How the picture was made is the page's to show; a run asks only for the files its recipe names, never a plugin.
     const ready = readiness(this.currentRecipe(recipe), this.info(account), this.#files, [])
@@ -1584,7 +1587,7 @@ export class Backends {
     const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
     if (offering.length > 1) return `「${this.#nameOf(recipe)}」可以在${names}运行：先在「运行于」中选择`
     if (offering.length === 1) return `「${this.#nameOf(recipe)}」只能在按时计费的${names}运行：先在「运行于」中选择`
-    if (this.#starting()) return '引擎启动中'
+    if (this.starting()) return '引擎启动中'
     return `没有能运行「${this.#nameOf(recipe)}」的引擎或平台：在「模型库」中查找`
   }
 
@@ -1629,7 +1632,7 @@ export class Backends {
   async #settled(signal: AbortSignal, found: () => boolean): Promise<void> {
     const deadline = Date.now() + START_WAIT_MS
     // Until every backend has reported, the one that offers the model may still be starting.
-    while ((!this.#plugins || (!found() && this.#starting())) && Date.now() < deadline && !signal.aborted) {
+    while ((!this.#plugins || (!found() && this.starting())) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
         const wake = () => {
           clearTimeout(timer)

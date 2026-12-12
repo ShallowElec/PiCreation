@@ -571,12 +571,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
   /**
    * Each person's default model for new pictures follows its id as the backends' choices of where models run do
-   * (`Backends.current`).
+   * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedSettings`), once every backend
+   * has reported, as one still starting may offer it.
    */
   const renameDefaultModel = () => {
+    const server = !!options.principalHeader && !backends.starting()
     for (const account of persons.accounts()) {
       const chosen = persons.get(account).settings
-      const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id))
+      const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id), server)
       if (renamed === chosen) continue
       persons
         .patch(account, { settings: renamed })
@@ -1500,6 +1502,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   backends.remember({
     get: (account) => persons.get(account).runsOn ?? {},
     save: (account, runsOn) => persons.patch(account, { runsOn }),
+    ...(options.principalHeader ? { pathFree: true } : {}),
   })
   if (folder) workspace.projects = folder
   // A worker has no project to open, and runs on no machine but its own.

@@ -11,6 +11,7 @@ import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
 import { TEXT } from './shared/text'
 import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Offering } from './shared/image'
+import { readiness } from './shared/readiness'
 import { callOf, type Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
@@ -119,6 +120,7 @@ const backends: SessionBackends = {
   checkTask: () => Promise.reject(new Error('no session test checks a task but the one that says so')),
   newRecipe: () => params().recipe!,
   current: () => undefined,
+  starting: () => false,
   provenance: () => undefined,
   used: () => undefined,
   pipeline: () => Promise.reject(new Error('no session test asks for a pipeline')),
@@ -1634,5 +1636,108 @@ describe('Session.renameModels', () => {
     const p = readImage(session.bus.document.nodes[id])
     expect(p?.results[0]?.made?.recipe.model).toBe(SDXL)
     expect(freshness(session.bus.document, id)).toBe('fresh')
+  })
+  describe('ids that hold a path', () => {
+    /** Where the server's owner, or the person who imported the project, keeps their files. */
+    const ROOT = '/home/owner-7f3a/picreation'
+    const H = 'e'.repeat(64)
+    const V = 'f'.repeat(64)
+    /** `p` with a result made with its recipe, whose provenance lists the VAE at `ROOT` with hash `V`. */
+    const madeWithVae = (p: ImageParams): ImageParams => {
+      const provenance = {
+        app: '0.1.0',
+        backend: { id: 'moss', plugin: 'moss', version: '1.0.0' },
+        models: [{ kind: 'vae' as const, id: `${ROOT}/v.safetensors`, name: 'v', sha256: V }],
+      }
+      return { ...p, results: [{ asset: made, width: 96, height: 64, made: { recipe: p.recipe!, inputs: [], seed: 7, provenance } }] }
+    }
+    const lora = `path:${ROOT}/l.safetensors`
+    const holding: [string, ImageParams, (p: ImageParams) => unknown, unknown][] = [
+      [
+        'a model by the hash a ref of its file’s name has',
+        params({ model: `path:${ROOT}/m.safetensors`, refs: [{ kind: 'model', name: 'm', sha256: H }] }),
+        (p) => p.recipe?.model,
+        `sha256:${H}`,
+      ],
+      [
+        'a LoRA no hash is known of by a ref of its file’s name alone',
+        params({ loras: [{ id: lora, strength: 0.5 }] }),
+        (p) => [p.recipe?.loras, p.recipe?.refs],
+        [[], [{ kind: 'lora', name: 'l', strength: 0.5 }]],
+      ],
+      [
+        'a VAE by the hash a result made with it lists, there too',
+        madeWithVae(params({ vae: `${ROOT}/v.safetensors` })),
+        (p) => [p.recipe?.vae, p.results[0]?.made?.provenance?.models[0]?.id],
+        [`sha256:${V}`, `sha256:${V}`],
+      ],
+      [
+        'a workflow by its file’s name, with a ref of that name',
+        params({ model: `workflow:${ROOT}/flows/a.json` }),
+        (p) => [p.recipe?.model, p.recipe?.refs],
+        ['a', [{ kind: 'model', name: 'a' }]],
+      ],
+      [
+        'a folder model by the folder’s whole name, dots and all',
+        params({ model: `path:${ROOT}/FLUX.1-dev` }),
+        (p) => p.recipe?.model,
+        'FLUX.1-dev',
+      ],
+      [
+        'a grid cell’s LoRA axis by the LoRA’s file’s name',
+        { ...params({ loras: [{ id: lora, strength: 1 }] }), gridAxes: [{ kind: 'lora', id: lora }] },
+        (p) => p.gridAxes,
+        [{ kind: 'lora', id: 'l' }],
+      ],
+    ]
+
+    it.each(holding)('names on a server’s kernel %s, so the project file holds no path', async (_, picture, read, named) => {
+      const { session, create } = await open(APP_NODE_TYPES, backends, true)
+      const id = create(picture)
+      session.renameModels()
+      await session.flush()
+      expect(read(readImage(session.bus.document.nodes[id])!)).toEqual(named)
+      expect(await readFile(join(dir, 'project.json'), 'utf8')).not.toContain(ROOT)
+    })
+
+    it.each(holding)('keeps on a single-user kernel %s as it was', async (_, picture) => {
+      const { session, create } = await open(APP_NODE_TYPES, backends)
+      create(picture)
+      const before = session.bus.document
+      session.renameModels()
+      expect(session.bus.document).toBe(before)
+    })
+
+    it('names on a server’s kernel an id that holds a path only once every backend has reported', async () => {
+      let starting = true
+      const { session, create } = await open(APP_NODE_TYPES, { ...backends, starting: () => starting }, true)
+      const model = `path:${ROOT}/m.safetensors`
+      const id = create(params({ model }))
+      const named = () => readImage(session.bus.document.nodes[id])!.recipe?.model
+      session.renameModels()
+      const whileStarting = named()
+      starting = false
+      session.renameModels()
+      expect([whileStarting, named()]).toEqual([model, 'm'])
+    })
+
+    it('has a picture on a server lack, by its name, a LoRA no hash is known of', async () => {
+      const { session, create } = await open(APP_NODE_TYPES, backends, true)
+      const id = create(params({ loras: [{ id: lora, strength: 0.5 }] }))
+      session.renameModels()
+      const offering: Offering = {
+        capabilities: ['text-to-image'],
+        models: [{ id: 'moss-image-sft', name: 'MOSS', tiers: ['high'] }],
+        vaes: [],
+        loras: [],
+        samplers: [],
+        schedulers: [],
+        controls: [],
+      }
+      const ready = readiness(readImage(session.bus.document.nodes[id])!.recipe!, offering, [], [])
+      expect(ready && 'needs' in ready ? ready.needs.map((n) => (n.kind === 'plugin' ? n.id : `${n.kind} ${n.ref.name}`)) : ready).toEqual([
+        'lora l',
+      ])
+    })
   })
 })

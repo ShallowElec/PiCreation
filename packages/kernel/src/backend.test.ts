@@ -1808,6 +1808,45 @@ describe('each person’s keys and choices', () => {
     expect([a.ok, b.ok]).toEqual([true, false])
   })
 
+  it.each([
+    ['drops on a server’s kernel', true, {}],
+    ['keeps on a single-user kernel', false, { 'workflow:/x/a.json': 'b@server' }],
+  ])('%s a person’s choice of where a model runs whose id holds a path no backend knows', (_, pathFree, runsOn) => {
+    const { backends } = server({}, [M])
+    const saved = new Map<string, Record<string, string>>([['a', { 'workflow:/x/a.json': 'b@server' }]])
+    backends.remember({
+      get: (account) => saved.get(account) ?? {},
+      save: async (account, choices) => void saved.set(account, choices),
+      pathFree,
+    })
+    backends.info('a')
+    backends.catalog('cloud', offering(true, [M]))
+    expect([backends.info('a').runsOn, saved.get('a')]).toEqual([runsOn, runsOn])
+  })
+
+  it('keeps on a server’s kernel a person’s choice of where a model runs whose id holds a path until every backend has reported', () => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+      undefined,
+      () => 'notify',
+      undefined,
+    )
+    backends.attach(
+      [
+        { id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' },
+        { id: 'local', name: '本机', plugin: 'l', version: '1.0.0' },
+      ],
+      {} as BackendCalls,
+    )
+    backends.remember({ get: () => ({ 'workflow:/x/a.json': 'local' }), save: async () => undefined, pathFree: true })
+    backends.catalog('cloud', offering(true, [M]))
+    const whileStarting = backends.info('a').runsOn
+    backends.catalog('local', offering(false, []))
+    expect([whileStarting, backends.info('a').runsOn]).toEqual([{ 'workflow:/x/a.json': 'local' }, {}])
+  })
+
   it('keeps where one person runs a model apart from where another does', async () => {
     const { backends } = server({}, [M], [M])
     const saved = new Map<string, Record<string, string>>()
