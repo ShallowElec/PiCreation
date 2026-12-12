@@ -7,7 +7,8 @@ import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
-import type { FailedStep, RunKind, RunState } from './shared/api'
+import type { RunKind, RunState } from './shared/api'
+import { failedAt, type FailedStep, type Link } from './shared/steps'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
 
@@ -68,6 +69,11 @@ export interface RunHooks {
    * made from, and is listed only while that is still so. None for a node not made from anything.
    */
   madeFrom?(node: string): unknown
+  /**
+   * The edit steps of `node` as they are now (`stepChain`): a failed run of them is listed only while the step it
+   * stopped on is as it was (`failedAt`). Without it, such a failure is listed until the node runs again.
+   */
+  steps?(node: string): Link[]
   /**
    * Refuses to start a run whose origin names no account, as a server's queue does: what it spends would be put down to
    * nobody, and weighed against nobody's budget.
@@ -160,9 +166,15 @@ export class RunQueue {
     return states
   }
 
-  /** The failures that still hold, each while its node is made from what its run was (`RunHooks.madeFrom`). */
+  /**
+   * The failures that still hold: a generation's while its node is made from what its run was (`RunHooks.madeFrom`), a
+   * run of edit steps' while the step it stopped on is as it was (`RunHooks.steps`).
+   */
   #holding(): [string, Failure][] {
-    return [...this.#failed].filter(([node, { from }]) => from === undefined || equal(from, this.#hooks.madeFrom?.(node)))
+    return [...this.#failed].filter(([node, { from, step }]) => {
+      if (step && this.#hooks.steps) return failedAt(this.#hooks.steps(node), step) !== undefined
+      return from === undefined || equal(from, this.#hooks.madeFrom?.(node))
+    })
   }
 
   /**

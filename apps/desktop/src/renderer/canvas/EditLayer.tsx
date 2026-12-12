@@ -11,8 +11,8 @@ import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, money, readImage, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
 import {
-  callOf,
   chain,
+  failedStep,
   staleSteps,
   staleUpTo,
   type Link,
@@ -646,22 +646,6 @@ function queuedSteps(links: Link[], run: RunState | undefined): ReadonlySet<stri
       .slice(1, 1 + left)
       .map((l) => l.step.id),
   )
-}
-
-/**
- * The step picture's failed run `run` stopped at, and why: the first not current, as those before it were stored as
- * they were made. Undefined while the picture's last run did not fail on its steps, as when a generation failed, and
- * once that step reads another picture or has other settings than it failed with (`RunState.step`): it is then waiting
- * to run again, not failed.
- */
-export function failedStep(links: Link[], run: RunState | undefined): { step: string; message: string } | undefined {
-  if (run?.state !== 'failed' || run.kind !== 'steps') return undefined
-  const link = staleSteps(links)[0]
-  if (!link) return undefined
-  const on = run.step
-  const changed =
-    on !== undefined && (on.id !== link.step.id || on.input !== link.input || JSON.stringify(on.call) !== JSON.stringify(callOf(link.step)))
-  return changed ? undefined : { step: link.step.id, message: run.message }
 }
 
 /**

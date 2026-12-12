@@ -1,6 +1,6 @@
 import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
-import { callOf, chain, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -14,7 +14,6 @@ import {
   editable,
   editFrame,
   editShown,
-  failedStep,
   letGo,
   pullInside,
   railBlocker,
@@ -511,23 +510,4 @@ it('a border’s readout dragged out under the step’s settings moves left of t
 it('a step that never ran says 未运行 in its panel, as on its card', async () => {
   const page = await timeline([{ id: 's', costs: [] }], [], 's')
   expect(page.text().match(/未运行|待更新/g)).toEqual(['未运行', '未运行'])
-})
-
-it.each([
-  ['stays on the step while it reads the same picture with the same settings', 'a', '', 's'],
-  ['goes once the step’s settings differ from those it failed with', 'a', '换成夜景', undefined],
-  ['goes once the step reads another picture', 'b', '', undefined],
-])('a step’s failure %s, as each new list of runs brings it again', (_, picture, instruction, shown) => {
-  const asset = (c: string) => `${c.repeat(64)}.png`
-  const step = (instruction: string): Step => ({ id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { instruction } })
-  // As the kernel sends it: the step, the picture it read and its call as it ran, in a new object every time.
-  const run = (): RunState => ({
-    node: 'p',
-    state: 'failed',
-    kind: 'steps',
-    message: '插件出错',
-    step: { id: 's', input: asset('a'), call: callOf(step('')) },
-  })
-  expect(failedStep(chain(asset('a'), [step('')], {}), run())?.step).toBe('s')
-  expect(failedStep(chain(asset(picture), [step(instruction)], {}), run())?.step).toBe(shown)
 })
