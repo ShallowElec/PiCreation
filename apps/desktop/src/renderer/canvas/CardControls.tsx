@@ -219,7 +219,7 @@ function lacksOf(state: State, id: string): number {
  * Why the model `recipe` runs on cannot make it as it stands (`fitBlocker`), as a run button says it: 不支持, which another
  * model or value fixes; null when it can, and while the backends are starting, as the kernel then waits to tell.
  */
-function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
+export function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
   const why = info.starting ? null : fitBlocker(info, recipe)
   return why === null ? null : { reason: blockedTip('unsupported', why), label: BLOCKED.unsupported, fix: 'model' }
 }
@@ -1009,9 +1009,10 @@ export function useLacking(store: Store, pictures: { id: string; recipe: Recipe;
 
 /**
  * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is: 全部生成,
- * and above it what running them all takes and costs, what is left of the budget, and what any of them lacks, each file
- * or plugin once, whose way forward is taken in every picture that lacks it. Only those that can run here are run, which the
- * button counts (生成 M/N 张, 段 or 项); with none that can, it is greyed and goes to the first one's fix (`runAll`).
+ * or 全部重新生成 once each has a result, and above it what running them all takes and costs, what is left of the
+ * budget, and what any of them lacks, each file or plugin once, whose way forward is taken in every picture that lacks
+ * it. Only those that can run here are run, which the button counts (生成 M/N 张, 段 or 项); with none that can, it is
+ * greyed and goes to the first one's fix (`runAll`).
  */
 export function RunAll({ store, ids, actions }: { store: Store; ids: string[]; actions: Pick<CardActions, 'select' | 'askPrompt'> }) {
   const doc = useStore(store, (s) => s.doc)
@@ -1033,8 +1034,18 @@ export function RunAll({ store, ids, actions }: { store: Store; ids: string[]; a
     backend,
     runnable.flatMap((id) => readImage(doc.nodes[id])?.recipe?.model ?? []),
   )
-  const unit = unitOf(doc, [...runnable, ...blocked])
-  const label = runnable.length && blocked.length ? `生成 ${runnable.length}/${runnable.length + blocked.length} ${unit}` : '全部生成'
+  const pictures = [...runnable, ...blocked]
+  const unit = unitOf(doc, pictures)
+  const mixed = runnable.length > 0 && blocked.length > 0
+  // As the one picture's button says 重新生成 once it has a result (`runLabel`), so does this one once each of them has.
+  const again =
+    !mixed &&
+    pictures.length > 0 &&
+    pictures.every((id) => {
+      const p = readImage(doc.nodes[id])
+      return p?.results[p.current] !== undefined
+    })
+  const label = mixed ? `生成 ${runnable.length}/${runnable.length + blocked.length} ${unit}` : again ? '全部重新生成' : '全部生成'
   // With none that can run, the tip says what keeps the first from running, which a click goes to fix.
   const first = runnable.length ? undefined : blocked[0]
   const stop = first === undefined ? null : stopOf(store, first)
@@ -1068,7 +1079,7 @@ export function RunAll({ store, ids, actions }: { store: Store; ids: string[]; a
           data-tip={tip}
           onClick={() => runAll(store, ids, { select: actions.select, lacking: () => needing[1](true), prompt: actions.askPrompt })}
         >
-          <Generate />
+          {again ? <Again /> : <Generate />}
           <span className="card2d-value">{label}</span>
         </button>
       </span>

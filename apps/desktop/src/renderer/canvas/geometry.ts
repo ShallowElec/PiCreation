@@ -75,23 +75,32 @@ export function clearOf(card: Rect, room: Rect, cover: Rect | null, gap: number)
 /**
  * Where the selection toolbar, `size` on screen, goes for a selection drawn at `box` on screen: centred `gap` above it,
  * or `gap` above what it would cover there when that is all no taller than itself, as a frame's name, or `gap` below
- * the selection, the first of them that stays in `room` and covers none of `others`, the other cards and labels on
- * screen. When none does, it goes to whichever of above and below covers none of `others`, above if both cover one.
- * Either way it is kept inside `room`, over the selection if it must, so its actions are always in reach. Returns its
- * top-left corner.
+ * the selection, or above it slid sideways just past those names, over the selection and inside `room` still: the first
+ * of them that stays in `room` and covers none of `others`, the other cards and labels on screen. When none does, it
+ * goes above the selection, pushed into `room` if it must, so its actions are always in reach. A spot out of the room
+ * never counts as clear: pushed in from below, the toolbar would lie on the selection's own control row, which it is
+ * there to serve. Returns its top-left corner.
  */
 export function toolbarSpot(box: Rect, size: { w: number; h: number }, room: Rect, others: Rect[], gap: number): Point {
   const x = box.x + box.w / 2 - size.w / 2
   const above = { x, y: box.y - gap - size.h }
   const below = { x, y: box.y + box.h + gap }
   const covered = (p: Point) => others.filter((o) => intersects({ ...p, ...size }, o))
-  const clear = (p: Point) => covered(p).length === 0
-  const fits = (p: Point) => p.y >= room.y && p.y + size.h <= room.y + room.h && clear(p)
+  const fits = (p: Point) => p.y >= room.y && p.y + size.h <= room.y + room.h && covered(p).length === 0
   // A label is passed over, the toolbar still above the selection; a card above is not, which below would be nearer.
   const labels = covered(above)
-  const over = labels.length > 0 && labels.every((o) => o.h <= size.h) ? { x, y: Math.min(...labels.map((o) => o.y)) - gap - size.h } : null
-  // Pushed into the room, a toolbar out of it covers at most the selection, which beats covering another card.
-  const at = fits(above) ? above : over && fits(over) ? over : fits(below) ? below : clear(above) || !clear(below) ? above : below
+  const names = labels.length > 0 && labels.every((o) => o.h <= size.h)
+  const over = names ? [{ x, y: Math.min(...labels.map((o) => o.y)) - gap - size.h }] : []
+  // Slid along, it stays over the selection, so it still reads as the selection's; the side it moves less to first.
+  const from = Math.max(box.x, room.x)
+  const to = Math.min(box.x + box.w, room.x + room.w) - size.w
+  const sideways = names
+    ? [Math.min(...labels.map((o) => o.x)) - gap - size.w, Math.max(...labels.map((o) => o.x + o.w)) + gap]
+        .filter((v) => v >= from && v <= to)
+        .sort((a, b) => Math.abs(a - x) - Math.abs(b - x))
+        .map((v) => ({ x: v, y: above.y }))
+    : []
+  const at = [above, ...over, below, ...sideways].find(fits) ?? above
   const within = (v: number, from: number, to: number) => Math.max(from, Math.min(v, to))
   return { x: within(at.x, room.x, room.x + room.w - size.w), y: within(at.y, room.y, room.y + room.h - size.h) }
 }

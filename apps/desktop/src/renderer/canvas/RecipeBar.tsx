@@ -82,12 +82,6 @@ export function shapeOf(width: number, height: number): string {
 const sizesOf = (model: BackendModel | undefined) =>
   (model?.limits?.sizes ?? SIZES).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
 
-/** What the size chip says: the recipe's shape among the sizes its model takes, or its size in px when none is it. */
-export function sizeLabel(model: BackendModel | undefined, recipe: Recipe): string {
-  const size = sizesOf(model).find((s) => s.width === recipe.width && s.height === recipe.height)
-  return size ? size.label : `${recipe.width}×${recipe.height}`
-}
-
 /** What a chip's menu gets: the recipe's model as its backend has it, how to change the recipe, and how to close. */
 interface ItemsProps {
   model: BackendModel | undefined

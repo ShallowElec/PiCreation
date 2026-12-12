@@ -1,7 +1,15 @@
+import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount } from '../fakeDom'
 import type { Camera, Rect } from './camera'
 import { orderGroups } from './geometry'
-import { HISTORY_LIMIT, Navigation, SETTLE_MS, type NavigableView } from './navigation'
+import { HISTORY_LIMIT, keepInView, Navigation, SETTLE_MS, useKeepGrowingInView, type NavigableView } from './navigation'
+
+// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
 
 /**
  * A view which records what it was asked to do. Its glides land at once, or with `later` stop halfway until `land()`,
@@ -102,6 +110,45 @@ it('a fit shows what it goes to right of a panel open at the left edge', () => {
   nav.goTo(A)
   const z = view.camera.z
   expect({ left: view.camera.x + A.x * z, right: view.camera.x + (A.x + A.w) * z }).toEqual({ left: 580, right: 880 })
+})
+
+it('a text grown 100 px past the room’s foot moves the camera up by 100, at the same zoom', () => {
+  const camera = { x: 40, y: -300, z: 1.5 }
+  const room = { x: 64, y: 56, w: 1528, h: 936 }
+  expect(keepInView(camera, { x: 600, y: 800, w: 320, h: 292 }, room)).toEqual({ x: 40, y: -400, z: 1.5 })
+})
+
+it('while a text is written in, only a new height brings its foot back into the room', () => {
+  const room = { x: 0, y: 0, w: 1000, h: 800 }
+  const view = {
+    camera: { x: 0, y: 0, z: 1 } as Camera,
+    setCamera(camera: Camera) {
+      view.camera = camera
+    },
+  }
+  /** The canvas with text t1 written in to `h` so far, its foot drawn at `foot` on screen. */
+  const Writing = ({ growing, foot }: { growing: { id: string; h: number }; foot: number }) => {
+    useKeepGrowingInView(
+      view,
+      growing,
+      () => ({ x: 100, y: foot - growing.h, w: 320, h: growing.h }),
+      () => room,
+    )
+    return null
+  }
+  const grown = { id: 't1', h: 200 }
+  const page = mount(createElement(Writing, { growing: grown, foot: 900 }))
+  const pulled = view.camera
+  // The person pans its foot out of the room below; its words reaching the document as the field is left draw it again.
+  view.camera = { x: 0, y: -600, z: 1 }
+  page.show(createElement(Writing, { growing: grown, foot: 1400 }))
+  const left = view.camera
+  page.show(createElement(Writing, { growing: { id: 't1', h: 220 }, foot: 1420 }))
+  expect([pulled, left, view.camera]).toEqual([
+    { x: 0, y: -100, z: 1 },
+    { x: 0, y: -600, z: 1 },
+    { x: 0, y: -1220, z: 1 },
+  ])
 })
 
 // The search panel reaches to x 444; a hit is shown with 200 px round it and the inspector opening, 336 px wide.

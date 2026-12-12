@@ -77,31 +77,55 @@ function band(bounds: readonly (readonly [Tier, number])[], width: number, previ
 }
 
 /**
- * The tier a card `screenWidth` CSS pixels wide is drawn at, having been at `previous`, while the zoom draws text at
- * tier `text`. A `held` card (selected, being dragged, or the target of a line or file being dropped) is being worked
- * on, so it never drops below `compact`.
+ * How a card is drawn: its `tier`, and whether its title row says its name (`titled`). A held card too narrow on screen
+ * for its name to read keeps its tier's ports and state, but draws no name, as the cards of its width beside it do not.
  */
-export function tierOf(screenWidth: number, text: Tier, previous?: Tier, held = false): Tier {
-  const size = band(SIZE_FROM, screenWidth, previous === 'full' ? 'compact' : previous)
-  return size === 'compact' || held ? text : size
+export interface Drawn {
+  tier: Tier
+  titled: boolean
+}
+
+/** The size tier, `compact`, `block` or `dot`, of a card `screenWidth` CSS pixels wide, having been at `previous`. */
+const sizeOf = (screenWidth: number, previous: Tier | undefined): Tier =>
+  band(SIZE_FROM, screenWidth, previous === 'full' ? 'compact' : previous)
+
+/** How a card of size tier `size` is drawn while the zoom draws text at tier `text`. */
+function drawnAs(size: Tier, text: Tier, held: boolean): Drawn {
+  const titled = size === 'compact'
+  return { tier: titled || held ? text : size, titled }
 }
 
 /**
- * The tier each node card was last drawn at. NodesLayer chooses a card's next tier from it, with hysteresis, and what
- * sits by a card, as its recipe bar does, reads it, so it sits by the card as drawn rather than by the zoom as it is.
+ * How a card `screenWidth` CSS pixels wide is drawn, having been at `previous`, while the zoom draws text at tier `text`.
+ * A `held` card (selected, being dragged, or the target of a line or file being dropped) is being worked on, so it never
+ * drops below `compact`.
+ */
+export const tierOf = (screenWidth: number, text: Tier, previous?: Tier, held = false): Drawn =>
+  drawnAs(sizeOf(screenWidth, previous), text, held)
+
+/**
+ * The tier each node card was last drawn at. NodesLayer chooses a card's next tier with hysteresis, and what sits by a
+ * card, as its recipe bar does, reads it, so it sits by the card as drawn rather than by the zoom as it is.
  */
 export class CardTiers {
   private readonly drawn = new Map<string, Tier>()
   private readonly listeners = new Set<() => void>()
   /** The tier the zoom draws text at, kept for all cards at once, so no card's past holds it apart from the others. */
   private text: Tier | undefined
+  /**
+   * The size tier of the cards of each width in world px, kept for all of them at once as `text` is: cards of one width
+   * at one zoom look alike, whichever of them was last drawn at another zoom.
+   */
+  private readonly sizes = new Map<number, Tier>()
 
-  /** The tier card `id`, `width` world px wide, is drawn at now at `zoom` (`tierOf`). */
-  draw(id: string, width: number, zoom: number, held: boolean): Tier {
+  /** How card `id`, `width` world px wide, is drawn now at `zoom` (`tierOf`). */
+  draw(id: string, width: number, zoom: number, held: boolean): Drawn {
     this.text = band(TEXT_FROM, REFERENCE * zoom, this.text)
-    const tier = tierOf(width * zoom, this.text, this.drawn.get(id), held)
-    this.drawn.set(id, tier)
-    return tier
+    const size = sizeOf(width * zoom, this.sizes.get(width))
+    this.sizes.set(width, size)
+    const drawn = drawnAs(size, this.text, held)
+    this.drawn.set(id, drawn.tier)
+    return drawn
   }
 
   /** Node `id` is drawn, but not as a card. */

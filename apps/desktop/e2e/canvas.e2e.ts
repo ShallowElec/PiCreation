@@ -417,8 +417,8 @@ test('重新生成 on a sample picture opens what it lacks, whose 换成默认�
     await window.locator('.need-row').getByRole('button', { name: '换成默认模型' }).click()
     await expect(foot.locator('.readiness .chip')).toHaveCount(0)
     await run.click()
-    // The button gives way to the run under way, which the undo of the swap leaves going.
-    await expect(run).toHaveCount(0)
+    // The button gives way to the stop of the run under way, which the undo of the swap leaves going.
+    await expect(run).toHaveText(/停止生成|取消排队/)
     await window.keyboard.press('Control+z')
     await expect(inspectorOf(window).getByRole('button', { name: SAMPLE_MODEL })).toBeVisible()
   } finally {
@@ -486,6 +486,51 @@ test('the sample tidied and fitted, its cards drawn compact, keeps 白瓷花瓶�
     const name = vase.locator('.card2d-name')
     const { scrollWidth, clientWidth } = await name.evaluate((e) => ({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth }))
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+  } finally {
+    await app.close()
+  }
+})
+
+test('Shift+2 fits a picture with its run button in the window, and far out a frame’s long name is cut to its frame', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    const notice = window.locator('.import-notice')
+    await notice.locator('.import-needs li').getByRole('button', { name: '换成默认模型' }).click()
+    await notice.getByRole('button', { name: '关闭' }).click()
+    await stillCamera(window)
+    const vase = node(window, '白瓷花瓶')
+    await vase.locator('.card2d-media').click()
+    // In a desktop's window and in a small one, the control row the selection shows is fitted with the picture.
+    for (const [w, h] of [
+      [1600, 971],
+      [1024, 640],
+    ] as const) {
+      await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]?.setContentSize(...size), [w, h] as const)
+      await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([w, h])
+      // The canvas learns its new size from a resize observer, which reports with the next frame drawn.
+      await stillCamera(window)
+      await window.keyboard.press('Shift+Digit2')
+      await stillCamera(window)
+      const run = await vase.locator('button.card2d-run').boundingBox()
+      expect(run && { top: run.y >= 0, bottom: run.y + run.height <= h }).toEqual({ top: true, bottom: true })
+    }
+    await window.keyboard.press('Control+g')
+    await window.locator('.frame-name').dblclick()
+    await window.locator('input.frame-name').fill('参数网格：质量 × 模型，一个比它的框更长的名字')
+    await window.keyboard.press('Enter')
+    await expect(window.locator('span.frame-name')).toHaveAttribute('data-tip', /^参数网格：质量 × 模型，一个比它的框更长的名字/)
+    await window.keyboard.press('Shift+Digit1')
+    await stillCamera(window)
+    const widths = await window.locator('.frame').evaluateAll((frames) =>
+      frames.map((frame) => ({
+        frame: frame.getBoundingClientRect().width,
+        name: frame.querySelector('.frame-name')?.getBoundingClientRect().width ?? 0,
+      })),
+    )
+    expect(widths).toHaveLength(1)
+    for (const { frame, name } of widths) expect(name).toBeLessThanOrEqual(frame)
   } finally {
     await app.close()
   }

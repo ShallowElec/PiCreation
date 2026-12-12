@@ -5127,10 +5127,18 @@ input.island-name {
   outline-offset: 2px;
 }
 
+/*
+ * Scaled back to one size on screen, a name is never drawn wider than its frame there: the frame's width over `--inv`
+ * before the scale, its end cut with an ellipsis, the whole name in its tip.
+ */
 .frame-name {
   position: absolute;
   left: 0;
   bottom: 100%;
+  box-sizing: border-box;
+  max-width: calc(100% / var(--inv));
+  overflow: hidden;
+  text-overflow: ellipsis;
   transform: scale(var(--inv));
   transform-origin: 0 100%;
   padding: 0 2px 6px;

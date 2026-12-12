@@ -32,22 +32,7 @@ import { readText } from '@picreation/kernel/shared/text'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import type { ModelPick } from '../actions'
-import {
-  CancelButton,
-  ChevronDown,
-  Clock,
-  Close,
-  Copy,
-  Film,
-  Frame,
-  Models,
-  Pencil,
-  Pick,
-  Picture,
-  Plugin,
-  Text as TextGlyph,
-  Unlink,
-} from '../icons'
+import { ChevronDown, Clock, Close, Copy, Film, Frame, Models, Pencil, Pick, Picture, Plugin, Text as TextGlyph, Unlink } from '../icons'
 import { modelTitle, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { useEditSteps, useKeyOf } from '../registry'
@@ -55,7 +40,7 @@ import { holds, useStore, type Store } from '../store'
 import { Switch } from '../ui/inputs'
 import { CountBadge, Stat } from '../ui/labels'
 import {
-  cancelLabel,
+  CancelRun,
   choosePlace,
   hasPlace,
   ModelChip,
@@ -92,8 +77,9 @@ import {
   outputsOf,
   Rename,
   SeedItems,
-  sizeLabel,
+  shapeOf,
   SizeItems,
+  startsInText,
   statusOf,
   TierItems,
   Triggers,
@@ -319,7 +305,22 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
     (tier === 'full' || focused ? (
       <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} needing={needing} />
     ) : busy ? (
-      <CancelButton label={cancelLabel(run)} onClick={() => actions.cancel(id)} />
+      // Worded, in the run button's place: a bare stop sign in the foot reads as the panel's own close button.
+      <>
+        {queue && (
+          <span className="inspector-summary">
+            <Stat label="排队中" mono>
+              第 {queue.position} 位
+            </Stat>
+            {queue.startsIn !== undefined && (
+              <Stat label="开始" mono>
+                {startsInText(queue.startsIn)}
+              </Stat>
+            )}
+          </span>
+        )}
+        <CancelRun id={id} run={run} actions={actions} worded />
+      </>
     ) : (
       <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={fresh} others={others} go={go} needing={needing} />
     ))
@@ -513,7 +514,7 @@ function RecipeSections({
       <Section store={store} name="输出" locked={locked}>
         {field(
           '比例',
-          <Chip label={sizeLabel(model, recipe)} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
+          <Chip label={shapeOf(recipe.width, recipe.height)} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
             {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
           </Chip>,
         )}
@@ -886,7 +887,7 @@ function SharedFields({
       )}
       <Section store={store} name="输出" locked={locked}>
         <Field label="比例">
-          <Chip label={sized ? sizeLabel(model, first) : MIXED} title="尺寸">
+          <Chip label={sized ? shapeOf(first.width, first.height) : MIXED} title={sized ? `尺寸 ${first.width} × ${first.height}` : '尺寸'}>
             {(close) => <SizeItems model={model} recipe={first} mixed={!sized} set={set} close={close} />}
           </Chip>
         </Field>
