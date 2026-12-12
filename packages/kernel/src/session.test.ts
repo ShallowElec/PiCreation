@@ -120,6 +120,7 @@ const backends: SessionBackends = {
   checkTask: () => Promise.reject(new Error('no session test checks a task but the one that says so')),
   newRecipe: () => params().recipe!,
   current: () => undefined,
+  starting: () => false,
   provenance: () => undefined,
   used: () => undefined,
   pipeline: () => Promise.reject(new Error('no session test asks for a pipeline')),
@@ -1675,6 +1676,12 @@ describe('Session.renameModels', () => {
         params({ model: `workflow:${ROOT}/flows/a.json` }),
         (p) => [p.recipe?.model, p.recipe?.refs],
         ['a', [{ kind: 'model', name: 'a' }]],
+      ],
+      [
+        'a folder model by the folder’s whole name, dots and all',
+        params({ model: `path:${ROOT}/FLUX.1-dev` }),
+        (p) => p.recipe?.model,
+        'FLUX.1-dev',
       ],
       [
         'a grid cell’s LoRA axis by the LoRA’s file’s name',

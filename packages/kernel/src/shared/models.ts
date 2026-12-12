@@ -128,14 +128,17 @@ export function pathIn(value: string): { prefix: string; path: string } | undefi
 /**
  * What picture `p` can name a model, LoRA, VAE or ControlNet of id `id` by without the path the id holds: the library's
  * id of its file when the picture knows the file's hash, from a ref of the file's name or from a result whose provenance
- * lists that id; else the file's name without its extension, as an import names a model it cannot find. An id that
- * holds no path is `id` itself.
+ * lists that id; else the file's name without a model file's or a workflow's extension, as an import names a model it
+ * cannot find. An id that holds no path is `id` itself.
  */
 export function pathFree(kind: ChoiceKind, id: string, p: Pick<ImageParams, 'recipe' | 'results'>): string {
   const held = pathIn(id)
   if (!held) return id
   const file = held.path.split(/[\\/]/).findLast((part) => part !== '') ?? ''
-  const name = file.replace(/\.[^.]+$/, '') || file
+  // Only a model file's or a workflow's extension: a folder's name, such as `FLUX.1-dev`, may hold a dot of its own.
+  const dot = file.lastIndexOf('.')
+  const extension = dot > 0 ? file.slice(dot).toLowerCase() : ''
+  const name = Object.hasOwn(MODEL_FORMATS, extension) || extension === '.json' ? file.slice(0, dot) : file
   const recipes = [p.recipe, ...p.results.map((r) => r.made?.recipe)].filter((r) => r !== null && r !== undefined)
   const sha256 =
     recipes.flatMap((r) => r.refs).find((r) => r.kind === kind && (r.name === name || r.name === file) && r.sha256)?.sha256 ??
