@@ -1,9 +1,9 @@
 /**
- * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine, with the runtimes it uses,
- * and the runtimes none of them uses, a card for each remote machine while the preference `remoteMachines` is on, and
- * for each cloud platform, what the project spent and may spend, and the whole log, which has no other home. Ready
- * cards come first; each card that is not ready says what to do next. Adding a machine takes the place's page over
- * until it is done.
+ * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine (on a server's page, the
+ * server), with the runtimes it uses, and the runtimes none of them uses, a card for each remote machine while the
+ * preference `remoteMachines` is on, and for each cloud platform, what the project spent and may spend, and the whole
+ * log, which has no other home. Ready cards come first; each card that is not ready says what to do next. Adding a
+ * machine takes the place's page over until it is done.
  */
 import { useCallback, useState, type ClipboardEvent } from 'react'
 import type { ProjectDocument } from '@picreation/core'
@@ -32,7 +32,7 @@ import { toast } from '../../toast'
 import { BLOCKED, blockedTip, Card, Chip, CountBadge, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
-import { EngineRuntimes, onThisMachine, OtherRuntimes, uses } from './Components'
+import { EngineRuntimes, OtherRuntimes, useOwnEngines, uses } from './Components'
 import { GpuPanel } from './GpuPanel'
 import { LogPanel } from '../LogPanel'
 import { LibraryRow } from './libraryRow'
@@ -102,6 +102,12 @@ export function monthSpent(doc: ProjectDocument, backend: string, now: Date): Co
   )
 }
 
+/** The machine whose engines the place lists, and the GPU they generate with: on a server's page, the server. */
+const OWN_MACHINE = {
+  here: { name: '本机', gpu: '这台电脑的显卡' },
+  server: { name: '服务器', gpu: '服务器的显卡' },
+} as const
+
 /** The whole log at the foot of the place, where the place's count of new lines and a page's error lead. */
 export const ENGINE_LOGS: Where = { ...placeAt('engine'), setting: 'logs' }
 
@@ -132,7 +138,8 @@ export function Engines({ store }: { store: Store }) {
       b,
       envs.filter((e) => e.plugin === b.plugin),
     )
-  const local = ranked(backend.backends.filter(onThisMachine), (b) => (b.ready ? 0 : recommends(b, envs) ? 1 : 2))
+  const local = ranked(useOwnEngines(store), (b) => (b.ready ? 0 : recommends(b, envs) ? 1 : 2))
+  const here = OWN_MACHINE[useStore(store, (s) => (s.server ? 'server' : 'here'))]
   // One 安装 is the place's next step, the recommended engine's or else the first that runs here; the others' are plain.
   // While an engine installs, that install is the step, and no other 安装 takes its place.
   const lead = local.some((b) => state(b) === 'installing')
@@ -156,11 +163,11 @@ export function Engines({ store }: { store: Store }) {
       {mayAdmin && (
         <>
           <GpuHead gpu={gpu} />
-          <section className="engines-part" aria-label="本机引擎">
-            <h3>本机引擎</h3>
+          <section className="engines-part" aria-label={`${here.name}引擎`}>
+            <h3>{here.name}引擎</h3>
             {finding && <p className="quiet">正在查找引擎…</p>}
             {!finding && local.length === 0 && (
-              <Missing store={store} title="还没有本机引擎" text="本机引擎由插件提供，用这台电脑的显卡生成。" />
+              <Missing store={store} title={`还没有${here.name}引擎`} text={`${here.name}引擎由插件提供，用${here.gpu}生成。`} />
             )}
             <div className="engine-grid">
               {local.map((b) => (

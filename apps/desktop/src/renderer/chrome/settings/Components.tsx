@@ -5,6 +5,7 @@
  */
 import { useState } from 'react'
 import type { BackendSummary, ComponentInfo, Contribution } from '@picreation/kernel/shared/api'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status } from '../../ui/labels'
@@ -14,8 +15,14 @@ import { bytes, Foot, Group } from './primitives'
 
 type Engine = Pick<BackendSummary, 'id' | 'plugin' | 'name'>
 
-/** A backend that runs on this machine, not in the cloud or on a remote machine, which has a card of its own. */
-export const onThisMachine = (b: BackendSummary) => !b.cloud && b.machine === undefined
+/**
+ * The engines of the machine the page manages, not in the cloud or on a remote machine, which has a card of its own: this
+ * one's, or on a server's page the server's, which its kernel lists as `<id>@server` and acts on there.
+ */
+export function useOwnEngines(store: Store): BackendSummary[] {
+  const machine = useStore(store, (s) => (s.server ? SERVER_MACHINE : undefined))
+  return useStore(store, (s) => s.backend.backends).filter((b) => !b.cloud && b.machine === machine)
+}
 
 /** Whether engine `b` uses runtime `c`: its plugin provides it, or its manifest names it among the backend's runtimes. */
 export function uses(entries: readonly Contribution[], b: Engine, c: ComponentInfo): boolean {
@@ -147,7 +154,7 @@ export function EngineRuntimes({ store, b }: { store: Store; b: Engine }) {
   const entries = useStore(store, (s) => s.contributions.entries)
   const components = useStore(store, (s) => s.components)
   const envs = useStore(store, (s) => s.envs).filter((e) => e.plugin === b.plugin)
-  const engines = useStore(store, (s) => s.backend.backends).filter(onThisMachine)
+  const engines = useOwnEngines(store)
   const others = (c: ComponentInfo) => engines.filter((o) => o.id !== b.id && uses(entries, o, c)).map((o) => o.name)
   return (
     <Group title="运行环境" note="优先用本机已装的版本，缺少时才下载；几个引擎共用的只下载一份。">
@@ -170,7 +177,7 @@ export function EngineRuntimes({ store, b }: { store: Store; b: Engine }) {
  */
 export function OtherRuntimes({ store }: { store: Store }) {
   const entries = useStore(store, (s) => s.contributions.entries)
-  const engines = useStore(store, (s) => s.backend.backends).filter(onThisMachine)
+  const engines = useOwnEngines(store)
   const components = useStore(store, (s) => s.components).filter((c) => !engines.some((b) => uses(entries, b, c)))
   const envs = useStore(store, (s) => s.envs).filter((e) => !engines.some((b) => b.plugin === e.plugin))
   const plugins = useStore(store, (s) => s.plugins.plugins)

@@ -50,9 +50,10 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-async function start({ newOwnerInvite = false, maxProjects = 8, pluginCatalog = '' } = {}): Promise<Gateway> {
+async function start({ newOwnerInvite = false, maxProjects = 8, pluginCatalog = '', sampleBoard = '' } = {}): Promise<Gateway> {
   const gateway = await startGateway({
     ...(pluginCatalog ? { pluginCatalog } : {}),
+    ...(sampleBoard ? { sampleBoard } : {}),
     root,
     host: '127.0.0.1',
     port: 0,
@@ -1087,6 +1088,16 @@ describe("the server's worker", () => {
     const args = await workerArgs()
     expect(args[args.indexOf('--plugin-catalog') + 1]).toBe(catalog)
     expect(heard).toMatchObject({ catalog })
+  })
+
+  it("runs each project's kernel, and not its worker, with the sample board it is given", async () => {
+    const sampleBoard = join(root, 'sample-board.picreation')
+    const { url } = await start({ sampleBoard })
+    const { link, code } = await ownerInvite()
+    const cookie = (await redeem(link, code)).headers.get('set-cookie')!.split(';')[0]!
+    const { heard } = await echoed(url, (await get(url, '/', cookie)).headers.get('location')!, cookie, PAGE)
+    expect(heard).toMatchObject({ sampleBoard })
+    expect(await workerArgs()).not.toContain('--sample-board')
   })
 
   it("makes each project's kernel a client of the worker that may name the project's people only", async () => {

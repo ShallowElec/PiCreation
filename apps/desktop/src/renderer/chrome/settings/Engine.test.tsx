@@ -198,6 +198,18 @@ it('a pasted key is saved, and the card shows the check the kernel then makes, a
   expect(checked).not.toHaveBeenCalled()
 })
 
+it('the owner’s page on a server lists the server’s engines under 服务器引擎, as its own', () => {
+  const store = placeStore({ id: 'moss@server', name: 'MOSS', machine: 'server', ready: true }, [])
+  store.set({ server: { name: '书房', role: 'owner' }, serverState: { online: true, view: null } })
+  const text = mount(<Engines store={store} />).text()
+  expect(['服务器引擎', 'MOSS', '还没有服务器引擎', '还没有本机引擎'].map((part) => text.includes(part))).toEqual([
+    true,
+    true,
+    false,
+    false,
+  ])
+})
+
 it('a member’s page shows the cloud platforms only, with a key field for those that are theirs to key', () => {
   const plugin = (id: string, enabled: boolean, title: string): Partial<PluginInfo> => ({
     id,

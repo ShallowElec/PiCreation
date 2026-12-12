@@ -112,6 +112,7 @@ import {
 import { isPictureAsset, runnableModels } from './shared/image'
 import { statusProblem } from './shared/http'
 import type { DownloadsState, NetSettings } from './shared/models'
+import type { FirstRunInfo } from './shared/firstRun'
 import { onHosts } from './shared/sites'
 import { newPictureRecipe } from './shared/standing'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
@@ -1249,6 +1250,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const dispatch = serverAdmin
     ? async (name: string, args: unknown, ctx: CallContext): Promise<unknown> => {
         const forwarded = serverAdmin.forwarded(name, args, ctx)
+        if (forwarded && name === 'firstRun')
+          return serverAdmin.firstRun(answerHere(name, args, ctx) as Promise<FirstRunInfo>, ctx.principal)
         if (forwarded)
           return forwarded.name === 'downloadsApprove'
             ? serverAdmin.approve(forwarded.args[0], ctx)

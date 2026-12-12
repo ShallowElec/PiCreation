@@ -118,7 +118,8 @@ picreation-kernel mcp --data <dir> | --url <url>, with an agent's token in PICRE
 picreation-kernel serve --root <dir> [--host 127.0.0.1] [--port 47610] [--name <server name>] [--owner-name <name>]
   [--tls self-signed | --tls own --tls-cert <cert.pem> --tls-key <key.pem>
     | --tls platform --public-url https://… --trust-proxy <address or range>[,…] | --tls none]
-  [--new-owner-invite] [--web <dir>] [--builtin-plugins <dir>] [--max-projects 8] [--idle-project-minutes 15]
+  [--new-owner-invite] [--web <dir>] [--builtin-plugins <dir>] [--sample-board <file.picreation>] [--max-projects 8]
+  [--idle-project-minutes 15]
 picreation-kernel update --install <dir> --root <dir> <picreation-server-….tar.gz> | --latest | --rollback [--now]
 
 HTTPS with Tailscale, either way:
