@@ -685,7 +685,9 @@ a.link {
   border-top: 1px solid var(--sr-field);
 }
 
+/* A row's tip, which says why it cannot be picked, goes beside the menu: above, it would cover the row above it. */
 .menu-item {
+  --tip-side: right;
   display: flex;
   align-items: baseline;
   justify-content: space-between;

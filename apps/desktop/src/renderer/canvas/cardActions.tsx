@@ -215,7 +215,7 @@ export function cardActions(
       label: '拼图',
       group: 'export',
       icon: <icon.Sheet />,
-      ...(pictures.length >= 2 ? {} : { disabled: '拼图需要选中至少两张图片' }),
+      ...(pictures.length >= 2 ? {} : { disabled: '再选一张图片才能拼图' }),
       run: (from) => openDelivery(store, 'sheet', pictures, from),
     },
     delivered &&
