@@ -15,6 +15,7 @@ import {
   readImage,
   runnableModels,
   shownResult,
+  stepChain,
   stillOf,
   type Freshness,
   type ImageParams,
@@ -22,6 +23,7 @@ import {
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { staleSteps, type Link } from '@picreation/kernel/shared/steps'
 import { readText, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
@@ -31,8 +33,9 @@ import { hueOf } from '../chrome/TopClusters'
 import { RenameField } from '../chrome/ViewMenu'
 import { placeAt } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
+import { useEditSteps } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { Unavailable } from '../ui/labels'
+import { BLOCKED, Unavailable } from '../ui/labels'
 import type { Rect } from './camera'
 import type { Draft, ModelPick } from '../actions'
 import {
@@ -50,6 +53,7 @@ import {
   ResultsStrip,
   runOrFix,
   SoloControls,
+  unsupported,
   useLacks,
   useNeeding,
   type CardActions,
@@ -57,9 +61,11 @@ import {
 } from './CardControls'
 import { Chip, Text } from './controls'
 import { RoleTag } from './EdgeChip'
+import { blockerWords, useStepChecks } from './EditLayer'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
+import { runBlocker } from './ModelPicker'
 import {
   CompareMenu,
   DurationItems,
@@ -152,20 +158,23 @@ function sameProps<P extends { rect: Rect }>(a: P, b: P): boolean {
 /**
  * The title row above a card: what it is, its name, and its badges at the end. With `rename`, the card's name is a
  * field while the store asks to rename it (`renameNode`), which a double-click on the name does (usePointerGestures).
+ * Not `titled`, it keeps its room and its warnings but draws nothing else (`Drawn`).
  */
 function TitleRow({
   icon,
   name,
   rename,
+  titled = true,
   children,
 }: {
   icon: ReactNode
   name: string
   rename?: { store: Store; id: string }
+  titled?: boolean
   children?: ReactNode
 }) {
   return (
-    <div className="card2d-title">
+    <div className={titled ? 'card2d-title' : 'card2d-title untitled'}>
       {icon}
       <span className="card2d-name">{rename ? <CardName {...rename} name={name} /> : name}</span>
       {children}
@@ -258,6 +267,8 @@ interface CardProps {
   /** Where the media is, in the world: the node's box. The title row is drawn above it and the prompt below. */
   rect: Rect
   tier: Tier
+  /** Its title row says its name (`Drawn`); true unless it is held while too narrow on screen to read it. */
+  titled?: boolean
   /** The width of thumbnail the media loads, or null for its full file. */
   thumb: ThumbWidth | null
   selected: boolean
@@ -296,6 +307,7 @@ function PictureCardView(props: CardProps) {
     id,
     rect,
     tier,
+    titled = true,
     thumb,
     selected,
     solo,
@@ -334,6 +346,9 @@ function PictureCardView(props: CardProps) {
   const made = p?.results[p.current]?.made?.provenance
   // What it lacks shows whether or not the menu is open: in its control row while that shows, else by its title.
   const lacks = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0
+  // That its model cannot make its recipe as it stands shows the same way, as a grid's cell the model cannot make.
+  const backend = useStore(store, (s) => s.backend)
+  const unfit = useMemo(() => (p?.recipe ? (unsupported(backend, p.recipe)?.reason ?? null) : null), [backend, p])
   // A text that gives the picture its description shows in place of its own, which stays under it.
   const from = readInputs(wired).get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
@@ -375,6 +390,8 @@ function PictureCardView(props: CardProps) {
   // Its row says what it lacks where it shows: by the one selected's run button, or else by a chip in that button's
   // place, but for the one selected on a page that may not run, which keeps its greyed button.
   const lacksInRow = controls && (solo ? mayRun : lacks > 0)
+  // 不支持 is said in the row only by the one selected's run button, when nothing before it in `recipeStop`'s order is.
+  const unfitInRow = controls && solo && mayRun && !lacks && !runBlocker(backend, p.recipe?.model ?? '')
   const prompt = <Prompt p={p} />
   const go = () => runOrFix(store, id, actions, { choose: () => choosing[1](true), lacking: () => needing[1](true) })
   // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
@@ -386,9 +403,18 @@ function PictureCardView(props: CardProps) {
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
-      <TitleRow icon={video ? <Film /> : <Picture />} name={p.name} rename={{ store, id }}>
+      <TitleRow icon={video ? <Film /> : <Picture />} name={p.name} rename={{ store, id }} titled={titled}>
         <SeenTag by={seenBy} />
-        <Badges p={p} stale={busy ? null : staleWhy(freshness)} liked={liked} lacks={lacksInRow ? 0 : lacks} compact={tier === 'compact'} />
+        <Badges
+          store={store}
+          id={id}
+          p={p}
+          stale={busy ? null : staleWhy(freshness)}
+          liked={liked}
+          lacks={lacksInRow ? 0 : lacks}
+          unfit={unfitInRow ? null : unfit}
+          compact={tier === 'compact'}
+        />
       </TitleRow>
       <div
         className={`card2d-stack${dropHue ? ' drop' : ''}`}
@@ -507,30 +533,37 @@ function PictureCardView(props: CardProps) {
 }
 
 /**
- * What the title row says about a picture besides its name, each as its own badge: `stale` says why it is stale, and
- * `lacks` how many files and plugins it lacks to run here. At `compact`, where the title row is drawn twice as large,
- * the name keeps its room: a warning is a dot and the edit steps lose their count, each saying it in its tip.
+ * What the title row says about picture `id` besides its name, each as its own badge: `stale` says why it is stale,
+ * `lacks` how many files and plugins it lacks to run here, and `unfit` why its model cannot make its recipe as it stands
+ * (`unsupported`). At `compact`, where the title row is drawn twice as large, the name keeps its room: a warning is a dot
+ * and the edit steps lose their count, each saying it in its tip.
  */
 function Badges({
+  store,
+  id,
   p,
   stale,
   liked,
   lacks,
+  unfit,
   compact,
 }: {
+  store: Store
+  id: string
   p: ImageParams
   stale: string | null
   liked: boolean
   lacks: number
+  unfit: string | null
   compact: boolean
 }) {
   const cost = p.results[p.current]?.made?.cost
-  const steps = p.steps.length
-  const warn = (word: string, why: string) =>
+  // `tip` is the state and why, 「状态：原因」, which a dot says; beside the word drawn, `beside` may leave the word out.
+  const warn = (word: string, tip: string, beside = tip) =>
     compact ? (
-      <span className="card2d-tag warn dot" role="img" aria-label={word} data-tip={`${word}：${why}`} />
+      <span className="card2d-tag warn dot" role="img" aria-label={word} data-tip={tip} />
     ) : (
-      <span className="card2d-tag warn" data-tip={why}>
+      <span className="card2d-tag warn" data-tip={beside}>
         {word}
       </span>
     )
@@ -538,20 +571,62 @@ function Badges({
     <>
       {cost && <span className="card2d-tag">{money(cost)}</span>}
       {!p.recipe && <span className="card2d-tag">导入</span>}
-      {steps > 0 && (
-        <span className="card2d-tag" data-tip={`${steps} 个编辑步骤`}>
-          <Pencil />
-          {!compact && steps}
-        </span>
-      )}
-      {lacks > 0 && warn(`缺 ${lacks} 项`, '缺少的模型和插件')}
-      {stale && warn('已改动', stale)}
+      <StepsTag store={store} id={id} p={p} compact={compact} />
+      {lacks > 0 && warn(`缺 ${lacks} 项`, `缺 ${lacks} 项：缺少的模型和插件`, '缺少的模型和插件')}
+      {unfit && warn(BLOCKED.unsupported, unfit)}
+      {stale && warn('已改动', `已改动：${stale}`, stale)}
       {liked && (
         <span className="card2d-liked" role="img" aria-label="喜欢">
           <Heart filled />
         </span>
       )}
     </>
+  )
+}
+
+/**
+ * The ✎ badge of picture `id`'s edit steps, how many it has; while any of them is out of date, a warning that what the
+ * picture shows is behind them, as 已改动 says of its recipe.
+ */
+function StepsTag({ store, id, p, compact }: { store: Store; id: string; p: ImageParams; compact: boolean }) {
+  const count = p.steps.length
+  const stale = staleSteps(stepChain(p))
+  if (stale.length) return <StaleSteps store={store} id={id} p={p} stale={stale} count={count} compact={compact} />
+  return count ? (
+    <span className="card2d-tag" data-tip={`${count} 个编辑步骤`}>
+      <Pencil />
+      {!compact && count}
+    </span>
+  ) : null
+}
+
+/**
+ * The ✎ badge of picture `id`'s `count` edit steps, `stale` of them out of date: 待更新, or, when one of those cannot run,
+ * what keeps the first such from running, in the words its edit steps say it in (`blockerWords`). Only a picture with a
+ * step out of date has its steps checked.
+ */
+function StaleSteps({
+  store,
+  id,
+  p,
+  stale,
+  count,
+  compact,
+}: {
+  store: Store
+  id: string
+  p: ImageParams
+  stale: Link[]
+  count: number
+  compact: boolean
+}) {
+  const { checks } = useStepChecks(store, id, p, useEditSteps(store))
+  const blocked = stale.map((l) => blockerWords(checks.get(l.step.id))).find((b) => b !== undefined)
+  return (
+    <span className="card2d-tag warn" data-tip={blocked?.tip ?? `待更新：${stale.length} 个编辑步骤`}>
+      <Pencil />
+      {!compact && (blocked?.word ?? count)}
+    </span>
   )
 }
 
@@ -810,6 +885,7 @@ export const TextCard = memo(function TextCard({
   id,
   rect,
   tier,
+  titled = true,
   selected,
   feeds,
   dimmed,
@@ -821,6 +897,8 @@ export const TextCard = memo(function TextCard({
   id: string
   rect: Rect
   tier: Tier
+  /** Its title row says its name (`Drawn`). */
+  titled?: boolean
   selected: boolean
   feeds: boolean
   /** A search is open that does not find it: it steps back, as a picture does. */
@@ -861,6 +939,9 @@ export const TextCard = memo(function TextCard({
     if (now?.id !== id || now.h !== h) store.set({ growing: { id, h } })
   }
   const scale = tier === 'compact' ? COMPACT_WORDS : 1
+  // The whole lines the card holds at the size its words are drawn: its words, written or read, are boxed to them, so a
+  // card twice as tall as its lines at `compact` never shows part of one as its field scrolls.
+  const lines = Math.max(1, Math.floor((rect.h - TEXT_WORDS.inset) / (TEXT_WORDS.line * scale)))
   const hint = '写一段提示词，连到图片的文本插口'
   return (
     <div
@@ -870,7 +951,7 @@ export const TextCard = memo(function TextCard({
       style={placed(rect, tier, seenBy)}
     >
       {near && (
-        <TitleRow icon={<TextGlyph />} name={text.name} rename={{ store, id }}>
+        <TitleRow icon={<TextGlyph />} name={text.name} rename={{ store, id }} titled={titled}>
           <SeenTag by={seenBy} />
         </TitleRow>
       )}
@@ -882,7 +963,7 @@ export const TextCard = memo(function TextCard({
           </span>
         )}
         {near && (
-          <div className="card2d-words">
+          <div className="card2d-words" style={{ height: TEXT_WORDS.inset + lines * TEXT_WORDS.line * scale }}>
             {/* As a picture's prompt, a field only on the card selected; the others are plain text. */}
             {writable ? (
               <Text
@@ -908,11 +989,7 @@ export const TextCard = memo(function TextCard({
               // scroll instead, as its field does.
               <p
                 className={`${text.text.trim() ? '' : 'none'}${selected ? ' scroll' : ''}`}
-                style={
-                  selected
-                    ? undefined
-                    : { WebkitLineClamp: Math.max(1, Math.floor((rect.h - TEXT_WORDS.inset) / (TEXT_WORDS.line * scale))) }
-                }
+                style={selected ? undefined : { WebkitLineClamp: lines }}
               >
                 {text.text.trim() || hint}
               </p>
@@ -945,6 +1022,7 @@ export const OtherCard = memo(function OtherCard({
   id,
   rect,
   tier,
+  titled = true,
   selected,
   view,
 }: {
@@ -952,6 +1030,8 @@ export const OtherCard = memo(function OtherCard({
   id: string
   rect: Rect
   tier: Tier
+  /** Its title row says its name (`Drawn`). */
+  titled?: boolean
   selected: boolean
   view: NodeTypeView
 }) {
@@ -971,7 +1051,7 @@ export const OtherCard = memo(function OtherCard({
       data-tier={tier}
       style={placed(rect, tier)}
     >
-      {near && <TitleRow icon={<Plugin />} name={view.title} />}
+      {near && <TitleRow icon={<Plugin />} name={view.title} titled={titled} />}
       <div className="card2d-box" style={{ height: rect.h }}>
         {near &&
           (view.kind === 'undrawn' ? (

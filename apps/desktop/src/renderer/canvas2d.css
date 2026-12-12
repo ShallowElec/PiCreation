@@ -117,6 +117,14 @@ body,
   --t: 2;
 }
 
+/*
+ * Held while too narrow on screen for its name to read (lod.ts `Drawn`): the title row keeps its room, so the card does
+ * not move, and its warnings, which say what is wrong at every size, but draws its name no more than the cards beside it.
+ */
+.card2d-title.untitled > :not(.warn) {
+  visibility: hidden;
+}
+
 .card2d-title {
   position: relative;
   display: flex;
