@@ -18,6 +18,11 @@ export interface Caller {
   account: Account
   /** The desktop app's main process made the request: its device's bearer token, with `SHELL_HEADER`. */
   shell?: true
+  /**
+   * A page of the gateway's own made the request: its `Origin` is the gateway's, which a browser sets and no other
+   * site's page can.
+   */
+  page?: true
 }
 
 /** What answers each of the gateway's calls: its checked arguments, then who called. */

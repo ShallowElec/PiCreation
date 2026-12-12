@@ -395,7 +395,17 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         log,
       }),
       ...sharingHandlers({ accounts, projects, kernels, workerAccounts: (project) => worker.nameAccounts(project), log }),
-      ...agentTokenHandlers({ tokens: agentTokens, accounts, projects, origin: inviteOrigin, log }),
+      ...agentTokenHandlers({
+        tokens: agentTokens,
+        accounts,
+        projects,
+        origin: inviteOrigin,
+        made: (account, device, name) =>
+          streams.emit('agentTokenMade', (c) =>
+            c.account.id === account && c.device.id !== device.id ? { name, device: device.name } : undefined,
+          ),
+        log,
+      }),
     }
     const shareLinks = new ShareLinks({ projects, kernels, ...(options.web ? { web: options.web } : {}) })
     const uploads = new Uploads(root, now)
@@ -894,7 +904,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         // A desktop app's main process: its bearer token, which pages in a browser never send, and the header the
         // desktop app keeps its pages from sending.
         const shell = bearerOf(req) !== undefined && who.device.kind === 'desktop' && req.headers[SHELL_HEADER] !== undefined
-        if (call !== undefined) return gatewayCall(call, req, res, shell ? { ...who, shell } : who, handlers)
+        const page = origin === own
+        if (call !== undefined) return gatewayCall(call, req, res, { ...who, ...(shell && { shell }), ...(page && { page }) }, handlers)
         track(res, who.device.id)
         return streams.open(res, who)
       }
