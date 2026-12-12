@@ -378,6 +378,28 @@ describe('Session', () => {
     expect(freshness(session.bus.document, b)).toBe('stale-recipe')
   })
 
+  it('lists the failure of a picture that waited for a new picture of the one it uses', async () => {
+    const { session, idle, a, b } = await chained()
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { width: 4096, height: 4096 } } }, undefined)
+    session.generate([a, b])
+    await idle()
+    expect(session.runs.states()).toEqual([{ node: b, state: 'failed', kind: 'generate', message: expect.stringContaining('显存不足') }])
+  })
+
+  it('drops the failure of a picture whose prompt was edited while it waited, as that prompt was never sent', async () => {
+    const { session, idle, create, b } = await chained()
+    session.runs.start([b])
+    await idle()
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { width: 4096, height: 4096 } } }, undefined)
+    session.generate([create(params({ count: 1 })), b])
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { prompt: '雨中的船' } } }, undefined)
+    await idle()
+    expect({ runs: session.runs.states(), freshness: freshness(session.bus.document, b) }).toEqual({
+      runs: [],
+      freshness: 'stale-recipe',
+    })
+  })
+
   it('refuses a run whose model has nowhere to run before it is queued, so nothing is sent to a backend', async () => {
     const generate = vi.fn<ReturnType<SessionBackends['runner']>['generate']>()
     const nowhere: SessionBackends = { ...backends, runner: () => ({ generate }), blocked: (recipe) => `没有能运行「${recipe.model}」` }

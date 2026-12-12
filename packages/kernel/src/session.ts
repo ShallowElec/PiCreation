@@ -645,7 +645,8 @@ export class Session {
   /**
    * Makes a job's pictures from where `kept` got to, keeping each step on disk, and adds them to its node at the end;
    * then runs the node's edit steps that are on (`generate`), with what is left of `weighed` once the pictures are paid.
-   * A `fresh` run, one just queued, reads its inputs again as it starts; one picked up after a restart keeps its job.
+   * A `fresh` run, one just queued, reads its inputs again as it starts and tells the queue so (`RunQueue.madeFrom`); one
+   * picked up after a restart keeps its job.
    */
   #generate(start: KeptRun, weighed: Cost[] = [], fresh = false): Run {
     let kept = start
@@ -653,8 +654,12 @@ export class Session {
       // A run ahead of it in the queue may have made a new picture it uses. Its recipe stays as queued: the budget gate
       // weighed that, and an edit made while it waited leaves its result out of date (runs.ts).
       if (fresh) {
-        kept = { ...kept, job: { ...kept.job, inputs: usedInputs(this.bus.document, kept.job.node) } }
+        const doc = this.bus.document
+        const { node, recipe } = kept.job
+        kept = { ...kept, job: { ...kept.job, inputs: usedInputs(doc, node) } }
         this.#keep(kept)
+        // As `madeNow` puts it, so a failure holds while the node is made from the recipe sent and the inputs read.
+        this.runs.madeFrom(run, madeFrom(recipe, currentInputs(doc, node)))
       }
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
