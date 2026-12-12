@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelEntry } from '@picreation/plugin-api'
-import { addTriggers, droppedTriggers, dropTriggers, hasTrigger, recipeTriggers } from './triggers'
+import { addTriggers, droppedTriggers, dropTriggers, hasTrigger, loraTriggers, recipeTriggers } from './triggers'
 
 describe('addTriggers', () => {
   it.each([
@@ -60,6 +60,15 @@ const library = [entry('/loras/ink.safetensors', ['ink', 'sketch']), entry('/lor
 describe('recipeTriggers', () => {
   it('reads each LoRA card through its file and lists a word two LoRAs share once', () => {
     expect(recipeTriggers(loras, library, [{ id: 'ink' }, { id: 'cloud' }, { id: 'film' }])).toEqual(['ink', 'sketch', 'film'])
+  })
+})
+
+describe('loraTriggers', () => {
+  it('reads the card of a LoRA known only by its hash, as a member’s page on a server has it, with no file', () => {
+    const sha256 = 'a'.repeat(64)
+    // A server's model as its kernel holds it: by hash, with no path of the worker's.
+    const { path: _, ...held } = { ...entry('/w/loras/ink.safetensors', ['ink', 'sketch']), id: `sha256:${sha256}`, sha256 }
+    expect(loraTriggers([{ id: `sha256:${sha256}`, name: 'Ink', sha256 }], [held], `sha256:${sha256}`)).toEqual(['ink', 'sketch'])
   })
 })
 

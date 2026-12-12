@@ -15,7 +15,7 @@
       "entry": ["**/*.test.ts"]
     },
     "packages/kernel": {
-      "entry": ["test/*.mjs"]
+      "entry": ["test/*.mjs", "test/fixtures/**/host.ts"]
     },
     "plugins/*": {
       "entry": ["host/index.ts", "test/*.mjs"],
