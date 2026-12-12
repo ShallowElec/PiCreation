@@ -801,6 +801,26 @@ it.each<[string, object[], string, string]>([
   expect(warnings(page, word)).toEqual({ tips: [tip], word: true })
 })
 
+it('a picture whose second of two edit steps is out of date draws 1 on its ✎ badge, as its tip counts', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const page = mount(card(storeWith(picture({ steps: [{ ...step('s1'), on: false }, step('s2')] }))))
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ ...warnings(page, '1'), drawn: page.text().match(/\d+/g) }).toEqual({ tips: ['待更新：1 个编辑步骤'], word: true, drawn: ['1'] })
+})
+
+it.each<[string, RunState]>([
+  ['queued', { node: 'n1', state: 'queued', kind: 'generate' }],
+  ['running', { node: 'n1', state: 'running', kind: 'generate', progress: 0.4 }],
+])('a picture %s to be made again draws its out-of-date ✎ badge plain, not as 待更新', async (_, run) => {
+  const page = mount(card(storeWith(picture({ steps: [step('s1')] }), [run])))
+  await page.settle()
+  const tags = page.tagged('span').filter((a) => a.class?.startsWith('card2d-tag'))
+  expect(tags.map((a) => [a.class, a['data-tip']])).toContainEqual(['card2d-tag', '1 个编辑步骤'])
+  expect(warnings(page, '待更新').tips).toEqual([])
+})
+
 it('the one picture selected lists its results under its picture, one to show on a click and all to review', async () => {
   actions.review.mockClear()
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
