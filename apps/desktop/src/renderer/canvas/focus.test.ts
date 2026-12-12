@@ -4,7 +4,19 @@ import { IMAGE, PROMPT } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
 import { tiltedPoint, toScreen, type Rect } from './camera'
-import { chooseGroup, focusCamera, focusGroups, focusLayout, HISTORY, INPUTS, STEPS, stepChoice, type FocusGroup } from './focus'
+import {
+  chooseGroup,
+  focusCamera,
+  focusFit,
+  focusGroups,
+  focusLayout,
+  HISTORY,
+  INPUTS,
+  RUN_ROW,
+  STEPS,
+  stepChoice,
+  type FocusGroup,
+} from './focus'
 
 const asset = (n: number) => `${String(n).padStart(64, '0')}.png`
 const picture = (id: string, results: number, current = results - 1, steps: string[] = []) => ({
@@ -269,5 +281,27 @@ describe('focusCamera', () => {
       middle: near((left + right) / 2, room.x + room.w / 2) && near((top + bottom) / 2, room.y + room.h / 2),
       inside: left >= room.x - 1 && right <= room.x + room.w + 1 && top >= room.y - 1 && bottom <= room.y + room.h + 1,
     }).toEqual({ middle: true, inside: true })
+  })
+
+  it.each([
+    ['flat', false],
+    ['tilted', true],
+  ])('%s in a 1024×640 window, leaves the run row and 4 px between a tall picture and its three steps', (_, tilted) => {
+    const viewport = { w: 1024, h: 640 }
+    const tall = { x: 2000, y: -300, w: 280, h: 420 }
+    const middle = { x: tall.x + tall.w / 2, y: tall.y + tall.h / 2 }
+    const three = focusGroups(
+      docOf([picture('p', 1, 0, ['s1', 's2', 's3']), picture('ref', 1)], [{ id: 'e', from: 'ref', to: 'p', role: 'init' }]),
+      'p',
+      [],
+    )
+    const layout = focusFit(tall, three, tilted, false, viewport, true)
+    const camera = focusCamera(layout, middle, viewport, true, tilted)
+    const y = (x: number, at: number, z: number) =>
+      tilted ? tiltedPoint(camera, middle, { x, y: at, z }, viewport).y : toScreen(camera, { x, y: at }).y
+    const bottom = Math.max(y(tall.x, tall.y + tall.h, 0), y(tall.x + tall.w, tall.y + tall.h, 0))
+    const row = [layout.base!, ...layout.cards[STEPS]!]
+    const top = Math.min(...row.flatMap((c) => [y(c.x, c.y, c.z), y(c.x + c.w, c.y, c.z)]))
+    expect(top - bottom).toBeGreaterThanOrEqual(RUN_ROW + 4)
   })
 })

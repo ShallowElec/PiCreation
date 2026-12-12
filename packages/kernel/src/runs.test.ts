@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { RunState } from './shared/api'
 import type { Fix } from './gpu/fixes'
 import { RunFailure, RunQueue, type Run } from './runs'
-import { callOf, chain, type Step } from './shared/steps'
+import { callOf, chain, type Output, type Step } from './shared/steps'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 
@@ -203,26 +203,39 @@ describe('RunQueue', () => {
     expect({ seen, told: lists.at(-1) }).toEqual({ seen: listed, told: listed.at(-1) })
   })
 
-  it('lists a failure of edit steps while the step it stopped on keeps its settings, and again once an undo puts them back', async () => {
+  describe('a failure of edit steps', () => {
     const picture = `${'a'.repeat(64)}.png`
     const step = (background: string): Step => ({ id: 's', on: true, kind: 'acme.matte:cut', version: 1, settings: { background } })
-    let now = step('透明')
-    const lists: boolean[] = []
-    const runs = new RunQueue({
-      job: () => () => Promise.reject(new RunFailure('演示引擎只能读取 PNG 图片', [], { id: 's', input: picture, call: callOf(now) })),
-      changed: (s) => lists.push(s.some((r) => r.state === 'failed')),
-      steps: () => chain(picture, [now], {}),
+    const before = { now: step('透明'), outputs: {} as Record<string, Output> }
+    const made = (s: Step): Record<string, Output> => ({
+      s: { asset: `${'b'.repeat(64)}.png`, width: 64, height: 48, made: { input: picture, step: callOf(s) } },
     })
-    runs.start(['a'], 'steps')
-    await new Promise((r) => setTimeout(r, 0))
-    const shown = () => runs.states().some((r) => r.state === 'failed')
-    const seen = [shown()]
-    now = step('白色')
-    runs.recheck()
-    seen.push(shown())
-    now = step('透明')
-    runs.recheck()
-    seen.push(shown())
-    expect({ seen, told: lists.at(-1) }).toEqual({ seen: [true, false, true], told: true })
+
+    it.each([
+      ['one refused before it reached a step while a step is out of date', true, () => ({ now: before.now, outputs: made(before.now) })],
+      ['one that stopped on a step while that step keeps its settings', false, () => ({ now: step('白色'), outputs: {} })],
+    ] as const)('lists %s, and again once an undo puts it back', async (_, refused, change) => {
+      let doc = before
+      const lists: boolean[] = []
+      const runs = new RunQueue({
+        job: () =>
+          refused
+            ? '编辑步骤不能用于声音'
+            : () => Promise.reject(new RunFailure('演示引擎只能读取 PNG 图片', [], { id: 's', input: picture, call: callOf(before.now) })),
+        changed: (s) => lists.push(s.some((r) => r.state === 'failed')),
+        steps: () => chain(picture, [doc.now], doc.outputs),
+      })
+      runs.start(['a'], 'steps')
+      await new Promise((r) => setTimeout(r, 0))
+      const shown = () => runs.states().some((r) => r.state === 'failed')
+      const seen = [shown()]
+      doc = change()
+      runs.recheck()
+      seen.push(shown())
+      doc = before
+      runs.recheck()
+      seen.push(shown())
+      expect({ seen, told: lists.at(-1) }).toEqual({ seen: [true, false, true], told: true })
+    })
   })
 })

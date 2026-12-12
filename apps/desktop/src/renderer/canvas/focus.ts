@@ -179,9 +179,10 @@ const RUN = 60
 
 /**
  * Where each card of `groups` sits around the picture at `rect`: fanned back in 3D when `tilted`, in rows when flat.
- * `olderChosen` says an older result is chosen, which then stands beside the picture.
+ * `olderChosen` says an older result is chosen, which then stands beside the picture. `lower` moves the row along the
+ * bottom that many world px further down, to make room for the run row (`focusFit`).
  */
-export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: boolean, olderChosen = false): FocusLayout {
+export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: boolean, olderChosen = false, lower = 0): FocusLayout {
   const u = rect.w / UNIT
   const clampH = (w: number, aspect: number) => w * Math.min(1.3, Math.max(0.5, aspect))
 
@@ -223,7 +224,7 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
       : null
 
   const steps = groups[STEPS]?.cards ?? []
-  const rowY = rect.y + rect.h + ROW.below * u
+  const rowY = rect.y + rect.h + ROW.below * u + lower
   const slot = (j: number, aspect: number): Placed => ({
     x: rect.x + (ROW.left + j * ROW.pitch) * u,
     y: rowY,
@@ -303,4 +304,48 @@ export function focusCamera(layout: FocusLayout, centre: Point, viewport: Viewpo
     camera = { x: to.x - centre.x * z, y: to.y - centre.y * z, z }
   }
   return camera
+}
+
+/**
+ * Screen px the run row takes under the picture: `.focus-run`'s offset (10) and its button's height (30) in
+ * canvas2d.css. It keeps that size on screen at any zoom (--control), so the smaller the view, the more world it takes.
+ */
+export const RUN_ROW = 40
+/** Screen px kept clear between the run row and the cards along the bottom. */
+const RUN_CLEAR = 4
+
+/**
+ * The layout (focusLayout) for `viewport`, with the row along the bottom low enough that the run row fits above it on
+ * screen as focusCamera shows it. The world room the layout keeps under the picture does not: in a small window, and
+ * tilted, where that row stands forward and so shows higher, 重新生成 touched the step cards. Zooming out cannot make
+ * the room, as the run row keeps its size on screen.
+ */
+export function focusFit(
+  rect: Rect,
+  groups: readonly FocusGroup[],
+  tilted: boolean,
+  olderChosen: boolean,
+  viewport: Viewport,
+  inspector: boolean,
+): FocusLayout {
+  const centre = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
+  let lower = 0
+  let layout = focusLayout(rect, groups, tilted, olderChosen)
+  // The row moved down makes the view taller, which the camera then shows a little smaller: a few rounds close the gap.
+  for (let round = 0; round < 12; round++) {
+    const row = [...(layout.base ? [layout.base] : []), ...layout.cards.slice(STEPS).flat()]
+    const first = row[0]
+    if (!first) break
+    const camera = focusCamera(layout, centre, viewport, inspector, tilted)
+    const shown = (x: number, y: number, z: number) =>
+      tilted ? tiltedPoint(camera, centre, { x, y, z }, viewport).y : toScreen(camera, { x, y }).y
+    const bottom = Math.max(shown(rect.x, rect.y + rect.h, 0), shown(rect.x + rect.w, rect.y + rect.h, 0))
+    const top = Math.min(...row.flatMap((c) => [shown(c.x, c.y, c.z), shown(c.x + c.w, c.y, c.z)]))
+    const short = RUN_ROW + RUN_CLEAR - (top - bottom)
+    if (short <= 0) break
+    // By the screen px the row moves per world px it is moved down, and a pixel past, so the rounds end with room to spare.
+    lower += (short + 1) / (shown(first.x, first.y + 1, first.z) - shown(first.x, first.y, first.z))
+    layout = focusLayout(rect, groups, tilted, olderChosen, lower)
+  }
+  return layout
 }

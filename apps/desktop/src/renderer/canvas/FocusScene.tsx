@@ -31,8 +31,8 @@ import {
   chooseGroup,
   findCard,
   focusCamera,
+  focusFit,
   focusGroups,
-  focusLayout,
   HISTORY,
   LIFT,
   type FocusCard,
@@ -113,7 +113,11 @@ export function useFocusView({
   // Only an older result chosen takes room beside the picture, so the camera moves over to it as it is picked and back
   // once it is put down, and the view with none chosen stays centred on the picture and its stack.
   const olderChosen = choice?.group === HISTORY
-  const layout = useMemo(() => focusLayout({ x, y, w, h }, groups, tilted, olderChosen), [x, y, w, h, groups, tilted, olderChosen])
+  // Laid out for the window, as the run row under the picture keeps its size on screen whatever the view's zoom.
+  const layout = useMemo(
+    () => focusFit({ x, y, w, h }, groups, tilted, olderChosen, viewport, inspector),
+    [x, y, w, h, groups, tilted, olderChosen, viewport, inspector],
+  )
   const frame = useMemo<FocusFrame | null>(
     () =>
       id
@@ -386,8 +390,16 @@ export const FocusScene = memo(function FocusScene({
       ref={scene}
       className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
       // Its tabs and names keep at least the size they have at 100 %: at the view's own zoom, a small window shrank their
-      // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control).
-      style={{ '--away': `${3 * rect.w}px`, '--ui': Math.max(1, 1 / zoom), '--control': 1 / zoom } as CSSProperties}
+      // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control), in a row no
+      // wider than the picture shows (--picture).
+      style={
+        {
+          '--away': `${3 * rect.w}px`,
+          '--ui': Math.max(1, 1 / zoom),
+          '--control': 1 / zoom,
+          '--picture': `${rect.w * zoom}px`,
+        } as CSSProperties
+      }
       aria-hidden={!open}
     >
       <svg className="focus-wires" width="1" height="1" aria-hidden="true">
