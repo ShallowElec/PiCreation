@@ -6,7 +6,10 @@
 import { GATEWAY_CALLS, type GatewayChannel, type GatewayEvents, type JoinInfo } from '@picreation/kernel/shared/gateway'
 import { CLIENT_HEADER, type ClientCalls } from '@picreation/kernel/shared/rpc'
 import { answer, client } from './bridge'
+import { stayed } from './modal'
+import { placeAt } from './places/places'
 import type { Store } from './store'
+import { toast } from './toast'
 
 export const gateway = Object.fromEntries(
   Object.keys(GATEWAY_CALLS).map((name) => [
@@ -56,7 +59,8 @@ export function onGatewayOpen(listener: () => void): () => void {
 
 /**
  * Keeps in `store` what the gateway tells this page: the server's disk, and the devices asking to join the person's
- * account, each until it is answered on any page of theirs or stops waiting.
+ * account, each until it is answered on any page of theirs or stops waiting. An agent token made on another device of
+ * theirs is said at once, with the way to it, as one they did not make is someone else holding their account.
  */
 export function followGateway(store: Store): void {
   const without = (id: string) => store.set({ joins: store.state.joins.filter((j) => j.id !== id) })
@@ -68,6 +72,15 @@ export function followGateway(store: Store): void {
   onGateway('server', (serverDisk) => store.set({ serverDisk }))
   onGateway('join', asked)
   onGateway('joinEnded', without)
+  onGateway('agentTokenMade', ({ name, device }) =>
+    toast(`新令牌已创建：「${name}」，来自「${device}」；不是本人创建的请撤销`, 10_000, {
+      label: '查看',
+      // A page that shows something once, such as a token just made, is not left by it.
+      run: () => {
+        if (!stayed()) store.set({ place: placeAt('external-agents') })
+      },
+    }),
+  )
   // Each time the stream (re)opens, take again what it may have told while it was down. A join answered meanwhile
   // stays until it lapses: the gateway has no call that lists the joins still waiting. The lapse timers above do not
   // run while the computer sleeps, which is when the stream drops, so lapsed joins go here too.

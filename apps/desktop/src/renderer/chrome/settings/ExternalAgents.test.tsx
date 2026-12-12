@@ -139,13 +139,20 @@ const MINE: AgentTokenInfo = {
   expiresAt: null,
 }
 
-it('a member on a server in a browser sees their own tokens, and 创建 greyed with 需桌面版', async () => {
+it('a member on a server in a browser sees their own tokens', async () => {
   const shown = await memberSection([MINE])
   expect(shown.text()).toContain('我的 Cursor')
-  expect(shown.tagged('button').find((b) => b['aria-label'] === '创建访问令牌')).toMatchObject({
-    'aria-disabled': 'true',
-    'data-tip': '需桌面版：浏览器里不能创建访问令牌',
-  })
+})
+
+it('a member on a server in a browser makes a token for 30 days once they confirm it in the page with 创建', async () => {
+  const made = vi.spyOn(gateway, 'agentTokens.create').mockResolvedValue({ token: 'pa_shown_once', info: MINE, mcp: { projects: [] } })
+  const shown = await memberSection()
+  await shown.type('令牌名称', 'Claude Code')
+  await shown.click('创建访问令牌')
+  expect([made.mock.calls.length, shown.text().includes('创建访问令牌「Claude Code」')]).toEqual([0, true])
+  await shown.click('创建')
+  expect(made).toHaveBeenCalledWith(expect.objectContaining({ name: 'Claude Code', ttlMs: 30 * 24 * 60 * 60 * 1000 }))
+  expect(shown.text()).toContain('pa_shown_once')
 })
 
 it('the tokens are read again as the window comes back into focus, so each says when it was last used', async () => {

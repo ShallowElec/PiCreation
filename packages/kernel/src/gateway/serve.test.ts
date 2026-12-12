@@ -640,8 +640,8 @@ async function member(url: string, owner: string, name: string): Promise<string>
  * The gateway's event stream of the device holding `cookie`: `next` waits for the next event on `channel`, and
  * `passed` is what the stream told before it.
  */
-async function gatewayEvents(url: string, cookie: string) {
-  const reader = (await fetch(new URL('/gateway/events', url), { headers: { cookie } })).body!.getReader()
+async function gatewayEvents(url: string, cookie: string, headers: Record<string, string> = { cookie }) {
+  const reader = (await fetch(new URL('/gateway/events', url), { headers })).body!.getReader()
   let text = ''
   return {
     passed: '',
@@ -1483,7 +1483,48 @@ describe("a person's agent tokens", () => {
   ])('makes no agent token for %s', async (_, headers) => {
     const people = await withDesktop()
     const answer = await create(people.url, headers(people))
-    expect([answer.status, ((await answer.json()) as { error: string }).error]).toEqual([403, '需桌面版：浏览器里不能创建访问令牌'])
+    expect([answer.status, ((await answer.json()) as { error: string }).error]).toEqual([403, '只能在本服务器的页面或桌面版里创建访问令牌'])
+  })
+
+  const DAY = 24 * 60 * 60 * 1000
+  const ALLOWANCE = { allowance: { amount: 5, currency: 'CNY' } }
+  it.each([
+    { token: 'for 30 days with an allowance', asked: { ttlMs: 30 * DAY, limits: ALLOWANCE }, from: 'own', status: 200 },
+    {
+      token: 'for 1 day that may not run, without an allowance',
+      asked: { ttlMs: DAY, scopes: ['view', 'edit'] },
+      from: 'own',
+      status: 200,
+    },
+    { token: 'for 31 days', asked: { ttlMs: 31 * DAY, limits: ALLOWANCE }, from: 'own', status: 400 },
+    { token: 'for good', asked: { ttlMs: null, limits: ALLOWANCE }, from: 'own', status: 400 },
+    { token: 'that may run, without an allowance', asked: { ttlMs: DAY }, from: 'own', status: 400 },
+    { token: 'from another site’s page', asked: { ttlMs: DAY, limits: ALLOWANCE }, from: 'https://example.com', status: 403 },
+  ])("answers $status to a browser's ask for a token $token", async ({ asked, from, status }) => {
+    const { url, cookie } = await withDesktop()
+    const answer = await fetch(new URL('/gateway/rpc/agentTokens.create', url), {
+      method: 'POST',
+      headers: { cookie, origin: from === 'own' ? new URL(url).origin : from, 'x-picreation-client': 'tab-1' },
+      body: JSON.stringify([{ name: 'Claude Code', kind: 'agent', scopes: ALL, ...asked }]),
+    })
+    expect(answer.status).toBe(status)
+  })
+
+  it("tells the person's other devices of a token made on a page, and not the device that made it", async () => {
+    const { url, cookie, desktop } = await withDesktop()
+    const [made, other] = await Promise.all([gatewayEvents(url, cookie), gatewayEvents(url, '', { authorization: `Bearer ${desktop}` })])
+    const answer = await fetch(new URL('/gateway/rpc/agentTokens.create', url), {
+      method: 'POST',
+      headers: { cookie, origin: new URL(url).origin },
+      body: JSON.stringify([{ name: 'Claude Code', kind: 'agent', scopes: ['view'], ttlMs: DAY }]),
+    })
+    const { info } = (await answer.json()) as { info: { id: string } }
+    expect(await other.next('agentTokenMade')).toEqual({ name: 'Claude Code', device: '书房的电脑' })
+    // The token's news, told after the notice where there is one.
+    await callGateway(url, cookie, 'agentTokens.revoke', info.id)
+    await made.next('agentTokens')
+    await made.next('agentTokens')
+    expect(made.passed).not.toContain('agentTokenMade')
   })
 
   it("closes an agent's open MCP stream once its token is revoked, and lets it in no more", async () => {

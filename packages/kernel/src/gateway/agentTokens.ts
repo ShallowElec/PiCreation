@@ -4,15 +4,19 @@
  * the projects its person owns, as an agent of theirs that spends as them. It is `pa_<id>_<secret>`: as with devices
  * (`devices.ts`), the id finds the entry and only the sha256 of the 32-byte secret is kept, so the file opens nothing.
  *
- * Each person makes, lists and revokes their own; the owner lists and revokes anyone's. A token is made only from the
- * desktop app's main process (`Caller.shell`). An account holds at most 10 tokens that have not expired.
+ * Each person makes, lists and revokes their own; the owner lists and revokes anyone's. A token is made from the
+ * desktop app's main process (`Caller.shell`), after its native confirmation, or from a page of the server
+ * (`Caller.page`), which confirms it in the page that page code could click: such a token holds `PAGE_TOKEN_DAYS` at
+ * most and, when it may run, carries an allowance, and the person's other devices are told of it. An account holds at
+ * most 10 tokens that have not expired.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { TokenRequest } from '../shared/admin'
 import type { Scope } from '../shared/auth'
-import type { AgentTokenInfo, GatewayCall } from '../shared/gateway'
+import { PAGE_TOKEN_DAYS, type AgentTokenInfo, type GatewayCall } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
 import type { Accounts } from './accounts'
+import type { Device } from './devices'
 import type { ProjectIndex } from './projects'
 import type { Caller, GatewayHandlers } from './rpc'
 import { listWriter, readList } from './store'
@@ -24,8 +28,8 @@ export interface AgentToken extends AgentTokenInfo {
 
 export const AGENT_TOKEN_LIMIT = 10
 const NO_TOKEN = '没有这个令牌'
-/** As the desktop app's 外部 Agent shows it greyed in a browser. */
-const DESKTOP_ONLY = '需桌面版：浏览器里不能创建访问令牌'
+const ELSEWHERE = '只能在本服务器的页面或桌面版里创建访问令牌'
+const PAGE_TTL_MS = PAGE_TOKEN_DAYS * 24 * 60 * 60 * 1000
 /** How often a token's last use is written down at most: an agent makes many requests a minute. */
 const TOUCH_MS = 60_000
 
@@ -144,7 +148,19 @@ export interface AgentTokenOptions {
   projects: Pick<ProjectIndex, 'ownedBy'>
   /** Where the MCP's address starts, when the gateway knows it better than the page (`AgentMcp.origin`). */
   origin(): string | undefined
+  /** Tells `account`'s devices other than `device` that the token `name` was made on it. */
+  made(account: string, device: Device, name: string): void
   log(line: string): void
+}
+
+/**
+ * Refuses a token a page asks for unless it is the gateway's own page, and the token stops working within
+ * `PAGE_TOKEN_DAYS` and, when it may run, carries an allowance.
+ */
+function fromPage({ ttlMs, scopes, limits }: TokenRequest, caller: Caller): void {
+  if (!caller.page) throw new KernelError('forbidden', ELSEWHERE)
+  if (ttlMs === null || ttlMs > PAGE_TTL_MS) throw new KernelError('invalid', `在浏览器里创建的访问令牌最长 ${PAGE_TOKEN_DAYS} 天有效`)
+  if (scopes.includes('run') && !limits?.allowance) throw new KernelError('invalid', '在浏览器里创建可生成的访问令牌要设额度')
 }
 
 export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, AgentTokenCall> {
@@ -152,10 +168,11 @@ export function agentTokenHandlers(o: AgentTokenOptions): Pick<GatewayHandlers, 
   const reaches = (caller: Caller, account: string) => caller.account.id === account || caller.account.role === 'owner'
   return {
     'agentTokens.create': async (request, caller) => {
-      if (!caller.shell) throw new KernelError('forbidden', DESKTOP_ONLY)
-      const { account } = caller
+      if (!caller.shell) fromPage(request, caller)
+      const { account, device } = caller
       const { info, token } = await o.tokens.add(account.id, request)
-      o.log(`made the agent token ${info.id} of ${account.id}, ${info.scopes.join(', ')}`)
+      o.log(`made the agent token ${info.id} of ${account.id} on ${caller.shell ? 'the desktop app' : 'a page'}, ${info.scopes.join(', ')}`)
+      o.made(account.id, device, info.name)
       const origin = o.origin()
       const projects = o.projects.ownedBy(account.id).map(({ id, name }) => ({ id, name, path: `/p/${id}/mcp` }))
       return { token, info, mcp: { ...(origin && { origin }), projects } }
