@@ -6,13 +6,14 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { builtinCommands, CommandBus, type Actor, type Effect, type Invocation, type Outcome } from '@picreation/core'
+import { builtinCommands, CommandBus, type Actor, type Effect, type Invocation, type Outcome, type ProjectDocument } from '@picreation/core'
 import type { History, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { ObjectPoint } from './shared/calls/document'
 import {
   currentInputs,
   currentResult,
+  inputEdges,
   isPictureAsset,
   kindOf,
   madeFrom,
@@ -20,6 +21,8 @@ import {
   readImage,
   runBlocker,
   runRecipe,
+  sendable,
+  shownAsset,
   stepChain,
   sumCosts,
   type GridAxis,
@@ -63,6 +66,28 @@ const EFFECTS = new Map<string, Effect>([...builtinCommands, ...appCommands(() =
 /** What a run's results have cost so far; one run's requests all go to one backend, which charges in one currency. */
 function spentOn(results: Result[]): Cost | undefined {
   return sumCosts(results.flatMap((r) => r.made?.cost ?? []))[0]
+}
+
+/** The pictures a run of `node` uses now: its inputs that have one. */
+const usedInputs = (doc: ProjectDocument, node: string): Input[] => currentInputs(doc, node).filter((i): i is Input => i.asset !== null)
+
+/**
+ * `nodes` in the order asked, except that each comes after those of them it takes an input from: a run reads its inputs
+ * when it starts, so one queued after the pictures it uses reads what their runs made.
+ */
+function upstreamFirst(doc: ProjectDocument, nodes: string[]): string[] {
+  const asked = new Set(nodes)
+  // Marked on the way in, so a loop in a document that somehow has one ends instead of recursing forever.
+  const seen = new Set<string>()
+  const order: string[] = []
+  const visit = (node: string): void => {
+    if (seen.has(node)) return
+    seen.add(node)
+    for (const { edge } of inputEdges(doc, node)) if (asked.has(edge.from.node)) visit(edge.from.node)
+    order.push(node)
+  }
+  nodes.forEach(visit)
+  return order
 }
 
 /** `job` for `account`, whose keys it signs in with, when one is named. */
@@ -418,11 +443,12 @@ export class Session {
    * Makes pictures `nodes` again for `origin`, each then running its edit steps that are on, as one run: the steps are a
    * stack on the picture, which a new picture puts out of date, so the card ends on the picture it shows. `weighed` is
    * what the budget gate weighed each at, by node; what its generation does not spend of that is left for its steps.
+   * A picture runs after those of `nodes` it uses (`upstreamFirst`).
    */
   generate(nodes: string[], origin?: RunOrigin, weighed = new Map<string, Cost[]>()): void {
     for (const node of nodes) this.#weighed.set(node, { cost: weighed.get(node) ?? [], until: undefined })
     try {
-      this.runs.start(nodes, 'generate', origin)
+      this.runs.start(upstreamFirst(this.bus.document, nodes), 'generate', origin)
     } finally {
       for (const node of nodes) this.#weighed.delete(node)
     }
@@ -502,7 +528,7 @@ export class Session {
     const doc = this.bus.document
     const p = readImage(doc.nodes[node])
     if (!p?.recipe) throw new Error(p ? '导入的图片没有生成流程' : '这不是图片')
-    const inputs = currentInputs(doc, node).filter((i): i is Input => i.asset !== null)
+    const inputs = usedInputs(doc, node)
     const blocker = runBlocker(doc, node)
     const job = forAccount({ node, recipe: runRecipe(doc, node, p.recipe), inputs }, account)
     const sent = await this.#backends.pipeline(job, (asset) => this.project.assetPath(asset))
@@ -638,8 +664,7 @@ export class Session {
     const blocker = runBlocker(doc, node)
     const p = readImage(doc.nodes[node])
     if (blocker || !p?.recipe) return blocker ?? '这不是图片'
-    const inputs = currentInputs(doc, node).filter((i): i is Input => i.asset !== null)
-    return { node, recipe: runRecipe(doc, node, p.recipe), inputs }
+    return { node, recipe: runRecipe(doc, node, p.recipe), inputs: usedInputs(doc, node) }
   }
 
   #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
@@ -649,7 +674,7 @@ export class Session {
     if (blocked) return blocked
     const kept: KeptRun = { job, results: [], index: 0, ...(origin ? { origin } : {}) }
     this.#keep(kept)
-    const run = this.#generate(kept, this.#weighed.get(node)?.cost)
+    const run = this.#generate(kept, this.#weighed.get(node)?.cost, true)
     this.#price(kept, run)
     return run
   }
@@ -672,10 +697,29 @@ export class Session {
   /**
    * Makes a job's pictures from where `kept` got to, keeping each step on disk, and adds them to its node at the end;
    * then runs the node's edit steps that are on (`generate`), with what is left of `weighed` once the pictures are paid.
+   * A `fresh` run, one just queued, reads again as it starts the pictures its inputs show and tells the queue so
+   * (`RunQueue.madeFrom`), failing when one whose source is still there is no longer a picture; one picked up after a
+   * restart keeps its job.
    */
-  #generate(start: KeptRun, weighed: Cost[] = []): Run {
+  #generate(start: KeptRun, weighed: Cost[] = [], fresh = false): Run {
     let kept = start
     const run: Run = async (signal, progress, preview) => {
+      // A run ahead of it in the queue may have made a new picture it uses, so each input takes what its source shows
+      // now. Its recipe and its lines stay as queued: the budget gate weighed them and the queue checked their roles, and
+      // a line or an edit changed while it waited leaves its result out of date (runs.ts).
+      if (fresh) {
+        const doc = this.bus.document
+        const { recipe, inputs: queued } = kept.job
+        // A source deleted while it waited has nothing to read, so its input keeps the picture queued, which the gate
+        // weighed and the kept run holds; the result then arrives out of date, as for a line taken away.
+        const inputs = queued.map((i) => (doc.nodes[i.node] ? { ...i, asset: shownAsset(doc, i.node) } : i))
+        // As `madeNow` puts it, so a failure holds while the node is made from the recipe sent and the inputs read.
+        this.runs.madeFrom(run, madeFrom(recipe, inputs))
+        const sent = sendable(doc, inputs)
+        if (typeof sent === 'string') throw new Error(sent)
+        kept = { ...kept, job: { ...kept.job, inputs: [...sent] } }
+        this.#keep(kept)
+      }
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
       let since = performance.now()

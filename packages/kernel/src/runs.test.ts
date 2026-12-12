@@ -203,6 +203,25 @@ describe('RunQueue', () => {
     expect({ seen, told: lists.at(-1) }).toEqual({ seen: listed, told: listed.at(-1) })
   })
 
+  it('lists a failed generation while its node is made from what its run said as it started, not as it was queued', async () => {
+    let made = '猫的参考'
+    const runs = new RunQueue({
+      job: () => {
+        const run: Run = async () => {
+          runs.madeFrom(run, '新猫的参考')
+          throw new Error('显存不足')
+        }
+        return run
+      },
+      changed: () => undefined,
+      madeFrom: () => made,
+    })
+    runs.start(['b'])
+    made = '新猫的参考'
+    await new Promise((r) => setTimeout(r, 0))
+    expect(runs.states()).toEqual([{ node: 'b', state: 'failed', kind: 'generate', message: '显存不足' }])
+  })
+
   describe('a failure of edit steps', () => {
     const picture = `${'a'.repeat(64)}.png`
     const step = (background: string): Step => ({ id: 's', on: true, kind: 'acme.matte:cut', version: 1, settings: { background } })
