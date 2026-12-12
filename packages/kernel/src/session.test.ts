@@ -10,7 +10,17 @@ import type { ProjectDocument } from '@picreation/core'
 import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
 import { TEXT } from './shared/text'
-import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Offering } from './shared/image'
+import {
+  currentResult,
+  freshness,
+  IMAGE,
+  projectCost,
+  readImage,
+  shownResult,
+  stepChain,
+  type ImageParams,
+  type Offering,
+} from './shared/image'
 import { callOf, type Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
@@ -333,6 +343,123 @@ describe('Session', () => {
     ])
     expect(p?.current).toBe(0)
     expect(freshness(session.bus.document, id)).toBe('fresh')
+  })
+
+  /** Picture `a`, already made once, and picture `b`, which uses it as 参考. */
+  async function chained(using = backends) {
+    const opened = await open(APP_NODE_TYPES, using)
+    const { session, create, idle } = opened
+    const a = create(params({ count: 1 }))
+    const b = create(params({ count: 1, prompt: '灯塔下的船' }))
+    session.runs.start([a])
+    await idle()
+    session.execute({ command: 'edge.connect', args: { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } } }, undefined)
+    const image = (id: string) => readImage(session.bus.document.nodes[id])!
+    const made = (id: string) => currentResult(image(id))?.made
+    return { ...opened, a, b, made, asset: (id: string) => currentResult(image(id))?.asset }
+  }
+
+  it.each([
+    ['upstream first', (a: string, b: string) => [a, b]],
+    ['the picture that uses the other first', (a: string, b: string) => [b, a]],
+  ])('makes a picture after the one it uses in one call, from its new picture, asked %s', async (_, order) => {
+    const { session, idle, a, b, made, asset } = await chained()
+    session.generate(order(a, b))
+    await idle()
+    expect(made(b)?.inputs.map((i) => i.asset)).toEqual([asset(a)])
+    expect(freshness(session.bus.document, b)).toBe('fresh')
+  })
+
+  it('leaves a picture whose prompt was edited while it waited changed in its recipe only', async () => {
+    const { session, idle, a, b } = await chained()
+    session.generate([a, b])
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { prompt: '雨中的船' } } }, undefined)
+    await idle()
+    expect(freshness(session.bus.document, b)).toBe('stale-recipe')
+  })
+
+  it('sends a picture the lines it was queued with and their price, and leaves it changed in its inputs, when a 底图 is connected while it waits', async () => {
+    /** The roles each run sent; a run with a 底图 costs ¥1 a picture, one without ¥0.2. */
+    const sent: string[][] = []
+    const runner = backends.runner(() => null)
+    const pricedByRole: SessionBackends = {
+      ...backends,
+      runner: () => ({
+        generate: (job, hooks) => {
+          sent.push(job.inputs.map((i) => i.role))
+          const cost = yuan(job.inputs.some((i) => i.role === 'init') ? 1 : 0.2)
+          return runner.generate(job, { ...hooks, made: (index, made) => hooks.made(index, { ...made, cost }) })
+        },
+      }),
+    }
+    const { session, idle, create, a, b, made } = await chained(pricedByRole)
+    const base = create({ ...params({ count: 1 }), name: '底图', results: [{ asset: await photo(session), width: 40, height: 30 }] })
+    session.generate([a, b])
+    session.execute({ command: 'edge.connect', args: { from: { node: base, port: 'image' }, to: { node: b, port: 'init' } } }, undefined)
+    await idle()
+    expect({ sent: sent.at(-1), cost: made(b)?.cost, freshness: freshness(session.bus.document, b) }).toEqual({
+      sent: ['reference'],
+      cost: yuan(0.2),
+      freshness: 'stale-inputs',
+    })
+  })
+
+  /** Picture `海报`, whose second result is a video, wired into `b` as 构图 while it shows its first, a picture. */
+  async function posterInto(session: Session, create: (p: ImageParams) => string, b: string) {
+    const video = { kind: 'video' as const, asset: `${'1'.repeat(64)}.mp4`, width: 40, height: 30, duration: 5, fps: 24 }
+    const shown = { asset: await photo(session), width: 40, height: 30 }
+    const source = create({ ...params({ count: 1 }), name: '海报', results: [shown, video] })
+    session.execute(
+      { command: 'edge.connect', args: { from: { node: source, port: 'image' }, to: { node: b, port: 'control' } } },
+      undefined,
+    )
+    return { source, shown: shown.asset }
+  }
+
+  it.each([
+    ['shows nothing', { results: [] }, '输入「海报」还没有图片'],
+    ['shows something that is not a picture', { current: 1 }, '输入「海报」不是图片'],
+  ])('fails a picture whose input %s by the time its run starts', async (_, change, message) => {
+    const { session, idle, create, a, b } = await chained()
+    const { source } = await posterInto(session, create, b)
+    session.generate([a, b])
+    session.execute({ command: 'node.setParams', args: { id: source, params: change } }, undefined)
+    await idle()
+    expect(session.runs.states()).toEqual([{ node: b, state: 'failed', kind: 'generate', message }])
+  })
+
+  it('makes a picture whose input’s source was deleted while it waited from the picture queued, changed in its inputs', async () => {
+    const { session, idle, create, a, b, made } = await chained()
+    const { source, shown } = await posterInto(session, create, b)
+    session.generate([a, b])
+    session.execute({ command: 'node.delete', args: { ids: [source] } }, undefined)
+    await idle()
+    expect({
+      sent: made(b)?.inputs.find((i) => i.node === source)?.asset,
+      freshness: freshness(session.bus.document, b),
+    }).toEqual({ sent: shown, freshness: 'stale-inputs' })
+  })
+
+  it('lists the failure of a picture that waited for a new picture of the one it uses', async () => {
+    const { session, idle, a, b } = await chained()
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { width: 4096, height: 4096 } } }, undefined)
+    session.generate([a, b])
+    await idle()
+    expect(session.runs.states()).toEqual([{ node: b, state: 'failed', kind: 'generate', message: expect.stringContaining('显存不足') }])
+  })
+
+  it('drops the failure of a picture whose prompt was edited while it waited, as that prompt was never sent', async () => {
+    const { session, idle, create, b } = await chained()
+    session.runs.start([b])
+    await idle()
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { width: 4096, height: 4096 } } }, undefined)
+    session.generate([create(params({ count: 1 })), b])
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { prompt: '雨中的船' } } }, undefined)
+    await idle()
+    expect({ runs: session.runs.states(), freshness: freshness(session.bus.document, b) }).toEqual({
+      runs: [],
+      freshness: 'stale-recipe',
+    })
   })
 
   it('refuses a run whose model has nowhere to run before it is queued, so nothing is sent to a backend', async () => {

@@ -388,11 +388,17 @@ export function inputEdges(doc: ProjectDocument, node: string): { edge: EdgeReco
 
 /** The pictures a run of `node` would use now. A source with no picture yet makes the input `null`. */
 export function currentInputs(doc: ProjectDocument, node: string): (Input | { role: Role; node: string; asset: null })[] {
-  return inputEdges(doc, node).map(({ edge, role }) => {
-    const source = readImage(doc.nodes[edge.from.node])
-    const result = source && shownResult(source)
-    return { role, node: edge.from.node, asset: result ? result.asset : null }
-  })
+  return inputEdges(doc, node).map(({ edge, role }) => ({ role, node: edge.from.node, asset: shownAsset(doc, edge.from.node) }))
+}
+
+/**
+ * What picture `node` shows, and lines leaving it carry (`shownResult`); null for a node that is gone, not a picture, or
+ * shows nothing yet.
+ */
+export function shownAsset(doc: ProjectDocument, node: string): string | null {
+  const source = readImage(doc.nodes[node])
+  const result = source && shownResult(source)
+  return result ? result.asset : null
 }
 
 /** The text node that gives picture `node` its description, with the line from it; null when none does. */
@@ -478,11 +484,26 @@ export function runBlocker(doc: ProjectDocument, node: string): string | null {
   const nameOf = (input: { node: string }) => readImage(doc.nodes[input.node])?.name ?? '?'
   const misplaced = inputs.find((i) => !rolesFor(output).includes(i.role))
   if (misplaced) return `「${nameOf(misplaced)}」不能作${outputName[output]}的${roleName[misplaced.role]}：改接或断开`
+  const sent = sendable(doc, inputs)
+  return typeof sent === 'string' ? sent : null
+}
+
+const isPicture = <T extends { asset: string | null }>(input: T): input is T & { asset: string } =>
+  input.asset !== null && isPictureAsset(input.asset)
+
+/**
+ * `inputs` as a run sends them, each a picture; or why it cannot: one whose source shows nothing yet, or something that
+ * is not a picture.
+ */
+export function sendable<T extends { node: string; asset: string | null }>(
+  doc: ProjectDocument,
+  inputs: readonly T[],
+): readonly (T & { asset: string })[] | string {
+  if (inputs.every(isPicture)) return inputs
+  const nameOf = (input: { node: string } | undefined) => (input && readImage(doc.nodes[input.node])?.name) ?? '?'
   const missing = inputs.find((i) => i.asset === null)
   if (missing) return `输入「${nameOf(missing)}」还没有图片`
-  const moving = inputs.find((i) => i.asset !== null && !isPictureAsset(i.asset))
-  if (moving) return `输入「${nameOf(moving)}」不是图片`
-  return null
+  return `输入「${nameOf(inputs.find((i) => !isPicture(i)))}」不是图片`
 }
 
 /** True when `to` already reaches `from`, so an edge from `from` to `to` would close a loop. */

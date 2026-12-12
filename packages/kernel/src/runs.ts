@@ -1,6 +1,8 @@
 /**
- * The run queue: one run at a time, in the order asked. A run takes its node's recipe and inputs as they are when it
- * is queued, so editing a node while it waits makes the result arrive already out of date, which is what happened.
+ * The run queue: one run at a time, in the order asked. A run takes its node's recipe and inputs as they are when it is
+ * queued, so editing a node or its lines while it waits makes the result arrive already out of date, which is what
+ * happened; a generation takes the picture each input shows when it starts, so a picture queued after the ones it uses
+ * reads what their runs made, and says so (`madeFrom`).
  */
 import { equal, type Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
@@ -88,7 +90,10 @@ interface Job {
   /** Its place in the order runs were queued in, which tells it from the node's runs before and after it. */
   seq: number
   origin?: RunOrigin
-  /** For a generation, what its node was made from when it was queued (`RunHooks.madeFrom`). */
+  /**
+   * For a generation, what its node was made from when it was queued (`RunHooks.madeFrom`), what `add` was told, or what
+   * the run said as it started (`madeFrom`).
+   */
   from?: unknown
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
   cost?: { cost: Cost; spent: boolean }
@@ -246,6 +251,16 @@ export class RunQueue {
     if (!job) return
     job.cost = { cost, spent: true }
     this.#changed()
+  }
+
+  /**
+   * Says what generation `run` is made from as it starts, in place of what its node was made from when it was queued: a
+   * run that reads its inputs then sends them with the recipe it was queued with, and its failure holds while its node is
+   * made from what it sent (`RunHooks.madeFrom`).
+   */
+  madeFrom(run: Run, from: unknown): void {
+    const job = this.#jobOf(run)
+    if (job) job.from = from
   }
 
   /** Who started the run `node` has queued or running; undefined for none, or one started with no origin. */
