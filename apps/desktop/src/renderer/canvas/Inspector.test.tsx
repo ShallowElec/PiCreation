@@ -1212,7 +1212,9 @@ it('参数网格’s 纵轴 menu greys the kind the 横轴 has, and says why', a
   )
   await page.settle()
   await page.click('无')
-  expect(page.tagged('button').flatMap((b) => (b['aria-disabled'] ? [b['data-tip']] : []))).toEqual(['不支持：横轴已是 CFG'])
+  // The menu's options only: 生成网格 waits too, for the 横轴's values.
+  const options = page.tagged('button').filter((b) => b.role === 'menuitemradio')
+  expect(options.flatMap((b) => (b['aria-disabled'] ? [b['data-tip']] : []))).toEqual(['不支持：横轴已是 CFG'])
 })
 
 it('a sweep of a video counts its cells in 段', async () => {
@@ -1228,16 +1230,22 @@ it('a sweep of a video counts its cells in 段', async () => {
 /** The 生成网格 button's attributes: the chip that opens no menu. */
 const gridButton = (page: ReturnType<typeof mount>) => page.tagged('button').find((b) => b.class === 'chip' && !('aria-expanded' in b))
 
-it('a fresh CFG axis waits for its values without an error, 生成网格 off until then', async () => {
-  const recipe = made()
+it.each<[string, string[]]>([
+  ['a fresh CFG axis', []],
+  ['质量 picked as 横轴, its one level the recipe’s own', ['CFG', '质量']],
+])('%s waits for its values without an error, 生成网格 off with what is left to set', async (_, clicks) => {
+  const recipe = made({ tier: 'high' })
   const page = mount(
     <SweepFields store={storeWith([picture('n1', recipe)])} id="n1" recipe={recipe} backend={backend} roles={[]} create={none} />,
   )
   await page.settle()
-  expect({ said: page.text().includes('还没有值'), off: gridButton(page) && 'disabled' in gridButton(page)! }).toEqual({
-    said: false,
-    off: true,
-  })
+  for (const label of clicks) await page.click(label)
+  const grid = gridButton(page)
+  expect({
+    bad: page.tagged('span').some((s) => s.class?.split(' ').includes('bad')),
+    off: grid?.['aria-disabled'],
+    tip: grid?.['data-tip'],
+  }).toEqual({ bad: false, off: 'true', tip: '待设置：每条轴至少两个值' })
 })
 
 it('a sweep counts each cell at the picture’s 数量', async () => {

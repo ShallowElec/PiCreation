@@ -187,3 +187,13 @@ it('a sweep adds a blocked cell in its place in the frame but starts only the ot
     frame: frame && { ...frame.position, ...frame.params },
   }).toEqual({ cells: 4, started: ['c0', 'c1', 'c2'], frame: whole && { ...whole.position, ...whole.params } })
 })
+
+it('a sweep’s cells keep the axes their names were built from, for the names to follow their values', async () => {
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1'] }, rev: 1 })
+  const gridAxes = [{ kind: 'cfg' as const }]
+  const cells = [5, 7].map((cfg, col) => ({ row: 0, col, name: `CFG ${cfg}`, recipe: { ...recipe, cfg }, gridAxes }))
+  await createSweep(sweepStore(recipe), 'p', cells, '网格', () => false)
+  const { nodes } = execute.mock.calls.at(-1)?.[0].args as { nodes: { params: { gridAxes?: unknown } }[] }
+  expect(nodes.slice(1).map((n) => n.params.gridAxes)).toEqual([gridAxes, gridAxes])
+})

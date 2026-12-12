@@ -1,8 +1,9 @@
 /** How the backend's words are shown. */
 import type { Capability, Choice, KnownCapability, ModelChoice, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
-import { levelOf, money, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { levelOf, money, offersFor, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { modelTitle as titleOf, type LibraryEntry } from '@picreation/kernel/shared/models'
+import type { Names } from '@picreation/kernel/shared/sweep'
 
 /** Tier `tier` of `model` by its 质量 level's name, as its model maps it; the id itself for one that is no level. */
 export const tierName = (tier: string, model?: Pick<ModelChoice, 'levels'>): string => levelOf(tier, model) ?? tier
@@ -38,6 +39,12 @@ export function modelTitle(
 
 /** A LoRA's name among the LoRAs a backend offers, as `offersFor` gives them. */
 export const loraName = (offers: Pick<Offers, 'loras'>, id: string): string => offers.loras.find((l) => l.id === id)?.name ?? id
+
+/** How a parameter grid's cells name their models and LoRAs, in the grid form and as a cell's name follows its values. */
+export const gridNames = (backend: BackendInfo): Names => ({
+  model: (pick, withTier) => (withTier ? modelName : modelTitle)(backend, [], pick),
+  lora: (recipe, id) => loraName(offersFor(backend, recipe.model), id),
+})
 
 /** The words for what a model can do, every known task's, as the 模型库's chips and facets name it. */
 const CAPABILITY_NAMES = {

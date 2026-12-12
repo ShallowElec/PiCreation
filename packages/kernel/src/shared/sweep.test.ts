@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Offering, Recipe } from './image'
-import { estimateSweep, parseNumbers, parseWords, sweep, type Axis, type PickCheck } from './sweep'
+import { cellName, estimateSweep, parseNumbers, parseWords, sweep, type Axis, type Names, type PickCheck } from './sweep'
 
 const recipe: Recipe = {
   output: 'image',
@@ -76,7 +76,7 @@ const xlRef = { kind: 'model' as const, name: 'sd_xl_base_1.0' }
 
 const cells = (axes: Axis[], base = recipe) => {
   const result = sweep(base, axes, catalog, [], () => 0.5)
-  if ('refused' in result) throw new Error(result.refused)
+  if (!('cells' in result)) throw new Error(JSON.stringify(result))
   return result.cells.map(({ recipe: r, name, row, col }) => ({ name, row, col, r }))
 }
 
@@ -231,8 +231,6 @@ describe('sweep', () => {
       ],
       '两个轴不能是同一项',
     ],
-    ['an axis with no values', [{ kind: 'sampler', values: [] }], '采样器还没有值'],
-    ['an axis with no values, its Latin name spaced from the Chinese', [{ kind: 'cfg', values: [] }], 'CFG 还没有值'],
     ['a search word the description does not have', [{ kind: 'prompt', search: '绿', values: ['蓝'] }], '提示词里没有「绿」'],
     [
       'a model axis with no model left',
@@ -254,6 +252,10 @@ describe('sweep', () => {
     ],
   ])('refuses %s', (_, axes, reason, base = {}) => {
     expect(sweep({ ...recipe, ...base }, axes, catalog, ['control'])).toEqual({ refused: reason })
+  })
+
+  it('waits for an axis with no values yet rather than refusing it', () => {
+    expect(sweep(recipe, [{ kind: 'quality', values: [] }], catalog, [])).toEqual({ waiting: true })
   })
 
   const xlAndTurbo: Axis = {
@@ -323,6 +325,40 @@ describe('sweep', () => {
   ])('a cell its model cannot make holds the values its name says, not those fitting gives it: %s', (_, axes, has, base = {}) => {
     const result = sweep({ ...recipe, ...base }, axes, catalog, [], () => 0.5)
     expect('cells' in result && result.cells.find((c) => c.blocked)?.recipe).toMatchObject(has)
+  })
+})
+
+describe('cellName', () => {
+  const names: Names = {
+    model: ({ model, tier }, withTier) => `${catalog.models.find((m) => m.id === model)?.name ?? model}${withTier ? ` ${tier}` : ''}`,
+    lora: (_, id) => `LoRA ${id}`,
+  }
+  const models = (withTier: boolean): Axis => ({
+    kind: 'model',
+    values: ['xl', 'turbo'].map((model) => ({ model, tier: 'high', name: names.model({ model, tier: 'high', refs: [] }, withTier) })),
+  })
+
+  it.each<[string, Axis[]]>([
+    ['models by 质量, a cell its model cannot make among them', [{ kind: 'quality', values: ['高', '最高'] }, models(false)]],
+    ['models with their 质量 by CFG', [models(true), { kind: 'cfg', values: [3, 5] }]],
+    [
+      'steps by sampler',
+      [
+        { kind: 'steps', values: [20, 30] },
+        { kind: 'sampler', values: ['euler', 'dpmpp_2m'] },
+      ],
+    ],
+    [
+      'seeds by LoRA weights',
+      [
+        { kind: 'seed', values: [1, 2] },
+        { kind: 'lora', id: 'detail', name: 'LoRA detail', values: [0.5, 1] },
+      ],
+    ],
+  ])('built again from a cell’s recipe is the name the grid gave it: %s', (_, axes) => {
+    const result = sweep(recipe, axes, catalog, [], () => 0.5)
+    if (!('cells' in result)) throw new Error(JSON.stringify(result))
+    expect(result.cells.map((c) => c.gridAxes && cellName(c.recipe, c.gridAxes, catalog, names))).toEqual(result.cells.map((c) => c.name))
   })
 })
 

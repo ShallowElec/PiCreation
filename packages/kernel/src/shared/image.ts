@@ -318,8 +318,22 @@ export const imageParamsSchema = z.object({
   outputs: z.record(z.string(), outputSchema).default({}),
   /** On a server, where several people edit one project: who started the picture's newest run, by account and name. */
   startedBy: z.object({ account: z.string(), name: z.string() }).optional(),
+  /**
+   * On a parameter grid's cell: the axes its name was built from, in order, and the LoRA a LoRA axis weighs, so the name
+   * can follow those values (`cellName` in sweep.ts). A grid that replaced a word of the description records none: the
+   * recipe no longer says which word it was.
+   */
+  gridAxes: z
+    .array(
+      z.union([
+        z.object({ kind: z.enum(['seed', 'cfg', 'steps', 'model', 'sampler', 'quality']) }),
+        z.object({ kind: z.literal('lora'), id: z.string() }),
+      ]),
+    )
+    .optional(),
 })
 export type ImageParams = z.infer<typeof imageParamsSchema>
+export type GridAxis = NonNullable<ImageParams['gridAxes']>[number]
 
 /** A node's picture data, or null when the node is not an image or its params are damaged. */
 export function readImage(node: NodeRecord | undefined): ImageParams | null {
