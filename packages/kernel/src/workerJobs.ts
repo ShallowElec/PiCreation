@@ -74,7 +74,7 @@ export interface JobsDeps {
   turn(): string | undefined
   now(): number
   log(message: string): void
-  /** Why a job failed as its client hears it, from the backend's words, which may name the worker's files. */
+  /** A backend's words as a job's client hears them, as why it failed or its phase, which may name the worker's files. */
   told?(reason: string): string
   /** A job was queued, started or ended, or a queued one removed: whether the worker is `busy` may have changed. */
   activity?(): void
@@ -364,7 +364,13 @@ export class WorkerJobs {
         (dir) => this.#inputsIn(job.request, dir),
         {
           signal,
-          progress: (progress) => this.#noted(job, { type: 'progress', ...progress }),
+          // A phase is the backend's words too, which every page following the run shows.
+          progress: ({ phase, ...progress }) =>
+            this.#noted(job, {
+              type: 'progress',
+              ...progress,
+              ...(phase !== undefined && { phase: this.#deps.told?.(phase) ?? phase }),
+            }),
           preview: (png) => {
             if (job.status === 'running') running.preview = png
             this.#noted(job, { type: 'preview' })

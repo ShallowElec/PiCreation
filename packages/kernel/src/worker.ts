@@ -334,10 +334,13 @@ export const workerNaming =
 /** How far a path in an engine's words runs: up to a space, a quote, a bracket or a comma. */
 const PATH_RUN = String.raw`[^\s"'\`<>()[\]{},;]*`
 
+/** What stands for a path that is one of the folders itself, whose last part, such as the owner's user name, says too much. */
+const A_FOLDER = '<folder>'
+
 /**
- * `text` with each path in one of `folders` cut to its last part: an engine's words about a file of the worker's, as in
- * a failure, would tell its clients where the owner keeps things. The root alone is no folder here, as it would cut
- * every path.
+ * `text` with each path in one of `folders` cut to its last part, and each path that is one of them to `A_FOLDER`: an
+ * engine's words about a file of the worker's, as in a failure, would tell its clients where the owner keeps things.
+ * The root alone is no folder here, as it would cut every path.
  */
 export function withoutFolders(text: string, folders: readonly string[]): string {
   const roots = folders
@@ -347,10 +350,12 @@ export function withoutFolders(text: string, folders: readonly string[]): string
     .sort((a, b) => b.length - a.length)
   return roots.reduce((cut, root) => {
     const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    return cut.replace(new RegExp(`${escaped}${PATH_RUN}`, 'g'), (path) =>
+    return cut.replace(new RegExp(`${escaped}${PATH_RUN}`, 'g'), (path) => {
+      const rest = path.slice(root.length)
       // `/home/ann` does not hold `/home/anna/x`.
-      /^(?:[\\/]|$)/.test(path.slice(root.length)) ? (path.split(/[\\/]/).findLast((part) => part !== '') ?? path) : path,
-    )
+      if (!/^(?:[\\/]|$)/.test(rest)) return path
+      return rest.split(/[\\/]/).findLast((part) => part !== '') ?? A_FOLDER
+    })
   }, text)
 }
 

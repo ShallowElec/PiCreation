@@ -5,7 +5,7 @@ import type * as FsPromises from 'node:fs/promises'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir, uptime } from 'node:os'
+import { homedir, tmpdir, uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Choice, ModelEntry } from '@picreation/plugin-api'
@@ -44,6 +44,7 @@ import {
   publishWorker,
   sweepTakeovers,
   WORKER_PROTOCOL,
+  withoutFolders,
   workerRefusal,
 } from './worker'
 import { WorkerClients } from './workerClients'
@@ -577,8 +578,9 @@ it.each([
 })
 
 /**
- * A worker on `data` whose one engine offers a workflow by its path and names a file of `data` in what it says of a run,
- * once that engine is listed; and the workflow's id as the worker lists it.
+ * A worker on `data` whose one engine offers a workflow by its path, names a file of `data` in what it says of a run
+ * and one in the home folder in its run's phase, once that engine is listed; and the workflow's id as the worker lists
+ * it.
  */
 async function pathsWorker(data: string): Promise<{ kernel: Kernel; flow: string }> {
   const plugins = join(dir, `plugins-${basename(data)}`)
@@ -603,7 +605,10 @@ async function pathsWorker(data: string): Promise<{ kernel: Kernel; flow: string
           capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
         onCatalog: () => () => {},
         check: async () => ({ ok: false, reason: ${said} }),
-        generate: async () => { throw new Error(${said}) },
+        generate: async (request, job) => {
+          job.progress({ phase: ${JSON.stringify(`loading ${join(homedir(), 'flows', 'a.json')}`)} })
+          throw new Error(${said})
+        },
       })
     }`,
   )
@@ -664,6 +669,34 @@ it.each<[string, (kernel: Kernel, request: JobRequest, client: { principal?: Pri
     await served.close()
     await kernel.close()
   }
+})
+
+it('tells a kernel client a job’s phase with the worker’s files by their names', async () => {
+  const data = join(dir, 'phase-paths')
+  const { kernel, flow } = await pathsWorker(data)
+  const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  try {
+    const clients = new WorkerClients(data)
+    const { client, token } = await clients.add('kernel', '项目')
+    await clients.setAccounts(client.id, ['alice'])
+    const principal = clients.verify(token) ?? undefined
+    const { job } = (await kernel.dispatch('jobsSubmit', ['paths', { ...request, model: flow }, 'phase', ALICE], { principal })) as {
+      job: string
+    }
+    const heard = await events(job, 0, token, `http://127.0.0.1:${served.port}`)
+    expect(heard.flatMap((event) => (event.type === 'progress' ? [event.phase] : []))).toEqual(['loading a.json'])
+  } finally {
+    await served.close()
+    await kernel.close()
+  }
+})
+
+it.each([
+  ['the folder', '/home/ann'],
+  ['the folder with a slash', '/home/ann/'],
+  ['a folder inside another', '/home/ann/.picreation'],
+])('cuts a path that is %s to no part of it', (_, path) => {
+  expect(withoutFolders(`cannot list ${path}`, ['/home/ann', '/home/ann/.picreation'])).toBe('cannot list <folder>')
 })
 
 it('refuses to start with an ids.key that is no key, naming the file', async () => {
