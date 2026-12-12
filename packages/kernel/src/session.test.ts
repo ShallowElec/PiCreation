@@ -1248,6 +1248,33 @@ describe('Session', () => {
         expect([ask.mock.calls.length, image()?.results.length, edits]).toEqual([1, 1, []])
       })
 
+      it('hands the steps what the budget gate approved for the run less what the picture cost, so the person is asked once', async () => {
+        const { session, id, idle, image } = await edited([step('u', PAID)], { model: 'cloud' })
+        const ask = vi.fn(async () => ({ action: 'accept', values: {} }) as const)
+        const spend = new SpendGate({ session: () => session, budget: () => yuan(0.5), ask, warn: (m) => expect.fail(m) })
+        await spend.run({ actor: 'user', kind: 'generate', nodes: [id] })
+        await idle()
+        // Weighed at ¥0.25 for the picture and ¥0.5 for the step; the picture cost ¥0.2.
+        expect([ask.mock.calls.length, weighed, image()?.outputs['u']?.made.step.kind]).toEqual([1, [yuan(0.55)], PAID])
+      })
+
+      it('weighs it as its steps still to run once the picture is stored, so another run within the budget is not asked about', async () => {
+        const stalling: SessionBackends = {
+          ...backends,
+          steps: { ...stepsOf(), run: (_, hooks) => new Promise((_, reject) => hooks.signal.addEventListener('abort', reject)) },
+        }
+        const { session, id, create } = await edited([step('u', PAID)], { model: 'cloud' }, stalling)
+        const other = create(params({ count: 1, model: 'cloud' }))
+        const ask = vi.fn(async () => ({ action: 'decline' }) as const)
+        const spend = new SpendGate({ session: () => session, budget: () => yuan(1.2), ask, warn: (m) => expect.fail(m) })
+        await spend.run({ actor: 'user', kind: 'generate', nodes: [id] })
+        await vi.waitUntil(() => session.runs.states().some((r) => r.node === id && r.kind === 'steps'))
+        // ¥0.4 spent on two pictures, ¥0.5 to come for the step and ¥0.25 for the other picture: within ¥1.2, unless the
+        // stored picture is weighed again at ¥0.25.
+        await spend.run({ actor: 'user', kind: 'generate', nodes: [other] })
+        expect(ask).not.toHaveBeenCalled()
+      })
+
       it('does not add the new picture twice when the app quits during its steps and the run is picked up', async () => {
         const stalling: SessionBackends = {
           ...backends,

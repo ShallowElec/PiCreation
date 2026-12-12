@@ -656,6 +656,9 @@ export class Session {
       const chain = this.#staleChain(kept.job.node)
       // Sound has no edit steps, and a picture with none on has nothing more to run.
       if (typeof chain === 'string' || !chain.steps.length) return
+      // A run of steps from here, not only once the first step is ready: the budget gate weighs a run by its kind, and an
+      // estimate of making the pictures would count them again now that they are stored.
+      progress({ fraction: 0, step: { index: 0, count: chain.steps.length } })
       const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
       await this.#runChain(kept.job.node, kept.origin, chain, unpaid(weighed, paid), signal, progress)
     }

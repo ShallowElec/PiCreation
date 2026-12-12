@@ -35,8 +35,8 @@ function picture(id: string, spent?: number) {
 /**
  * A project of pictures a, b and s, where making a or b costs ¥1, running a's edit steps ¥0.3, a planned picture ¥1
  * for each it makes, and s has spent `spent`; `going` are queued, calls to language models cost `llm`, and the runs under
- * way have put `charged` down in the ledger, by node. `entries` are what the gate put in the ledger, and `weighed` what
- * each picture's edit steps were started with.
+ * way have put `charged` down in the ledger, by node. `entries` are what the gate put in the ledger, `weighed` what
+ * each picture's edit steps were started with, and `kinds` what kind a run reports, by node, when not a generation.
  */
 function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Record<string, Cost[]> = {}) {
   const document: ProjectDocument = {
@@ -49,10 +49,11 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
   const costs: Record<string, Cost[]> = { 'generate:a': [yuan(1)], 'generate:b': [yuan(1)], 'steps:a': [yuan(0.3)] }
   const entries: LedgerEntry[] = []
   const weighed = new Map<string, Cost[]>()
+  const kinds = new Map<string, RunKind>()
   const session: Spending = {
     bus: { document },
     runs: {
-      states: () => queued.map((node) => ({ node, state: 'queued' as const, kind: 'generate' as const })),
+      states: () => queued.map((node) => ({ node, state: 'queued' as const, kind: kinds.get(node) ?? 'generate' })),
       origin: (node) => origins.get(node),
     },
     generate: (nodes, origin) => {
@@ -76,7 +77,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
       weighed.set(node, cost)
     },
   }
-  return { session, queued, entries, weighed }
+  return { session, queued, entries, weighed, kinds }
 }
 
 /** A gate over `session` with `budget` (in yuan) whose questions get `answer`, and the questions it asked. */
@@ -475,6 +476,16 @@ describe('SpendGate on a server', () => {
     await session.ledger.add(spentBy('ann', 0.6))
     await spend.run(person('ann', ['b']))
     expect([queued, asked]).toEqual([['a', 'b'], []])
+  })
+
+  it("weighs a person's run gone on to its edit steps at the steps still to run, its picture being spent already", async () => {
+    const { session, kinds } = project([], 0, [], { a: [yuan(1)] })
+    const { spend, asked } = serverGate(session, { ann: 2.2 })
+    await spend.run(person('ann', ['a']))
+    await session.ledger.add(spentBy('ann', 1))
+    kinds.set('a', 'steps')
+    await spend.run(person('ann', ['b']))
+    expect(asked).toEqual([expect.objectContaining({ title: '生成后会超出预算' })])
   })
 
   it('refuses a run that names no account, as it would be put down to nobody', async () => {
