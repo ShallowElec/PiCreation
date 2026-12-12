@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -32,6 +33,7 @@ import {
 import { libraryModels } from './modelQuery'
 import { ProviderHealth } from './providerHealth'
 import { RequestFolders } from './requestFolders'
+import { workerNaming } from './worker'
 
 let requests: RequestFolders
 beforeAll(async () => {
@@ -1260,6 +1262,58 @@ describe('Backends', () => {
         shown('vae', request.vae),
         shown('control', request.control?.adapter),
       ]).toEqual(['SDXL', 'Ink', 'fix', 'depth'])
+    })
+
+    describe('a workflow, a choice of no file whose id holds a path', () => {
+      const FLOW = 'workflow:/w/flows/a.json'
+      const generate = vi.fn(async (_backend: string, request: GenerateRequest) => ({
+        outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }],
+      }))
+      /** Backends with ComfyUI offering the workflow, naming choices as `naming` does. */
+      const offering = (naming?: (backend: string, id: string) => string) => {
+        const backends = new Backends(
+          () => ({ fields: [], values: {} }),
+          () => undefined,
+          requests,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          naming,
+        )
+        backends.attach([{ id: 'comfyui', name: 'ComfyUI', plugin: 'comfyui', version: '1.0.0' }], { generate } as unknown as BackendCalls)
+        backends.catalog('comfyui', { ...empty, ready: true, loras: [], models: [{ id: FLOW, name: 'a', tiers: [] }] })
+        return backends
+      }
+      const listed = (backends: Backends) => backends.info(OWNER).models.map((m) => m.id)
+
+      it('is listed by a worker under an id of its key, the same with that key and another with another', () => {
+        const key = randomBytes(32)
+        const [once, again, other] = [key, Buffer.from(key), randomBytes(32)].map((k) => listed(offering(workerNaming(k)))[0])
+        expect(once).toMatch(/^worker:[0-9a-f]{24}$/)
+        expect([again, other === once]).toEqual([once, false])
+      })
+
+      it.each([
+        ['the id it is listed by', (b: Backends) => listed(b)[0] ?? ''],
+        ['its own id, as a recipe made before did', () => FLOW],
+      ])('reaches the backend as its own id from a run naming %s', async (_, asked) => {
+        generate.mockClear()
+        const backends = offering(workerNaming(randomBytes(32)))
+        const hooks = {
+          signal: new AbortController().signal,
+          progress: () => {},
+          preview: () => {},
+          submitted: () => {},
+          made: async () => {},
+        }
+        await backends.runner(files).generate(job([], { model: asked(backends), count: 1 }), hooks)
+        expect(generate).toHaveBeenCalledWith('comfyui', expect.objectContaining({ model: FLOW }), expect.anything())
+      })
+
+      it('keeps its own id on a kernel that is no worker', () => {
+        expect(listed(offering())).toEqual([FLOW])
+      })
     })
 
     it('moves where a model runs, chosen under the id a backend gave it, to its entry, and keeps that', () => {

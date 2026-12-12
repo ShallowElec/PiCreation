@@ -372,6 +372,13 @@ const ABSOLUTE = /^(?:\/(?!\/)|~[\\/]|[A-Za-z]:[\\/]|\\\\)/
 /** An id that names a path after a prefix of its own, such as ComfyUI's `workflow:/home/…/flux.json`. */
 const PREFIXED = /^([A-Za-z][\w+.-]*:)(.*)$/s
 
+/** The path `value` names, alone or after an id's prefix, and that prefix; undefined when it names none. */
+function pathIn(value: string): { prefix: string; path: string } | undefined {
+  if (ABSOLUTE.test(value)) return { prefix: '', path: value }
+  const [, prefix = '', rest = ''] = PREFIXED.exec(value) ?? []
+  return ABSOLUTE.test(rest) ? { prefix, path: rest } : undefined
+}
+
 /**
  * `value` as a page may show it: every string that is a path, alone or after an id's prefix, cut to its file name,
  * which is all a page needs to tell the files apart, and every occurrence of one of `secrets` masked. A string equal to
@@ -382,8 +389,8 @@ function redacted(value: unknown, secrets: string[], keep: ReadonlySet<string>):
   if (typeof value === 'string') {
     if (keep.has(value)) return value
     const name = (path: string) => path.split(/[\\/]/).findLast((part) => part !== '') ?? ''
-    const [, prefix = '', rest = ''] = PREFIXED.exec(value) ?? []
-    return masked(ABSOLUTE.test(value) ? name(value) : ABSOLUTE.test(rest) ? `${prefix}${name(rest)}` : value, secrets)
+    const found = pathIn(value)
+    return masked(found ? `${found.prefix}${name(found.path)}` : value, secrets)
   }
   if (Array.isArray(value)) return value.map((v) => redacted(v, secrets, keep))
   if (typeof value !== 'object' || value === null) return value
@@ -514,12 +521,16 @@ export class Backends {
   readonly #logError: (plugin: string, message: string) => void
   /** Why each backend's catalog was refused, as last logged (`leveled`). */
   readonly #refusals = new Map<string, string>()
+  /** The id a worker's clients know a choice of no file by whose own id holds a path (constructor). */
+  readonly #naming: ((backend: string, id: string) => string) | undefined
 
   /**
    * `credentials` are what a plugin's backends sign in with for an account. A call that names no account, as a worker's
    * or a run kept from before accounts were named, is `unnamed`'s: the owner's on a single-user kernel, where everything
    * is theirs; undefined on a server's, where it then has no one's keys and no one's choices. `logError` puts a line
-   * about a plugin in the app's log, under that plugin.
+   * about a plugin in the app's log, under that plugin. A worker gives `naming`, the id its clients know a choice of no
+   * file by when its own id holds a path, such as a workflow's `workflow:/home/…/a.json`: their recipes and the lists
+   * they show would carry the machine's paths otherwise.
    */
   constructor(
     credentials: (plugin: string, account: string | undefined) => PluginCredentials,
@@ -529,7 +540,9 @@ export class Backends {
     updates: (backend: string) => UpdatePolicy = () => 'notify',
     unnamed: string | undefined = OWNER,
     logError: (plugin: string, message: string) => void = () => undefined,
+    naming?: (backend: string, id: string) => string,
   ) {
+    this.#naming = naming
     this.#logError = logError
     this.#unnamed = unnamed
     this.#updates = updates
@@ -712,7 +725,10 @@ export class Backends {
     const names: Record<ChoiceKind, Names> = { model: none(), lora: none(), vae: none(), control: none() }
     const named = <C extends Choice>(choices: C[], { own, current }: Names): C[] =>
       choices.flatMap((c) => {
-        const id = modelRef(backend, !!reported.cloud, c, this.#files)
+        const ref = modelRef(backend, !!reported.cloud, c, this.#files)
+        // The own id stays a former one, so a request or a recipe naming it still reaches the backend.
+        const opaque = c.file === undefined && c.fileName === undefined && ref === c.id && pathIn(ref) !== undefined
+        const id = opaque && this.#naming ? this.#naming(backend, ref) : ref
         for (const former of formerRefs(backend, !!reported.cloud, c, this.#files)) if (!current.has(former)) current.set(former, id)
         current.set(id, id)
         // Copies of one file that a backend lists apart are one model, run as the first it lists.

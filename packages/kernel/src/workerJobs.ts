@@ -74,6 +74,8 @@ export interface JobsDeps {
   turn(): string | undefined
   now(): number
   log(message: string): void
+  /** Why a job failed as its client hears it, from the backend's words, which may name the worker's files. */
+  told?(reason: string): string
   /** A job was queued, started or ended, or a queued one removed: whether the worker is `busy` may have changed. */
   activity?(): void
   /** A job that ran has ended, having held the GPU this long. */
@@ -374,7 +376,8 @@ export class WorkerJobs {
       const status = signal.aborted ? 'cancelled' : 'failed'
       const held = this.#used(job, gpuSeconds(), status)
       if (status === 'cancelled') return this.#record(job, { type: status, gpuSeconds: held })
-      return this.#record(job, { type: status, reason: error instanceof Error ? error.message : String(error), gpuSeconds: held })
+      const reason = error instanceof Error ? error.message : String(error)
+      return this.#record(job, { type: status, reason: this.#deps.told?.(reason) ?? reason, gpuSeconds: held })
     }
     await this.#record(job, { type: 'done', ...made, gpuSeconds: this.#used(job, gpuSeconds(), 'done') })
   }
