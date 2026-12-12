@@ -154,8 +154,8 @@ export interface LeftOut {
 /** The most results the strip shows, the newest; 全部 reviews them all. */
 const STRIP = 8
 /**
- * The world px of the strip on a card: a result's thumbnail with the gap after it, the strip's padding on both sides,
- * and 全部 with a count of up to three digits.
+ * The world px of the strip on a card: a result's thumbnail with the gap after it, the strip's inset from the media's
+ * edges and its padding on both sides, and 全部 with a count of up to three digits.
  */
 const THUMB = 46
 const STRIP_PAD = 24
