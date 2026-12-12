@@ -6,9 +6,9 @@
  */
 import type { ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
-import { readImage, type Result } from '@picreation/kernel/shared/image'
+import { offersFor, readImage, type Result } from '@picreation/kernel/shared/image'
 import * as icon from '../icons'
-import { modelTitle } from '../labels'
+import { modelTitle, vaeName } from '../labels'
 import type { Store } from '../store'
 import { diffChips, diffLine, diffName, differences, type DiffKind } from './differences'
 
@@ -25,8 +25,10 @@ const DIFF_ICON: Record<DiffKind, () => ReactNode> = {
 export function DiffChips({ store, doc, then, now }: { store: Store; doc: ProjectDocument; then?: Result; now?: Result }) {
   // The models' names only label the tips, so they are read as they are, not followed: nothing draws again for them.
   const { backend, models } = store.state
+  const recorded = [...(then?.made?.provenance?.models ?? []), ...(now?.made?.provenance?.models ?? [])]
   const diffs = differences(then, now, {
     model: (r) => modelTitle(backend, models.models, r),
+    vae: (r) => vaeName(offersFor(backend, r.model), models.models, recorded, r.vae),
     node: (n) => readImage(doc.nodes[n])?.name ?? '未命名',
   })
   if (!diffs.length) return null

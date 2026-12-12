@@ -43,7 +43,8 @@ export function parameters(m: ExportMeta): string | null {
     ['Model id', r.model],
     ['Tier', r.tier],
     ['VAE hash', r.vae ? hash('vae', r.vae) : undefined],
-    ['VAE', r.vae || undefined],
+    // By its name, as A1111 writes it: its id is a hash, or a path on the machine that ran it.
+    ['VAE', r.vae ? file('vae', r.vae)?.name : undefined],
     ['LoRAs', r.loras.map((l) => `${l.id}:${l.strength}`).join(' ') || undefined],
     // Quoted, as A1111 does, since the list has commas of its own.
     ['Lora hashes', loraHashes.length ? `"${loraHashes.join(', ')}"` : undefined],

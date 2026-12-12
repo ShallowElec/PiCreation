@@ -77,7 +77,7 @@ const forRun = ({ job, origin }: KeptRun): Job => forAccount(job, origin?.accoun
  */
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
-  /** The id a project names a model or LoRA by now, for one it may name it by from before; see Backends.current. */
+  /** The id a project names a model, LoRA, VAE or ControlNet by now, for one it may name it by from before; see Backends.current. */
   current: CurrentIds
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
   priced(job: Job): boolean
@@ -303,8 +303,8 @@ export class Session {
 
   /**
    * Names the models each picture uses by the ids `SessionBackends.current` gives for the ids they had: those of a
-   * project made while each backend named a file its own way, or before the library hashed the file. That is the model
-   * and LoRAs of its recipe and of the recipes and provenance its results were made with, and the models its edit steps
+   * project made while each backend named a file its own way, or before the library hashed the file. That is the model,
+   * LoRAs, VAE and ControlNet of its recipe and of the recipes and provenance its results were made with, and the models its edit steps
    * and their outputs name. An id no backend knows stays, so the recipe shows the model it needs. It is the app's doing,
    * not a step to undo, and changes nothing once every id is current. What was made changes with what it was made
    * from, so a picture or a step that was current stays current.
@@ -313,7 +313,7 @@ export class Session {
     const current: CurrentIds = (kind, id) => this.#backends.current(kind, id)
     const named = (models: Provenance['models']): Provenance['models'] => {
       const renamed = models.map((m) => {
-        const now = m.kind === 'model' || m.kind === 'lora' ? current(m.kind, m.id) : undefined
+        const now = current(m.kind, m.id)
         return now && now !== m.id ? { ...m, id: now } : m
       })
       return renamed.every((m, i) => m === models[i]) ? models : renamed

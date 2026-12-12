@@ -1506,10 +1506,14 @@ describe('Session.fillRefs', () => {
 
 describe('Session.renameModels', () => {
   const SDXL = `sha256:${'a'.repeat(64)}`
-  /** The ids recipes name models and LoRAs by now, for the ids a backend once gave them. */
+  const VAE = `sha256:${'b'.repeat(64)}`
+  const DEPTH = `sha256:${'d'.repeat(64)}`
+  /** The ids recipes name models, LoRAs, VAEs and ControlNets by now, for the ids a backend once gave them. */
   const now = new Map([
     ['model sdxl.safetensors', SDXL],
     ['lora ink.safetensors', 'sha256:ink'],
+    ['vae /models/vae/clear.safetensors', VAE],
+    ['control /models/controlnet/depth.safetensors', DEPTH],
   ])
   const renaming: SessionBackends = { ...backends, current: (kind, id) => now.get(`${kind} ${id}`) }
   const made = `${'c'.repeat(64)}.png`
@@ -1541,6 +1545,31 @@ describe('Session.renameModels', () => {
     expect(p?.results[0]?.made?.provenance?.models.map((m) => m.id)).toEqual([SDXL, 'sha256:ink', 'clear'])
     expect(freshness(session.bus.document, id)).toBe('fresh')
     expect(session.history()).toEqual(history)
+  })
+
+  it('names a picture’s VAE and ControlNet by their ids now, in its recipe and the provenance of its results', async () => {
+    const { session, create } = await open(APP_NODE_TYPES, renaming)
+    const { recipe: base, ...rest } = params({ model: SDXL, vae: '/models/vae/clear.safetensors' })
+    if (!base) throw new Error('no recipe')
+    const recipe = { ...base, control: { ...base.control, adapter: '/models/controlnet/depth.safetensors' } }
+    const provenance = {
+      app: '0.1.0',
+      backend: { id: 'moss', plugin: 'moss', version: '1.0.0' },
+      models: [
+        { kind: 'vae' as const, id: '/models/vae/clear.safetensors', name: '清透' },
+        { kind: 'control' as const, id: '/models/controlnet/depth.safetensors', name: '深度' },
+      ],
+    }
+    const id = create({
+      ...rest,
+      recipe,
+      results: [{ asset: made, width: 96, height: 64, made: { recipe, inputs: [], seed: 7, provenance } }],
+    })
+    session.renameModels()
+    const p = readImage(session.bus.document.nodes[id])
+    expect(p?.recipe).toMatchObject({ vae: VAE, control: { adapter: DEPTH } })
+    expect(p?.results[0]?.made?.recipe).toEqual(p?.recipe)
+    expect(p?.results[0]?.made?.provenance?.models.map((m) => m.id)).toEqual([VAE, DEPTH])
   })
 
   it('leaves an id no backend has as it was, so the picture shows the model it needs', async () => {
