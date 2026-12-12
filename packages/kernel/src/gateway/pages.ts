@@ -85,7 +85,7 @@ export function waitingPage(res: ServerResponse, device: string): void {
 /** A project whose kernel is starting: the page asks again every 2 s, and is the project once it is ready. */
 export function preparingPage(res: ServerResponse, project: string): void {
   res.setHeader('retry-after', '2')
-  sendPage(res, 503, project, `<h1>正在准备这个项目</h1><p>${escape(project)} 马上就好。</p>`, 'setTimeout(()=>location.reload(),2000)')
+  sendPage(res, 503, project, `<h1>正在准备这个项目</h1><p>「${escape(project)}」马上就好。</p>`, 'setTimeout(()=>location.reload(),2000)')
 }
 
 /** A project whose kernel did not start, with why and a button that starts it again at `retry`. */

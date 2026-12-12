@@ -144,6 +144,11 @@ export interface BackendSummary {
   offers: Offers
   /** The remote machine it runs on, by id; absent for one on the kernel's machine. */
   machine?: string
+  /**
+   * For one on a remote machine, its name there, as the machine's own page titles it; `name` adds the machine, as lists
+   * of every machine's backends, such as 运行于, need it.
+   */
+  ownName?: string
   /** It is on a machine paid for by the time, which runs only what the person sends there. */
   billed?: true
 }
