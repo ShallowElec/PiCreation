@@ -94,6 +94,8 @@ export interface StepCheck {
   output?: { width: number; height: number; duration?: number }
   /** What its engine calls would cost, by currency. */
   costs: Cost[]
+  /** About how long its engine calls would take, in seconds, one after another; left out when no check tells. */
+  seconds?: number
   /** Who runs its engine calls: each model and the backend it runs on, once. */
   runs?: ModelOnBackend[]
   /** What the user should know of how it will run, such as a region drawn smaller than it is. */

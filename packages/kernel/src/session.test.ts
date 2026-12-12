@@ -1366,6 +1366,29 @@ describe('Session', () => {
         ])
       })
 
+      it('counts only the steps before the first that cannot run, runs them, and fails on that one with its reason', async () => {
+        const blocked = step('d', BLOCKED)
+        let shown: RunState[] = []
+        const steps = stepsOf()
+        const watched: SessionBackends = {
+          ...backends,
+          steps: { ...steps, run: (job, hooks) => ((shown = session.runs.states()), steps.run(job, hooks)) },
+        }
+        const { session, id, idle, runs, image } = await edited([step('a'), step('b'), step('c'), blocked], {}, watched)
+        session.generate([id])
+        await idle()
+        expect(shown).toEqual([expect.objectContaining({ state: 'running', kind: 'steps', step: { index: 0, count: 3 } })])
+        expect(Object.keys(image()?.outputs ?? {})).toEqual(['a', 'b', 'c'])
+        const read = image()?.outputs['c']?.asset
+        expect(runs()).toEqual([
+          expect.objectContaining({
+            kind: 'steps',
+            message: '尚未涂抹需要重绘的区域',
+            step: { id: 'd', input: read, call: callOf(blocked) },
+          }),
+        ])
+      })
+
       it('is refused by the budget gate before the picture is made when its priced steps take it past the budget', async () => {
         const { session, id, idle, image } = await edited([step('u', PAID)], { model: 'moss-image-sft' })
         const ask = vi.fn(async () => ({ action: 'decline' }) as const)

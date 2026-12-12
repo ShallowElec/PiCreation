@@ -270,6 +270,15 @@ describe('EditSteps.check', () => {
     expect(checkTask.mock.calls.map(([call]) => call.task)).toEqual(['segment', 'remove-background'])
   })
 
+  it('gives as its time the backends’ estimates of the plan’s engine calls, one after another, each variant counted', async () => {
+    const calls = [{ task: 'inpaint', masked: true, width: 8, height: 6, count: 3 }]
+    const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true, seconds: 20 }))
+    const [check] = await editSteps({ 'cut.plan': () => ({ output: { width: 8, height: 6 }, calls }) }, { checkRedraw }).check(
+      job([step('s')]),
+    )
+    expect(check?.seconds).toBe(60)
+  })
+
   it.each([
     ['on the recipe’s model, all of the picture', { task: 'image-to-image' }, 'm', null, false],
     ['on the model the call names', { task: 'image-to-image', model: 'x' }, 'x', null, false],
