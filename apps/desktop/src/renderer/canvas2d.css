@@ -2482,27 +2482,38 @@ body,
   background: #0e0c09c8;
 }
 
-/* The picture's run button, under it as on its card, after a failed run's reason. */
+/*
+ * The picture's run button, under it as on its card, with a failed run's reason beside it in the same row. Stacked,
+ * the reason pushed the button down onto the step cards: the layout keeps room under the picture in world px
+ * (focus.ts RUN), but these controls keep their size on screen, so the smaller the view, the more room a second line
+ * takes in the world.
+ */
 .focus-run {
   position: absolute;
   left: 50%;
   top: calc(100% + 10px);
   translate: -50% 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
   gap: 8px;
+  /* Its own width, not what is left of the picture's right of its middle, which would wrap the button's words. */
+  width: max-content;
   cursor: default;
   zoom: var(--control, 1);
 }
 
-/* One line, as wide as a card at most; its tip says the whole of it, and the inspector's 状态 says it at length. */
+/*
+ * One line, as tall as the run button beside it (.card2d-go), so a failure takes no more room under the picture than
+ * the button does, and at most 320 px wide, so the row stays clear of the tool rail and the inspector in a 1024×640
+ * window. Its tip says the whole of it, and the inspector's 状态 says it at length.
+ */
 .focus-reason {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 420px;
-  padding: 4px 6px 4px 10px;
+  max-width: 320px;
+  height: 30px;
+  padding: 0 4px 0 10px;
   border-radius: 999px;
   background: var(--sr-err-soft);
   color: var(--sr-t1);

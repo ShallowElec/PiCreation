@@ -502,6 +502,23 @@ it('a card’s run button estimates its run with the other models its bar picked
   expect(page.text()).toContain('¥0.20')
 })
 
+it('a card’s run button adds what its edit steps that are on cost up to the first that cannot run, as its run runs them after', async () => {
+  vi.useFakeTimers()
+  const yuan = (amount: number) => ({ amount, currency: 'CNY' })
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: yuan(0.1) })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([
+    { id: 's1', costs: [yuan(0.5)] },
+    { id: 'off', costs: [yuan(0.3)] },
+    { id: 's2', costs: [yuan(0.7)], blocker: '尚未涂抹需要重绘的区域' },
+    { id: 's3', costs: [yuan(0.9)] },
+  ])
+  const steps = [step('s1'), { ...step('off'), on: false }, step('s2'), step('s3')]
+  const page = mount(soloCard(storeWith(picture({ steps }))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.text()).toContain('¥0.60')
+})
+
 it('a card’s run button estimates the time of every picture its run makes, one after another, in its tip as well', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
@@ -771,7 +788,7 @@ it.each<[string, object[], string, string]>([
   [
     'its model refuses says 不支持, and why',
     [{ id: 's1', blocker: '显存不足：1792×2304 超过 4 MP', cause: 'refused', costs: [] }],
-    '不支持：显存不足：1792×2304 超过 4 MP',
+    '不支持：显存不足，1792×2304 超过 4 MP',
     '不支持',
   ],
 ])('a picture whose one edit step %s on its ✎ badge', async (_, checks, tip, word) => {
@@ -782,6 +799,26 @@ it.each<[string, object[], string, string]>([
   await page.settle(() => vi.advanceTimersByTime(200))
   vi.useRealTimers()
   expect(warnings(page, word)).toEqual({ tips: [tip], word: true })
+})
+
+it('a picture whose second of two edit steps is out of date draws 1 on its ✎ badge, as its tip counts', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const page = mount(card(storeWith(picture({ steps: [{ ...step('s1'), on: false }, step('s2')] }))))
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ ...warnings(page, '1'), drawn: page.text().match(/\d+/g) }).toEqual({ tips: ['待更新：1 个编辑步骤'], word: true, drawn: ['1'] })
+})
+
+it.each<[string, RunState]>([
+  ['queued', { node: 'n1', state: 'queued', kind: 'generate' }],
+  ['running', { node: 'n1', state: 'running', kind: 'generate', progress: 0.4 }],
+])('a picture %s to be made again draws its out-of-date ✎ badge plain, not as 待更新', async (_, run) => {
+  const page = mount(card(storeWith(picture({ steps: [step('s1')] }), [run])))
+  await page.settle()
+  const tags = page.tagged('span').filter((a) => a.class?.startsWith('card2d-tag'))
+  expect(tags.map((a) => [a.class, a['data-tip']])).toContainEqual(['card2d-tag', '1 个编辑步骤'])
+  expect(warnings(page, '待更新').tips).toEqual([])
 })
 
 it('the one picture selected lists its results under its picture, one to show on a click and all to review', async () => {

@@ -193,8 +193,9 @@ test('新建图片 in a platform’s model’s details drafts a picture with tha
     await key.fill('good-0123456789')
     await key.press('Enter')
     await expect(platform.getByText('密钥有效')).toBeVisible()
-    // Back on the canvas the places' row stays unfolded, as it was left.
+    // Back on the canvas the places' row is folded again.
     await window.keyboard.press('Escape')
+    await window.getByRole('button', { name: '页面', expanded: false }).click()
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
     await place.getByRole('checkbox', { name: '选择 云端图片' }).click()
@@ -223,6 +224,7 @@ test('a platform that refused its key keeps its models in the 模型库, which s
     await key.press('Enter')
     await expect(platform.getByText('密钥无效', { exact: true })).toBeVisible()
     await window.keyboard.press('Escape')
+    await window.getByRole('button', { name: '页面', expanded: false }).click()
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const card = window.getByRole('region', { name: '模型库' }).locator('.model-cell', { hasText: '云端图片' })
     await expect(card.locator('.ui-status')).toHaveText('需密钥')

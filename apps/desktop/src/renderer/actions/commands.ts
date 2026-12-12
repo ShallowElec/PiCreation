@@ -15,9 +15,11 @@ import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step } from '@picreation/kernel/shared/steps'
+import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
 import { assetsOf, placed, type Copied } from '../canvas/clipboard'
+import { gridNames } from '../labels'
 import { noteSent, type Store } from '../store'
 import { toast } from '../toast'
 
@@ -230,6 +232,13 @@ export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>
   const args: { id: string; recipe: Partial<Recipe>; name?: string } = { id, recipe: patch }
   // The name follows the description until the user names the picture.
   if (patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)) args.name = nameFromPrompt(patch.prompt)
+  else if (p.gridAxes) {
+    // A grid cell's name follows its values the same way, so a cell changed in place never names what it no longer is.
+    const { backend } = store.state
+    const names = gridNames(backend)
+    const now = cellName({ ...current, ...patch }, p.gridAxes, backend, names)
+    if (now !== null && p.name === cellName(p.recipe, p.gridAxes, backend, names)) args.name = now
+  }
   const { prompt } = patch
   if (prompt !== undefined) sentPrompts.set(id, prompt)
   await send('image.setRecipe', args)

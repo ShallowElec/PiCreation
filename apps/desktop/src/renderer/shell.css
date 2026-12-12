@@ -616,12 +616,14 @@ a.link {
   color: var(--sr-t4);
 }
 
+/* A field as the canvas's other inputs are (input.number), so a hint in it never reads as values already set. */
 .sweep-values {
   flex: 1;
   min-width: 120px;
-  padding: 4px 0;
+  padding: 6px 10px;
   border: 0;
-  background: transparent;
+  border-radius: 8px;
+  background: var(--sr-s2);
   outline: none;
   font-size: 13px;
   color: var(--sr-t2);
@@ -648,6 +650,10 @@ a.link {
 
 .sweep-foot .bar-status.bad {
   color: var(--sr-err);
+}
+
+.sweep-foot .chip[aria-disabled='true'] {
+  opacity: 0.45;
 }
 
 .chip:disabled {
@@ -679,7 +685,9 @@ a.link {
   border-top: 1px solid var(--sr-field);
 }
 
+/* A row's tip, which says why it cannot be picked, goes beside the menu: above, it would cover the row above it. */
 .menu-item {
+  --tip-side: right;
   display: flex;
   align-items: baseline;
   justify-content: space-between;

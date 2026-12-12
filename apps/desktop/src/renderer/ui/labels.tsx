@@ -128,8 +128,15 @@ export const BLOCKED = {
 
 type Blocked = keyof typeof BLOCKED
 
-/** A blocked state's tip: its word, then why after a colon when there is a why, 「需桌面版：浏览器无法打开本机文件夹」. */
-export const blockedTip = (state: Blocked, why?: string): string => (why ? `${BLOCKED[state]}：${why}` : BLOCKED[state])
+/**
+ * A state's tip: its word, then why after a colon when there is a why, 「待设置：还没有填写指令」. The tip has that one colon:
+ * a why with its own, as a kernel's or a plugin's 「显存不足：2896×1440 超过 4 MP」, has them read as commas, or it would
+ * read as a word and two reasons.
+ */
+export const stateTip = (word: string, why?: string): string => (why ? `${word}：${why.replaceAll('：', '，')}` : word)
+
+/** A blocked state's tip (`stateTip`), 「需桌面版：浏览器无法打开本机文件夹」. */
+export const blockedTip = (state: Blocked, why?: string): string => stateTip(BLOCKED[state], why)
 
 /** Why a new video cannot be started, from the add panel or from a video's menu alike: no model that makes one can run. */
 export const NO_VIDEO = blockedTip('uninstalled', '没有能生成视频的模型')

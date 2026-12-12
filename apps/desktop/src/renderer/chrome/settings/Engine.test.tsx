@@ -556,7 +556,7 @@ it('a platform whose catalog the kernel refused says why under 不支持, and ne
   const tips = shown.tagged('span').map((a) => a['data-tip'])
   expect({
     said: shown.text().includes(problem),
-    tip: tips.includes(`不支持：${problem}`),
+    tip: tips.includes(`不支持：${problem.replace('：', '，')}`),
     unchecked: shown.text().includes('未验证'),
     runs: shown.text().includes('可运行'),
   }).toEqual({ said: true, tip: true, unchecked: false, runs: false })

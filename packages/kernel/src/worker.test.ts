@@ -1123,7 +1123,11 @@ it('answers an owner’s first run on a server with its worker’s GPU and plans
       disk: SERVER_FIRST_RUN.disk,
       sampleBoard: true,
     })
-    expect(owner.projectsDisk).toEqual(member.projectsDisk)
+    // Free space moves between two reads of a live disk, so the disk is told by its size, which the worker's is not.
+    expect([owner.projectsDisk?.totalBytes, owner.projectsDisk?.totalBytes === SERVER_FIRST_RUN.projectsDisk?.totalBytes]).toEqual([
+      member.projectsDisk?.totalBytes,
+      false,
+    ])
     expect([member.gpu, member.plans, member.sampleBoard]).toEqual([undefined, [], true])
   } finally {
     await kernel.close()

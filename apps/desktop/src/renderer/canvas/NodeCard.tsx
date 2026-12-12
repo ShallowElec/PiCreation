@@ -410,6 +410,7 @@ function PictureCardView(props: CardProps) {
           id={id}
           p={p}
           stale={busy ? null : staleWhy(freshness)}
+          busy={busy}
           liked={liked}
           lacks={lacksInRow ? 0 : lacks}
           unfit={unfitInRow ? null : unfit}
@@ -535,14 +536,16 @@ function PictureCardView(props: CardProps) {
 /**
  * What the title row says about picture `id` besides its name, each as its own badge: `stale` says why it is stale,
  * `lacks` how many files and plugins it lacks to run here, and `unfit` why its model cannot make its recipe as it stands
- * (`unsupported`). At `compact`, where the title row is drawn twice as large, the name keeps its room: a warning is a dot
- * and the edit steps lose their count, each saying it in its tip.
+ * (`unsupported`). While it runs (`busy`), neither its recipe nor its steps are said to be behind: the run is making them
+ * again. At `compact`, where the title row is drawn twice as large, the name keeps its room: a warning is a dot and the edit
+ * steps lose their count, each saying it in its tip.
  */
 function Badges({
   store,
   id,
   p,
   stale,
+  busy,
   liked,
   lacks,
   unfit,
@@ -552,6 +555,7 @@ function Badges({
   id: string
   p: ImageParams
   stale: string | null
+  busy: boolean
   liked: boolean
   lacks: number
   unfit: string | null
@@ -571,7 +575,7 @@ function Badges({
     <>
       {cost && <span className="card2d-tag">{money(cost)}</span>}
       {!p.recipe && <span className="card2d-tag">导入</span>}
-      <StepsTag store={store} id={id} p={p} compact={compact} />
+      <StepsTag store={store} id={id} p={p} busy={busy} compact={compact} />
       {lacks > 0 && warn(`缺 ${lacks} 项`, `缺 ${lacks} 项：缺少的模型和插件`, '缺少的模型和插件')}
       {unfit && warn(BLOCKED.unsupported, unfit)}
       {stale && warn('已改动', `已改动：${stale}`, stale)}
@@ -585,13 +589,13 @@ function Badges({
 }
 
 /**
- * The ✎ badge of picture `id`'s edit steps, how many it has; while any of them is out of date, a warning that what the
- * picture shows is behind them, as 已改动 says of its recipe.
+ * The ✎ badge of picture `id`'s edit steps, how many it has; while any of them is out of date and it is not `busy`
+ * making them again, a warning that what the picture shows is behind them, as 已改动 says of its recipe.
  */
-function StepsTag({ store, id, p, compact }: { store: Store; id: string; p: ImageParams; compact: boolean }) {
+function StepsTag({ store, id, p, busy, compact }: { store: Store; id: string; p: ImageParams; busy: boolean; compact: boolean }) {
   const count = p.steps.length
   const stale = staleSteps(stepChain(p))
-  if (stale.length) return <StaleSteps store={store} id={id} p={p} stale={stale} count={count} compact={compact} />
+  if (stale.length && !busy) return <StaleSteps store={store} id={id} p={p} stale={stale} compact={compact} />
   return count ? (
     <span className="card2d-tag" data-tip={`${count} 个编辑步骤`}>
       <Pencil />
@@ -601,31 +605,17 @@ function StepsTag({ store, id, p, compact }: { store: Store; id: string; p: Imag
 }
 
 /**
- * The ✎ badge of picture `id`'s `count` edit steps, `stale` of them out of date: 待更新, or, when one of those cannot run,
- * what keeps the first such from running, in the words its edit steps say it in (`blockerWords`). Only a picture with a
- * step out of date has its steps checked.
+ * The ✎ badge of picture `id`'s edit steps, `stale` of them out of date: 待更新 and how many, or, when one of those cannot
+ * run, what keeps the first such from running, in the words its edit steps say it in (`blockerWords`). Only a picture
+ * with a step out of date has its steps checked.
  */
-function StaleSteps({
-  store,
-  id,
-  p,
-  stale,
-  count,
-  compact,
-}: {
-  store: Store
-  id: string
-  p: ImageParams
-  stale: Link[]
-  count: number
-  compact: boolean
-}) {
+function StaleSteps({ store, id, p, stale, compact }: { store: Store; id: string; p: ImageParams; stale: Link[]; compact: boolean }) {
   const { checks } = useStepChecks(store, id, p, useEditSteps(store))
   const blocked = stale.map((l) => blockerWords(checks.get(l.step.id))).find((b) => b !== undefined)
   return (
     <span className="card2d-tag warn" data-tip={blocked?.tip ?? `待更新：${stale.length} 个编辑步骤`}>
       <Pencil />
-      {!compact && (blocked?.word ?? count)}
+      {!compact && (blocked?.word ?? stale.length)}
     </span>
   )
 }

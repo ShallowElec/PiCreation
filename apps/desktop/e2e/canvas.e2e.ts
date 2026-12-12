@@ -876,6 +876,9 @@ test("a picture's bar opens it to edit as a double-click does, and its edit view
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '灯塔')
+    // Made first: a step added while the picture is still being made runs with it, and leaves nothing to run.
+    await expect(node(window, '灯塔')).toBeVisible()
+    await expect(node(window, '灯塔').locator('.card2d-state')).toHaveCount(0)
     await window.locator('.bar').getByRole('button', { name: /^编辑/ }).click()
     await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
     await window.locator('.timeline .chip').click()

@@ -9,6 +9,7 @@ import {
   axisName,
   cellsOf,
   estimateSweep,
+  modelWithTier,
   parseNumbers,
   parseWords,
   sweep,
@@ -18,9 +19,9 @@ import {
 } from '@picreation/kernel/shared/sweep'
 import type * as act from '../actions'
 import { Key, Off } from '../icons'
-import { loraName, modelName, modelTitle, pickTier } from '../labels'
+import { gridNames, loraName, modelName, pickTier } from '../labels'
 import { useStore, type Store } from '../store'
-import { type BLOCKED, blockedTip, Chip as Tag, StateBadge } from '../ui/labels'
+import { type BLOCKED, blockedTip, Chip as Tag, StateBadge, stateTip } from '../ui/labels'
 import { recipeStop } from './CardControls'
 import { Chip, MenuItem, NameChip } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
@@ -28,10 +29,11 @@ import { keyWanted } from './ModelPicker'
 
 const KINDS: AxisKind[] = ['cfg', 'seed', 'steps', 'model', 'quality', 'lora', 'prompt', 'sampler']
 
+// A hint opens with 「例如」, so an empty field never reads as values already set.
 const PLACEHOLDER: Record<AxisKind, string> = {
-  seed: '1, 2, 3 或 随机 4',
-  cfg: '3, 5, 7',
-  steps: '20, 30, 40',
+  seed: '例如 1, 2, 3 或 随机 4',
+  cfg: '例如 3, 5, 7',
+  steps: '例如 20, 30, 40',
   model: '',
   lora: '权重：0.4, 0.7, 1',
   prompt: '换成：蓝, 绿',
@@ -50,6 +52,14 @@ interface Draft {
 }
 
 const empty = (kind: AxisKind | null): Draft => ({ kind, text: '', search: '', lora: '', picks: null })
+
+/**
+ * A model, sampler or 质量 axis nothing has been picked on yet: it shows the recipe's own value, one, which compares
+ * nothing, so the grid waits for the second rather than calling the one a mistake.
+ */
+const untouched = ({ kind, picks }: Draft) => (kind === 'model' || kind === 'sampler' || kind === 'quality') && !picks?.length
+
+const WAITING = stateTip('待设置', '每条轴至少两个值')
 
 /** The 质量 a model axis makes model `model`'s cells at: the recipe's own where the model has it, as fitting keeps it. */
 const tierFor = (recipe: Recipe, model: string, backend: BackendInfo) => fitChange(recipe, { model }, backend).tier
@@ -91,7 +101,7 @@ function unfitWithAll(value: Axis, { recipe, backend, roles, beside }: Around): 
   // Seeds do not decide whether a cell fits, so a fixed draw keeps the grid's own draws as they are. The cells of one
   // value may be a single cell, which a grid to make would refuse.
   const made = cellsOf(recipe, beside?.values.length ? [value, beside] : [value], backend, roles, () => 0)
-  if ('refused' in made || made.cells.some((c) => !c.blocked)) return null
+  if (!('cells' in made) || made.cells.some((c) => !c.blocked)) return null
   return [...new Set(made.cells.map((c) => c.blocked))].join('；')
 }
 
@@ -160,17 +170,16 @@ function toAxis(
       const id = draft.lora || recipe.loras[0]?.id || offers.loras[0]?.id
       if (!id) return '这个模型没有可用的 LoRA'
       const values = parseNumbers('lora', text)
-      return typeof values === 'string' ? values : { kind, id, name: loraName(offers, id), values }
+      return typeof values === 'string' ? values : { kind, id, name: gridNames(backend).lora(recipe, id), values }
     }
     case 'prompt':
       return { kind, search: draft.search.trim(), values: parseWords(text) }
     case 'model': {
       const picks = draft.picks ?? ownPicks(kind, recipe, backend)
-      // Beside a 质量 axis a cell's name takes its level from that axis, so the model's own would say it twice.
-      const named = other.kind === 'quality' ? modelTitle : modelName
+      const withTier = modelWithTier([other.kind])
       const values = picks.map((model) => {
         const tier = tierFor(recipe, model, backend)
-        return { model, tier, name: named(backend, [], { model, tier, refs: recipe.refs }) }
+        return { model, tier, name: gridNames(backend).model({ model, tier, refs: recipe.refs }, withTier) }
       })
       return { kind, values }
     }
@@ -376,9 +385,13 @@ export function SweepFields({
           {status.unsupported && <StateBadge state="unsupported" why={status.unsupported} icon={<Off />} />}
           {status.notes}
         </span>
+        {/* Waiting is no mistake: aria-disabled keeps the tip of what is left to set in reach. */}
         <button
           className="chip"
-          disabled={status.bad || !('cells' in plan)}
+          disabled={status.bad}
+          aria-disabled={'waiting' in plan ? 'true' : undefined}
+          aria-description={'waiting' in plan ? WAITING : undefined}
+          data-tip={'waiting' in plan ? WAITING : undefined}
           onClick={() => 'cells' in plan && create(plan.cells, plan.title)}
         >
           生成网格
@@ -400,9 +413,10 @@ function planOf(drafts: [Draft, Draft], recipe: Recipe, backend: BackendInfo, ro
     if (typeof axis === 'string') return { refused: axis }
     axes.push(axis)
   }
-  if (axes.some((a) => !a.values.length)) return { waiting: true }
+  // An untouched axis waits only while the grid lacks the second cell it would give; beside two values it is the grid.
+  if (drafts.some(untouched) && axes.reduce((n, a) => n * a.values.length, 1) < 2) return { waiting: true }
   const made = sweep(recipe, axes, backend, roles, random)
-  return 'refused' in made ? made : { ...made, title: `参数网格：${axes.map((a) => axisName[a.kind]).join(' × ')}` }
+  return 'cells' in made ? { ...made, title: `参数网格：${axes.map((a) => axisName[a.kind]).join(' × ')}` } : made
 }
 
 /** The cells that are what their names say, which a grid starts where they can run. */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { callOf, chain, shown, sizeBlocker, staleSteps, withoutFiles, type Output, type Step } from './steps'
+import type { RunState } from './api'
+import { callOf, chain, failedStep, shown, sizeBlocker, staleSteps, withoutFiles, type Output, type Step } from './steps'
 
 const asset = (n: number) => `${String(n).padStart(64, '0')}.png`
 const base = { asset: asset(0), width: 64, height: 48 }
@@ -44,6 +45,25 @@ describe('shown', () => {
     const [a, b] = [step('a'), step('b')]
     const outputs = { a: output(a, aInput, 1), b: output(b, bInput, 2) }
     expect(shown(base, chain(base.asset, [a, b], outputs))?.asset).toBe(expected)
+  })
+})
+
+describe('failedStep', () => {
+  it.each([
+    ['stays on the step while it reads the same picture with the same settings', 0, 0, 's'],
+    ['goes once the step’s settings differ from those it failed with', 0, 10, undefined],
+    ['goes once the step reads another picture', 9, 0, undefined],
+  ])('a step’s failure %s, as each new list of runs brings it again', (_, picture, brightness, failed) => {
+    // As the kernel sends it: the step, the picture it read and its call as it ran, in a new object every time.
+    const run = (): RunState => ({
+      node: 'p',
+      state: 'failed',
+      kind: 'steps',
+      message: '插件出错',
+      step: { id: 's', input: asset(0), call: callOf(step('s')) },
+    })
+    expect(failedStep(chain(asset(0), [step('s')], {}), run())?.step).toBe('s')
+    expect(failedStep(chain(asset(picture), [step('s', true, brightness)], {}), run())?.step).toBe(failed)
   })
 })
 

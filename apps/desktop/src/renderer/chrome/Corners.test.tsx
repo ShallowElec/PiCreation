@@ -11,7 +11,7 @@ import { View, type Open } from '../canvas/view'
 import { mount } from '../fakeDom'
 import { useClaimAsks } from '../ask/AskCard'
 import { useStay } from '../modal'
-import { placeAt } from '../places/places'
+import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
 import { Corners } from './Corners'
 import { ZoomCluster } from './ViewMenu'
@@ -247,6 +247,42 @@ it('a page started after the 模型库 was left at 发现 opens it at 发现 aga
   )
   await page.click('模型库')
   expect(started?.state.place).toEqual({ place: 'models', section: 'sites' })
+})
+
+it.each<[string, (page: ReturnType<typeof mount>, store: Store, view: View) => Promise<void>]>([
+  [
+    'the page comes back to the canvas from 设置, opened from it',
+    async (page, store) => {
+      await page.click('设置')
+      await page.settle(() => store.set({ place: CANVAS }))
+    },
+  ],
+  ['a picture is edited', (page, store) => page.settle(() => store.set({ edited: { node: 'n1', step: null } }))],
+  ['a picture is looked into', (page, _, view) => page.settle(() => view.setOpen({ node: 'n1', depth: 1 } as Open))],
+])('the unfolded ✦ row folds once %s', async (_, leave) => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const at: { store?: Store; view?: View } = {}
+  const page = rail(
+    'canvas',
+    {
+      contributions: {
+        entries: [
+          ...APP_COMMANDS.map((c) => ({ ...app, kind: 'commands', id: c.id, data: c })),
+          ...APP_MENUS.map((m, i) => ({ ...app, kind: 'menus', id: String(i), data: m })),
+        ],
+      },
+    },
+    undefined,
+    (store, view) => {
+      Object.assign(at, { store, view })
+      return corners(store, view)
+    },
+  )
+  const unfolded = () => page.tagged('button').find((b) => b['aria-label'] === '页面')?.['aria-expanded']
+  await page.click('页面')
+  const before = unfolded()
+  await leave(page, at.store!, at.view!)
+  expect({ before, after: unfolded() }).toEqual({ before: true, after: false })
 })
 
 it('a ✦ icon does not take the window from a page that keeps it, such as a token shown once, and the page says why', async () => {

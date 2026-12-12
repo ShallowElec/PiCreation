@@ -30,7 +30,7 @@ import {
   type Result,
 } from './shared/image'
 import { refHash, renamedRecipe, type CurrentIds } from './shared/models'
-import { callOf, shown, staleUpTo, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
+import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
@@ -43,7 +43,7 @@ import { throttleRuns } from './runsThrottle'
 import { undoTarget } from './undo'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Ledger } from './ledger'
-import type { Spend } from './spend'
+import { unpaid, type Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
@@ -124,8 +124,8 @@ export class Session {
   /** What each run under way has put down in the ledger so far, by its node, which runs one thing at a time. */
   readonly #charged = new Map<string, Cost[]>()
   /**
-   * What the budget gate weighed a run of edit steps at, and the step it runs up to (all that are out of date when
-   * undefined), by its node, from when it is started until its job is made.
+   * What the budget gate weighed a run at, and for a run of edit steps the step it runs up to (all that are out of date
+   * when undefined), by its node, from when it is started until its job is made.
    */
   readonly #weighed = new Map<string, { cost: Cost[]; until: string | undefined }>()
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
@@ -193,6 +193,10 @@ export class Session {
         return run
       },
       madeFrom: (node) => madeNow(this.bus.document, node),
+      steps: (node) => {
+        const p = readImage(this.bus.document.nodes[node])
+        return p ? stepChain(p) : []
+      },
       changed: open((runs) => {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
@@ -361,6 +365,20 @@ export class Session {
   }
 
   /**
+   * Makes pictures `nodes` again for `origin`, each then running its edit steps that are on, as one run: the steps are a
+   * stack on the picture, which a new picture puts out of date, so the card ends on the picture it shows. `weighed` is
+   * what the budget gate weighed each at, by node; what its generation does not spend of that is left for its steps.
+   */
+  generate(nodes: string[], origin?: RunOrigin, weighed = new Map<string, Cost[]>()): void {
+    for (const node of nodes) this.#weighed.set(node, { cost: weighed.get(node) ?? [], until: undefined })
+    try {
+      this.runs.start(nodes, 'generate', origin)
+    } finally {
+      for (const node of nodes) this.#weighed.delete(node)
+    }
+  }
+
+  /**
    * Runs picture `node`'s edit steps that are out of date, up to step `until` when given, for `origin`; when none is,
    * there is nothing to do. `weighed` is what the budget gate weighed them at, which their engine calls use up; what
    * they cost past it is weighed again.
@@ -389,25 +407,37 @@ export class Session {
 
   /**
    * About what a run of `node` would cost now, for the budget to weigh: making it, by the backend's check times the
-   * pictures it makes (with `recipe` in place of its own, for a picture about to be added with `node`'s inputs); its
-   * edit steps, what `checkSteps` says the steps out of date (up to step `until`, when given) would cost, up to the
-   * first that cannot run, where the run stops. For making it, only a priced model is checked, since a check can take seconds (an engine still loading) and
-   * a free run cannot take the spend anywhere. Edit steps are always checked: a step may draw on a priced model of its
-   * own, whatever the recipe's. A check that fails adds nothing: the run itself reports what goes wrong. Checked as a
-   * run for `account` would be.
+   * pictures it makes (with `recipe` in place of its own, for a picture about to be added with `node`'s inputs), and then
+   * its edit steps that are on, which the new picture puts out of date (`generate`); its edit steps, the steps out of
+   * date (up to step `until`, when given). Steps cost what `checkSteps` says, up to the first that cannot run, where
+   * the run stops. For making it, only a priced model is checked, since a check can take seconds (an engine still
+   * loading) and a free run cannot take the spend anywhere. Edit steps are always checked: a step may draw on a priced
+   * model of its own, whatever the recipe's. A check that fails adds nothing: the run itself reports what goes wrong.
+   * Checked as a run for `account` would be.
    */
   async estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]> {
-    if (kind === 'generate') {
-      const job = this.#job(node)
-      const cost = typeof job === 'string' ? null : await estimate(forAccount(recipe ? { ...job, recipe } : job, account), this.#pricing)
-      return cost ? [cost] : []
-    }
+    if (kind === 'steps') return this.#stepsCost(node, account, (links) => staleUpTo(links, until))
+    const job = this.#job(node)
+    if (typeof job === 'string') return []
+    const cost = await estimate(forAccount(recipe ? { ...job, recipe } : job, account), this.#pricing)
+    const made = cost ? [cost] : []
+    // A picture about to be added has no steps of its own.
+    if (recipe) return made
+    return sumCosts([...made, ...(await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on)))])
+  }
+
+  /**
+   * What `checkSteps` says picture `node`'s steps that `which` picks would cost for `account`, up to the first that
+   * cannot run. The steps are checked from the picture they read now: before a picture is made again, the one it had.
+   */
+  async #stepsCost(node: string, account: string | undefined, which: (links: Link[]) => Link[]): Promise<Cost[]> {
     const p = readImage(this.bus.document.nodes[node])
-    if (!p) return []
-    const stale = new Set(staleUpTo(stepChain(p), until).map((l) => l.step.id))
+    const run = new Set(p ? which(stepChain(p)).map((l) => l.step.id) : [])
+    // Most pictures have no steps, and a check of none still reads the picture.
+    if (!run.size) return []
     const costs: Cost[] = []
     for (const check of await this.checkSteps(node, account).catch(() => [])) {
-      if (!stale.has(check.id)) continue
+      if (!run.has(check.id)) continue
       if (check.blocker) break
       costs.push(...check.costs)
     }
@@ -569,7 +599,7 @@ export class Session {
     if (blocked) return blocked
     const kept: KeptRun = { job, results: [], index: 0, ...(origin ? { origin } : {}) }
     this.#keep(kept)
-    const run = this.#generate(kept)
+    const run = this.#generate(kept, this.#weighed.get(node)?.cost)
     this.#price(kept, run)
     return run
   }
@@ -589,8 +619,11 @@ export class Session {
     })
   }
 
-  /** Makes a job's pictures from where `kept` got to, keeping each step on disk, and adds them to its node at the end. */
-  #generate(start: KeptRun): Run {
+  /**
+   * Makes a job's pictures from where `kept` got to, keeping each step on disk, and adds them to its node at the end;
+   * then runs the node's edit steps that are on (`generate`), with what is left of `weighed` once the pictures are paid.
+   */
+  #generate(start: KeptRun, weighed: Cost[] = []): Run {
     let kept = start
     const run: Run = async (signal, progress, preview) => {
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
@@ -619,7 +652,15 @@ export class Session {
           if (spent) this.runs.spent(run, spent)
         },
       })
-      this.#done(kept, signal)
+      if (!this.#done(kept, signal)) return
+      const chain = this.#staleChain(kept.job.node)
+      // Sound has no edit steps, and a picture with none on has nothing more to run.
+      if (typeof chain === 'string' || !chain.steps.length) return
+      // A run of steps from here, not only once the first step is ready: the budget gate weighs a run by its kind, and an
+      // estimate of making the pictures would count them again now that they are stored.
+      progress({ fraction: 0, step: { index: 0, count: chain.steps.length } })
+      const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
+      await this.#runChain(kept.job.node, kept.origin, chain, unpaid(weighed, paid), signal, progress)
     }
     return run
   }
@@ -695,6 +736,17 @@ export class Session {
    * pages stop showing it as failed once any of those changes.
    */
   #stepsRun(node: string, origin: RunOrigin | undefined): Run | string {
+    const { cost: weighed = [], until } = this.#weighed.get(node) ?? {}
+    const chain = this.#staleChain(node, until)
+    if (typeof chain === 'string') return chain
+    return (signal, progress) => this.#runChain(node, origin, chain, weighed, signal, progress)
+  }
+
+  /**
+   * Picture `node`'s steps out of date, up to step `until` when given, with the picture and what the first of them
+   * reads; or why they cannot run.
+   */
+  #staleChain(node: string, until?: string): StaleChain | string {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return '这不是图片'
     const links = stepChain(p)
@@ -702,51 +754,59 @@ export class Session {
     if (!first) return '还没有可编辑的图片'
     const input = stepInput(first)
     if (!input) return '编辑步骤不能用于声音'
-    const { cost: weighed = [], until } = this.#weighed.get(node) ?? {}
-    const steps = staleUpTo(links, until).map((l) => l.step)
+    return { p, input, steps: staleUpTo(links, until).map((l) => l.step) }
+  }
+
+  /** Runs `chain` of picture `node` for `origin`, weighed at `weighed`, as `#stepsRun` says. */
+  async #runChain(
+    node: string,
+    origin: RunOrigin | undefined,
+    { p, input, steps }: StaleChain,
+    weighed: Cost[],
+    signal: AbortSignal,
+    progress: Parameters<Run>[1],
+  ): Promise<void> {
     // An output records the step as the picture keeps it, so a step whose settings its plugin migrated to run stays current.
     const saved = new Map(steps.map((s) => [s.id, s]))
-    return async (signal, progress) => {
-      // The step a failure stops on: the first not stored yet, reading what the one before it made.
-      let at = 0
-      let read = input.asset
-      try {
-        await this.#backends.steps.run(
-          { ...this.#stepJob(node, p, input, steps), input },
-          {
-            signal,
-            progress,
-            // Only a single-user session runs steps nobody named, as the kernel's own calls do; those are the owner's.
-            origin: origin ?? { actor: 'user' },
-            weighed,
-            store: async (step, made, from, spent) => {
-              // A step the engine made spent its cost, even one whose output comes too late to be kept.
-              this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)
-              const kept = saved.get(step.id)
-              if (!kept) throw new Error(`没有要运行的这一步：${step.id}`)
-              const output = await this.#storeOutput(made, {
-                input: from,
-                // As the picture names its models now, which may have changed while it ran (`renameModels`).
-                step: { ...callOf(kept), settings: this.#renamedSettings(kept.kind, kept.settings) },
-                ...(spent[0] ? { cost: spent[0] } : {}),
-                at: Date.now(),
-              })
-              const now = readImage(this.bus.document.nodes[node])
-              if (signal.aborted || this.#closed || !now) throw new Error('这次编辑已取消')
-              this.#system(node, { outputs: { ...now.outputs, [step.id]: output } })
-              const next = stepInput(output) ?? input
-              at++
-              read = next.asset
-              return next
-            },
+    // The step a failure stops on: the first not stored yet, reading what the one before it made.
+    let at = 0
+    let read = input.asset
+    try {
+      await this.#backends.steps.run(
+        { ...this.#stepJob(node, p, input, steps), input },
+        {
+          signal,
+          progress,
+          // Only a single-user session runs steps nobody named, as the kernel's own calls do; those are the owner's.
+          origin: origin ?? { actor: 'user' },
+          weighed,
+          store: async (step, made, from, spent) => {
+            // A step the engine made spent its cost, even one whose output comes too late to be kept.
+            this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)
+            const kept = saved.get(step.id)
+            if (!kept) throw new Error(`没有要运行的这一步：${step.id}`)
+            const output = await this.#storeOutput(made, {
+              input: from,
+              // As the picture names its models now, which may have changed while it ran (`renameModels`).
+              step: { ...callOf(kept), settings: this.#renamedSettings(kept.kind, kept.settings) },
+              ...(spent[0] ? { cost: spent[0] } : {}),
+              at: Date.now(),
+            })
+            const now = readImage(this.bus.document.nodes[node])
+            if (signal.aborted || this.#closed || !now) throw new Error('这次编辑已取消')
+            this.#system(node, { outputs: { ...now.outputs, [step.id]: output } })
+            const next = stepInput(output) ?? input
+            at++
+            read = next.asset
+            return next
           },
-        )
-      } catch (error) {
-        const failed = steps[at]
-        if (!failed) throw error
-        const message = error instanceof Error ? error.message : String(error)
-        throw new RunFailure(message, error instanceof RunFailure ? error.fixes : [], { id: failed.id, input: read, call: callOf(failed) })
-      }
+        },
+      )
+    } catch (error) {
+      const failed = steps[at]
+      if (!failed) throw error
+      const message = error instanceof Error ? error.message : String(error)
+      throw new RunFailure(message, error instanceof RunFailure ? error.fixes : [], { id: failed.id, input: read, call: callOf(failed) })
     }
   }
 
@@ -811,15 +871,25 @@ export class Session {
   }
 
   /**
-   * Adds what a run made to its node, and counts it for the turn that started the run. Cancelled meanwhile, or the node
-   * was deleted: the files stay in assets/ unused, and the turn made nothing.
+   * Adds what a run made to its node, and counts it for the turn that started the run; whether it did. Cancelled
+   * meanwhile, or the node was deleted: the files stay in assets/ unused, and the turn made nothing.
    */
-  #done({ job, results, origin }: KeptRun, signal: AbortSignal): void {
+  #done({ job, results, origin }: KeptRun, signal: AbortSignal): boolean {
     const p = readImage(this.bus.document.nodes[job.node])
-    if (signal.aborted || this.#closed || !p) return
+    if (signal.aborted || this.#closed || !p) return false
     this.#system(job.node, { results: [...p.results, ...results], current: p.results.length })
+    // The node has the results now, and the run may go on to its edit steps: a restart meanwhile must not add them again.
+    this.#kept.forget((node) => node !== job.node).catch(this.#keepError)
     if (origin?.turn !== undefined) this.#generated.set(origin.turn, this.generated(origin.turn) + results.length)
+    return true
   }
+}
+
+/** A picture's steps out of date that a run goes through, and what the first of them reads (`Session.#staleChain`). */
+interface StaleChain {
+  p: ImageParams
+  input: StepInput
+  steps: Step[]
 }
 
 /** What a step reads of a result or an output: a picture or a video, by its asset; sound has no edit steps. */

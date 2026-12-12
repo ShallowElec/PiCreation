@@ -8,6 +8,7 @@
  */
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { RunState } from './api'
 
 const picture = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp)$/)
 /** What a step reads or makes: a picture or a video. */
@@ -154,6 +155,39 @@ export function chain(base: string | null, steps: Step[], outputs: Record<string
 
 /** The steps that are on and not current, in order: what running the picture's edits would do. */
 export const staleSteps = (links: Link[]): Link[] => links.filter((l) => l.step.on && !l.fresh)
+
+/**
+ * The edit step a run of a picture's steps stopped on: its id, the picture it read and its call as it ran, so the
+ * failure is told from a step that has changed since (`failedAt`).
+ */
+export interface FailedStep {
+  id: string
+  input: string
+  call: StepCallRecord
+}
+
+/**
+ * The step of `links` that a run of them stopped on (`failed`), while nothing it depends on has changed: it is the first
+ * out of date, as the steps before it were stored as they were made, and still reads the picture it read with the call
+ * it ran. Once that step reads another picture or has other settings, or another step comes before it, it is
+ * waiting to run again, not failed; an undo that brings it back makes it the failed one again. Without `failed`, as for
+ * a run that stopped before reaching a step, the first step out of date.
+ */
+export function failedAt(links: Link[], failed: FailedStep | undefined): Link | undefined {
+  const link = staleSteps(links)[0]
+  if (!link || !failed) return link
+  return failed.id === link.step.id && failed.input === link.input && same(failed.call, callOf(link.step)) ? link : undefined
+}
+
+/**
+ * The step picture's failed run `run` stopped at, and why (`failedAt`). Undefined while the picture's last run did not
+ * fail on its steps, as when a generation failed.
+ */
+export function failedStep(links: Link[], run: RunState | undefined): { step: string; message: string } | undefined {
+  if (run?.state !== 'failed' || run.kind !== 'steps') return undefined
+  const link = failedAt(links, run.step)
+  return link && { step: link.step.id, message: run.message }
+}
 
 /**
  * The steps out of date that a run up to step `until` goes through: those of `staleSteps` up to it and it; all of them

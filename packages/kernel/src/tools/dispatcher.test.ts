@@ -149,10 +149,11 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   const started: { nodes: string[]; origin: RunOrigin }[] = []
   const spending: Spending = {
     bus: session.bus,
-    runs: { states: () => [], start: (nodes, _kind, origin) => started.push({ nodes, origin }), origin: () => undefined },
+    runs: { states: () => [], origin: () => undefined },
     ledger: session.ledger,
     estimate: async () => [usd(price)],
     charged: () => [],
+    generate: (nodes, origin) => started.push({ nodes, origin }),
     runSteps: unused,
   }
   const asked: AskRequest[] = []

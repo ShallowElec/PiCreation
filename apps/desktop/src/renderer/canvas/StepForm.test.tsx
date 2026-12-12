@@ -178,6 +178,30 @@ it.each([
   expect(page.said()[checked]).toBe(shown)
 })
 
+it('a crop’s 原比例 gives back the whole picture, whatever the crop was cut to', async () => {
+  const adjust = {
+    plugin: 'p',
+    kind: 'editSteps',
+    id: 'adjust',
+    data: { name: '裁剪与调整', version: 1, settings: { crop: { type: 'crop', title: '裁剪' } } },
+  } as unknown as Contribution<'editSteps'>
+  const onChange = vi.fn()
+  const page = mount(
+    <StepSettings
+      store={store()}
+      step={adjust}
+      settings={{ crop: { x: 0, y: (1 - 9 / 16) / 2, w: 1, h: 9 / 16 } }}
+      input={{ width: 1536, height: 1536, kind: 'image' }}
+      check={undefined}
+      models={offering}
+      cannotSelect={undefined}
+      onChange={onChange}
+    />,
+  )
+  await page.click('原比例')
+  expect(onChange.mock.calls).toEqual([[{ crop: null }]])
+})
+
 it.each([
   ['greyed with no crop', null, true],
   ['ready with one', { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, false],

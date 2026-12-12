@@ -17,6 +17,7 @@ import {
   readImage,
   runnableModels,
   stillOf,
+  sumCosts,
   type Freshness,
   type ImageParams,
   type Provenance,
@@ -50,7 +51,7 @@ import { useKeyOf } from '../registry'
 import { useProjectSpent, useStore, type State, type Store } from '../store'
 import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
 import { Chip, Text } from './controls'
-import { useCheck, useEstimate } from './hooks/useCheck'
+import { useCheck, useEstimate, useStepsCost } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
 import { ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
 import {
@@ -861,6 +862,7 @@ export function SoloControls({
 function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance | undefined, others: ModelPick[]) {
   const backend = useStore(store, (s) => s.backend)
   const check = useCheck(store, id, others)
+  const steps = useStepsCost(store, id)
   const placed = runBlocker(backend, recipe.model)
   const lacks = useLacks(store, recipe, made)
   const silent = useStore(store, () => wordless(store, id))
@@ -870,7 +872,9 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const refusal = why === undefined ? undefined : `无法生成：${why}`
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
-  const estimated = blocked || needs || silent || refusal || !check ? null : checked(check, recipe.count)
+  const making = blocked || needs || silent || refusal || !check ? null : checked(check, recipe.count)
+  // A run makes the picture and then runs its edit steps that are on, so it costs both.
+  const estimated = making && { ...making, costs: sumCosts([...making.costs, ...steps]) }
   return { blocked, needs, refusal, estimated }
 }
 

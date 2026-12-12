@@ -1,6 +1,6 @@
 import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
-import { callOf, chain, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -14,7 +14,6 @@ import {
   editable,
   editFrame,
   editShown,
-  failedStep,
   letGo,
   pullInside,
   railBlocker,
@@ -370,13 +369,53 @@ it.each<[string, Partial<StepCheck>, RunState[], string, string]>([
     { blocker: '显存不足：2304×1792 超过 4 MP', cause: 'refused' },
     [],
     'step-state bad',
-    '不支持：显存不足：2304×1792 超过 4 MP',
+    '不支持：显存不足，2304×1792 超过 4 MP',
   ],
-  ['whose plugin failed reads 异常 in red', { blocker: '插件出错：boom', cause: 'fault' }, [], 'step-state bad', '异常：插件出错：boom'],
-])('a step that %s on its card, and names why on its card and the run button', async (_, check, runs, badge, tip) => {
+  ['whose plugin failed reads 异常 in red', { blocker: '插件出错：boom', cause: 'fault' }, [], 'step-state bad', '异常：插件出错，boom'],
+])('a step that %s on its card, and names why on its card’s face and the run button', async (_, check, runs, badge, tip) => {
   const page = await timeline([{ id: 's', costs: [], ...check }], runs)
   const state = page.tagged('span').find((a) => a.class?.startsWith('step-state'))
-  expect({ badge: state?.class, tip: state?.['data-tip'], run: page.said().includes(tip) }).toEqual({ badge, tip, run: true })
+  const face = page.tagged('button').find((b) => b.class === 'step-face')
+  expect({ badge: state?.class, tip: face?.['data-tip'], run: page.said().includes(tip) }).toEqual({ badge, tip, run: true })
+})
+
+it('the run button of steps that stop at one not ready names that step and why', async () => {
+  const page = await timeline(
+    [
+      { id: 'a', costs: [] },
+      { id: 'b', blocker: '还没有填写指令', costs: [] },
+    ],
+    [],
+  )
+  expect(page.said()).toContain('运行 1 个步骤；「指令编辑」待设置：还没有填写指令')
+})
+
+it.each([
+  ['the run counts it', 2, ['排队中', '排队中']],
+  ['the run stops before it', 1, ['未运行', '未运行']],
+])('a step after the one a run is on reads 排队中 on its card and in its panel only while %s', async (_, count, words) => {
+  const run: RunState = { node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count } }
+  const page = await timeline(
+    [
+      { id: 'a', costs: [] },
+      { id: 'b', costs: [] },
+    ],
+    [run],
+    'b',
+  )
+  expect(page.text().match(/排队中|未运行/g)).toEqual(words)
+})
+
+it.each([
+  ['after a step that has not run says to run that one first', 's', true],
+  ['that reads the picture as made does not', 'pad', false],
+])('a step with a tool on the picture %s in its panel', async (_, chosen, hint) => {
+  const checks = [
+    { id: 'pad', costs: [] },
+    { id: 's', costs: [] },
+  ]
+  const page = await timeline(checks, [], chosen, { crop: { type: 'crop', title: '裁剪' } })
+  expect(page.text().includes('先运行上一步，才能在图上调整')).toBe(hint)
 })
 
 it.each<[string, Partial<StepCheck>, string]>([
@@ -406,7 +445,7 @@ it.each([
   ['a generation that failed leaves the step cards without a failure', 'generate', undefined],
 ] as const)('%s', async (_, kind, tip) => {
   const page = await timeline([{ id: 's', costs: [] }], [{ node: 'p', state: 'failed', kind, message: '显存不足' }])
-  expect(page.tagged('span').find((a) => a.class === 'step-state bad')?.['data-tip']).toBe(tip)
+  expect(page.tagged('button').find((b) => b.class === 'step-face')?.['data-tip']).toBe(tip)
 })
 
 it('运行到这一步 in a chosen step’s settings runs the steps only up to that step', async () => {
@@ -471,23 +510,4 @@ it('a border’s readout dragged out under the step’s settings moves left of t
 it('a step that never ran says 未运行 in its panel, as on its card', async () => {
   const page = await timeline([{ id: 's', costs: [] }], [], 's')
   expect(page.text().match(/未运行|待更新/g)).toEqual(['未运行', '未运行'])
-})
-
-it.each([
-  ['stays on the step while it reads the same picture with the same settings', 'a', '', 's'],
-  ['goes once the step’s settings differ from those it failed with', 'a', '换成夜景', undefined],
-  ['goes once the step reads another picture', 'b', '', undefined],
-])('a step’s failure %s, as each new list of runs brings it again', (_, picture, instruction, shown) => {
-  const asset = (c: string) => `${c.repeat(64)}.png`
-  const step = (instruction: string): Step => ({ id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { instruction } })
-  // As the kernel sends it: the step, the picture it read and its call as it ran, in a new object every time.
-  const run = (): RunState => ({
-    node: 'p',
-    state: 'failed',
-    kind: 'steps',
-    message: '插件出错',
-    step: { id: 's', input: asset('a'), call: callOf(step('')) },
-  })
-  expect(failedStep(chain(asset('a'), [step('')], {}), run())?.step).toBe('s')
-  expect(failedStep(chain(asset(picture), [step(instruction)], {}), run())?.step).toBe(shown)
 })

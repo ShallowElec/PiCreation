@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { RunState } from './shared/api'
 import type { Fix } from './gpu/fixes'
 import { RunFailure, RunQueue, type Run } from './runs'
+import { callOf, chain, type Step } from './shared/steps'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 
@@ -108,16 +109,16 @@ describe('RunQueue', () => {
   })
 
   it.each([
-    ['the GPU memory in use', { vram: { usedBytes: 14 * 2 ** 30, totalBytes: 16 * 2 ** 30 } }],
-    ['the remote machine it is on', { machine: 'm-aaaaaaaaaa' }],
-    ['the edit step it is on', { step: { index: 1, count: 2 } }],
-  ])('shows %s that a running run reports with its progress', (_, reported) => {
+    ['the GPU memory in use', { vram: { usedBytes: 14 * 2 ** 30, totalBytes: 16 * 2 ** 30 } }, 'generate'],
+    ['the remote machine it is on', { machine: 'm-aaaaaaaaaa' }, 'generate'],
+    ['the edit step it is on, as a run of steps once a generation reaches its picture’s steps', { step: { index: 1, count: 2 } }, 'steps'],
+  ] as const)('shows %s that a running run reports with its progress', (_, reported, kind) => {
     const { runs, states } = queue()
     runs.add('a', (_signal, progress) => {
       progress({ fraction: 0.5, ...reported })
       return new Promise(() => undefined)
     })
-    expect(states()).toEqual([{ node: 'a', state: 'running', kind: 'generate', progress: 0.5, ...reported }])
+    expect(states()).toEqual([{ node: 'a', state: 'running', kind, progress: 0.5, ...reported }])
   })
 
   it('cancels a running node without reporting a failure, and moves on', async () => {
@@ -200,5 +201,28 @@ describe('RunQueue', () => {
     runs.recheck()
     seen.push(shown())
     expect({ seen, told: lists.at(-1) }).toEqual({ seen: listed, told: listed.at(-1) })
+  })
+
+  it('lists a failure of edit steps while the step it stopped on keeps its settings, and again once an undo puts them back', async () => {
+    const picture = `${'a'.repeat(64)}.png`
+    const step = (background: string): Step => ({ id: 's', on: true, kind: 'acme.matte:cut', version: 1, settings: { background } })
+    let now = step('透明')
+    const lists: boolean[] = []
+    const runs = new RunQueue({
+      job: () => () => Promise.reject(new RunFailure('演示引擎只能读取 PNG 图片', [], { id: 's', input: picture, call: callOf(now) })),
+      changed: (s) => lists.push(s.some((r) => r.state === 'failed')),
+      steps: () => chain(picture, [now], {}),
+    })
+    runs.start(['a'], 'steps')
+    await new Promise((r) => setTimeout(r, 0))
+    const shown = () => runs.states().some((r) => r.state === 'failed')
+    const seen = [shown()]
+    now = step('白色')
+    runs.recheck()
+    seen.push(shown())
+    now = step('透明')
+    runs.recheck()
+    seen.push(shown())
+    expect({ seen, told: lists.at(-1) }).toEqual({ seen: [true, false, true], told: true })
   })
 })
