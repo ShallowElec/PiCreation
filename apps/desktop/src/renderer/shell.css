@@ -6374,9 +6374,11 @@ input.frame-name {
   background: oklch(0.975 0.014 85 / 0.085);
 }
 
+/* The column may be narrower than a long chosen path in the foot, which ellipsizes rather than push 选择 out. */
 .files-main {
   display: grid;
   grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 

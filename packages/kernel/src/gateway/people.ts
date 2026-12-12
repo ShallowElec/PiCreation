@@ -7,6 +7,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeAtomic } from '../project'
+import { PERSON_FILES } from '../secrets'
 import { personSchema, type Person } from '../workspace'
 
 export class People {
@@ -48,7 +49,7 @@ export class People {
   }
 
   #file(account: string): string {
-    return join(this.#root, 'people', account, 'prefs.json')
+    return join(this.#root, 'people', account, PERSON_FILES.prefs)
   }
 
   #load(account: string): Promise<void> {
