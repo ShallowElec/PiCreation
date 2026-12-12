@@ -1219,6 +1219,49 @@ describe('Backends', () => {
       expect(generate).toHaveBeenCalledWith('diffusers', expect.objectContaining(sent), expect.anything())
     })
 
+    it('shows the pipeline each hashed file its request uses under the id that request names it by', async () => {
+      const backends = new Backends(
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+      )
+      backends.attach([{ id: 'diffusers', name: 'Diffusers', plugin: 'diffusers', version: '1.0.0' }], {
+        describe: async () => null,
+      } as unknown as BackendCalls)
+      backends.libraryModels([
+        ...library,
+        entry(VAE, '/models/vae/fix.safetensors', 'vae'),
+        entry(DEPTH, '/models/controlnet/depth.safetensors', 'control'),
+      ])
+      backends.catalog('diffusers', {
+        ...empty,
+        ready: true,
+        models: [{ id: named.diffusers.model, name: 'SDXL', tiers: [], file: '/models/sdxl.safetensors' }],
+        loras: [{ id: named.diffusers.lora, name: 'Ink', file: '/models/loras/ink.safetensors' }],
+        vaes: [{ id: '/models/vae/fix.safetensors', name: 'fix', file: '/models/vae/fix.safetensors' }],
+        controls: [
+          { id: '/models/controlnet/depth.safetensors', name: 'depth', kinds: ['depth'], file: '/models/controlnet/depth.safetensors' },
+        ],
+      })
+      const info = await backends.pipeline(
+        job([input('control', 'c.png')], {
+          model: SDXL,
+          loras: [{ id: INK, strength: 0.5 }],
+          vae: VAE,
+          control: { ...recipe.control, adapter: DEPTH },
+        }),
+        files,
+      )
+      const { request } = info
+      const shown = (kind: string, id: string | undefined) => info.models.find((m) => m.kind === kind && m.id === id)?.name
+      expect([
+        shown('model', request.model),
+        shown('lora', request.loras[0]?.id),
+        shown('vae', request.vae),
+        shown('control', request.control?.adapter),
+      ]).toEqual(['SDXL', 'Ink', 'fix', 'depth'])
+    })
+
     it('moves where a model runs, chosen under the id a backend gave it, to its entry, and keeps that', () => {
       const { backends, save } = three()
       expect(backends.info(OWNER).runsOn).toEqual({ [SDXL]: 'comfyui' })

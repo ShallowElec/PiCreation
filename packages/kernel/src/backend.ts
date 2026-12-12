@@ -1057,10 +1057,16 @@ export class Backends {
     const made = this.provenance(job)
     const description = owner !== undefined && this.#reachable(owner) ? await this.#calls.describe(owner, request) : null
     const secrets = Object.values(this.#credentialsOf(declared, job.account).values)
+    // Named as the request it shows names them, the backend's own ids, so the page finds each file the request uses.
+    const names = owner === undefined ? undefined : this.#names.get(owner)
     const info: Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'> = {
       request,
       ...(made && declared ? { backend: { ...made.backend, name: declared.name, ...(made.engine ? { engine: made.engine } : {}) } } : {}),
-      models: (made?.models ?? []).map((m) => (m.sha256 ? { ...m, autov2: autoV2(m.sha256) } : m)),
+      models: (made?.models ?? []).map((m) => ({
+        ...m,
+        id: names?.[m.kind].own.get(m.id) ?? m.id,
+        ...(m.sha256 ? { autov2: autoV2(m.sha256) } : {}),
+      })),
       ...(description ? { description } : {}),
     }
     // A model's id can hold a path too, such as an imported ComfyUI workflow's.
