@@ -15,7 +15,7 @@ import * as act from '../../actions'
 import { download } from '../../actions/files'
 import { api } from '../../bridge'
 import { Choice, Chip as MenuChip, MenuItem } from '../../canvas/controls'
-import { gateway, pageProject, selfSigned } from '../../gateway'
+import { gateway, onGateway, onGatewayOpen, pageProject, selfSigned } from '../../gateway'
 import { IconButton, Revoke } from '../../icons'
 import { loopback } from '../LanShare'
 import { isEnter } from '../../keys'
@@ -83,6 +83,7 @@ const KEPT = {
 export function ExternalAgents({ store }: { store: Store }) {
   const kept = KEPT[useStore(store, (s) => (s.server ? 'server' : 'local'))]
   const [tokens, setTokens] = useState<ListedToken[]>([])
+  const own = useStore(store, (s) => s.principal.account)
   const refresh = useCallback(() => void kept.list().then(setTokens, act.failed), [kept])
   // A token is used from another window, the agent client's, so the list reads again as the person comes back to this
   // one, and says when each was last used; the section shown again reads anew as it mounts.
@@ -91,6 +92,16 @@ export function ExternalAgents({ store }: { store: Store }) {
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
   }, [refresh])
+  // On a server, tokens are made, revoked and used from the person's other devices and the owner's page too: the
+  // gateway tells of each, and what it told while its stream was down is read again when it is back.
+  useEffect(() => {
+    if (kept !== KEPT.server) return
+    const stops = [
+      onGateway('agentTokens', (news) => news.account === own && setTokens(news.tokens.map(listedToken))),
+      onGatewayOpen(refresh),
+    ]
+    return () => stops.forEach((stop) => stop())
+  }, [kept, own, refresh])
   return (
     <>
       {/* Where the settings search leads to the making of a token and to those given out (settingsIndex.ts). */}

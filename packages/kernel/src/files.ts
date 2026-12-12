@@ -1,14 +1,17 @@
 /**
  * Folders on the kernel's machine, for picking paths in a page that has no native dialog, such as a browser on another
  * machine. Any folder the kernel's user can read is listed: whoever holds the token is the owner, and could do as much
- * through the plugins they install.
+ * through the plugins they install. A person on a server is kept to their own folder (`jailed`), which is where their
+ * trail starts, as 我的文件夹: the folders above it would only show how the server is laid out, and open nothing.
  */
 import { access, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { Folder, FolderEntry, Place } from './shared/api'
+import { OWN_FOLDER } from './shared/calls/files'
 
-export async function listFolder(path: string): Promise<Folder> {
+/** The folder at `path`; with `root`, a folder `path` is inside of, its trail starts there. */
+export async function listFolder(path: string, root?: string): Promise<Folder> {
   const dir = resolve(path)
   const names = await readdir(dir)
   // Links count as what they point to; what cannot be looked at (a dangling link, no permission) cannot be picked either.
@@ -23,6 +26,10 @@ export async function listFolder(path: string): Promise<Folder> {
   )
   const trail: Place[] = []
   for (let at = dir; ; at = dirname(at)) {
+    if (at === root) {
+      trail.unshift({ name: OWN_FOLDER, path: at })
+      break
+    }
     // The top of a drive has no name of its own: C: on Windows; the root is named as in folderRoots.
     trail.unshift({ name: basename(at) || (at === '/' ? '根目录' : at.replace(/\\$/, '')), path: at })
     if (dirname(at) === at) break

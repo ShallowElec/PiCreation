@@ -4,12 +4,14 @@
  * under the trail that leads to it, which turns into a field to type a path in. A click selects, a double click opens
  * a folder or picks a file, as ↑/↓ and Enter do on the list; Escape cancels. Hidden entries, whose names start with a
  * dot, are left out unless asked for: a model cache such as `.cache/huggingface` is one, and this is the only way to
- * pick a path in a browser.
+ * pick a path in a browser. A person on a server, kept to their own folder, reads and types its paths from 我的文件夹.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent } from 'react'
 import type { Folder, FolderEntry, Place } from '@picreation/kernel/shared/api'
+import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
 import { api } from '../bridge'
 import { IconButton, Pencil } from '../icons'
+import { shownPath } from '../labels'
 import { holdModal, ownsKeys } from '../modal'
 import { Switch } from '../ui/inputs'
 
@@ -46,7 +48,8 @@ export function browse(options: Omit<Request, 'id' | 'done'>): Promise<string[]>
   })
 }
 
-export function FileBrowser() {
+/** `root`: the folder a person on a server is kept to (`session().principal.root`); none elsewhere. */
+export function FileBrowser({ root }: { root?: string | undefined }) {
   const open = useSyncExternalStore(
     (listener) => {
       listeners.add(listener)
@@ -54,7 +57,7 @@ export function FileBrowser() {
     },
     () => request,
   )
-  return open && <Browser key={open.id} request={open} />
+  return open && <Browser key={open.id} request={open} root={open.machine ? undefined : root} />
 }
 
 const size = (bytes: number) =>
@@ -66,7 +69,7 @@ const size = (bytes: number) =>
         ? `${(bytes / 1024 ** 2).toFixed(1)} MB`
         : `${(bytes / 1024 ** 3).toFixed(1)} GB`
 
-function Browser({ request }: { request: Request }) {
+function Browser({ request, root }: { request: Request; root: string | undefined }) {
   const [roots, setRoots] = useState<Place[]>([])
   const where = request.machine ? 'machine' : 'own'
   const [at, setAt] = useState<string | null>(last[where])
@@ -182,10 +185,15 @@ function Browser({ request }: { request: Request }) {
     }
   }
 
+  // The kernel answers the folder kept to with its links followed, as the trail it starts, which may differ from `root`.
+  const top = root && (folder?.trail[0]?.path ?? root)
+  /** A path typed from 我的文件夹 as the kernel takes it, whole; any other as it is. */
+  const whole = (typed: string) =>
+    top && (typed === OWN_FOLDER || typed.startsWith(`${OWN_FOLDER}/`)) ? top + typed.slice(OWN_FOLDER.length) : typed
   const pathKey = (event: KeyEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') setTyping(null)
     if (event.key !== 'Enter' || !typing?.trim()) return
-    setAt(typing.trim())
+    setAt(whole(typing.trim()))
     setTyping(null)
   }
 
@@ -212,7 +220,7 @@ function Browser({ request }: { request: Request }) {
                     </button>
                   ))}
                 </div>
-                <IconButton label="输入路径" small onClick={() => setTyping(folder?.path ?? at ?? '')}>
+                <IconButton label="输入路径" small onClick={() => setTyping(shownPath(folder?.path ?? at ?? '', top))}>
                   <Pencil />
                 </IconButton>
               </>

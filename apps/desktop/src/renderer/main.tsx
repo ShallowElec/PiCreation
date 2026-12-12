@@ -28,6 +28,7 @@ function App({ store }: { store: Store }) {
   const server = useStore(store, (s) => s.server !== undefined)
   const closed = useStore(store, (s) => s.closed)
   const signedOut = useStore(store, (s) => s.signedOut)
+  const root = useStore(store, (s) => s.principal.root)
   if (signedOut) return <SignedOut server={server} />
   if (closed !== null) return <ProjectClosed reason={closed} />
   return (
@@ -36,7 +37,7 @@ function App({ store }: { store: Store }) {
         <Canvas store={store} view={view} navigation={navigation} />
       </Stage>
       <Corners store={store} view={view} navigation={navigation} />
-      <FileBrowser />
+      <FileBrowser root={root} />
       <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />
       <Tips />
     </OnServer>

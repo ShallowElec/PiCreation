@@ -7,7 +7,7 @@ import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import type { SshServer } from '@picreation/kernel/shared/calls/machines'
 import { spkiPin } from '@picreation/kernel/shared/gateway'
-import type { ServerProblem, ServersState } from '../shared/shell'
+import { INVITE_LINK, type ServerProblem, type ServersState } from '../shared/shell'
 
 export interface ServerEntry {
   id: string
@@ -33,33 +33,43 @@ export interface Keychain {
   open(sealed: string): Promise<string>
 }
 
-/** What a pasted invite names: the server's origin, the invite's id and code, and the certificate's pin if it has one. */
+/**
+ * What a pasted invite names: the server's origin, the invite's id and code, and the certificate's pin if it has one.
+ * Without an id it is a pairing: the server's address and a code made on a signed-in device of the person's own.
+ */
 export interface Invite {
   origin: string
-  id: string
+  id?: string
   code: string
   spki?: string
 }
 
-const LINK = /\b(https?:\/\/[^\s/]+)\/i\/([0-9a-f]{32})\b/
+// An address with a path is a mistyped invite link: read as a pairing, its code would count against the codes waiting.
+const ADDRESS = /\b(https?:\/\/[^\s/]+)(\/\S*)?/
 const PIN = /\b[0-9A-Fa-f]{4}(?:-[0-9A-Fa-f]{4}){7}\b/
 // Read once the link and the pin are taken out, so no run of their digits passes for the code.
 const CODE = /(?<!\d)\d{6}(?!\d)/
 const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/
 const TOKEN = /^pd_([0-9a-f]{16})_[A-Za-z0-9_-]{43}$/
+const NO_LINK = '没有找到邀请链接或服务器地址，它们形如 https://<服务器>/i/<32 位字母和数字> 或 https://<服务器>'
 
-/** The invite in `text`, as the server prints it or as copied from anywhere: the link, the code and the fingerprint. */
+/**
+ * The invite in `text`, as the server prints it or as copied from anywhere: the link, the code and the fingerprint; or
+ * a pairing, the server's address in place of the link.
+ */
 export function parseInvite(text: string): Invite {
-  const link = LINK.exec(text)
-  if (!link) throw new Error('没有找到邀请链接，它形如 https://<服务器>/i/<32 位字母和数字>')
-  const url = new URL(link[1]!)
+  const link = INVITE_LINK.exec(text)
+  const address = link ? null : ADDRESS.exec(text)
+  const found = link ?? address
+  if (!found || (address && (address[2] ?? '/') !== '/')) throw new Error(NO_LINK)
+  const url = new URL(found[1]!)
   // Over plain HTTP the device's token would cross the network readable to anyone on the way.
-  if (url.protocol !== 'https:' && !LOOPBACK.test(url.hostname)) throw new Error('邀请链接需以 https:// 开头')
-  const rest = text.replace(link[0], ' ')
+  if (url.protocol !== 'https:' && !LOOPBACK.test(url.hostname)) throw new Error(`${link ? '邀请链接' : '服务器地址'}需以 https:// 开头`)
+  const rest = text.replace(found[0], ' ')
   const pin = PIN.exec(rest)
   const code = CODE.exec(rest.replace(PIN, ' '))
-  if (!code) throw new Error('没有找到六位邀请码')
-  return { origin: url.origin, id: link[2]!, code: code[0], ...(pin && { spki: pin[0].toUpperCase() }) }
+  if (!code) throw new Error(link ? '没有找到六位邀请码' : '没有找到六位配对码')
+  return { origin: url.origin, ...(link && { id: link[2]! }), code: code[0], ...(pin && { spki: pin[0].toUpperCase() }) }
 }
 
 /** The pin of the certificate `pem`, as the server shows it (`spkiPin`). */

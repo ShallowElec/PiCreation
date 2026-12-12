@@ -12,8 +12,9 @@ import { Store } from '../../store'
 import { ConfigPort, ExternalAgents } from './ExternalAgents'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
-// commit, and `act` warns unless told it runs in a test. The window's focus listeners are kept, for a test to focus it.
-const { createToken, focused } = vi.hoisted(() => {
+// commit, and `act` warns unless told it runs in a test. The window's focus listeners are kept, for a test to focus it,
+// and the gateway stream's, for a test to tell them news.
+const { createToken, focused, tell } = vi.hoisted(() => {
   const focused = new Set<() => void>()
   vi.stubGlobal('window', {
     HTMLIFrameElement: class {},
@@ -22,7 +23,20 @@ const { createToken, focused } = vi.hoisted(() => {
   })
   vi.stubGlobal('location', { hostname: '127.0.0.1', origin: 'http://127.0.0.1:47620' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  return { createToken: vi.fn(), focused }
+  const listening = new Map<string, Set<(event: { data: string }) => void>>()
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      addEventListener(channel: string, listener: (event: { data: string }) => void) {
+        listening.set(channel, (listening.get(channel) ?? new Set()).add(listener))
+      }
+      removeEventListener(channel: string, listener: (event: { data: string }) => void) {
+        listening.get(channel)?.delete(listener)
+      }
+    },
+  )
+  const tell = (channel: string, payload: unknown) => listening.get(channel)?.forEach((heard) => heard({ data: JSON.stringify(payload) }))
+  return { createToken: vi.fn(), focused, tell }
 })
 /** The shell of a desktop window on a server, when the test puts the page in one; a browser has none. */
 const desk = vi.hoisted(() => ({ server: undefined as Partial<ServerShell> | undefined }))
@@ -108,7 +122,7 @@ async function memberSection(tokens: AgentTokenInfo[] = []) {
     runs: [],
     plugins: { plugins: [] },
     preferences: {},
-    principal: { scopes: [...ROLES.member] },
+    principal: { scopes: [...ROLES.member], account: MINE.account },
     server: { name: '机房', role: 'member' },
   }
   const shown = mount(<ExternalAgents store={new Store(session as unknown as Session, { state: 'idle' })} />)
@@ -143,6 +157,14 @@ it('the tokens are read again as the window comes back into focus, so each says 
   await shown.settle(() => focused.forEach((listener) => listener()))
   expect(list).toHaveBeenCalledOnce()
   expect(shown.text()).not.toContain('尚未使用')
+})
+
+it('a member’s list follows the gateway’s news of their own tokens, made or revoked elsewhere, and of no one else’s', async () => {
+  const shown = await memberSection([MINE])
+  await shown.settle(() => tell('agentTokens', { account: 'c'.repeat(16), tokens: [] }))
+  expect(shown.text()).toContain('我的 Cursor')
+  await shown.settle(() => tell('agentTokens', { account: MINE.account, tokens: [{ ...MINE, id: 't2', name: '新的 Claude Code' }] }))
+  expect([shown.text().includes('我的 Cursor'), shown.text().includes('新的 Claude Code')]).toEqual([false, true])
 })
 
 /** 外部 Agent of a member's page on a server in the desktop app, once a token is made there whose MCP starts at `origin`. */

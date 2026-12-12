@@ -61,14 +61,26 @@ it.each([
   expect(vi.mocked(location.assign).mock.calls).toEqual(went)
 })
 
-it('shows a new code with where to type it', async () => {
+const PIN = 'AB12-CD34-EF56-0789-AB12-CD34-EF56-0789'
+
+it.each([
+  ['the fingerprint of a certificate the server made itself', { fingerprints: { spki: PIN, certificate: 'AB:CD' } }, true],
+  ['no fingerprint where a public authority vouches for the server', {}, false],
+])('shows a new code with where to type it, and %s', async (_, hello, pinned) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.resolve(Response.json(hello))),
+  )
   vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true })])
   vi.spyOn(gateway, 'devices.pairStart').mockResolvedValue({ code: '123456', expiresAt: Date.now() + 300_000 })
   const page = mount(<Devices />)
   await page.settle()
   await page.click('生成配对码')
-  expect(page.text()).toContain('123 456')
-  expect(page.text()).toContain('https://gpu.example')
+  expect([page.text().includes('123 456'), page.text().includes('https://gpu.example'), page.text().includes(PIN)]).toEqual([
+    true,
+    true,
+    pinned,
+  ])
 })
 
 it('shows a device signed out while the stream was down once it reopens', async () => {
