@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -99,6 +99,30 @@ test('in a browser, opening a project picks its folder in the file browser, whic
     await expect(page.getByRole('button', { name: '在文件夹中显示' })).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(files).toHaveCount(0)
+  } finally {
+    await close()
+  }
+})
+
+test('in a browser, a long chosen folder path ellipsizes in the file browser and leaves 选择 inside it', async ({ page }) => {
+  const { home, close } = await open(page)
+  try {
+    await page.setViewportSize({ width: 1600, height: 971 })
+    const long = join(home, 'a-folder-whose-name-alone-runs-to-sixty-characters-in-length')
+    mkdirSync(long)
+    await page.locator('.canvas').waitFor()
+    await page.getByRole('button', { name: '所有项目 Shift+P' }).click()
+    await page.getByRole('button', { name: '打开其他位置的项目…' }).click()
+    const files = page.getByRole('dialog', { name: '打开项目' })
+    await files.getByRole('button', { name: '输入路径' }).click()
+    await files.getByRole('textbox', { name: '路径' }).fill(long)
+    await page.keyboard.press('Enter')
+    await expect(files.locator('.files-chosen')).toHaveText(long)
+    const [card, pick] = [
+      (await files.locator('.files-card').boundingBox())!,
+      (await files.getByRole('button', { name: '选择' }).boundingBox())!,
+    ]
+    expect(pick.x + pick.width).toBeLessThanOrEqual(card.x + card.width)
   } finally {
     await close()
   }

@@ -7,13 +7,16 @@
 import { access, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { PERSON_FILES } from './secrets'
 import type { Folder, FolderEntry, Place } from './shared/api'
 import { OWN_FOLDER } from './shared/calls/files'
 
 /** The folder at `path`; with `root`, a folder `path` is inside of, its trail starts there. */
 export async function listFolder(path: string, root?: string): Promise<Folder> {
   const dir = resolve(path)
-  const names = await readdir(dir)
+  // What the server keeps at the top of a person's folder is no file of theirs, and `jailed` would refuse it.
+  const kept: readonly string[] = dir === root ? Object.values(PERSON_FILES) : []
+  const names = (await readdir(dir)).filter((name) => !kept.includes(name))
   // Links count as what they point to; what cannot be looked at (a dangling link, no permission) cannot be picked either.
   const entries = await Promise.all(
     names.map((name) => {

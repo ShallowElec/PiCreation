@@ -30,6 +30,7 @@ beforeAll(async () => {
   await symlink(join(dir, 'secrets'), join(root, 'out'))
   await symlink(join(dir, 'secrets', 'not yet'), join(root, 'dangling'))
   await symlink(join(root, 'projects'), join(root, 'in'))
+  await symlink(join(root, 'vault.key'), join(root, 'projects', 'key'))
 })
 afterAll(() => rm(dir, { recursive: true, force: true }))
 
@@ -54,6 +55,20 @@ it.each([
   ['a folder shared with them, to write to', () => join(shared, 'export')],
 ])('refuses a person %s', async (_, path) => {
   await expect(jailed(person(), path())).rejects.toMatchObject({ code: 'refused', message: '只能使用你自己的文件夹' })
+})
+
+it.each([
+  ['their vault', () => join(root, 'vault', 'credentials.bin')],
+  ["the vault's key", () => join(root, 'vault.key')],
+  ['their preferences', () => join(root, 'prefs.json')],
+  ["a link to the vault's key", () => join(root, 'projects', 'key')],
+])('refuses a person %s, which the server keeps at the top of their folder, to read, write, move or export', async (_, path) => {
+  await expect(jailed(person(), path())).rejects.toMatchObject({ code: 'refused', message: '只能使用你自己的文件夹' })
+  await expect(jailed(person(), path(), true)).rejects.toMatchObject({ code: 'refused' })
+})
+
+it('lets a person use a name the server keeps for itself anywhere below the top of their folder', async () => {
+  expect(await jailed(person(), join(root, 'projects', 'vault.key'))).toBe(join(root, 'projects', 'vault.key'))
 })
 
 it('lets a person open and read a folder shared with them', async () => {

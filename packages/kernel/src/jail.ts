@@ -5,6 +5,7 @@
  */
 import { readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { PERSON_FILES } from './secrets'
 import type { Principal } from './shared/auth'
 import { KernelError } from './shared/rpc'
 
@@ -44,11 +45,14 @@ const inside = (folder: string, path: string) => {
 /**
  * The path `principal` may use for `path`: `path` itself for anyone without a `root`; for anyone with one, the path it
  * resolves to, when that is inside the root, or with `shared` (opening and reading, never writing) inside one of the
- * folders granted to them. Refuses any other.
+ * folders granted to them. Refuses any other, and what the server keeps for them at the top of the root
+ * (`PERSON_FILES`), wherever the path led there from.
  */
 export async function jailed(principal: Pick<Principal, 'root' | 'granted'> | undefined, path: string, shared = false): Promise<string> {
   if (!principal?.root) return path
   const at = await real(path)
+  const root = await real(principal.root)
+  if (Object.values(PERSON_FILES).some((name) => inside(join(root, name), at))) throw new KernelError('refused', OUTSIDE)
   for (const folder of [principal.root, ...(shared ? (principal.granted ?? []) : [])]) if (inside(await real(folder), at)) return at
   throw new KernelError('refused', OUTSIDE)
 }
