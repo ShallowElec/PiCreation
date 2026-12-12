@@ -1,7 +1,7 @@
 import type { PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams } from '@picreation/kernel/shared/image'
-import { TEXT } from '@picreation/kernel/shared/text'
+import { TEXT, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -743,8 +743,45 @@ it('at compact a card’s title row keeps its room: 已改动 is a dot and the e
   // Neither the word nor the count is drawn, only told in the tips.
   expect({ drawn: page.text().match(/已改动|\d/g), tips: tags.map((a) => a['data-tip']) }).toEqual({
     drawn: null,
-    tips: ['1 个编辑步骤', '已改动：提示词或参数已更改'],
+    tips: ['待更新：1 个编辑步骤', '已改动：提示词或参数已更改'],
   })
+})
+
+/** The warnings by a card's title: what each says in its tip, and whether one is drawn as or read out as `word`. */
+const warnings = (page: ReturnType<typeof mount>, word: string) => {
+  const tags = page.tagged('span').filter((a) => a.class?.startsWith('card2d-tag warn'))
+  return { tips: tags.map((a) => a['data-tip']), word: page.text().includes(word) || tags.some((a) => a['aria-label'] === word) }
+}
+
+it.each<[string, Partial<ComponentProps<typeof PictureCard>>, boolean, string[]]>([
+  ['at rest', {}, false, ['不支持：SDXL 没有质量「极速」']],
+  ['hovered', {}, true, ['不支持：SDXL 没有质量「极速」']],
+  ['at compact', { tier: 'compact' }, false, ['不支持：SDXL 没有质量「极速」']],
+  ['as the one selected, whose run button says it instead', { selected: true, solo: true }, false, []],
+])('a picture not made yet whose model has no 极速 says 不支持 by its title %s', async (_, props, hovered, tips) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const page = mount(card(storeWith(picture({ recipe: { ...recipe, tier: 'turbo' }, results: [] })), props))
+  await page.settle()
+  if (hovered) await page.fire('pointerover', 'card2d-stack')
+  expect(warnings(page, '不支持')).toEqual({ tips, word: true })
+})
+
+it.each<[string, object[], string, string]>([
+  ['out of date says 待更新', [], '待更新：1 个编辑步骤', '1'],
+  [
+    'its model refuses says 不支持, and why',
+    [{ id: 's1', blocker: '显存不足：1792×2304 超过 4 MP', cause: 'refused', costs: [] }],
+    '不支持：显存不足：1792×2304 超过 4 MP',
+    '不支持',
+  ],
+])('a picture whose one edit step %s on its ✎ badge', async (_, checks, tip, word) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(checks as never)
+  const page = mount(card(storeWith(picture({ steps: [step('s1')] }))))
+  // The steps are checked a moment after the picture last changed.
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect(warnings(page, word)).toEqual({ tips: [tip], word: true })
 })
 
 it('the one picture selected lists its results under its picture, one to show on a click and all to review', async () => {
@@ -854,6 +891,21 @@ it('a text’s card at compact shows its words, so texts tell apart zoomed out',
   )
   await page.settle()
   expect(page.text()).toContain('雪中灯塔')
+})
+
+it('a text’s card at compact boxes its field to the whole lines it holds, so no part of one shows as it scrolls', async () => {
+  const store = fed()
+  const seven = '一\n二\n三\n四\n五\n六\n七'
+  store.set({ doc: { nodes: { t1: { ...words, params: { ...words.params, text: seven } } }, edges: {} } })
+  const page = mount(
+    <TextCard store={store} id="t1" rect={{ x: -400, y: 0, ...textBox(seven) }} tier="compact" selected feeds dimmed={false} />,
+  )
+  await page.settle()
+  // Seven lines of 20 px hold three whole lines of 40 px, with the field's padding.
+  expect({ fields: page.tagged('textarea').length, height: page.styleOf('card2d-words')?.height }).toEqual({
+    fields: 1,
+    height: `${TEXT_WORDS.inset + 3 * 40}px`,
+  })
 })
 
 it.each(['full', 'compact'] as const)('a text just added at %s shows its field, which takes the keys as asked', async (tier) => {

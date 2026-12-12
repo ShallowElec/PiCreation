@@ -334,7 +334,7 @@ export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
  * What `checkSteps` says of picture `id`'s steps, by step id, checked again whenever what `stepChecksKey` covers or the
  * plugins change; `problem` is why the check itself failed.
  */
-function useStepChecks(
+export function useStepChecks(
   store: Store,
   id: string,
   p: ImageParams,
@@ -526,7 +526,7 @@ function stepBadge(
 const CAUSE_WORDS: Record<StepCause, string> = { refused: BLOCKED.unsupported, fault: '异常' }
 
 /** Step check `check`'s blocker as a state word and its 「状态：原因」 tip. */
-function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undefined): { word: string; tip: string } | undefined {
+export function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undefined): { word: string; tip: string } | undefined {
   if (!check?.blocker) return undefined
   const word = check.cause ? CAUSE_WORDS[check.cause] : '待设置'
   return { word, tip: `${word}：${check.blocker}` }

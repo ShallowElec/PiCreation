@@ -219,7 +219,7 @@ function lacksOf(state: State, id: string): number {
  * Why the model `recipe` runs on cannot make it as it stands (`fitBlocker`), as a run button says it: 不支持, which another
  * model or value fixes; null when it can, and while the backends are starting, as the kernel then waits to tell.
  */
-function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
+export function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
   const why = info.starting ? null : fitBlocker(info, recipe)
   return why === null ? null : { reason: blockedTip('unsupported', why), label: BLOCKED.unsupported, fix: 'model' }
 }

@@ -210,7 +210,7 @@ export function NodesLayer({
     const rect = box ?? rectOf(id)
     if (!rect) return null
     if (editing !== id) {
-      const tier = tiers.draw(id, rect.w, settled, busyHere || zonesOn === id)
+      const { tier, titled } = tiers.draw(id, rect.w, settled, busyHere || zonesOn === id)
       return (
         <NodeBoundary
           key={id}
@@ -221,6 +221,7 @@ export function NodesLayer({
               id={id}
               rect={rect}
               tier={tier}
+              titled={titled}
               selected={selected.has(id)}
               view={{ kind: 'builtin', title: p.name }}
             />
@@ -231,6 +232,7 @@ export function NodesLayer({
             id={id}
             rect={rect}
             tier={tier}
+            titled={titled}
             thumb={tier === 'full' || tier === 'compact' ? steppedWidth(rect.w * settled, window.devicePixelRatio) : THUMB_WIDTHS[0]}
             selected={selected.has(id)}
             solo={solo === id}
@@ -280,7 +282,7 @@ export function NodesLayer({
           store={store}
           id={node.id}
           rect={rect}
-          tier={tiers.draw(node.id, rect.w, settled, selected.has(node.id))}
+          {...tiers.draw(node.id, rect.w, settled, selected.has(node.id))}
           selected={selected.has(node.id)}
           feeds={feeding.has(node.id)}
           dimmed={found !== null && !found.has(node.id)}
@@ -296,7 +298,7 @@ export function NodesLayer({
           store={store}
           id={node.id}
           rect={rect}
-          tier={tiers.draw(node.id, rect.w, settled, selected.has(node.id))}
+          {...tiers.draw(node.id, rect.w, settled, selected.has(node.id))}
           selected={selected.has(node.id)}
           view={resolveNodeType(node.type, declared, plugins)}
         />
