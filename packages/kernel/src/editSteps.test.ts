@@ -96,10 +96,11 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
   const entries: LedgerEntry[] = []
   const project: Spending = {
     bus: { document: { nodes: {}, edges: {} } },
-    runs: { states: () => [], start: () => {}, origin: () => undefined },
+    runs: { states: () => [], origin: () => undefined },
     ledger: { outsideRuns: () => entries.flatMap((e) => e.cost), spentBy: () => [], add: async (entry) => void entries.push(entry) },
     estimate: async () => [],
     charged: () => [],
+    generate: () => {},
     runSteps: () => {},
   }
   const gate = new SpendGate({
