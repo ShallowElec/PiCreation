@@ -54,7 +54,7 @@ import { useReview } from './hooks/useReview'
 import { useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
-import { keepInView, type Navigation } from './navigation'
+import { useKeepGrowingInView, type Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 import { useViewChannel } from './viewReport'
@@ -704,19 +704,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       view.insets.inspector = false
     }
   }, [view, inspectorOpen])
-  // A text written in past the room's foot brings its foot, where the line being written is, back into the room as it
-  // grows, at once: a glide would trail behind the typing.
-  useLayoutEffect(() => {
-    const card = growing && drawnCards.get(growing.id)
-    if (!card) return
-    const el = worldRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(card.node.id)}"]`) ?? null
-    const box = drawnBox(el, card.rect, tiers.of(card.node.id) ?? 'full')
-    const { camera } = view
-    const shown = { ...toScreen(camera, box), w: box.w * camera.z, h: box.h * camera.z }
-    const moved = keepInView(camera, shown, roomOf(rootRef.current, view))
-    // Set even where it already is, the camera would cut short a glide under way.
-    if (moved !== camera) view.setCamera(moved)
-  }, [growing, drawnCards, tiers, view])
+  useKeepGrowingInView(
+    view,
+    growing,
+    (id) => onScreen(drawnAt(id, drawnCards.get(id)?.rect ?? null)),
+    () => roomOf(rootRef.current, view),
+  )
   const one = solo ?? soloCard
   const toolbar =
     gesture || !selectionShown ? null : one ? (
