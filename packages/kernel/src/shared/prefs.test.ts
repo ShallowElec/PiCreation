@@ -38,11 +38,13 @@ it.each([
 })
 
 it.each([
-  ['names the default model by its id now', 'sdxl.safetensors', 'sha256:a'],
-  ['keeps a default model no backend knows as it is', 'gone.safetensors', 'gone.safetensors'],
-  ['keeps a default model already named by its id now', 'sha256:a', 'sha256:a'],
-])('%s', (_, model, now) => {
+  ['names the default model by its id now', 'sdxl.safetensors', false, 'sha256:a'],
+  ['keeps a default model no backend knows as it is', 'gone.safetensors', false, 'gone.safetensors'],
+  ['keeps a default model already named by its id now', 'sha256:a', false, 'sha256:a'],
+  ['drops on a server a default model no backend knows whose id holds a path', 'workflow:/x/a.json', true, ''],
+  ['keeps on a server a default model no backend knows whose id holds no path', 'gone.safetensors', true, 'gone.safetensors'],
+])('%s', (_, model, server, now) => {
   const current = (kind: ChoiceKind, id: string) => (kind === 'model' && id === 'sdxl.safetensors' ? 'sha256:a' : undefined)
   const settings = { model, tier: 'high', width: 1024, height: 768, count: 1 }
-  expect(renamedSettings(settings, current)).toEqual({ ...settings, model: now })
+  expect(renamedSettings(settings, current, server)).toEqual({ ...settings, model: now })
 })

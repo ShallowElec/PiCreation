@@ -4,7 +4,7 @@
  */
 import { z } from 'zod'
 import type { Settings, UpdatePolicy } from './api'
-import { modelQuerySchema, type CurrentIds } from './models'
+import { modelQuerySchema, pathIn, type CurrentIds } from './models'
 
 export const settingsSchema = z.object({
   model: z.string(),
@@ -99,11 +99,14 @@ export function defaultSettings(models: { id: string; tiers: string[] }[]): Sett
 
 /**
  * `settings` with the default model named by its id now (`current`), as a project's recipes are once a backend names a
- * file its own way no more or the library hashes it; `settings` itself when it already is, or no backend knows it.
+ * file its own way no more or the library hashes it; `settings` itself when it already is, or no backend knows it. On a
+ * `server`, whose pages are sent no path, a default model no backend knows whose id holds one is dropped instead, so new
+ * pictures take the first model.
  */
-export function renamedSettings(settings: Settings, current: CurrentIds): Settings {
+export function renamedSettings(settings: Settings, current: CurrentIds, server = false): Settings {
   const model = settings.model && current('model', settings.model)
-  return model && model !== settings.model ? { ...settings, model } : settings
+  if (model && model !== settings.model) return { ...settings, model }
+  return server && !model && pathIn(settings.model) ? { ...settings, model: '' } : settings
 }
 
 export const updatePolicySchema = z.enum(['notify', 'auto', 'pinned'] as const satisfies readonly UpdatePolicy[])

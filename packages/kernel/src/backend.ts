@@ -39,6 +39,7 @@ import {
   formerRefs,
   modelRef,
   modelTitle,
+  pathIn,
   renamedRecipe,
   type ChoiceKind,
   type LibraryEntry,
@@ -367,18 +368,6 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
   }
 }
 
-/** A path on the kernel's machine: POSIX, in the home folder, on a Windows drive, or on a share. */
-const ABSOLUTE = /^(?:\/(?!\/)|~[\\/]|[A-Za-z]:[\\/]|\\\\)/
-/** An id that names a path after a prefix of its own, such as ComfyUI's `workflow:/home/…/flux.json`. */
-const PREFIXED = /^([A-Za-z][\w+.-]*:)(.*)$/s
-
-/** The path `value` names, alone or after an id's prefix, and that prefix; undefined when it names none. */
-function pathIn(value: string): { prefix: string; path: string } | undefined {
-  if (ABSOLUTE.test(value)) return { prefix: '', path: value }
-  const [, prefix = '', rest = ''] = PREFIXED.exec(value) ?? []
-  return ABSOLUTE.test(rest) ? { prefix, path: rest } : undefined
-}
-
 /**
  * `value` as a page may show it: every string that is a path, alone or after an id's prefix, cut to its file name,
  * which is all a page needs to tell the files apart, and every occurrence of one of `secrets` masked. A string equal to
@@ -444,6 +433,11 @@ function validOutputs(made: Made, dir: string): Made {
 export interface RunsOnStore {
   get(account: string): Record<string, string>
   save(account: string, choices: Record<string, string>): Promise<void>
+  /**
+   * A server's, whose people's pages are sent their choices: it keeps none of a model whose id holds a path no backend
+   * knows, as one from before the server's ids were path-free does (`#rekeyPerson`).
+   */
+  pathFree?: boolean
 }
 
 /** One person's part: the backend each model runs on as they chose it, by model id, and their last key check of each. */
@@ -792,19 +786,24 @@ export class Backends {
     for (const [account, person] of this.#people) this.#rekeyPerson(account, person)
   }
 
-  /** Where models run as `account` chose them under ids they no longer go by: each choice moves to the model's id now, and is kept. */
+  /**
+   * Where models run as `account` chose them under ids they no longer go by: each choice moves to the model's id now, and
+   * is kept. A `pathFree` store's choice of a model whose id holds a path no backend knows is dropped.
+   */
   #rekeyPerson(account: string, person: Person): void {
     const moved: Record<string, string> = {}
     const kept: Record<string, string> = {}
+    let dropped = false
     for (const [id, backend] of Object.entries(person.choices)) {
       const now = this.#names.get(backend)?.model.current.get(id) ?? id
-      if (now === id) kept[id] = backend
+      if (now === id && this.#runsOn.pathFree && pathIn(id) && this.current('model', id) === undefined) dropped = true
+      else if (now === id) kept[id] = backend
       else {
         moved[now] = backend
         this.#renamed.set(id, now)
       }
     }
-    if (!Object.keys(moved).length) return
+    if (!Object.keys(moved).length && !dropped) return
     // A choice already made under the new id stands.
     person.choices = { ...moved, ...kept }
     this.#keep(account, person)
