@@ -67,8 +67,8 @@ const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 /** World px past its media that a card's title row, at its tallest (compact), and its prompt reach. */
 const CARD_REACH = 2 * CARD_CHROME.top
 /**
- * World px under its media that a card reaches, at most: its prompt, two rows of controls and, selected, the strip of
- * its results, or a failure's reason. Only which cards are measured depends on it, so it errs long.
+ * World px under its media that a card reaches, at most: its prompt and two rows of controls, as its results and a
+ * failure's reason are drawn over its media. Only which cards are measured depends on it, so it errs long.
  */
 const SELECTED_REACH = 200
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
