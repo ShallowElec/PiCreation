@@ -35,6 +35,7 @@ import {
   focusGroups,
   HISTORY,
   LIFT,
+  runRoom,
   type FocusCard,
   type FocusChoice,
   type FocusGroup,
@@ -392,13 +393,13 @@ export const FocusScene = memo(function FocusScene({
       className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
       // Its tabs and names keep at least the size they have at 100 %: at the view's own zoom, a small window shrank their
       // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control), in a row no
-      // wider than the picture shows (--picture).
+      // wider than the room under the picture shows (--run-room, runRoom).
       style={
         {
           '--away': `${3 * rect.w}px`,
           '--ui': Math.max(1, 1 / zoom),
           '--control': 1 / zoom,
-          '--picture': `${rect.w * zoom}px`,
+          '--run-room': `${runRoom(rect.w) * zoom}px`,
         } as CSSProperties
       }
       aria-hidden={!open}

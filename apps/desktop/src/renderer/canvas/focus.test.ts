@@ -13,6 +13,7 @@ import {
   HISTORY,
   INPUTS,
   RUN_ROW,
+  runRoom,
   STEPS,
   stepChoice,
   type FocusGroup,
@@ -165,6 +166,16 @@ describe('focusLayout', () => {
     const row = [...(cards[HISTORY] ?? []), ...(more ? [more] : [])]
     const meet = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
     expect((cards[INPUTS] ?? []).filter((input) => row.some((card) => meet(input, card)))).toEqual([])
+  })
+
+  it('the run row may be wider than the picture, short of the inputs and of an older result chosen beside it', () => {
+    const { cards, lifted } = focusLayout(rect, groups, true, true)
+    const [left, right] = [rect.x + rect.w / 2 - runRoom(rect.w) / 2, rect.x + rect.w / 2 + runRoom(rect.w) / 2]
+    expect({
+      wider: right - left > rect.w,
+      clearOfInputs: (cards[INPUTS] ?? []).every((c) => c.x + c.w < left),
+      clearOfOlder: lifted !== null && lifted.x > right,
+    }).toEqual({ wider: true, clearOfInputs: true, clearOfOlder: true })
   })
 
   it.each([2, 7, 12])('flat, the row of older results stays centred over the picture with %i results', (results) => {

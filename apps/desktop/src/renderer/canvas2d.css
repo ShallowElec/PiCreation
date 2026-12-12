@@ -2486,8 +2486,8 @@ body,
  * The picture's run button, under it as on its card, with a failed run's reason beside it in the same row. Stacked,
  * the reason pushed the button down onto the step cards: these controls keep their size on screen, so the smaller the
  * view, the more room a second line takes in the world. The row's 10 px offset and 30 px height are focus.ts RUN_ROW,
- * which the step cards stand clear of. It is no wider than the picture shows (--picture, FocusScene.tsx), so it stays
- * clear of the inputs at its left; the reason gives way, the button (.card2d-go) never.
+ * which the step cards stand clear of. It is no wider than the room under the picture (--run-room, focus.ts runRoom),
+ * so it stays clear of the inputs at its left; the reason gives way, the button (.card2d-go) never.
  */
 .focus-run {
   position: absolute;
@@ -2499,7 +2499,7 @@ body,
   gap: 8px;
   /* Its own width, not what is left of the picture's right of its middle, which would wrap the button's words. */
   width: max-content;
-  max-width: var(--picture, none);
+  max-width: var(--run-room, none);
   cursor: default;
   zoom: var(--control, 1);
 }
@@ -2512,11 +2512,10 @@ body,
 .focus-reason {
   display: flex;
   align-items: center;
-  gap: 8px;
   min-width: 0;
   overflow: hidden;
   height: 30px;
-  padding: 0 4px 0 10px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(--sr-err-soft);
   color: var(--sr-t1);
@@ -2525,8 +2524,9 @@ body,
 }
 
 /*
- * The 失败 and the words, which give way together, the words first, down to nothing: one box, so that no padding or gap
- * of theirs is left to push the 重试 (.chip) out of a narrow row. The soft red still says the run failed.
+ * The 失败 and the words, which give way together, the words first, down to nothing: one box, its space around them
+ * margins inside it, so that none of it is left to push the 重试 (.chip) out of a narrow row. The soft red still says
+ * the run failed.
  */
 .focus-reason-why {
   display: flex;
@@ -2536,7 +2536,12 @@ body,
   overflow: hidden;
 }
 
+.focus-reason-why > :first-child {
+  margin-left: 6px;
+}
+
 .focus-reason-text {
+  margin-right: 8px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

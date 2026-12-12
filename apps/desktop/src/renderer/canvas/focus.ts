@@ -313,6 +313,15 @@ export function focusCamera(layout: FocusLayout, centre: Point, viewport: Viewpo
 export const RUN_ROW = 40
 /** Screen px kept clear between the run row and the cards along the bottom. */
 const RUN_CLEAR = 4
+/**
+ * World px at a picture 420 wide that the run row may reach past either side of the picture: 12 short of the nearer of
+ * the inputs' column (INPUT, 80 away) and an older result chosen beside it (BESIDE). Held to the picture's width, a
+ * narrow picture left a failed step's 重试 no room beside 重新生成.
+ */
+const RUN_SIDE = Math.min(INPUT.left - INPUT.w, BESIDE) - 12
+
+/** World px wide the run row under a picture `w` wide may be (`.focus-run`), clear of the cards beside the picture. */
+export const runRoom = (w: number) => w * (1 + (2 * RUN_SIDE) / UNIT)
 
 /**
  * The layout (focusLayout) for `viewport`, with the row along the bottom low enough that the run row fits above it on
