@@ -13,7 +13,6 @@ import type { ObjectPoint } from './shared/calls/document'
 import {
   currentInputs,
   currentResult,
-  inputBlocker,
   inputEdges,
   isPictureAsset,
   kindOf,
@@ -22,7 +21,8 @@ import {
   readImage,
   runBlocker,
   runRecipe,
-  shownResult,
+  sendable,
+  shownAsset,
   stepChain,
   sumCosts,
   type ImageParams,
@@ -648,7 +648,8 @@ export class Session {
    * Makes a job's pictures from where `kept` got to, keeping each step on disk, and adds them to its node at the end;
    * then runs the node's edit steps that are on (`generate`), with what is left of `weighed` once the pictures are paid.
    * A `fresh` run, one just queued, reads again as it starts the pictures its inputs show and tells the queue so
-   * (`RunQueue.madeFrom`), failing when one is no longer a picture; one picked up after a restart keeps its job.
+   * (`RunQueue.madeFrom`), failing when one whose source is still there is no longer a picture; one picked up after a
+   * restart keeps its job.
    */
   #generate(start: KeptRun, weighed: Cost[] = [], fresh = false): Run {
     let kept = start
@@ -659,16 +660,14 @@ export class Session {
       if (fresh) {
         const doc = this.bus.document
         const { recipe, inputs: queued } = kept.job
-        const inputs = queued.map((i) => {
-          const source = readImage(doc.nodes[i.node])
-          const result = source && shownResult(source)
-          return { ...i, asset: result ? result.asset : null }
-        })
+        // A source deleted while it waited has nothing to read, so its input keeps the picture queued, which the gate
+        // weighed and the kept run holds; the result then arrives out of date, as for a line taken away.
+        const inputs = queued.map((i) => (doc.nodes[i.node] ? { ...i, asset: shownAsset(doc, i.node) } : i))
         // As `madeNow` puts it, so a failure holds while the node is made from the recipe sent and the inputs read.
         this.runs.madeFrom(run, madeFrom(recipe, inputs))
-        const blocker = inputBlocker(doc, inputs)
-        if (blocker) throw new Error(blocker)
-        kept = { ...kept, job: { ...kept.job, inputs: inputs.filter((i): i is Input => i.asset !== null) } }
+        const sent = sendable(doc, inputs)
+        if (typeof sent === 'string') throw new Error(sent)
+        kept = { ...kept, job: { ...kept.job, inputs: [...sent] } }
         this.#keep(kept)
       }
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.

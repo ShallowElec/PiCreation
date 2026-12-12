@@ -404,19 +404,40 @@ describe('Session', () => {
     })
   })
 
-  it('fails a picture whose input shows something that is not a picture by the time its run starts', async () => {
-    const { session, idle, create, a, b } = await chained()
+  /** Picture `海报`, whose second result is a video, wired into `b` as 构图 while it shows its first, a picture. */
+  async function posterInto(session: Session, create: (p: ImageParams) => string, b: string) {
     const video = { kind: 'video' as const, asset: `${'1'.repeat(64)}.mp4`, width: 40, height: 30, duration: 5, fps: 24 }
-    const poster = { ...params({ count: 1 }), name: '海报', results: [{ asset: await photo(session), width: 40, height: 30 }, video] }
-    const source = create(poster)
+    const shown = { asset: await photo(session), width: 40, height: 30 }
+    const source = create({ ...params({ count: 1 }), name: '海报', results: [shown, video] })
     session.execute(
       { command: 'edge.connect', args: { from: { node: source, port: 'image' }, to: { node: b, port: 'control' } } },
       undefined,
     )
+    return { source, shown: shown.asset }
+  }
+
+  it.each([
+    ['shows nothing', { results: [] }, '输入「海报」还没有图片'],
+    ['shows something that is not a picture', { current: 1 }, '输入「海报」不是图片'],
+  ])('fails a picture whose input %s by the time its run starts', async (_, change, message) => {
+    const { session, idle, create, a, b } = await chained()
+    const { source } = await posterInto(session, create, b)
     session.generate([a, b])
-    session.execute({ command: 'image.setCurrent', args: { id: source, index: 1 } }, undefined)
+    session.execute({ command: 'node.setParams', args: { id: source, params: change } }, undefined)
     await idle()
-    expect(session.runs.states()).toEqual([{ node: b, state: 'failed', kind: 'generate', message: '输入「海报」不是图片' }])
+    expect(session.runs.states()).toEqual([{ node: b, state: 'failed', kind: 'generate', message }])
+  })
+
+  it('makes a picture whose input’s source was deleted while it waited from the picture queued, changed in its inputs', async () => {
+    const { session, idle, create, a, b, made } = await chained()
+    const { source, shown } = await posterInto(session, create, b)
+    session.generate([a, b])
+    session.execute({ command: 'node.delete', args: { ids: [source] } }, undefined)
+    await idle()
+    expect({
+      sent: made(b)?.inputs.find((i) => i.node === source)?.asset,
+      freshness: freshness(session.bus.document, b),
+    }).toEqual({ sent: shown, freshness: 'stale-inputs' })
   })
 
   it('lists the failure of a picture that waited for a new picture of the one it uses', async () => {
