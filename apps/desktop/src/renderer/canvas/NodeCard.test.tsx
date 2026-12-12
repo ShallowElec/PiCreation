@@ -502,6 +502,23 @@ it('a card’s run button estimates its run with the other models its bar picked
   expect(page.text()).toContain('¥0.20')
 })
 
+it('a card’s run button adds what its edit steps that are on cost up to the first that cannot run, as its run runs them after', async () => {
+  vi.useFakeTimers()
+  const yuan = (amount: number) => ({ amount, currency: 'CNY' })
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: yuan(0.1) })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([
+    { id: 's1', costs: [yuan(0.5)] },
+    { id: 'off', costs: [yuan(0.3)] },
+    { id: 's2', costs: [yuan(0.7)], blocker: '尚未涂抹需要重绘的区域' },
+    { id: 's3', costs: [yuan(0.9)] },
+  ])
+  const steps = [step('s1'), { ...step('off'), on: false }, step('s2'), step('s3')]
+  const page = mount(soloCard(storeWith(picture({ steps }))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.text()).toContain('¥0.60')
+})
+
 it('a card’s run button estimates the time of every picture its run makes, one after another, in its tip as well', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })

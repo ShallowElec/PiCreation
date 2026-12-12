@@ -98,7 +98,6 @@ export interface Spending {
   readonly bus: { readonly document: ProjectDocument }
   readonly runs: {
     states(): RunState[]
-    start(nodes: string[], kind: 'generate', origin: RunOrigin): void
     origin(node: string): RunOrigin | undefined
   }
   readonly ledger: Pick<Ledger, 'outsideRuns' | 'add' | 'spentBy'>
@@ -106,6 +105,11 @@ export interface Spending {
   estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
+  /**
+   * Makes pictures `nodes` again for `origin`, each with its edit steps after it; `weighed` is what the gate weighed
+   * each at, by node, which its steps' engine calls use up of what its pictures did not.
+   */
+  generate(nodes: string[], origin: RunOrigin, weighed: Map<string, Cost[]>): void
   /**
    * Runs `node`'s edit steps for `origin`, up to step `until` when given; `weighed` is what the gate weighed them at,
    * which their engine calls use up.
@@ -248,7 +252,7 @@ export class SpendGate {
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'steps')
         for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [], request.until)
-      else session.runs.start(request.nodes, 'generate', origin)
+      else session.generate(request.nodes, origin, each)
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
     await outside
@@ -360,22 +364,30 @@ export class SpendGate {
     // a question answered meanwhile moves its cost from held to under way, and read apart it would be in neither.
     // On a server, another person's runs and holds weigh on their budget, not this one's.
     const theirs = (of: string | undefined) => !this.#options.accountNeeded || of === account
-    const goingNow = goingNodes(session).filter((node) => theirs(session.runs.origin(node)?.account))
+    const goingRuns = goingStates(session).filter(({ node }) => theirs(session.runs.origin(node)?.account))
+    const goingNow = goingRuns.map((r) => r.node)
     const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
     const held = this.#held().filter((h) => theirs(h.account))
+    // Each run is weighed as the kind it is now: a generation that has stored its pictures and gone on to its edit steps
+    // has only the steps still out of date to come, its pictures and the steps stored being spent already.
     const going =
       budget || allowance
-        ? await Promise.all(goingNow.map((node) => session.estimate(node, 'generate', session.runs.origin(node)?.account)))
+        ? await Promise.all(goingRuns.map(({ node, kind }) => session.estimate(node, kind, session.runs.origin(node)?.account)))
         : []
-    // On a server a run puts each part down in the ledger, which `spent` reads, as it is made; only the rest is under way.
-    const goingLeft = this.#options.accountNeeded ? goingNow.map((node, i) => unpaid(going[i] ?? [], session.charged(node))) : going
+    // What a run has made is in the ledger already. A generation's estimate still holds it, so only the rest is to come;
+    // a run of steps is estimated at the steps not stored yet, which is the rest.
+    const toCome = (i: number): Cost[] =>
+      goingRuns[i]?.kind === 'steps' ? (going[i] ?? []) : unpaid(going[i] ?? [], session.charged(goingNow[i] ?? ''))
+    // On a server `spent` reads the ledger; on a single-user kernel it reads the document, which has no picture of a
+    // generation before it ends.
+    const goingLeft = this.#options.accountNeeded ? goingNow.map((_, i) => toCome(i)) : going
     const under = [...goingLeft.flat(), ...held.flatMap((h) => h.cost)]
     const spent = this.spent(account)
     const past = budget && pastBudget(budget, [...spent, ...under], adds)
     // The actor's runs under way are as good as spent of its allowance, as they are of the budget. What they have spent
     // so far is in the ledger, which `used` reads, so only the rest of their estimates is added to it.
     const mine = [
-      ...goingNow.flatMap((node, i) => (ours[i] ? unpaid(going[i] ?? [], session.charged(node)) : [])),
+      ...goingNow.flatMap((_, i) => (ours[i] ? toCome(i) : [])),
       ...held.flatMap((h) => (h.actor === request.actor ? h.cost : [])),
     ]
     if (!past && (user || (allowance && within(left(allowance), [...mine, ...adds])))) return { ask: null, adds, each, more }
@@ -443,4 +455,6 @@ export class SpendGate {
 /** Whose budget a request weighs on: its own account's, else the owner's, as on a single-user kernel. */
 const whose = (request: Spender): string => request.account ?? OWNER
 
-const goingNodes = (session: Spending): string[] => session.runs.states().flatMap((r) => (r.state === 'failed' ? [] : [r.node]))
+/** The runs queued or running, each as the kind it is now. */
+const goingStates = (session: Spending): RunState[] => session.runs.states().filter((r) => r.state !== 'failed')
+const goingNodes = (session: Spending): string[] => goingStates(session).map((r) => r.node)

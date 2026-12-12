@@ -185,8 +185,8 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     name: 'generate',
     title: '生成',
     description:
-      'Starts runs: making pictures from their recipes (what: generate), or running their edit steps that are out of ' +
-      'date (what: steps). Returns a run handle for each picture at once, with the estimate; the person sees the runs ' +
+      'Starts runs: making pictures from their recipes, then running their edit steps that are on (what: generate), or ' +
+      'running only their edit steps that are out of date (what: steps). Returns a run handle for each picture at once, with the estimate; the person sees the runs ' +
       'on the canvas. A paid run past what the turn’s approved plan allows asks the person first. Call wait_for_run ' +
       'only when your reply depends on the results.',
     effect: 'run',

@@ -51,7 +51,7 @@ After a picture is made it can go through edit steps, in order, left to right on
 - adjust (裁剪与调整): crop, turn, flip, brightness, contrast and saturation;
 - and the steps plugins add.
 
-Steps change nothing in place. Each reads the output of the step before it and writes its own, so a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas and every line leaving the picture see the last output. A video has no edit steps.
+Steps change nothing in place. Each reads the output of the step before it and writes its own, so a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas and every line leaving the picture see the last output. Making a picture again runs its steps that are on after it, in the same run, and its estimate includes them. A video has no edit steps.
 
 ## Backends, models and costs
 
