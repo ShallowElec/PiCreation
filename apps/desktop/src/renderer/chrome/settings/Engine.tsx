@@ -5,9 +5,10 @@
  * log, which has no other home. Ready cards come first; each card that is not ready says what to do next. Adding a
  * machine takes the place's page over until it is done.
  */
-import { useCallback, useState, type ClipboardEvent } from 'react'
+import { useCallback, useEffect, useState, type ClipboardEvent } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
+import type { StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { engineBuilds, engineState, platformState, type EngineState, type PlatformState } from '@picreation/kernel/shared/standing'
@@ -128,8 +129,8 @@ export function Engines({ store }: { store: Store }) {
   const [adding, setAdding] = useState(false)
   // A machine's backends show on its own card, not as this machine's engines. Of those not ready, the one the first-run
   // map starts with leads, and keeps its place while it installs: the recommended start's (`localStart`), as sd.cpp's
-  // without an NVIDIA GPU. A start without a model gives way to a starter plan, as on the map, which has one that fits
-  // wherever sd.cpp keeps its model back (`offers.ts`): the plan's engine leads then.
+  // without an NVIDIA GPU. A start without a model gives way to a starter plan that fits, as on the map: the plan's
+  // engine leads then. Which plans fit is the kernel's to say (`firstRun`), so nothing leads until it has.
   const state = (b: BackendSummary) =>
     engineState(
       b,
@@ -138,25 +139,20 @@ export function Engines({ store }: { store: Store }) {
   const own = useOwnEngines(store)
   const recommended = useOwnStart(store)
   const contributions = useStore(store, (s) => s.contributions.entries)
-  const planned = recommended?.model
-    ? undefined
-    : own.find((b) =>
-        contributions.some(
-          (c) =>
-            c.kind === 'starterPlans' &&
-            c.enabled &&
-            c.plugin === b.plugin &&
-            b.id === (b.machine === undefined ? c.data.backend : `${c.data.backend}@${b.machine}`),
-        ),
-      )
-  const start = (planned ?? recommended?.backend)?.id
+  const declared = (b: BackendSummary) =>
+    contributions.some((c) => c.kind === 'starterPlans' && c.enabled && runsOn(c.plugin, c.data.backend, b))
+  const fitting = useFittingPlans(mayAdmin && !recommended?.model && own.some(declared))
+  const planned = recommended?.model ? undefined : own.find((b) => fitting?.some((p) => runsOn(p.engine.plugin, p.engine.backend, b)))
+  const weighing = !recommended?.model && fitting === null
+  const start = weighing ? undefined : (planned ?? recommended?.backend)?.id
   const local = ranked(own, (b) => (b.ready ? 0 : b.id === start ? 1 : 2))
   const here = OWN_MACHINE[useStore(store, (s) => (s.server ? 'server' : 'here'))]
   // One 安装 is the place's next step: the leading engine's, or without one the first engine that runs here; the
   // others' are plain. While an engine installs, that install is the step, and no other 安装 takes its place.
-  const lead = local.some((b) => state(b) === 'installing')
-    ? undefined
-    : local.find((b) => state(b) === 'absent' && !b.library?.unsupported && (start === undefined || b.id === start))
+  const lead =
+    weighing || local.some((b) => state(b) === 'installing')
+      ? undefined
+      : local.find((b) => state(b) === 'absent' && !b.library?.unsupported && (start === undefined || b.id === start))
   const cloud = useSteadyOrder(
     ranked(
       backend.backends.filter((b) => b.cloud),
@@ -226,6 +222,33 @@ export function Engines({ store }: { store: Store }) {
       )}
     </>
   )
+}
+
+/** Whether `b` is plugin `plugin`'s backend `backend`; one on a machine is listed as `<id>@<machine>`. */
+const runsOn = (plugin: string, backend: string, b: BackendSummary) =>
+  plugin === b.plugin && b.id === (b.machine === undefined ? backend : `${backend}@${b.machine}`)
+
+/**
+ * The starter plans that fit the machine, as the kernel weighs them for the first-run map, asked only while `wanted`:
+ * null until the kernel answers, undefined while not wanted. A failed ask is told, and leaves none to lead.
+ */
+function useFittingPlans(wanted: boolean): readonly StarterPlan[] | null | undefined {
+  const [plans, setPlans] = useState<readonly StarterPlan[] | null>(null)
+  useEffect(() => {
+    if (!wanted) return
+    let live = true
+    api.firstRun().then(
+      (info) => live && setPlans(info.plans),
+      (error: unknown) => {
+        if (live) setPlans([])
+        act.failed(error)
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [wanted])
+  return wanted ? plans : undefined
 }
 
 /** A part with no card: what it would hold, and the way to the plugins that bring one, which only `admin` installs. */

@@ -54,6 +54,9 @@ export function orderGroups<T extends Rect>(frames: readonly T[]): T[] {
  */
 export const CARD_CHROME = { top: 28, right: 26, bottom: 40, left: 26 }
 
+/** World px that placing new cards (`besides`, `placeAround`) leaves between one card's footprint and the next. */
+export const CARD_GAP = 40
+
 /** The box a card takes on the canvas, its chrome and all, around node box `r`. */
 export const cardFootprint = (r: Rect): Rect => ({
   x: r.x - CARD_CHROME.left,
@@ -92,7 +95,7 @@ const inner = (p: Point): Point => ({ x: p.x + CARD_CHROME.left, y: p.y + CARD_C
  * so the row neither shows on hover or selection comes over the other. Variants grow next to what they came from, so
  * kinship shows as nearness instead of as another line.
  */
-export function besides(source: Rect, size: { w: number; h: number }, others: Rect[], gap = 40): { x: number; y: number } {
+export function besides(source: Rect, size: { w: number; h: number }, others: Rect[], gap = CARD_GAP): { x: number; y: number } {
   const from = pictureFootprint(source)
   const card = grown(size)
   const taken = others.map(pictureFootprint)
@@ -118,7 +121,7 @@ export function besides(source: Rect, size: { w: number; h: number }, others: Re
  * to the card of any picture in `others`, chrome and control row and all (`pictureFootprint`). A place inside `view`
  * wins over a nearer one outside it, so what comes in is seen arriving. Returns each picture's top-left corner, in order.
  */
-export function placeAround(given: { w: number; h: number }[], at: Point, others: Rect[], view?: Rect, gap = 40): Point[] {
+export function placeAround(given: { w: number; h: number }[], at: Point, others: Rect[], view?: Rect, gap = CARD_GAP): Point[] {
   const sizes = given.map(grown)
   const taken = others.map(pictureFootprint)
   const columns = sizes.length <= 3 ? sizes.length : Math.ceil(Math.sqrt(sizes.length))

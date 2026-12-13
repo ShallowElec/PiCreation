@@ -51,6 +51,7 @@ import {
   PromptField,
   PromptFrom,
   ResultsStrip,
+  stripFits,
   runOrFix,
   SoloControls,
   unsupported,
@@ -73,6 +74,7 @@ import {
   othersOf,
   OutputItems,
   outputsOf,
+  madeCount,
   phaseOf,
   type QueuePlace,
   SeedItems,
@@ -239,13 +241,13 @@ function RunBadge({
   if (run?.state !== 'running') return null
   const left = (step ?? run).etaSeconds
   const eta = left !== undefined && left >= 1 ? Math.ceil(left) : null
+  const made = madeCount(run, step, count)
   return (
     <span className="card2d-state running">
       {phaseOf(run, step)}
-      {/* How many pictures the recipe makes, which a run of its edit steps does not. */}
-      {count > 1 && !step && (
-        <span className="card2d-eta" data-tip={`数量 ${count}`}>
-          ×{count}
+      {made !== undefined && (
+        <span className="card2d-eta" data-tip={`数量 ${made}`}>
+          ×{made}
         </span>
       )}
       <b>{Math.round(run.progress * 100)}%</b>
@@ -418,9 +420,11 @@ function PictureCardView(props: CardProps) {
   const retry =
     run?.state !== 'failed' || !mayRun ? undefined : run.kind === 'steps' ? () => void act.runSteps(id) : p.recipe && !ran ? go : undefined
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
-  const strip = controls && solo && older > 0
   const failed = tier === 'full' && run?.state === 'failed' ? run : undefined
+  const strip = controls && solo && older > 0 && stripFits(rect.h, !!clip, !!failed)
   const over = strip || !!failed
+  // Status always shows: the count gives way only to the strip, whose 全部 says it; a failure's band carries it.
+  const count = older > 0 && !strip && <span className="card2d-count">{p.results.length}</span>
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={p.name} rename={{ store, id }} titled={titled}>
@@ -464,11 +468,12 @@ function PictureCardView(props: CardProps) {
               !busy && <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>
             )}
             <RunOverlay store={store} id={id} run={run} words={titled} />
-            {older > 0 && !over && <span className="card2d-count">{p.results.length}</span>}
+            {!failed && count}
             {hovered && mayEdit && tier === 'full' && result && <LikeButton store={store} id={id} liked={liked} />}
             {/* Over the media's foot, not under it: placing and tidying keep room below a card for its control row
-                alone (CONTROL_ROW), so the card grows by nothing else. The count gives way, as the strip's 全部 says it
-                and a failure is what the card must say. The reason is cut to a line, so its tip has the whole of it. */}
+                alone (CONTROL_ROW), so the card grows by nothing else. No taller than the media, which would cut it
+                off from the top: a strip that does not fit gives way. The reason is cut to a line, so its tip has the
+                whole of it. */}
             {over && (
               <div className="card2d-over">
                 {strip && <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} w={rect.w} />}
@@ -483,7 +488,9 @@ function PictureCardView(props: CardProps) {
                       actions={actions}
                       retry={retry}
                       inspected={solo}
-                    />
+                    >
+                      {count}
+                    </Failed>
                   </div>
                 )}
               </div>

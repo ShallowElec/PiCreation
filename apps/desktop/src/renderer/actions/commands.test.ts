@@ -9,7 +9,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { connect, latestPrompt, setRecipe, setSteps, tidy } from './commands'
+import { connect, latestPrompt, setRecipe, setSteps } from './commands'
 import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -169,15 +169,18 @@ it('adds a text asked for over a picture clear of it, so its port does not land 
 })
 
 it('a tidy brings the cards it moved into sight once the page shows them moved', async () => {
+  // A page of its own: the page counts the revisions its commands sent as its own until it has seen them, and other
+  // tests' commands would count on a page they share.
+  vi.resetModules()
+  const [{ Store }, { api }, { tidy }] = await Promise.all([import('../store'), import('../bridge'), import('./commands')])
   const at = (id: string, x: number): NodeRecord => ({ ...picture('a cat'), id, position: { x, y: 0 } })
-  // Past the revisions the tests above sent, which the page counts as its own until it has seen them.
-  const session = { document: { nodes: { a: at('a', 0), b: at('b', 40) }, edges: {} }, rev: 99, runs: [] }
+  const session = { document: { nodes: { a: at('a', 0), b: at('b', 40) }, edges: {} }, rev: 0, runs: [] }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const execute = vi.spyOn(api, 'execute').mockImplementation(async (request) => {
     const { moves } = request.args as { moves: { id: string; position: { x: number; y: number } }[] }
     const changes = moves.map((m) => ({ table: 'nodes' as const, id: m.id, after: { ...at(m.id, 0), position: m.position } }))
-    store.update({ broadcast: { rev: 100, actor: 'user', command: 'node.move', changes }, history: {} })
-    return { ok: true, result: null, rev: 100 }
+    store.update({ broadcast: { rev: 1, actor: 'user', command: 'node.move', changes }, history: {} })
+    return { ok: true, result: null, rev: 1 }
   })
   await tidy(store, 'canvas')
   const { moves } = (execute.mock.calls[0]?.[0] as { args: { moves: { id: string }[] } }).args

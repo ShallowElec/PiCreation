@@ -169,8 +169,11 @@ export function cellName(recipe: Recipe, gridAxes: readonly GridAxis[], catalog:
         return level ? valueName({ kind: a.kind, values: [level] }, 0) : null
       }
       case 'lora': {
-        const lora = recipe.loras.find((l) => l.id === a.id)
-        return lora ? valueName({ kind: a.kind, id: a.id, name: names.lora(recipe, a.id), values: [lora.strength] }, 0) : null
+        // A LoRA a server's kernel took the path from without knowing its file waits as a ref of its name, with its
+        // strength, until a backend offers it (`pathFreeRecipe`).
+        const ref = recipe.refs.find((r) => r.kind === 'lora' && r.name === a.id)
+        const strength = recipe.loras.find((l) => l.id === a.id)?.strength ?? (ref && (ref.strength ?? 1))
+        return strength === undefined ? null : valueName({ kind: a.kind, id: a.id, name: names.lora(recipe, a.id), values: [strength] }, 0)
       }
     }
   })

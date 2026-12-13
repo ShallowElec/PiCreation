@@ -1,12 +1,14 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, CredentialInfo, EnvInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
+import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { LocalPath } from '../../firstRun/paths'
 import { placeAt } from '../../places/places'
 import shellCss from '../../shell.css?raw'
 import { Store } from '../../store'
@@ -242,6 +244,7 @@ it('a server’s engine under 服务器引擎 is titled by its own name and list
     components: [{ id: 'shared-lib', owner: 'picreation.app', name: '共用库', purpose: '用途', state: 'installed' }],
   })
   const shown = mount(<Engines store={store} />)
+  expect(shown.headings()).toContain('MOSS')
   expect([shown.text().includes('MOSS（服务器）'), shown.text().includes('其他运行环境')]).toEqual([false, false])
   await shown.click('运行环境')
   expect(shown.text().split('共用库').length - 1).toBe(1)
@@ -578,14 +581,26 @@ it.each<[string, LibraryItem['state'], boolean[]]>([
   ])
 })
 
-it('where the recommended start has no model, the engine of a starter plan leads, as the plan leads the first-run map', () => {
+/** The starter plan of Diffusers' that the machine's GPU may or may not hold, as the kernel weighs it. */
+const SD15_PLAN: StarterPlan = {
+  id: 'diffusers/sd15',
+  vramGb: 6,
+  licence: { id: 'LicenseRef-CreativeML-OpenRAIL-M', name: 'CreativeML OpenRAIL-M', commercial: true },
+  engine: { plugin: 'diffusers', backend: 'diffusers', env: 'diffusers', name: 'Diffusers', bytes: 26e8 },
+  model: { name: 'Stable Diffusion 1.5', page: 'https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5' },
+}
+
+/**
+ * A machine where sd.cpp recommends its CUDA build and keeps its model back, as it does wherever it takes the GPU to
+ * hold a starter plan, beside Diffusers, which declares SD15_PLAN; the kernel finds `plans` fit.
+ */
+function modellessStart(plans: StarterPlan[]): { store: Store; info: FirstRunInfo } {
   const store = placeStore({}, [])
   store.set({
     backend: {
       models: [],
       runsOn: {},
       backends: [
-        // As on a GTX 1060 6 GB: sd.cpp recommends its CUDA build and keeps its model back.
         {
           id: 'sdcpp',
           name: 'sd.cpp',
@@ -603,6 +618,7 @@ it('where the recommended start has no model, the engine of a starter plan leads
       ],
     } as unknown as Store['state']['backend'],
     envs: [{ plugin: 'diffusers', id: 'diffusers', name: '运行环境', state: 'absent', previous: false, bytes: 26e8 }],
+    downloads: { downloads: [], net: {} as never, upstreams: [] },
     contributions: {
       entries: [
         {
@@ -613,24 +629,56 @@ it('where the recommended start has no model, the engine of a starter plan leads
           kind: 'starterPlans',
           id: 'sd15',
           data: {
+            ...SD15_PLAN,
             id: 'sd15',
-            name: 'Stable Diffusion 1.5',
+            name: SD15_PLAN.model.name,
             backend: 'diffusers',
             env: 'diffusers',
-            page: 'https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5',
-            vramGb: 6,
-            licence: { id: 'LicenseRef-CreativeML-OpenRAIL-M', name: 'CreativeML OpenRAIL-M', commercial: true },
+            page: SD15_PLAN.model.page,
           },
         },
       ],
     } as unknown as Store['state']['contributions'],
   })
+  const info: FirstRunInfo = {
+    gpu: { name: 'GTX 1060', vramBytes: 6 * 2 ** 30 },
+    plans,
+    found: [],
+    disk: { path: '/data/models', freeBytes: 100e9, totalBytes: 500e9 },
+    projectsDisk: { freeBytes: 100e9, totalBytes: 500e9 },
+    sampleBoard: false,
+  }
+  vi.spyOn(api, 'firstRun').mockResolvedValue(info)
+  vi.spyOn(api, 'starterSize').mockResolvedValue({ bytes: 2e9 })
+  return { store, info }
+}
+
+it.each([
+  ['a starter plan the kernel finds fits leads with its engine', [SD15_PLAN], 'Diffusers'],
+  ['no starter plan fits leads with the start’s engine alone', [], 'sd.cpp'],
+])('where the recommended start has no model, 引擎与平台 and the first-run map agree: %s', async (_, plans, engine) => {
+  const { store, info } = modellessStart(plans)
+  const map = mount(<LocalPath store={store} lookup={info} recheck={() => undefined} recommended />)
+  await map.settle()
+  const offered = ['Diffusers', 'sd.cpp'].filter((name) => map.text().includes(name))
   const shown = mount(<Engines store={store} />)
+  await shown.settle()
   const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
-  expect([shown.text().indexOf('Diffusers') < shown.text().indexOf('sd.cpp'), installs.map((c) => c.includes('primary'))]).toEqual([
-    true,
-    [true, false],
-  ])
+  // The first card after the part's heading is the one that leads.
+  expect({ offered, leads: shown.headings()[1], primary: installs.map((c) => c.includes('primary')) }).toEqual({
+    offered: [engine],
+    leads: engine,
+    primary: [true, false],
+  })
+})
+
+it('no engine leads while the kernel has not said which starter plans fit', async () => {
+  const { store } = modellessStart([SD15_PLAN])
+  vi.spyOn(api, 'firstRun').mockReturnValue(new Promise(() => {}))
+  const shown = mount(<Engines store={store} />)
+  await shown.settle()
+  const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
+  expect(installs.filter((c) => c.includes('primary'))).toEqual([])
 })
 
 it('once the recommended start’s engine is installed, no other engine’s 安装 is the next step', () => {

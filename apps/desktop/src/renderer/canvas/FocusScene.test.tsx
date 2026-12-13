@@ -226,3 +226,18 @@ it('a picture’s step cards in its focus view show the step its run is on, and 
     tips: ['20%', '不支持：显存不足'],
   })
 })
+
+it.each<[string, Partial<Session['runs'][number]>]>([
+  ['waits in the queue', { state: 'queued' }],
+  ['still makes the picture', { state: 'running', progress: 0.2 }],
+])('a picture’s step cards in its focus view light no step while its run %s', async (_, run) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [] }])
+  const page = scene(docOf(1, 0, ['s1']), {
+    runs: [{ node: 'p', kind: 'generate', ...run }],
+    backend: { models: [], backends: [], runsOn: {} },
+  } as unknown as Partial<Session>)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.tagged('span').flatMap((s) => (s.class?.startsWith('focus-state') ? [s.class] : []))).toEqual(['focus-state neutral'])
+})

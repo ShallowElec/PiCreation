@@ -140,12 +140,20 @@ it.each([
 })
 
 it.each([
-  [{ index: 1, count: 2 }, '2/2'],
-  [{ index: 0, count: 1 }, null],
-])('a queue row of a run of edit steps at %o shows which step it is on with a badge: %s', async (step, badge) => {
-  const page = queued(1, { node: 'n1', state: 'running', kind: 'steps', progress: 0.5, step })
+  [{ index: 1, count: 2 }, '裁剪 2/2 50%'],
+  [{ index: 0, count: 1 }, '裁剪 50%'],
+])('a queue row of a run of edit steps at %o names the step it is on, as its card does, and no ×N: %s', async (step, words) => {
+  const crop = (id: string) => ({ id, on: true, kind: 'test.edit:crop', version: 1, settings: {} })
+  const page = queued(4, { node: 'n1', state: 'running', kind: 'steps', progress: 0.5, step }, (store) => {
+    const node = store.state.doc.nodes.n1!
+    const named = { kind: 'editSteps', plugin: 'test.edit', id: 'crop', enabled: true, data: { name: '裁剪' } }
+    store.set({
+      doc: { ...store.state.doc, nodes: { n1: { ...node, params: { ...node.params, steps: [crop('s1'), crop('s2')] } } } },
+      contributions: { entries: [...store.state.contributions.entries, named] } as unknown as Store['state']['contributions'],
+    })
+  })
   await page.click('队列：1 项生成中')
-  expect(/\d+\/\d+/.exec(page.text())?.[0] ?? null).toBe(badge)
+  expect({ words: page.text().includes(words), times: /×\d+/.test(page.text()) }).toEqual({ words: true, times: false })
 })
 
 it('the queue closes once its last run has left it', async () => {

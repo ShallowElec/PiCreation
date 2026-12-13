@@ -48,9 +48,12 @@ export const stepWord = (link: Link): string => (!link.step.on ? '已停用' : l
 
 export const isBusy = (run: RunState | undefined): boolean => run?.state === 'running' || run?.state === 'queued'
 
-/** The step picture's run `run` is on, by id: the first that is not current, as a run goes through them in order. */
+/**
+ * The step picture's run `run` is on, by id: the first that is not current, as a run goes through them in order. None
+ * while it waits or makes the picture, before it says it is on a step (`RunState.step`).
+ */
 export const runningStep = (links: Link[], run: RunState | undefined): string | undefined =>
-  isBusy(run) ? staleSteps(links)[0]?.step.id : undefined
+  run?.state === 'running' && run.step ? staleSteps(links)[0]?.step.id : undefined
 
 /**
  * The steps picture's run `run` comes to after the one it is on (`runningStep`), by id: the next out of date, as many

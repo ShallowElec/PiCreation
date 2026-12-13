@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ZipWriter } from '@picreation/kernel/zip'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { catalogIn, launch as launchApp, makePicture, newHome, node, test } from './app'
+import { catalogIn, launch as launchApp, makePicture, newHome, node, test, unfoldPlaces } from './app'
 const fixtures = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))
 
 /** Launches the app with extra plugin folders, in `home` or a new one, and collects what the main process logs. */
@@ -71,7 +71,7 @@ test('the plugins section shows which plugins run and why one failed or was stop
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '插件', exact: true }).click()
     const good = window.locator('.plugin', { hasText: 'test.good' })
     await expect(good).toContainText('运行中')
@@ -98,7 +98,7 @@ test("a plugin's command runs from its item under the tool rail's ⋯ and from i
     await expect(window.locator('[data-node]')).toHaveCount(1)
     await window.keyboard.press('Shift+J')
     await expect(window.locator('[data-node]')).toHaveCount(2)
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '快捷键', exact: true }).click()
     const shortcut = window.locator('.settings-group', { hasText: '便签插件' }).locator('.pref', { hasText: '添加便签' })
@@ -117,7 +117,7 @@ test("a plugin's command runs from its item under the tool rail's ⋯ and from i
 /** Opens 插件 from the ✦ row, at its tab `tab`, and answers the tab's panel. */
 async function openPlugins(window: Page, tab: '已安装' | '插件目录' = '已安装') {
   await window.locator('.canvas').waitFor()
-  await window.getByRole('button', { name: '页面' }).click()
+  await unfoldPlaces(window)
   await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
   await window.getByRole('tab', { name: tab }).click()
   return window.getByRole('tabpanel', { name: tab })

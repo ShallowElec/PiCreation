@@ -40,6 +40,8 @@ export interface PersonViews {
   agent(account: string): AgentState
   /** What `account` has spent in the open project, as the budget gate weighs it (`SpendGate.spent`). */
   spent(account: string): Cost[]
+  /** The part of it outside runs (`SpendGate.outsideRuns`). */
+  llmSpent(account: string): Cost[]
 }
 
 /** Whether `principal` may run the machine; an in-process caller, with none, is the owner. */
@@ -73,7 +75,7 @@ export function personalViews(of: PersonViews) {
           },
     backend: (_info, _hearer, account) => of.backend(account),
     agent: (_state, _hearer, account) => of.agent(account),
-    llmSpent: () => [],
+    llmSpent: (_total, _hearer, account) => of.llmSpent(account),
     spent: (_total, _hearer, account) => of.spent(account),
     // Only the person's own streams hear it (`isFor`).
     person: (news) => news,

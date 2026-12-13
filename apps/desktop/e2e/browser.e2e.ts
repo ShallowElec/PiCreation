@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { devices, expect, type Locator, type Page } from '@playwright/test'
-import { makePicture, newHome, node, personToken, startKernel, test, TWO_RUNS } from './app'
+import { makePicture, newHome, node, personToken, startKernel, test, TWO_RUNS, unfoldPlaces } from './app'
 
 /** The smallest PNG there is: one transparent pixel, in base64. */
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='
@@ -79,7 +79,7 @@ test('in a browser, the sky stays in the window behind a place, one sky for the 
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(page)
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await expect.poll(() => page.getByRole('region', { name: '设置' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
     await expect(page.locator('canvas.sky')).toBeInViewport({ ratio: 1 })
@@ -294,7 +294,7 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
       await expect(node(viewer, '雾中灯塔').getByRole('button', { name: '生成', exact: true })).toHaveAttribute('aria-disabled', 'true')
       await expect(viewer.locator('.node .card2d-out')).toBeHidden()
 
-      await viewer.getByRole('button', { name: '页面' }).click()
+      await unfoldPlaces(viewer)
       await expect(viewer.getByRole('button', { name: '设置', exact: true })).toBeVisible()
       await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|引擎日志|所有项目/ })).toHaveCount(0)
 
@@ -321,7 +321,7 @@ test('in a browser, the remote access switch and pairing show where they would b
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(page)
     await page.getByRole('button', { name: '设置', exact: true }).click()
     const card = page.getByRole('region', { name: '设置' })
     await card.locator('nav').getByRole('button', { name: '通用', exact: true }).click()
@@ -364,7 +364,7 @@ test('on a plain-HTTP network address, copying the log by hand copies the lines 
   try {
     await makePicture(page, [0.5, 0.4], '雾中灯塔')
     await expect(node(page, '雾中灯塔')).toBeVisible()
-    await page.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(page)
     await page.getByRole('button', { name: /^引擎与平台/ }).click()
     await expect(page.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toBeVisible()
     await page.getByRole('button', { name: /^复制 \d+ 条$/ }).click()
@@ -606,7 +606,7 @@ test.describe('on a phone', () => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await page.getByRole('button', { name: '页面' }).tap()
+      await unfoldPlaces(page, 'tap')
       const row = page.locator('.unfold')
       // More icons than fit across the screen: the row wraps, and none needs scrolling to.
       expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -631,7 +631,7 @@ test.describe('on a phone', () => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await page.getByRole('button', { name: '页面' }).tap()
+      await unfoldPlaces(page, 'tap')
       await page.getByRole('button', { name: '设置', exact: true }).tap()
       const card = page.getByRole('region', { name: '设置' })
       const screen = page.viewportSize()!

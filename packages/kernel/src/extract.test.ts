@@ -140,6 +140,14 @@ describe('extract', () => {
     await expect(stat(join(dir, 'out/nvidia/lib/libcublas.so.13'))).rejects.toThrow()
   })
 
+  // The folder's fault comes first, even for bytes refused at once: work left running after the refusal would fail
+  // later with nobody awaiting it, which the test run reports as an unhandled rejection.
+  it('reports a target folder it cannot make before refusing bytes that are no archive', async () => {
+    await writeFile(join(dir, 'file'), 'in the way')
+    await writeFile(join(dir, 'picture.png'), 'png')
+    await expect(extract(join(dir, 'picture.png'), join(dir, 'file', 'out'))).rejects.toMatchObject({ syscall: 'mkdir' })
+  })
+
   it('stops a zip entry as soon as it unpacks to more than its header says', async () => {
     await writeFile(join(dir, 'bomb.zip'), zip([{ name: 'big', data: '\0'.repeat(1 << 20), deflate: true, says: 10 }]))
     await expect(extract(join(dir, 'bomb.zip'), join(dir, 'out'))).rejects.toThrow(/大小不对/)

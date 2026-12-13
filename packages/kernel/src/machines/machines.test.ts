@@ -121,9 +121,14 @@ afterEach(async () => {
   await Promise.all(open.splice(0).map((c) => c.close()))
   await relay.close()
   // Every test shares the worker, which runs one job at a time: a job a failed test left behind would hold it for
-  // seconds, and the next tests' jobs would wait their whole time out behind it.
-  const { queue = [] } = (await worker.dispatch('jobsList', [], {})) as JobList
-  for (const { id } of queue) await worker.dispatch('jobsCancel', [id], {})
+  // seconds, and the next tests' jobs would wait their whole time out behind it. Cancelling a running job only asks its
+  // backend, in the plugin host, to stop, and the job runs until it has; the next test would still find it there, and
+  // a job queued behind it could start meanwhile. So this cancels until no job is left.
+  await vi.waitFor(async () => {
+    const { queue = [] } = (await worker.dispatch('jobsList', [], {})) as JobList
+    for (const { id } of queue) await worker.dispatch('jobsCancel', [id], {})
+    expect(queue).toEqual([])
+  }, WAIT)
 })
 
 /** A kernel's backends and machines, as `createKernel` puts them together, with one backend of this machine's own. */

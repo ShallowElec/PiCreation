@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { draftAt, hoverWire, launch, makePicture, newHome, node, test } from './app'
+import { draftAt, hoverWire, launch, makePicture, newHome, node, test, unfoldPlaces } from './app'
 
 /** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too, among its settings. */
 const MORE = '更多设置'
@@ -139,7 +139,7 @@ test('interpolating a video doubles its frame rate', async () => {
 /** Sets each project's budget to `amount` yuan in 引擎与平台, and goes back to the canvas. */
 async function setBudget(window: Page, amount: string) {
   await window.locator('.canvas').waitFor()
-  await window.getByRole('button', { name: '页面' }).click()
+  await unfoldPlaces(window)
   await window.getByRole('button', { name: /^引擎与平台/ }).click()
   // The 花费 group under 云端平台 offers the project's budget as 项目预算, with nothing set yet.
   const budget = window.getByRole('region', { name: '引擎与平台' }).locator('.pref', { hasText: '项目预算' })

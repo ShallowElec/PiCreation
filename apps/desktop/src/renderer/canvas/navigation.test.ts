@@ -1,14 +1,19 @@
+import type { Outcome } from '@picreation/core'
+import type { Session } from '@picreation/kernel/shared/api'
+import type { Declined } from '@picreation/kernel/shared/calls/document'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import type { Camera, Rect } from './camera'
 import { orderGroups } from './geometry'
-import { HISTORY_LIMIT, keepInView, Navigation, SETTLE_MS, useKeepGrowingInView, type NavigableView } from './navigation'
+import { EDITS_WAIT_MS, HISTORY_LIMIT, keepInView, Navigation, SETTLE_MS, useKeepGrowingInView, type NavigableView } from './navigation'
 
-// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. The store
+// reads the page's location at import.
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
 })
 
 /**
@@ -170,6 +175,64 @@ it.each<[string, number, number, boolean]>([
   nav.goTo({ x: 0, y: 0, w: 320, h: 200 }, { pad: 200, maxZoom: 1.5, inspector: true })
   expect(view.camera.z).toBeCloseTo(z)
   expect(view.camera.x >= 444).toBe(clear)
+})
+
+describe('a fit while the page’s own move of picture p from A to B is on its way', () => {
+  /** Answers the move, as the kernel does before it broadcasts the change. */
+  let answer: (outcome: Outcome | Declined) => void = () => {}
+
+  /**
+   * A page whose picture p is at A, and a navigation that fits what the page's copy of the document holds, as the
+   * canvas's. Its modules are loaded afresh, as a page's are: the commands it sent before are another page's.
+   */
+  async function page() {
+    vi.resetModules()
+    const [{ api }, { Store }, { move }] = await Promise.all([import('../bridge'), import('../store'), import('../actions/commands')])
+    vi.spyOn(api, 'execute').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    const at = (r: Rect) => ({ id: 'p', type: 'image', position: { x: r.x, y: r.y }, params: {} })
+    const session = { document: { nodes: { p: at(A) }, edges: {} }, rev: 0, runs: [] }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    const view = fakeView()
+    const nav = new Navigation(view, () => store.settled())
+    nav.setScope('project')
+    nav.places = {
+      all: () => Object.values(store.state.doc.nodes).map((n) => ({ ...n.position, w: A.w, h: A.h })),
+      selected: () => [],
+      groups: () => [],
+    }
+    const moved = () =>
+      store.update({
+        broadcast: { rev: 1, actor: 'user', command: 'node.move', changes: [{ table: 'nodes', id: 'p', after: at(B) }] },
+        history: {},
+      })
+    void move([{ id: 'p', position: { x: B.x, y: B.y } }])
+    return { view, nav, moved }
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('fits where the move puts the picture, once it lands', async () => {
+    const { view, nav, moved } = await page()
+    nav.fitAll()
+    answer({ ok: true, result: null, rev: 1 })
+    await vi.advanceTimersByTimeAsync(0)
+    moved()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(inside(B, middle(view))).toBe(true)
+  })
+
+  it.each<[string, () => void, number]>([
+    ['refused, at once', () => answer({ ok: false, code: 'declined', message: '', rev: 0 }), 0],
+    ['never answered, after the wait', () => {}, EDITS_WAIT_MS],
+  ])('fits the document as it is when the move is %s', async (_, end, ms) => {
+    const { view, nav } = await page()
+    nav.fitAll()
+    end()
+    await vi.advanceTimersByTimeAsync(ms)
+    expect(inside(A, middle(view))).toBe(true)
+  })
 })
 
 describe('camera history', () => {

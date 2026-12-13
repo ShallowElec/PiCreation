@@ -65,6 +65,7 @@ import type { Account } from './shared/calls/worker'
 import { LOCAL_LANE, originAccount, RunFailure, RunQueue, type Lane, type Run, type RunOrigin } from './runs'
 import { accountOf, actorOf, isPerson } from './auth'
 import { readiness } from './shared/readiness'
+import { resolveRefs } from './shared/refs'
 import { KernelError } from './shared/rpc'
 
 /** Sound has no picture; it shows as a strip of this size. */
@@ -175,8 +176,8 @@ export interface SessionBackends {
 export interface SessionEvents {
   update(update: Update): void
   runs(runs: RunState[]): void
-  /** What the project spent outside runs, after the ledger recorded another cost of a model call or a tool. */
-  llmSpent(total: Cost[]): void
+  /** The ledger recorded another cost of a model call or a tool, so what the project spent outside runs changed. */
+  llmSpent(): void
   /** The ledger recorded another cost, of a run or anything else, so what the project has spent changed. */
   spent(): void
   /** Whether the project's file has the changes, as that changes. */
@@ -272,10 +273,16 @@ export class Session {
         return run
       },
       lane: (node, kind, origin) => {
+        const p = readImage(this.bus.document.nodes[node])
+        if (kind === 'steps') {
+          // The run goes through the steps out of date up to the one it was asked to stop at (`runSteps`).
+          const steps = p ? staleUpTo(stepChain(p), this.#weighed.get(node)?.until).map((l) => l.step) : []
+          return this.#stepsLane(steps, origin?.account)
+        }
         // A generation sends the job the budget gate weighed (`generate`), whose model may no longer be its picture's.
         const weighed = this.#weighed.get(node)?.job
-        const model = typeof weighed === 'object' ? weighed.recipe.model : readImage(this.bus.document.nodes[node])?.recipe?.model
-        return kind === 'steps' || model === undefined ? LOCAL_LANE : this.#generationLane(node, model, origin)
+        const model = typeof weighed === 'object' ? weighed.recipe.model : p?.recipe?.model
+        return model === undefined ? LOCAL_LANE : this.#generationLane(node, model, origin)
       },
       reads: (node) => inputEdges(this.bus.document, node).map(({ edge }) => edge.from.node),
       madeFrom: (node) => madeNow(this.bus.document, node),
@@ -296,7 +303,7 @@ export class Session {
     ledger.listen(
       open((entry) => {
         if (!entry.cost.length) return
-        if (entry.kind !== 'run') events.llmSpent(ledger.outsideRuns())
+        if (entry.kind !== 'run') events.llmSpent()
         events.spent()
       }),
     )
@@ -374,12 +381,14 @@ export class Session {
   /**
    * Puts in place, in each picture's recipe, the refs a choice of the backends `info` now answers to, as once the file
    * a reproduced or imported picture was waiting on has downloaded. It is the app's doing, not a step to undo. A picture
-   * with no refs is left as it is, and so is a model picked since.
+   * with no refs is left as it is, and so is a model picked since. A grid cell's LoRA axis that names a LoRA ref, as a
+   * server's kernel leaves one whose path it dropped (`pathFreeRecipe`), follows it to the choice it is put in place as.
    */
   fillRefs(info: Offering, models: ModelEntry[]): void {
     for (const [id, node] of Object.entries(this.bus.document.nodes)) {
-      const recipe = readImage(node)?.recipe
-      if (!recipe?.refs.length) continue
+      const p = readImage(node)
+      if (!p?.recipe?.refs.length) continue
+      const { recipe } = p
       // The model ref stands for the recipe's model only while the recipe keeps the name the import gave it, or the id
       // of the ref's hash, as a shared recipe names the file. A model picked since stays even once no backend offers it,
       // so the ref goes, with the fill that writes the recipe.
@@ -390,6 +399,15 @@ export class Session {
       if (!ready || !('needs' in ready) || !ready.fill) continue
       const outcome = this.bus.execute({ command: 'image.setRecipe', args: { id, recipe: ready.fill }, actor: 'system' })
       if (!outcome.ok) throw new Error(outcome.message)
+      const { model } = ready.fill
+      const axis = (a: GridAxis): GridAxis => {
+        if (a.kind !== 'lora') return a
+        const ref = recipe.refs.find((r) => r.kind === 'lora' && r.name === a.id)
+        const now = ref && resolveRefs([ref], info, models, model).loras[0]?.id
+        return now ? { ...a, id: now } : a
+      }
+      const gridAxes = p.gridAxes?.map(axis)
+      if (gridAxes?.some((a, i) => a !== p.gridAxes?.[i])) this.#system(id, { gridAxes })
     }
   }
 
@@ -705,12 +723,31 @@ export class Session {
   }
 
   /**
-   * The lane a generation of `node` with `model` waits in: where `model` runs, unless the picture has edit steps on,
-   * which the generation goes on to (`#generate`) and which wait where a run of steps does.
+   * The lane a generation of `node` with `model` waits in: where `model` runs, and its edit steps that are on, which the
+   * generation goes on to (`#generate`), run there too (`#stepsLane`); a run that would use two places waits for the
+   * kernel's machine's GPU.
    */
   #generationLane(node: string, model: string, origin: RunOrigin | undefined): Lane {
-    const p = readImage(this.bus.document.nodes[node])
-    return p?.steps.some((s) => s.on) ? LOCAL_LANE : this.#backends.laneOf(model, origin?.account)
+    const lane = this.#backends.laneOf(model, origin?.account)
+    const steps = readImage(this.bus.document.nodes[node])?.steps.filter((s) => s.on) ?? []
+    return steps.length === 0 || this.#stepsLane(steps, origin?.account).id === lane.id ? lane : LOCAL_LANE
+  }
+
+  /**
+   * The lane a run of edit steps `steps` waits in, with `account`'s keys: where the models their settings name run,
+   * when each step names its models and all of them run in one place. Else the kernel's machine's GPU: a step that
+   * names none, or leaves one to the app, has its engine picked only as its plugin plans the run, after it is queued.
+   */
+  #stepsLane(steps: Step[], account: string | undefined): Lane {
+    const lanes = steps.map((step) => {
+      const fields = Object.entries(this.#backends.steps.contribution(step.kind)?.settings ?? {})
+      const models = fields.flatMap(([key, field]) => (field.type === 'model' ? [step.settings[key]] : []))
+      const named = models.filter((m): m is string => typeof m === 'string' && m !== '')
+      if (!models.length || named.length < models.length) return [LOCAL_LANE]
+      return named.map((m) => this.#backends.laneOf(m, account))
+    })
+    const [first, ...rest] = lanes.flat()
+    return first && rest.every((l) => l.id === first.id) ? first : LOCAL_LANE
   }
 
   /** What a generation of `node` would be sent as now, or why it would not run. */

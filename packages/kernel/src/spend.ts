@@ -101,7 +101,7 @@ export interface Spending {
     states(): RunState[]
     origin(node: string): RunOrigin | undefined
   }
-  readonly ledger: Pick<Ledger, 'add' | 'spentBy' | 'total'>
+  readonly ledger: Pick<Ledger, 'add' | 'spentBy' | 'total' | 'outsideRuns'>
   /** What a generation of `node` would be sent as now, or why it would not run. */
   job(node: string): Job | string
   /** What a run of `node` for `account` would cost, with `recipe` in place of its own when given. */
@@ -235,6 +235,11 @@ export class SpendGate {
    */
   spent(account: string, session: Spending = this.#options.session()): Cost[] {
     return this.#options.accountNeeded ? session.ledger.spentBy(account) : session.ledger.total()
+  }
+
+  /** The part of `spent` outside runs (`Ledger.outsideRuns`): on a server, what the person `account` spent there. */
+  outsideRuns(account: string, session: Spending = this.#options.session()): Cost[] {
+    return session.ledger.outsideRuns(this.#options.accountNeeded ? account : undefined)
   }
 
   /**

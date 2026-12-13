@@ -272,6 +272,19 @@ export async function stillCamera(window: Page) {
 }
 
 /**
+ * Unfolds the ✦ row, by a click or a finger's tap on the star, and waits until its icons stop where they belong. They
+ * come out one after another, each waiting its turn where it starts: Playwright takes an icon that waits as settled and
+ * presses where it is, and by the time the press lets go the icon has moved on, so the press reaches the icon beside it
+ * or none.
+ */
+export async function unfoldPlaces(page: Page, press: 'click' | 'tap' = 'click') {
+  await page.getByRole('button', { name: '页面' })[press]()
+  await page
+    .locator('.unfold')
+    .evaluate((row) => Promise.all(row.getAnimations({ subtree: true }).map((a) => a.finished)).then(() => undefined))
+}
+
+/**
  * The options for a wait on a picture whose run was queued behind another's. Runs go one at a time, so it lands after
  * both; on a loaded machine one fake run takes 2–2.6 s, and two outlast the 5 s an expect waits by default.
  */

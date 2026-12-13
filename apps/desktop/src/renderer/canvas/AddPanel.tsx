@@ -54,6 +54,9 @@ export const inside = (
   y: Math.max(y + GAP, Math.min(at.y, y + h - size.h - GAP)),
 })
 
+/** The box round a wire's end at `at` that the panel and its preview keep off: there the new card's preview shows. */
+const wireEnd = (at: Point): Rect => ({ x: at.x - GAP, y: at.y - GAP, w: 2 * GAP, h: 2 * GAP })
+
 /**
  * Where the panel opened by a wire let go at `at` goes (its top-left corner): right of that point, else left of it, else
  * above it and above `source`, the card the wire came from, each kept inside `room`. It takes the first that leaves the
@@ -63,7 +66,7 @@ export const inside = (
  */
 export function panelSpot(at: Point, room: Rect, source: Rect | null | undefined): Point {
   const top = Math.min(at.y, source?.y ?? at.y) - GAP - PANEL.h
-  const point = { x: at.x - GAP, y: at.y - GAP, w: 2 * GAP, h: 2 * GAP }
+  const point = wireEnd(at)
   const covered = (p: Point) => {
     if (!source) return 0
     const w = Math.min(p.x + PANEL.w, source.x + source.w) - Math.max(p.x, source.x)
@@ -183,11 +186,13 @@ export function AddPanel({
   // Only a wire's end is a point to keep clear; elsewhere `at` is where the panel's corner was asked to be.
   const box = from.from === 'output' ? panelSpot(at, room, source) : inside(at, PANEL, room)
   // Beside the panel on the right, or on its left where the room has none there. Where both would cover the card it was
-  // opened from, its run button and chips among them, it does not show: the rows still say what each adds.
+  // opened from, its run button and chips among them, or the wire's end, which the panel was placed off, it does not
+  // show: the rows still say what each adds.
   const sides = [PANEL.w + GAP, -CARD_W - GAP]
+  const kept = [source, from.from === 'output' ? wireEnd(at) : null].filter((r): r is Rect => !!r)
   const fits = (left: number) => box.x + left >= room.x + GAP && box.x + left + CARD_W <= room.x + room.w - GAP
-  const clear = (left: number) => !source || !intersects({ x: box.x + left, y: box.y, w: CARD_W, h: PANEL.h }, source)
-  const cardLeft = source ? sides.find((l) => fits(l) && clear(l)) : (sides.find(fits) ?? -CARD_W - GAP)
+  const clear = (left: number) => kept.every((r) => !intersects({ x: box.x + left, y: box.y, w: CARD_W, h: PANEL.h }, r))
+  const cardLeft = kept.length ? sides.find((l) => fits(l) && clear(l)) : (sides.find(fits) ?? -CARD_W - GAP)
   let section: string | null = null
   return (
     <div

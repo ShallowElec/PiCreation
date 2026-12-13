@@ -4,6 +4,7 @@ import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/ke
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { View } from '../canvas/view'
+import { SECTIONS } from '../chrome/settings/sections'
 import { mount } from '../fakeDom'
 import { gateway } from '../gateway'
 import { Store } from '../store'
@@ -196,6 +197,7 @@ it.each([
   ['引擎与平台', { place: 'engines', section: 'engine' }],
   ['通用', { place: 'settings', section: 'general' }],
 ] as const)('a server owner’s %s speaks of the server, not of 本机 or of other devices reaching it', async (_, place) => {
+  const { serverIntro } = SECTIONS.find((s) => s.id === place.section)!
   const store = new Store(
     {
       runs: [],
@@ -226,5 +228,5 @@ it.each([
     </Stage>,
   )
   await page.settle()
-  expect([page.text().includes('本机'), page.text().includes('其他设备')]).toEqual([false, false])
+  expect([page.text().includes(serverIntro!), page.text().includes('本机'), page.text().includes('其他设备')]).toEqual([true, false, false])
 })

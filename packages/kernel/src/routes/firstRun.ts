@@ -27,6 +27,7 @@ export function firstRunRoutes(
     contributions,
     envs,
     network,
+    queue,
     logs,
     persons,
     workspace,
@@ -40,6 +41,7 @@ export function firstRunRoutes(
     gpuMonitor: Pick<KernelParts['gpuMonitor'], 'devices'>
     envs: Pick<KernelParts['envs'], 'info' | 'install'>
     network: Pick<KernelParts['network'], 'upstreamOf'>
+    queue: Pick<KernelParts['queue'], 'forStarter'>
     /** The project bundle of the sample board the app came with; see KernelOptions. */
     sampleBoard?: string | undefined
   },
@@ -74,6 +76,7 @@ export function firstRunRoutes(
       ...(signIn ? { signIn } : {}),
       engine: {
         plugin,
+        backend,
         env,
         name: contributions.get('backends', plugin, backend)?.data.name ?? backend,
         ...(envBytes !== undefined ? { bytes: envBytes } : {}),
@@ -131,7 +134,8 @@ export function firstRunRoutes(
         void envs
           .install(plugin, env)
           .catch((error: unknown) => logs.add('kernel', 'warn', `could not build ${plugin}/${env}: ${String(error)}`))
-      await calls.downloadModel({ offer, group: group.id }, ctx)
+      const files = await calls.downloadModel({ offer, group: group.id }, ctx)
+      queue.forStarter(files.queued, id)
     },
 
     async openSampleBoard(ctx) {

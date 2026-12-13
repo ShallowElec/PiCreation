@@ -54,11 +54,12 @@ describe('Ledger', () => {
   it.each([
     ['what calls to language models and tools cost outside runs', (l: Ledger) => l.outsideRuns(), [usd(0.03)]],
     ['what one actor spent', (l: Ledger) => l.spent('agent:a'), [yuan(0.4), usd(0.03)]],
+    ['what one person spent outside runs', (l: Ledger) => l.outsideRuns('b'), [usd(0.02)]],
   ])('sums %s', async (_, read, expected) => {
     const ledger = await open()
     void ledger.add(entry({ cost: [yuan(0.4)] }))
     void ledger.add(entry({ kind: 'llm', cost: [usd(0.01)] }))
-    void ledger.add(entry({ kind: 'tool', cost: [usd(0.02)] }))
+    void ledger.add(entry({ kind: 'tool', cost: [usd(0.02)], account: 'b' }))
     void ledger.add(entry({ actor: 'external:b', cost: [yuan(2)] }))
     expect(read(ledger)).toEqual(expected)
     await ledger.saved()
