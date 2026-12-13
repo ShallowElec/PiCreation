@@ -41,10 +41,10 @@ import {
   type Offering,
   type Provenance,
   type Recipe,
-  type RecipeRef,
   type Result,
 } from './shared/image'
-import { pathFree, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
+import { choicesNamed, exportedMade } from './shared/exported'
+import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
 import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
@@ -102,36 +102,6 @@ function upstreamFirst(doc: ProjectDocument, nodes: string[]): string[] {
 
 /** `job` for `account`, whose keys it signs in with, when one is named. */
 const forAccount = (job: Job, account: string | undefined): Job => (account === undefined ? job : { ...job, account })
-
-/**
- * `r` of picture `p` with each model, LoRA, VAE and ControlNet that `known` does not know and whose id holds a path named
- * without it (`pathFree`); `r` itself when none is. One the picture knows no hash of comes to a name alone, and reads as
- * an import names a file it cannot find: the model by that name with a ref of it, a LoRA or VAE as a ref alone, which
- * `applyRefs` puts in place once a backend offers it. A ControlNet has no ref and keeps the name.
- */
-function pathFreeRecipe(r: Recipe, p: ImageParams, known: CurrentIds): Recipe {
-  const free = (kind: ChoiceKind, id: string) => (id && known(kind, id) === undefined ? pathFree(kind, id, p) : id)
-  const refs = [...r.refs]
-  /** Whether `id`, which `was` is now named, is a name alone, which a ref of `kind` then stands for. */
-  const toRef = (kind: RecipeRef['kind'], was: string, id: string, strength?: number) => {
-    if (id === was || refHash(id) !== undefined) return false
-    if (!refs.some((ref) => ref.kind === kind && ref.name === id))
-      refs.push({ kind, name: id, ...(strength === undefined ? {} : { strength }) })
-    return true
-  }
-  const model = free('model', r.model)
-  const loras = r.loras.flatMap((l) => {
-    const id = free('lora', l.id)
-    return toRef('lora', l.id, id, l.strength) ? [] : [id === l.id ? l : { ...l, id }]
-  })
-  const vae = free('vae', r.vae)
-  const adapter = free('control', r.control.adapter)
-  const same = loras.length === r.loras.length && loras.every((l, i) => l === r.loras[i])
-  if (same && model === r.model && vae === r.vae && adapter === r.control.adapter) return r
-  toRef('model', r.model, model)
-  const control = adapter === r.control.adapter ? r.control : { ...r.control, adapter }
-  return { ...r, model, loras, vae: toRef('vae', r.vae, vae) ? '' : vae, control, refs }
-}
 
 /** `kept`'s job as it runs: for the account that started it, which is kept once with the run, as its origin's. */
 const forRun = ({ job, origin }: KeptRun): Job => forAccount(job, origin?.account)
@@ -374,9 +344,16 @@ export class Session {
   /**
    * Puts in place, in each picture's recipe, the refs a choice of the backends `info` now answers to, as once the file
    * a reproduced or imported picture was waiting on has downloaded. It is the app's doing, not a step to undo. A picture
-   * with no refs is left as it is, and so is a model picked since.
+   * with no refs is left as it is, and so is a model picked since. A step's model and a ControlNet that an export named
+   * by its file's name alone, which no ref stands for, are named as the choice of that name (`choicesNamed`), once every
+   * backend has reported: the name may be the id of a choice a backend still starting offers, and it cannot be undone.
    */
   fillRefs(info: Offering, models: ModelEntry[]): void {
+    for (const [id, node] of this.#backends.starting() ? [] : Object.entries(this.bus.document.nodes)) {
+      const p = readImage(node)
+      const changed = p && choicesNamed(p, info, (kind) => this.#backends.steps.contribution(kind))
+      if (changed && Object.keys(changed).length) this.#system(id, changed)
+    }
     for (const [id, node] of Object.entries(this.bus.document.nodes)) {
       const recipe = readImage(node)?.recipe
       if (!recipe?.refs.length) continue
@@ -426,7 +403,8 @@ export class Session {
       const p = readImage(node)
       if (!p) continue
       const current: CurrentIds = server ? (kind, model) => known(kind, model) ?? pathFree(kind, model, p) : known
-      const renamed = (r: Recipe) => (server ? pathFreeRecipe(renamedRecipe(r, known), p, known) : renamedRecipe(r, known))
+      const kept = (kind: ChoiceKind, model: string) => known(kind, model) !== undefined
+      const renamed = (r: Recipe) => (server ? pathFreeRecipe(renamedRecipe(r, known), p, kept) : renamedRecipe(r, known))
       const recipe = p.recipe && renamed(p.recipe)
       const results = p.results.map((r) => {
         if (!r.made) return r
@@ -820,7 +798,8 @@ export class Session {
   /**
    * Stores the files one request made as results, with what they were made from, when, in how many ms and by what; a
    * cost is shared among them. A picture gets its recipe written into its file first, so a copy dragged out of the app
-   * carries it, and its asset is the file with the recipe.
+   * carries it, and its asset is the file with the recipe. That copy goes to others, so its recipe names no path
+   * (`exportedMade`); the result keeps the project's ids.
    */
   async #store(asked: Job, made: Made & { seed: number }, at: number, ms: number): Promise<Result[]> {
     // The picture's recipe follows its models' ids while the run is under way (`renameModels`), so what it made does too.
@@ -830,11 +809,10 @@ export class Session {
     const modelName = provenance?.models.find((m) => m.kind === 'model')?.name
     const meta: ExportMeta = {
       name: readImage(this.bus.document.nodes[job.node])?.name ?? '',
-      recipe: job.recipe,
+      ...exportedMade(job.recipe, provenance),
       seed: made.seed,
       ...(modelName ? { modelName } : {}),
       edits: [],
-      ...(provenance ? { provenance } : {}),
     }
     const results: Result[] = []
     for (const output of made.outputs) {

@@ -1213,6 +1213,30 @@ describe('Session', () => {
     expect(asked).toEqual(['image/png 灯塔 7', 'image/png 灯塔 8'])
   })
 
+  it('writes into a picture’s file each model by its hash or its file’s name, never by its path', async () => {
+    const written: string[] = []
+    const model = '/home/zoe7/models/juggernaut-xl.safetensors'
+    const sha256 = 'c'.repeat(64)
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      provenance: () => ({
+        app: '1.0.0',
+        backend: { id: 'diffusers', plugin: 'picreation.backend-diffusers', version: '1.0.0' },
+        models: [{ kind: 'model', id: model, name: 'Juggernaut XL', sha256 }],
+      }),
+      embed: async (_file, _mime, meta) => void written.push(JSON.stringify(meta)),
+    })
+    const id = create(params({ model, loras: [{ id: 'path:/home/zoe7/loras/ink.safetensors', strength: 1 }] }))
+    session.runs.start([id])
+    await idle()
+    expect(written).toHaveLength(2)
+    for (const meta of written) {
+      expect(meta).not.toMatch(/zoe7/)
+      expect(meta).toContain(`sha256:${sha256}`)
+      expect(meta).toContain('"name":"ink"')
+    }
+  })
+
   it('reports a run the backend refuses as failed with its reason', async () => {
     const { session, create, idle, runs } = await open()
     const id = create(params({ width: 4096, height: 4096 }))
@@ -1904,6 +1928,43 @@ describe('Session.fillRefs', () => {
     }
     session.fillRefs(runs, [diffusers])
     expect(readImage(session.bus.document.nodes[id])?.recipe).toMatchObject({ model: diffusers.id, refs: [] })
+  })
+
+  it('names a step model and a ControlNet an export named by their files’ names as the choices here, once every backend has reported', async () => {
+    const u2net = '/models/rembg/u2net.onnx'
+    const depth = 'path:/models/cn/depth.safetensors'
+    const field = { type: 'model', title: '模型', task: 'remove-background' }
+    let starting = true
+    const { session, create } = await open(APP_NODE_TYPES, {
+      ...backends,
+      starting: () => starting,
+      steps: { ...stepsOf(), contribution: () => ({ name: '抠图', settings: { model: field } }) as unknown as EditStepContribution },
+    })
+    const here: Offering = {
+      capabilities: ['text-to-image'],
+      ...none,
+      models: [
+        { ...choice('local:base', 'base'), tiers: [], backend: 'local' },
+        { id: u2net, name: 'U2Net', tiers: [], backend: 'local', capabilities: ['remove-background'] },
+      ],
+      backends: [{ id: 'local', offers: { ...none, controls: [{ id: depth, name: 'Depth', kinds: ['depth'] }] } }],
+    }
+    const { recipe, ...rest } = params({ model: 'local:base' })
+    if (!recipe) throw new Error('no recipe')
+    const id = create({
+      ...rest,
+      recipe: { ...recipe, control: { ...recipe.control, adapter: 'depth' } },
+      steps: [{ id: 's', on: true, kind: FREE, version: 1, settings: { model: 'u2net.onnx' } }],
+    })
+    const named = () => {
+      const p = readImage(session.bus.document.nodes[id])
+      return [p?.steps[0]?.settings['model'], p?.recipe?.control.adapter]
+    }
+    session.fillRefs(here, downloaded)
+    expect(named()).toEqual(['u2net.onnx', 'depth'])
+    starting = false
+    session.fillRefs(here, downloaded)
+    expect(named()).toEqual([u2net, depth])
   })
 
   it('leaves a picture without refs as it is, though a backend offers a model of its name', async () => {
