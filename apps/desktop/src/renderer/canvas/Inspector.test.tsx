@@ -602,6 +602,65 @@ it.each([
   expect(page.said()).toContain(label)
 })
 
+it.each<[string, Inspected]>([
+  ['a grid’s frame', { kind: 'frame', id: 'f', name: '网格', members: ['a', 'b', 'c'] }],
+  ['several pictures selected', { kind: 'pictures', ids: ['a', 'b', 'c'], label: '已选 3 张' }],
+])('the foot of %s with two runs queued says 排队中 and cancels exactly those two in one click', async (_, inspected) => {
+  const run = vi.spyOn(api, 'run').mockResolvedValue({} as never)
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = storeWith([picture('a'), picture('b'), picture('c')], [], offered)
+  store.set({
+    runs: new Map([
+      ['b', { node: 'b', state: 'queued', kind: 'generate' }],
+      ['c', { node: 'c', state: 'queued', kind: 'generate' }],
+    ]),
+  })
+  const cancel = vi.fn()
+  const page = mount(
+    <Inspector
+      {...{ store, inspected, picks: {}, setPicks: none, sweep: none, deselect: none }}
+      tiers={new CardTiers()}
+      actions={{ ...actions, cancel }}
+    />,
+  )
+  await page.settle()
+  const queued = page.text().includes('排队中')
+  await page.click('全部取消排队')
+  await page.settle()
+  expect({ queued, cancelled: cancel.mock.calls.flat(), ran: run.mock.calls.length }).toEqual({
+    queued: true,
+    cancelled: ['b', 'c'],
+    ran: 0,
+  })
+})
+
+const fresh = (id: string) => ({ ...picture(id), params: { ...picture(id).params, results: [] } })
+const imported = (id: string) => ({
+  ...picture(id),
+  params: { ...picture(id).params, recipe: null, steps: [{ id: 's', on: true, kind: 'test.steps:cut', version: 1, settings: {} }] },
+})
+
+it.each([
+  ['three new pictures, one generating', [fresh('a'), fresh('b'), fresh('c')], 'generate' as const, '生成中0/3'],
+  [
+    'two made pictures and an imported one running its edit steps',
+    [picture('b'), picture('c'), imported('a')],
+    'steps' as const,
+    '生成中2/3',
+  ],
+])('the foot of %s counts the done ones of all and offers no run', async (_, nodes, kind, progress) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = storeWith(nodes as ReturnType<typeof picture>[], [], offered)
+  store.set({ runs: new Map([['a', { node: 'a', state: 'running', kind, progress: 0.4 }]]) })
+  const page = mount(inspector(store, { kind: 'pictures', ids: nodes.map((n) => n.id), label: '已选 3 张' }))
+  await page.settle()
+  expect({
+    progress: page.text().includes(progress),
+    runs: page.said().filter((b) => /^(全部(重新)?生成|生成 \d)/.test(b)),
+    stop: page.said().includes('全部停止生成'),
+  }).toEqual({ progress: true, runs: [], stop: true })
+})
+
 it('a queued picture whose card holds no run button has its place in the queue and a worded 取消排队 in the foot', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('n0'), picture('n1')], [], offered)

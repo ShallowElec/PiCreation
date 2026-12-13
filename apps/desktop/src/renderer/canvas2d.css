@@ -2332,6 +2332,11 @@ body,
   display: none;
 }
 
+/* A set's run, in the estimate's place: its bar has no width of its own, so it takes the line. */
+.inspector-summary .ui-meter {
+  flex: 1;
+}
+
 /* What keeps the run from starting, as a chip that goes to its fix. */
 .inspector-summary button.card2d-warn {
   height: 24px;
