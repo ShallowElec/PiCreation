@@ -20,21 +20,26 @@ const uploadsOf = (dataDir: string): string => join(dataDir, 'uploads')
 /**
  * Unpacks the bundle at `archive` into a project of its own and opens it, as `by` asked. Reads `archive` as given:
  * `importProject` jails a path a page sends first; the kernel's own sample board is not the person's to be jailed to.
+ * The project goes into `by`'s own projects folder: on a server this kernel's is its project's owner's, which a person
+ * the project is shared with may not write to, and whose projects the new one would be listed and charged as.
  */
 export async function unpackProject(
   {
     workspace,
+    persons,
     openProject,
     backends,
     plugins,
     library,
-  }: Pick<KernelParts, 'workspace' | 'openProject' | 'backends' | 'plugins' | 'library'>,
+  }: Pick<KernelParts, 'workspace' | 'persons' | 'openProject' | 'backends' | 'plugins' | 'library'>,
   archive: string,
   by: CallContext,
 ): Promise<ImportReport> {
-  const { dir, name, document, manifest } = await unpackBundle(archive, workspace.projects, (base) => workspace.freeName(base))
+  const account = accountOf(by.principal)
+  const folder = await jailed(by.principal, workspace.projectsOf(persons.get(account), by.principal?.root))
+  const { dir, name, document, manifest } = await unpackBundle(archive, folder, (base) => workspace.freeName(base, folder))
   const opened = await openProject(dir, name, by)
-  const info = backends.info(accountOf(by.principal))
+  const info = backends.info(account)
   const found = plugins.info().plugins
   return {
     dir,

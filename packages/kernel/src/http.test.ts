@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { NodeRecord } from '@picreation/core'
@@ -25,6 +25,7 @@ import {
   type ContributionsState,
   type LogBatch,
   type LogState,
+  type ImportReport,
   type PersonNews,
   type ProjectSummary,
   type Session,
@@ -1349,6 +1350,15 @@ describe('a gateway naming the person a request is for', () => {
         if (report.type !== 'ask') return
         const { ask } = report
         asked.push(ask)
+        if (ask.op === 'open') {
+          // As the gateway registers a folder only in the person's own folder, as theirs (`Lifecycle`).
+          const theirs = !relative(join(dir, ask.account), ask.dir).startsWith('..')
+          if (theirs) indexed.set(ask.account, [...(indexed.get(ask.account) ?? []), ask.dir])
+          const answer = theirs
+            ? { value: { navigate: '/p/fedcba9876543210/' } }
+            : { error: { code: 'refused' as const, message: OUTSIDE_ERROR.error } }
+          return void queueMicrotask(() => push({ type: 'answer', id: report.id, ...answer }))
+        }
         const value =
           ask.op === 'person'
             ? (people.get(ask.account) ?? {})
@@ -1364,6 +1374,8 @@ describe('a gateway naming the person a request is for', () => {
       (listener) => listeners.push(listener),
     )
     const dirOf = () => join(dir, 'gateway-projects', '海边')
+    /** The sample board the app came with, outside every person's folder. */
+    const sampleOf = () => join(dir, 'sample.picreation')
     beforeAll(async () => {
       project = await createKernel({
         dataDir: join(dir, 'gateway-data'),
@@ -1374,6 +1386,7 @@ describe('a gateway naming the person a request is for', () => {
         vaultKey: join(dir, 'gateway-vault.key'),
         project: dirOf(),
         gateway,
+        sampleBoard: sampleOf(),
       })
       served = await serve(project, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
     })
@@ -1556,6 +1569,39 @@ describe('a gateway naming the person a request is for', () => {
       // The open project lies in `gateway-projects`, which is the folder of the account of that name.
       const { status } = await at(served.url, TOKEN, person('gateway-projects', [...ROLES.member]), 'renameProject', '海报')
       expect([status, asked.at(-1)]).toEqual([200, { op: 'renamed', name: '海报' }])
+    })
+
+    it('makes the projects a member imports or opens the sample as in their own folder, and lists them as theirs alone', async () => {
+      const b = person('b', [...ROLES.member], 'laptop', { granted: [dirOf()], projectOwner: '阿明' })
+      const a = person('gateway-projects', [...ROLES.member])
+      const listed = async (header: string) =>
+        ((await at(served.url, TOKEN, header, 'listProjects')).body as ProjectSummary[]).map((p) => p.dir)
+      const tree = (folder: string) => readdir(folder, { recursive: true })
+      await mkdir(join(dir, 'b'), { recursive: true })
+      const [ownersBefore, aBefore] = [await tree(join(dir, 'gateway-projects')), await listed(a)]
+      const exported = (await at(served.url, TOKEN, b, 'exportProject', { folder: '.' })).body as { path: string }
+      await copyFile(join(dir, 'b', exported.path), sampleOf())
+      const imported = await at(served.url, TOKEN, b, 'importProject', { path: exported.path })
+      const sample = await at(served.url, TOKEN, b, 'openSampleBoard')
+      const inTheirs = expect.stringMatching(/^\.\/projects\/[^/]+$/)
+      expect([imported.status, sample.status, imported.body, sample.body]).toEqual([
+        200,
+        200,
+        expect.objectContaining({ dir: inTheirs }),
+        expect.objectContaining({ dir: inTheirs }),
+      ])
+      const made = [imported.body, sample.body].map((report) => (report as ImportReport).dir)
+      // With its links followed, as the kernel holds the folder to the person's own (`jailed`).
+      const home = await realpath(join(dir, 'b'))
+      expect(asked.filter((ask) => ask.op === 'open')).toEqual(made.map((at) => ({ op: 'open', account: 'b', dir: join(home, at) })))
+      expect(await listed(b)).toEqual(expect.arrayContaining(made))
+      expect([await tree(join(dir, 'gateway-projects')), await listed(a)]).toEqual([ownersBefore, aBefore])
+    })
+
+    it('has the gateway make a new project in their own folder for a member the open project is shared with', async () => {
+      const b = person('b', [...ROLES.member], 'laptop', { granted: [dirOf()], projectOwner: '阿明' })
+      const { status } = await at(served.url, TOKEN, b, 'newProject')
+      expect([status, asked.at(-1)]).toEqual([200, { op: 'create', account: 'b' }])
     })
 
     it('tells its pages why the project closed when the gateway stops it', async () => {
