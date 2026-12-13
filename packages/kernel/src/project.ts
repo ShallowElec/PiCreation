@@ -159,13 +159,12 @@ export class Project {
     return project
   }
 
-  /** The file of asset `id` of the project in `dir`, in its assets or else in its trash; null when it has none. */
-  static async findAsset(dir: string, id: string): Promise<string | null> {
-    if (!ASSET_ID.test(id)) return null
-    const path = join(dir, ASSETS, id)
-    if (await exists(path)) return path
-    const batch = (await trashedIn(dir)).get(id)
-    return batch === undefined ? null : join(dir, TRASH, batch, id)
+  /** The file of each asset of the project in `dir`, by id: in its assets, else in its own trash. */
+  static async assetsIn(dir: string): Promise<Map<string, string>> {
+    const found = new Map<string, string>()
+    for (const [id, batch] of await trashedIn(dir)) found.set(id, join(dir, TRASH, batch, id))
+    for (const name of await namesIn(join(dir, ASSETS))) if (ASSET_ID.test(name)) found.set(name, join(dir, ASSETS, name))
+    return found
   }
 
   /**

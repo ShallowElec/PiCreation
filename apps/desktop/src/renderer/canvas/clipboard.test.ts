@@ -9,7 +9,6 @@ import { intersects } from './geometry'
 const file = (c: string, ext = 'png') => `${c.repeat(64)}.${ext}`
 const copied = (params: Record<string, unknown>): Copied => ({
   kind: 'picreation/pictures',
-  project: '/elsewhere',
   nodes: [{ key: 'a', type: 'image', position: { x: 0, y: 0 }, params }],
   edges: [],
 })
@@ -41,6 +40,22 @@ describe('the files a copied picture brings along', () => {
   ])('include %s', (_, params, files) => {
     expect(assetsOf(copied(params)).sort()).toEqual(files.sort())
   })
+
+  it('leave out what a plugin’s card names a file by that is no asset id, so the others still come along', () => {
+    const board: Copied = {
+      kind: 'picreation/pictures',
+      nodes: [
+        {
+          key: 'b',
+          type: 'acme.boards:board',
+          position: { x: 0, y: 0 },
+          params: { results: [{ asset: 'cover.png', poster: '../x.png' }, { asset: file('a') }] },
+        },
+      ],
+      edges: [],
+    }
+    expect(assetsOf(board)).toEqual([file('a')])
+  })
 })
 
 /** Picture `p`, described as 旧的描述 in its own recipe and 雾中灯塔 by text `t`, with values of a plugin's recipe field. */
@@ -58,7 +73,7 @@ function described(): ProjectDocument {
 }
 const PLUGINS = { 'acme.style': { style: 'ink' } }
 const copiedRecipe = (ids: string[]) =>
-  (copy(described(), ids, '/here', () => undefined)?.nodes.find((n) => n.key === 'p')?.params as ImageParams).recipe
+  (copy(described(), ids, () => undefined)?.nodes.find((n) => n.key === 'p')?.params as ImageParams).recipe
 
 it.each([
   ['without the text keeps the text’s description in its own recipe', ['p'], '雾中灯塔'],
@@ -109,11 +124,13 @@ describe('a copied picture’s models', () => {
     }
     return { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } as unknown as ProjectDocument
   }
-  const copiedParams = () => copy(pathed(), ['p'], '/here', fields)?.nodes[0]?.params as ImageParams
+  const copiedParams = () => copy(pathed(), ['p'], fields)?.nodes[0]?.params as ImageParams
 
-  it('are named by their hash or their file’s name, never by a path', () => {
-    const text = JSON.stringify(copiedParams())
+  it('are named by their hash or their file’s name, and the copied text names no path', () => {
+    const text = JSON.stringify(copy(pathed(), ['p'], fields))
     expect(text).not.toMatch(/zoe7/)
+    // No string starts with a path, alone or after an id's prefix: not the models', nor the project folder's.
+    expect(text).not.toMatch(/"(?:[a-z][\w+.-]*:)?(?:\/(?!\/)|~[\\/]|[a-z]:\\\\)/i)
     expect(text).toContain(`sha256:${sha256}`)
     expect(text).toContain('"ink"')
   })
@@ -129,7 +146,7 @@ describe('a copied picture’s models', () => {
       runsOn: {},
       backends: [{ id: 'b', name: 'B', plugin: 'acme.b', ready: true, offers }],
     } as unknown as BackendInfo
-    const pasted = namedHere(copy(pathed(), ['p'], '/here', fields)?.nodes ?? [], here, fields)[0]?.params as ImageParams
+    const pasted = namedHere(copy(pathed(), ['p'], fields)?.nodes ?? [], here, fields)[0]?.params as ImageParams
     expect([pasted.steps[0]?.settings['model'], pasted.recipe?.control.adapter]).toEqual([step, control])
     expect(stepChain(pasted).map((link) => link.fresh)).toEqual([true])
   })

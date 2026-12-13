@@ -2,7 +2,8 @@
  * Pictures on the clipboard: what ⌘C puts there and ⌘V reads back, as JSON text, so a copy survives switching
  * projects. The connections among the copied pictures go with them; connections to pictures left behind do not, so a
  * picture copied without the text that gives it its description carries that description in its own recipe instead.
- * The text can be pasted anywhere, so its models are named by hash or name, not by path (`pathFreeChanges`).
+ * The text can be pasted anywhere, so it names no path: its models by hash or name (`pathFreeChanges`), and not the
+ * project it was copied from, whose files a paste finds by their hashes among the person's projects.
  */
 import type { ProjectDocument } from '@picreation/core'
 import { choicesNamed, pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
@@ -12,19 +13,16 @@ import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
 
 export interface Copied {
   kind: 'picreation/pictures'
-  /** The project folder the pictures' files are in. */
-  project: string
   nodes: { key: string; type: string; position: Point; params: Record<string, unknown> }[]
   edges: { from: string; to: string; port: string; fromPort: string }[]
 }
 
 /** The cards of `ids` as copied, `fields` giving each edit step kind's settings. */
-export function copy(doc: ProjectDocument, ids: Iterable<string>, project: string, fields: StepFields): Copied | null {
+export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFields): Copied | null {
   const chosen = new Set([...ids].filter((id) => doc.nodes[id]))
   if (chosen.size === 0) return null
   return {
     kind: 'picreation/pictures',
-    project,
     nodes: [...chosen].flatMap((id) => {
       const node = doc.nodes[id]
       if (!node) return []
@@ -84,7 +82,8 @@ export function assetsOf(copied: Copied): string[] {
   const found = new Set<string>()
   // A video's poster is a file of its own beside the video.
   const add = (m: { asset?: unknown; poster?: unknown }) => {
-    for (const v of [m.asset, m.poster]) if (typeof v === 'string') found.add(v)
+    // A plugin's node type keeps params nothing checks, and the kernel refuses a paste naming anything but asset ids.
+    for (const v of [m.asset, m.poster]) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   for (const n of copied.nodes) {
     const results = (n.params as { results?: { asset?: unknown; poster?: unknown }[] }).results ?? []

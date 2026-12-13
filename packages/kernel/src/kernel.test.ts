@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -651,14 +651,48 @@ describe('unused files', () => {
     expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(png(1)))
   })
 
-  it("copies a picture pasted from another project out of that project's trash", async () => {
+  it("copies a picture pasted from another of the person's projects out of that project's trash", async () => {
     const bytes = png(9)
     const asset = `${createHash('sha256').update(bytes).digest('hex')}.png`
-    const other = join(dir, 'other')
+    const other = join(dir, 'projects', 'other')
     await mkdir(join(other, 'trash', '20261101000000'), { recursive: true })
     await writeFile(join(other, 'trash', '20261101000000', asset), bytes)
-    expect(await kernel.adoptAssets(other, [asset])).toEqual([])
+    expect(await kernel.adoptAssets([asset])).toEqual([])
     expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(bytes))
+  })
+
+  it('brings a pasted video over from another project', async () => {
+    // An MP4's first box: its size, then `ftyp`.
+    const bytes = Uint8Array.of(0, 0, 0, 0x18, ...Buffer.from('ftypisom'), 0, 0, 2, 0)
+    const asset = `${createHash('sha256').update(bytes).digest('hex')}.mp4`
+    await mkdir(join(dir, 'projects', 'clips', 'assets'), { recursive: true })
+    await writeFile(join(dir, 'projects', 'clips', 'assets', asset), bytes)
+    expect(await kernel.adoptAssets([asset])).toEqual([])
+    expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(bytes))
+  })
+
+  it('counts a pasted picture as missing when the file under its name is not it', async () => {
+    const asset = `${createHash('sha256').update(png(7)).digest('hex')}.png`
+    await mkdir(join(dir, 'projects', 'changed', 'assets'), { recursive: true })
+    await writeFile(join(dir, 'projects', 'changed', 'assets', asset), png(6))
+    expect(await kernel.adoptAssets([asset])).toEqual([asset])
+  })
+
+  it('finds a pasted picture past a project it cannot read', async () => {
+    const bytes = png(5)
+    const asset = `${createHash('sha256').update(bytes).digest('hex')}.png`
+    const locked = join(dir, 'projects', 'locked', 'assets')
+    await mkdir(locked, { recursive: true })
+    await mkdir(join(dir, 'projects', 'open', 'assets'), { recursive: true })
+    await writeFile(join(dir, 'projects', 'open', 'assets', asset), bytes)
+    await chmod(locked, 0)
+    // One found nowhere keeps the search going through every project, the locked one too, whatever order they come in.
+    const absent = `${'0'.repeat(64)}.png`
+    try {
+      expect(await kernel.adoptAssets([asset, absent])).toEqual([absent])
+    } finally {
+      await chmod(locked, 0o755)
+    }
   })
 })
 

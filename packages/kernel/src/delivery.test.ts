@@ -505,6 +505,8 @@ describe('what leaves the project for others', () => {
     expect(text).not.toMatch(/zoe7/)
     expect(text).toContain(model)
     expect(text).toContain('ink')
+    // A hashed id holds no path, so it leaves as it is.
+    expect(text).toContain(`sha256:${'d'.repeat(64)}`)
   })
 
   it('a recipe file brings a model back by its hash on a machine that keeps the file in another folder', async () => {

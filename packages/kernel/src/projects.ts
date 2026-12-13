@@ -215,6 +215,19 @@ export class Projects {
     return listed.sort((a, b) => (a.opened ?? Infinity) - (b.opened ?? Infinity) || b.modified - a.modified)
   }
 
+  /**
+   * The folders of the person's projects, the open one first, then those they opened last, then the rest of the
+   * projects folder; on a server, the gateway's index of theirs.
+   */
+  async folders(account: string): Promise<string[]> {
+    const open = this.#open()
+    const { gateway } = this.#o
+    const listed = gateway
+      ? (await gateway.ask('list', { account })).map((p) => p.dir)
+      : [...this.#recent(account), ...(await this.#inFolder())]
+    return [...new Set([...(open === null ? [] : [open]), ...listed])]
+  }
+
   /** The project folders in the projects folder. */
   async #inFolder(): Promise<string[]> {
     const entries = await readdir(this.#projects, { withFileTypes: true }).catch((error: unknown) => {

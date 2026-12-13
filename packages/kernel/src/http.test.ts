@@ -1100,7 +1100,6 @@ describe('a gateway naming the person a request is for', () => {
   const outside = join(tmpdir(), 'elsewhere')
   /** Every call that takes a path on the kernel's machine, with that path outside the person's folder. */
   const PATH_CALLS: [string, keyof typeof CALLS, unknown[]][] = [
-    ['adoptAssets', 'adoptAssets', [outside, []]],
     [
       'exportPictures',
       'exportPictures',
@@ -1136,6 +1135,37 @@ describe('a gateway naming the person a request is for', () => {
   it.each(PATH_CALLS)('keeps the person to their own folder in %s', async (_, name, args) => {
     const { status, body } = await at(gated.url, TOKEN, person('小明', [...ROLES.owner]), name, ...args)
     expect([status, (body as { error: string }).error]).toEqual([422, '只能使用你自己的文件夹'])
+  })
+
+  it.each([
+    ['finds it in a project shared with them, even one they may only view', 'shared', 'file', [] as string[]],
+    ['does not look in a project outside their folder that is not shared with them', 'unshared', 'file', ['the asset']],
+    ['does not follow a link in a shared project to the owner’s file', 'shared', 'link', ['the asset']],
+  ])('of the pictures a person pastes, %s', async (_, sharing, kind, missing) => {
+    // Bytes of their own for each row, so a picture one row brought over is not already in the open project.
+    const bytes = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: { r: missing.length, g: kind.length, b: sharing.length } },
+    })
+      .png()
+      .toBuffer()
+    const asset = `${createHash('sha256').update(bytes).digest('hex')}.png`
+    const project = join(dir, 'projects', `paste-${sharing}-${kind}`)
+    const owners = join(dir, 'owners-files')
+    await mkdir(join(project, 'assets'), { recursive: true })
+    await mkdir(owners, { recursive: true })
+    try {
+      if (kind === 'file') await writeFile(join(project, 'assets', asset), bytes)
+      else {
+        await writeFile(join(owners, asset), bytes)
+        await symlink(join(owners, asset), join(project, 'assets', asset))
+      }
+      const granted = sharing === 'shared' ? { granted: [project] } : {}
+      const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.owner], 'laptop', granted), 'adoptAssets', [asset])
+      expect(body).toEqual(missing.map(() => asset))
+    } finally {
+      await rm(project, { recursive: true, force: true })
+      await rm(owners, { recursive: true, force: true })
+    }
   })
 
   it('has every call that takes a path keep the person to their own folder', () => {
@@ -1514,8 +1544,31 @@ describe('a gateway naming the person a request is for', () => {
     })
 
     it.each([
-      ['opens a picture of a project shared with them', 'adoptAssets', ['../gateway-projects/海边', []], 200, []],
-      ['is refused one of a project not shared with them', 'adoptAssets', ['../gateway-projects/山间', []], 422, OUTSIDE_ERROR],
+      ['finds it in a project shared with them', '港口', [] as string[]],
+      ['does not look in one not shared with them, though the gateway lists it', '溪谷', ['the asset']],
+    ])('of the pictures a member pastes, from a folder above their own, %s', async (_, name, missing) => {
+      // Bytes of their own for each row, so a picture one row brought over is not already in the open project.
+      const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 9, g: missing.length, b: 3 } } })
+        .png()
+        .toBuffer()
+      const asset = `${createHash('sha256').update(bytes).digest('hex')}.png`
+      const other = join(dir, 'gateway-projects', name)
+      const before = indexed.get('b')
+      await mkdir(join(other, 'assets'), { recursive: true })
+      try {
+        await writeFile(join(other, 'assets', asset), bytes)
+        indexed.set('b', [other])
+        const shared = { granted: [dirOf(), join(dir, 'gateway-projects', '港口')] }
+        const { body } = await at(served.url, TOKEN, person('b', [...ROLES.member], 'laptop', shared), 'adoptAssets', [asset])
+        expect(body).toEqual(missing.map(() => asset))
+      } finally {
+        if (before === undefined) indexed.delete('b')
+        else indexed.set('b', before)
+        await rm(other, { recursive: true, force: true })
+      }
+    })
+
+    it.each([
       [
         'is refused writing into a project shared with them',
         'exportPictures',

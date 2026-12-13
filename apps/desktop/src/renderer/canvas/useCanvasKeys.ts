@@ -344,7 +344,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     // Pictures go to the clipboard as text, so a copy can be pasted into another project.
     copy: (e, cut) => {
       if (view.open || projects.shown) return
-      const copied = copy(doc, selected, store.state.project.dir, stepFieldsOf(store.state.contributions.entries))
+      const copied = copy(doc, selected, stepFieldsOf(store.state.contributions.entries))
       if (!copied || !e.clipboardData) return
       e.preventDefault()
       const text = JSON.stringify(copied)

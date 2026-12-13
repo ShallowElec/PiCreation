@@ -269,14 +269,12 @@ export async function setRecipes(store: Store, changes: { id: string; recipe: Re
  * over first. Returns the new pictures' ids.
  */
 export async function paste(store: Store, copied: Copied, at: { x: number; y: number }): Promise<string[]> {
-  if (copied.project !== store.state.project.dir) {
-    const missing = await api.adoptAssets(copied.project, assetsOf(copied)).catch((error: unknown) => {
-      failed(error)
-      return null
-    })
-    if (missing === null) return []
-    if (missing.length) toast(`有 ${missing.length} 张图在原来的项目里找不到了，粘贴过来会是空的`)
-  }
+  const missing = await api.adoptAssets(assetsOf(copied)).catch((error: unknown) => {
+    failed(error)
+    return null
+  })
+  if (missing === null) return []
+  if (missing.length) toast(`有 ${missing.length} 张图在原来的项目里找不到了，粘贴过来会是空的`)
   const nodes = namedHere(
     placed(copied, at, cardRects(store.state.doc)),
     store.state.backend,
