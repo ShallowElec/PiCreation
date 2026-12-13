@@ -249,26 +249,32 @@ test('a platform’s key field on the first-run map shows the focus ring when Ta
   }
 })
 
-test('at three ways a row a refused key’s row on the first-run map, its field closed, stays on one line', async () => {
+test('at three ways a row a refused key’s row on the first-run map stays on one line, its field open by itself and closed', async () => {
   const platforms = fileURLToPath(new URL('./fixtures/platforms', import.meta.url))
   const { app, window, map } = await smallFirstRun({ PICREATION_PLUGIN_DIRS: platforms }, [1596, 971])
   try {
     const cloud = map.getByRole('region', { name: '用云端' })
     await cloud.getByRole('button', { name: /更多平台/ }).click()
     const platform = cloud.locator('.first-run-platform', { hasText: '测试平台' })
-    // The fixture's platform refuses any key that does not start with good-. A refused key opens its field, which 取消
-    // closes, leaving the name, 密钥无效, 更换密钥, 清除密钥 and 获取密钥 in a card about 370 px wide.
-    await platform.getByLabel('测试平台的API 密钥').fill('bad-0123456789')
-    await window.keyboard.press('Enter')
-    await expect(platform.getByText('密钥无效', { exact: true })).toBeVisible()
-    await platform.getByRole('button', { name: '取消' }).click()
-    await expect(platform.getByRole('button', { name: '更换密钥' })).toBeVisible()
     const middle = async (part: Locator) => {
       const box = (await part.boundingBox())!
       return box.y + box.height / 2
     }
-    const name = await middle(platform.locator('.first-run-name'))
-    expect(Math.abs((await middle(platform.locator('.first-run-row-end'))) - name)).toBeLessThan(2)
+    const offLine = async () =>
+      Math.abs((await middle(platform.locator('.first-run-row-end'))) - (await middle(platform.locator('.first-run-name'))))
+    // The fixture's platform refuses any key that does not start with good-. A refused key opens its field by itself,
+    // beside the name, 密钥无效 and 获取密钥, in a card about 370 px wide.
+    const field = platform.getByLabel('测试平台的API 密钥')
+    await field.fill('bad-0123456789')
+    await window.keyboard.press('Enter')
+    await expect(platform.getByText('密钥无效', { exact: true })).toBeVisible()
+    await expect(platform.getByRole('button', { name: '取消' })).toHaveCount(0)
+    expect(await offLine()).toBeLessThan(2)
+    // Typed in, the field offers 取消, which closes it, leaving 更换密钥 and 清除密钥 beside the name and 密钥无效.
+    await field.fill('x')
+    await platform.getByRole('button', { name: '取消' }).click()
+    await expect(platform.getByRole('button', { name: '更换密钥' })).toBeVisible()
+    expect(await offLine()).toBeLessThan(2)
   } finally {
     await app.close()
   }
