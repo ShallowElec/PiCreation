@@ -69,6 +69,7 @@ import { createServer as createSecureServer, type Server as SecureServer } from 
 import type { AddressInfo } from 'node:net'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { acceptsAdmin } from './admin'
+import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import { BUNDLE_LIMIT } from './bundle'
 import { codePage } from './codePage'
@@ -630,6 +631,7 @@ export async function serve(
     // A first line, so the page's EventSource opens now rather than at the first event.
     res.write(': connected\n\n')
     const hearer = { principal, client: client ?? undefined }
+    const own = ownFolder(principal)
     const stops = CHANNELS.filter((channel) => principal.scopes.includes(EVENTS[channel].scope)).map((channel) =>
       kernel.on(
         channel,
@@ -642,7 +644,7 @@ export async function serve(
             : channel === 'update' && principal.kind !== 'owner'
               ? { ...(payload as Update), history: kernel.historyOf(principal) }
               : payload
-          res.write(`event: ${channel}\ndata: ${JSON.stringify(shown)}\n\n`)
+          res.write(`event: ${channel}\ndata: ${JSON.stringify(own ? shownEvent(own, channel, shown) : shown)}\n\n`)
         },
         principal,
       ),

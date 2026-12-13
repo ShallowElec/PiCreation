@@ -54,6 +54,7 @@ import { GatewayPersons, PrefsPersons } from './person'
 import { personalViews, type Personal } from './personal'
 import type { GatewayLink } from './gatewayLink'
 import type { KernelParts } from './parts'
+import { givenArgs, ownFolder, shownError, shownResult } from './ownFolder'
 import { Grants } from './permissions'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { personalCredentials, PluginManager } from './pluginManager'
@@ -1356,6 +1357,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
           { clients: workerClients, queue, requests: requested, files },
         )
       : dispatch
+  // A member's page names paths from their own folder, and is answered so (`ownFolder.ts`).
+  const answerPage = async (name: string, args: unknown, ctx: CallContext): Promise<unknown> => {
+    const own = ownFolder(ctx.principal)
+    if (!own) return answer(name, args, ctx)
+    try {
+      return shownResult(own, name, await answer(name, givenArgs(own, name, args), ctx))
+    } catch (error) {
+      throw shownError(own, error)
+    }
+  }
   const admin = bindCalls(
     ADMIN_CALLS,
     adminRoutes(
@@ -1385,7 +1396,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     files,
     jobs,
     workerClients,
-    dispatch: answer,
+    dispatch: answerPage,
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),
     uploadPluginArchive: (body, principal) => {

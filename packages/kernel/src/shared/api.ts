@@ -708,7 +708,10 @@ export type SaveState = { state: 'saving' | 'saved' } | { state: 'failed'; reaso
 /** A page is always the person at the keyboard; the kernel fills in the actor. */
 export type Request = Omit<Invocation, 'actor' | 'turn' | 'account'>
 
-/** A folder or file on the kernel's machine, by its absolute path, which a page cannot build itself. */
+/**
+ * A folder or file on the kernel's machine, by its absolute path, which a page cannot build itself; a member's page on a
+ * server gets it from their own folder (`ownFolder.ts`).
+ */
 export interface Place {
   name: string
   path: string
@@ -721,7 +724,7 @@ export interface FolderEntry extends Place {
 }
 
 export interface Folder {
-  /** The folder, as an absolute path. */
+  /** The folder, as an absolute path (from their own folder for a member on a server). */
   path: string
   /** The folders from the top of its drive down to it, itself last. */
   trail: Place[]

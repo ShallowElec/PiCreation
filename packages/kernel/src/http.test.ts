@@ -979,7 +979,7 @@ describe('tokens and their scopes', () => {
 
 describe('a gateway naming the person a request is for', () => {
   // A header carries bytes, so a name in it is written with JSON's escapes.
-  const person = (account: string, scopes: Scope[], device = 'laptop', more: { projectOwner?: string } = {}) =>
+  const person = (account: string, scopes: Scope[], device = 'laptop', more: { projectOwner?: string; granted?: string[] } = {}) =>
     JSON.stringify({
       device: { id: device, name: device, kind: 'browser' },
       account: { id: account, name: account },
@@ -1041,11 +1041,57 @@ describe('a gateway naming the person a request is for', () => {
   })
 
   it('keeps the person to their own folder', async () => {
-    const outside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', tmpdir())
+    const outside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', '../小红')
+    await mkdir(join(dir, '小明'), { recursive: true })
+    const inside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', '.')
+    expect([outside.status, (outside.body as { error: string }).error, inside.status]).toEqual([422, '只能使用你自己的文件夹', 200])
+  })
+
+  it('names the paths of a member’s own folder from it, both ways', async () => {
+    await mkdir(join(dir, '小明', 'projects', '海报'), { recursive: true })
+    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', 'projects')
+    expect(body).toMatchObject({
+      path: './projects',
+      trail: [{ name: '我的文件夹', path: '.' }, { path: './projects' }],
+      entries: [{ name: '海报', path: './projects/海报' }],
+    })
+  })
+
+  it.each([
+    ['a step up out of it', () => '../x'],
+    ['an absolute path, even of their own folder', () => join(dir, '小明')],
+    ['a link out of it', () => 'away'],
+  ])('refuses a member %s, without a path in why', async (_, path) => {
+    await mkdir(join(dir, '小明'), { recursive: true })
+    await symlink(tmpdir(), join(dir, '小明', 'away')).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    })
+    const { status, body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', path())
+    expect([status, body]).toEqual([422, { code: 'refused', error: '只能使用你自己的文件夹' }])
+  })
+
+  it('tells a member their folder and where their new projects go from that folder', async () => {
+    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'session')
+    expect([(body as Session).principal.root, (body as Session).app.projects]).toEqual(['.', './projects'])
+  })
+
+  it('names a path of a member’s own folder from it in the words of a failure', async () => {
+    await mkdir(join(dir, '小明'), { recursive: true })
+    await writeFile(join(dir, '小明', 'note.txt'), '')
+    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', 'note.txt')
+    const { error } = body as { error: string }
+    expect([error.includes('./note.txt'), error.includes(dir)]).toEqual([true, false])
+  })
+
+  it.each([
+    ['the owner of a single-user kernel', null],
+    ['a server’s owner, who runs the machine', 'owner'],
+  ] as const)('names paths whole to %s', async (_, who) => {
     const own = join(dir, '小明')
     await mkdir(own, { recursive: true })
-    const inside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', own)
-    expect([outside.status, (outside.body as { error: string }).error, inside.status]).toEqual([422, '只能使用你自己的文件夹', 200])
+    const header = who === null ? null : person('小明', [...ROLES.owner])
+    const { body } = await at(who === null ? `${base}/` : gated.url, TOKEN, header, 'listFolder', own)
+    expect((body as { path: string }).path).toBe(own)
   })
 
   const outside = join(tmpdir(), 'elsewhere')
@@ -1100,7 +1146,7 @@ describe('a gateway naming the person a request is for', () => {
 
   it('starts the person browsing in their own folder', async () => {
     const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'folderRoots')
-    expect(body).toEqual([{ name: '我的文件夹', path: join(dir, '小明') }])
+    expect(body).toEqual([{ name: '我的文件夹', path: '.' }])
   })
 
   it('keeps each person’s preferences their own', async () => {
@@ -1365,15 +1411,23 @@ describe('a gateway naming the person a request is for', () => {
     })
 
     it('has the gateway make a new project and answers its page, keeping its own project open', async () => {
-      const { status, body } = await at(served.url, TOKEN, person('a', [...ROLES.member]), 'newProject')
-      expect([status, body, asked.at(-1)]).toEqual([200, { navigate: '/p/0123456789abcdef/' }, { op: 'create', account: 'a' }])
-      expect(((await at(served.url, TOKEN, person('a', [...ROLES.member]), 'session')).body as Session).project.dir).toBe(dirOf())
+      // The open project lies in `gateway-projects`, which is the folder of the account of that name.
+      const owner = person('gateway-projects', [...ROLES.member])
+      const { status, body } = await at(served.url, TOKEN, owner, 'newProject')
+      expect([status, body, asked.at(-1)]).toEqual([
+        200,
+        { navigate: '/p/0123456789abcdef/' },
+        { op: 'create', account: 'gateway-projects' },
+      ])
+      expect(((await at(served.url, TOKEN, owner, 'session')).body as Session).project.dir).toBe('./海边')
     })
 
     it('has the gateway take a project removed from the list off its index, which the library lists from', async () => {
-      const other = join(dir, 'gateway-projects', '山间')
-      const { status } = await at(served.url, TOKEN, person('a', [...ROLES.member]), 'forgetProject', other)
-      expect([status, asked.at(-1)]).toEqual([200, { op: 'forget', account: 'a', dir: other }])
+      const { status } = await at(served.url, TOKEN, person('gateway-projects', [...ROLES.member]), 'forgetProject', './山间')
+      expect([status, asked.at(-1)]).toEqual([
+        200,
+        { op: 'forget', account: 'gateway-projects', dir: join(dir, 'gateway-projects', '山间') },
+      ])
     })
 
     it('renames its project for the gateway, so its next save keeps the name', async () => {
@@ -1424,9 +1478,9 @@ describe('a gateway naming the person a request is for', () => {
       }
     })
 
-    it('lists the projects shared with a person with their owner’s name', async () => {
-      const { body } = await at(served.url, TOKEN, person('b', [...ROLES.member]), 'listProjects')
-      expect(body).toContainEqual(expect.objectContaining({ dir: dirOf(), owner: '阿明' }))
+    it('lists the projects shared with a person with their owner’s name, from the person’s own folder', async () => {
+      const { body } = await at(served.url, TOKEN, person('b', [...ROLES.member], 'laptop', { granted: [dirOf()] }), 'listProjects')
+      expect(body).toContainEqual(expect.objectContaining({ dir: '../gateway-projects/海边', owner: '阿明' }))
     })
 
     /** Person `b`, whom 阿明 shared the open project with. */

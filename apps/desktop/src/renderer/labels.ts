@@ -94,8 +94,9 @@ export const dateTime = (time: number | string): string => new Date(time).toLoca
 
 /**
  * A path on the kernel's machine as the page shows it. On a server, one inside the person's folder `root` starts at
- * 我的文件夹; any other shows only its last folder, as the rest would show how the server is laid out. Calls still take
- * the path itself.
+ * 我的文件夹; any other shows only its last folder, as the rest would show how the server is laid out. A member is sent
+ * their paths from that folder already, `root` being `.` and a path in it `./…` (`ownFolder.ts`), the server's owner
+ * whole. Calls still take the path itself.
  */
 export function shownPath(path: string, root: string | undefined): string {
   if (!root || !path) return path

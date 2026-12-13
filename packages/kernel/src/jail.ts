@@ -9,7 +9,7 @@ import { PERSON_FILES } from './secrets'
 import type { Principal } from './shared/auth'
 import { KernelError } from './shared/rpc'
 
-const OUTSIDE = '只能使用你自己的文件夹'
+export const OUTSIDE = '只能使用你自己的文件夹'
 
 const missing = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
