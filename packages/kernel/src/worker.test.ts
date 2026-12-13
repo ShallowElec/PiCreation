@@ -16,6 +16,7 @@ import { GatewayLink } from './gatewayLink'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { extract } from './extract'
+import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import { CHANNELS, EVENTS, type BackendInfo, type ServerInfo, type Session } from './shared/api'
 import { defaultRecipe, IMAGE, readImage } from './shared/image'
@@ -1293,7 +1294,7 @@ it('tells a member’s page of no model folder, though the kernel has a data fol
 })
 
 it(
-  'lets no path of the server’s reach a member’s page that runs a workflow with a VAE and a ControlNet, nor an export of theirs',
+  'lets no path of the server’s reach a member’s page that runs a workflow with a VAE and a ControlNet, nor an export of theirs, not even of their own folder',
   // A worker, its plugin's process and a kernel on it start one after the other.
   { timeout: 30_000 },
   async () => {
@@ -1336,13 +1337,15 @@ it(
       const as = { principal: member, client: 'tab-m' }
       // Each channel as the member's event stream sends it (`http.ts`).
       const heard: unknown[] = []
+      const folder = ownFolder(member)
       for (const channel of CHANNELS.filter((c) => member.scopes.includes(EVENTS[c].scope)))
         stops.push(
           on.on(
             channel,
             (payload) => {
               if (!isFor(channel, payload, member)) return
-              heard.push(isPersonChannel(channel) ? on.personal(channel, payload as never, as) : payload)
+              const shown = isPersonChannel(channel) ? on.personal(channel, payload as never, as) : payload
+              heard.push(folder ? shownEvent(folder, channel, shown) : shown)
             },
             member,
           ),
@@ -1394,8 +1397,9 @@ it(
         },
         { timeout: 20_000 },
       )
-      const { path } = (await on.dispatch('exportProject', [{ folder: own }], as)) as { path: string }
-      await extract(path, join(own, 'unpacked'))
+      // The member names their own folder, and hears where the bundle went, from it.
+      const { path } = (await on.dispatch('exportProject', [{ folder: '.' }], as)) as { path: string }
+      await extract(join(own, path), join(own, 'unpacked'))
       const manifest = JSON.parse(await readFile(join(own, 'unpacked', 'picreation-project.json'), 'utf8')) as {
         models: unknown
       }
@@ -1404,9 +1408,13 @@ it(
         session: after,
         heard,
         models: await on.dispatch('queryModels', [{}], as),
-        document: await readFile(join(after.project.dir, 'project.json'), 'utf8'),
+        document: await readFile(join(own, after.project.dir, 'project.json'), 'utf8'),
         exported: manifest.models,
-      }).replaceAll(own, '<the member’s own folder>')
+        exportedTo: path,
+        projects: await on.dispatch('listProjects', [], as),
+        roots: await on.dispatch('folderRoots', [], as),
+        folder: await on.dispatch('listFolder', ['./projects'], as),
+      })
       expect([told.includes(root), told.includes('/flows/')]).toEqual([false, false])
     } finally {
       for (const stop of stops) stop()

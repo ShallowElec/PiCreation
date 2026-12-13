@@ -360,16 +360,18 @@ describe('the sample board', () => {
       createdAt: 0,
       expiresAt: null,
     }
+    // On a server a member's own project's kernel makes projects in the member's projects folder.
     const app = await createKernel({
       dataDir: join(dir, 'app'),
-      projectsDir: appProjects(),
+      projectsDir: join(root, 'projects'),
       version: '1.2.3',
       principalHeader: true,
       sampleBoard: await bundleOf(entries()),
     })
     try {
       const report = (await app.dispatch('openSampleBoard', [], { principal: member })) as ImportReport
-      expect([report.dir, (await app.session()).project.dir]).toEqual([join(appProjects(), '带来的'), join(appProjects(), '带来的')])
+      // The member's page hears where it is from their own folder.
+      expect([report.dir, (await app.session()).project.dir]).toEqual(['./projects/带来的', join(root, 'projects', '带来的')])
     } finally {
       await app.close()
     }

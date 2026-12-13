@@ -101,7 +101,10 @@ const ABSOLUTE = { posix: /^\//, win32: /^([a-zA-Z]:)?[\\/]/ }
  */
 export const PATH_KEYWORD = 'x-picreation-path'
 
-/** A path on the kernel's machine; pages may run on another one, where a relative path means nothing. */
+/**
+ * A path on the kernel's machine; pages may run on another one, where a relative path means nothing. A member's page on
+ * a server names it from their own folder, which the kernel makes absolute before it checks it (`ownFolder.ts`).
+ */
 export const absolutePath = (what: string) =>
   z
     .string()

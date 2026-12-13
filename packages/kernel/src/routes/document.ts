@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import type { ProjectDocument } from '@picreation/core'
 import { accountOf, actorOf, EFFECT_SCOPE, namedAccount, originOf, OWNER, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
@@ -35,6 +36,10 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     ask: (request) => asks.ask({ ...request, account: accountOf(principal) }),
     ...current().stepAccount(accountOf(principal)),
   })
+  // On a server the kernel's projects folder is its project's owner's; a person's own, unless they moved it, is in their
+  // folder, where the gateway makes their new projects.
+  const projectsOf = (account: string, root: string | undefined) =>
+    persons.get(account).projects ?? (root === undefined ? workspace.projects : join(root, 'projects'))
   return {
     async session(ctx): Promise<Session> {
       const s = current()
@@ -71,7 +76,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         downloads: hears('downloads') ? parts.downloads() : { downloads: [], net: DEFAULT_NET, upstreams: [] },
         asks: hears('asks') ? personal('asks', asks.pending(), hearer) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
-        app: { name: 'PiCreation', version, projects: scopes.includes('own') ? (persons.get(account).projects ?? workspace.projects) : '' },
+        app: { name: 'PiCreation', version, projects: scopes.includes('own') ? projectsOf(account, root) : '' },
         notice: takeNotice(),
         principal: { id, name, kind, scopes, ...(own === undefined ? {} : { account: own }), ...(root === undefined ? {} : { root }) },
         ...(parts.serverName === undefined

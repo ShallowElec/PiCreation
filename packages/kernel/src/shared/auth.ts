@@ -75,7 +75,8 @@ export interface Principal {
 
 /**
  * What a page learns about who it is in `session()`; by `id` it tells itself from the others present (`Presence`). A
- * person on a server learns their `root`, so the paths the page shows start at 我的文件夹 rather than at the server's own.
+ * person on a server learns their `root`, so the paths the page shows start at 我的文件夹 rather than at the server's own:
+ * `.` for a member, whose paths all come from it (`ownFolder.ts`), the whole path for the server's owner.
  */
 export type PrincipalInfo = Pick<Principal, 'id' | 'name' | 'kind' | 'scopes' | 'account' | 'root'>
 
