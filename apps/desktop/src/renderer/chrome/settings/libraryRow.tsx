@@ -29,18 +29,20 @@ const STATE_TONE: Record<LibraryItem['state'], Tone> = {
  * it stands, and the one thing to do next. A downloaded model is deleted from the model library's list, which holds it.
  * With `downloadTo`, 下载 opens the menu it draws, of the places to download to, rather than starting at once. Without
  * it, `short` is how much room this machine's disk lacks for the download: 下载 is greyed with 空间不足, as it would only
- * fill the disk and fail.
+ * fill the disk and fail. `recommended` tags it 推荐, by default where its backend recommends it.
  */
 export function LibraryRow({
   item,
   backend,
   downloadTo,
   short,
+  recommended = item.recommended,
 }: {
   item: LibraryItem
   backend: string
   downloadTo?: (close: () => void) => ReactNode
   short?: number | undefined
+  recommended?: boolean | undefined
 }) {
   const lib = act.library
   const progress = item.progress
@@ -58,7 +60,7 @@ export function LibraryRow({
         <span className="library-name">
           {item.name}
           {item.active && <Status tone="ok">使用中</Status>}
-          {item.recommended && !item.active && <Chip>推荐</Chip>}
+          {recommended && !item.active && <Chip>推荐</Chip>}
         </span>
         {downloading && !pack ? (
           <Meter value={fraction} progress label={states.downloading} valueText={`${Math.round(fraction * 100)}%`} />

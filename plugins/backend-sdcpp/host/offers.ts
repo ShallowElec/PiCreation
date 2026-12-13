@@ -5,7 +5,7 @@
  * (by hash, or by the place it downloads to) and from the queue, so both carry on through a restart.
  */
 import { join } from 'node:path'
-import type { DownloadInfo, Library, LibraryItem, LogLevel, PluginServices } from '@picreation/plugin-api'
+import type { DownloadInfo, GpuDevice, Library, LibraryItem, LogLevel, PluginServices } from '@picreation/plugin-api'
 
 export interface Offer {
   id: string
@@ -20,6 +20,8 @@ export interface Offer {
   /** The library's family of it, which the library cannot read from a GGUF file itself. */
   architecture: string
   licence: string
+  /** Whether `licence` allows commercial use. */
+  commercial: boolean
 }
 
 /**
@@ -38,10 +40,13 @@ export const OFFERS: Offer[] = [
     sha256: 'd0555243938c62faeefb4ac93f6c7a053ad373a4290c5256bce229aeb193bf94',
     architecture: 'sd1',
     licence: 'CreativeML OpenRAIL-M',
+    commercial: true,
   },
 ]
 
 export interface OfferHooks extends Pick<PluginServices, 'downloads' | 'models'> {
+  /** The machine's GPUs, which decide whether the offers are what to start with here. */
+  devices(): Promise<GpuDevice[]>
   log(message: string, level: LogLevel): void
 }
 
@@ -56,12 +61,24 @@ export class Offers {
   readonly #listeners = new Set<() => void>()
   /** Why a download could not be queued. */
   readonly #failed = new Map<string, string>()
+  /**
+   * Whether the offers are what this machine starts with: only where it has no NVIDIA GPU with memory of its own, on
+   * which the other engines run larger models far faster. Unknown until the GPUs answer, as nothing is then.
+   */
+  #recommended = false
 
   constructor(hooks: OfferHooks, offers = OFFERS) {
     this.#hooks = hooks
     this.#offers = offers
     hooks.downloads.onProgress(() => this.#changed())
     hooks.models.onChange(() => this.#changed())
+    void hooks.devices().then(
+      (devices) => {
+        this.#recommended = !devices.some((d) => d.vendor === 'nvidia' && !d.unified)
+        this.#changed()
+      },
+      (error: unknown) => hooks.log(`could not look at the GPUs: ${String(error)}`, 'warn'),
+    )
   }
 
   has(id: string): boolean {
@@ -82,7 +99,16 @@ export class Offers {
           : problem
             ? { state: 'failed', problem }
             : { state: 'available' }
-      return { id: offer.id, kind: 'model', name: offer.name, note: offer.note, size: offer.size, ...status, recommended: true }
+      return {
+        id: offer.id,
+        kind: 'model',
+        name: offer.name,
+        note: offer.note,
+        size: offer.size,
+        licence: { name: offer.licence, commercial: offer.commercial },
+        ...status,
+        ...(this.#recommended ? { recommended: true } : {}),
+      }
     })
   }
 

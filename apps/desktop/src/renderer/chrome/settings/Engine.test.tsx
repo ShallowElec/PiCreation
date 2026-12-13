@@ -575,6 +575,40 @@ it.each<[string, LibraryItem['state'], boolean[]]>([
   ])
 })
 
+it('once the recommended start’s engine is installed, no other engine’s 安装 is the next step', () => {
+  const store = placeStore({}, [])
+  const build = (id: string, state: LibraryItem['state']): LibraryItem => ({ id, kind: 'engine', name: id, state, recommended: true })
+  store.set({
+    backend: {
+      models: [],
+      runsOn: {},
+      backends: [
+        {
+          id: 'moss',
+          name: 'MOSS',
+          plugin: 'moss',
+          ready: false,
+          noModels: true,
+          offers: {},
+          library: { items: [build('engine:cu13', 'installed')] },
+        },
+        {
+          id: 'sdcpp',
+          name: 'sd.cpp',
+          plugin: 'sdcpp',
+          ready: false,
+          offers: {},
+          library: { items: [build('engine:vulkan', 'available')] },
+        },
+      ],
+    } as unknown as Store['state']['backend'],
+    envs: [],
+  })
+  const shown = mount(<Engines store={store} />)
+  const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
+  expect(installs.filter((c) => c.includes('primary'))).toEqual([])
+})
+
 /** The place with one cloud platform that runs two models, its key saved and standing as `b` says. */
 const platformWith = (b: Partial<BackendSummary>) =>
   place({ cloud: true, modelCount: 2, ...b }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: true }])

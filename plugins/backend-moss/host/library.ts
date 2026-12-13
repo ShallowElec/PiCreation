@@ -211,6 +211,7 @@ export class MossLibrary implements Library {
       size: installed ? item.files.reduce((sum, f) => sum + f.size, 0) : fetched,
       ...this.#status(item.id, installed, targets),
       ...(item.recommended ? { recommended: true } : {}),
+      ...(item.licence ? { licence: item.licence } : {}),
     }
   }
 

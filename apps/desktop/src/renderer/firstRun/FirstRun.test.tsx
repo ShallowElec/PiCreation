@@ -507,6 +507,63 @@ const engineOf = (id: string, note: string) => ({
   library: { items: [{ id, kind: 'engine' as const, name: id, note, size: 31e6, state: 'available' as const, recommended: true }] },
 })
 
+/** An engine whose library recommends one build and one model for this machine, as MOSS's does beside an NVIDIA GPU. */
+const startOf = (commercial: boolean) => ({
+  name: 'MOSS',
+  library: {
+    items: [
+      {
+        id: 'cu13',
+        kind: 'engine' as const,
+        name: 'MOSS 引擎',
+        note: 'CUDA 13',
+        size: 4e8,
+        state: 'available' as const,
+        recommended: true,
+      },
+      {
+        id: 'moss-int8',
+        kind: 'model' as const,
+        name: 'MOSS-Image INT8',
+        size: 9e9,
+        state: 'available' as const,
+        recommended: true,
+        licence: { name: 'Some Licence', commercial },
+      },
+    ],
+  },
+})
+
+it('leads with the engine recommended for this machine and its model, with its licence, and downloads both', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const plan = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const page = mount(<FirstRun store={firstRun({ engines: [startOf(false)] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(['MOSS-Image INT8', '非商用', 'Some Licence', '9.4 GB', 'SDXL Turbo'].map((said) => page.text().includes(said))).toEqual([
+    true,
+    true,
+    true,
+    true,
+    false,
+  ])
+  await page.click('开始下载')
+  expect(call.mock.calls).toEqual([
+    ['download', ['cu13'], 'engine-0'],
+    ['download', ['moss-int8'], 'engine-0'],
+  ])
+  expect(plan).not.toHaveBeenCalled()
+})
+
+it('offers the plans beside the recommended start under 换一个方案, and one picked there starts', async () => {
+  const plan = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const page = mount(<FirstRun store={firstRun({ engines: [startOf(true)] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('换一个方案')
+  await page.click(page.said().find((s) => s.startsWith('SDXL Turbo'))!)
+  await page.click('开始下载')
+  expect(plan.mock.calls).toEqual([['diffusers/sdxl-turbo']])
+})
+
 it('without an NVIDIA GPU offers to install an engine that runs here all the same', async () => {
   const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
   const engines = [engineOf('cpu', '只用 CPU，很慢')]
