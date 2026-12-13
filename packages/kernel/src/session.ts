@@ -167,6 +167,11 @@ export class Session {
   readonly #keepError: (error: unknown) => void
   /** A server's session, where several people spend in one project (`RunHooks.accountNeeded`). */
   readonly #accountNeeded: boolean
+  /**
+   * A single-user project with neither a run of the person in its ledger nor a cost on its pictures when it opened: the
+   * first priced picture it gets, pasted or made, writes the 「此前的花费」 of nothing, so its next open carries none over.
+   */
+  #uncarried = false
   /** How the project's file stands, as last told the pages, for a page that opens after. */
   #saved: SaveState = { state: 'saved' }
   readonly #pricing: Pricing = {
@@ -254,6 +259,10 @@ export class Session {
     const settled = (state: SaveState) => --saving === 0 && saveState(state)
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
       update({ broadcast, history: this.history() })
+      if (this.#uncarried && projectCost(this.bus.document).length) {
+        this.#uncarried = false
+        this.#carried([])
+      }
       this.runs.recheck()
       // A node that is gone has nothing to run for.
       for (const change of broadcast.changes) if (change.table === 'nodes' && !change.after) this.runs.cancel(change.id)
@@ -937,16 +946,27 @@ export class Session {
    * Writes down once what a single-user project's pictures recorded before the person's runs were put in the ledger, so
    * its budget does not start again. Those ledgers had runs of other actors only, which the pictures record as well, so
    * only the rest is new. The entry is written even when nothing is left, so the project is not carried over twice, as
-   * when a priced picture is pasted later.
+   * when a priced picture is pasted later. A project with nothing to carry gets it with its first priced picture
+   * (`#uncarried`), so an empty one keeps no ledger.
    */
   #carryOver(): void {
     const runs = this.ledger.runs()
+    if (runs.some((e) => isPerson(e.actor))) return
     const recorded = projectCost(this.bus.document)
-    if (runs.some((e) => isPerson(e.actor)) || !recorded.length) return
-    const cost = unpaid(
-      recorded,
-      runs.flatMap((e) => e.cost),
-    ).filter((c) => c.amount > 0)
+    if (!recorded.length) {
+      this.#uncarried = true
+      return
+    }
+    this.#carried(
+      unpaid(
+        recorded,
+        runs.flatMap((e) => e.cost),
+      ).filter((c) => c.amount > 0),
+    )
+  }
+
+  /** Writes down `cost` as what the project spent before the person's runs were in its ledger. */
+  #carried(cost: Cost[]): void {
     this.ledger.add({ at: Date.now(), actor: 'user', kind: 'run', title: '此前的花费', cost, estimated: false }).catch(this.#keepError)
   }
 

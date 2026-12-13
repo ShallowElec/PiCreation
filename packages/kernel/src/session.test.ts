@@ -893,6 +893,12 @@ describe('Session', () => {
     expect(spent.count).toBe(1)
   })
 
+  /** Makes the ledger one an older app wrote, which had no 「此前的花费」: the session that made the pictures wrote it. */
+  const olderLedger = async () => {
+    const file = join(dir, 'agent', 'ledger.jsonl')
+    const lines = (await readFile(file, 'utf8')).split('\n').filter((line) => !line.includes('此前的花费'))
+    await writeFile(file, lines.join('\n'))
+  }
   it('writes down once, on open, what the pictures of a project from before every run was in the ledger recorded', async () => {
     const first = await open()
     const result = {
@@ -904,6 +910,7 @@ describe('Session', () => {
     first.create({ ...params(), results: [result, result] })
     await first.session.ledger.add(llmCall(0.01))
     await first.session.flush()
+    await olderLedger()
     const before = (await open()).session
     await before.flush()
     const { session } = await open()
@@ -935,6 +942,7 @@ describe('Session', () => {
     await first.session.ledger.add(run)
     await first.session.ledger.add(llmCall(0.01))
     await first.session.flush()
+    await olderLedger()
     const { session } = await open()
     expect(
       session.ledger
@@ -943,6 +951,33 @@ describe('Session', () => {
         .map((e) => e.cost),
     ).toEqual(carried)
     expect(session.ledger.total()).toEqual(sumCosts([...projectCost(session.bus.document), usd(0.01)]))
+  })
+
+  it('carries nothing over when a priced picture is pasted into a project that had spent nothing', async () => {
+    const first = await open()
+    const made = { recipe: params().recipe!, inputs: [], seed: 7, cost: yuan(0.3) }
+    const pasted = first.session.execute(
+      {
+        command: 'canvas.paste',
+        args: {
+          nodes: [
+            {
+              key: 'a',
+              type: IMAGE,
+              position: { x: 0, y: 0 },
+              params: { ...params(), results: [{ asset: `${'0'.repeat(64)}.png`, width: 96, height: 64, made }] },
+            },
+          ],
+          edges: [],
+        },
+      },
+      undefined,
+    )
+    if (!pasted.ok) throw new Error(pasted.message)
+    await first.session.flush()
+    const { session } = await open()
+    expect(projectCost(session.bus.document)).toEqual([yuan(0.3)])
+    expect(session.ledger.total()).toEqual([])
   })
 
   it('has a flush wait for the ledger to be written', async () => {
