@@ -36,6 +36,7 @@ import {
   focusGroups,
   HISTORY,
   LIFT,
+  runRoom,
   type FocusCard,
   type FocusChoice,
   type FocusGroup,
@@ -59,6 +60,8 @@ export interface FocusView {
   choose(choice: FocusChoice | null): void
   /** The camera's zoom once the view is open, which the cards' thumbnails are loaded for. */
   zoom: number
+  /** World px wide the run row under the picture may be then (`runRoom`). */
+  runRoom: number
 }
 
 /**
@@ -149,9 +152,10 @@ export function useFocusView({
               setChosen({ id, key: card ? cardKey(card) : null })
             },
             zoom: frame.to(viewport).z,
+            runRoom: runRoom(layout, frame.to(viewport), frame.centre, viewport, tilted),
           }
         : null,
-    [id, placed, x, y, w, h, groups, layout, frame, choice, viewport],
+    [id, placed, x, y, w, h, groups, layout, frame, choice, viewport, tilted],
   )
 }
 
@@ -436,13 +440,13 @@ export const FocusScene = memo(function FocusScene({
       className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
       // Its tabs and names keep at least the size they have at 100 %: at the view's own zoom, a small window shrank their
       // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control), in a row no
-      // wider than the picture shows (--run-room).
+      // wider than the room under the picture shows (--run-room, runRoom).
       style={
         {
           '--away': `${3 * rect.w}px`,
           '--ui': Math.max(1, 1 / zoom),
           '--control': 1 / zoom,
-          '--run-room': `${rect.w * zoom}px`,
+          '--run-room': `${focus.runRoom * zoom}px`,
         } as CSSProperties
       }
       aria-hidden={!open}

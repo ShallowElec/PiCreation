@@ -355,6 +355,43 @@ export function focusCamera(layout: FocusLayout, centre: Point, viewport: Viewpo
 
 /** Screen px kept clear between the run row and the cards along the bottom. */
 const RUN_CLEAR = 4
+/**
+ * World px at a picture 420 wide that the run row may reach past either side of the picture: 12 short of the nearer of
+ * the inputs' column (INPUT, 80 away) and an older result chosen beside it (BESIDE). Held to the picture's width, a
+ * narrow picture left a failed step's 重试 no room beside 重新生成.
+ */
+const RUN_SIDE = Math.min(INPUT.left - INPUT.w, BESIDE) - 12
+/** Screen px the run row keeps from an input beside it. */
+const RUN_GAP = 8
+
+/**
+ * World px wide the run row under the picture of `layout` may be with `camera` (`.focus-run`): up to RUN_SIDE past
+ * either side, but RUN_GAP short of any input beside it on screen, as tilted, the lower inputs of a column taller than
+ * the picture come out towards it; never narrower than the picture.
+ */
+export function runRoom(layout: FocusLayout, camera: Camera, centre: Point, viewport: Viewport, tilted: boolean): number {
+  const show = (p: Point & { z: number }) => (tilted ? tiltedPoint(camera, centre, p, viewport) : toScreen(camera, p))
+  const { x, y, w } = layout.under
+  const picture = runRowShown(layout, camera, show)
+  const left = Math.min(...picture.map((p) => p.x))
+  // World px along the row per screen px, at the picture's bottom edge.
+  const perPx = w / (Math.max(...picture.map((p) => p.x)) - left)
+  const most = (RUN_SIDE * w) / UNIT
+  // Tilted, the row's ends show lower the further they reach: the inputs beside it are those beside it at its widest.
+  const side = (room: number) => {
+    const ends = [x + w / 2 - room / 2, x + w / 2 + room / 2].flatMap((at) =>
+      [y, y + RUN_ROW / camera.z].map((down) => show({ x: at, y: down, z: 0 })),
+    )
+    const [top, bottom] = [Math.min(...ends.map((p) => p.y)), Math.max(...ends.map((p) => p.y))]
+    const edges = (layout.cards[INPUTS] ?? []).flatMap((c) => {
+      const corners = [c.x, c.x + c.w].flatMap((cx) => [c.y, c.y + c.h].map((cy) => show({ x: cx, y: cy, z: c.z })))
+      const beside = Math.max(...corners.map((p) => p.y)) > top && Math.min(...corners.map((p) => p.y)) < bottom
+      return beside ? [Math.max(...corners.map((p) => p.x))] : []
+    })
+    return Math.max(0, Math.min(most, ...edges.map((edge) => (left - edge - RUN_GAP) * perPx)))
+  }
+  return w + 2 * side(w + 2 * most)
+}
 
 /**
  * The layout (focusLayout) for `viewport`, with the row along the bottom low enough that the run row fits above it on
