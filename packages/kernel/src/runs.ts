@@ -11,7 +11,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
-import type { BackendSummary, RunKind, RunState } from './shared/api'
+import type { BackendSummary, RunKind, RunLane, RunState } from './shared/api'
 import { failedAt, type FailedStep, type Link } from './shared/steps'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -26,10 +26,7 @@ export type Run = (signal: AbortSignal, progress: (progress: Progress) => void, 
  * Where a run waits its turn: `id` names the place, and `slots` is how many of its runs go at once. A GPU runs one, as
  * two models at once would not fit in its memory; a cloud platform runs a few, as it limits each key's requests.
  */
-export interface Lane {
-  id: string
-  slots: number
-}
+export type Lane = RunLane
 
 /** The kernel's machine's GPU. A run of edit steps waits here, as a step may run on an engine of this machine. */
 export const LOCAL_LANE: Lane = { id: 'local', slots: 1 }
@@ -198,8 +195,24 @@ export class RunQueue {
         ...(progress.machine ? { machine: progress.machine } : {}),
         ...shownLane(job),
       })
-    for (const job of this.#waiting)
-      states.push({ node: job.node, state: 'queued', kind: job.kind, ...(job.cost ? { cost: job.cost.cost } : {}), ...shownLane(job) })
+    // A run waiting for the picture a run ahead of it makes starts when that run ends, not when its lane frees a slot,
+    // unless that run is ahead of it in its own one-at-a-time lane, where the two are the same.
+    const ahead = new Map(this.#running.map(({ job }) => [job.node, job.lane.id]))
+    for (const job of this.#waiting) {
+      const held = job.reads.some((node) => {
+        const lane = ahead.get(node)
+        return lane !== undefined && (lane !== job.lane.id || job.lane.slots > 1)
+      })
+      ahead.set(job.node, job.lane.id)
+      states.push({
+        node: job.node,
+        state: 'queued',
+        kind: job.kind,
+        ...(job.cost ? { cost: job.cost.cost } : {}),
+        ...shownLane(job),
+        ...(held ? { held } : {}),
+      })
+    }
     for (const [node, { kind, message, fixes, step }] of this.#holding())
       states.push({
         node,
@@ -437,5 +450,5 @@ export class RunQueue {
   }
 }
 
-/** The lane a page groups a run by, to say its place in the queue; none for the kernel's machine's GPU. */
-const shownLane = ({ lane }: Job): { lane?: string } => (lane.id === LOCAL_LANE.id ? {} : { lane: lane.id })
+/** The lane a page groups a run by, to say its place in the queue and its wait; none for the kernel's machine's GPU. */
+const shownLane = ({ lane }: Job): { lane?: Lane } => (lane.id === LOCAL_LANE.id ? {} : { lane })

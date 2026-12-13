@@ -5,6 +5,8 @@ import type { Fix } from './gpu/fixes'
 import { CLOUD_SLOTS, laneAt, LOCAL_LANE, RunFailure, RunQueue, type Lane, type Run } from './runs'
 import { callOf, chain, type Output, type Step } from './shared/steps'
 
+const cloudLane = laneAt({ plugin: 'acme.cloud', cloud: true })
+const machineLane = laneAt({ plugin: 'acme.engine', machine: 'm-1' })
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 
 /** Runs that finish or fail only when the test says so. */
@@ -63,7 +65,7 @@ describe('RunQueue', () => {
     const { runs, ctl, states } = queue({}, { d: laneAt({ plugin: 'acme.cloud', cloud: true }) })
     runs.start(['a', 'b', 'c', 'd'])
     expect(ctl.started).toEqual(['a', 'd'])
-    expect(states().find((s) => s.node === 'd')).toMatchObject({ state: 'running', lane: 'cloud:acme.cloud' })
+    expect(states().find((s) => s.node === 'd')).toMatchObject({ state: 'running', lane: { id: 'cloud:acme.cloud', slots: CLOUD_SLOTS } })
   })
 
   it('starts a cloud run that reads a picture a local run is making once that run ends, and the cloud runs after it then', async () => {
@@ -74,6 +76,17 @@ describe('RunQueue', () => {
     ctl.finish('a')
     await settle()
     expect(ctl.started).toEqual(['a', 'b', 'c'])
+  })
+
+  it.each([
+    ['a cloud run reading a local run’s picture is', LOCAL_LANE, cloudLane, true],
+    ['a cloud run reading the picture of the cloud run ahead of it is', cloudLane, cloudLane, true],
+    ['a machine’s run reading the picture of the run ahead of it on that machine is not', machineLane, machineLane, false],
+  ])('%s held by that run, as its lane does not say when it starts', (_, upstream, lane, held) => {
+    const { runs, states } = queue({}, { a: upstream, b: lane }, { b: ['a'] })
+    runs.start(['a', 'b'])
+    const b = states().find((s) => s.node === 'b')
+    expect([b?.state, b !== undefined && 'held' in b]).toEqual(['queued', held])
   })
 
   it('starts a cloud run that reads a picture once that picture’s queued run is cancelled', async () => {

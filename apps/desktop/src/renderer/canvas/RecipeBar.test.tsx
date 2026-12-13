@@ -687,15 +687,45 @@ it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in 
   expect(page.text()).toBe('极速标准不支持高✓最高')
 })
 
-it('a waiting run’s place and wait count only the runs of its own lane', () => {
-  const runs: RunState[] = [
-    { node: 'a', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 30 },
-    { node: 'c', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 5, lane: 'cloud:acme' },
-    { node: 'b', state: 'queued', kind: 'generate' },
-    { node: 'd', state: 'queued', kind: 'generate', lane: 'cloud:acme' },
-  ]
+const acme = { id: 'cloud:acme', slots: 2 }
+const machine = { id: 'machine:m-1', slots: 1 }
+
+/** Where `id`'s run waits, as its card says, of `runs`, which list the runs under way first. */
+function placeOf(runs: RunState[], id: string): string {
   const session = { document: { nodes: {}, edges: {} }, runs, backend: { models: [], backends: [], runsOn: {} } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  const Place = ({ id }: { id: string }) => <span>{JSON.stringify(useQueuePlace(store, id))}</span>
-  expect(mount(<Place id="d" />).text()).toBe(JSON.stringify({ position: 2, startsIn: 5 }))
+  const Place = () => <span>{JSON.stringify(useQueuePlace(store, id))}</span>
+  return mount(<Place />).text()
+}
+
+it.each<[string, RunState[], { position: number; startsIn?: number }]>([
+  [
+    'counts only the runs of its own lane',
+    [
+      { node: 'a', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 30 },
+      { node: 'c', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 5, lane: machine },
+      { node: 'b', state: 'queued', kind: 'generate' },
+      { node: 'd', state: 'queued', kind: 'generate', lane: machine },
+    ],
+    { position: 2, startsIn: 5 },
+  ],
+  [
+    'in a lane of 2 slots with two runs under way starts when the first of them ends',
+    [
+      { node: 'a', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 60, lane: acme },
+      { node: 'b', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 70, lane: acme },
+      { node: 'd', state: 'queued', kind: 'generate', lane: acme },
+    ],
+    { position: 3, startsIn: 60 },
+  ],
+  [
+    'held by a picture it reads says only its place',
+    [
+      { node: 'a', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 30 },
+      { node: 'd', state: 'queued', kind: 'generate', lane: acme, held: true },
+    ],
+    { position: 1 },
+  ],
+])('a waiting run’s place and wait %s', (_, runs, place) => {
+  expect(placeOf(runs, 'd')).toBe(JSON.stringify(place))
 })

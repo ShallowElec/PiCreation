@@ -709,23 +709,40 @@ export interface QueuePlace {
 
 /**
  * Where each waiting run is in `runs`, which list the runs under way first and then those waiting in the order they
- * start. A run waits only for those of its own lane (`RunState.lane`), and starts once those before it there are done:
- * the one under way in the time it says is left, each waiting one in the time `seconds` says its run takes. Without a
- * time for any of them, only its place is known.
+ * start. A run waits only for those of its own lane (`RunState.lane`), whose `slots` go at once, and starts once the
+ * first of them frees up: the one under way in the time it says is left, each waiting one in the time `seconds` says its
+ * run takes. Without a time for any of them, only its place is known, as for a run held by a picture it reads and
+ * those behind it in its lane, which wait for a run maybe of another lane.
  */
 function queuePlaces(runs: ReadonlyMap<string, RunState>, seconds: (node: string) => number | undefined): Map<string, QueuePlace> {
   const places = new Map<string, QueuePlace>()
-  const lanes = new Map<string | undefined, { position: number; waited: number | undefined }>()
+  /** Per lane, how many runs came so far, and when each of its slots frees up, while that is known. */
+  const lanes = new Map<string | undefined, { position: number; ends: number[] | undefined }>()
   for (const r of runs.values()) {
     if (r.state !== 'running' && r.state !== 'queued') continue
-    const lane = lanes.get(r.lane) ?? { position: 0, waited: 0 }
-    lanes.set(r.lane, lane)
-    lane.position++
-    const { position, waited } = lane
-    if (r.state === 'queued') places.set(r.node, waited === undefined ? { position } : { position, startsIn: waited })
-    if (waited === undefined) continue
-    const time = r.state === 'running' ? (r.etaSeconds ?? times(seconds(r.node), 1 - r.progress)) : seconds(r.node)
-    lane.waited = time === undefined ? undefined : waited + time
+    const lane = lanes.get(r.lane?.id) ?? { position: 0, ends: [] }
+    lanes.set(r.lane?.id, lane)
+    const position = ++lane.position
+    const slots = r.lane?.slots ?? 1
+    if (r.state === 'queued' && r.held) lane.ends = undefined
+    const { ends } = lane
+    if (r.state === 'running') {
+      const left = r.etaSeconds ?? times(seconds(r.node), 1 - r.progress)
+      if (left === undefined) lane.ends = undefined
+      else ends?.push(left)
+      continue
+    }
+    if (ends === undefined) {
+      places.set(r.node, { position })
+      continue
+    }
+    // It takes the slot that frees up first, or a free one.
+    const free = ends.length < slots ? ends.length : ends.indexOf(Math.min(...ends))
+    const startsIn = ends[free] ?? 0
+    places.set(r.node, { position, startsIn })
+    const time = seconds(r.node)
+    if (time === undefined) lane.ends = undefined
+    else ends[free] = startsIn + time
   }
   return places
 }
