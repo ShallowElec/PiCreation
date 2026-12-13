@@ -1,6 +1,7 @@
-import type { Session } from '@picreation/kernel/shared/api'
-import { IMAGE } from '@picreation/kernel/shared/image'
+import type { PipelineInfo, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { PipelineView } from './PipelineView'
@@ -26,4 +27,34 @@ it('the 流程 of an imported picture says it has none, rather than reading one 
   const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
   await page.settle()
   expect(page.text()).toBe('导入的图片没有生成参数，也就没有流程。')
+})
+
+const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+it.each([
+  ['a cloud platform’s, offered no VAE or sampler, has neither', offers, false],
+  ['a local one, offered both, has both', { ...offers, vaes: [{ id: 'ft-mse', name: 'vae-ft-mse' }], samplers: ['euler'] }, true],
+])('the 流程 shows the settings a model takes, as the inspector does, and 种子 always: %s', async (_, given, taken) => {
+  const model = { id: 'cloud:a:flux-pro', name: 'M', tiers: [''], capabilities: ['text-to-image'], backend: 'a' }
+  const backend = { models: [model], backends: [{ id: 'a', offers: given }], runsOn: {} }
+  const recipe = defaultRecipe({ model: model.id, tier: '', width: 512, height: 384, count: 1 }, backend, '灯塔')
+  const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  const session = {
+    document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    runs: [],
+    backend,
+    models: { models: [] },
+    contributions: { entries: [] },
+    principal: { scopes: ['view', 'edit'] },
+  }
+  // The kernel's request names the model by the platform's own id, not the catalog's.
+  const request = { ...recipe, model: 'flux-pro', kind: 'image', dir: '/run' }
+  vi.spyOn(api, 'pipeline').mockResolvedValue({ request, models: [], inputs: [], steps: [] } as unknown as PipelineInfo)
+  const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
+  await page.settle()
+  const text = page.text()
+  expect({ sampler: text.includes('采样器'), vae: text.includes('VAE'), seed: text.includes('种子') }).toEqual({
+    sampler: taken,
+    vae: taken,
+    seed: true,
+  })
 })
