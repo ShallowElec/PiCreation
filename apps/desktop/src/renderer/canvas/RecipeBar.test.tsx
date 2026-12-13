@@ -1,8 +1,9 @@
 import type { Scope } from '@picreation/kernel/shared/auth'
-import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
+import { chain } from '@picreation/kernel/shared/steps'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
@@ -12,6 +13,7 @@ import { Store } from '../store'
 import { placeAt } from '../places/places'
 import { DraftCard, PictureCard } from './NodeCard'
 import { RemovePart, shapeOf, SizeItems, statusOf, TierItems } from './RecipeBar'
+import { runStepOf } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
@@ -610,6 +612,29 @@ it.each([
   ['steps', '编辑中'],
 ] as const)('a %s run under way whose backend reports no phase reads %s', (kind, text) => {
   expect(statusOf({ node: 'n1', state: 'running', kind, progress: 0.5 }, 'fresh')?.text).toBe(text)
+})
+
+/** A picture's edit steps `ids`, none run yet, each a 局部重绘, and how they are named. */
+const inpaints = (ids: string[]) => ({
+  links: chain(
+    'a.png',
+    ids.map((id) => ({ id, on: true, kind: 'test.edit:inpaint', version: 1, settings: {} })),
+    {},
+  ),
+  kinds: new Map([['test.edit:inpaint', { data: { name: '局部重绘' } } as unknown as Contribution<'editSteps'>]]),
+})
+
+it('a run of edit steps under way reads the step it is on, not the engine’s phase', () => {
+  const { links, kinds } = inpaints(['s1'])
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase: '采样', step: { index: 0, count: 1 } } as const
+  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map()))?.text).toBe('局部重绘')
+})
+
+it('a run of edit steps under way names its place and has the time left of this step and those after it', () => {
+  const { links, kinds } = inpaints(['s1', 's2'])
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, etaSeconds: 10, step: { index: 0, count: 2 } } as const
+  const line = statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map([['s2', { seconds: 20 }]])))
+  expect({ text: line?.text, eta: line?.eta }).toEqual({ text: '局部重绘 1/2', eta: 30 })
 })
 
 it('a new picture whose row has no room for 比例 keeps ⚙, its only menu, and sets 比例 there', async () => {

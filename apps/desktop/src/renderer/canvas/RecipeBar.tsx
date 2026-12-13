@@ -38,6 +38,7 @@ import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
 import { placeName, runBlocker } from './ModelPicker'
+import type { RunStep } from './stepState'
 
 /** The sizes offered for a model that does not say which it takes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
 const SIZES = [
@@ -687,18 +688,30 @@ export interface StatusLine {
 export const waiting = (run: RunState | undefined): boolean =>
   run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
 
-/** What a running run is doing, in words: the backend's phase, or when it reports none, making or editing the picture. */
-export const phaseOf = (run: RunState & { state: 'running' }): string => run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
+/**
+ * What a running run is doing, in words: the edit step it is on (`useRunStep`), when given, as the engine's phase is of
+ * that step alone; else the backend's phase, or when it reports none, making or editing the picture.
+ */
+export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): string =>
+  step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
 
 /**
  * What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say; a failed
- * run says `failed`, its line naming the edit step it stopped on (`useFailure`), when given.
+ * run says `failed`, its line naming the edit step it stopped on (`useFailure`), when given. A run of edit steps says
+ * the one it is on, and the time all of them have left, by `step` (`useRunStep`), when given.
  */
-export function statusOf(run: RunState | undefined, fresh: Freshness, queue?: QueuePlace | null, failed?: string): StatusLine | null {
+export function statusOf(
+  run: RunState | undefined,
+  fresh: Freshness,
+  queue?: QueuePlace | null,
+  failed?: string,
+  step?: RunStep,
+): StatusLine | null {
   if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
-    const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? { eta: Math.ceil(run.etaSeconds) } : {}
-    return { text: phaseOf(run), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
+    const left = (step ?? run).etaSeconds
+    const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : {}
+    return { text: phaseOf(run, step), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'failed') return { text: failed ?? run.message, bad: true, failed: true }

@@ -206,3 +206,23 @@ it('in a focus view with nothing around the picture, 编辑 opens the editor as 
     tip: '暂无输入：把别的图连进来',
   })
 })
+
+it('a picture’s step cards in its focus view show the step its run is on, and a step its model refuses, by their dots', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([
+    { id: 's1', costs: [] },
+    { id: 's2', costs: [], blocker: '显存不足', cause: 'refused' },
+  ])
+  const page = scene(docOf(1, 0, ['s1', 's2']), {
+    runs: [{ node: 'p', state: 'running', kind: 'steps', progress: 0.2, step: { index: 0, count: 1 } }],
+    backend: { models: [], backends: [], runsOn: {} },
+  } as unknown as Partial<Session>)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const names = page.tagged('span').filter((s) => s.class === 'focus-name' && s['data-tip'])
+  const dots = page.tagged('span').flatMap((s) => (s.class?.startsWith('focus-state') ? [s.class] : []))
+  expect({ dots, tips: names.map((s) => s['data-tip']) }).toEqual({
+    dots: ['focus-state running', 'focus-state danger'],
+    tips: ['20%', '不支持：显存不足'],
+  })
+})
