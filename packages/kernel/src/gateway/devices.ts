@@ -36,7 +36,7 @@ export class Devices {
   readonly #file: string
   readonly #warn: (message: string) => void
   readonly #devices = new Map<string, Device>()
-  readonly #revoked = new Set<(id: string) => void>()
+  readonly #revoked = new Set<(id: string, account: string) => void>()
   readonly #added = new Set<(device: Device) => void>()
   readonly #save: () => Promise<void>
 
@@ -110,12 +110,15 @@ export class Devices {
 
   /** Signs a device out; whoever listens with `onRevoke` hears it at once, before it is saved. */
   async revoke(id: string): Promise<void> {
-    if (!this.#devices.delete(id)) throw new KernelError('not-found', '没有这台设备')
-    for (const listener of this.#revoked) listener(id)
+    const device = this.#devices.get(id)
+    if (!device) throw new KernelError('not-found', '没有这台设备')
+    this.#devices.delete(id)
+    for (const listener of this.#revoked) listener(id, device.account)
     await this.#save()
   }
 
-  onRevoke(listener: (id: string) => void): () => void {
+  /** Hears each device signed out, with its account: by the person, or as a pairing given up drops it. */
+  onRevoke(listener: (id: string, account: string) => void): () => void {
     this.#revoked.add(listener)
     return () => this.#revoked.delete(listener)
   }

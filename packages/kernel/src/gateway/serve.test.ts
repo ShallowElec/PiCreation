@@ -871,6 +871,20 @@ describe("a server's members and their devices", () => {
     expect(await (await get(url, '/join', waiting)).text()).toContain('请求加入')
   })
 
+  it('lists no device for a join given up once approved, before its browser took the device', async () => {
+    const { url, cookie } = await signedInOwner()
+    const { waiting, join } = await joining(url, cookie)
+    const events = await gatewayEvents(url, cookie)
+    await callGateway(url, cookie, 'devices.approve', join.id)
+    expect(await events.next<unknown[]>('devices')).toHaveLength(2)
+    await fetch(new URL('/join?cancel', url), {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { cookie: waiting, origin: new URL(url).origin },
+    })
+    expect(await events.next<unknown[]>('devices')).toHaveLength(1)
+  })
+
   it('signs a join in only for the secret its browser holds, not for its code typed again', async () => {
     const { url, cookie } = await signedInOwner()
     const { code, waiting, join } = await joining(url, cookie)

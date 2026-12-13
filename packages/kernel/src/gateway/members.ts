@@ -158,8 +158,9 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
     )
     streams.emit('members', everyone)
   }
-  // A device signed in by an invite, which no handler here sees, as much as one a pairing lets in.
+  // Devices come and go where no handler here sees it: signed in by an invite, or signed out again by a pairing given up.
   devices.onAdd((device) => changed(device.account))
+  devices.onRevoke((_, account) => changed(account))
   const invite = async (account: Account): Promise<InviteInfo> => {
     const { id, code, expiresAt } = await invites.create(account.id)
     const origin = o.origin()
@@ -176,7 +177,6 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       // Another person's device is no business of this call; it says no more than that there is none.
       if (devices.get(id)?.account !== account.id) throw new KernelError('not-found', NO_DEVICE)
       await devices.revoke(id)
-      changed(account.id)
     },
     'members.list': async () => {
       await measure()
@@ -207,7 +207,6 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       if (!device) throw new KernelError('not-found', NO_DEVICE)
       await devices.revoke(id)
       o.log(`signed out the device ${id} of ${device.account}`)
-      changed(device.account)
     },
     'members.disable': async (id) => {
       await disable(memberOf(id))
