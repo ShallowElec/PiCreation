@@ -131,4 +131,16 @@ describe('newPictureRecipe', () => {
   ])('starts on %s', (_, offered, chosen, picked) => {
     expect(newPictureRecipe(settings(chosen), offered).model).toBe(picked)
   })
+
+  it('starts a default 1024×768 on a model of five sizes at its size of the nearest shape, 1184×864', () => {
+    const sizes = [
+      { width: 1024, height: 1024 },
+      { width: 1344, height: 768 },
+      { width: 768, height: 1344 },
+      { width: 1184, height: 864 },
+      { width: 864, height: 1184 },
+    ]
+    const offered = { ...all, models: [{ ...model('gemini', 'local'), limits: { sizes } }] }
+    expect(newPictureRecipe(settings('gemini'), offered)).toMatchObject({ model: 'gemini', width: 1184, height: 864 })
+  })
 })
