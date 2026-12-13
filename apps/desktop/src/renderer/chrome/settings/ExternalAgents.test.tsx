@@ -179,6 +179,42 @@ it('a member’s list follows the gateway’s news of their own tokens, made or 
   expect([shown.text().includes('我的 Cursor'), shown.text().includes('新的 Claude Code')]).toEqual([false, true])
 })
 
+it('a token shown once that is revoked on another device gives way to 已在其他设备撤销 with 完成', async () => {
+  const made = { ...MINE, id: 't9', name: 'Claude Code' }
+  vi.spyOn(gateway, 'agentTokens.create').mockResolvedValue({ token: 'pa_shown_once', info: made, mcp: { projects: [] } })
+  const shown = await memberSection()
+  await shown.type('令牌名称', 'Claude Code')
+  await shown.click('创建访问令牌')
+  await shown.click('创建')
+  await shown.settle(() => tell('agentTokens', { account: MINE.account, tokens: [made] }))
+  const listed = shown.text().includes('pa_shown_once')
+  await shown.settle(() => tell('agentTokens', { account: MINE.account, tokens: [] }))
+  expect([listed, shown.text().includes('pa_shown_once'), shown.text().includes('已在其他设备撤销')]).toEqual([true, false, true])
+  await shown.click('完成')
+  expect(shown.text()).toContain('新建访问令牌')
+})
+
+it.each([
+  ['without an allowance', '', '先填写额度'],
+  ['with an allowance not above 0', '0', '额度需大于 0'],
+])('in a browser, 创建访问令牌 for 可生成 %s is greyed with a tip, and says nothing more when pressed', async (_, typed, tip) => {
+  const shown = await memberSection()
+  await shown.type('令牌名称', 'Claude Code')
+  await shown.click('可生成')
+  await shown.type('额度', typed)
+  // Read as they are now: the page changes the same attributes in place.
+  const state = () => ({
+    tipped: shown.tagged('button').flatMap((b) => (b['data-tip'] === tip ? [b['aria-disabled']] : [])),
+    invalid: shown.tagged('input').find((i) => i['aria-label'] === '额度')?.['aria-invalid'],
+  })
+  const before = state()
+  toasted.mockClear()
+  await shown.click('创建访问令牌')
+  const pressed = [...toasted.mock.calls]
+  await shown.type('额度', '5')
+  expect([before, pressed, state()]).toEqual([{ tipped: ['true'], invalid: true }, [], { tipped: [], invalid: undefined }])
+})
+
 /** 外部 Agent of a member's page on a server in the desktop app, once a token is made there whose MCP starts at `origin`. */
 async function madeOnServer(origin: string) {
   const made = vi.fn().mockResolvedValue({

@@ -50,4 +50,15 @@ describe('invites', () => {
     await expect(invites.redeem(id, code, () => Promise.reject(new Error('设备已达 20 台：先移除一台')))).rejects.toThrow('20 台')
     expect(await invites.redeem(id, code, issue)).toEqual({ issued: 'a' })
   })
+
+  it('keeps an invite voided during its sign-in voided when that sign-in fails', async () => {
+    const { id, code } = await invites.create('a')
+    let fail = (_: Error) => {}
+    const signingIn = invites.redeem(id, code, () => new Promise((_, reject) => (fail = reject)))
+    await vi.waitFor(() => expect(invites.find(id)).toBeNull())
+    await invites.voidFor('a')
+    fail(new Error('设备已达 20 台：先移除一台'))
+    await expect(signingIn).rejects.toThrow('20 台')
+    expect(await invites.redeem(id, code, issue)).toEqual({ refused: 'unknown' })
+  })
 })

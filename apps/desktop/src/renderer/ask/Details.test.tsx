@@ -23,6 +23,7 @@ it.each<[string, AskDetail, string[]]>([
   ],
   ['a picture as its thumbnail', { type: 'image', asset: 'abc.png' }, ['src="thumbs/256/abc.png"']],
   ['a change side by side', { type: 'diff', before: '白天', after: '夜晚' }, ['之前', '白天', '之后', '夜晚']],
+  ['a fact as its name above its value', { type: 'fact', label: '地址', value: '10.0.0.2' }, ['ui-stat-label">地址', '10.0.0.2']],
 ])('shows %s', (_, detail, parts) => {
   const html = render([detail])
   for (const part of parts) expect(html).toContain(part)
