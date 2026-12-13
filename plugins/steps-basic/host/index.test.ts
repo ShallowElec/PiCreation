@@ -43,10 +43,10 @@ describe('the basic steps', () => {
       { blocker: '原图没有提示词：填写「重绘内容」', output: { width: 512, height: 512 } },
     ],
     [
-      'an extension, widened to the grid of 16',
+      'an extension, exactly as large as its pads make it',
       'outpaint',
       call({ ...outpaint, pad: { left: 0, top: 0, right: 10, bottom: 0 } }, 70, 50),
-      { output: { width: 80, height: 64 }, calls: [{ task: 'inpaint', width: 80, height: 64, masked: true }] },
+      { output: { width: 80, height: 50 }, calls: [{ task: 'inpaint', width: 80, height: 50, masked: true }] },
     ],
     [
       'an extension of a picture without a description',
@@ -89,11 +89,11 @@ describe('the basic steps', () => {
   }
   const gray = (width: number, height: number): Bitmap => ({ width, height, data: new Uint8Array(width * height * 4).fill(128) })
 
-  it('an extension redraws the picture extended to the grid, all the way, through the mask of its new border', async () => {
+  it('an extension redraws the picture extended by its pads, all the way, through the mask of its new border', async () => {
     const { ctx, redraws, pictures } = context({ '/project/assets/in.png': gray(70, 50) })
     const made = await runners()['outpaint']?.run(call({ ...outpaint, pad: { left: 0, top: 0, right: 10, bottom: 0 } }, 70, 50), ctx)
     expect(redraws).toEqual([{ input: '/run/init.png', mask: '/run/mask.png', prompt: '灯塔', strength: 1, seed: null }])
-    expect([pictures['/run/init.png'], pictures['/run/mask.png']].map((b) => b && `${b.width}×${b.height}`)).toEqual(['80×64', '80×64'])
+    expect([pictures['/run/init.png'], pictures['/run/mask.png']].map((b) => b && `${b.width}×${b.height}`)).toEqual(['80×50', '80×50'])
     expect(made?.outputs).toEqual([{ path: '/run/drawn.png', kind: 'image', width: 1, height: 1, seed: 5 }])
   })
 
@@ -111,7 +111,7 @@ describe('the basic steps', () => {
   }
 
   it.each([
-    ['the right, the bottom widened to the grid', { left: 0, top: 0, right: 10, bottom: 0 }, 70, 50],
+    ['the right', { left: 0, top: 0, right: 10, bottom: 0 }, 70, 50],
     ['the left and the top', { left: 20, top: 8, right: 0, bottom: 0 }, 300, 200],
     ['the top alone', { left: 0, top: 16, right: 0, bottom: 0 }, 320, 240],
     ['all four sides of a picture the fade covers', { left: 16, top: 16, right: 16, bottom: 16 }, 48, 48],
