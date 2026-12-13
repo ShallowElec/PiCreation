@@ -8,7 +8,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
-import { chooseModel } from './CardControls'
+import { chooseModel, runAll } from './CardControls'
 import { FocusBar, FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
@@ -617,14 +617,8 @@ it.each<[string, Inspected]>([
       ['c', { node: 'c', state: 'queued', kind: 'generate' }],
     ]),
   })
-  const cancel = vi.fn()
-  const page = mount(
-    <Inspector
-      {...{ store, inspected, picks: {}, setPicks: none, sweep: none, deselect: none }}
-      tiers={new CardTiers()}
-      actions={{ ...actions, cancel }}
-    />,
-  )
+  const cancel = vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const page = mount(inspector(store, inspected))
   await page.settle()
   const queued = page.text().includes('排队中')
   await page.click('全部取消排队')
@@ -634,6 +628,41 @@ it.each<[string, Inspected]>([
     cancelled: ['b', 'c'],
     ran: 0,
   })
+})
+
+it('全部停止生成 takes the runs that wait out of the queue before it stops the one under way', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = storeWith([picture('a'), picture('b'), picture('c')], [], offered)
+  store.set({
+    runs: new Map([
+      ['a', { node: 'a', state: 'running', kind: 'generate', progress: 0.5 }],
+      ['b', { node: 'b', state: 'queued', kind: 'generate' }],
+      ['c', { node: 'c', state: 'queued', kind: 'generate' }],
+    ]),
+  })
+  const answered: (() => void)[] = []
+  const cancel = vi.spyOn(api, 'cancel').mockImplementation(() => new Promise<void>((done) => answered.push(done)))
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b', 'c'], label: '已选 3 张' }))
+  await page.settle()
+  await page.click('全部停止生成')
+  const first = cancel.mock.calls.flat()
+  await page.settle(() => answered.forEach((done) => done()))
+  expect({ first, all: cancel.mock.calls.flat() }).toEqual({ first: ['b', 'c'], all: ['b', 'c', 'a'] })
+})
+
+it('a run asked for several pictures, as the run key does, leaves out the ones already queued or under way', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({} as never)
+  const store = storeWith([picture('a'), picture('b'), picture('c')], [], offered)
+  store.set({
+    runs: new Map([
+      ['a', { node: 'a', state: 'running', kind: 'generate', progress: 0.5 }],
+      ['c', { node: 'c', state: 'queued', kind: 'generate' }],
+    ]),
+  })
+  runAll(store, ['a', 'b', 'c'], { select: none, lacking: none, prompt: none })
+  await vi.waitFor(() => expect(run).toHaveBeenCalled())
+  expect(run.mock.calls[0]?.[0]).toEqual(['b'])
 })
 
 const fresh = (id: string) => ({ ...picture(id), params: { ...picture(id).params, results: [] } })
@@ -890,7 +919,12 @@ it('a selected picture’s inspector lists its edit steps under 编辑步骤, ea
 
 it.each([
   ['one that cannot run until it is set up says so', [{ id: 's', blocker: '尚未涂抹需要重绘的区域', costs: [] }], undefined, '待设置'],
-  ['the one a run is on says how far it has got', [], { node: 'n1', state: 'running', kind: 'steps', progress: 0.4 } as const, '40%'],
+  [
+    'the one a run is on says how far it has got',
+    [],
+    { node: 'n1', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count: 1 } } as const,
+    '40%',
+  ],
 ])('a step in the inspector’s 编辑步骤 has the state its timeline card has: %s', async (_, checks, run, state) => {
   vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
   const step = { id: 's', on: true, kind: 'test.steps:inpaint', version: 1, settings: {} }

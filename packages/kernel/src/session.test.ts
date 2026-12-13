@@ -1370,6 +1370,47 @@ describe('Session', () => {
       return { ...opened, id, run, image }
     }
 
+    describe('queued', () => {
+      const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+      const field = { type: 'model', title: '模型', task: 'upscale' }
+      /** Steps whose 放大 names its model in a field, `cloud` running at a platform and every other on this machine. */
+      const placed: SessionBackends = {
+        ...backends,
+        steps: { ...stepsOf(), contribution: () => ({ name: '放大', settings: { model: field } }) as unknown as EditStepContribution },
+        laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE),
+      }
+
+      it.each<[string, Step['settings'], string]>([
+        ['whose model runs at a cloud platform waits there, not behind a run on this machine', { model: 'cloud' }, 'running'],
+        ['that leaves its model to the app waits for this machine’s GPU', { model: '' }, 'queued'],
+      ])('a run of edit steps %s', async (_, settings, state) => {
+        const { session, id, create, idle } = await edited([step('u', PAID, settings)], {}, placed)
+        const busy = create(params({ count: 1 }))
+        session.runs.start([busy])
+        session.runSteps(id)
+        expect(session.runs.states().map((r) => [r.node, r.state])).toEqual([
+          [busy, 'running'],
+          [id, state],
+        ])
+        await idle()
+      })
+
+      it.each<[string, string, string]>([
+        ['runs at the platform too, waits there, not behind a run on this machine', 'cloud', 'running'],
+        ['runs on this machine, waits for this machine’s GPU', 'moss-image-sft', 'queued'],
+      ])('a cloud picture whose edit step’s model %s', async (_, model, state) => {
+        const { session, id, create, idle } = await edited([step('u', PAID, { model })], { model: 'cloud' }, placed)
+        const busy = create(params({ count: 1 }))
+        session.runs.start([busy])
+        session.generate([id])
+        expect(session.runs.states().map((r) => [r.node, r.state])).toEqual([
+          [busy, 'running'],
+          [id, state],
+        ])
+        await idle()
+      })
+    })
+
     it('replaces the steps as one edit that undo takes back', async () => {
       const { session, image } = await edited([step('a')])
       expect(image()?.steps.map((s) => s.id)).toEqual(['a'])

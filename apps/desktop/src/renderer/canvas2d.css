@@ -2546,7 +2546,8 @@ body,
  * the reason pushed the button down onto the step cards: these controls keep their size on screen, so the smaller the
  * view, the more room a second line takes in the world. The row's 10 px offset and 30 px height are focus.ts RUN_ROW,
  * which the step cards stand clear of. It is no wider than the room under the picture (--run-room, focus.ts runRoom),
- * so it stays clear of the inputs at its left; the reason gives way, the button (.card2d-go) never.
+ * so it stays clear of the inputs at its left, however low the lowest reaches; the reason gives way, the button
+ * (.card2d-go) never.
  */
 .focus-run {
   position: absolute;

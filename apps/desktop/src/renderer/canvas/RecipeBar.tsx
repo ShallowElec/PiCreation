@@ -697,6 +697,13 @@ export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): s
   step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
 
 /**
+ * How many pictures run `run` of a recipe that makes `count` makes, as its ×N says; none while it is on an edit step
+ * (`step`), or for a run of edit steps alone, which make no new pictures.
+ */
+export const madeCount = (run: RunState, step: RunStep | undefined, count: number): number | undefined =>
+  count > 1 && !step && run.kind !== 'steps' ? count : undefined
+
+/**
  * What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say; a failed
  * run says `failed`, its line naming the edit step it stopped on (`useFailure`), when given. A run of edit steps says
  * the one it is on, and the time all of them have left, by `step` (`useRunStep`), when given.

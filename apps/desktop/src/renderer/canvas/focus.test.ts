@@ -183,15 +183,35 @@ describe('focusLayout', () => {
     expect((cards[INPUTS] ?? []).filter((input) => row.some((card) => meet(input, card)))).toEqual([])
   })
 
-  it('the run row may be wider than the picture, short of the inputs and of an older result chosen beside it', () => {
-    const { cards, lifted } = focusLayout(rect, groups, true, true)
-    const [left, right] = [rect.x + rect.w / 2 - runRoom(rect.w) / 2, rect.x + rect.w / 2 + runRoom(rect.w) / 2]
-    expect({
-      wider: right - left > rect.w,
-      clearOfInputs: (cards[INPUTS] ?? []).every((c) => c.x + c.w < left),
-      clearOfOlder: lifted !== null && lifted.x > right,
-    }).toEqual({ wider: true, clearOfInputs: true, clearOfOlder: true })
-  })
+  it.each([
+    { w: 1024, h: 640 },
+    { w: 1440, h: 900 },
+    { w: 2000, h: 1080 },
+  ])(
+    'tilted in a $w×$h window, the run row is wider than the picture, 4 px clear of the inputs on screen and short of an older result chosen beside it',
+    (viewport) => {
+      const middle = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
+      const layout = focusLayout(rect, groups, true, true)
+      const camera = focusCamera(layout, middle, viewport, true, true)
+      const box = (r: Rect & { z: number }) => {
+        const corners = [r.x, r.x + r.w].flatMap((x) =>
+          [r.y, r.y + r.h].map((y) => tiltedPoint(camera, middle, { x, y, z: r.z }, viewport)),
+        )
+        const [x, y] = [Math.min(...corners.map((p) => p.x)), Math.min(...corners.map((p) => p.y))]
+        return { x, y, w: Math.max(...corners.map((p) => p.x)) - x, h: Math.max(...corners.map((p) => p.y)) - y }
+      }
+      const meet = (a: Rect, b: Rect) => a.x < b.x + b.w + 4 && b.x < a.x + a.w + 4 && a.y < b.y + b.h + 4 && b.y < a.y + a.h + 4
+      const room = runRoom(layout, camera, middle, viewport, true)
+      const row = box({ x: middle.x - room / 2, y: rect.y + rect.h, w: room, h: RUN_ROW / camera.z, z: 0 })
+      expect({
+        wider: room > rect.w,
+        inputs: (layout.cards[INPUTS] ?? []).filter((c) => meet(box(c), row)).length,
+        // That result stands forward of the picture, so on screen it overlaps the row's ends sideways but stays above it;
+        // in the picture's plane, the row's room stops short of where it stands (RUN_SIDE, BESIDE).
+        older: layout.lifted !== null && middle.x + room / 2 < layout.lifted.x,
+      }).toEqual({ wider: true, inputs: 0, older: true })
+    },
+  )
 
   it.each([2, 7, 12])('flat, the row of older results stays centred over the picture with %i results', (results) => {
     const { cards, more } = focusLayout(rect, focusGroups(docOf([picture('p', results)]), 'p', []), false)
@@ -336,25 +356,44 @@ describe('focusCamera', () => {
     }).toEqual({ middle: true, inside: true })
   })
 
-  it.each([
-    ['flat', false],
-    ['tilted', true],
-  ])('%s in a 1024×640 window, leaves the run row and 4 px between a tall picture and its three steps', (_, tilted) => {
-    const viewport = { w: 1024, h: 640 }
-    const tall = { x: 2000, y: -300, w: 280, h: 420 }
-    const middle = { x: tall.x + tall.w / 2, y: tall.y + tall.h / 2 }
-    const three = focusGroups(
-      docOf([picture('p', 1, 0, ['s1', 's2', 's3']), picture('ref', 1)], [{ id: 'e', from: 'ref', to: 'p', role: 'init' }]),
-      'p',
-      [],
-    )
-    const layout = focusFit(tall, three, tilted, false, viewport, true)
-    const camera = focusCamera(layout, middle, viewport, true, tilted)
-    const y = (x: number, at: number, z: number) =>
-      tilted ? tiltedPoint(camera, middle, { x, y: at, z }, viewport).y : toScreen(camera, { x, y: at }).y
-    const bottom = Math.max(y(tall.x, tall.y + tall.h, 0), y(tall.x + tall.w, tall.y + tall.h, 0))
-    const row = [layout.base!, ...layout.cards[STEPS]!]
-    const top = Math.min(...row.flatMap((c) => [y(c.x, c.y, c.z), y(c.x + c.w, c.y, c.z)]))
-    expect(top - bottom).toBeGreaterThanOrEqual(RUN_ROW + 4)
-  })
+  const tallOne = { x: 2000, y: -300, w: 280, h: 420 }
+  const wideOne = { x: 0, y: 0, w: 420, h: 236.25 }
+  it.each<[string, string, number, boolean, Rect]>([
+    ['flat', 'tall', 1, false, tallOne],
+    ['tilted', 'tall', 1, true, tallOne],
+    ['flat', '16:9', 3, false, wideOne],
+    ['tilted', '16:9', 3, true, wideOne],
+  ])(
+    '%s in a 1024×640 window, a %s picture with %i portrait inputs and three steps keeps its run row 4 px clear of the steps and the inputs',
+    (_, _shape, inputs, tilted, tall) => {
+      const viewport = { w: 1024, h: 640 }
+      const middle = { x: tall.x + tall.w / 2, y: tall.y + tall.h / 2 }
+      const refs = Array.from({ length: inputs }, (_, i) => picture(`ref${i}`, 1))
+      for (const ref of refs) ref.params.results = [{ asset: asset(0), width: 3, height: 4 }]
+      const edges = refs.map((r, i) => ({ id: `e${i}`, from: r.id, to: 'p', role: 'reference' }))
+      const three = focusGroups(docOf([picture('p', 1, 0, ['s1', 's2', 's3']), ...refs], edges), 'p', [])
+      const layout = focusFit(tall, three, tilted, false, viewport, true)
+      const camera = focusCamera(layout, middle, viewport, true, tilted)
+      const shown = (x: number, y: number, z: number) =>
+        tilted ? tiltedPoint(camera, middle, { x, y, z }, viewport) : toScreen(camera, { x, y })
+      const box = (r: Rect & { z: number }) => {
+        const corners = [r.x, r.x + r.w].flatMap((x) => [r.y, r.y + r.h].map((y) => shown(x, y, r.z)))
+        const [x, y] = [Math.min(...corners.map((p) => p.x)), Math.min(...corners.map((p) => p.y))]
+        return { x, y, w: Math.max(...corners.map((p) => p.x)) - x, h: Math.max(...corners.map((p) => p.y)) - y }
+      }
+      // The run row as the page draws it: under the picture, in its plane, RUN_ROW px of world at the camera's zoom; its
+      // button under the picture, and at its widest centred and as wide as its room (--run-room).
+      const room = runRoom(layout, camera, middle, viewport, tilted)
+      const row = (w: number) => box({ x: middle.x - w / 2, y: tall.y + tall.h, w, h: RUN_ROW / camera.z, z: 0 })
+      const [button, run] = [row(tall.w), row(room)]
+      const steps = [layout.base!, ...layout.cards[STEPS]!].map(box)
+      // Within 4 px of each other.
+      const meet = (a: Rect, b: Rect) => a.x < b.x + b.w + 4 && b.x < a.x + a.w + 4 && a.y < b.y + b.h + 4 && b.y < a.y + a.h + 4
+      expect({
+        clear: Math.min(...steps.map((c) => c.y)) - (button.y + button.h) >= 4,
+        inputs: layout.cards[INPUTS]!.map(box).filter((input) => meet(input, run)).length,
+        picture: room >= tall.w,
+      }).toEqual({ clear: true, inputs: 0, picture: true })
+    },
+  )
 })

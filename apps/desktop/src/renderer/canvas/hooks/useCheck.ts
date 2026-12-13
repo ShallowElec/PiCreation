@@ -9,7 +9,7 @@ import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
 import { useStore, type Store } from '../../store'
 import { BLOCKED, stateTip } from '../../ui/labels'
-import { stepChecksKey, useStepChecks } from '../EditLayer'
+import { checkStepsOnce, stepChecksKey, useStepChecks } from '../EditLayer'
 import { blockerWords, runStepOf, type RunStep } from '../stepState'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
@@ -151,7 +151,7 @@ export function useStepsCost(store: Store, id: string): StepsEstimate {
     let live = true
     const timer = setTimeout(() => {
       const on = readImage(store.state.doc.nodes[id])?.steps.filter((step) => step.on) ?? []
-      void api.checkSteps(id).then(
+      void checkStepsOnce(store, id, key).then(
         (checks) => {
           const run = checks.filter((c) => on.some((step) => step.id === c.id))
           const until = run.findIndex((c) => c.blocker !== undefined)
@@ -188,10 +188,12 @@ export interface Failure {
   /** The edit step it stopped on, while nothing that step reads has changed (`failedStep`). */
   step?: string
   /**
-   * That step's check still has the blocker the run failed on. The step is the first out of date, so running the steps
-   * again would stop on it at once; the way on is to edit it.
+   * That step's check still has a blocker, the one the run failed on or another. The step is the first out of date, so
+   * running the steps again would stop on it at once; the way on is to edit it.
    */
   stuck: boolean
+  /** That step's check has not come yet, so whether it is `stuck` is not known, and no 重试 is offered until it is. */
+  checking: boolean
 }
 
 /**
@@ -204,16 +206,16 @@ export function useFailure(store: Store, id: string, run: RunState | undefined):
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = useMemo(() => readImage(node), [node])
   const failed = p ? failedStep(chain(currentResult(p)?.asset ?? null, p.steps, p.outputs), run) : undefined
-  const { checks } = useStepChecks(store, id, failed ? p : null, kinds)
+  const { checks, checked } = useStepChecks(store, id, failed ? p : null, kinds)
   if (run?.state !== 'failed') return undefined
-  if (!failed) return { line: run.message, stuck: false }
+  if (!failed) return { line: run.message, stuck: false, checking: false }
   const check = checks.get(failed.step)
-  const stuck = check?.blocker === failed.message
+  const stuck = check?.blocker !== undefined
   const kind = p?.steps.find((s) => s.id === failed.step)?.kind ?? ''
   const name = `「${kinds.get(kind)?.data.name ?? BLOCKED.uninstalled}」`
   // Once the blocker is gone the failure is said by the 失败 badge or icon beside the line, so it gives no word of its own.
   const word = (stuck && blockerWords(check)?.word) || ''
-  return { line: stateTip(name + word, failed.message), step: failed.step, stuck }
+  return { line: stateTip(name + word, failed.message), step: failed.step, stuck, checking: !checked }
 }
 
 /**
