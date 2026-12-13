@@ -21,6 +21,8 @@ export interface CatalogItem {
   name: string
   note?: string
   recommended?: boolean
+  /** A model's licence as its page names it, and whether that allows commercial use. */
+  licence?: { name: string; commercial: boolean }
   /** Support files (configs, tokenizer) other items need, not offered on their own. */
   hidden?: boolean
   /** Items downloaded along with this one: the configs, and a text encoder and VAE unless one of that kind is there. */
@@ -56,6 +58,7 @@ export function readCatalog(json: unknown): Catalog | null {
       isText(i.repo) &&
       isText(i.revision) &&
       (i.modelscope === undefined || (isText(i.modelscope?.repo) && isText(i.modelscope.revision))) &&
+      (i.licence === undefined || (isText(i.licence?.name) && typeof i.licence.commercial === 'boolean')) &&
       Array.isArray(i.files) &&
       i.files.length > 0 &&
       i.files.every((f) => isRepoPath(f.path) && Number.isSafeInteger(f.size) && f.size >= 0 && /^[a-f0-9]{64}$/.test(f.sha256)),

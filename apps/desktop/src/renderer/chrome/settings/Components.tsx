@@ -6,6 +6,7 @@
 import { useState } from 'react'
 import type { BackendSummary, ComponentInfo, Contribution } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import { localStart, type LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, type Tone } from '../../ui/labels'
@@ -43,8 +44,21 @@ function lookOf(c: ComponentInfo): { tone: Tone; word: string; tip?: string } | 
  * one's, or on a server's page the server's, which its kernel lists as `<id>@server` and acts on there.
  */
 export function useOwnEngines(store: Store): BackendSummary[] {
-  const machine = useStore(store, (s) => (s.server ? SERVER_MACHINE : undefined))
+  const machine = useOwnMachine(store)
   return useStore(store, (s) => s.backend.backends).filter((b) => !b.cloud && b.machine === machine)
+}
+
+/** The machine whose engines the page shows as its own: on a server's page, the server. */
+const useOwnMachine = (store: Store) => useStore(store, (s) => (s.server ? SERVER_MACHINE : undefined))
+
+/** The start recommended on the machine whose engines the page shows (`localStart`). */
+export function useOwnStart(store: Store): LocalStart | undefined {
+  const machine = useOwnMachine(store)
+  return localStart(
+    useStore(store, (s) => s.backend.backends),
+    useStore(store, (s) => s.envs),
+    machine,
+  )
 }
 
 /**

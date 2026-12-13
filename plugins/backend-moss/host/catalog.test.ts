@@ -27,6 +27,14 @@ describe('readCatalog', () => {
     expect(readCatalog(catalog('2026-11-24T00:00:00Z', [{ ...item, modelscope }]))?.items).toHaveLength(kept)
   })
 
+  it.each([
+    ['leaves out', 'a name alone', 'Apache-2.0', 0],
+    ['leaves out', 'a name without whether it allows commercial use', { name: 'Apache-2.0' }, 0],
+    ['keeps', 'a name and whether it allows commercial use', { name: 'Apache-2.0', commercial: true }, 1],
+  ])('%s an item whose licence is %s', (_, __, licence, kept) => {
+    expect(readCatalog(catalog('2026-11-24T00:00:00Z', [{ ...item, licence }]))?.items).toHaveLength(kept)
+  })
+
   it.each([null, {}, { updated: 'yesterday', items: [] }, { updated: '2026-11-24T00:00:00Z' }])('refuses %j', (json) => {
     expect(readCatalog(json)).toBeNull()
   })

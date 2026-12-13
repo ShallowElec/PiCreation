@@ -30,6 +30,8 @@ export interface LibraryItem {
   active?: boolean
   /** What the backend suggests for this machine, e.g. the engine build that fits its GPU. */
   recommended?: boolean
+  /** For a model: its licence as its page names it, and whether that allows commercial use. */
+  licence?: { name: string; commercial: boolean }
 }
 
 export interface LibraryState {

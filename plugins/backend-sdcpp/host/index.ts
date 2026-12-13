@@ -110,6 +110,7 @@ class SdcppBackend implements Backend {
     const offers = new Offers({
       downloads: context.downloads,
       models: context.models,
+      devices: () => context.gpu.devices(),
       log: (message, level) => context.log(message, level),
     })
     this.library = withOffers(this.#engines, offers)

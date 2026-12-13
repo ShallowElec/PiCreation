@@ -10,14 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
-import {
-  engineBuilds,
-  engineState,
-  platformState,
-  recommends,
-  type EngineState,
-  type PlatformState,
-} from '@picreation/kernel/shared/standing'
+import { engineBuilds, engineState, platformState, type EngineState, type PlatformState } from '@picreation/kernel/shared/standing'
 import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -33,7 +26,7 @@ import { BLOCKED, blockedTip, Card, Chip, CountBadge, Empty, Stat, Status, Unava
 import { SecretInput } from '../../ui/inputs'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
-import { EngineRuntimes, OtherRuntimes, useOwnEngines, uses } from './Components'
+import { EngineRuntimes, OtherRuntimes, useOwnEngines, useOwnStart, uses } from './Components'
 import { ENV_TONE } from './EnvRows'
 import { GpuPanel } from './GpuPanel'
 import { LogPanel } from '../LogPanel'
@@ -133,20 +126,37 @@ export function Engines({ store }: { store: Store }) {
   // A kernel on a server shows its one machine, the server, whatever the preference.
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)
-  // A machine's backends show on its own card, not as this machine's engines. Of those not ready, one with a build
-  // recommended for this machine, as sd.cpp's without an NVIDIA GPU, leads, and keeps its place while it installs.
+  // A machine's backends show on its own card, not as this machine's engines. Of those not ready, the one the first-run
+  // map starts with leads, and keeps its place while it installs: the recommended start's (`localStart`), as sd.cpp's
+  // without an NVIDIA GPU. A start without a model gives way to a starter plan, as on the map, which has one that fits
+  // wherever sd.cpp keeps its model back (`offers.ts`): the plan's engine leads then.
   const state = (b: BackendSummary) =>
     engineState(
       b,
       envs.filter((e) => e.plugin === b.plugin),
     )
-  const local = ranked(useOwnEngines(store), (b) => (b.ready ? 0 : recommends(b, envs) ? 1 : 2))
+  const own = useOwnEngines(store)
+  const recommended = useOwnStart(store)
+  const contributions = useStore(store, (s) => s.contributions.entries)
+  const planned = recommended?.model
+    ? undefined
+    : own.find((b) =>
+        contributions.some(
+          (c) =>
+            c.kind === 'starterPlans' &&
+            c.enabled &&
+            c.plugin === b.plugin &&
+            b.id === (b.machine === undefined ? c.data.backend : `${c.data.backend}@${b.machine}`),
+        ),
+      )
+  const start = (planned ?? recommended?.backend)?.id
+  const local = ranked(own, (b) => (b.ready ? 0 : b.id === start ? 1 : 2))
   const here = OWN_MACHINE[useStore(store, (s) => (s.server ? 'server' : 'here'))]
-  // One 安装 is the place's next step, the recommended engine's or else the first that runs here; the others' are plain.
-  // While an engine installs, that install is the step, and no other 安装 takes its place.
+  // One 安装 is the place's next step: the leading engine's, or without one the first engine that runs here; the
+  // others' are plain. While an engine installs, that install is the step, and no other 安装 takes its place.
   const lead = local.some((b) => state(b) === 'installing')
     ? undefined
-    : local.find((b) => state(b) === 'absent' && !b.library?.unsupported)
+    : local.find((b) => state(b) === 'absent' && !b.library?.unsupported && (start === undefined || b.id === start))
   const cloud = useSteadyOrder(
     ranked(
       backend.backends.filter((b) => b.cloud),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BackendInfo, BackendSummary, EnvInfo, KeyCheck } from './api'
 import type { LibraryModel } from './models'
-import { modelStanding, modelUnreached, newPictureRecipe, placeBlocker, unreached } from './standing'
+import { localStart, modelStanding, modelUnreached, newPictureRecipe, placeBlocker, unreached } from './standing'
 
 const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 
@@ -73,6 +73,85 @@ it('a file no installed engine runs offers first the engine with a build recomme
     state: 'uninstalled',
     why: '需要「stable-diffusion.cpp」或「Diffusers 本地引擎」引擎',
     at: 'sdcpp',
+  })
+})
+
+describe('localStart', () => {
+  /** An engine of `machine` whose library offers a build and a model, each recommended or not. */
+  const engine = (id: string, build: boolean, model: boolean, machine?: string): BackendSummary => ({
+    id,
+    name: id,
+    plugin: id,
+    ready: false,
+    offers,
+    ...(machine ? { machine } : {}),
+    library: {
+      items: [
+        { id: `${id}-build`, kind: 'engine', name: id, state: 'available', ...(build ? { recommended: true } : {}) },
+        { id: `${id}-vae`, kind: 'vae', name: 'VAE', state: 'available', recommended: true },
+        { id: `${id}-model`, kind: 'model', name: 'model', state: 'available', ...(model ? { recommended: true } : {}) },
+      ],
+    },
+  })
+  // Diffusers builds a Python environment, so its release is recommended whatever the machine.
+  const envs = [{ plugin: 'diffusers', state: 'absent' as const }]
+
+  it.each([
+    [
+      'an NVIDIA GPU MOSS runs on',
+      [engine('diffusers', true, true), engine('moss', true, true), engine('sdcpp', true, false)],
+      undefined,
+      'moss',
+      'moss-model',
+    ],
+    [
+      'no GPU',
+      [engine('diffusers', true, true), engine('moss', false, true), engine('sdcpp', true, true)],
+      undefined,
+      'sdcpp',
+      'sdcpp-model',
+    ],
+    // As a GTX 1060 6 GB: sd.cpp recommends its CUDA build and keeps its model back for the starter plan that fits.
+    [
+      'an NVIDIA GPU MOSS does not run on',
+      [engine('diffusers', true, true), engine('moss', false, true), engine('sdcpp', true, false)],
+      undefined,
+      'sdcpp',
+      undefined,
+    ],
+    [
+      'an engine recommending a build alone before one recommending a model too',
+      [engine('sdcpp', true, false), engine('moss', true, true)],
+      undefined,
+      'moss',
+      'moss-model',
+    ],
+    [
+      'a remote machine, of its own engines',
+      [engine('sdcpp', true, true), engine('moss', true, true, 'gpu-box')],
+      'gpu-box',
+      'moss',
+      'moss-model',
+    ],
+    [
+      'this machine beside a remote one',
+      [engine('moss', true, true, 'gpu-box'), engine('sdcpp', true, true)],
+      undefined,
+      'sdcpp',
+      'sdcpp-model',
+    ],
+  ])('on a machine with %s is one engine and its model', (_, backends, machine, engineId, modelId) => {
+    const start = localStart(backends, envs, machine)
+    expect({ backend: start?.backend.id, engine: start?.engine.id, model: start?.model?.id }).toEqual({
+      backend: engineId,
+      engine: `${engineId}-build`,
+      model: modelId,
+    })
+  })
+
+  it('is none where no engine of the machine recommends a build, nor a platform', () => {
+    const platform = { ...engine('fal', true, true), cloud: true as const }
+    expect(localStart([engine('diffusers', true, true), engine('moss', false, true), platform], envs)).toBeUndefined()
   })
 })
 
