@@ -315,6 +315,7 @@ export class Downloads {
     const named = items.find((i) => i.model?.kind === 'model' || i.model?.kind === 'video') ?? items.at(-1)!
     const kind = named.model?.kind
     const path = first.folder ?? named.file
+    const page = items.find((i) => i.model?.page)?.model?.page
     const ended = Math.max(0, ...items.map((i) => i.ended ?? 0))
     return {
       id: first.id,
@@ -331,6 +332,7 @@ export class Downloads {
       ...(problem ? { problem } : {}),
       ...(path.startsWith(models + sep) ? { path } : {}),
       ...(state === 'done' && ended ? { ended } : {}),
+      ...(page ? { page } : {}),
     }
   }
 

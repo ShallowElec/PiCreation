@@ -219,16 +219,20 @@ export const nothing = (problem: string): BackendCatalog => ({
 /**
  * `catalog`, or, when one of its models has a tier that is no 质量 level (`unmappedTier`), one that offers nothing and
  * names it: the app could neither name that tier nor compare it, so the plugin is told at once rather than its users later.
+ * The card says what a person can do about it; `fix`, for the log, tells the plugin's author how to map the tier.
  */
-function leveled(catalog: BackendCatalog): BackendCatalog {
+function leveled(catalog: BackendCatalog): { kept: BackendCatalog; fix?: string } {
   for (const m of catalog.models) {
     const tier = unmappedTier(m)
     if (tier !== undefined) {
-      const to = `${QUALITY_LEVEL_IDS.slice(0, -1).join('、')} 或 ${QUALITY_LEVEL_IDS.at(-1)}`
-      return { ...catalog, ...nothing(`模型「${m.name}」的质量「${tier}」没有对应的级别：插件要在 levels 里把它对应到 ${to}`) }
+      const to = `${QUALITY_LEVEL_IDS.slice(0, -1).join(', ')} or ${QUALITY_LEVEL_IDS.at(-1)}`
+      return {
+        kept: { ...catalog, ...nothing(`模型「${m.name}」的质量「${tier}」无法识别：需要更新插件`) },
+        fix: `the tier "${tier}" of model "${m.name}" is no 质量 level: map it in levels to ${to}`,
+      }
     }
   }
-  return catalog
+  return { kept: catalog }
 }
 
 /** A recipe's model and sampling in a request's terms. */
@@ -502,15 +506,15 @@ export class Backends {
   }
   readonly #requests: Pick<RequestFolders, 'root' | 'folder'>
   readonly #health: Pick<ProviderHealth, 'record'> | undefined
-  readonly #logError: (plugin: string, message: string) => void
+  readonly #logWarning: (plugin: string, message: string) => void
   /** Why each backend's catalog was refused, as last logged (`leveled`). */
   readonly #refusals = new Map<string, string>()
 
   /**
    * `credentials` are what a plugin's backends sign in with for an account. A call that names no account, as a worker's
    * or a run kept from before accounts were named, is `unnamed`'s: the owner's on a single-user kernel, where everything
-   * is theirs; undefined on a server's, where it then has no one's keys and no one's choices. `logError` puts a line
-   * about a plugin in the app's log, under that plugin.
+   * is theirs; undefined on a server's, where it then has no one's keys and no one's choices. `logWarning` puts a
+   * line about a plugin in the app's log, under that plugin.
    */
   constructor(
     credentials: (plugin: string, account: string | undefined) => PluginCredentials,
@@ -519,9 +523,9 @@ export class Backends {
     health?: Pick<ProviderHealth, 'record'>,
     updates: (backend: string) => UpdatePolicy = () => 'notify',
     unnamed: string | undefined = OWNER,
-    logError: (plugin: string, message: string) => void = () => undefined,
+    logWarning: (plugin: string, message: string) => void = () => undefined,
   ) {
-    this.#logError = logError
+    this.#logWarning = logWarning
     this.#unnamed = unnamed
     this.#updates = updates
     this.#credentials = credentials
@@ -665,10 +669,10 @@ export class Backends {
 
   /** A backend's catalog changed; `null` when it is gone. */
   catalog(backend: string, catalog: BackendCatalog | null): void {
-    const kept = catalog && leveled(catalog)
+    const { kept, fix } = catalog ? leveled(catalog) : { kept: null }
     if (kept) this.#reportedCatalogs.set(backend, kept)
     else this.#reportedCatalogs.delete(backend)
-    this.#refused(backend, kept !== catalog ? kept?.problem : undefined)
+    this.#refused(backend, fix)
     // One whose plugin failed before it reported is not starting either, or the app would wait for it for ever.
     this.#reported.add(backend)
     this.#unify(backend)
@@ -681,14 +685,14 @@ export class Backends {
    * Logs why `backend`'s catalog was refused, under its plugin, once for each reason: a plugin reports its catalog again
    * whenever it changes, and its author needs the reason once, not a line each time.
    */
-  #refused(backend: string, problem: string | undefined): void {
-    if (this.#refusals.get(backend) === problem) return
-    if (problem === undefined) {
+  #refused(backend: string, fix: string | undefined): void {
+    if (this.#refusals.get(backend) === fix) return
+    if (fix === undefined) {
       this.#refusals.delete(backend)
       return
     }
-    this.#refusals.set(backend, problem)
-    this.#logError(this.#declared.find((d) => d.id === backend)?.plugin ?? backend, `refused the catalog of ${backend}: ${problem}`)
+    this.#refusals.set(backend, fix)
+    this.#logWarning(this.#declared.find((d) => d.id === backend)?.plugin ?? backend, `refused the catalog of ${backend}: ${fix}`)
   }
 
   /** `backend`'s catalog as recipes name its models and LoRAs, from what it reported and what the library holds now. */

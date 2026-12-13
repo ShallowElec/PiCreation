@@ -289,7 +289,7 @@ manifest 不声明权限：旧 manifest 里的 `capabilities` 字段会被忽略
 
 安装和更新插件都不询问；已安装的插件马上运行，除非用户把它停用了。从文件夹或压缩包 `installPlugin` 会被拒绝，提示“只能从插件目录安装；开发者可用 --allow-unlisted-plugins 启动”，除非内核以 `--allow-unlisted-plugins` 启动；桌面壳子只在自己的环境变量有 `PICREATION_ALLOW_UNLISTED_PLUGINS=1` 时才传这个参数。
 
-插件用 `context.log(message, level)` 写应用日志，级别为 `info`、`warn` 或 `error`（`packages/kernel/src/logs.ts`）。页面以 `page` 为来源记下画不出来的部分，内核以 `kernel` 为来源记下自己的重要事件：插件激活、失败或被停用，宿主重启，跳过的插件文件夹，运行和保存失败。它在内存里保留最新的 1000 行供 `logs()` 读取，新行在 `log` 上最多每 250 ms 推送一次，并统计警告和错误，直到页面调用 `markLogsSeen()`；每一行都打印到内核的控制台，并追加到数据文件夹的 `logs/kernel.log`，超过 2 MB 后重新开始，上一份保留为 `kernel.1.log`。moss 插件通过 `context.process` 运行 moss-server，所以 moss-server 的 stderr 以及它无法启动或退出，由内核记在插件名下；插件自己记下服务器的 `log` 事件和生成结束时 `done` 报告的警告（前面是描述的开头）。页面在角落图标行打开的面板里显示日志（`apps/desktop/src/renderer/chrome/LogPanel.tsx`），图标上标出未读的数量；面板不显示内核的 `info` 行，它们是写给日志文件的英文记录，比如插件已激活、插件的某个调用失败（插件会收到失败的答复，自己判断要不要紧）。
+插件用 `context.log(message, level)` 写应用日志，级别为 `debug`、`info`、`warn` 或 `error`（`packages/kernel/src/logs.ts`）。页面以 `page` 为来源记下画不出来的部分，内核以 `kernel` 为来源记下自己的重要事件：插件激活、失败或被停用，宿主重启，跳过的插件文件夹，运行和保存失败。它在内存里保留最新的 1000 行供 `logs()` 读取，新行在 `log` 上最多每 250 ms 推送一次，并统计警告和错误，直到页面调用 `markLogsSeen()`；每一行都打印到内核的控制台，并追加到数据文件夹的 `logs/kernel.log`，超过 2 MB 后重新开始，上一份保留为 `kernel.1.log`。moss 插件通过 `context.process` 运行 moss-server，所以 moss-server 的 stderr 以及它无法启动或退出，由内核记在插件名下；插件自己记下服务器的 `log` 事件和生成结束时 `done` 报告的警告（前面是描述的开头）。页面在角落图标行打开的面板里显示日志（`apps/desktop/src/renderer/chrome/LogPanel.tsx`），图标上标出未读的数量；面板不显示内核的 `info` 行和所有来源的 `debug` 行，它们是写给日志文件的英文记录，比如插件已激活、插件的某个调用失败（插件会收到失败的答复，自己判断要不要紧）。
 
 ## 模型与下载
 

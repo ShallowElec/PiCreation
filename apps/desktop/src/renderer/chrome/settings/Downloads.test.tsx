@@ -117,13 +117,19 @@ it.each([
   expect(html.replace(/<[^>]+>/g, '')).toContain(says)
 })
 
-it('asks before cancelling with two buttons that say what each does, and goes back to the row on 继续下载', async () => {
-  const page = mount(<DownloadRow g={download('running', { source: 'hf-mirror' })} />)
-  await page.click('取消')
-  expect(page.said()).toEqual(['取消下载', '继续下载'])
-  await page.click('继续下载')
-  expect(page.said()).toEqual(['暂停', '取消'])
-})
+it.each([
+  ['running', '继续下载', ['暂停', '取消']],
+  ['paused', '保留', ['继续', '取消']],
+] as const)(
+  'asks before cancelling a %s download with two buttons that say what each does, and goes back to the row on %s',
+  async (state, keep, row) => {
+    const page = mount(<DownloadRow g={download(state, { source: 'hf-mirror' })} />)
+    await page.click('取消')
+    expect(page.said()).toEqual(['取消下载', keep])
+    await page.click(keep)
+    expect(page.said()).toEqual(row)
+  },
+)
 
 /** The 下载 tab with nothing downloading. */
 function emptyQueue() {

@@ -45,6 +45,7 @@ describe('the log', () => {
     const batches: LogBatch[] = []
     const logs = new Logs((b) => batches.push(b))
     logs.add('kernel', 'info', 'fine')
+    logs.add('a.plugin', 'debug', 'looked')
     logs.add('kernel', 'warn', 'odd')
     logs.add('kernel', 'error', 'bad')
     expect(logs.unseen).toBe(2)

@@ -88,7 +88,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         for (const r of runs) {
           if (r.state !== 'failed' || failed.has(r.node)) continue
           const picture = readImage(session.bus.document.nodes[r.node])?.name || r.node
-          logs.add('kernel', 'error', `run of "${picture}" failed: ${r.message}`)
+          // The panel shows it, in the words the card uses.
+          logs.add('kernel', 'error', `「${picture}」生成失败：${r.message}`)
         }
         failed = new Set(runs.flatMap((r) => (r.state === 'failed' ? [r.node] : [])))
         emit('runs', runs)

@@ -112,6 +112,26 @@ describe('long jobs', () => {
   })
 })
 
+describe('failures', () => {
+  it('logs a failed run in the words its card uses, naming the picture', { timeout: 20_000 }, async () => {
+    const { kernel, backend } = await start()
+    // Past the fake's memory, which it refuses as an engine out of memory does.
+    const recipe = {
+      ...fitRecipe(defaultRecipe({ model: '', tier: '', width: 512, height: 512, count: 1 }, backend, '海浪'), backend),
+      width: 2560,
+      height: 2048,
+    }
+    const params: ImageParams = { name: '海浪', recipe, results: [], current: 0, size: 260, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const failed = runs(kernel, (r) => r.some((s) => s.state === 'failed'))
+    await kernel.run([(outcome.result as { id: string }).id])
+    await failed
+    const lines = (await kernel.logs()).entries.filter((e) => e.source === 'kernel' && e.level === 'error')
+    expect(lines.map((e) => e.message.split('：')[0])).toEqual(['「海浪」生成失败'])
+  })
+})
+
 describe('checks', () => {
   it('prices a picture with the recipe it is given instead of its own', async () => {
     const { kernel, backend } = await start()

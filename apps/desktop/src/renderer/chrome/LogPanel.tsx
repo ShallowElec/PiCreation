@@ -68,9 +68,9 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
   }, [])
 
   const nameOf = (id: string) => (id === 'kernel' ? 'PiCreation' : (plugins.find((p) => p.id === id)?.name ?? id))
-  // PiCreation's own notes, such as a plugin started, are in English for the log's file; a page shows what the engines
-  // say, and what went wrong.
-  const told = entries.filter((e) => e.source !== 'kernel' || e.level !== 'info')
+  // PiCreation's own notes, such as a plugin started, are in English for the log's file, as is what any source logs at
+  // `debug`; a page shows what the engines say, and what went wrong.
+  const told = entries.filter((e) => e.level !== 'debug' && (e.source !== 'kernel' || e.level !== 'info'))
   // The one it was opened for is a choice before it has said anything, so the filter shows what it is set to.
   const sources = [...new Set([...(only ? [only] : []), ...told.map((e) => e.source)])]
   const shown = told.filter((e) => shows(levels, e) && (!source || e.source === source))
