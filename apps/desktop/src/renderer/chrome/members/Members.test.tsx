@@ -2,7 +2,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
 import type { RequestedDownload } from '@picreation/kernel/shared/calls/worker'
 import type { MemberInfo } from '@picreation/kernel/shared/gateway'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
@@ -158,6 +158,33 @@ it('keeps an invite on screen until the member it invited is no longer invited, 
   await page.settle(() => stream.tell('members', [list[0], { ...list[1], devices: [{ id: 'd1' }] }]))
   shown.push(page.text().includes('给 小红 的邀请'))
   expect(shown).toEqual([true, true, false])
+})
+
+it('shows and copies an invite with the certificate’s two fingerprints, named as 添加设备 names them', async () => {
+  const pin = 'AB12-CD34-EF56-0789-AB12-CD34-EF56-0789'
+  vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner')])
+  vi.spyOn(api, 'serverWorker').mockRejectedValue(new Error('worker away'))
+  vi.spyOn(gateway, 'members.invite').mockResolvedValue({
+    member: person(MEMBER_ID, '小红', 'member'),
+    invite: { code: '123456', path: '/i/x', expiresAt: Date.now() + 60_000 },
+  })
+  const hello = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(() => Promise.resolve(Response.json({ fingerprints: { spki: pin, certificate: 'AB:CD' } })))
+  onTestFinished(() => hello.mockRestore())
+  const writeText = vi.fn(() => Promise.resolve())
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const page = mount(<Members store={ownerStore()} />)
+  await page.settle()
+  await page.type('成员的名字', '小红')
+  await page.click('邀请')
+  await page.click('复制邀请')
+  const named = [`桌面应用指纹${pin}`, '浏览器 SHA-256 指纹AB:CD']
+  const copied = [`桌面应用指纹  ${pin}`, '浏览器 SHA-256 指纹  AB:CD']
+  expect([named.map((line) => page.text().includes(line)), String(writeText.mock.calls[0]).split('\n').slice(-2)]).toEqual([
+    [true, true],
+    copied,
+  ])
 })
 
 it('drops a member’s token revoked elsewhere as the gateway tells of it, and keeps its news from another member’s list', async () => {

@@ -300,18 +300,18 @@ function Usage({ m, use }: { m: MemberInfo; use: WorkerUse }) {
 }
 
 /**
- * 邀请成员: a name makes the member and their invite, whose link, code and the certificate's fingerprint show once,
+ * 邀请成员: a name makes the member and their invite, whose link, code and the certificate's fingerprints show once,
  * with 复制邀请 for sending them all in one message.
  */
 function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite | null; onMade(invite: ShownInvite): void }) {
   const [name, setName] = useState('')
-  const [spki, setSpki] = useState<string | null>(null)
+  const [fingerprints, setFingerprints] = useState<{ spki: string; certificate: string } | null>(null)
   // A new invite shows at the page's end, which may be below what the person was looking at, as 重新邀请 is.
   const made = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (shown) made.current?.scrollIntoView({ block: 'nearest' })
   }, [shown])
-  useEffect(() => void selfSigned().then((shown) => setSpki(shown?.spki ?? null), act.failed), [])
+  useEffect(() => void selfSigned().then(setFingerprints, act.failed), [])
   const make = () => {
     const given = name.trim()
     if (!given) return
@@ -327,7 +327,7 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
       `PiCreation 服务器「${server}」给 ${shown.name} 的邀请，${timeLeft((shown.made.expiresAt - Date.now()) / 1000)}内有效，只能用一次：`,
       `链接  ${link}`,
       `邀请码  ${shown.made.code}`,
-      ...(spki ? [`证书指纹  ${spki}`] : []),
+      ...(fingerprints ? [`桌面应用指纹  ${fingerprints.spki}`, `浏览器 SHA-256 指纹  ${fingerprints.certificate}`] : []),
     ].join('\n')
   const copy = () => text && void navigator.clipboard.writeText(text).then(() => toast('已复制邀请'), act.failed)
   return (
@@ -359,10 +359,15 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
               <Stat label="邀请码">
                 <PairCode code={shown.made.code} label="邀请码" />
               </Stat>
-              {spki && (
-                <Stat label="证书指纹" mono>
-                  {spki}
-                </Stat>
+              {fingerprints && (
+                <>
+                  <Stat label="桌面应用指纹" mono>
+                    {fingerprints.spki}
+                  </Stat>
+                  <Stat label="浏览器 SHA-256 指纹" mono>
+                    {fingerprints.certificate}
+                  </Stat>
+                </>
               )}
             </span>
           }
