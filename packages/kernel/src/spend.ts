@@ -10,11 +10,12 @@ import type { Actor, ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import type { AskVia } from './ask'
 import { isPerson, OWNER } from './auth'
+import type { Job } from './backend'
 import type { Ledger } from './ledger'
 import type { RunOrigin } from './runs'
 import type { RunKind, RunState } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
-import { money, pastBudget, projectCost, readImage, sumCosts, type Recipe } from './shared/image'
+import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { KernelError } from './shared/rpc'
 
 /** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
@@ -100,16 +101,19 @@ export interface Spending {
     states(): RunState[]
     origin(node: string): RunOrigin | undefined
   }
-  readonly ledger: Pick<Ledger, 'outsideRuns' | 'add' | 'spentBy'>
+  readonly ledger: Pick<Ledger, 'add' | 'spentBy' | 'total'>
+  /** What a generation of `node` would be sent as now, or why it would not run. */
+  job(node: string): Job | string
   /** What a run of `node` for `account` would cost, with `recipe` in place of its own when given. */
   estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
   /**
    * Makes pictures `nodes` again for `origin`, each with its edit steps after it; `weighed` is what the gate weighed
-   * each at, by node, which its steps' engine calls use up of what its pictures did not.
+   * each at, by node, which its steps' engine calls use up of what its pictures did not, and `jobs` the jobs it weighed
+   * (`job`), which are sent as they were.
    */
-  generate(nodes: string[], origin: RunOrigin, weighed: Map<string, Cost[]>): void
+  generate(nodes: string[], origin: RunOrigin, weighed: Map<string, Cost[]>, jobs: Map<string, Job | string>): void
   /**
    * Runs `node`'s edit steps for `origin`, up to step `until` when given; `weighed` is what the gate weighed them at,
    * which their engine calls use up.
@@ -182,18 +186,26 @@ interface Hold {
   cost: Cost[]
 }
 
-/** What a request would cost: its own pictures, each of them by its id, and its planned pictures. */
+/**
+ * What a request would cost: its own pictures, each of them by its id, and its planned pictures; for a generation, the
+ * jobs of its own pictures that were priced, by id.
+ */
 interface Estimated {
   own: Cost[]
   each: Map<string, Cost[]>
   more: Cost[]
+  jobs: Map<string, Job | string>
 }
+
+/** What a weighing priced besides its total; nothing, for one that priced nothing. */
+type Priced = Pick<Estimated, 'each' | 'more' | 'jobs'>
+const unpriced = (): Priced => ({ each: new Map(), more: [], jobs: new Map() })
 
 /**
  * A request weighed: it may start, or the person is asked first. `adds` is what it was weighed at, none when it was not
- * weighed, `each` that by picture, and `more` what its planned pictures cost.
+ * weighed, `each` that by picture, `more` what its planned pictures cost, and `jobs` the jobs priced.
  */
-type Weighed = ({ ask: null; adds: Cost[] } | { ask: AskRequest; hold: Hold }) & Pick<Estimated, 'each' | 'more'>
+type Weighed = ({ ask: null; adds: Cost[] } | { ask: AskRequest; hold: Hold }) & Priced
 
 export class SpendGate {
   readonly #options: SpendOptions
@@ -217,14 +229,12 @@ export class SpendGate {
   }
 
   /**
-   * What the project has spent so far: what its pictures record, and what the ledger has spent outside runs, which no
-   * picture does. What runs spent is in the pictures already, so the ledger's entries for runs are not added again. On
-   * a server it is what the person `account` spent, which the ledger alone has: the pictures do not say whose a cost is.
+   * What the project in `session`, the open one when left out, has spent so far, as its ledger has it: what is written
+   * down there stays spent, whatever happens to the pictures that record it. On a server it is what the person
+   * `account` spent.
    */
-  spent(account: string): Cost[] {
-    const session = this.#options.session()
-    if (this.#options.accountNeeded) return session.ledger.spentBy(account)
-    return sumCosts([...projectCost(session.bus.document), ...session.ledger.outsideRuns()])
+  spent(account: string, session: Spending = this.#options.session()): Cost[] {
+    return this.#options.accountNeeded ? session.ledger.spentBy(account) : session.ledger.total()
   }
 
   /**
@@ -246,13 +256,13 @@ export class SpendGate {
       ...(accountName === undefined ? {} : { accountName }),
     }
     let outside: Promise<void> | undefined
-    const verdict = await this.#approve(session, request, allowance, (adds, each) => {
+    const verdict = await this.#approve(session, request, allowance, (adds, { each, jobs }) => {
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'steps')
         for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [], request.until)
-      else session.generate(request.nodes, origin, each)
+      else session.generate(request.nodes, origin, each, jobs)
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
     await outside
@@ -292,16 +302,18 @@ export class SpendGate {
 
   /** What `request`'s own pictures, then its planned ones, would cost; for an outside spend, its estimate. */
   async #estimate(session: Spending, request: SpendRequest | OutsideSpend): Promise<Estimated> {
-    if (request.kind === 'spend') return { own: (await request.estimate()).filter((c) => c.amount > 0), each: new Map(), more: [] }
+    if (request.kind === 'spend') return { ...unpriced(), own: (await request.estimate()).filter((c) => c.amount > 0) }
     const { nodes, kind, planned = [] } = request
     // A picture already queued or running is not queued again, so it adds nothing; it counts once, as under way.
     const going = goingNodes(session)
     const fresh = [...new Set(nodes)].filter((node) => !going.includes(node))
+    // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
+    const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node)]) : [])
     const [own, more] = await Promise.all([
       Promise.all(fresh.map((node) => session.estimate(node, kind, request.account, undefined, request.until))),
       Promise.all(planned.map(({ on, recipe }) => session.estimate(on, 'generate', request.account, recipe))),
     ])
-    return { own: own.flat(), each: new Map(fresh.map((node, i) => [node, own[i] ?? []])), more: more.flat() }
+    return { own: own.flat(), each: new Map(fresh.map((node, i) => [node, own[i] ?? []])), more: more.flat(), jobs }
   }
 
   /**
@@ -313,10 +325,11 @@ export class SpendGate {
     session: Spending,
     request: SpendRequest | OutsideSpend,
     allowance: Allowance | undefined,
-    start: (adds: Cost[], each: Map<string, Cost[]>) => void,
+    start: (adds: Cost[], priced: Priced) => void,
   ): Promise<Verdict> {
-    const approved = (adds: Cost[], { each, more }: Pick<Weighed, 'each' | 'more'>): Verdict => {
-      start(adds, each)
+    const approved = (adds: Cost[], priced: Priced): Verdict => {
+      start(adds, priced)
+      const { more } = priced
       return more.length ? { ok: true, grant: this.#grant(request.actor, whose(request), more) } : { ok: true }
     }
     const weighed = await this.#inTurn(async () => {
@@ -352,13 +365,13 @@ export class SpendGate {
     const account = whose(request)
     const budget = this.#options.budget(account)
     // With no budget the person is held to nothing, so nothing is checked: a check can take seconds.
-    if (user && !budget) return { ask: null, adds: [], each: new Map(), more: [] }
-    const { own, each, more } = await this.#estimate(session, request)
+    if (user && !budget) return { ask: null, adds: [], ...unpriced() }
+    const { own, each, more, jobs } = await this.#estimate(session, request)
     const adds = [...own, ...more]
     // A free run needs no grant either: weighed again once added, its pictures are still free.
-    if (!adds.length) return { ask: null, adds, each, more: [] }
+    if (!adds.length) return { ask: null, adds, each, more: [], jobs }
     if (request.kind !== 'spend' && request.grant !== undefined && this.#use(request.grant, request.actor, adds))
-      return { ask: null, adds, each, more: [] }
+      return { ask: null, adds, each, more: [], jobs }
     // What runs under way will cost is as good as spent, though it is in no result yet; so is what is held for runs
     // approved but not added yet, or waiting on the person. Both are read in one step, before the estimates are awaited:
     // a question answered meanwhile moves its cost from held to under way, and read apart it would be in neither.
@@ -374,14 +387,11 @@ export class SpendGate {
       budget || allowance
         ? await Promise.all(goingRuns.map(({ node, kind }) => session.estimate(node, kind, session.runs.origin(node)?.account)))
         : []
-    // What a run has made is in the ledger already. A generation's estimate still holds it, so only the rest is to come;
-    // a run of steps is estimated at the steps not stored yet, which is the rest.
+    // What a run has made is in the ledger already, which `spent` reads. A generation's estimate still holds it, so only
+    // the rest is to come; a run of steps is estimated at the steps not stored yet, which is the rest.
     const toCome = (i: number): Cost[] =>
       goingRuns[i]?.kind === 'steps' ? (going[i] ?? []) : unpaid(going[i] ?? [], session.charged(goingNow[i] ?? ''))
-    // On a server `spent` reads the ledger; on a single-user kernel it reads the document, which has no picture of a
-    // generation before it ends.
-    const goingLeft = this.#options.accountNeeded ? goingNow.map((_, i) => toCome(i)) : going
-    const under = [...goingLeft.flat(), ...held.flatMap((h) => h.cost)]
+    const under = [...goingNow.flatMap((_, i) => toCome(i)), ...held.flatMap((h) => h.cost)]
     const spent = this.spent(account)
     const past = budget && pastBudget(budget, [...spent, ...under], adds)
     // The actor's runs under way are as good as spent of its allowance, as they are of the budget. What they have spent
@@ -390,7 +400,7 @@ export class SpendGate {
       ...goingNow.flatMap((_, i) => (ours[i] ? toCome(i) : [])),
       ...held.flatMap((h) => (h.actor === request.actor ? h.cost : [])),
     ]
-    if (!past && (user || (allowance && within(left(allowance), [...mine, ...adds])))) return { ask: null, adds, each, more }
+    if (!past && (user || (allowance && within(left(allowance), [...mine, ...adds])))) return { ask: null, adds, each, more, jobs }
     const verb = verbOf(request)
     const node = request.kind === 'spend' ? request.targets?.[0] : (request.nodes[0] ?? request.planned?.[0]?.on)
     const asker = origin(request.actor, node)
@@ -419,7 +429,7 @@ export class SpendGate {
       client: request.client,
       ...(request.account === undefined ? {} : { account: request.account }),
     }
-    return { ask, hold: { actor: request.actor, account, cost: adds }, each, more }
+    return { ask, hold: { actor: request.actor, account, cost: adds }, each, more, jobs }
   }
 
   /**

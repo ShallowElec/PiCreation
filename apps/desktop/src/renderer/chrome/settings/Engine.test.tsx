@@ -138,6 +138,7 @@ function placeStore(b: Partial<BackendSummary>, credentials: Omit<CredentialInfo
     document: { nodes: {}, edges: {} },
     runs: [],
     llmSpent: [],
+    spent: [],
     backend: { models: [], backends: [{ id: 'e', name: '引擎', plugin: 'acme.engine', ready: false, offers: {}, ...b }] },
     plugins: { plugins: [plugin] },
     contributions: { entries: [] },
@@ -224,6 +225,7 @@ it('a member’s page shows the cloud platforms only, with a key field for those
     document: { nodes: {}, edges: {} },
     runs: [],
     llmSpent: [],
+    spent: [],
     backend: {
       models: [],
       backends: [backend('本机甲', 'acme.local', false), backend('平台甲', 'acme.cloud', true), backend('平台乙', 'acme.off', true)],
@@ -385,6 +387,7 @@ function runtimesPlace(declared: Record<'甲' | '乙', string[]>, components: Pa
     document: { nodes: {}, edges: {} },
     runs: [],
     llmSpent: [],
+    spent: [],
     backend: { models: [], backends: engines.map((e) => ({ ...e, name: e.id, ready: true, offers: {} })) },
     plugins: { plugins: engines.map((e) => ({ id: e.plugin, name: e.id, dir: `/plugins/${e.plugin}`, settings: [], credentials: [] })) },
     contributions: {

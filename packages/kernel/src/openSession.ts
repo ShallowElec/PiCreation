@@ -104,6 +104,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         emit('runs', runs)
       },
       llmSpent: (total) => emit('llmSpent', total),
+      // As the owner sees it, which the person channel turns into each hearer's own (`personal.ts`).
+      spent: () => emit('spent', parts.spend.spent(OWNER, session)),
       save: (state) => emit('save', state),
       error: (error) => {
         logs.add('kernel', 'error', `could not save the project: ${error instanceof Error ? error.message : String(error)}`)

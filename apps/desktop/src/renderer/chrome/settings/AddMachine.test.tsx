@@ -78,6 +78,7 @@ function adding() {
     document: { nodes: {}, edges: {} },
     runs: [],
     llmSpent: [],
+    spent: [],
     backend: { models: [], backends: [] },
     plugins: { plugins: [] },
     contributions: { entries: [] },

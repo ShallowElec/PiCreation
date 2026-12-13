@@ -968,6 +968,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       (serverAdmin && machineCredentials(plugin) ? serverAdmin.credentials(plugin) : undefined) ?? plugins.credentialsInfo(plugin, account),
     personal: (plugin) => !machineCredentials(plugin),
     agent: (account) => agent.shown(account),
+    spent: (account) => spend.spent(account),
   })
   const asks = new Ask({
     present: (client, scope, account) => clients.present(client, scope, account),

@@ -85,6 +85,7 @@ async function openSession(at: string, grants: Grants): Promise<Session> {
       update: () => undefined,
       runs: () => undefined,
       llmSpent: () => undefined,
+      spent: () => undefined,
       save: () => undefined,
       error: (e) => expect.fail(String(e)),
     },

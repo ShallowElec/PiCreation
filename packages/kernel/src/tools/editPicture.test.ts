@@ -131,6 +131,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
       update: () => undefined,
       runs: () => undefined,
       llmSpent: () => undefined,
+      spent: () => undefined,
       save: () => undefined,
       error: (e) => expect.fail(String(e)),
     },
