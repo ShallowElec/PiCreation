@@ -23,6 +23,7 @@ import {
   type Offering,
 } from './shared/image'
 import { readiness } from './shared/readiness'
+import { cellName } from './shared/sweep'
 import { callOf, type Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
@@ -222,7 +223,7 @@ async function open(
   let runs: RunState[] = []
   /** Every list of runs the session reported, oldest first. */
   const reported: RunState[][] = []
-  /** What calls to language models cost, as the session told the pages each time. */
+  /** What the project spent outside runs, read each time the session told the pages it changed. */
   const llm: Cost[][] = []
   /** How many times the session told the pages that what the project spent changed. */
   const spent = { count: 0 }
@@ -241,7 +242,7 @@ async function open(
         reported.push(r)
         if (!busy()) waiting.splice(0).forEach((resolve) => resolve())
       },
-      llmSpent: (total) => llm.push(total),
+      llmSpent: () => llm.push(session.ledger.outsideRuns()),
       spent: () => spent.count++,
       save: (state) => saves.push(state),
       error,
@@ -2168,6 +2169,32 @@ describe('Session.renameModels', () => {
       starting = false
       session.renameModels()
       expect([whileStarting, named()]).toEqual([model, 'm'])
+    })
+
+    it('names a grid cell by its LoRA axis while the LoRA waits as a ref, and once a backend offers it, by the id it takes', async () => {
+      const { session, create } = await open(APP_NODE_TYPES, backends, true)
+      const id = create({ ...params({ loras: [{ id: lora, strength: 0.5 }] }), gridAxes: [{ kind: 'lora', id: lora }] })
+      session.renameModels()
+      const offering: Offering = {
+        capabilities: ['text-to-image'],
+        models: [{ id: 'moss-image-sft', name: 'MOSS', tiers: ['high'] }],
+        vaes: [],
+        loras: [{ id: 'lora:l', name: 'l', file: '/models/l.safetensors' }],
+        samplers: [],
+        schedulers: [],
+        controls: [],
+      }
+      const names = { model: () => 'MOSS', lora: () => '线稿' }
+      const named = () => {
+        const p = readImage(session.bus.document.nodes[id])!
+        return { name: cellName(p.recipe!, p.gridAxes!, offering, names), loras: p.recipe?.loras, axes: p.gridAxes }
+      }
+      const waiting = named()
+      session.fillRefs(offering, [])
+      expect({ waiting: waiting.name, offered: named() }).toEqual({
+        waiting: '线稿 0.5',
+        offered: { name: '线稿 0.5', loras: [{ id: 'lora:l', strength: 0.5 }], axes: [{ kind: 'lora', id: 'lora:l' }] },
+      })
     })
 
     it('has a picture on a server lack, by its name, a LoRA no hash is known of', async () => {

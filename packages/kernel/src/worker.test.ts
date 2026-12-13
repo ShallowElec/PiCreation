@@ -1508,7 +1508,7 @@ const SERVER_FIRST_RUN: FirstRunInfo = {
       id: 'acme.moss/sdxl',
       vramGb: 12,
       licence: { id: 'openrail++', name: 'OpenRAIL++', commercial: true },
-      engine: { plugin: 'acme.moss', env: 'torch', name: 'MOSS' },
+      engine: { plugin: 'acme.moss', backend: 'moss', env: 'torch', name: 'MOSS' },
       model: { name: 'SDXL', page: 'https://huggingface.co/acme/sdxl' },
     },
   ],

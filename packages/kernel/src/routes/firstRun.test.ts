@@ -69,13 +69,14 @@ function serve({
   const step: SiteStep = { offer: { id: 'offer-1', site: 'huggingface', page: PAGE, card: { name: 'SDXL Turbo' }, files: [], groups } }
   const sites = {
     siteOffer: vi.fn(() => (site === 'silent' ? new Promise<SiteStep>(() => {}) : Promise.resolve(step))),
-    downloadModel: vi.fn(async () => ({ queued: [], already: [] })),
+    downloadModel: vi.fn(async () => ({ queued: ['file-1', 'file-2'], already: [] })),
     unpack: vi.fn(),
   }
   const envs = {
     info: vi.fn((): EnvInfo => ({ plugin: 'picreation.local', id: 'torch', name: '运行环境', state: env, previous: false })),
     install: vi.fn(async () => {}),
   }
+  const queue = { forStarter: vi.fn() }
   const library = {
     dir: tmpdir(),
     state: () => ({ found: [{ path: '/no/such/comfy/models', tool: 'ComfyUI' }] }),
@@ -88,6 +89,7 @@ function serve({
       gpuMonitor: { devices: () => devices ?? [{ index: 0, name: 'RTX 4070', vendor: 'nvidia', totalBytes: 12 * GiB }] },
       envs,
       network: { upstreamOf: async () => 'huggingface' },
+      queue,
       persons: { get: () => ({ projects }) },
       workspace: { projects: '/no/such/workspace' },
       projects: { isOpen: () => false, removeEmpty: vi.fn() },
@@ -97,16 +99,17 @@ function serve({
     sites,
     () => 32 * GiB,
   )
-  return { routes, sites, envs }
+  return { routes, sites, envs, queue }
 }
 
-it('sizes the folder that starting the plan queues, and queues that folder', async () => {
-  const { routes, sites } = serve()
+it('sizes the folder that starting the plan queues, and queues that folder as the plan’s', async () => {
+  const { routes, sites, queue } = serve()
   const [plan] = (await routes.firstRun({})).plans
-  expect(plan).toMatchObject({ id: 'picreation.local/turbo', engine: { name: '本机引擎', bytes: 2e9 } })
+  expect(plan).toMatchObject({ id: 'picreation.local/turbo', engine: { backend: 'local', name: '本机引擎', bytes: 2e9 } })
   expect(await routes.starterSize(plan!.id, {})).toEqual({ bytes: 13.9e9 })
   await routes.startStarter(plan!.id, {})
   expect(sites.downloadModel).toHaveBeenCalledWith({ offer: 'offer-1', group: 'model-group' }, {})
+  expect(queue.forStarter).toHaveBeenCalledWith(['file-1', 'file-2'], 'picreation.local/turbo')
 })
 
 it('tells the plans, the folders found and the disk while the model site does not answer', async () => {

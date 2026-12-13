@@ -122,10 +122,10 @@ export class Ledger {
 
   /**
    * What was spent outside runs, per currency: calls to language models and what tools spent themselves, such as a
-   * provider trial. No picture records it, unlike what runs spend.
+   * provider trial. No picture records it, unlike what runs spend. With `account`, only what was put down to that person.
    */
-  outsideRuns(): Cost[] {
-    return sumCosts(this.#entries.flatMap((e) => (e.kind === 'run' ? [] : e.cost)))
+  outsideRuns(account?: string): Cost[] {
+    return sumCosts(this.#entries.flatMap((e) => (e.kind === 'run' || (account !== undefined && e.account !== account) ? [] : e.cost)))
   }
 
   /** What was spent in the project, per currency, by anyone. */

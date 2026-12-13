@@ -58,7 +58,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         saved: s.saved,
         backend: backends.info(account),
         runs: s.runs.states(),
-        llmSpent: personal('llmSpent', s.ledger.outsideRuns(), hearer),
+        llmSpent: personal('llmSpent', parts.spend.outsideRuns(OWNER, s), hearer),
         spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
         settings: parts.settings(account),
         preferences: parts.preferences(account),

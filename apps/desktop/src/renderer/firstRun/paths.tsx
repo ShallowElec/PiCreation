@@ -186,6 +186,11 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   }, [clearing])
   const open = state === 'none' || (shown ?? state === 'invalid')
   const stored = state !== 'none'
+  // The field also closes by itself, as the refused key is replaced elsewhere: what was typed goes with it, so the next
+  // 更换密钥 opens empty.
+  useEffect(() => {
+    if (!open) setDraft('')
+  }, [open])
   // Opened by itself for a refused key, the field has nothing to take back until something is typed in it, and the
   // key it asks to replace has nothing to clear that a new one would not: the row keeps to one line without the two.
   const selfOpened = shown === undefined && state === 'invalid'
@@ -596,9 +601,10 @@ export function LocalPath({
   const plan = leading ? undefined : (plans.find((p) => p.id === chosen) ?? fitting ?? plans[0])
   const size = plan && sizes.get(plan.id)
   const env = plan && envOf(plan)
-  // Only the plan's own model counts: a download of something else leaves this one to start.
+  // Only the plan's own model counts, as the kernel tags it: a download of something else leaves this one to start.
   const downloading =
-    net.downloads.some((d) => d.page === plan?.model.page && (d.state === 'running' || d.state === 'verifying' || d.state === 'queued')) ||
+    (!!plan &&
+      net.downloads.some((d) => d.starter === plan.id && (d.state === 'running' || d.state === 'verifying' || d.state === 'queued'))) ||
     env?.state === 'installing'
   const parts = plan ? partsOf(plan, size, env?.state === 'ready') : []
   const total = totalOf(parts)

@@ -21,6 +21,7 @@ const credentialsOf = (plugin: string, account: string): CredentialInfo[] => [
 ]
 const agentOf = (account: string): AgentState => ({ providers: [], running: [], receipts: [{ turn: account }] }) as unknown as AgentState
 const spentOf = (account: string) => [{ amount: account === 'b' ? 2 : 5, currency: 'CNY' }]
+const llmOf = (account: string) => [{ amount: account === 'b' ? 0.1 : 0.3, currency: 'USD' }]
 // A cloud platform's keys are each person's; a local engine's are the machine's.
 const personal = personalViews({
   backend: backendOf,
@@ -28,6 +29,7 @@ const personal = personalViews({
   personal: (plugin) => plugin === 'acme.cloud',
   agent: agentOf,
   spent: spentOf,
+  llmSpent: llmOf,
 })
 
 const plugins = { plugins: [{ id: 'acme.cloud', credentials: [] }], problems: [], allowsUnlisted: false } as unknown as Events['plugins']
@@ -36,7 +38,7 @@ it.each<[PersonChannel, Events[PersonChannel], unknown]>([
   ['backend', backendOf('owner'), backendOf('b')],
   ['agent', agentOf('owner'), agentOf('b')],
   ['plugins', plugins, { ...plugins, plugins: [{ id: 'acme.cloud', credentials: credentialsOf('acme.cloud', 'b') }] }],
-  ['llmSpent', [{ amount: 3, currency: 'USD' }], []],
+  ['llmSpent', llmOf('owner'), llmOf('b')],
   ['spent', spentOf('owner'), spentOf('b')],
 ])('gives the owner the %s the kernel made, and another account their own', (channel, payload, theirs) => {
   expect(personal(channel, payload, { principal: of(), client: undefined })).toBe(payload)

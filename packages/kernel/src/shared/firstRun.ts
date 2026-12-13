@@ -14,8 +14,8 @@ export interface StarterPlan {
   licence: { id: string; name: string; commercial: boolean }
   /** The site gives the files only to a person signed in there who accepted the model's terms. */
   signIn?: true
-  /** The Python environment of the backend that runs the model, `name` being the backend's. */
-  engine: { plugin: string; env: string; name: string; bytes?: number }
+  /** The Python environment of the backend that runs the model, `backend` being the backend's id and `name` its name. */
+  engine: { plugin: string; backend: string; env: string; name: string; bytes?: number }
   /** The model's page on a model site. */
   model: { name: string; page: string }
   /** The download upstream that owns the page, whose status says where the files come from now. */

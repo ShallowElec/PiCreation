@@ -298,6 +298,8 @@ export interface DownloadGroup {
   machine?: string
   /** The model site's page it was asked for from, when it was. */
   page?: string
+  /** The first run's starter plan it was queued for, by the plan's id (`StarterPlan`). */
+  starter?: string
 }
 
 export interface DownloadsState {

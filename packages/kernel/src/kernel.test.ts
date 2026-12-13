@@ -263,6 +263,41 @@ it('reads the ledger of the project it opens only once the session before has cl
   }
 })
 
+it('on a server, the owner’s spend outside runs leaves out a member’s chat, as their spend in all does', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    version: '1.2.3',
+    principalHeader: true,
+  })
+  try {
+    const project = join(dir, 'projects', 'a')
+    const chat = {
+      at: 1,
+      actor: 'user:m',
+      account: 'm',
+      kind: 'llm',
+      title: '对话',
+      cost: [{ amount: 0.01, currency: 'USD' }],
+      estimated: true,
+    }
+    await mkdir(join(project, 'agent'), { recursive: true })
+    await writeFile(join(project, 'agent', 'ledger.jsonl'), `${JSON.stringify(chat)}\n`)
+    await kernel.openProject(project)
+    const member = { id: 'm1', name: '成员', kind: 'person', scopes: ['view'], account: 'm', createdAt: 0, expiresAt: null }
+    const theirs = (await kernel.dispatch('session', [], { principal: member as never })) as SessionInfo
+    const { llmSpent, spent } = await kernel.session()
+    expect({ owner: { llmSpent, spent }, member: theirs.llmSpent }).toEqual({
+      owner: { llmSpent: [], spent: [] },
+      member: [{ amount: 0.01, currency: 'USD' }],
+    })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('classifies models by the families an enabled plugin declares', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const manifest = {

@@ -104,8 +104,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         failed = new Set(runs.flatMap((r) => (r.state === 'failed' ? [r.node] : [])))
         emit('runs', runs)
       },
-      llmSpent: (total) => emit('llmSpent', total),
-      // As the owner sees it, which the person channel turns into each hearer's own (`personal.ts`).
+      // As the owner sees them, which the person channel turns into each hearer's own (`personal.ts`).
+      llmSpent: () => emit('llmSpent', parts.spend.outsideRuns(OWNER, session)),
       spent: () => emit('spent', parts.spend.spent(OWNER, session)),
       save: (state) => emit('save', state),
       error: (error) => {

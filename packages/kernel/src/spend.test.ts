@@ -75,6 +75,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
     ledger: {
       total: () => [...(spent ? [yuan(spent)] : []), ...llm, ...entries.flatMap((e) => e.cost)],
       spentBy: (account) => entries.flatMap((e) => (e.account === account ? e.cost : [])),
+      outsideRuns: () => llm,
       add: async (entry) => {
         entries.push(entry)
       },

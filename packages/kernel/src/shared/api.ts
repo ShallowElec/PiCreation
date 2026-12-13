@@ -799,7 +799,10 @@ export const EVENTS = {
   update: project<Update>('view'),
   save: project<SaveState>('view'),
   runs: project<RunState[]>('view'),
-  /** What the open project's calls to language models have cost, per currency, after another was recorded. */
+  /**
+   * What the open project's calls to language models and tools have cost, per currency, after another was recorded: on
+   * a server, what the hearer spent so.
+   */
   llmSpent: person<Cost[]>('view'),
   /**
    * What the open project has spent, per currency, as the budget weighs it, after the ledger recorded another cost: on

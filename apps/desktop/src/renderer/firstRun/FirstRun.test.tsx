@@ -33,7 +33,7 @@ const INFO: FirstRunInfo = {
       id: 'diffusers/sdxl-turbo',
       vramGb: 8,
       licence: { id: 'LicenseRef-NC', name: 'NC', commercial: false },
-      engine: { plugin: 'diffusers', env: 'diffusers', name: 'Diffusers', bytes: 2e9 },
+      engine: { plugin: 'diffusers', backend: 'diffusers', env: 'diffusers', name: 'Diffusers', bytes: 2e9 },
       model: { name: 'SDXL Turbo', page: 'https://huggingface.co/stabilityai/sdxl-turbo' },
     },
   ],
@@ -251,11 +251,22 @@ it.each([
   expect(page.text().includes('下载在后台进行')).toBe(said)
 })
 
-it.each([
-  ['reads 下载中 while its own model downloads', 'https://huggingface.co/stabilityai/sdxl-turbo', true],
-  ['still offers 开始下载 while another model downloads', 'https://huggingface.co/other/model', false],
-])('the plan %s', async (_, page, own) => {
-  const map = mount(<FirstRun store={firstRun({ downloads: [{ id: 'a', state: 'running', page }] })} onFirstPicture={none} onDone={none} />)
+it.each<[string, Partial<DownloadGroup>, boolean]>([
+  [
+    'reads 下载中 while the kernel’s download for it runs, whatever page the site read',
+    { starter: 'diffusers/sdxl-turbo', page: 'https://huggingface.co/stabilityai/sdxl-turbo/tree/main' },
+    true,
+  ],
+  [
+    'still offers 开始下载 while a download from its page that it did not start runs',
+    { page: 'https://huggingface.co/stabilityai/sdxl-turbo' },
+    false,
+  ],
+  ['still offers 开始下载 while another plan’s download runs', { starter: 'diffusers/other' }, false],
+])('the plan %s', async (_, download, own) => {
+  const map = mount(
+    <FirstRun store={firstRun({ downloads: [{ id: 'a', state: 'running', ...download }] })} onFirstPicture={none} onDone={none} />,
+  )
   await map.settle()
   expect([map.text().includes('下载中'), map.said().includes('开始下载')]).toEqual([own, !own])
 })
@@ -431,6 +442,21 @@ it('a refused key’s open field offers 取消 once something is typed, and Esca
   expect(page.said()).toContain('更换密钥')
   // Focus went back to 更换密钥, so a further key still lands in the row.
   await page.key('Escape')
+})
+
+it('a refused key’s field that closes by itself drops what was typed, so 更换密钥 opens it empty', async () => {
+  const store = firstRun({ platform: { missing: undefined, key: { state: 'invalid', reason: '平台说：密钥不存在' } } })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.type('云的API 密钥', 'sk-typo')
+  expect(page.said()).toContain('保存')
+  // A new key saved elsewhere, as in 引擎与平台, is taken: the field closes without 取消.
+  const { backend } = store.state
+  const taken = backend.backends.map((b) => ({ ...b, key: { state: 'valid' as const } }))
+  await page.settle(() => store.set({ backend: { ...backend, backends: taken } }))
+  await page.click('更换密钥')
+  // A typed key offers 保存 beside the field.
+  expect([page.said().includes('取消'), page.said().includes('保存')]).toEqual([true, false])
 })
 
 it.each([

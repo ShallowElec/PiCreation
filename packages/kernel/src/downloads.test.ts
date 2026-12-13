@@ -499,6 +499,21 @@ describe('Downloads as pages see them', () => {
     expect(queue.groups(dir).map((g) => g.page)).toEqual([page])
   })
 
+  it('says which starter plan a download was queued for, after a restart too, and of no other download', async () => {
+    const first = await open()
+    first.queue.limit(0)
+    const parts = [first.queue.add('test', { ...request('vae'), group: M }), first.queue.add('test', { ...request('model'), group: M })]
+    first.queue.add('test', request('other'))
+    first.queue.forStarter(parts, 'diffusers/sdxl-turbo')
+    await first.queue.close()
+    const second = await open()
+    second.queue.limit(0)
+    expect(second.queue.groups(dir).map((g) => [g.name, g.starter])).toEqual([
+      ['M', 'diffusers/sdxl-turbo'],
+      ['other', undefined],
+    ])
+  })
+
   it.each<[string, (queue: Downloads, ids: [string, string]) => Promise<void>, DownloadInfo['state'][]]>([
     ['pausing one file pauses the other', async (queue, [, b]) => queue.pause(b), ['paused', 'paused']],
     [
