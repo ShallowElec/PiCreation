@@ -332,17 +332,19 @@ export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
 
 /**
  * What `checkSteps` says of picture `id`'s steps, by step id, checked again whenever what `stepChecksKey` covers or the
- * plugins change; `problem` is why the check itself failed.
+ * plugins change; `problem` is why the check itself failed. Nothing is checked while `p` is null, for a caller that
+ * needs the checks only at times, such as a failed run's line (`useFailure`).
  */
 export function useStepChecks(
   store: Store,
   id: string,
-  p: ImageParams,
+  p: ImageParams | null,
   kinds: StepKinds,
 ): { checks: ReadonlyMap<string, StepCheck>; problem?: string } {
   const [state, setState] = useState<{ checks: ReadonlyMap<string, StepCheck>; problem?: string }>({ checks: new Map() })
-  const key = useStore(store, (s) => stepChecksKey(p, s.backend))
+  const key = useStore(store, (s) => p && stepChecksKey(p, s.backend))
   useEffect(() => {
+    if (key === null) return
     let current = true
     const timer = setTimeout(() => {
       api.checkSteps(id).then(

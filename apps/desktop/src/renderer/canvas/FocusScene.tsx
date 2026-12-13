@@ -44,6 +44,7 @@ import {
   stepChoice,
 } from './focus'
 import type { FocusFrame } from './hooks/useCameraBinding'
+import { useFailure } from './hooks/useCheck'
 import { useView, type View } from './view'
 
 /** A picture's focus view as the canvas holds it: its groups, where their cards sit, the camera's way in, and the card chosen. */
@@ -197,7 +198,7 @@ function FocusRun({
   const backend = useStore(store, (s) => s.backend)
   const needing = useNeeding(store, [id], open)
   const p = readImage(doc.nodes[id])
-  const failed = run?.state === 'failed' && <FocusFailed id={id} run={run} mayRun={mayRun} />
+  const failed = run?.state === 'failed' && <FocusFailed store={store} id={id} run={run} mayRun={mayRun} />
   if (!p?.recipe || !mayRun) return failed || null
   if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} run={run} actions={actions} worded />
   const roles = inputEdges(doc, id).map((e) => e.role)
@@ -223,16 +224,29 @@ function FocusRun({
  * Why picture `id`'s run failed, in one line under its picture in the focus view, the whole of it in the tip; the
  * inspector's 状态 says it at length. A failed generation's 重试 is the run button beside it (runLabel); a failure of
  * the edit steps is retried here, by running the steps alone, on a page that may run. In a narrow row the why gives way
- * whole, its words and then its 失败, so the 重试 stays.
+ * whole, its words and then its 失败, so the 重试 stays. The why names the step it stopped on, as the card does
+ * (`useFailure`), and a step that still cannot run as it is gets no 重试.
  */
-function FocusFailed({ id, run, mayRun }: { id: string; run: Extract<RunState, { state: 'failed' }>; mayRun: boolean }) {
+function FocusFailed({
+  store,
+  id,
+  run,
+  mayRun,
+}: {
+  store: Store
+  id: string
+  run: Extract<RunState, { state: 'failed' }>
+  mayRun: boolean
+}) {
+  const failure = useFailure(store, id, run)
+  const why = failure?.line ?? run.message
   return (
     <span className="focus-reason">
-      <span className="focus-reason-why" data-tip={run.message} aria-description={run.message}>
+      <span className="focus-reason-why" data-tip={why} aria-description={why}>
         <Status tone="danger">失败</Status>
-        <span className="focus-reason-text">{run.message}</span>
+        <span className="focus-reason-text">{why}</span>
       </span>
-      {run.kind === 'steps' && mayRun && (
+      {run.kind === 'steps' && mayRun && !failure?.stuck && (
         <button className="chip" onClick={() => void act.runSteps(id)}>
           重试
         </button>

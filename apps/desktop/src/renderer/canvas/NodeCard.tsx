@@ -463,7 +463,16 @@ function PictureCardView(props: CardProps) {
                 {busy && mayRun && <CancelRun id={id} run={run} actions={actions} />}
               </div>
               {run?.state === 'failed' && (
-                <Failed store={store} id={id} run={run} mayRun={mayRun} mayEdit={mayEdit} actions={actions} retry={retry} />
+                <Failed
+                  store={store}
+                  id={id}
+                  run={run}
+                  mayRun={mayRun}
+                  mayEdit={mayEdit}
+                  actions={actions}
+                  retry={retry}
+                  inspected={solo}
+                />
               )}
               {controls && recipe && (
                 <div className="card2d-controls">

@@ -117,11 +117,8 @@ it('a card chosen in a focus view gives way to the picture as a run asks for the
   expect({ chosen, now: shown().choice }).toEqual({ chosen: { group: 1, card: 0 }, now: null })
 })
 
-it.each([
-  ['with a result names it 当前', 1, true],
-  ['with none yet, as after its first run failed, names nothing 当前', 0, false],
-])('a picture in its focus view %s', (_, results, current) => {
-  const doc = docOf(results, 0)
+/** Picture `p` of `doc` drawn in its focus view, on a page whose session also has `session`. */
+function scene(doc: ProjectDocument, session: Partial<Session> = {}) {
   const store = new Store(
     {
       document: doc,
@@ -131,6 +128,7 @@ it.each([
       contributions: { entries: [] },
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },
+      ...session,
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -154,11 +152,28 @@ it.each([
       />
     )
   }
-  expect(
-    mount(<Scene />)
-      .text()
-      .includes('当前'),
-  ).toBe(current)
+  return mount(<Scene />)
+}
+
+it.each([
+  ['with a result names it 当前', 1, true],
+  ['with none yet, as after its first run failed, names nothing 当前', 0, false],
+])('a picture in its focus view %s', (_, results, current) => {
+  expect(scene(docOf(results, 0)).text().includes('当前')).toBe(current)
+})
+
+it('a picture in its focus view whose edit step failed names that step beside its 失败', async () => {
+  vi.useFakeTimers()
+  const call = { kind: 'test.edit:crop', version: 1, settings: {} }
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], blocker: '显存不足', cause: 'refused' }])
+  const page = scene(docOf(1, 0, ['s1']), {
+    runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '显存不足', step: { id: 's1', input: asset(0), call } }],
+    contributions: { entries: [{ kind: 'editSteps', plugin: 'test.edit', id: 'crop', enabled: true, data: { name: '裁剪' } }] },
+    backend: { models: [], backends: [], runsOn: {} },
+  } as unknown as Partial<Session>)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.tagged('span').find((s) => s.class === 'focus-reason-why')?.['data-tip']).toBe('「裁剪」不支持：显存不足')
 })
 
 it('in a focus view with nothing around the picture, 编辑 opens the editor as E does, and 输入 says why it is greyed', async () => {
