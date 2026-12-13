@@ -1,9 +1,10 @@
 /**
  * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved with its models named as
- * anything given to others names them (`pathFreeChanges`), its ledger when there is one, and the assets the document uses, stored. Nothing else of the project goes in, neither its shares, kept runs,
- * trash nor older project files, and nothing of the app's (preferences, plugin settings, credentials), so opening a
- * bundle can never set a path, a program to run or a secret. Unpacking checks every entry against the manifest and
- * every asset against its hash before the project appears, and never lands on a folder that is there.
+ * anything given to others names them (`pathFreeChanges`), its ledger when there is one, and the assets the document
+ * uses, stored. Nothing else of the project goes in, neither its shares, kept runs, trash nor older project files, and
+ * nothing of the app's (preferences, plugin settings, credentials), so opening a bundle can never set a path, a program
+ * to run or a secret. Unpacking checks every entry against the manifest and every asset against its hash before the
+ * project appears, and never lands on a folder that is there.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
