@@ -1,6 +1,6 @@
 /**
- * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved, its ledger when there
- * is one, and the assets the document uses, stored. Nothing else of the project goes in, neither its shares, kept runs,
+ * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved with its models named as
+ * anything given to others names them (`pathFreeChanges`), its ledger when there is one, and the assets the document uses, stored. Nothing else of the project goes in, neither its shares, kept runs,
  * trash nor older project files, and nothing of the app's (preferences, plugin settings, credentials), so opening a
  * bundle can never set a path, a program to run or a secret. Unpacking checks every entry against the manifest and
  * every asset against its hash before the project appears, and never lands on a folder that is there.
@@ -21,6 +21,7 @@ import { FORMAT, type RawProject } from './formats'
 import { parseProjectFile } from './project'
 import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
 import { cleanName } from './shared/delivery'
+import { pathFreeChanges, type StepFields } from './shared/exported'
 import { ASSET_ID, offersFor, readImage } from './shared/image'
 import { autoV2, entryOf, pathFree, pathIn } from './shared/models'
 import { BUNDLE_EXTENSION } from './shared/calls/bundle'
@@ -189,7 +190,8 @@ async function readLedger(dir: string): Promise<Uint8Array | null> {
 
 /**
  * What a bundle of the project in `dir` holds, read now from its saved project.json, so that must be saved first.
- * `assetPath` finds each asset, as every reader of an asset does.
+ * `assetPath` finds each asset, as every reader of an asset does. The bundle goes to whoever it is given to, so no
+ * picture in it names a model by a path; `fields` gives the settings of each step kind, to tell which name a model.
  */
 export async function bundleOf(o: {
   dir: string
@@ -197,9 +199,15 @@ export async function bundleOf(o: {
   assetPath(id: string): string | null
   models: NeededModel[]
   plugins: { id: string; version: string }[]
+  fields: StepFields
 }): Promise<Bundle> {
-  const project = await readFile(join(o.dir, PROJECT))
-  const file = JSON.parse(project.toString('utf8')) as { name: string; document: unknown }
+  // Opening a project brings its file up to the current format and saves it, so what is saved is one.
+  const file = JSON.parse(await readFile(join(o.dir, PROJECT), 'utf8')) as { name: string; document: ProjectDocument }
+  const nodes = Object.entries(file.document.nodes).map(([id, node]) => {
+    const p = readImage(node)
+    return [id, p ? { ...node, params: { ...node.params, ...pathFreeChanges(p, o.fields) } } : node] as const
+  })
+  const project = Buffer.from(JSON.stringify({ ...file, document: { ...file.document, nodes: Object.fromEntries(nodes) } }, null, 2))
   const assets: { id: string; path: string; bytes: number }[] = []
   for (const id of [...referencedAssets([file.document])].sort()) {
     const path = o.assetPath(id)

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { ModelEntry } from '@picreation/plugin-api'
 import sharp, { type Sharp } from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { neededModels } from './bundle'
+import { extract } from './extract'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions } from './shared/delivery'
@@ -19,11 +19,14 @@ let dir = ''
 let kernel: Kernel
 let backend: BackendInfo
 
-/** The built-in formats, which write the recipe into files, and the fake backend, which makes pictures to store. */
+/**
+ * The built-in formats, which write the recipe into files, the fake backend, which makes pictures to store, and a step
+ * whose settings name a model.
+ */
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-delivery-'))
   await mkdir(join(dir, 'plugins'))
-  for (const plugin of ['formats-basic', 'fake-backend'])
+  for (const plugin of ['formats-basic', 'fake-backend', 'step-background'])
     await symlink(fileURLToPath(new URL(`../../../plugins/${plugin}`, import.meta.url)), join(dir, 'plugins', plugin))
   kernel = await createKernel({
     dataDir: join(dir, 'data'),
@@ -434,7 +437,7 @@ describe('what leaves the project for others', () => {
   const home = '/home/zoe7'
   const sha256 = 'c'.repeat(64)
   const model = `path:${home}/models/juggernaut-xl.safetensors`
-  const remover = 'picreation.step-background:remove'
+  const remover = 'picreation.step-background:remove-background'
   const fields = (kind: string) =>
     kind === remover ? { settings: { model: { type: 'model' as const, title: '模型', task: 'remove-background' } } } : undefined
 
@@ -466,7 +469,7 @@ describe('what leaves the project for others', () => {
       results: [{ asset, width: 64, height: 48, made: { recipe: made, inputs: [], seed: 5, provenance } }],
       current: 0,
       size: 260,
-      steps: [{ id: 's1', on: true, kind: remover, version: 1, settings: { model: `${home}/rembg/u2net.onnx` } }],
+      steps: [{ id: 's1', on: true, kind: remover, version: 1, settings: { model: `${home}/rembg/u2net.onnx`, background: 'white' } }],
       outputs: {},
     }
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
@@ -487,8 +490,14 @@ describe('what leaves the project for others', () => {
       sha256,
     ],
     [
-      'a project file’s list of models',
-      async () => JSON.stringify(neededModels((await kernel.session()).document, backend, [])),
+      'a project file, its list of models and its project.json',
+      async () => {
+        const out = await folder()
+        const { path = '' } = await kernel.exportProject({ folder: out })
+        await extract(path, join(out, 'unpacked'))
+        const read = (name: string) => readFile(join(out, 'unpacked', name), 'utf8')
+        return (await read('picreation-project.json')) + (await read('project.json'))
+      },
       'juggernaut-xl',
     ],
   ])('%s names each model by its hash or its file’s name, never by a path', async (_, written, model) => {
