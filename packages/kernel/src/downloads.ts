@@ -100,6 +100,8 @@ interface Item extends Wanted {
   avoid?: string[]
   /** When it was done, in ms since the epoch. */
   ended?: number
+  /** The first run's starter plan it was queued for (`forStarter`), by id. */
+  starter?: string
 }
 
 /** Who asked for a file, as much as says which download it is a part of (`keyOf`). */
@@ -316,6 +318,7 @@ export class Downloads {
     const kind = named.model?.kind
     const path = first.folder ?? named.file
     const page = items.find((i) => i.model?.page)?.model?.page
+    const starter = items.find((i) => i.starter)?.starter
     const ended = Math.max(0, ...items.map((i) => i.ended ?? 0))
     return {
       id: first.id,
@@ -333,6 +336,7 @@ export class Downloads {
       ...(path.startsWith(models + sep) ? { path } : {}),
       ...(state === 'done' && ended ? { ended } : {}),
       ...(page ? { page } : {}),
+      ...(starter ? { starter } : {}),
     }
   }
 
@@ -421,6 +425,15 @@ export class Downloads {
     if (item.state === 'done') return Promise.resolve()
     if (item.state === 'failed' || item.state === 'cancelled') return Promise.reject(new Error(item.problem ?? '下载已取消'))
     return new Promise((resolve, reject) => this.#waiting.set(id, [...(this.#waiting.get(id) ?? []), { resolve, reject }]))
+  }
+
+  /**
+   * Notes that the files `ids` were queued for the first run's starter plan `plan`, so the map tells the plan's download
+   * by the plan's id rather than by the page the site kit read, which need not be the address the plan names.
+   */
+  forStarter(ids: readonly string[], plan: string): void {
+    for (const item of this.#items) if (ids.includes(item.id)) item.starter = plan
+    this.#changed(true)
   }
 
   /** Stops the download the file `id` is a part of where it is; it keeps what it has and carries on when resumed. */

@@ -65,6 +65,7 @@ import type { Account } from './shared/calls/worker'
 import { LOCAL_LANE, originAccount, RunFailure, RunQueue, type Lane, type Run, type RunOrigin } from './runs'
 import { accountOf, actorOf, isPerson } from './auth'
 import { readiness } from './shared/readiness'
+import { resolveRefs } from './shared/refs'
 import { KernelError } from './shared/rpc'
 
 /** Sound has no picture; it shows as a strip of this size. */
@@ -175,8 +176,8 @@ export interface SessionBackends {
 export interface SessionEvents {
   update(update: Update): void
   runs(runs: RunState[]): void
-  /** What the project spent outside runs, after the ledger recorded another cost of a model call or a tool. */
-  llmSpent(total: Cost[]): void
+  /** The ledger recorded another cost of a model call or a tool, so what the project spent outside runs changed. */
+  llmSpent(): void
   /** The ledger recorded another cost, of a run or anything else, so what the project has spent changed. */
   spent(): void
   /** Whether the project's file has the changes, as that changes. */
@@ -302,7 +303,7 @@ export class Session {
     ledger.listen(
       open((entry) => {
         if (!entry.cost.length) return
-        if (entry.kind !== 'run') events.llmSpent(ledger.outsideRuns())
+        if (entry.kind !== 'run') events.llmSpent()
         events.spent()
       }),
     )
@@ -380,12 +381,14 @@ export class Session {
   /**
    * Puts in place, in each picture's recipe, the refs a choice of the backends `info` now answers to, as once the file
    * a reproduced or imported picture was waiting on has downloaded. It is the app's doing, not a step to undo. A picture
-   * with no refs is left as it is, and so is a model picked since.
+   * with no refs is left as it is, and so is a model picked since. A grid cell's LoRA axis that names a LoRA ref, as a
+   * server's kernel leaves one whose path it dropped (`pathFreeRecipe`), follows it to the choice it is put in place as.
    */
   fillRefs(info: Offering, models: ModelEntry[]): void {
     for (const [id, node] of Object.entries(this.bus.document.nodes)) {
-      const recipe = readImage(node)?.recipe
-      if (!recipe?.refs.length) continue
+      const p = readImage(node)
+      if (!p?.recipe?.refs.length) continue
+      const { recipe } = p
       // The model ref stands for the recipe's model only while the recipe keeps the name the import gave it, or the id
       // of the ref's hash, as a shared recipe names the file. A model picked since stays even once no backend offers it,
       // so the ref goes, with the fill that writes the recipe.
@@ -396,6 +399,15 @@ export class Session {
       if (!ready || !('needs' in ready) || !ready.fill) continue
       const outcome = this.bus.execute({ command: 'image.setRecipe', args: { id, recipe: ready.fill }, actor: 'system' })
       if (!outcome.ok) throw new Error(outcome.message)
+      const { model } = ready.fill
+      const axis = (a: GridAxis): GridAxis => {
+        if (a.kind !== 'lora') return a
+        const ref = recipe.refs.find((r) => r.kind === 'lora' && r.name === a.id)
+        const now = ref && resolveRefs([ref], info, models, model).loras[0]?.id
+        return now ? { ...a, id: now } : a
+      }
+      const gridAxes = p.gridAxes?.map(axis)
+      if (gridAxes?.some((a, i) => a !== p.gridAxes?.[i])) this.#system(id, { gridAxes })
     }
   }
 
