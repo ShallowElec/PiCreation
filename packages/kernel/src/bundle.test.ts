@@ -128,9 +128,6 @@ describe('a project bundle', () => {
       args: { from: { node: a, port: 'image' }, to: { node: b, port: 'first' } },
     })
     if (!linked.ok) throw new Error(linked.message)
-    const ledger = '{"kind":"llm","cost":{"amount":0.01,"currency":"USD"}}\n{"kind":"tool"}\n'
-    await mkdir(join(project, 'agent'))
-    await writeFile(join(project, 'agent', 'ledger.jsonl'), ledger)
 
     const report = await kernel.importProject({ path: await exported() })
     expect(report.dir).not.toBe(project)
@@ -139,8 +136,27 @@ describe('a project bundle', () => {
     for (const asset of [first!, edited!, video]) {
       expect(await readFile(join(report.dir, 'assets', asset))).toEqual(await readFile(join(project, 'assets', asset)))
     }
-    expect(await readFile(join(report.dir, 'agent', 'ledger.jsonl'), 'utf8')).toBe(ledger)
     expect(report.pictures).toBe(2)
+  })
+
+  const ledger = (entries: object[]) => entries.map((e) => `${JSON.stringify(e)}\n`).join('')
+  const run = { at: 1, actor: 'user', kind: 'run', title: '生成', cost: [{ amount: 0.3, currency: 'CNY' }], estimated: false }
+  it.each([
+    [
+      'a project exported here, whose pictures record what they cost',
+      async () => {
+        const asset = await kernel.importImage(png(1))
+        const made = { recipe: recipe('灯塔'), inputs: [], seed: 7, cost: { amount: 0.3, currency: 'CNY' } }
+        await picture({ results: [{ asset: asset!, width: 1, height: 1, made }] })
+        await mkdir(join(await openDir(), 'agent'))
+        await writeFile(join(await openDir(), 'agent', 'ledger.jsonl'), ledger([run]))
+        return exported()
+      },
+    ],
+    ['an older bundle that carries its ledger', () => bundleOf([...entries(), { name: 'agent/ledger.jsonl', data: ledger([run]) }])],
+  ])('starts what %s has spent from zero where it is opened', async (_name, bundle) => {
+    await kernel.importProject({ path: await bundle() })
+    expect((await kernel.session()).spent).toEqual([])
   })
 
   it('leaves unused files out of a bundle', async () => {

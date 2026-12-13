@@ -41,6 +41,20 @@ export interface LedgerEntry {
   billing?: 'metered' | 'plan'
 }
 
+/**
+ * The entry that says what a single-user project spent before it had this ledger: what its pictures recorded before the
+ * person's runs were put in, or nothing for a project unpacked from a bundle, whose spend starts again on the machine it
+ * moved to. A project whose ledger has a run of the person's is never carried over again.
+ */
+export const carriedOver = (cost: Cost[]): LedgerEntry => ({
+  at: Date.now(),
+  actor: 'user',
+  kind: 'run',
+  title: '此前的花费',
+  cost,
+  estimated: false,
+})
+
 const entrySchema = originSchema.extend({
   at: z.number(),
   kind: z.enum(['llm', 'tool', 'run']),
