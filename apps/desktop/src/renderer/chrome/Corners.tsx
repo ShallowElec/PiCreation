@@ -18,6 +18,7 @@ import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { anyCanRun, money, readImage } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import type { RunState } from '@picreation/kernel/shared/api'
 import { api, client } from '../bridge'
 import * as act from '../actions'
 import { PromptLine } from '../agent/PromptLine'
@@ -25,7 +26,8 @@ import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
-import { phaseOf, waiting } from '../canvas/RecipeBar'
+import { madeCount, phaseOf, waiting } from '../canvas/RecipeBar'
+import { useRunStep } from '../canvas/hooks/useCheck'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { stayed } from '../modal'
@@ -548,59 +550,15 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
       <div className="queue-head">
         <h3>队列</h3>
         {mayRun && going.length > 1 && (
-          <button className="link" onClick={() => void Promise.all(going.map((r) => api.cancel(r.node))).catch(act.failed)}>
+          <button className="link" onClick={() => void act.cancelRuns(going)}>
             全部取消
           </button>
         )}
       </div>
       {list.length === 0 && <p className="quiet">队列为空</p>}
-      {list.map((r) => {
-        const p = readImage(doc.nodes[r.node])
-        const count = p?.recipe?.count ?? 1
-        const text =
-          r.state === 'failed'
-            ? r.message
-            : r.state === 'running' && !waiting(r)
-              ? `${phaseOf(r)} ${Math.round(r.progress * 100)}%`
-              : '排队中'
-        return (
-          <div key={r.node} className="run">
-            <button className="link" onClick={() => show(r.node)}>
-              {p?.name ?? '?'}
-            </button>
-            <span className={r.state === 'failed' ? 'run-state bad' : 'run-state quiet'}>
-              {count > 1 && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
-              {r.state === 'failed' && <Status tone="danger">失败</Status>}
-              {text}
-              {r.state === 'running' && r.step && r.step.count > 1 && (
-                <Chip tip={`第 ${r.step.index + 1} 步，共 ${r.step.count} 步`}>
-                  {r.step.index + 1}/{r.step.count}
-                </Chip>
-              )}
-              {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
-            </span>
-            {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}
-            {mayRun && (
-              <span className="run-actions">
-                {r.state === 'failed' && (
-                  <icon.IconButton label="重试" small onClick={() => void act.run(store, [r.node])}>
-                    <icon.Again />
-                  </icon.IconButton>
-                )}
-                {/* Cancelling a failed run forgets its failure, which takes it off the queue and its mark off the rail. */}
-                <icon.IconButton
-                  label={r.state === 'failed' ? '移除' : '取消'}
-                  small
-                  onClick={() => void api.cancel(r.node).catch(act.failed)}
-                >
-                  {r.state === 'failed' ? <icon.Close size={16} /> : <icon.Stop />}
-                </icon.IconButton>
-              </span>
-            )}
-            {r.state === 'running' && !waiting(r) && <Meter value={r.progress} progress />}
-          </div>
-        )
-      })}
+      {list.map((r) => (
+        <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} show={show} />
+      ))}
       {list.length > 0 && (
         <p className="library-facts spent">
           <Stat label="进行中合计" mono>
@@ -612,6 +570,50 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
         </p>
       )}
     </Flyout>
+  )
+}
+
+/**
+ * One run in the queue: its picture, what it does, as its card says it (`phaseOf`), how many pictures it makes, what it
+ * costs, and the action that ends it.
+ */
+function QueueRow({ store, run: r, mayRun, show }: { store: Store; run: RunState; mayRun: boolean; show(id: string): void }) {
+  const p = readImage(useStore(store, (s) => s.doc.nodes[r.node]))
+  const step = useRunStep(store, r.node, r)
+  const count = madeCount(r, step, p?.recipe?.count ?? 1)
+  const text =
+    r.state === 'failed'
+      ? r.message
+      : r.state === 'running' && !waiting(r)
+        ? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`
+        : '排队中'
+  return (
+    <div className="run">
+      <button className="link" onClick={() => show(r.node)}>
+        {p?.name ?? '?'}
+      </button>
+      <span className={r.state === 'failed' ? 'run-state bad' : 'run-state quiet'}>
+        {count !== undefined && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
+        {r.state === 'failed' && <Status tone="danger">失败</Status>}
+        {text}
+        {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
+      </span>
+      {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}
+      {mayRun && (
+        <span className="run-actions">
+          {r.state === 'failed' && (
+            <icon.IconButton label="重试" small onClick={() => void act.run(store, [r.node])}>
+              <icon.Again />
+            </icon.IconButton>
+          )}
+          {/* Cancelling a failed run forgets its failure, which takes it off the queue and its mark off the rail. */}
+          <icon.IconButton label={r.state === 'failed' ? '移除' : '取消'} small onClick={() => void api.cancel(r.node).catch(act.failed)}>
+            {r.state === 'failed' ? <icon.Close size={16} /> : <icon.Stop />}
+          </icon.IconButton>
+        </span>
+      )}
+      {r.state === 'running' && !waiting(r) && <Meter value={r.progress} progress />}
+    </div>
   )
 }
 

@@ -604,6 +604,15 @@ it.each([
   expect(/生成中(×\d)?33%/.exec(page.text())?.[1] ?? null).toBe(times)
 })
 
+it.each<[string, RunState]>([
+  ['on its first step', { node: 'n1', state: 'running', kind: 'steps', progress: 0.33, step: { index: 0, count: 1 } }],
+  ['before it says which step it is on', { node: 'n1', state: 'running', kind: 'steps', progress: 0.33 }],
+])('a card running its edit steps, of a recipe that makes 3, says no ×3 %s, as the steps make no pictures', async (_, run) => {
+  const page = mount(card(storeWith(picture({ recipe: { ...recipe, count: 3 }, steps: [step('s1')] }), [run])))
+  await page.settle()
+  expect({ running: page.text().includes('33%'), times: page.text().includes('×3') }).toEqual({ running: true, times: false })
+})
+
 it.each<[string, RunState, string]>([
   ['under way offers to stop it', { node: 'n1', state: 'running', kind: 'generate', progress: 0.2 }, '停止生成'],
   ['waiting offers to take it out of the queue', { node: 'n1', state: 'queued', kind: 'generate' }, '取消排队'],
@@ -686,13 +695,16 @@ it.each<['generate' | 'steps', (string | undefined)[][]]>([
   expect(actions.edit.mock.calls).toEqual(edited)
 })
 
-/** Picture `n1` whose run of its edit step `s2`, 放大, failed with `message`, which its check now says is `blocker`. */
-async function failedOnUpscale(message: string, blocker: string) {
+/**
+ * Picture `n1` whose run of its edit step `s2`, 放大, failed with `message`, which its check now says is `blocker`, or
+ * can run, with none.
+ */
+async function failedOnUpscale(message: string, blocker?: string) {
   vi.useFakeTimers()
   const upscale = { ...step('s2'), kind: 'test.steps:upscale' }
   const call = { kind: upscale.kind, version: 1, settings: {} }
   const run: RunState = { node: 'n1', state: 'failed', kind: 'steps', message, step: { id: 's2', input: ASSET, call } }
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's2', costs: [], blocker, cause: 'refused' }])
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's2', costs: [], ...(blocker && { blocker, cause: 'refused' as const }) }])
   const store = storeWith(picture({ steps: [upscale] }), [run])
   const named = { kind: 'editSteps', plugin: 'test.steps', id: 'upscale', enabled: true, data: { name: '放大' } }
   store.set({ contributions: { entries: [named] } as unknown as Session['contributions'] })
@@ -702,9 +714,10 @@ async function failedOnUpscale(message: string, blocker: string) {
   return page
 }
 
-it.each<[string, string, string, boolean]>([
+it.each<[string, string | undefined, string, boolean]>([
   ['still cannot run as it is, offers 编辑 and no 重试', '显存不足', '「放大」不支持：显存不足', false],
-  ['can run now, offers 重试', '超时', '「放大」：显存不足', true],
+  ['cannot run now for another reason, offers 编辑 and no 重试', '超时', '「放大」不支持：显存不足', false],
+  ['can run now, offers 重试', undefined, '「放大」：显存不足', true],
 ])('a failure of the edit steps names the step it stopped on, and when the step %s', async (_, blocker, line, retried) => {
   actions.edit.mockClear()
   const page = await failedOnUpscale('显存不足', blocker)
@@ -716,6 +729,20 @@ it.each<[string, string, string, boolean]>([
     retry: retried,
     edited: [['n1', 's2']],
   })
+})
+
+it('a failure of the edit steps offers 重试 only once the check of the step it stopped on says it can run', async () => {
+  vi.useFakeTimers()
+  const upscale = { ...step('s2'), kind: 'test.steps:upscale' }
+  const call = { kind: upscale.kind, version: 1, settings: {} }
+  const run: RunState = { node: 'n1', state: 'failed', kind: 'steps', message: '显存不足', step: { id: 's2', input: ASSET, call } }
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's2', costs: [] }])
+  const page = mount(card(storeWith(picture({ steps: [upscale] }), [run])))
+  await page.settle()
+  const before = page.said().includes('重试')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect({ before, after: page.said().includes('重试') }).toEqual({ before: false, after: true })
 })
 
 it.each<[string, Partial<Store['state']>, boolean]>([

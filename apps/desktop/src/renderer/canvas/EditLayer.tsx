@@ -330,34 +330,65 @@ export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
   ])
 }
 
+/** What `useStepChecks` gives. */
+export interface StepChecks {
+  checks: ReadonlyMap<string, StepCheck>
+  /** Why the check itself failed. */
+  problem?: string
+  /** The checks are of the steps as they are now: false until the first answer comes, and again while a change is checked. */
+  checked: boolean
+}
+
+const UNCHECKED: StepChecks = { checks: new Map(), checked: false }
+/** Nothing asked: one object, so setting it again draws nothing again. */
+const NOT_ASKED: { checks: ReadonlyMap<string, StepCheck>; problem?: string; key: string | null } = { checks: UNCHECKED.checks, key: null }
+
+/** The checks of steps under way, by the plugins' contributions they are made with, then picture and `stepChecksKey`. */
+const checking = new WeakMap<object, Map<string, Promise<StepCheck[]>>>()
+
+/**
+ * `checkSteps` of picture `id` as `key` (`stepChecksKey`) says it is, shared while under way: the card, the timeline,
+ * the focus view and the run button of one picture each check its steps, and as their timers end together, the first
+ * one's call answers them all. Once plugins change, the check is made anew.
+ */
+export function checkStepsOnce(store: Store, id: string, key: string): Promise<StepCheck[]> {
+  const plugins = store.state.contributions.entries
+  const open = checking.get(plugins) ?? new Map<string, Promise<StepCheck[]>>()
+  checking.set(plugins, open)
+  const at = `${id}\n${key}`
+  const asked = open.get(at) ?? api.checkSteps(id).finally(() => open.delete(at))
+  open.set(at, asked)
+  return asked
+}
+
 /**
  * What `checkSteps` says of picture `id`'s steps, by step id, checked again whenever what `stepChecksKey` covers or the
- * plugins change; `problem` is why the check itself failed. Nothing is checked while `p` is null, for a caller that
- * needs the checks only at times, such as a failed run's line (`useFailure`).
+ * plugins change. Nothing is checked while `p` is null, for a caller that needs the checks only at times, such as a
+ * failed run's line (`useFailure`), and what was checked before is dropped, so a check made for an earlier failure is
+ * never read as one of the next.
  */
-export function useStepChecks(
-  store: Store,
-  id: string,
-  p: ImageParams | null,
-  kinds: StepKinds,
-): { checks: ReadonlyMap<string, StepCheck>; problem?: string } {
-  const [state, setState] = useState<{ checks: ReadonlyMap<string, StepCheck>; problem?: string }>({ checks: new Map() })
+export function useStepChecks(store: Store, id: string, p: ImageParams | null, kinds: StepKinds): StepChecks {
+  const [state, setState] = useState(NOT_ASKED)
   const key = useStore(store, (s) => p && stepChecksKey(p, s.backend))
   useEffect(() => {
-    if (key === null) return
+    if (key === null) {
+      setState(NOT_ASKED)
+      return
+    }
     let current = true
     const timer = setTimeout(() => {
-      api.checkSteps(id).then(
-        (list) => current && setState({ checks: new Map(list.map((c) => [c.id, c])) }),
-        (error: unknown) => current && setState({ checks: new Map(), problem: reason(error) }),
+      checkStepsOnce(store, id, key).then(
+        (list) => current && setState({ checks: new Map(list.map((c) => [c.id, c])), key }),
+        (error: unknown) => current && setState({ checks: new Map(), problem: reason(error), key }),
       )
     }, CHECK_AFTER_MS)
     return () => {
       current = false
       clearTimeout(timer)
     }
-  }, [id, key, kinds])
-  return state
+  }, [store, id, key, kinds])
+  if (key === null || state.key === null) return UNCHECKED
+  return { checks: state.checks, ...(state.problem === undefined ? {} : { problem: state.problem }), checked: state.key === key }
 }
 
 /**

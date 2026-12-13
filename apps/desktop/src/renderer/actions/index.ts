@@ -35,6 +35,7 @@ export { components, downloads, envs, gpu, library, models } from './library'
 export {
   allRects,
   applyFix,
+  cancelRuns,
   createPicture,
   createSweep,
   createVariant,

@@ -60,6 +60,8 @@ export interface FocusView {
   choose(choice: FocusChoice | null): void
   /** The camera's zoom once the view is open, which the cards' thumbnails are loaded for. */
   zoom: number
+  /** World px wide the run row under the picture may be then (`runRoom`). */
+  runRoom: number
 }
 
 /**
@@ -150,9 +152,10 @@ export function useFocusView({
               setChosen({ id, key: card ? cardKey(card) : null })
             },
             zoom: frame.to(viewport).z,
+            runRoom: runRoom(layout, frame.to(viewport), frame.centre, viewport, tilted),
           }
         : null,
-    [id, placed, x, y, w, h, groups, layout, frame, choice, viewport],
+    [id, placed, x, y, w, h, groups, layout, frame, choice, viewport, tilted],
   )
 }
 
@@ -252,7 +255,7 @@ function FocusFailed({
         <Status tone="danger">失败</Status>
         <span className="focus-reason-text">{why}</span>
       </span>
-      {run.kind === 'steps' && mayRun && !failure?.stuck && (
+      {run.kind === 'steps' && mayRun && !failure?.stuck && !failure?.checking && (
         <button className="chip" onClick={() => void act.runSteps(id)}>
           重试
         </button>
@@ -443,7 +446,7 @@ export const FocusScene = memo(function FocusScene({
           '--away': `${3 * rect.w}px`,
           '--ui': Math.max(1, 1 / zoom),
           '--control': 1 / zoom,
-          '--run-room': `${runRoom(rect.w) * zoom}px`,
+          '--run-room': `${focus.runRoom * zoom}px`,
         } as CSSProperties
       }
       aria-hidden={!open}
