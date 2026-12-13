@@ -205,11 +205,12 @@ it('a platform’s models, which name no family, are listed under 云端, never 
   expect({ cloud: text.indexOf('云端') < text.indexOf('Kontext'), other: text.includes('其他') }).toEqual({ cloud: true, other: false })
 })
 
-it('the chooser of where a picture runs tells the time its check says there, and marks that place with ✓', async () => {
+/** The chooser of where picture `n`, of model `m` making `count` a run, runs, once its check there says `seconds` a picture. */
+async function timedChooser(seconds: number, count: number) {
   vi.useFakeTimers()
-  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 40 })
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds })
   const info = { ...offeredBy({}), runsOn: { m: 'b' } }
-  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, info)
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count }, info)
   const store = storeOf(info, {
     n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '海', recipe, results: [], current: 0, size: 320 } },
   })
@@ -230,8 +231,16 @@ it('the chooser of where a picture runs tells the time its check says there, and
   )
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
-  const text = page.text()
+  return page.text()
+}
+
+it('the chooser of where a picture runs tells the time its check says there, and marks that place with ✓', async () => {
+  const text = await timedChooser(40, 1)
   expect({ time: text.includes('约 40 秒'), checked: text.indexOf('✓') > text.indexOf('引擎') }).toEqual({ time: true, checked: true })
+})
+
+it('the chooser of where a picture runs tells the time of all the pictures its run makes', async () => {
+  expect(await timedChooser(20, 2)).toContain('约 40 秒')
 })
 
 it('a model on a platform the last check did not reach stays a choice, and says 未连接 where it says 云端', () => {

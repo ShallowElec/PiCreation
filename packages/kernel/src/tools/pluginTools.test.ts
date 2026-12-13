@@ -21,6 +21,7 @@ import type { AskAnswer, AskRequest } from '../shared/ask'
 import { Dispatcher, Plans, type ApprovedPlan, type Tier } from './dispatcher'
 import { PluginTools, type PluginToolsOptions } from './pluginTools'
 import { ToolRegistry } from './registry'
+import { LOCAL_LANE } from '../runs'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 const unused = () => {
@@ -31,6 +32,7 @@ const backends: SessionBackends = {
   check: unused,
   priced: () => false,
   blocked: () => null,
+  laneOf: () => LOCAL_LANE,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
@@ -93,6 +95,7 @@ async function setup(o: {
       update: () => undefined,
       runs: () => undefined,
       llmSpent: () => undefined,
+      spent: () => undefined,
       save: () => undefined,
       error: (e) => expect.fail(String(e)),
     },

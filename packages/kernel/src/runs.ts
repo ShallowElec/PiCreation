@@ -1,13 +1,17 @@
 /**
- * The run queue: one run at a time, in the order asked. A run takes its node's recipe and inputs as they are when it
- * is queued, so editing a node while it waits makes the result arrive already out of date, which is what happened.
+ * The run queue: each place a run goes to is a lane, which runs its runs in the order asked, one at a time on a GPU (the
+ * kernel's machine's, or a remote machine's) and a few at once at a cloud platform; a lane waits for another only for a
+ * picture a run there reads. A run takes its node's recipe and inputs as they are when it is queued, so editing a node
+ * or its lines while it waits makes the result arrive already out of date, which is what happened; a generation takes
+ * the picture each input shows when it starts, so a picture queued after the ones it uses reads what their runs made,
+ * and says so (`madeFrom`).
  */
 import { equal, type Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
-import type { RunKind, RunState } from './shared/api'
+import type { BackendSummary, RunKind, RunLane, RunState } from './shared/api'
 import { failedAt, type FailedStep, type Link } from './shared/steps'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -17,6 +21,31 @@ import { KernelError } from './shared/rpc'
  * PNG of the picture so far, which the queue keeps only while the run lasts.
  */
 export type Run = (signal: AbortSignal, progress: (progress: Progress) => void, preview: (png: Uint8Array) => void) => Promise<void>
+
+/**
+ * Where a run waits its turn: `id` names the place, and `slots` is how many of its runs go at once. A GPU runs one, as
+ * two models at once would not fit in its memory; a cloud platform runs a few, as it limits each key's requests.
+ */
+export type Lane = RunLane
+
+/** The kernel's machine's GPU. A run of edit steps waits here, as a step may run on an engine of this machine. */
+export const LOCAL_LANE: Lane = { id: 'local', slots: 1 }
+
+/**
+ * How many runs at one cloud platform go at once. No plugin says how many its platform allows, so this is few enough
+ * to stay under the usual per-key limits.
+ */
+export const CLOUD_SLOTS = 2
+
+/**
+ * The lane of a run on `backend`: its remote machine's, its cloud platform's (by plugin, whose key the platform limits),
+ * or the kernel's machine's GPU, also for a backend not known yet.
+ */
+export function laneAt(backend: Pick<BackendSummary, 'plugin' | 'cloud' | 'machine'> | undefined): Lane {
+  if (backend?.machine !== undefined) return { id: `machine:${backend.machine}`, slots: 1 }
+  if (backend?.cloud) return { id: `cloud:${backend.plugin}`, slots: CLOUD_SLOTS }
+  return LOCAL_LANE
+}
 
 /**
  * A run's failure with what the kernel can do about it (gpu/fixes.ts), and for a run of edit steps, the step it stopped
@@ -63,6 +92,13 @@ export const originAccount = (origin: RunOrigin | undefined): Account | undefine
 export interface RunHooks {
   /** The run for a node now, started by `origin`, or why it cannot run. */
   job(node: string, kind: RunKind, origin?: RunOrigin): Run | string
+  /** Where a run `start` queues for `node` goes; without it, every run waits for the kernel's machine's GPU. */
+  lane?(node: string, kind: RunKind, origin?: RunOrigin): Lane
+  /**
+   * The nodes whose pictures a generation of `node` reads as it starts, as it is queued: it waits for their runs ahead
+   * of it in any lane, so it reads what they make.
+   */
+  reads?(node: string): string[]
   changed(runs: RunState[]): void
   /**
    * What a generation of `node` is made from now, compared deeply (`madeFrom`): a failed generation keeps what it was
@@ -87,8 +123,14 @@ interface Job {
   kind: RunKind
   /** Its place in the order runs were queued in, which tells it from the node's runs before and after it. */
   seq: number
+  lane: Lane
+  /** The nodes it reads the pictures of (`RunHooks.reads`). */
+  reads: string[]
   origin?: RunOrigin
-  /** For a generation, what its node was made from when it was queued (`RunHooks.madeFrom`). */
+  /**
+   * For a generation, what its node was made from when it was queued (`RunHooks.madeFrom`), what `add` was told, or what
+   * the run said as it started (`madeFrom`).
+   */
   from?: unknown
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
   cost?: { cost: Cost; spent: boolean }
@@ -128,7 +170,8 @@ export class RunQueue {
   readonly #latest = new Map<string, number>()
   readonly #listeners = new Set<() => void>()
   #seq = 0
-  #running: Running | null = null
+  /** The runs under way, in the order they started, at most each lane's `slots` of one lane. */
+  readonly #running: Running[] = []
 
   constructor(hooks: RunHooks) {
     this.#hooks = hooks
@@ -136,8 +179,7 @@ export class RunQueue {
 
   states(): RunState[] {
     const states: RunState[] = []
-    if (this.#running) {
-      const { job, progress, preview } = this.#running
+    for (const { job, progress, preview } of this.#running)
       states.push({
         node: job.node,
         state: 'running',
@@ -151,10 +193,26 @@ export class RunQueue {
         ...(job.cost ? { cost: job.cost.cost } : {}),
         ...(progress.vram ? { vram: progress.vram } : {}),
         ...(progress.machine ? { machine: progress.machine } : {}),
+        ...shownLane(job),
+      })
+    // A run waiting for the picture a run ahead of it makes starts when that run ends, not when its lane frees a slot,
+    // unless that run is ahead of it in its own one-at-a-time lane, where the two are the same.
+    const ahead = new Map(this.#running.map(({ job }) => [job.node, job.lane.id]))
+    for (const job of this.#waiting) {
+      const held = job.reads.some((node) => {
+        const lane = ahead.get(node)
+        return lane !== undefined && (lane !== job.lane.id || job.lane.slots > 1)
+      })
+      ahead.set(job.node, job.lane.id)
+      states.push({
+        node: job.node,
+        state: 'queued',
+        kind: job.kind,
+        ...(job.cost ? { cost: job.cost.cost } : {}),
+        ...shownLane(job),
+        ...(held ? { held } : {}),
       })
     }
-    for (const job of this.#waiting)
-      states.push({ node: job.node, state: 'queued', kind: job.kind, ...(job.cost ? { cost: job.cost.cost } : {}) })
     for (const [node, { kind, message, fixes, step }] of this.#holding())
       states.push({
         node,
@@ -169,11 +227,12 @@ export class RunQueue {
 
   /**
    * The failures that still hold: a generation's while its node is made from what its run was (`RunHooks.madeFrom`), a
-   * run of edit steps' while the step it stopped on is as it was (`RunHooks.steps`).
+   * run of edit steps' while the step it stopped on is as it was (`RunHooks.steps`). One refused before it reached a step
+   * holds while a step is out of date, as the page's `failedStep` shows it, so it clears once there is none to run.
    */
   #holding(): [string, Failure][] {
-    return [...this.#failed].filter(([node, { from, step }]) => {
-      if (step && this.#hooks.steps) return failedAt(this.#hooks.steps(node), step) !== undefined
+    return [...this.#failed].filter(([node, { kind, from, step }]) => {
+      if (kind === 'steps' && this.#hooks.steps) return failedAt(this.#hooks.steps(node), step) !== undefined
       return from === undefined || equal(from, this.#hooks.madeFrom?.(node))
     })
   }
@@ -194,7 +253,7 @@ export class RunQueue {
 
   /** The newest preview PNG of `node`'s run; null when it is not running or has none yet. */
   preview(node: string): Uint8Array | null {
-    return this.#running?.job.node === node ? (this.#running.preview?.png ?? null) : null
+    return this.#runningOf(node)?.preview?.png ?? null
   }
 
   /** Queues each node not already queued or running; a node runs one thing at a time, whatever its kind. */
@@ -210,20 +269,25 @@ export class RunQueue {
       const run = this.#hooks.job(node, kind, origin)
       const made = from === undefined ? {} : { from }
       if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
-      else this.#waiting.push({ node, run, kind, seq, ...(origin ? { origin } : {}), ...made })
+      else {
+        const reads = kind === 'generate' ? (this.#hooks.reads?.(node) ?? []) : []
+        this.#waiting.push({ node, run, kind, seq, lane: this.#laneOf(node, kind, origin), reads, ...(origin ? { origin } : {}), ...made })
+      }
     }
     this.#changed()
     this.#pump()
   }
 
   /**
-   * Queues a generation made elsewhere, such as one picked up after a restart, unless the node already has a run; `from`
-   * is what it is made from (`RunHooks.madeFrom`).
+   * Queues a generation made elsewhere, such as one picked up after a restart, in `lane`, unless the node already has a
+   * run; `from` is what it is made from (`RunHooks.madeFrom`). The caller names the lane, as the run may be of a recipe
+   * its node no longer has.
    */
-  add(node: string, run: Run, origin?: RunOrigin, from?: unknown): void {
+  add(node: string, run: Run, lane: Lane, origin?: RunOrigin, from?: unknown): void {
     if (this.#has(node)) return
     const made = from === undefined ? {} : { from }
-    this.#waiting.push({ node, run, kind: 'generate', seq: this.#next(node), ...(origin ? { origin } : {}), ...made })
+    // It runs with the inputs it was made with, which it reads from no picture as it starts.
+    this.#waiting.push({ node, run, kind: 'generate', seq: this.#next(node), lane, reads: [], ...(origin ? { origin } : {}), ...made })
     this.#changed()
     this.#pump()
   }
@@ -247,9 +311,19 @@ export class RunQueue {
     this.#changed()
   }
 
+  /**
+   * Says what generation `run` is made from as it starts, in place of what its node was made from when it was queued: a
+   * run that reads its inputs then sends them with the recipe it was queued with, and its failure holds while its node is
+   * made from what it sent (`RunHooks.madeFrom`).
+   */
+  madeFrom(run: Run, from: unknown): void {
+    const job = this.#jobOf(run)
+    if (job) job.from = from
+  }
+
   /** Who started the run `node` has queued or running; undefined for none, or one started with no origin. */
   origin(node: string): RunOrigin | undefined {
-    return this.#running?.job.node === node ? this.#running.job.origin : this.#waiting.find((j) => j.node === node)?.origin
+    return (this.#runningOf(node)?.job ?? this.#waiting.find((j) => j.node === node))?.origin
   }
 
   /** The number of the newest run queued for `node`, whether or not it has ended; undefined while it never had one. */
@@ -259,7 +333,7 @@ export class RunQueue {
 
   /** Where run `seq` of `node`, as `latest` numbered it, is now. */
   where(node: string, seq: number): RunPlace {
-    if (this.#running?.job.node === node && this.#running.job.seq === seq) return { state: 'running' }
+    if (this.#runningOf(node)?.job.seq === seq) return { state: 'running' }
     if (this.#waiting.some((j) => j.node === node && j.seq === seq)) return { state: 'queued' }
     const failed = this.#failed.get(node)
     return failed?.seq === seq ? { state: 'failed', message: failed.message } : { state: 'over' }
@@ -277,17 +351,25 @@ export class RunQueue {
     return seq
   }
 
+  #laneOf(node: string, kind: RunKind, origin: RunOrigin | undefined): Lane {
+    return this.#hooks.lane?.(node, kind, origin) ?? LOCAL_LANE
+  }
+
+  #runningOf(node: string): Running | undefined {
+    return this.#running.find((r) => r.job.node === node)
+  }
+
   #jobOf(run: Run): Job | undefined {
-    return this.#running?.job.run === run ? this.#running.job : this.#waiting.find((j) => j.run === run)
+    return this.#running.find((r) => r.job.run === run)?.job ?? this.#waiting.find((j) => j.run === run)
   }
 
   #has(node: string): boolean {
-    return this.#running?.job.node === node || this.#waiting.some((j) => j.node === node)
+    return this.#runningOf(node) !== undefined || this.#waiting.some((j) => j.node === node)
   }
 
-  /** Waits for the run under way, if any, to end, however it ends; the runs still queued are not waited for. */
-  settled(): Promise<void> {
-    return this.#running?.ended ?? Promise.resolve()
+  /** Waits for the runs under way to end, however each ends; the runs still queued are not waited for. */
+  async settled(): Promise<void> {
+    await Promise.all(this.#running.flatMap((r) => r.ended ?? []))
   }
 
   /** Stops a node's run, or takes it out of the queue, and forgets its failure. */
@@ -295,8 +377,11 @@ export class RunQueue {
     const index = this.#waiting.findIndex((j) => j.node === node)
     if (index >= 0) this.#waiting.splice(index, 1)
     this.#failed.delete(node)
-    if (this.#running?.job.node === node) this.#running.abort.abort(new Error('cancelled'))
+    this.#runningOf(node)?.abort.abort(new Error('cancelled'))
     this.#changed()
+    // A run that waited for the picture of one taken out of the queue goes now, and those behind it in its lane; once the
+    // caller's other cancels are done, so one it cancels with this, as a session that closes does, is never sent first.
+    queueMicrotask(() => this.#pump())
   }
 
   #changed(): void {
@@ -306,12 +391,30 @@ export class RunQueue {
     for (const listener of this.#listeners) listener()
   }
 
+  /**
+   * Starts each waiting run whose lane has a slot free, in the order asked, unless a run ahead of it is making a picture
+   * it reads; one that waits keeps its place in its lane, and the runs after it there wait too.
+   */
   #pump(): void {
-    if (this.#running) return
-    const job = this.#waiting.shift()
-    if (!job) return
+    const busy = new Map<string, number>()
+    for (const { job } of this.#running) busy.set(job.lane.id, (busy.get(job.lane.id) ?? 0) + 1)
+    const ahead = new Set(this.#running.map((r) => r.job.node))
+    for (const job of [...this.#waiting]) {
+      const taken = busy.get(job.lane.id) ?? 0
+      const reading = job.reads.some((node) => ahead.has(node))
+      ahead.add(job.node)
+      if (reading) busy.set(job.lane.id, job.lane.slots)
+      if (reading || taken >= job.lane.slots) continue
+      busy.set(job.lane.id, taken + 1)
+      this.#waiting.splice(this.#waiting.indexOf(job), 1)
+      this.#begin(job)
+    }
+  }
+
+  /** Puts `job` under way and calls its run; once it ends, however it ends, starts what can start. */
+  #begin(job: Job): void {
     const running: Running = { job, progress: { fraction: 0 }, abort: new AbortController() }
-    this.#running = running
+    this.#running.push(running)
     this.#changed()
     const progress = (p: Progress) => {
       running.progress = p
@@ -321,7 +424,7 @@ export class RunQueue {
     }
     // A preview read after its run ended belongs to no run, so it is dropped with the run.
     const preview = (png: Uint8Array) => {
-      if (this.#running !== running) return
+      if (!this.#running.includes(running)) return
       running.preview = { png, count: (running.preview?.count ?? 0) + 1 }
       this.#changed()
     }
@@ -340,9 +443,12 @@ export class RunQueue {
           })
       })
       .finally(() => {
-        this.#running = null
+        this.#running.splice(this.#running.indexOf(running), 1)
         this.#changed()
         this.#pump()
       })
   }
 }
+
+/** The lane a page groups a run by, to say its place in the queue and its wait; none for the kernel's machine's GPU. */
+const shownLane = ({ lane }: Job): { lane?: Lane } => (lane.id === LOCAL_LANE.id ? {} : { lane })

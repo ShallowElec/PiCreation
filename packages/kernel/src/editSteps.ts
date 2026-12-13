@@ -504,6 +504,7 @@ export class EditSteps implements StepRuns {
       const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, job.account, files, kind)))
       const refused = results.find((r) => !r.ok)
       const costs = sumCosts(plan.calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
+      const timed = plan.calls.flatMap((c, i) => callSeconds(c, results[i] ?? {}))
       const runs = results
         .flatMap((r) => (r.runs ? [r.runs] : []))
         .filter((r, i, all) => all.findIndex((o) => o.model === r.model && o.backend === r.backend) === i)
@@ -512,6 +513,7 @@ export class EditSteps implements StepRuns {
         check: {
           ...base,
           costs,
+          ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
           ...(refused ? { blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型', cause: 'refused' as const } : {}),
           ...(runs.length ? { runs } : {}),
           ...(note ? { note } : {}),
@@ -659,6 +661,10 @@ function splitKind(kind: string): [string, string] {
 /** What engine call `c` costs by its check: a call that makes several variants at once is charged for each of them. */
 const callCost = (c: PlannedCall, checked: Pick<CheckResult, 'cost'>): Cost[] =>
   checked.cost ? [{ ...checked.cost, amount: checked.cost.amount * (c.count ?? 1) }] : []
+
+/** How long engine call `c` takes by its check: a call's variants are drawn one after another, as a picture's count is. */
+const callSeconds = (c: PlannedCall, checked: Pick<CheckResult, 'seconds'>): number[] =>
+  checked.seconds === undefined ? [] : [checked.seconds * (c.count ?? 1)]
 
 /** The files a run may hand to an engine: its input, the files its settings name, and any in its folder. */
 const runFiles = (scope: RunScope) => ({ paths: [scope.input.path, ...scope.assets], dir: scope.dir })

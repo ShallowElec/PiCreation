@@ -97,7 +97,8 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
   const project: Spending = {
     bus: { document: { nodes: {}, edges: {} } },
     runs: { states: () => [], origin: () => undefined },
-    ledger: { outsideRuns: () => entries.flatMap((e) => e.cost), spentBy: () => [], add: async (entry) => void entries.push(entry) },
+    ledger: { total: () => entries.flatMap((e) => e.cost), spentBy: () => [], add: async (entry) => void entries.push(entry) },
+    job: () => 'nothing runs',
     estimate: async () => [],
     charged: () => [],
     generate: () => {},
@@ -268,6 +269,15 @@ describe('EditSteps.check', () => {
     expect(check).toMatchObject({ costs: [{ amount: 0.75, currency: 'USD' }], runs: [{ model: 'BiRefNet', backend: 'fal' }] })
     expect(check?.blocker).toBeUndefined()
     expect(checkTask.mock.calls.map(([call]) => call.task)).toEqual(['segment', 'remove-background'])
+  })
+
+  it('gives as its time the backends’ estimates of the plan’s engine calls, one after another, each variant counted', async () => {
+    const calls = [{ task: 'inpaint', masked: true, width: 8, height: 6, count: 3 }]
+    const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true, seconds: 20 }))
+    const [check] = await editSteps({ 'cut.plan': () => ({ output: { width: 8, height: 6 }, calls }) }, { checkRedraw }).check(
+      job([step('s')]),
+    )
+    expect(check?.seconds).toBe(60)
   })
 
   it.each([

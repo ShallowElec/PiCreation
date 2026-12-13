@@ -26,6 +26,7 @@ import { Dispatcher, Plans, startTask, type ApprovedPlan } from './dispatcher'
 import { editTools } from './edit'
 import { registerReadTools } from './read'
 import { ToolRegistry, type CallerContext } from './registry'
+import { LOCAL_LANE } from '../runs'
 
 const unused = () => {
   throw new Error('not used by these tests')
@@ -35,6 +36,7 @@ const backends: SessionBackends = {
   check: unused,
   priced: () => false,
   blocked: () => null,
+  laneOf: () => LOCAL_LANE,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
@@ -99,6 +101,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
       update: () => undefined,
       runs: () => undefined,
       llmSpent: () => undefined,
+      spent: () => undefined,
       save: () => undefined,
       error: (e) => expect.fail(String(e)),
     },

@@ -9,6 +9,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, freshness, inputEdges, readImage, roleName, shownResult, stepChain, stillOf } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { failedStep } from '@picreation/kernel/shared/steps'
 import { readText } from '@picreation/kernel/shared/text'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import * as act from '../actions'
@@ -22,7 +23,7 @@ import { CountBadge, Status } from '../ui/labels'
 import type { Rect } from './camera'
 import { CancelRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
-import type { StepKinds } from './EditLayer'
+import { useStepChecks, type StepKinds } from './EditLayer'
 import { Clip } from './ImageNode'
 import { RunOverlay } from './NodeCard'
 import { othersOf } from './RecipeBar'
@@ -31,10 +32,11 @@ import {
   chooseGroup,
   findCard,
   focusCamera,
+  focusFit,
   focusGroups,
-  focusLayout,
   HISTORY,
   LIFT,
+  runRoom,
   type FocusCard,
   type FocusChoice,
   type FocusGroup,
@@ -43,6 +45,8 @@ import {
   stepChoice,
 } from './focus'
 import type { FocusFrame } from './hooks/useCameraBinding'
+import { useFailure } from './hooks/useCheck'
+import { queuedSteps, runningStep, stepBadge } from './stepState'
 import { useView, type View } from './view'
 
 /** A picture's focus view as the canvas holds it: its groups, where their cards sit, the camera's way in, and the card chosen. */
@@ -113,7 +117,11 @@ export function useFocusView({
   // Only an older result chosen takes room beside the picture, so the camera moves over to it as it is picked and back
   // once it is put down, and the view with none chosen stays centred on the picture and its stack.
   const olderChosen = choice?.group === HISTORY
-  const layout = useMemo(() => focusLayout({ x, y, w, h }, groups, tilted, olderChosen), [x, y, w, h, groups, tilted, olderChosen])
+  // Laid out for the window, as the run row under the picture keeps its size on screen whatever the view's zoom.
+  const layout = useMemo(
+    () => focusFit({ x, y, w, h }, groups, tilted, olderChosen, viewport, inspector),
+    [x, y, w, h, groups, tilted, olderChosen, viewport, inspector],
+  )
   const frame = useMemo<FocusFrame | null>(
     () =>
       id
@@ -192,7 +200,7 @@ function FocusRun({
   const backend = useStore(store, (s) => s.backend)
   const needing = useNeeding(store, [id], open)
   const p = readImage(doc.nodes[id])
-  const failed = run?.state === 'failed' && <FocusFailed id={id} run={run} mayRun={mayRun} />
+  const failed = run?.state === 'failed' && <FocusFailed store={store} id={id} run={run} mayRun={mayRun} actions={actions} />
   if (!p?.recipe || !mayRun) return failed || null
   if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} run={run} actions={actions} worded />
   const roles = inputEdges(doc, id).map((e) => e.role)
@@ -217,18 +225,41 @@ function FocusRun({
 /**
  * Why picture `id`'s run failed, in one line under its picture in the focus view, the whole of it in the tip; the
  * inspector's 状态 says it at length. A failed generation's 重试 is the run button beside it (runLabel); a failure of
- * the edit steps is retried here, by running the steps alone, on a page that may run.
+ * the edit steps is retried here, by running the steps alone, on a page that may run. In a narrow row the why gives way
+ * whole, its words and then its 失败, so the 重试 stays. The why names the step it stopped on, as the card does
+ * (`useFailure`), and a step that still cannot run as it is gets 编辑 in place of 重试, opening the editor on that
+ * step, on a page that may edit.
  */
-function FocusFailed({ id, run, mayRun }: { id: string; run: Extract<RunState, { state: 'failed' }>; mayRun: boolean }) {
+function FocusFailed({
+  store,
+  id,
+  run,
+  mayRun,
+  actions,
+}: {
+  store: Store
+  id: string
+  run: Extract<RunState, { state: 'failed' }>
+  mayRun: boolean
+  actions: CardActions
+}) {
+  const failure = useFailure(store, id, run)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const why = failure?.line ?? run.message
   return (
     <span className="focus-reason">
-      <Status tone="danger">失败</Status>
-      <span className="focus-reason-text" data-tip={run.message} aria-description={run.message}>
-        {run.message}
+      <span className="focus-reason-why" data-tip={why} aria-description={why}>
+        <Status tone="danger">失败</Status>
+        <span className="focus-reason-text">{why}</span>
       </span>
-      {run.kind === 'steps' && mayRun && (
+      {run.kind === 'steps' && mayRun && !failure?.stuck && (
         <button className="chip" onClick={() => void act.runSteps(id)}>
           重试
+        </button>
+      )}
+      {failure?.stuck && mayEdit && (
+        <button className="chip" onClick={() => actions.edit(id, failure.step)}>
+          编辑
         </button>
       )}
     </span>
@@ -285,6 +316,8 @@ export const FocusScene = memo(function FocusScene({
     for (const image of scene.current?.querySelectorAll('img') ?? []) image.decode().catch(() => undefined)
   }, [open, focus])
   const p = readImage(doc.nodes[id])
+  // The step cards' dots say why a step cannot run, so the steps are checked while the view is built.
+  const { checks } = useStepChecks(store, id, p?.steps.length ? p : null, kinds)
   if (!p) return null
   const u = rect.w / 420
   const still = motionOff()
@@ -307,9 +340,15 @@ export const FocusScene = memo(function FocusScene({
     )
   const thumb = (asset: string, w: number) => thumbUrl(asset, steppedWidth(w * zoom, window.devicePixelRatio) ?? 1024)
   const links = stepChain(p)
+  const running = runningStep(links, run)
+  const queued = queuedSteps(links, run)
+  const failed = failedStep(links, run)
   const ring = (key: string) => still && <span key={key} className="focus-ring" aria-hidden="true" />
 
-  const face = (card: FocusCard, at: Placed): { label: string; body: ReactNode; tab?: ReactNode; hue?: number; name?: ReactNode } => {
+  const face = (
+    card: FocusCard,
+    at: Placed,
+  ): { label: string; body: ReactNode; tab?: ReactNode; hue?: number; name?: ReactNode; tip?: string } => {
     switch (card.kind) {
       case 'input': {
         const source = readImage(doc.nodes[card.from])
@@ -346,7 +385,17 @@ export const FocusScene = memo(function FocusScene({
         const link = links.find((l) => l.step.id === card.step)
         const s = link?.output && stillOf(link.output)
         const name = link ? (kinds.get(link.step.kind)?.data.name ?? link.step.kind) : ''
-        const state = !link?.step.on ? 'off' : link.fresh ? 'ok' : 'stale'
+        // The dot says what the step's badge in the editor says, the words in its tip.
+        const badge =
+          link &&
+          stepBadge(
+            link,
+            checks.get(link.step.id),
+            running === link.step.id ? run : undefined,
+            failed?.step === link.step.id ? failed.message : undefined,
+            queued.has(link.step.id),
+          )
+        const state = badge === null ? 'ok' : (badge?.busy ?? badge?.tone ?? 'neutral')
         return {
           label: name,
           body: s ? <img src={thumb(s, at.w)} alt="" draggable={false} /> : <span className="focus-empty" />,
@@ -356,6 +405,7 @@ export const FocusScene = memo(function FocusScene({
               {name}
             </>
           ),
+          tip: badge === null ? '已是最新' : (badge?.tip ?? badge?.text),
         }
       }
       case 'plugin':
@@ -386,8 +436,16 @@ export const FocusScene = memo(function FocusScene({
       ref={scene}
       className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
       // Its tabs and names keep at least the size they have at 100 %: at the view's own zoom, a small window shrank their
-      // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control).
-      style={{ '--away': `${3 * rect.w}px`, '--ui': Math.max(1, 1 / zoom), '--control': 1 / zoom } as CSSProperties}
+      // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control), in a row no
+      // wider than the room under the picture shows (--run-room, runRoom).
+      style={
+        {
+          '--away': `${3 * rect.w}px`,
+          '--ui': Math.max(1, 1 / zoom),
+          '--control': 1 / zoom,
+          '--run-room': `${runRoom(rect.w) * zoom}px`,
+        } as CSSProperties
+      }
       aria-hidden={!open}
     >
       <svg className="focus-wires" width="1" height="1" aria-hidden="true">
@@ -464,7 +522,7 @@ export const FocusScene = memo(function FocusScene({
           const card = groups[g]?.cards[i]
           if (!card) return null
           const picked = choice?.group === g && choice.card === i
-          const { label, body, tab, hue, name } = face(card, at)
+          const { label, body, tab, hue, name, tip } = face(card, at)
           // Tilted, the chosen card stands forward; an older result comes out of the stack to its place in front of the picture.
           const out = picked && card.kind === 'result' && layout.lifted
           const lift = !picked || !focus.frame.tilted || out ? 0 : LIFT * u
@@ -477,7 +535,11 @@ export const FocusScene = memo(function FocusScene({
               role="button"
               tabIndex={-1}
               className={`focus-card ${card.kind}${picked ? ' chosen' : ''}`}
-              style={placeStyle(out ? { ...out, h: at.h } : at, lift, hue === undefined ? undefined : ({ '--hue': hue } as CSSProperties))}
+              style={placeStyle(
+                out ? { ...out, w: at.w, h: at.h } : at,
+                lift,
+                hue === undefined ? undefined : ({ '--hue': hue } as CSSProperties),
+              )}
               aria-label={label}
               aria-pressed={picked}
               onClick={() => choose({ group: g, card: i })}
@@ -491,7 +553,11 @@ export const FocusScene = memo(function FocusScene({
                     </span>
                   )
                 : tabbed && <span className="focus-tab">{tabbed}</span>}
-              {name && <span className="focus-name">{name}</span>}
+              {name && (
+                <span className="focus-name" data-tip={tip} aria-description={tip}>
+                  {name}
+                </span>
+              )}
               {picked && open && ring(`${g}:${i}`)}
             </div>
           )

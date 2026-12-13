@@ -22,6 +22,7 @@ import type { Contribution } from './shared/api'
 import type { AskReply, PendingAsk } from './shared/ask'
 import { Dispatcher, Plans } from './tools/dispatcher'
 import { ToolRegistry } from './tools/registry'
+import { LOCAL_LANE } from './runs'
 
 const unused = () => {
   throw new Error('not used by these tests')
@@ -41,6 +42,7 @@ const backends: SessionBackends = {
   check: unused,
   priced: () => false,
   blocked: () => null,
+  laneOf: () => LOCAL_LANE,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
@@ -83,6 +85,7 @@ async function openSession(at: string, grants: Grants): Promise<Session> {
       update: () => undefined,
       runs: () => undefined,
       llmSpent: () => undefined,
+      spent: () => undefined,
       save: () => undefined,
       error: (e) => expect.fail(String(e)),
     },

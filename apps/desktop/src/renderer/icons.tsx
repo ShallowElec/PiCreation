@@ -497,6 +497,15 @@ export const Crop = () => (
   </Icon>
 )
 
+/** A wide frame, an upright one over it and an arrow turning between them: swap a crop's width and height. */
+export const Orientation = () => (
+  <Icon>
+    <rect x="3.5" y="10" width="12" height="8.5" rx="1.5" />
+    <rect x="11" y="3.5" width="8.5" height="12" rx="1.5" />
+    <path d="M4 7a3.5 3.5 0 0 1 3.5-3.5M6 1.8 7.5 3.5 6 5.2" />
+  </Icon>
+)
+
 /** A frame with arrows out of it: extend the picture past its edges. */
 export const Expand = () => (
   <Icon>

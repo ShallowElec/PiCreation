@@ -12,7 +12,7 @@ import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
 import { Grants } from '../permissions'
 import { Project } from '../project'
-import type { RunOrigin } from '../runs'
+import { LOCAL_LANE, type RunOrigin } from '../runs'
 import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { SpendGate, type Spending } from '../spend'
@@ -29,6 +29,7 @@ const backends: SessionBackends = {
   check: unused,
   priced: () => false,
   blocked: () => null,
+  laneOf: () => LOCAL_LANE,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
@@ -128,6 +129,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
       update: () => undefined,
       runs: () => undefined,
       llmSpent: () => undefined,
+      spent: () => undefined,
       save: () => undefined,
       error: (e) => expect.fail(String(e)),
     },
@@ -152,6 +154,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     bus: session.bus,
     runs: { states: () => [], origin: () => undefined },
     ledger: session.ledger,
+    job: (node) => session.job(node),
     estimate: async () => [usd(price)],
     charged: () => [],
     generate: (nodes, origin) => started.push({ nodes, origin }),

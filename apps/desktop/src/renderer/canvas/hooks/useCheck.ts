@@ -1,12 +1,16 @@
 import type { CheckResult, Cost } from '@picreation/plugin-api'
-import type { BackendInfo } from '@picreation/kernel/shared/api'
-import { fitChange, inputEdges, placeOf, readImage, sumCosts } from '@picreation/kernel/shared/image'
-import { useEffect, useState } from 'react'
+import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
+import { currentResult, fitChange, inputEdges, placeOf, readImage, stepChain, sumCosts } from '@picreation/kernel/shared/image'
+import { chain, failedStep } from '@picreation/kernel/shared/steps'
+import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
 import { api } from '../../bridge'
 import { modelName } from '../../labels'
+import { useEditSteps } from '../../registry'
 import { useStore, type Store } from '../../store'
-import { stepChecksKey } from '../EditLayer'
+import { BLOCKED, stateTip } from '../../ui/labels'
+import { stepChecksKey, useStepChecks } from '../EditLayer'
+import { blockerWords, runStepOf, type RunStep } from '../stepState'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
 export interface ModelCheck {
@@ -118,36 +122,110 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
   return result
 }
 
+/** What a picture's run button runs of its edit steps after making it: what they take and cost, and where they stop. */
+export interface StepsEstimate {
+  costs: Cost[]
+  seconds?: number
+  /** The first step that cannot run, by its name, and why, as its card says it: the run stops there. */
+  stop?: { name: string; tip: string }
+}
+
+const NO_STEPS: StepsEstimate = { costs: [] }
+
 /**
- * What picture `id`'s edit steps that are on would cost when its run button makes it again, which runs them after it
- * (`Session.generate`): what `checkSteps` says, up to the first that cannot run, as the kernel weighs them for the
- * budget. They are checked from the picture they read now, which the new one replaces; none while no step is on. A
- * check that fails adds nothing, as in the kernel's estimate: the run reports what goes wrong.
+ * What picture `id`'s edit steps that are on would take and cost when its run button makes it again, which runs them
+ * after it (`Session.generate`): what `checkSteps` says, up to the first that cannot run, as the kernel runs and weighs
+ * them, and that step, where the run stops. They are checked from the picture they read now, which the new one
+ * replaces; none while no step is on. A check that fails adds nothing, as in the kernel's estimate: the run reports
+ * what goes wrong.
  */
-export function useStepsCost(store: Store, id: string): Cost[] {
+export function useStepsCost(store: Store, id: string): StepsEstimate {
+  const kinds = useEditSteps(store)
   const key = useStore(store, (s) => {
     const p = readImage(s.doc.nodes[id])
     return p?.steps.some((step) => step.on) ? stepChecksKey(p, s.backend) : null
   })
-  const [costs, setCosts] = useState<Cost[]>([])
+  const [estimate, setEstimate] = useState<StepsEstimate>(NO_STEPS)
   useEffect(() => {
     if (key === null) return
     let live = true
     const timer = setTimeout(() => {
-      const on = new Set(readImage(store.state.doc.nodes[id])?.steps.flatMap((step) => (step.on ? [step.id] : [])))
+      const on = readImage(store.state.doc.nodes[id])?.steps.filter((step) => step.on) ?? []
       void api.checkSteps(id).then(
         (checks) => {
-          const run = checks.filter((c) => on.has(c.id))
+          const run = checks.filter((c) => on.some((step) => step.id === c.id))
           const until = run.findIndex((c) => c.blocker !== undefined)
-          if (live) setCosts(sumCosts((until < 0 ? run : run.slice(0, until)).flatMap((c) => c.costs)))
+          const ran = until < 0 ? run : run.slice(0, until)
+          const timed = ran.flatMap((c) => c.seconds ?? [])
+          const blocked = run[until]
+          const words = blockerWords(blocked)
+          const kind = on.find((step) => step.id === blocked?.id)?.kind ?? ''
+          if (live)
+            setEstimate({
+              costs: sumCosts(ran.flatMap((c) => c.costs)),
+              ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+              ...(words ? { stop: { name: kinds.get(kind)?.data.name ?? BLOCKED.uninstalled, tip: words.tip } } : {}),
+            })
         },
-        () => live && setCosts([]),
+        () => live && setEstimate(NO_STEPS),
       )
     }, CHECK_AFTER_MS)
     return () => {
       live = false
       clearTimeout(timer)
     }
-  }, [store, id, key])
-  return key === null ? [] : costs
+  }, [store, id, key, kinds])
+  return key === null ? NO_STEPS : estimate
+}
+
+/** What a failed run of a picture says where it shows: on its card, in its focus view and in the inspector's 状态. */
+export interface Failure {
+  /**
+   * Why it failed: when it stopped on an edit step, the step's name, with its blocker's word while that holds, and the
+   * run's message, 「「放大」不支持：…」 or 「「放大」：…」; else the run's own message.
+   */
+  line: string
+  /** The edit step it stopped on, while nothing that step reads has changed (`failedStep`). */
+  step?: string
+  /**
+   * That step's check still has the blocker the run failed on. The step is the first out of date, so running the steps
+   * again would stop on it at once; the way on is to edit it.
+   */
+  stuck: boolean
+}
+
+/**
+ * Picture `id`'s failed run `run` in words (`Failure`); undefined while it did not fail. The step is named as the edit
+ * view names it, with the word its badge there gives it while the blocker holds, as the run button's tip does
+ * (`useStepsCost`), so the three agree. Its steps are checked only while the run failed on one.
+ */
+export function useFailure(store: Store, id: string, run: RunState | undefined): Failure | undefined {
+  const kinds = useEditSteps(store)
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const p = useMemo(() => readImage(node), [node])
+  const failed = p ? failedStep(chain(currentResult(p)?.asset ?? null, p.steps, p.outputs), run) : undefined
+  const { checks } = useStepChecks(store, id, failed ? p : null, kinds)
+  if (run?.state !== 'failed') return undefined
+  if (!failed) return { line: run.message, stuck: false }
+  const check = checks.get(failed.step)
+  const stuck = check?.blocker === failed.message
+  const kind = p?.steps.find((s) => s.id === failed.step)?.kind ?? ''
+  const name = `「${kinds.get(kind)?.data.name ?? BLOCKED.uninstalled}」`
+  // Once the blocker is gone the failure is said by the 失败 badge or icon beside the line, so it gives no word of its own.
+  const word = (stuck && blockerWords(check)?.word) || ''
+  return { line: stateTip(name + word, failed.message), step: failed.step, stuck }
+}
+
+/**
+ * The edit step picture `id`'s run `run` is on, by name and place, and the time it has left (`runStepOf`), as its card,
+ * its focus view and the inspector say it in place of the engine's phase. Its steps are checked, for the time the ones
+ * after it take, only while it runs them.
+ */
+export function useRunStep(store: Store, id: string, run: RunState | undefined): RunStep | undefined {
+  const kinds = useEditSteps(store)
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const p = useMemo(() => readImage(node), [node])
+  const on = run?.state === 'running' && run.step !== undefined ? p : null
+  const { checks } = useStepChecks(store, id, on, kinds)
+  return on ? runStepOf(stepChain(on), run, kinds, checks) : undefined
 }

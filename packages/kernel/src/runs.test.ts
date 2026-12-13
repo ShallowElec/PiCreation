@@ -2,9 +2,11 @@ import type { Cost } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import type { RunState } from './shared/api'
 import type { Fix } from './gpu/fixes'
-import { RunFailure, RunQueue, type Run } from './runs'
-import { callOf, chain, type Step } from './shared/steps'
+import { CLOUD_SLOTS, laneAt, LOCAL_LANE, RunFailure, RunQueue, type Lane, type Run } from './runs'
+import { callOf, chain, type Output, type Step } from './shared/steps'
 
+const cloudLane = laneAt({ plugin: 'acme.cloud', cloud: true })
+const machineLane = laneAt({ plugin: 'acme.engine', machine: 'm-1' })
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 
 /** Runs that finish or fail only when the test says so. */
@@ -28,7 +30,7 @@ function controlled() {
   }
 }
 
-function queue(blocked: Record<string, string> = {}) {
+function queue(blocked: Record<string, string> = {}, lanes: Record<string, Lane> = {}, reads: Record<string, string[]> = {}) {
   const ctl = controlled()
   const done: string[] = []
   let states: RunState[] = []
@@ -39,6 +41,8 @@ function queue(blocked: Record<string, string> = {}) {
         ctl
           .run(node)(signal, progress, preview)
           .then(() => void done.push(node))),
+    lane: (node) => lanes[node] ?? LOCAL_LANE,
+    reads: (node) => reads[node] ?? [],
     changed: (s) => (states = s),
   })
   const settle = () => new Promise((r) => setTimeout(r, 0))
@@ -55,6 +59,56 @@ describe('RunQueue', () => {
     await settle()
     expect(done).toEqual(['a'])
     expect(ctl.started).toEqual(['a', 'b'])
+  })
+
+  it('starts a cloud run queued behind local runs before the first local run ends', () => {
+    const { runs, ctl, states } = queue({}, { d: laneAt({ plugin: 'acme.cloud', cloud: true }) })
+    runs.start(['a', 'b', 'c', 'd'])
+    expect(ctl.started).toEqual(['a', 'd'])
+    expect(states().find((s) => s.node === 'd')).toMatchObject({ state: 'running', lane: { id: 'cloud:acme.cloud', slots: CLOUD_SLOTS } })
+  })
+
+  it('starts a cloud run that reads a picture a local run is making once that run ends, and the cloud runs after it then', async () => {
+    const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+    const { runs, ctl, settle } = queue({}, { b: cloud, c: cloud }, { b: ['a'] })
+    runs.start(['a', 'b', 'c'])
+    expect(ctl.started).toEqual(['a'])
+    ctl.finish('a')
+    await settle()
+    expect(ctl.started).toEqual(['a', 'b', 'c'])
+  })
+
+  it.each([
+    ['a cloud run reading a local run’s picture is', LOCAL_LANE, cloudLane, true],
+    ['a cloud run reading the picture of the cloud run ahead of it is', cloudLane, cloudLane, true],
+    ['a machine’s run reading the picture of the run ahead of it on that machine is not', machineLane, machineLane, false],
+  ])('%s held by that run, as its lane does not say when it starts', (_, upstream, lane, held) => {
+    const { runs, states } = queue({}, { a: upstream, b: lane }, { b: ['a'] })
+    runs.start(['a', 'b'])
+    const b = states().find((s) => s.node === 'b')
+    expect([b?.state, b !== undefined && 'held' in b]).toEqual(['queued', held])
+  })
+
+  it('starts a cloud run that reads a picture once that picture’s queued run is cancelled', async () => {
+    const { runs, ctl, settle } = queue({}, { c: laneAt({ plugin: 'acme.cloud', cloud: true }) }, { c: ['b'] })
+    runs.start(['a', 'b', 'c'])
+    runs.cancel('b')
+    await settle()
+    expect(ctl.started).toEqual(['a', 'c'])
+  })
+
+  it.each([
+    ['a remote machine', { plugin: 'acme.engine', machine: 'm-1' }, 1],
+    ['a cloud platform', { plugin: 'acme.cloud', cloud: true }, CLOUD_SLOTS],
+  ])('runs the runs of one lane, on %s, as many at once as it takes and the rest in order', async (_, backend, slots) => {
+    const lane = laneAt(backend)
+    const nodes = ['a', 'b', 'c', 'd']
+    const { runs, ctl, settle } = queue({}, Object.fromEntries(nodes.map((n) => [n, lane])))
+    runs.start(nodes)
+    expect(ctl.started).toEqual(nodes.slice(0, slots))
+    ctl.finish('a')
+    await settle()
+    expect(ctl.started).toEqual(nodes.slice(0, slots + 1))
   })
 
   it('does not queue a node twice', () => {
@@ -100,7 +154,7 @@ describe('RunQueue', () => {
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
     const { runs, states, settle } = queue()
     const free: Fix = { label: '释放「ComfyUI」占用的 3.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.backend-comfyui' } }
-    runs.add('a', () => Promise.reject(new RunFailure('显存不足', [free])))
+    runs.add('a', () => Promise.reject(new RunFailure('显存不足', [free])), LOCAL_LANE)
     await settle()
     expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', fixes: [{ label: free.label }] }])
     expect(runs.fix('a', 0)).toBe(free)
@@ -114,10 +168,14 @@ describe('RunQueue', () => {
     ['the edit step it is on, as a run of steps once a generation reaches its picture’s steps', { step: { index: 1, count: 2 } }, 'steps'],
   ] as const)('shows %s that a running run reports with its progress', (_, reported, kind) => {
     const { runs, states } = queue()
-    runs.add('a', (_signal, progress) => {
-      progress({ fraction: 0.5, ...reported })
-      return new Promise(() => undefined)
-    })
+    runs.add(
+      'a',
+      (_signal, progress) => {
+        progress({ fraction: 0.5, ...reported })
+        return new Promise(() => undefined)
+      },
+      LOCAL_LANE,
+    )
     expect(states()).toEqual([{ node: 'a', state: 'running', kind, progress: 0.5, ...reported }])
   })
 
@@ -135,10 +193,10 @@ describe('RunQueue', () => {
     [
       "leaves an estimate for a cancelled run off the node's next run",
       async (runs: RunQueue, first: Run, next: Run, settle: () => Promise<unknown>) => {
-        runs.add('a', first)
+        runs.add('a', first, LOCAL_LANE)
         runs.cancel('a')
         await settle()
-        runs.add('a', next)
+        runs.add('a', next, LOCAL_LANE)
         runs.estimated(first, yuan(1))
       },
       undefined,
@@ -146,7 +204,7 @@ describe('RunQueue', () => {
     [
       'keeps what a run has spent when its estimate arrives late',
       async (runs: RunQueue, first: Run) => {
-        runs.add('a', first)
+        runs.add('a', first, LOCAL_LANE)
         runs.spent(first, yuan(0.2))
         runs.estimated(first, yuan(1))
       },
@@ -203,26 +261,58 @@ describe('RunQueue', () => {
     expect({ seen, told: lists.at(-1) }).toEqual({ seen: listed, told: listed.at(-1) })
   })
 
-  it('lists a failure of edit steps while the step it stopped on keeps its settings, and again once an undo puts them back', async () => {
+  it('lists a failed generation while its node is made from what its run said as it started, not as it was queued', async () => {
+    let made = '猫的参考'
+    const runs = new RunQueue({
+      job: () => {
+        const run: Run = async () => {
+          runs.madeFrom(run, '新猫的参考')
+          throw new Error('显存不足')
+        }
+        return run
+      },
+      changed: () => undefined,
+      madeFrom: () => made,
+    })
+    runs.start(['b'])
+    made = '新猫的参考'
+    await new Promise((r) => setTimeout(r, 0))
+    expect(runs.states()).toEqual([{ node: 'b', state: 'failed', kind: 'generate', message: '显存不足' }])
+  })
+
+  describe('a failure of edit steps', () => {
     const picture = `${'a'.repeat(64)}.png`
     const step = (background: string): Step => ({ id: 's', on: true, kind: 'acme.matte:cut', version: 1, settings: { background } })
-    let now = step('透明')
-    const lists: boolean[] = []
-    const runs = new RunQueue({
-      job: () => () => Promise.reject(new RunFailure('演示引擎只能读取 PNG 图片', [], { id: 's', input: picture, call: callOf(now) })),
-      changed: (s) => lists.push(s.some((r) => r.state === 'failed')),
-      steps: () => chain(picture, [now], {}),
+    const before = { now: step('透明'), outputs: {} as Record<string, Output> }
+    const made = (s: Step): Record<string, Output> => ({
+      s: { asset: `${'b'.repeat(64)}.png`, width: 64, height: 48, made: { input: picture, step: callOf(s) } },
     })
-    runs.start(['a'], 'steps')
-    await new Promise((r) => setTimeout(r, 0))
-    const shown = () => runs.states().some((r) => r.state === 'failed')
-    const seen = [shown()]
-    now = step('白色')
-    runs.recheck()
-    seen.push(shown())
-    now = step('透明')
-    runs.recheck()
-    seen.push(shown())
-    expect({ seen, told: lists.at(-1) }).toEqual({ seen: [true, false, true], told: true })
+
+    it.each([
+      ['one refused before it reached a step while a step is out of date', true, () => ({ now: before.now, outputs: made(before.now) })],
+      ['one that stopped on a step while that step keeps its settings', false, () => ({ now: step('白色'), outputs: {} })],
+    ] as const)('lists %s, and again once an undo puts it back', async (_, refused, change) => {
+      let doc = before
+      const lists: boolean[] = []
+      const runs = new RunQueue({
+        job: () =>
+          refused
+            ? '编辑步骤不能用于声音'
+            : () => Promise.reject(new RunFailure('演示引擎只能读取 PNG 图片', [], { id: 's', input: picture, call: callOf(before.now) })),
+        changed: (s) => lists.push(s.some((r) => r.state === 'failed')),
+        steps: () => chain(picture, [doc.now], doc.outputs),
+      })
+      runs.start(['a'], 'steps')
+      await new Promise((r) => setTimeout(r, 0))
+      const shown = () => runs.states().some((r) => r.state === 'failed')
+      const seen = [shown()]
+      doc = change()
+      runs.recheck()
+      seen.push(shown())
+      doc = before
+      runs.recheck()
+      seen.push(shown())
+      expect({ seen, told: lists.at(-1) }).toEqual({ seen: [true, false, true], told: true })
+    })
   })
 })

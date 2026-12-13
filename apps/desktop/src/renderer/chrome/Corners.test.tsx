@@ -67,6 +67,7 @@ function rail(
     preferences: { keys: {}, remoteMachines: false, budget: null },
     project: { name: '海边灯塔', dir: '/projects/lighthouse' },
     llmSpent: [],
+    spent: [],
     principal: { scopes: ['view', 'edit', 'run', 'own'] },
     ...more,
   }
@@ -311,6 +312,7 @@ it('a ✦ icon does not take the window from a page that keeps it, such as a tok
     preferences: { keys: {}, remoteMachines: false, budget: null },
     project: { name: '海边灯塔', dir: '/projects/lighthouse' },
     llmSpent: [],
+    spent: [],
     principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })

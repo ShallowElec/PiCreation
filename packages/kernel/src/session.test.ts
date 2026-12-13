@@ -6,11 +6,22 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, StepMade } from '@picreation/plugin-api'
-import type { ProjectDocument } from '@picreation/core'
+import type { Actor, ProjectDocument } from '@picreation/core'
 import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
 import { TEXT } from './shared/text'
-import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Offering } from './shared/image'
+import {
+  currentResult,
+  freshness,
+  IMAGE,
+  projectCost,
+  readImage,
+  shownResult,
+  stepChain,
+  sumCosts,
+  type ImageParams,
+  type Offering,
+} from './shared/image'
 import { readiness } from './shared/readiness'
 import { callOf, type Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
@@ -31,6 +42,7 @@ import { runtimesRoutes } from './routes/runtimes'
 import { runtimesCalls } from './shared/calls/runtimes'
 import { undoAsking } from './undo'
 import { ROLES, type Principal } from './shared/auth'
+import { laneAt, LOCAL_LANE } from './runs'
 
 /** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
@@ -115,6 +127,7 @@ const backends: SessionBackends = {
   check: async () => ({ ok: true, cost: yuan(0.25) }),
   priced: (job) => job.recipe.model === 'cloud',
   blocked: () => null,
+  laneOf: () => LOCAL_LANE,
   steps: stepsOf(),
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
   checkTask: () => Promise.reject(new Error('no session test checks a task but the one that says so')),
@@ -211,6 +224,8 @@ async function open(
   const reported: RunState[][] = []
   /** What calls to language models cost, as the session told the pages each time. */
   const llm: Cost[][] = []
+  /** How many times the session told the pages that what the project spent changed. */
+  const spent = { count: 0 }
   /** What the session told the pages of saving the project, oldest first. */
   const saves: SaveState[] = []
   const waiting: (() => void)[] = []
@@ -227,6 +242,7 @@ async function open(
         if (!busy()) waiting.splice(0).forEach((resolve) => resolve())
       },
       llmSpent: (total) => llm.push(total),
+      spent: () => spent.count++,
       save: (state) => saves.push(state),
       error,
     },
@@ -249,7 +265,7 @@ async function open(
   }
   /** Resolves once no run is queued or running. */
   const idle = () => (busy() ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve())
-  return { session, create, idle, runs: () => runs, reported, grants, llm, saves }
+  return { session, create, idle, runs: () => runs, reported, grants, llm, spent, saves }
 }
 
 describe('Session', () => {
@@ -335,6 +351,215 @@ describe('Session', () => {
     ])
     expect(p?.current).toBe(0)
     expect(freshness(session.bus.document, id)).toBe('fresh')
+  })
+
+  /** Picture `a`, already made once, and picture `b`, which uses it as 参考. */
+  async function chained(using = backends) {
+    const opened = await open(APP_NODE_TYPES, using)
+    const { session, create, idle } = opened
+    const a = create(params({ count: 1 }))
+    const b = create(params({ count: 1, prompt: '灯塔下的船' }))
+    session.runs.start([a])
+    await idle()
+    session.execute({ command: 'edge.connect', args: { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } } }, undefined)
+    const image = (id: string) => readImage(session.bus.document.nodes[id])!
+    const made = (id: string) => currentResult(image(id))?.made
+    return { ...opened, a, b, made, asset: (id: string) => currentResult(image(id))?.asset }
+  }
+
+  it.each([
+    ['upstream first', (a: string, b: string) => [a, b]],
+    ['the picture that uses the other first', (a: string, b: string) => [b, a]],
+  ])('makes a picture after the one it uses in one call, from its new picture, asked %s', async (_, order) => {
+    const { session, idle, a, b, made, asset } = await chained()
+    session.generate(order(a, b))
+    await idle()
+    expect(made(b)?.inputs.map((i) => i.asset)).toEqual([asset(a)])
+    expect(freshness(session.bus.document, b)).toBe('fresh')
+  })
+
+  it.each([
+    ['starts beside a picture made on this machine', () => undefined, 'running'],
+    [
+      'with an edit step on waits for it, as its steps may run on this machine',
+      (session: Session, _: string, b: string) =>
+        session.execute(
+          {
+            command: 'image.setSteps',
+            args: { id: b, steps: [{ id: 's', on: true, kind: FREE, version: 1, settings: { brightness: 0 } }] },
+          },
+          undefined,
+        ),
+      'queued',
+    ],
+    [
+      'that uses it waits for its new picture',
+      (session: Session, a: string, b: string) =>
+        session.execute(
+          { command: 'edge.connect', args: { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } } },
+          undefined,
+        ),
+      'queued',
+    ],
+  ] as const)('a picture made at a cloud platform %s', async (_, change, state) => {
+    const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) })
+    const a = create(params({ count: 1 }))
+    const b = create(params({ count: 1, model: 'cloud' }))
+    session.runs.start([a])
+    await idle()
+    change(session, a, b)
+    session.generate([a, b])
+    expect(session.runs.states().map((r) => r.state)).toEqual(['running', state])
+    await idle()
+  })
+
+  it('starts no run as it closes, not even a cloud one that waited for a picture of a run it cancels', async () => {
+    const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+    const sent: string[] = []
+    const { generate } = backends.runner(() => null)
+    const runner = () => ({
+      generate: (job: Parameters<typeof generate>[0], hooks: Parameters<typeof generate>[1]) => (sent.push(job.node), generate(job, hooks)),
+    })
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      runner,
+      laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE),
+    })
+    const [a, b, c] = [create(params({ count: 1 })), create(params({ count: 1 })), create(params({ count: 1, model: 'cloud' }))]
+    session.runs.start([b])
+    await idle()
+    session.execute({ command: 'edge.connect', args: { from: { node: b, port: 'image' }, to: { node: c, port: 'reference' } } }, undefined)
+    sent.length = 0
+    session.generate([a, b, c])
+    await session.close()
+    expect(sent).toEqual([a])
+  })
+
+  it('waits a run kept from before a restart where the model it was queued with runs, not where its picture’s model runs now', async () => {
+    const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+    const lanes: SessionBackends = { ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) }
+    const first = await open(APP_NODE_TYPES, lanes)
+    const [other, id] = [first.create(params({ count: 1 })), first.create(params({ count: 1, model: 'cloud' }))]
+    await first.session.close()
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    await kept.set({ job: { node: id, recipe: params({ count: 1 }).recipe!, inputs: [] }, results: [], index: 0 })
+    const { session, idle } = await open(APP_NODE_TYPES, lanes)
+    session.resume()
+    session.runs.start([other])
+    expect(session.runs.states().map((r) => [r.node, r.state])).toEqual([
+      [id, 'running'],
+      [other, 'queued'],
+    ])
+    await idle()
+  })
+
+  it('waits a generation where the model of the job the budget gate weighed runs, not where its picture’s model runs now', async () => {
+    const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) })
+    const [busy, id] = [create(params({ count: 1 })), create(params({ count: 1, model: 'cloud' }))]
+    const job = session.job(id)
+    // The model is changed while the person is asked about the cost of the job weighed with the cloud one.
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { model: params().recipe!.model } } }, undefined)
+    session.runs.start([busy])
+    session.generate([id], undefined, new Map(), new Map([[id, job]]))
+    expect(session.runs.states().map((r) => [r.node, r.state])).toEqual([
+      [busy, 'running'],
+      [id, 'running'],
+    ])
+    await idle()
+  })
+
+  it('leaves a picture whose prompt was edited while it waited changed in its recipe only', async () => {
+    const { session, idle, a, b } = await chained()
+    session.generate([a, b])
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { prompt: '雨中的船' } } }, undefined)
+    await idle()
+    expect(freshness(session.bus.document, b)).toBe('stale-recipe')
+  })
+
+  it('sends a picture the lines it was queued with and their price, and leaves it changed in its inputs, when a 底图 is connected while it waits', async () => {
+    /** The roles each run sent; a run with a 底图 costs ¥1 a picture, one without ¥0.2. */
+    const sent: string[][] = []
+    const runner = backends.runner(() => null)
+    const pricedByRole: SessionBackends = {
+      ...backends,
+      runner: () => ({
+        generate: (job, hooks) => {
+          sent.push(job.inputs.map((i) => i.role))
+          const cost = yuan(job.inputs.some((i) => i.role === 'init') ? 1 : 0.2)
+          return runner.generate(job, { ...hooks, made: (index, made) => hooks.made(index, { ...made, cost }) })
+        },
+      }),
+    }
+    const { session, idle, create, a, b, made } = await chained(pricedByRole)
+    const base = create({ ...params({ count: 1 }), name: '底图', results: [{ asset: await photo(session), width: 40, height: 30 }] })
+    session.generate([a, b])
+    session.execute({ command: 'edge.connect', args: { from: { node: base, port: 'image' }, to: { node: b, port: 'init' } } }, undefined)
+    await idle()
+    expect({ sent: sent.at(-1), cost: made(b)?.cost, freshness: freshness(session.bus.document, b) }).toEqual({
+      sent: ['reference'],
+      cost: yuan(0.2),
+      freshness: 'stale-inputs',
+    })
+  })
+
+  /** Picture `海报`, whose second result is a video, wired into `b` as 构图 while it shows its first, a picture. */
+  async function posterInto(session: Session, create: (p: ImageParams) => string, b: string) {
+    const video = { kind: 'video' as const, asset: `${'1'.repeat(64)}.mp4`, width: 40, height: 30, duration: 5, fps: 24 }
+    const shown = { asset: await photo(session), width: 40, height: 30 }
+    const source = create({ ...params({ count: 1 }), name: '海报', results: [shown, video] })
+    session.execute(
+      { command: 'edge.connect', args: { from: { node: source, port: 'image' }, to: { node: b, port: 'control' } } },
+      undefined,
+    )
+    return { source, shown: shown.asset }
+  }
+
+  it.each([
+    ['shows nothing', { results: [] }, '输入「海报」还没有图片'],
+    ['shows something that is not a picture', { current: 1 }, '输入「海报」不是图片'],
+  ])('fails a picture whose input %s by the time its run starts', async (_, change, message) => {
+    const { session, idle, create, a, b } = await chained()
+    const { source } = await posterInto(session, create, b)
+    session.generate([a, b])
+    session.execute({ command: 'node.setParams', args: { id: source, params: change } }, undefined)
+    await idle()
+    expect(session.runs.states()).toEqual([{ node: b, state: 'failed', kind: 'generate', message }])
+  })
+
+  it('makes a picture whose input’s source was deleted while it waited from the picture queued, changed in its inputs', async () => {
+    const { session, idle, create, a, b, made } = await chained()
+    const { source, shown } = await posterInto(session, create, b)
+    session.generate([a, b])
+    session.execute({ command: 'node.delete', args: { ids: [source] } }, undefined)
+    await idle()
+    expect({
+      sent: made(b)?.inputs.find((i) => i.node === source)?.asset,
+      freshness: freshness(session.bus.document, b),
+    }).toEqual({ sent: shown, freshness: 'stale-inputs' })
+  })
+
+  it('lists the failure of a picture that waited for a new picture of the one it uses', async () => {
+    const { session, idle, a, b } = await chained()
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { width: 4096, height: 4096 } } }, undefined)
+    session.generate([a, b])
+    await idle()
+    expect(session.runs.states()).toEqual([{ node: b, state: 'failed', kind: 'generate', message: expect.stringContaining('显存不足') }])
+  })
+
+  it('drops the failure of a picture whose prompt was edited while it waited, as that prompt was never sent', async () => {
+    const { session, idle, create, b } = await chained()
+    session.runs.start([b])
+    await idle()
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { width: 4096, height: 4096 } } }, undefined)
+    session.generate([create(params({ count: 1 })), b])
+    session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { prompt: '雨中的船' } } }, undefined)
+    await idle()
+    expect({ runs: session.runs.states(), freshness: freshness(session.bus.document, b) }).toEqual({
+      runs: [],
+      freshness: 'stale-recipe',
+    })
   })
 
   it('refuses a run whose model has nowhere to run before it is queued, so nothing is sent to a backend', async () => {
@@ -605,23 +830,59 @@ describe('Session', () => {
       expect(session.runs.states()).toEqual([])
     })
 
-    const made = {
+    const madeBy = (actor: Actor) => ({
       at: expect.any(Number),
-      actor: 'agent:a',
+      actor,
       turn: 't',
       kind: 'run',
       title: '生成「灯塔」',
       cost: [yuan(0.2)],
       estimated: false,
-    }
-    it.each([
-      ['to the agent and turn that started it, a picture at a time', 'agent:a', [made, made]],
-      ['to no one when the person started it, as the picture records it', 'user', []],
-    ] as const)('puts what a run spent down in the ledger %s', async (_, actor, entries) => {
+    })
+    it.each<[string, Actor]>([
+      ['an agent', 'agent:a'],
+      ['the person', 'user'],
+    ])('puts what a run %s started spent down in the ledger to it and its turn, a picture at a time', async (_, actor) => {
       const { session, spend, id, idle } = await gated(async () => ({ action: 'accept', values: {} }))
       await spend.run({ actor, turn: 't', kind: 'generate', nodes: [id] })
       await idle()
-      expect(session.ledger.turn('t').entries).toEqual(entries.map((e) => ({ ...e, targets: [id] })))
+      expect(session.ledger.turn('t').entries).toEqual([madeBy(actor), madeBy(actor)].map((e) => ({ ...e, targets: [id] })))
+    })
+
+    it('sends a picture without a 底图 connected while the person was asked about its cost, and leaves it changed in its inputs', async () => {
+      const sent: string[][] = []
+      const runner = backends.runner(() => null)
+      const recording: SessionBackends = {
+        ...backends,
+        runner: () => ({
+          generate: (job, hooks) => {
+            sent.push(job.inputs.map((i) => i.role))
+            return runner.generate(job, hooks)
+          },
+        }),
+      }
+      const { session, idle, create, b, made } = await chained(recording)
+      const base = create({ ...params({ count: 1 }), name: '底图', results: [{ asset: await photo(session), width: 40, height: 30 }] })
+      const spend = new SpendGate({
+        session: () => session,
+        budget: () => yuan(0.1),
+        warn: (m) => expect.fail(m),
+        ask: async () => {
+          session.execute(
+            { command: 'edge.connect', args: { from: { node: base, port: 'image' }, to: { node: b, port: 'init' } } },
+            undefined,
+          )
+          return { action: 'accept', values: {} }
+        },
+      })
+      session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { model: 'cloud' } } }, undefined)
+      await spend.run({ actor: 'user', kind: 'generate', nodes: [b] })
+      await idle()
+      expect({ sent: sent.at(-1), inputs: made(b)?.inputs.map((i) => i.role), freshness: freshness(session.bus.document, b) }).toEqual({
+        sent: ['reference'],
+        inputs: ['reference'],
+        freshness: 'stale-inputs',
+      })
     })
 
     it('counts what calls to language models cost in what the project spent, and what an agent’s run spent once', async () => {
@@ -719,6 +980,106 @@ describe('Session', () => {
     await session.ledger.add({ ...llmCall(0.02), kind: 'tool', title: '试用平台' })
     await session.ledger.add({ ...llmCall(0), kind: 'tool', title: '查看', cost: [] })
     expect(llm).toEqual([[usd(0.01)], [usd(0.03)]])
+  })
+
+  it('tells the pages that what the project spent changed each time the ledger records a cost, a run’s too', async () => {
+    const { session, spent } = await open()
+    await session.ledger.add({ ...llmCall(0.2), actor: 'user', kind: 'run', title: '生成' })
+    await session.ledger.add({ ...llmCall(0), kind: 'tool', title: '查看', cost: [] })
+    expect(spent.count).toBe(1)
+  })
+
+  /** Makes the ledger one an older app wrote, which had no 「此前的花费」: the session that made the pictures wrote it. */
+  const olderLedger = async () => {
+    const file = join(dir, 'agent', 'ledger.jsonl')
+    const lines = (await readFile(file, 'utf8')).split('\n').filter((line) => !line.includes('此前的花费'))
+    await writeFile(file, lines.join('\n'))
+  }
+  it('writes down once, on open, what the pictures of a project from before every run was in the ledger recorded', async () => {
+    const first = await open()
+    const result = {
+      asset: `${'0'.repeat(64)}.png`,
+      width: 96,
+      height: 64,
+      made: { recipe: params().recipe!, inputs: [], seed: 7, cost: yuan(0.3) },
+    }
+    first.create({ ...params(), results: [result, result] })
+    await first.session.ledger.add(llmCall(0.01))
+    await first.session.flush()
+    await olderLedger()
+    const before = (await open()).session
+    await before.flush()
+    const { session } = await open()
+    expect(session.ledger.runs()).toEqual([
+      expect.objectContaining({ actor: 'user', title: '此前的花费', cost: projectCost(session.bus.document) }),
+    ])
+  })
+
+  const generation = (actor: LedgerEntry['actor'], cost: number): LedgerEntry => ({
+    at: 1,
+    actor,
+    kind: 'run',
+    title: '生成',
+    cost: [yuan(cost)],
+    estimated: false,
+  })
+  it.each([
+    ['carries over only what no run in the ledger has, when an agent made some of them', generation('agent:a', 0.25), [[yuan(0.25)]]],
+    ['carries over nothing when the ledger has a run of the person', generation('user', 0.5), []],
+  ])('%s', async (_name, run, carried) => {
+    const first = await open()
+    // Two assets, as `projectCost` counts each asset once.
+    const result = (digit: string, cost: number) => ({
+      asset: `${digit.repeat(64)}.png`,
+      width: 96,
+      height: 64,
+      made: { recipe: params().recipe!, inputs: [], seed: 7, cost: yuan(cost) },
+    })
+    first.create({ ...params(), results: [result('0', 0.25), result('1', 0.25)] })
+    await first.session.ledger.add(run)
+    await first.session.ledger.add(llmCall(0.01))
+    await first.session.flush()
+    await olderLedger()
+    const { session } = await open()
+    expect(
+      session.ledger
+        .runs()
+        .filter((e) => e.title === '此前的花费')
+        .map((e) => e.cost),
+    ).toEqual(carried)
+    expect(session.ledger.total()).toEqual(sumCosts([...projectCost(session.bus.document), usd(0.01)]))
+  })
+
+  it('carries nothing over when a priced picture is pasted into a project that had spent nothing', async () => {
+    const first = await open()
+    const made = { recipe: params().recipe!, inputs: [], seed: 7, cost: yuan(0.3) }
+    // Twice, so a second priced picture is seen not to write the entry again. Each holds its own asset, as `projectCost`
+    // counts an asset once.
+    for (const key of ['a', 'b']) {
+      const pasted = first.session.execute(
+        {
+          command: 'canvas.paste',
+          args: {
+            nodes: [
+              {
+                key,
+                type: IMAGE,
+                position: { x: 0, y: 0 },
+                params: { ...params(), results: [{ asset: `${key.repeat(64)}.png`, width: 96, height: 64, made }] },
+              },
+            ],
+            edges: [],
+          },
+        },
+        undefined,
+      )
+      if (!pasted.ok) throw new Error(pasted.message)
+    }
+    await first.session.flush()
+    const { session } = await open()
+    expect(projectCost(session.bus.document)).toEqual([yuan(0.6)])
+    expect(session.ledger.total()).toEqual([])
+    expect(session.ledger.runs()).toEqual([expect.objectContaining({ title: '此前的花费', cost: [] })])
   })
 
   it('has a flush wait for the ledger to be written', async () => {
@@ -1239,6 +1600,53 @@ describe('Session', () => {
         expect(runs()).toEqual([
           expect.objectContaining({ state: 'failed', kind: 'steps', step: { id: 'b', input: read, call: callOf(blocked) } }),
         ])
+      })
+
+      it('counts only the steps before the first that cannot run, runs them, and fails on that one with its reason', async () => {
+        const blocked = step('d', BLOCKED)
+        let shown: RunState[] = []
+        const steps = stepsOf()
+        const watched: SessionBackends = {
+          ...backends,
+          steps: { ...steps, run: (job, hooks) => ((shown = session.runs.states()), steps.run(job, hooks)) },
+        }
+        const { session, id, idle, runs, image } = await edited([step('a'), step('b'), step('c'), blocked], {}, watched)
+        session.generate([id])
+        await idle()
+        expect(shown).toEqual([expect.objectContaining({ state: 'running', kind: 'steps', step: { index: 0, count: 3 } })])
+        expect(Object.keys(image()?.outputs ?? {})).toEqual(['a', 'b', 'c'])
+        const read = image()?.outputs['c']?.asset
+        expect(runs()).toEqual([
+          expect.objectContaining({
+            kind: 'steps',
+            message: '尚未涂抹需要重绘的区域',
+            step: { id: 'd', input: read, call: callOf(blocked) },
+          }),
+        ])
+      })
+
+      it('shows as a run of steps while its steps are being checked, so the budget gate does not weigh the stored picture again', async () => {
+        let release = () => {}
+        let checking = false
+        const steps = stepsOf()
+        const held: SessionBackends = {
+          ...backends,
+          steps: {
+            ...steps,
+            check: async (job) => {
+              checking = true
+              await new Promise<void>((resolve) => (release = resolve))
+              return steps.check(job)
+            },
+          },
+        }
+        const { session, id, idle } = await edited([step('a')], {}, held)
+        session.generate([id])
+        await vi.waitUntil(() => checking)
+        const shown = session.runs.states()
+        release()
+        await idle()
+        expect(shown).toEqual([expect.objectContaining({ state: 'running', kind: 'steps' })])
       })
 
       it('is refused by the budget gate before the picture is made when its priced steps take it past the budget', async () => {

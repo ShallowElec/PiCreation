@@ -1,8 +1,9 @@
 import type { Scope } from '@picreation/kernel/shared/auth'
-import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
+import { chain } from '@picreation/kernel/shared/steps'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
@@ -11,7 +12,8 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { placeAt } from '../places/places'
 import { DraftCard, PictureCard } from './NodeCard'
-import { RemovePart, shapeOf, SizeItems, statusOf, TierItems } from './RecipeBar'
+import { RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
+import { runStepOf } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
@@ -612,6 +614,29 @@ it.each([
   expect(statusOf({ node: 'n1', state: 'running', kind, progress: 0.5 }, 'fresh')?.text).toBe(text)
 })
 
+/** A picture's edit steps `ids`, none run yet, each a 局部重绘, and how they are named. */
+const inpaints = (ids: string[]) => ({
+  links: chain(
+    'a.png',
+    ids.map((id) => ({ id, on: true, kind: 'test.edit:inpaint', version: 1, settings: {} })),
+    {},
+  ),
+  kinds: new Map([['test.edit:inpaint', { data: { name: '局部重绘' } } as unknown as Contribution<'editSteps'>]]),
+})
+
+it('a run of edit steps under way reads the step it is on, not the engine’s phase', () => {
+  const { links, kinds } = inpaints(['s1'])
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase: '采样', step: { index: 0, count: 1 } } as const
+  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map()))?.text).toBe('局部重绘')
+})
+
+it('a run of edit steps under way names its place and has the time left of this step and those after it', () => {
+  const { links, kinds } = inpaints(['s1', 's2'])
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, etaSeconds: 10, step: { index: 0, count: 2 } } as const
+  const line = statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map([['s2', { seconds: 20 }]])))
+  expect({ text: line?.text, eta: line?.eta }).toEqual({ text: '局部重绘 1/2', eta: 30 })
+})
+
 it('a new picture whose row has no room for 比例 keeps ⚙, its only menu, and sets 比例 there', async () => {
   const store = firstRun()
   const info = reported(true)
@@ -678,4 +703,47 @@ it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in 
     [null, null],
   ])
   expect(page.text()).toBe('极速标准不支持高✓最高')
+})
+
+const acme = { id: 'cloud:acme', slots: 2 }
+const machine = { id: 'machine:m-1', slots: 1 }
+
+/** Where `id`'s run waits, as its card says, of `runs`, which list the runs under way first. */
+function placeOf(runs: RunState[], id: string): string {
+  const session = { document: { nodes: {}, edges: {} }, runs, backend: { models: [], backends: [], runsOn: {} } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const Place = () => <span>{JSON.stringify(useQueuePlace(store, id))}</span>
+  return mount(<Place />).text()
+}
+
+it.each<[string, RunState[], { position: number; startsIn?: number }]>([
+  [
+    'counts only the runs of its own lane',
+    [
+      { node: 'a', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 30 },
+      { node: 'c', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 5, lane: machine },
+      { node: 'b', state: 'queued', kind: 'generate' },
+      { node: 'd', state: 'queued', kind: 'generate', lane: machine },
+    ],
+    { position: 2, startsIn: 5 },
+  ],
+  [
+    'in a lane of 2 slots with two runs under way starts when the first of them ends',
+    [
+      { node: 'a', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 60, lane: acme },
+      { node: 'b', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 70, lane: acme },
+      { node: 'd', state: 'queued', kind: 'generate', lane: acme },
+    ],
+    { position: 3, startsIn: 60 },
+  ],
+  [
+    'held by a picture it reads says only its place',
+    [
+      { node: 'a', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 30 },
+      { node: 'd', state: 'queued', kind: 'generate', lane: acme, held: true },
+    ],
+    { position: 1 },
+  ],
+])('a waiting run’s place and wait %s', (_, runs, place) => {
+  expect(placeOf(runs, 'd')).toBe(JSON.stringify(place))
 })

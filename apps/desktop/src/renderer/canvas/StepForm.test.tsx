@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import type { Crop } from './CropTool'
 import { StepSettings } from './StepForm'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -200,6 +201,38 @@ it('a crop’s 原比例 gives back the whole picture, whatever the crop was cut
   )
   await page.click('原比例')
   expect(onChange.mock.calls).toEqual([[{ crop: null }]])
+})
+
+it('a portrait picture’s 4:3 reads and crops as 3:4, and 对调横竖 turns that crop to 4:3', async () => {
+  const adjust = {
+    plugin: 'p',
+    kind: 'editSteps',
+    id: 'adjust',
+    data: { name: '裁剪与调整', version: 1, settings: { crop: { type: 'crop', title: '裁剪' } } },
+  } as unknown as Contribution<'editSteps'>
+  const input = { width: 896, height: 1152, kind: 'image' as const }
+  /** The crop the panel over crop `crop` makes when `label` is clicked, in pixels. */
+  const clicked = async (crop: Crop | null, label: string) => {
+    const onChange = vi.fn()
+    const page = mount(
+      <StepSettings
+        store={store()}
+        step={adjust}
+        settings={{ crop }}
+        input={input}
+        check={undefined}
+        models={offering}
+        cannotSelect={undefined}
+        onChange={onChange}
+      />,
+    )
+    await page.click(label)
+    const made = (onChange.mock.calls[0]?.[0] as { crop: Crop } | undefined)?.crop
+    return made && { crop: made, pixels: `${Math.round(made.w * input.width)}×${Math.round(made.h * input.height)}` }
+  }
+  const upright = await clicked(null, '3:4')
+  const turned = await clicked(upright?.crop ?? null, '对调横竖')
+  expect([upright?.pixels, turned?.pixels]).toEqual(['864×1152', '896×672'])
 })
 
 it.each([

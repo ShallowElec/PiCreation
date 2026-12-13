@@ -686,9 +686,16 @@ a.link {
   border-top: 1px solid var(--sr-field);
 }
 
-/* A row's tip, which says why it cannot be picked, goes beside the menu: above, it would cover the row above it. */
-.menu-item {
+/*
+ * A row's tip, which says why it cannot be picked, goes beside the menu: above, it would cover the row above it. A
+ * flyout's rows, such as the project menu's, are menu rows too.
+ */
+.menu-item,
+.flyout .item {
   --tip-side: right;
+}
+
+.menu-item {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -5484,6 +5491,11 @@ input.frame-name {
   box-shadow: var(--sr-float);
 }
 
+/* Only the steps scroll: the buttons beside them keep their size however many steps there are, the run button round. */
+.timeline > :not(.timeline-steps) {
+  flex: none;
+}
+
 .timeline-steps {
   display: flex;
   align-items: center;
@@ -5813,6 +5825,17 @@ input.frame-name {
 /* A chip on a row of its own, such as a trim's 重置, is as wide as its word. */
 .step-body > .chip {
   align-self: flex-start;
+}
+
+/* A crop's ratios, with 对调横竖 after them; the ratios wrap before it is pushed out of the panel. */
+.crop-ratios {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.crop-ratios > .icon-button {
+  flex: none;
 }
 
 .pad-grid {

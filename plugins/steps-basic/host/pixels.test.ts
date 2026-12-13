@@ -1,6 +1,6 @@
 import type { Bitmap } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { adjust, extend, feather, seam } from './pixels.ts'
+import { adjust, extend, extended, feather, seam } from './pixels.ts'
 
 /** One row of pixels, each given as [R, G, B]. */
 const row = (...pixels: number[][]): Bitmap => ({
@@ -37,6 +37,10 @@ describe('adjust', () => {
 })
 
 describe('extending a picture', () => {
+  it('makes the picture exactly as large as the pads dragged, off the grid of 16 too', () => {
+    expect(extended({ left: 0, right: 178, top: 0, bottom: 0 }, { width: 1024, height: 1024 })).toEqual({ width: 1202, height: 1024 })
+  })
+
   it('places the picture at its left and top pads and stretches its edge pixels into the new area', () => {
     const out = extend(grays(10, 20), { left: 1, top: 0, right: 0, bottom: 1 }, { width: 3, height: 2 })
     expect(firsts(out)).toEqual([10, 10, 20, 10, 10, 20])

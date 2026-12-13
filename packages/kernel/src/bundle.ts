@@ -1,5 +1,5 @@
 /**
- * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved, the agent's ledger when there
+ * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved, its ledger when there
  * is one, and the assets the document uses, stored. Nothing else of the project goes in, neither its shares, kept runs,
  * trash nor older project files, and nothing of the app's (preferences, plugin settings, credentials), so opening a
  * bundle can never set a path, a program to run or a secret. Unpacking checks every entry against the manifest and
@@ -33,7 +33,7 @@ export const BUNDLE_LIMIT = 0xffffffff
 
 const MANIFEST = 'picreation-project.json'
 const PROJECT = 'project.json'
-/** The largest ledger a bundle holds: what the agent spent is kept beside the document, not in it, and travels with it. */
+/** The largest ledger a bundle holds: what the project spent is kept beside the document, not in it, and travels with it. */
 const LEDGER_LIMIT = 16 * 1024 * 1024
 /** The largest manifest or project.json a bundle may hold: as large as a call's body, which carries a whole document. */
 const DOCUMENT_LIMIT = 32 * 1024 * 1024
@@ -176,9 +176,9 @@ const sizeOf = (path: string) =>
 async function readLedger(dir: string): Promise<Uint8Array | null> {
   const size = await sizeOf(join(dir, LEDGER))
   if (size === null) return null
-  if (size > LEDGER_LIMIT) throw refused('Agent 的花费记录超过 16 MB，项目文件装不下')
+  if (size > LEDGER_LIMIT) throw refused('花费记录超过 16 MB，项目文件装不下')
   const bytes = await readFile(join(dir, LEDGER))
-  // The agent appends as it works, so the last line may be half written; it goes in the next export.
+  // Runs and agents append as they spend, so the last line may be half written; it goes in the next export.
   return bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1)
 }
 
@@ -279,7 +279,7 @@ async function checkLedger(path: string): Promise<void> {
     try {
       JSON.parse(line)
     } catch {
-      throw refused(`项目文件里的 Agent 花费记录第 ${i + 1} 行不是 JSON`)
+      throw refused(`项目文件里的花费记录第 ${i + 1} 行不是 JSON`)
     }
   })
 }

@@ -38,6 +38,7 @@ import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
 import { placeName, runBlocker } from './ModelPicker'
+import type { RunStep } from './stepState'
 
 /** The sizes offered for a model that does not say which it takes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
 const SIZES = [
@@ -687,18 +688,33 @@ export interface StatusLine {
 export const waiting = (run: RunState | undefined): boolean =>
   run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
 
-/** What a running run is doing, in words: the backend's phase, or when it reports none, making or editing the picture. */
-export const phaseOf = (run: RunState & { state: 'running' }): string => run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
+/**
+ * What a running run is doing, in words: the edit step it is on (`useRunStep`), when given, as the engine's phase is of
+ * that step alone; else the backend's phase, or when it reports none, making or editing the picture.
+ */
+export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): string =>
+  step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
 
-/** What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say. */
-export function statusOf(run: RunState | undefined, fresh: Freshness, queue?: QueuePlace | null): StatusLine | null {
+/**
+ * What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say; a failed
+ * run says `failed`, its line naming the edit step it stopped on (`useFailure`), when given. A run of edit steps says
+ * the one it is on, and the time all of them have left, by `step` (`useRunStep`), when given.
+ */
+export function statusOf(
+  run: RunState | undefined,
+  fresh: Freshness,
+  queue?: QueuePlace | null,
+  failed?: string,
+  step?: RunStep,
+): StatusLine | null {
   if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
-    const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? { eta: Math.ceil(run.etaSeconds) } : {}
-    return { text: phaseOf(run), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
+    const left = (step ?? run).etaSeconds
+    const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : {}
+    return { text: phaseOf(run, step), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
-  if (run?.state === 'failed') return { text: run.message, bad: true, failed: true }
+  if (run?.state === 'failed') return { text: failed ?? run.message, bad: true, failed: true }
   if (fresh === 'empty') return { text: '未生成', bad: false }
   const why = staleWhy(fresh)
   return why ? { text: `已改动：${why}`, bad: false } : null
@@ -711,21 +727,41 @@ export interface QueuePlace {
 }
 
 /**
- * Where each waiting run is in `runs`, which list the run under way first and then those waiting in the order they
- * start. One starts once those before it are done: the one under way in the time it says is left, each waiting one in
- * the time `seconds` says its run takes. Without a time for any of them, only its place is known.
+ * Where each waiting run is in `runs`, which list the runs under way first and then those waiting in the order they
+ * start. A run waits only for those of its own lane (`RunState.lane`), whose `slots` go at once, and starts once the
+ * first of them frees up: the one under way in the time it says is left, each waiting one in the time `seconds` says its
+ * run takes. Without a time for any of them, only its place is known, as for a run held by a picture it reads and
+ * those behind it in its lane, which wait for a run maybe of another lane.
  */
 function queuePlaces(runs: ReadonlyMap<string, RunState>, seconds: (node: string) => number | undefined): Map<string, QueuePlace> {
   const places = new Map<string, QueuePlace>()
-  let position = 0
-  let waited: number | undefined = 0
+  /** Per lane, how many runs came so far, and when each of its slots frees up, while that is known. */
+  const lanes = new Map<string | undefined, { position: number; ends: number[] | undefined }>()
   for (const r of runs.values()) {
     if (r.state !== 'running' && r.state !== 'queued') continue
-    position++
-    if (r.state === 'queued') places.set(r.node, waited === undefined ? { position } : { position, startsIn: waited })
-    if (waited === undefined) continue
-    const time = r.state === 'running' ? (r.etaSeconds ?? times(seconds(r.node), 1 - r.progress)) : seconds(r.node)
-    waited = time === undefined ? undefined : waited + time
+    const lane = lanes.get(r.lane?.id) ?? { position: 0, ends: [] }
+    lanes.set(r.lane?.id, lane)
+    const position = ++lane.position
+    const slots = r.lane?.slots ?? 1
+    if (r.state === 'queued' && r.held) lane.ends = undefined
+    const { ends } = lane
+    if (r.state === 'running') {
+      const left = r.etaSeconds ?? times(seconds(r.node), 1 - r.progress)
+      if (left === undefined) lane.ends = undefined
+      else ends?.push(left)
+      continue
+    }
+    if (ends === undefined) {
+      places.set(r.node, { position })
+      continue
+    }
+    // It takes the slot that frees up first, or a free one.
+    const free = ends.length < slots ? ends.length : ends.indexOf(Math.min(...ends))
+    const startsIn = ends[free] ?? 0
+    places.set(r.node, { position, startsIn })
+    const time = seconds(r.node)
+    if (time === undefined) lane.ends = undefined
+    else ends[free] = startsIn + time
   }
   return places
 }

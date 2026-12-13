@@ -117,6 +117,7 @@ it('a member’s 引擎与平台 says it holds the cloud platforms’ keys and s
     {
       runs: [],
       llmSpent: [],
+      spent: [],
       document: { nodes: {}, edges: {} },
       backend: { models: [], backends: [] },
       plugins: { plugins: [], problems: [] },

@@ -526,6 +526,26 @@ it('a card’s run button adds what its edit steps that are on cost up to the fi
   expect(page.text()).toContain('¥0.60')
 })
 
+it.each<[string, object, string]>([
+  ['adds its time to the picture’s', {}, '重新生成，预计约 40 秒'],
+  [
+    'names it where the run stops, timing the picture alone, when it cannot run',
+    { blocker: '显存不足：1792×2304 超过 4 MP', cause: 'refused' },
+    '重新生成，预计约 20 秒；「放大」不支持：显存不足，1792×2304 超过 4 MP',
+  ],
+])('a card’s run tip, with an edit step of 20 seconds on, %s', async (_, blocked, tip) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], seconds: 20, ...blocked }])
+  const store = storeWith(picture({ steps: [{ ...step('s1'), kind: 'test.steps:upscale' }] }))
+  const upscale = { kind: 'editSteps', plugin: 'test.steps', id: 'upscale', enabled: true, data: { name: '放大' } }
+  store.set({ contributions: { entries: [upscale] } as unknown as Session['contributions'] })
+  const page = mount(soloCard(store))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(String(page.tagged('button').find((a) => a.class === 'card2d-run')?.['data-tip']).trim()).toBe(tip)
+})
+
 it('a card’s run button estimates the time of every picture its run makes, one after another, in its tip as well', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
@@ -654,8 +674,9 @@ it('详情 of a failed run selects its card and opens the inspector at 状态', 
   })
 })
 
-it.each<['generate' | 'steps', string[][]]>([
-  ['steps', [['n1']]],
+it.each<['generate' | 'steps', (string | undefined)[][]]>([
+  // A failure that names no step it stopped on opens the editor on none.
+  ['steps', [['n1', undefined]]],
   ['generate', []],
 ])('a failed run of kind %s offers 编辑, which opens the picture in the editor, only for its edit steps', async (kind, edited) => {
   actions.edit.mockClear()
@@ -663,6 +684,50 @@ it.each<['generate' | 'steps', string[][]]>([
   await page.settle()
   if (page.said().includes('编辑')) await page.click('编辑')
   expect(actions.edit.mock.calls).toEqual(edited)
+})
+
+/** Picture `n1` whose run of its edit step `s2`, 放大, failed with `message`, which its check now says is `blocker`. */
+async function failedOnUpscale(message: string, blocker: string) {
+  vi.useFakeTimers()
+  const upscale = { ...step('s2'), kind: 'test.steps:upscale' }
+  const call = { kind: upscale.kind, version: 1, settings: {} }
+  const run: RunState = { node: 'n1', state: 'failed', kind: 'steps', message, step: { id: 's2', input: ASSET, call } }
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's2', costs: [], blocker, cause: 'refused' }])
+  const store = storeWith(picture({ steps: [upscale] }), [run])
+  const named = { kind: 'editSteps', plugin: 'test.steps', id: 'upscale', enabled: true, data: { name: '放大' } }
+  store.set({ contributions: { entries: [named] } as unknown as Session['contributions'] })
+  const page = mount(card(store))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  return page
+}
+
+it.each<[string, string, string, boolean]>([
+  ['still cannot run as it is, offers 编辑 and no 重试', '显存不足', '「放大」不支持：显存不足', false],
+  ['can run now, offers 重试', '超时', '「放大」：显存不足', true],
+])('a failure of the edit steps names the step it stopped on, and when the step %s', async (_, blocker, line, retried) => {
+  actions.edit.mockClear()
+  const page = await failedOnUpscale('显存不足', blocker)
+  const strip = page.text()
+  const retry = page.said().includes('重试')
+  await page.click('编辑')
+  expect({ named: strip.includes(line), retry, edited: actions.edit.mock.calls }).toEqual({
+    named: true,
+    retry: retried,
+    edited: [['n1', 's2']],
+  })
+})
+
+it.each<[string, Partial<Store['state']>, boolean]>([
+  ['open at 状态 shows it, offers no 详情', { inspectorFolded: false, foldedSections: [] }, false],
+  ['folded offers 详情', { inspectorFolded: true, foldedSections: [] }, true],
+  ['with 状态 folded offers 详情', { inspectorFolded: false, foldedSections: ['状态'] }, true],
+])('the one selected whose run failed, with the inspector %s', async (_, inspector, details) => {
+  const store = storeWith(picture(), failedAs('generate'))
+  store.set(inspector)
+  const page = mount(soloCard(store))
+  await page.settle()
+  expect(page.said().includes('详情')).toBe(details)
 })
 
 it('⚙ on a card under the pointer selects it and unfolds the inspector, and on the one selected folds it again', async () => {

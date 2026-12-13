@@ -76,6 +76,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },
       llmSpent: [],
+      spent: [],
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -296,7 +297,7 @@ it('a failed picture in its focus view says why under it, beside 重试, in plac
   const page = mount(<Focused />)
   await page.settle()
   expect({
-    why: page.tagged('span').find((a) => a.class === 'focus-reason-text')?.['data-tip'],
+    why: page.tagged('span').find((a) => a.class === 'focus-reason-why')?.['data-tip'],
     retry: page.said().filter((b) => b.startsWith('重试')).length,
     hint: page.tagged('p').some((a) => a.class === 'focus-hint'),
   }).toEqual({ why: '显存不足', retry: 1, hint: false })
@@ -523,7 +524,7 @@ it.each<[string, { amount: number; currency: string } | null, { amount: number; 
 ])('预算剩余 in the foot shows %s', async (_, budget, spent, left) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('a'), picture('b')])
-  store.set({ preferences: { ...store.state.preferences, budget }, llmSpent: spent })
+  store.set({ preferences: { ...store.state.preferences, budget }, spent })
   const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   expect(/预算剩余(¥[\d.]+)/.exec(page.text())?.[1] ?? null).toBe(left)

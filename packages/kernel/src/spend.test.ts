@@ -6,6 +6,7 @@ import type { RunKind } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
 import type { LedgerEntry } from './ledger'
+import { OWNER } from './auth'
 import { SpendGate, type Allowance, type OutsideSpend, type SpendRequest, type Spending } from './spend'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
@@ -34,14 +35,19 @@ function picture(id: string, spent?: number) {
 
 /**
  * A project of pictures a, b and s, where making a or b costs ¥1, running a's edit steps ¥0.3, a planned picture ¥1
- * for each it makes, and s has spent `spent`; `going` are queued, calls to language models cost `llm`, and the runs under
- * way have put `charged` down in the ledger, by node. `entries` are what the gate put in the ledger, `weighed` what
- * each picture's edit steps were started with, and `kinds` what kind a run reports, by node, when not a generation.
+ * for each it makes, and s has spent `spent`, which the ledger has; `going` are queued, calls to language models cost
+ * `llm`, and the runs under way have put `charged` down in the ledger, by node. `entries` are what was put in the
+ * ledger since, `weighed` what each picture's edit steps were started with, and `kinds` what kind a run reports, by
+ * node, when not a generation.
  */
 function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Record<string, Cost[]> = {}) {
-  const document: ProjectDocument = {
+  let document: ProjectDocument = {
     nodes: { a: picture('a'), b: picture('b'), s: picture('s', spent) },
     edges: {},
+  }
+  /** Changes the pictures, as deleting or pasting one does. */
+  const edit = (change: (nodes: ProjectDocument['nodes']) => ProjectDocument['nodes']) => {
+    document = { ...document, nodes: change(document.nodes) }
   }
   const queued = [...going]
   /** Who started each run queued here. */
@@ -51,7 +57,11 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
   const weighed = new Map<string, Cost[]>()
   const kinds = new Map<string, RunKind>()
   const session: Spending = {
-    bus: { document },
+    bus: {
+      get document() {
+        return document
+      },
+    },
     runs: {
       states: () => queued.map((node) => ({ node, state: 'queued' as const, kind: kinds.get(node) ?? 'generate' })),
       origin: (node) => origins.get(node),
@@ -63,12 +73,13 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
       }
     },
     ledger: {
-      outsideRuns: () => [...llm, ...entries.flatMap((e) => e.cost)],
+      total: () => [...(spent ? [yuan(spent)] : []), ...llm, ...entries.flatMap((e) => e.cost)],
       spentBy: (account) => entries.flatMap((e) => (e.account === account ? e.cost : [])),
       add: async (entry) => {
         entries.push(entry)
       },
     },
+    job: (node) => ({ node, recipe: recipe(1), inputs: [] }),
     estimate: async (node: string, kind: RunKind, _account: string | undefined, planned?: Recipe) =>
       planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? []),
     charged: (node) => charged[node] ?? [],
@@ -77,7 +88,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
       weighed.set(node, cost)
     },
   }
-  return { session, queued, entries, weighed, kinds }
+  return { session, queued, entries, weighed, kinds, edit }
 }
 
 /** A gate over `session` with `budget` (in yuan) whose questions get `answer`, and the questions it asked. */
@@ -260,6 +271,32 @@ describe('SpendGate', () => {
     const { spend } = gate(session, null, 'decline')
     await spend.run(agent(['b']), allowance(5))
     await expect(spend.run(agent(['a']), allowance(2, 0.6))).resolves.toEqual({})
+  })
+
+  it('adds to what the project spent only the part of a run under way that the ledger does not have yet', async () => {
+    const { session, queued } = project([], 0, [], { a: [yuan(0.6)] })
+    const { spend, asked } = gate(session, 2.3)
+    await spend.run(user(['a']))
+    await session.ledger.add({ at: 0, actor: 'user', kind: 'run', title: '生成', cost: [yuan(0.6)], estimated: false })
+    await spend.run(user(['b']))
+    expect([queued, asked]).toEqual([['a', 'b'], []])
+  })
+
+  it.each([
+    ['deleted', ({ s: _, ...rest }: ProjectDocument['nodes']) => rest],
+    ['pasted', (nodes: ProjectDocument['nodes']) => ({ ...nodes, copy: picture('copy', 1) })],
+  ])('keeps what the project spent as its ledger has it when a priced picture is %s', (_, change) => {
+    const { session, edit } = project([], 1)
+    edit(change)
+    expect(gate(session, 10).spend.spent(OWNER)).toEqual([yuan(1)])
+  })
+
+  it('asks about a run that fits the budget only once a priced picture is deleted', async () => {
+    const { session, queued, edit } = project([], 1)
+    edit(({ s: _, ...rest }) => rest)
+    const { spend, asked } = gate(session, 1.5, 'decline')
+    await expect(spend.run(user(['a']))).rejects.toMatchObject({ code: 'refused' })
+    expect([queued, asked]).toEqual([[], [expect.objectContaining({ title: '生成后会超出预算' })]])
   })
 
   it('counts what calls to language models cost as spent against the budget', async () => {

@@ -19,6 +19,7 @@ import { Dispatcher, Plans } from './dispatcher'
 import { editTools } from './edit'
 import { editPicture } from './editPicture'
 import { ToolRegistry } from './registry'
+import { LOCAL_LANE } from '../runs'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 const unused = () => {
@@ -33,6 +34,7 @@ const backends: SessionBackends = {
   check: unused,
   priced: () => true,
   blocked: () => null,
+  laneOf: () => LOCAL_LANE,
   steps: {
     check: async (job) =>
       job.steps.map((s) =>
@@ -129,6 +131,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
       update: () => undefined,
       runs: () => undefined,
       llmSpent: () => undefined,
+      spent: () => undefined,
       save: () => undefined,
       error: (e) => expect.fail(String(e)),
     },

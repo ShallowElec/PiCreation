@@ -117,11 +117,8 @@ it('a card chosen in a focus view gives way to the picture as a run asks for the
   expect({ chosen, now: shown().choice }).toEqual({ chosen: { group: 1, card: 0 }, now: null })
 })
 
-it.each([
-  ['with a result names it 当前', 1, true],
-  ['with none yet, as after its first run failed, names nothing 当前', 0, false],
-])('a picture in its focus view %s', (_, results, current) => {
-  const doc = docOf(results, 0)
+/** Picture `p` of `doc` drawn in its focus view, on a page whose session also has `session`, its cards doing `actions`. */
+function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {} as CardActions) {
   const store = new Store(
     {
       document: doc,
@@ -131,6 +128,7 @@ it.each([
       contributions: { entries: [] },
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },
+      ...session,
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -149,16 +147,51 @@ it.each([
         leaving={false}
         kinds={new Map()}
         more={none}
-        actions={{} as CardActions}
+        actions={actions}
         also={undefined}
       />
     )
   }
-  expect(
-    mount(<Scene />)
-      .text()
-      .includes('当前'),
-  ).toBe(current)
+  return mount(<Scene />)
+}
+
+it.each([
+  ['with a result names it 当前', 1, true],
+  ['with none yet, as after its first run failed, names nothing 当前', 0, false],
+])('a picture in its focus view %s', (_, results, current) => {
+  expect(scene(docOf(results, 0)).text().includes('当前')).toBe(current)
+})
+
+/** Picture `p` in its focus view, whose run of its edit step `s1`, 裁剪, failed on a blocker its check still has. */
+async function failedOnCrop(actions?: CardActions) {
+  vi.useFakeTimers()
+  const call = { kind: 'test.edit:crop', version: 1, settings: {} }
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], blocker: '显存不足', cause: 'refused' }])
+  const page = scene(
+    docOf(1, 0, ['s1']),
+    {
+      runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '显存不足', step: { id: 's1', input: asset(0), call } }],
+      contributions: { entries: [{ kind: 'editSteps', plugin: 'test.edit', id: 'crop', enabled: true, data: { name: '裁剪' } }] },
+      backend: { models: [], backends: [], runsOn: {} },
+    } as unknown as Partial<Session>,
+    actions,
+  )
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  return page
+}
+
+it('a picture in its focus view whose edit step failed names that step beside its 失败', async () => {
+  const page = await failedOnCrop()
+  expect(page.tagged('span').find((s) => s.class === 'focus-reason-why')?.['data-tip']).toBe('「裁剪」不支持：显存不足')
+})
+
+it('a picture in its focus view whose edit step still cannot run offers 编辑 on that step in place of 重试', async () => {
+  const edit = vi.fn()
+  const page = await failedOnCrop({ edit } as unknown as CardActions)
+  const retry = page.said().includes('重试')
+  await page.click('编辑')
+  expect({ retry, edited: edit.mock.calls }).toEqual({ retry: false, edited: [['p', 's1']] })
 })
 
 it('in a focus view with nothing around the picture, 编辑 opens the editor as E does, and 输入 says why it is greyed', async () => {
@@ -171,5 +204,25 @@ it('in a focus view with nothing around the picture, 编辑 opens the editor as 
     opened: 1,
     greyed: 'true',
     tip: '暂无输入：把别的图连进来',
+  })
+})
+
+it('a picture’s step cards in its focus view show the step its run is on, and a step its model refuses, by their dots', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([
+    { id: 's1', costs: [] },
+    { id: 's2', costs: [], blocker: '显存不足', cause: 'refused' },
+  ])
+  const page = scene(docOf(1, 0, ['s1', 's2']), {
+    runs: [{ node: 'p', state: 'running', kind: 'steps', progress: 0.2, step: { index: 0, count: 1 } }],
+    backend: { models: [], backends: [], runsOn: {} },
+  } as unknown as Partial<Session>)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const names = page.tagged('span').filter((s) => s.class === 'focus-name' && s['data-tip'])
+  const dots = page.tagged('span').flatMap((s) => (s.class?.startsWith('focus-state') ? [s.class] : []))
+  expect({ dots, tips: names.map((s) => s['data-tip']) }).toEqual({
+    dots: ['focus-state running', 'focus-state danger'],
+    tips: ['20%', '不支持：显存不足'],
   })
 })

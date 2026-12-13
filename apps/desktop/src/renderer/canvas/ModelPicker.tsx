@@ -441,7 +441,14 @@ export function PlaceChooser({
   // The kernel checks a picture only where it runs now, so another place's time is what it declares or took before.
   const check = useCheck(store, node, [])?.[0]?.result
   const checked = at !== undefined && check?.ok ? check.seconds : undefined
-  const seconds = new Map(entries.map((m) => [m.backend, (m.backend === at ? checked : undefined) ?? runSeconds(m, results)]))
+  // A run makes the picture's 数量 one after another, as its card's estimate counts them; an edit step's model makes one.
+  const count = readImage(doc.nodes[node])?.recipe?.count ?? 1
+  const seconds = new Map(
+    entries.map((m) => {
+      const one = (m.backend === at ? checked : undefined) ?? runSeconds(m, results)
+      return [m.backend, one === undefined ? undefined : one * count]
+    }),
+  )
   const timed = entries.filter((m) => seconds.get(m.backend) !== undefined && !placeBlocker(info, envs, model, m.backend))
   const fastest =
     timed.length > 1 ? timed.reduce((a, b) => ((seconds.get(b.backend) ?? 0) < (seconds.get(a.backend) ?? 0) ? b : a)) : undefined
