@@ -51,7 +51,7 @@ import { useKeyOf } from '../registry'
 import { useProjectSpent, useStore, type State, type Store } from '../store'
 import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
 import { Chip, Text } from './controls'
-import { useCheck, useEstimate, useStepsCost } from './hooks/useCheck'
+import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
 import { ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
 import {
@@ -77,7 +77,8 @@ import { RunStatus } from './RunStatus'
 export interface CardActions extends NodeActions {
   review(id: string): void
   select(id: string): void
-  edit(id: string): void
+  /** Opens picture `id` in the editor, at its edit step `step` when given. */
+  edit(id: string, step?: string): void
   askPrompt(id: string): void
 }
 
@@ -1276,8 +1277,10 @@ export function LikeButton({ store, id, liked }: { store: Store; id: string; lik
 }
 
 /**
- * A failed run: why, in a sentence, then 重试 where given, 详情, which opens the inspector at the run's 状态, and what
- * the kernel offers to fix it, for a page that may run; a failure of the edit steps also offers 编辑, where they are.
+ * A failed run: why, in a sentence that names the edit step it stopped on, then 重试 where given, 详情, which opens the
+ * inspector at the run's 状态, and what the kernel offers to fix it, for a page that may run; a failure of the edit
+ * steps also offers 编辑, which opens the editor on that step. A step that still cannot run as it is is not offered
+ * 重试, which would stop on it at once.
  */
 export function Failed({
   store,
@@ -1287,6 +1290,7 @@ export function Failed({
   mayEdit,
   actions,
   retry,
+  inspected,
 }: {
   store: Store
   id: string
@@ -1296,8 +1300,13 @@ export function Failed({
   actions: CardActions
   /** Runs again what failed; none where the card's run button already says 重试, or nothing can be made again. */
   retry: (() => void) | undefined
+  /** The inspector is on this card: the card is the one selected. */
+  inspected: boolean
 }) {
   const model = useStore(store, (s) => modelNameOf(s, id))
+  const failure = useFailure(store, id, run)
+  // 详情 opens what is already on screen while the inspector shows this card's 状态, so it would do nothing.
+  const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
     actions.select(id)
     store.set({ inspectorFolded: false, foldedSections: store.state.foldedSections.filter((n) => n !== '状态') })
@@ -1307,22 +1316,24 @@ export function Failed({
       <Alert />
       <RunStatus
         store={store}
-        status={{ text: run.message, bad: true }}
+        status={{ text: failure?.line ?? run.message, bad: true }}
         run={run}
         className="card2d-reason"
         model={model}
         {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
       />
-      {retry && (
+      {retry && !failure?.stuck && (
         <button className="chip card2d-retry" onClick={retry}>
           重试
         </button>
       )}
-      <button className="chip" onClick={details}>
-        详情
-      </button>
+      {!shown && (
+        <button className="chip" onClick={details}>
+          详情
+        </button>
+      )}
       {run.kind === 'steps' && mayEdit && (
-        <button className="chip" onClick={() => actions.edit(id)}>
+        <button className="chip" onClick={() => actions.edit(id, failure?.step)}>
           编辑
         </button>
       )}
