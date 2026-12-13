@@ -690,15 +690,18 @@ export const waiting = (run: RunState | undefined): boolean =>
 /** What a running run is doing, in words: the backend's phase, or when it reports none, making or editing the picture. */
 export const phaseOf = (run: RunState & { state: 'running' }): string => run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
 
-/** What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say. */
-export function statusOf(run: RunState | undefined, fresh: Freshness, queue?: QueuePlace | null): StatusLine | null {
+/**
+ * What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say; a failed
+ * run says `failed`, its line naming the edit step it stopped on (`useFailure`), when given.
+ */
+export function statusOf(run: RunState | undefined, fresh: Freshness, queue?: QueuePlace | null, failed?: string): StatusLine | null {
   if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
     const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? { eta: Math.ceil(run.etaSeconds) } : {}
     return { text: phaseOf(run), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
-  if (run?.state === 'failed') return { text: run.message, bad: true, failed: true }
+  if (run?.state === 'failed') return { text: failed ?? run.message, bad: true, failed: true }
   if (fresh === 'empty') return { text: '未生成', bad: false }
   const why = staleWhy(fresh)
   return why ? { text: `已改动：${why}`, bad: false } : null

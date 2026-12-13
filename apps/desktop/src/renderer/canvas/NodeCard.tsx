@@ -458,7 +458,16 @@ function PictureCardView(props: CardProps) {
                 {strip && <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} w={rect.w} />}
                 {failed && (
                   <div data-tip={failed.message}>
-                    <Failed store={store} id={id} run={failed} mayRun={mayRun} mayEdit={mayEdit} actions={actions} retry={retry} />
+                    <Failed
+                      store={store}
+                      id={id}
+                      run={failed}
+                      mayRun={mayRun}
+                      mayEdit={mayEdit}
+                      actions={actions}
+                      retry={retry}
+                      inspected={solo}
+                    />
                   </div>
                 )}
               </div>

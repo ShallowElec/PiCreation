@@ -264,7 +264,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       run: (id) => cardTargets.current.run(id),
       review: (id) => cardTargets.current.review([id]),
       select: (id) => cardTargets.current.select(new Set([id])),
-      edit: (id) => void cardTargets.current.edit(id),
+      edit: (id, step) => void cardTargets.current.edit(id, step),
       askPrompt: (id) => cardTargets.current.askPrompt(id),
     }),
     [actions],
