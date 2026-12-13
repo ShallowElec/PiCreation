@@ -1187,7 +1187,10 @@ export class Backends {
     if (refused) return { ...refused.result, runs }
     // One redraw's calls all go to one model, which charges in one currency.
     const [cost] = sumCosts(results.flatMap(({ result, n }) => (result.cost ? [{ ...result.cost, amount: result.cost.amount * n }] : [])))
-    return { ok: true, ...(cost ? { cost } : {}), runs }
+    // Its passes run one after another, so it takes as long as all of them.
+    const timed = results.flatMap(({ result, n }) => (result.seconds === undefined ? [] : [result.seconds * n]))
+    const seconds = timed.length ? timed.reduce((a, b) => a + b, 0) : undefined
+    return { ok: true, ...(cost ? { cost } : {}), ...(seconds === undefined ? {} : { seconds }), runs }
   }
 
   /** Who runs a call: the model and its backend, by the names the user reads. */

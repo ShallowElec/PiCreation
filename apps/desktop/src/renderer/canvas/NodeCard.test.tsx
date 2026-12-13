@@ -519,6 +519,26 @@ it('a card’s run button adds what its edit steps that are on cost up to the fi
   expect(page.text()).toContain('¥0.60')
 })
 
+it.each<[string, object, string]>([
+  ['adds its time to the picture’s', {}, '重新生成，预计约 40 秒'],
+  [
+    'names it where the run stops, timing the picture alone, when it cannot run',
+    { blocker: '显存不足：1792×2304 超过 4 MP', cause: 'refused' },
+    '重新生成，预计约 20 秒；「放大」不支持：显存不足，1792×2304 超过 4 MP',
+  ],
+])('a card’s run tip, with an edit step of 20 seconds on, %s', async (_, blocked, tip) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], seconds: 20, ...blocked }])
+  const store = storeWith(picture({ steps: [{ ...step('s1'), kind: 'test.steps:upscale' }] }))
+  const upscale = { kind: 'editSteps', plugin: 'test.steps', id: 'upscale', enabled: true, data: { name: '放大' } }
+  store.set({ contributions: { entries: [upscale] } as unknown as Session['contributions'] })
+  const page = mount(soloCard(store))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(String(page.tagged('button').find((a) => a.class === 'card2d-run')?.['data-tip']).trim()).toBe(tip)
+})
+
 it('a card’s run button estimates the time of every picture its run makes, one after another, in its tip as well', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
