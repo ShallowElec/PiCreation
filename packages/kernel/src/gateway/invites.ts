@@ -39,6 +39,8 @@ export class Invites {
   #window = { since: 0, wrong: 0 }
   /** Redemptions run one at a time, so two with one code cannot both be let in. */
   #queue: Promise<unknown> = Promise.resolve()
+  /** The invite a redemption has taken out while it issues; `voidFor`, which waits for no redemption, clears it. */
+  #issuing: Invite | null = null
 
   constructor(file: string) {
     this.#file = file
@@ -62,6 +64,7 @@ export class Invites {
   /** Voids every invite of `account`. */
   async voidFor(account: string): Promise<void> {
     for (const [key, invite] of this.#invites) if (invite.account === account) this.#invites.delete(key)
+    if (this.#issuing?.account === account) this.#issuing = null
     await this.#save()
   }
 
@@ -79,8 +82,8 @@ export class Invites {
   }
 
   /**
-   * Redeems invite `id` with `code`: `issue` signs its account in, and only once it has does the invite stop working,
-   * so one that throws (a device too many) leaves the invite to be used again.
+   * Redeems invite `id` with `code`: the invite stops working before `issue` signs its account in, and works again if
+   * `issue` throws (a device too many), unless `voidFor` voided it meanwhile.
    */
   redeem<T>(id: string, code: string, issue: (account: string) => Promise<T>): Promise<{ issued: T } | { refused: Refusal }> {
     const turn = this.#queue.then(() => this.#redeem(id, code, issue))
@@ -103,14 +106,17 @@ export class Invites {
       return { refused: voided ? 'voided' : 'wrong' }
     }
     // Used up before it issues, so whoever hears of the device it makes sees its person invited no longer; put back if
-    // it issues none.
+    // it issues none and was not voided meanwhile.
     this.#invites.delete(invite.idHash)
+    this.#issuing = invite
     let issued: T
     try {
       issued = await issue(invite.account)
     } catch (error) {
-      this.#invites.set(invite.idHash, invite)
+      if (this.#issuing === invite) this.#invites.set(invite.idHash, invite)
       throw error
+    } finally {
+      this.#issuing = null
     }
     await this.#save()
     return { issued }
