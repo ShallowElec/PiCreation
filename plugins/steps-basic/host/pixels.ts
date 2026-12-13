@@ -42,9 +42,6 @@ export interface Adjust {
   saturation: number
 }
 
-/** The engine draws at sizes that are multiples of 16. */
-const up16 = (n: number) => Math.max(16, Math.ceil(n / 16) * 16)
-
 /** The size an upscale by `factor` makes, exactly. */
 export const upscaled = (factor: number, input: Size): Size => ({
   width: Math.max(1, Math.round(input.width * factor)),
@@ -52,12 +49,12 @@ export const upscaled = (factor: number, input: Size): Size => ({
 })
 
 /**
- * The size an extension by `pad` makes: out to the engine's grid of 16 on the right and bottom, as when the engine drew
- * the whole picture, so the user gets at least the border they dragged.
+ * The size an extension by `pad` makes, exactly: the app's redraw pads each engine call out to the engine's grid and
+ * cuts it back, so the picture itself need not be on the grid.
  */
 export const extended = (pad: Pad, input: Size): Size => ({
-  width: up16(input.width + pad.left + pad.right),
-  height: up16(input.height + pad.top + pad.bottom),
+  width: input.width + pad.left + pad.right,
+  height: input.height + pad.top + pad.bottom,
 })
 
 /** The pixels a crop keeps of a picture of `input`'s size: at least one, and never past its edges. */

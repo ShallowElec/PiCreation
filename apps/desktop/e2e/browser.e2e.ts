@@ -104,6 +104,24 @@ test('in a browser, opening a project picks its folder in the file browser, whic
   }
 })
 
+test('in a browser, the project menu’s greyed 在文件夹中显示 says why beside the menu, clear of the row above', async ({ page }) => {
+  const { close } = await open(page)
+  try {
+    await page.locator('.canvas').waitFor()
+    await page.getByRole('button', { name: '项目菜单' }).click()
+    const reveal = page.getByRole('button', { name: '在文件夹中显示' })
+    const above = reveal.locator('xpath=preceding-sibling::*[1]')
+    await reveal.hover()
+    const tip = page.locator('.tip')
+    await expect(tip).toBeVisible()
+    const [a, b] = [(await tip.boundingBox())!, (await above.boundingBox())!]
+    const overlaps = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    expect(overlaps).toBe(false)
+  } finally {
+    await close()
+  }
+})
+
 test('in a browser, a share link opens the shared pictures, and a viewer’s like stays with the share', async ({ page, browser }) => {
   const { close } = await open(page)
   try {
