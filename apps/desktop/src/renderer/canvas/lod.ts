@@ -3,6 +3,7 @@
  * something to work on, so it sheds what costs frames and what cannot be read at that size: the older results peeking
  * out, then its port, veil and status line, until it is a single coloured dot.
  */
+import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 
 /**
  * - `full`: everything.
@@ -18,10 +19,18 @@ const THUMB_FROM = 48
 const BLOCK_FROM = 12
 
 /**
- * Below this zoom frame names grow a step, so the groups stay readable landmarks when the pictures are blocks and dots.
- * Above it they keep the same size on screen at every zoom.
+ * World px above a frame that a frame name may take: the gap `besides` leaves between cards and the chrome over the top of
+ * the card above. A taller name would lie on that card's control row.
  */
-export const TITLES_GROW_BELOW = 0.25
+const NAME_ROOM = 40 + CARD_CHROME.top
+/** CSS px a frame name is tall before it is scaled: its 16 px line and the 6 px under it (shell.css). */
+const NAME_HEIGHT = 22
+
+/**
+ * How much a frame name is scaled in the world at `zoom`: back to one size on screen, as far as the room above its frame
+ * allows; further out it shrinks with the world instead of covering the cards above.
+ */
+export const frameNameScale = (zoom: number): number => Math.min(1 / zoom, NAME_ROOM / NAME_HEIGHT)
 
 /**
  * The level a picture `screenWidth` CSS pixels wide is drawn at. A `held` picture (selected, open, being dragged, or

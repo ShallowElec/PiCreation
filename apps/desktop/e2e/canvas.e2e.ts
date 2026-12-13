@@ -1457,7 +1457,7 @@ test('a picture loads the file that fits its size on screen: its smallest thumbn
   }
 })
 
-test('far out, pictures become blocks and frame names keep one size on screen, a step larger than close up', async () => {
+test('far out, pictures become blocks and a frame name shrinks to the room above its frame', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1476,22 +1476,19 @@ test('far out, pictures become blocks and frame names keep one size on screen, a
     const close = await height()
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.move((size[0] ?? 0) / 2, (size[1] ?? 0) / 2)
-    // Each notch zooms out by about half: two take the camera below a quarter, the third to about a tenth.
-    const zoomOut = async (notches: number) => {
-      await window.keyboard.down('Control')
-      for (let i = 0; i < notches; i++) await window.mouse.wheel(0, 100)
-      await window.keyboard.up('Control')
-    }
-    // Through a zoom the name grows and shrinks with the world, and takes its size back once the camera settles.
-    const settled = () => expect(window.locator('.canvas.moving')).toHaveCount(0)
-    await zoomOut(2)
-    await expect.poll(height).toBeGreaterThan(close + 3)
-    await settled()
-    const far = await height()
-    await zoomOut(1)
+    // Each notch zooms out by about half: three take the camera to about a tenth.
+    await window.keyboard.down('Control')
+    for (let i = 0; i < 3; i++) await window.mouse.wheel(0, 100)
+    await window.keyboard.up('Control')
     await expect(window.locator('.node[data-tier="block"]')).toHaveCount(2)
-    await settled()
-    expect(Math.abs((await height()) - far)).toBeLessThan(1)
+    await expect(window.locator('.canvas.moving')).toHaveCount(0)
+    // Above a frame are the 40 world px between cards and a card's 28 px chrome; a taller name lies on the card above.
+    const room = await name.evaluate((el) => {
+      const frame = el.closest<HTMLElement>('.frame')
+      return frame ? (68 * frame.getBoundingClientRect().width) / frame.offsetWidth : 0
+    })
+    expect(await height()).toBeLessThan(close)
+    expect(await height()).toBeLessThanOrEqual(room + 0.5)
     // A heart is wider than a block this far out, so a liked block is outlined instead.
     await expect(window.locator('.node[data-tier="block"].is-liked')).toHaveCount(1)
     await expect(window.locator('.node[data-tier="block"] .card2d-liked')).toHaveCount(0)
