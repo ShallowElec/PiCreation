@@ -129,18 +129,19 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
    */
   const disable = async (account: Account) => {
     if (!account.disabled) await accounts.set(account, { disabled: true })
-    // The pages hear of it once, at the end, rather than once for each device as well.
+    // The pages hear of it once, once the devices are signed out, rather than once for each device as well; whatever
+    // fails after, such as a worker that cannot be reached, they have heard it all the same.
     disabling.add(account.id)
     try {
       for (const device of devices.of(account.id)) await devices.revoke(device.id)
     } finally {
       disabling.delete(account.id)
+      changed(account.id)
     }
     // Enabled again, they make new ones, as their devices sign in with a new invite.
     for (const token of o.agentTokens.of(account.id)) await o.agentTokens.revoke(token.id)
     o.kernels.tell({ type: 'cancelAccount', account: account.id })
     await o.worker.call('cancelAccount', [account.id])
-    changed(account.id)
   }
   /** Measures again each person's folder whose measure is an hour old. */
   const measure = () =>

@@ -1235,6 +1235,16 @@ describe('disabling and deleting a member', () => {
     expect(told.map((list) => list.find((m) => m.id === id)?.disabled)).toEqual([true, false])
   })
 
+  it('tells the owner’s pages of a disabled member signed out even when the worker cannot be reached', async () => {
+    const { url, owner, id } = await withMember()
+    await mkdir(join(root, 'worker'), { recursive: true })
+    await writeFile(join(root, 'worker', 'fail-calls'), 'cancelAccount')
+    const events = await gatewayEvents(url, owner)
+    expect((await callGateway(url, owner, 'members.disable', id)).status).not.toBe(200)
+    const told = await events.next<{ id: string; disabled: boolean; devices: unknown[] }[]>('members')
+    expect(told.find((m) => m.id === id)).toMatchObject({ disabled: true, devices: [] })
+  })
+
   it.each(['members.disable', 'members.delete'])('refuses %s of the owner', async (call) => {
     const { url, cookie } = await signedInOwner()
     expect((await callGateway(url, cookie, call, await ownerId())).status).toBe(404)
