@@ -11,7 +11,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { placeAt } from '../places/places'
 import { DraftCard, PictureCard } from './NodeCard'
-import { RemovePart, shapeOf, statusOf, TierItems } from './RecipeBar'
+import { RemovePart, shapeOf, SizeItems, statusOf, TierItems } from './RecipeBar'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
@@ -644,8 +644,26 @@ it.each([
   [1344, 768, '16:9'],
   [1024, 1024, '1:1'],
   [1000, 300, '10:3'],
+  [1184, 864, '4:3'],
+  [864, 1184, '3:4'],
+  [896, 1152, '7:9'],
 ])('a %i×%i picture is called %s', (width, height, shape) => {
   expect(shapeOf(width, height)).toBe(shape)
+})
+
+it('the size menu of a model without the picture’s 1024×768 shows that size first, picked and greyed as 不支持', () => {
+  const sizes = [
+    { width: 1024, height: 1024 },
+    { width: 1184, height: 864 },
+  ]
+  const gemini = { ...model('gemini', 'cloud'), limits: { sizes } }
+  const recipe = defaultRecipe({ model: 'gemini', tier: 'high', width: 1024, height: 768, count: 1 }, { ...offered, models: [] } as never)
+  const page = mount(<SizeItems model={gemini as never} recipe={recipe} set={() => undefined} close={() => undefined} />)
+  expect(page.tagged('button').map((b) => [b['aria-checked'], b['data-tip'] ?? null])).toEqual([
+    [true, '不支持：gemini 没有这个尺寸'],
+    [false, null],
+    [false, null],
+  ])
 })
 
 it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in order, 标准 greyed as 不支持', () => {

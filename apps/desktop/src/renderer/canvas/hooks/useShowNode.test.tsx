@@ -38,6 +38,10 @@ it.each([
   )
   const view = {
     camera: { x: 0, y: 0, z: 1 } as Camera,
+    // Its glides land at once.
+    get heading(): Camera {
+      return view.camera
+    },
     viewport: { w: 1000, h: 800 },
     insets: { bottomRight: { w: 0, h: 0 }, inspector: open, left: 0 },
     subscribe: () => () => undefined,

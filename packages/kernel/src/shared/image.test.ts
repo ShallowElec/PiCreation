@@ -5,6 +5,7 @@ import type { BackendInfo } from './api'
 import {
   anyCanRun,
   connectBlocker,
+  fitBlocker,
   fitChange,
   fitRecipe,
   freshness,
@@ -293,6 +294,24 @@ describe('fitChange', () => {
   })
 })
 
+describe('fitBlocker', () => {
+  it('refuses a size the model does not list', () => {
+    const sizes = [
+      { width: 1024, height: 1024 },
+      { width: 1344, height: 768 },
+      { width: 768, height: 1344 },
+      { width: 1184, height: 864 },
+      { width: 864, height: 1184 },
+    ]
+    const catalog = {
+      ...nothingOffered,
+      capabilities: ['text-to-image' as const],
+      models: [{ id: 'm', name: 'Gemini', tiers: ['high'], limits: { sizes } }],
+    }
+    expect(fitBlocker(catalog, recipe)).toBe('Gemini 没有尺寸「1024×768」')
+  })
+})
+
 describe('modelBlocker', () => {
   it.each<[string, string, Role[], string | null]>([
     ['nothing for a model without inputs', 'flux', [], null],
@@ -374,6 +393,16 @@ describe('projectCost', () => {
       { amount: 0.75, currency: 'CNY' },
       { amount: 0.04, currency: 'USD' },
     ])
+  })
+
+  it('counts a result two pictures hold once, as a paste was not paid for again', () => {
+    const made = { recipe, inputs: [], seed: 0, cost: { amount: 1, currency: 'CNY' } }
+    const holding = (id: string) => {
+      const p = picture(id)
+      p.params.results = [{ asset: assetId('a', 0), width: 1024, height: 768, made }]
+      return p
+    }
+    expect(projectCost(doc([holding('a'), holding('b')]))).toEqual([{ amount: 1, currency: 'CNY' }])
   })
 })
 

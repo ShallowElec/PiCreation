@@ -414,7 +414,7 @@ body,
 
 /*
  * Under the media: one line of the prompt, 9 + 20 + 10 px and the border, as CARD_CHROME (shared/layout.ts) counts; then, on a
- * card worked on, the control row, and on a failed one its reason.
+ * card worked on, the control row. Its results and a failure's reason are over the media (`.card2d-over`).
  */
 .card2d-body {
   display: flex;
@@ -794,11 +794,40 @@ body,
   white-space: nowrap;
 }
 
-/* The results of the one card selected, under its media: the current one ringed in the star light. */
+/*
+ * What the foot of a card's media carries: the results of the one card selected, then why a run failed. Drawn over the
+ * media, as its count and its run's state are, so the card grows by nothing that placing and tidying do not keep room
+ * for (CONTROL_ROW in shared/layout.ts).
+ */
+.card2d-over {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Above a video's length and scrubber, as the count is. */
+.card2d .clip-length ~ .card2d-over {
+  bottom: 40px;
+}
+
+/* The results of the one picture selected: the current one ringed in the star light. */
 .card2d-strip {
   display: flex;
   gap: 6px;
-  padding: 8px 12px 0;
+}
+
+/* On the media, a dark ground keeps the thumbnails and 全部 apart from the picture under them. */
+.card2d-over .card2d-strip {
+  align-self: flex-start;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 10px;
+  background: #0e0c09c8;
 }
 
 .card2d-strip button {
@@ -871,7 +900,7 @@ body,
   height: 15px;
 }
 
-/* A failed run: why, then 重试 and the kernel's fixes, on the error's soft fill. */
+/* A failed run: why, on one line, then 重试 and the kernel's fixes, on the error's soft fill. */
 .card2d-error {
   display: flex;
   flex-wrap: wrap;
@@ -897,10 +926,13 @@ body,
   display: contents;
 }
 
+/* One line, so the band stays low on the media; the whole reason is in its tip and under 详情. */
 .card2d-reason {
   flex: 1 1 calc(100% - 23px);
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .card2d-error .chip {
@@ -1044,11 +1076,26 @@ body,
   height: calc(var(--w) / 5);
 }
 
-/* The field fills the card, its words where the plain ones were. */
+/*
+ * The field fills the card, its words where the plain ones were. Spaced by margin, as they are, not padding: a textarea
+ * scrolls its padding with its lines, so scrolled to the caret it would show part of a line at its top. Boxed to whole
+ * lines, its frame is drawn outside it, by a ring of its fill and an outline.
+ */
 .card2d-words .card2d-field {
-  min-height: 100%;
-  max-height: 100%;
+  width: calc(100% - 16px);
+  min-height: calc(100% - 12px);
+  max-height: calc(100% - 12px);
+  margin: 6px 8px;
+  padding: 0;
   overflow-y: auto;
+  border-radius: 2px;
+  box-shadow: 0 0 0 6px #ffffff06;
+  outline: 1px solid var(--sr-field);
+  outline-offset: 6px;
+}
+
+.card2d-words .card2d-field:focus {
+  outline-color: var(--sr-line-hi);
 }
 
 /* The output port, centred 14 px outside the right edge at the media's middle; a plain dot at `compact`. */
@@ -2285,6 +2332,11 @@ body,
   display: none;
 }
 
+/* A set's run, in the estimate's place: its bar has no width of its own, so it takes the line. */
+.inspector-summary .ui-meter {
+  flex: 1;
+}
+
 /* What keeps the run from starting, as a chip that goes to its fix. */
 .inspector-summary button.card2d-warn {
   height: 24px;
@@ -2342,10 +2394,6 @@ body,
  * The inspector is narrower than the strip of a card's eight newest results with 全部: the thumbnails narrow to keep
  * them and 全部 on one row, rather than 全部 dropping to a row of its own or the strip scrolling sideways.
  */
-.inspector .card2d-strip {
-  padding: 0;
-}
-
 .inspector .card2d-strip button {
   flex: 0 1 40px;
   min-width: 16px;

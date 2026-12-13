@@ -74,13 +74,13 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
       <h3>
         <Zoomed view={view}>{(percent) => `缩放 ${percent}%`}</Zoomed>
       </h3>
-      <Item hint={keyOf('zoomIn')} onClick={pick(() => view.glide(zoomAt(view.camera, middle(), 1.5), 200))}>
+      <Item hint={keyOf('zoomIn')} onClick={pick(() => view.glide(zoomAt(view.heading, middle(), 1.5), 200))}>
         放大
       </Item>
-      <Item hint={keyOf('zoomOut')} onClick={pick(() => view.glide(zoomAt(view.camera, middle(), 1 / 1.5), 200))}>
+      <Item hint={keyOf('zoomOut')} onClick={pick(() => view.glide(zoomAt(view.heading, middle(), 1 / 1.5), 200))}>
         缩小
       </Item>
-      <Item hint={keyOf('zoomReset')} onClick={pick(() => view.glide(zoomAt(view.camera, middle(), 1 / view.camera.z)))}>
+      <Item hint={keyOf('zoomReset')} onClick={pick(() => view.glide(zoomAt(view.heading, middle(), 1 / view.heading.z)))}>
         100%
       </Item>
       <hr />
@@ -119,7 +119,7 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
           <hr />
           <Item
             hint={keyOf('tidy')}
-            onClick={pick(() => act.tidy(doc, 'canvas'))}
+            onClick={pick(() => void act.tidy(store, 'canvas'))}
             disabled={tidied}
             tip={tidied ? '已经整理好了' : undefined}
           >
@@ -224,7 +224,7 @@ export function ZoomCluster({ store, view, navigation, map }: { store: Store; vi
   const [menu, setMenu] = useState(false)
   const close = useCallback(() => setMenu(false), [])
   const keyOf = useKeyOf(store)
-  const zoom = (by: number) => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, by), 200)
+  const zoom = (by: number) => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, by), 200)
   const mapLabel = `${map ? '收起小地图' : '展开小地图'} ${keyOf('minimap')}`
   return (
     <div className="zoom-cluster cluster">

@@ -16,6 +16,7 @@ import {
   promptSource,
   readImage,
   stillOf,
+  takes,
   type Recipe,
 } from '@picreation/kernel/shared/image'
 import { addTriggers, droppedTriggers, dropTriggers, loraTriggers } from '@picreation/kernel/shared/triggers'
@@ -61,7 +62,7 @@ const fixed = (digits: number) => (v: number) => v.toFixed(digits)
 /**
  * The settings of picture `id`'s own parts of the recipe, by index (1 sampling, 2 LoRA, 4 inputs; 0, the picture
  * itself, and 3, the model, whose chips are its card's, have none), and its VAE field, which the inspector's 模型
- * section holds; null for a picture without a recipe.
+ * section holds; each with only the fields the model takes (`takes`); null for a picture without a recipe.
  */
 export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]; vae: ReactNode } | null {
   const doc = useStore(store, (s) => s.doc)
@@ -98,7 +99,9 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
     setLoras(loras, (prompt) => dropTriggers(prompt, droppedTriggers(offers.loras, library, recipe.loras, loras)))
   }
   const limits = backend.models.find((m) => m.id === recipe.model)?.limits
-  const vae = (
+  // As LoRA, a field the model does not take is left out: a cloud platform offers no VAE or sampler to pick.
+  const taken = takes(backend, recipe)
+  const vae = taken.vae && (
     <Field label="VAE">
       <Choice
         value={recipe.vae}
@@ -118,35 +121,45 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   const bodies: ReactNode[] = [
     null,
     <>
-      <Field label="采样器">
-        <Choice
-          value={recipe.sampler}
-          options={keeping(offers.samplers, recipe.sampler).map((s) => ({ value: s, label: s }))}
-          onChange={(sampler) => set({ sampler })}
-        />
-      </Field>
-      <Field label="调度器">
-        <Choice
-          value={recipe.scheduler}
-          options={keeping(offers.schedulers, recipe.scheduler).map((s) => ({ value: s, label: s }))}
-          onChange={(scheduler) => set({ scheduler })}
-        />
-      </Field>
-      <Field label="步数">
-        <Slider
-          value={recipe.steps}
-          min={limits?.steps?.min ?? 1}
-          max={limits?.steps?.max ?? 60}
-          step={1}
-          onCommit={(steps) => set({ steps })}
-        />
-      </Field>
-      <Field label="CFG">
-        <Slider value={recipe.cfg} min={0} max={12} step={0.5} format={fixed(1)} onCommit={(cfg) => set({ cfg })} />
-      </Field>
-      <Field label="偏移">
-        <Slider value={recipe.shift} min={1} max={12} step={0.5} format={fixed(1)} onCommit={(shift) => set({ shift })} />
-      </Field>
+      {taken.sampler && (
+        <>
+          <Field label="采样器">
+            <Choice
+              value={recipe.sampler}
+              options={keeping(offers.samplers, recipe.sampler).map((s) => ({ value: s, label: s }))}
+              onChange={(sampler) => set({ sampler })}
+            />
+          </Field>
+          <Field label="调度器">
+            <Choice
+              value={recipe.scheduler}
+              options={keeping(offers.schedulers, recipe.scheduler).map((s) => ({ value: s, label: s }))}
+              onChange={(scheduler) => set({ scheduler })}
+            />
+          </Field>
+        </>
+      )}
+      {taken.steps && (
+        <Field label="步数">
+          <Slider
+            value={recipe.steps}
+            min={limits?.steps?.min ?? 1}
+            max={limits?.steps?.max ?? 60}
+            step={1}
+            onCommit={(steps) => set({ steps })}
+          />
+        </Field>
+      )}
+      {taken.sampler && (
+        <>
+          <Field label="CFG">
+            <Slider value={recipe.cfg} min={0} max={12} step={0.5} format={fixed(1)} onCommit={(cfg) => set({ cfg })} />
+          </Field>
+          <Field label="偏移">
+            <Slider value={recipe.shift} min={1} max={12} step={0.5} format={fixed(1)} onCommit={(shift) => set({ shift })} />
+          </Field>
+        </>
+      )}
     </>,
     <>
       {recipe.loras.length === 0 && <p className="quiet">未使用 LoRA</p>}

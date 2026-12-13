@@ -241,9 +241,10 @@ function RunBadge({ run, queue, count }: { run: RunState | undefined; queue: Que
 
 /**
  * The state of picture `id`'s run over its media, on its card and in its focus view alike, as design §3 keeps it always
- * visible: the live preview, the badge and the progress along the bottom.
+ * visible: the live preview, the badge and the progress along the bottom. Without `words`, as on a card too narrow on
+ * screen for its title to read (`Drawn`), the badge's words would not read either, so the bar alone says it.
  */
-export function RunOverlay({ store, id, run }: { store: Store; id: string; run: RunState | undefined }) {
+export function RunOverlay({ store, id, run, words = true }: { store: Store; id: string; run: RunState | undefined; words?: boolean }) {
   const queue = useQueuePlace(store, id)
   const count = useStore(store, (s) => readImage(s.doc.nodes[id])?.recipe?.count ?? 1)
   return (
@@ -251,7 +252,7 @@ export function RunOverlay({ store, id, run }: { store: Store; id: string; run: 
       {run?.state === 'running' && run.preview && (
         <img className="card2d-preview" src={previewUrl(id, run.preview)} alt="" draggable={false} />
       )}
-      <RunBadge run={run} queue={queue} count={count} />
+      {words && <RunBadge run={run} queue={queue} count={count} />}
       {(run?.state === 'running' || run?.state === 'queued') && (
         <span className="card2d-progress">
           <i style={{ width: `${run.state === 'running' && !waiting(run) ? Math.round(run.progress * 100) : 0}%` }} />
@@ -401,6 +402,9 @@ function PictureCardView(props: CardProps) {
   const retry =
     run?.state !== 'failed' || !mayRun ? undefined : run.kind === 'steps' ? () => void act.runSteps(id) : p.recipe && !ran ? go : undefined
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
+  const strip = controls && solo && older > 0
+  const failed = tier === 'full' && run?.state === 'failed' ? run : undefined
+  const over = strip || !!failed
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={p.name} rename={{ store, id }} titled={titled}>
@@ -443,11 +447,23 @@ function PictureCardView(props: CardProps) {
               // A run's state takes the empty picture's place, and the prompt field below asks for a description.
               !busy && <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>
             )}
-            <RunOverlay store={store} id={id} run={run} />
-            {older > 0 && <span className="card2d-count">{p.results.length}</span>}
+            <RunOverlay store={store} id={id} run={run} words={titled} />
+            {older > 0 && !over && <span className="card2d-count">{p.results.length}</span>}
             {hovered && mayEdit && tier === 'full' && result && <LikeButton store={store} id={id} liked={liked} />}
+            {/* Over the media's foot, not under it: placing and tidying keep room below a card for its control row
+                alone (CONTROL_ROW), so the card grows by nothing else. The count gives way, as the strip's 全部 says it
+                and a failure is what the card must say. The reason is cut to a line, so its tip has the whole of it. */}
+            {over && (
+              <div className="card2d-over">
+                {strip && <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} w={rect.w} />}
+                {failed && (
+                  <div data-tip={failed.message}>
+                    <Failed store={store} id={id} run={failed} mayRun={mayRun} mayEdit={mayEdit} actions={actions} retry={retry} />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          {controls && solo && older > 0 && <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} w={rect.w} />}
           {tier === 'full' && (
             <div className="card2d-body">
               <div className="card2d-line">
@@ -462,9 +478,6 @@ function PictureCardView(props: CardProps) {
                 )}
                 {busy && mayRun && <CancelRun id={id} run={run} actions={actions} />}
               </div>
-              {run?.state === 'failed' && (
-                <Failed store={store} id={id} run={run} mayRun={mayRun} mayEdit={mayEdit} actions={actions} retry={retry} />
-              )}
               {controls && recipe && (
                 <div className="card2d-controls">
                   {solo && mayRun ? (

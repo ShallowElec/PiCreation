@@ -152,7 +152,7 @@ export function FrameBar({
           </icon.IconButton>
         )}
         {mayEdit && members.length > 1 && (
-          <icon.IconButton label={`整理画框 ${key('tidy')}`} onClick={() => act.tidy(store.state.doc, { frame: id })}>
+          <icon.IconButton label={`整理画框 ${key('tidy')}`} onClick={() => void act.tidy(store, { frame: id })}>
             <icon.Tidy />
           </icon.IconButton>
         )}

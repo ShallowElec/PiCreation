@@ -66,8 +66,11 @@ const RATIOS: readonly (readonly [number, number])[] = [
   [9, 16],
   [21, 9],
 ]
-/** How far off a size may be from a shape and still be called by it. */
-const NEAR = 0.02
+/**
+ * How far off a size may be from a shape and still be called by it: Gemini's 1184×864 is 2.8% off 4:3, and a platform
+ * is sent it as 4:3, the nearest ratio it names.
+ */
+const NEAR = 0.03
 
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
 /** A size's shape, e.g. 16:9: the nearest of RATIOS within NEAR, else its own, reduced. */
@@ -130,24 +133,40 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
   ]
 }
 
-/** The size chip's menu: each size the model takes, by its shape and its px. */
+/**
+ * The size chip's menu: each size the model takes, by its shape and its px. A size of the recipe that the model does
+ * not list, as an imported recipe's, comes first, picked and greyed as 不支持, so the menu says why a run is refused
+ * rather than showing no size picked.
+ */
 export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
+  const sizes = sizesOf(model)
+  const off = !mixed && model?.limits?.sizes?.length && !sizes.some((s) => s.width === recipe.width && s.height === recipe.height)
   // Keyed by size: two sizes near one shape, such as 1344×768 and 1280×720, are called by the same.
-  return sizesOf(model).map((s) => (
-    <MenuItem
-      key={`${s.width}×${s.height}`}
-      picked={!mixed && s.width === recipe.width && s.height === recipe.height}
-      onPick={() => {
-        set({ width: s.width, height: s.height })
-        close()
-      }}
-    >
-      {s.label}
-      <span className="quiet-inline">
-        {s.width}×{s.height}
-      </span>
-    </MenuItem>
-  ))
+  return [
+    off ? (
+      <MenuItem key="off" picked onPick={() => undefined} unsupported={`${model.name} 没有这个尺寸`}>
+        {shapeOf(recipe.width, recipe.height)}
+        <span className="quiet-inline">
+          {recipe.width}×{recipe.height}
+        </span>
+      </MenuItem>
+    ) : null,
+    ...sizes.map((s) => (
+      <MenuItem
+        key={`${s.width}×${s.height}`}
+        picked={!mixed && s.width === recipe.width && s.height === recipe.height}
+        onPick={() => {
+          set({ width: s.width, height: s.height })
+          close()
+        }}
+      >
+        {s.label}
+        <span className="quiet-inline">
+          {s.width}×{s.height}
+        </span>
+      </MenuItem>
+    )),
+  ]
 }
 
 /** The 时长 chip's menu: each length a video of the model can be. */

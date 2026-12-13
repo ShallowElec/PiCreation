@@ -596,6 +596,36 @@ test('the one picture selected shows one whole line of its prompt, whose field s
   }
 })
 
+test('a selected text drawn compact boxes its field to whole lines, so written at its end it shows no part of one', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.keyboard.press('a')
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+    const text = window.locator('.card2d.text')
+    const field = text.locator('.card2d-field')
+    await expect(field).toBeFocused()
+    await field.fill(['一', '二', '三', '四', '五', '六', '七'].join('\n'))
+    await window.keyboard.press('Escape')
+    // Two steps out, 44 %, the zoom draws a text's words compact, twice as large, and the card holds three of its lines.
+    for (let step = 0; step < 2; step++) await window.getByRole('button', { name: /^缩小/ }).click()
+    await stillCamera(window)
+    await expect(text).toHaveAttribute('data-tier', 'compact')
+    await field.click()
+    await window.keyboard.press('Control+End')
+    await window.keyboard.type('末')
+    const { client, beyond, line } = await field.evaluate((e) => ({
+      client: e.clientHeight,
+      beyond: e.scrollHeight - e.clientHeight,
+      line: parseFloat(getComputedStyle(e).lineHeight),
+    }))
+    expect({ client: client % line, beyond: beyond % line, scrolls: beyond > 0 }).toEqual({ client: 0, beyond: 0, scrolls: true })
+  } finally {
+    await app.close()
+  }
+})
+
 test('A then Enter starts a new picture with nothing written in its description', async () => {
   const app = await launch()
   try {
@@ -1427,7 +1457,7 @@ test('a picture loads the file that fits its size on screen: its smallest thumbn
   }
 })
 
-test('far out, pictures become blocks and frame names keep one size on screen, a step larger than close up', async () => {
+test('far out, pictures become blocks and a frame name shrinks to the room above its frame', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1446,22 +1476,19 @@ test('far out, pictures become blocks and frame names keep one size on screen, a
     const close = await height()
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.move((size[0] ?? 0) / 2, (size[1] ?? 0) / 2)
-    // Each notch zooms out by about half: two take the camera below a quarter, the third to about a tenth.
-    const zoomOut = async (notches: number) => {
-      await window.keyboard.down('Control')
-      for (let i = 0; i < notches; i++) await window.mouse.wheel(0, 100)
-      await window.keyboard.up('Control')
-    }
-    // Through a zoom the name grows and shrinks with the world, and takes its size back once the camera settles.
-    const settled = () => expect(window.locator('.canvas.moving')).toHaveCount(0)
-    await zoomOut(2)
-    await expect.poll(height).toBeGreaterThan(close + 3)
-    await settled()
-    const far = await height()
-    await zoomOut(1)
+    // Each notch zooms out by about half: three take the camera to about a tenth.
+    await window.keyboard.down('Control')
+    for (let i = 0; i < 3; i++) await window.mouse.wheel(0, 100)
+    await window.keyboard.up('Control')
     await expect(window.locator('.node[data-tier="block"]')).toHaveCount(2)
-    await settled()
-    expect(Math.abs((await height()) - far)).toBeLessThan(1)
+    await expect(window.locator('.canvas.moving')).toHaveCount(0)
+    // Above a frame are the 40 world px between cards and a card's 28 px chrome; a taller name lies on the card above.
+    const room = await name.evaluate((el) => {
+      const frame = el.closest<HTMLElement>('.frame')
+      return frame ? (68 * frame.getBoundingClientRect().width) / frame.offsetWidth : 0
+    })
+    expect(await height()).toBeLessThan(close)
+    expect(await height()).toBeLessThanOrEqual(room + 0.5)
     // A heart is wider than a block this far out, so a liked block is outlined instead.
     await expect(window.locator('.node[data-tier="block"].is-liked')).toHaveCount(1)
     await expect(window.locator('.node[data-tier="block"] .card2d-liked')).toHaveCount(0)
@@ -2375,6 +2402,86 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
       hits.push(await titleHits(name))
     }
     expect(hits).toEqual([true, true, true, true])
+  } finally {
+    await app.close()
+  }
+})
+
+test('a selected picture with results or a failure keeps to its footprint and control row, clear of the cell below', async () => {
+  // A picture, a copy that fails and a grid of six make it.
+  test.slow()
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 971))
+    await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1600, 971])
+    // Two at a time, so each cell of the grid has two results too.
+    await draftAt(window, [0.4, 0.3])
+    await window.keyboard.type('海边的灯塔')
+    const draft = window.locator('.draft-card')
+    await draft.getByRole('button', { name: '多一张' }).click()
+    await draft.getByRole('button', { name: '生成', exact: true }).click()
+    await node(window, '海边的灯塔').locator('.card2d-media').click()
+    await expect(inspectorOf(window).getByRole('button', { name: /^第 \d 张/ })).toHaveCount(2, TWO_RUNS)
+
+    // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await window.getByText('复制参数', { exact: true }).click()
+    await expect(window.locator('.toasts p', { hasText: '已复制 1 张图片的参数' })).toBeVisible()
+    await app.evaluate(async ({ clipboard }) => {
+      const file = JSON.parse(await clipboard.readText()) as { pictures: { recipe: object }[] }
+      for (const p of file.pictures) Object.assign(p.recipe, { width: 2560, height: 2560 })
+      await clipboard.writeText(JSON.stringify(file))
+    })
+    await window.mouse.move(1200, 300)
+    await window.keyboard.press('Control+v')
+    await expect(node(window, '海边的灯塔')).not.toHaveClass(/\bselected\b/)
+    const copy = window.locator('.node.selected')
+    const run = copy.locator('button.card2d-run')
+    // What the run button says decides whether its row wraps, so the heights are taken once the engine has answered.
+    await expect(run).toHaveAttribute('data-tip', /^无法生成：显存不足/)
+    const worldHeight = async () => {
+      const { z } = await stillCamera(window)
+      return ((await copy.locator('.card2d-box').boundingBox())?.height ?? 0) / z
+    }
+    const fresh = await worldHeight()
+    await window.keyboard.press('Control+Enter')
+    await expect(copy.locator('.card2d-error')).toBeVisible(TWO_RUNS)
+    await expect(run).toHaveAttribute('data-tip', /^无法生成：显存不足/)
+    expect(await worldHeight()).toBeCloseTo(fresh, 0)
+
+    await node(window, '海边的灯塔').locator('.card2d-media').click()
+    const bar = inspectorOf(window)
+    await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
+    await bar.getByRole('button', { name: '参数网格', exact: true }).click()
+    await bar.getByLabel('横轴的值').fill('3, 5, 7')
+    await bar.locator('[data-tip="纵轴参数"]').click()
+    await window.getByRole('menuitemradio', { name: '种子' }).click()
+    await bar.getByLabel('纵轴的值').fill('1, 2')
+    await bar.getByRole('button', { name: '生成网格' }).click()
+    for (const name of ['CFG 3 种子 1', 'CFG 5 种子 1', 'CFG 7 种子 1', 'CFG 3 种子 2', 'CFG 5 种子 2', 'CFG 7 种子 2'])
+      await expect(node(window, name)).toBeVisible({ timeout: 30_000 })
+    // The top-left cell fitted, then at 100 % and a step out, 67 %, where the cards still draw their text in full.
+    const cell = node(window, 'CFG 3 种子 1')
+    await cell.locator('.card2d-media').click()
+    await window.keyboard.press('Shift+Digit2')
+    await stillCamera(window)
+    await window.keyboard.press('Control+0')
+    await stillCamera(window)
+    await window.getByRole('button', { name: /^缩小/ }).click()
+    await stillCamera(window)
+    await expect(cell).toHaveAttribute('data-tier', 'full')
+    const strip = cell.locator('.card2d-strip')
+    await expect(strip.getByRole('button', { name: /^第 \d 张/ })).toHaveCount(2)
+    const box = async (locator: Locator) => (await locator.boundingBox())!
+    const [shown, picture, card, below] = await Promise.all([
+      box(strip),
+      box(cell.locator('.card2d-media')),
+      box(cell.locator('.card2d-box')),
+      box(node(window, 'CFG 3 种子 2').locator('.card2d-title')),
+    ])
+    expect(shown.y + shown.height).toBeLessThanOrEqual(picture.y + picture.height + 0.5)
+    expect(overlap(card, below)).toBe(false)
   } finally {
     await app.close()
   }

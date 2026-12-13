@@ -50,6 +50,7 @@ import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { useProjectSpent, useStore, type State, type Store } from '../store'
 import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
+import { Meter } from '../ui/meters'
 import { Chip, Text } from './controls'
 import { useCheck, useEstimate, useStepsCost } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
@@ -66,6 +67,7 @@ import {
   shapeOf,
   SizeItems,
   TierItems,
+  waiting,
   type Estimated,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
@@ -154,8 +156,8 @@ export interface LeftOut {
 /** The most results the strip shows, the newest; 全部 reviews them all. */
 const STRIP = 8
 /**
- * The world px of the strip on a card: a result's thumbnail with the gap after it, the strip's padding on both sides,
- * and 全部 with a count of up to three digits.
+ * The world px of the strip on a card: a result's thumbnail with the gap after it, the strip's inset from the media's
+ * edges and its padding on both sides, and 全部 with a count of up to three digits.
  */
 const THUMB = 46
 const STRIP_PAD = 24
@@ -1011,14 +1013,96 @@ export function useLacking(store: Store, pictures: { id: string; recipe: Recipe;
   return { lacking, fills }
 }
 
+/** Whether `run` waits in the queue or is under way, which a cancel ends. */
+const busy = (run: RunState | undefined): run is RunState & { state: 'queued' | 'running' } =>
+  run?.state === 'queued' || run?.state === 'running'
+
 /**
- * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is: 全部生成,
- * or 全部重新生成 once each has a result, and above it what running them all takes and costs, what is left of the
- * budget, and what any of them lacks, each file or plugin once, whose way forward is taken in every picture that lacks
- * it. Only those that can run here are run, which the button counts (生成 M/N 张, 段 or 项); with none that can, it is
- * greyed and goes to the first one's fix (`runAll`).
+ * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is; while
+ * any of them is queued or under way, what the set's run has done and the one button that cancels it all (`SetRun`).
  */
-export function RunAll({ store, ids, actions }: { store: Store; ids: string[]; actions: Pick<CardActions, 'select' | 'askPrompt'> }) {
+export function RunAll({
+  store,
+  ids,
+  actions,
+}: {
+  store: Store
+  ids: string[]
+  actions: Pick<CardActions, 'select' | 'askPrompt' | 'cancel'>
+}) {
+  const runs = useStore(store, (s) => s.runs)
+  const going = ids.flatMap((id) => {
+    const run = runs.get(id)
+    return busy(run) ? [run] : []
+  })
+  return going.length ? (
+    <SetRun store={store} ids={ids} going={going} cancel={actions.cancel} />
+  ) : (
+    <RunSet store={store} ids={ids} actions={actions} />
+  )
+}
+
+/**
+ * A set's run while `going`, its runs queued or under way: 排队中 until one starts, then 生成中 with how many of the
+ * pictures it goes through are done and a bar of the whole, each one under way counted by its own share done. No
+ * estimate, as the one picture's button shows none while it runs. One worded button cancels every run of the set; it
+ * says 取消排队, as the one picture's does, only while every run still waits in the app's queue.
+ */
+function SetRun({
+  store,
+  ids,
+  going,
+  cancel,
+}: {
+  store: Store
+  ids: readonly string[]
+  going: (RunState & { state: 'queued' | 'running' })[]
+  cancel(id: string): void
+}) {
+  const doc = useStore(store, (s) => s.doc)
+  const runs = useStore(store, (s) => s.runs)
+  // Those a run can go through: made from a recipe, or an imported one with edit steps, and any with a run listed, so
+  // every run cancelled here is counted; an imported one stays counted once its steps' run ends.
+  const counted = ids.filter((id) => {
+    const p = readImage(doc.nodes[id])
+    return p && (p.recipe || p.steps.length > 0 || runs.has(id))
+  })
+  // Done once it has a result and no run of it waits, goes or has failed.
+  const done = counted.filter((id) => {
+    const p = readImage(doc.nodes[id])
+    return p?.results[p.current] !== undefined && !runs.has(id)
+  }).length
+  const started = going.filter((r) => r.state === 'running' && !waiting(r))
+  const share = started.reduce((sum, r) => sum + (r.state === 'running' ? r.progress : 0), done) / Math.max(counted.length, 1)
+  const label = `全部${cancelLabel(going.find((r) => r.state !== 'queued') ?? going[0])}`
+  return (
+    <>
+      <span className="inspector-summary">
+        {started.length ? (
+          <Meter value={share} label="生成中" valueText={`${done}/${counted.length}`} progress />
+        ) : (
+          <Stat label="排队中" mono>
+            {going.length} {unitOf(doc, counted)}
+          </Stat>
+        )}
+      </span>
+      <span className="card2d-go">
+        <button className="card2d-run" onClick={() => going.forEach((r) => cancel(r.node))}>
+          <Stop />
+          <span className="card2d-value">{label}</span>
+        </button>
+      </span>
+    </>
+  )
+}
+
+/**
+ * The run button of a set none of whose runs waits or goes: 全部生成, or 全部重新生成 once each has a result, and above it
+ * what running them all takes and costs, what is left of the budget, and what any of them lacks, each file or plugin
+ * once, whose way forward is taken in every picture that lacks it. Only those that can run here are run, which the
+ * button counts (生成 M/N 张, 段 or 项); with none that can, it is greyed and goes to the first one's fix (`runAll`).
+ */
+function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions: Pick<CardActions, 'select' | 'askPrompt'> }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   // `runnableOf` reads the store as it is; the reads above draw the button again as what it reads changes.

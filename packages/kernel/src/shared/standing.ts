@@ -7,7 +7,7 @@
  */
 import type { LibraryItem, ModelKind } from '@picreation/plugin-api'
 import type { BackendInfo, BackendSummary, EnvInfo } from './api'
-import { canMake, defaultRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
+import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
 import type { LibraryModel, ModelState } from './models'
 
 /** Where a backend that runs on this machine stands, as its card's pill says it. */
@@ -148,13 +148,18 @@ export function modelUnreached(info: BackendInfo, model: string): string | undef
  * The recipe a new picture starts from: `defaultRecipe` over only the models that can run now, so the user's default
  * gives way to one that can, and the model is empty when none can rather than one that would fail or a stand-in's.
  * Of those, one whose platform the last check reached comes before one it did not, which a run still tries. While
- * the backends are starting none is known to run yet, and the default stays, as the run waits for its backend.
+ * the backends are starting none is known to run yet, and the default stays, as the run waits for its backend. The
+ * recipe is fitted to its model, so a default size the model does not make starts as its size of the nearest shape
+ * rather than as a run its model refuses.
  */
 export function newPictureRecipe(settings: Parameters<typeof defaultRecipe>[0], info: BackendInfo, prompt = ''): Recipe {
   const runnable = runnableModels(info)
   const models = [...runnable.filter((m) => !modelUnreached(info, m.id)), ...runnable.filter((m) => modelUnreached(info, m.id))]
   const model = info.starting || models.some((m) => m.id === settings.model) ? settings.model : ''
-  return defaultRecipe({ ...settings, model }, { ...info, models }, prompt)
+  const recipe = defaultRecipe({ ...settings, model }, { ...info, models }, prompt)
+  // Fitted against its own model alone: against them all, fitting would trade an empty model, or one not reported
+  // while the backends start, for the first that can make pictures.
+  return fitRecipe(recipe, { ...info, models: info.models.filter((m) => m.id === recipe.model) })
 }
 
 /** A blocker that is a state of the app's set, which a word and its tip can say. */

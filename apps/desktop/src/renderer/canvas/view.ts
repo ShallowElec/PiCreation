@@ -67,6 +67,16 @@ export class View {
   #zoomGoal: { z: number; at: Point } | null = null
   /** Told whether the camera got where `fly` sent it, or another move took over first. */
   #landing: ((arrived: boolean) => void) | null = null
+  /** Where the `glide` or `fly` under way is taking the camera, until it lands or another move takes over. */
+  #heading: Camera | null = null
+
+  /**
+   * Where the camera is going: the end of its glide under way, else the camera. A zoom step starts from here, so a
+   * second click before the first glide lands takes a step further on instead of replacing the first.
+   */
+  get heading(): Camera {
+    return this.#heading ?? this.camera
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener)
@@ -192,6 +202,7 @@ export class View {
         this.camera = { x: from.x + (target.x - from.x) * k, y: from.y + (target.y - from.y) * k, z: from.z + (target.z - from.z) * k }
       },
     )
+    this.#heading = target
   }
 
   /**
@@ -208,6 +219,7 @@ export class View {
   #land(arrived: boolean): void {
     // Every move of the camera starts by ending the one before, so a flight taken over is over.
     this.flight = 0
+    this.#heading = null
     const landing = this.#landing
     this.#landing = null
     landing?.(arrived)

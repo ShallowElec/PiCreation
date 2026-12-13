@@ -33,7 +33,7 @@ import { Inspector, type Inspected } from './Inspector'
 import { FramesLayer } from './layers/FramesLayer'
 import { Library, useLibrary } from './library/Library'
 import { NodesLayer } from './layers/NodesLayer'
-import { CardTiers } from './lod'
+import { CardTiers, frameNameScale } from './lod'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { blockState } from './minimapModel'
 import { Mount } from './Mount'
@@ -67,8 +67,8 @@ const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 /** World px past its media that a card's title row, at its tallest (compact), and its prompt reach. */
 const CARD_REACH = 2 * CARD_CHROME.top
 /**
- * World px under its media that a card reaches, at most: its prompt, two rows of controls and, selected, the strip of
- * its results, or a failure's reason. Only which cards are measured depends on it, so it errs long.
+ * World px under its media that a card reaches, at most: its prompt and two rows of controls, as its results and a
+ * failure's reason are drawn over its media. Only which cards are measured depends on it, so it errs long.
  */
 const SELECTED_REACH = 200
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
@@ -367,7 +367,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const groupSelected = () => void act.group(store, selected).then((frame) => frame && setSelection(new Set([frame])))
 
   /** Tidies the selection: the one frame selected, or the pictures and frames selected, or else everything. */
-  const tidySelected = () => act.tidy(store.state.doc, soloFrame ? { frame: soloFrame } : selected.size ? { ids: [...selected] } : 'canvas')
+  const tidySelected = () => void act.tidy(store, soloFrame ? { frame: soloFrame } : selected.size ? { ids: [...selected] } : 'canvas')
 
   // The ✦ row and other menus test their `when` against what the canvas is in, as its keys do.
   const [inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare] = [
@@ -575,8 +575,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     () => new Map(frames.filter((f) => !f.f.collapsed).map((f) => [f.node.id, membersOfFrame(f.node.id).filter((id) => byId.has(id))])),
     [frames, membersOfFrame, byId],
   )
-  // A frame's name keeps one size on screen at any zoom (`--inv`) over its top edge; its size is measured once until
-  // the canvas draws again, as a card's height is.
+  // A frame's name keeps one size on screen over its top edge as far as the room there allows (`--name-scale`); its size
+  // is measured once until the canvas draws again, as a card's height is.
   const nameSizes = new Map<string, { w: number; h: number } | null>()
   const nameOf = (id: string): Rect | null => {
     const world = worldRef.current
@@ -587,8 +587,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       nameSizes.set(id, el ? { w: el.offsetWidth, h: el.offsetHeight } : null)
     }
     const size = nameSizes.get(id)
-    const inv = Number(world.style.getPropertyValue('--inv')) || 1 / view.camera.z
-    return size ? { x: box.x, y: box.y - size.h * inv, w: size.w * inv, h: size.h * inv } : null
+    const k = Number(world.style.getPropertyValue('--name-scale')) || frameNameScale(view.camera.z)
+    return size ? { x: box.x, y: box.y - size.h * k, w: size.w * k, h: size.h * k } : null
   }
   useLayoutEffect(() => {
     wires.set({

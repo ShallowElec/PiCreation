@@ -138,6 +138,13 @@ it.each<[string, RunState, string]>([
   expect(page.text()).toContain(says)
 })
 
+it('a queued picture held at compact, too narrow for its name to read, shows its progress bar without the words', async () => {
+  const page = mount(card(storeWith(picture(), [{ node: 'n1', state: 'queued', kind: 'generate' }]), { tier: 'compact', titled: false }))
+  await page.settle()
+  const classes = page.tagged('span').map((a) => a.class?.split(' ')[0])
+  expect({ bar: classes.includes('card2d-progress'), words: classes.includes('card2d-state') }).toEqual({ bar: true, words: false })
+})
+
 it('a card shows a change to its own node from the store, without the canvas drawing it again', async () => {
   const store = storeWith()
   const page = mount(card(store))
@@ -938,7 +945,7 @@ it('a text’s card at compact boxes its field to the whole lines it holds, so n
     <TextCard store={store} id="t1" rect={{ x: -400, y: 0, ...textBox(seven) }} tier="compact" selected feeds dimmed={false} />,
   )
   await page.settle()
-  // Seven lines of 20 px hold three whole lines of 40 px, with the field's padding.
+  // Seven lines of 20 px hold three whole lines of 40 px, with the words' padding and margins.
   expect({ fields: page.tagged('textarea').length, height: page.styleOf('card2d-words')?.height }).toEqual({
     fields: 1,
     height: `${TEXT_WORDS.inset + 3 * 40}px`,
