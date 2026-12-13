@@ -697,7 +697,7 @@ async function failedOnUpscale(message: string, blocker: string) {
 
 it.each<[string, string, string, boolean]>([
   ['still cannot run as it is, offers 编辑 and no 重试', '显存不足', '「放大」不支持：显存不足', false],
-  ['can run now, offers 重试', '超时', '「放大」失败：显存不足', true],
+  ['can run now, offers 重试', '超时', '「放大」：显存不足', true],
 ])('a failure of the edit steps names the step it stopped on, and when the step %s', async (_, blocker, line, retried) => {
   actions.edit.mockClear()
   const page = await failedOnUpscale('显存不足', blocker)

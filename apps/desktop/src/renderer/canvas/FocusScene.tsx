@@ -198,7 +198,7 @@ function FocusRun({
   const backend = useStore(store, (s) => s.backend)
   const needing = useNeeding(store, [id], open)
   const p = readImage(doc.nodes[id])
-  const failed = run?.state === 'failed' && <FocusFailed store={store} id={id} run={run} mayRun={mayRun} />
+  const failed = run?.state === 'failed' && <FocusFailed store={store} id={id} run={run} mayRun={mayRun} actions={actions} />
   if (!p?.recipe || !mayRun) return failed || null
   if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} run={run} actions={actions} worded />
   const roles = inputEdges(doc, id).map((e) => e.role)
@@ -225,20 +225,24 @@ function FocusRun({
  * inspector's 状态 says it at length. A failed generation's 重试 is the run button beside it (runLabel); a failure of
  * the edit steps is retried here, by running the steps alone, on a page that may run. In a narrow row the why gives way
  * whole, its words and then its 失败, so the 重试 stays. The why names the step it stopped on, as the card does
- * (`useFailure`), and a step that still cannot run as it is gets no 重试.
+ * (`useFailure`), and a step that still cannot run as it is gets 编辑 in place of 重试, opening the editor on that
+ * step, on a page that may edit.
  */
 function FocusFailed({
   store,
   id,
   run,
   mayRun,
+  actions,
 }: {
   store: Store
   id: string
   run: Extract<RunState, { state: 'failed' }>
   mayRun: boolean
+  actions: CardActions
 }) {
   const failure = useFailure(store, id, run)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const why = failure?.line ?? run.message
   return (
     <span className="focus-reason">
@@ -249,6 +253,11 @@ function FocusFailed({
       {run.kind === 'steps' && mayRun && !failure?.stuck && (
         <button className="chip" onClick={() => void act.runSteps(id)}>
           重试
+        </button>
+      )}
+      {failure?.stuck && mayEdit && (
+        <button className="chip" onClick={() => actions.edit(id, failure.step)}>
+          编辑
         </button>
       )}
     </span>

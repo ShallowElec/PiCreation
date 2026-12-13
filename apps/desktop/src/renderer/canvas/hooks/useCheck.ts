@@ -179,7 +179,10 @@ export function useStepsCost(store: Store, id: string): StepsEstimate {
 
 /** What a failed run of a picture says where it shows: on its card, in its focus view and in the inspector's 状态. */
 export interface Failure {
-  /** Why it failed: 「「放大」不支持：…」 when it stopped on an edit step, naming the step, else the run's own message. */
+  /**
+   * Why it failed: when it stopped on an edit step, the step's name, with its blocker's word while that holds, and the
+   * run's message, 「「放大」不支持：…」 or 「「放大」：…」; else the run's own message.
+   */
   line: string
   /** The edit step it stopped on, while nothing that step reads has changed (`failedStep`). */
   step?: string
@@ -206,6 +209,8 @@ export function useFailure(store: Store, id: string, run: RunState | undefined):
   const check = checks.get(failed.step)
   const stuck = check?.blocker === failed.message
   const kind = p?.steps.find((s) => s.id === failed.step)?.kind ?? ''
-  const word = (stuck && blockerWords(check)?.word) || '失败'
-  return { line: `「${kinds.get(kind)?.data.name ?? BLOCKED.uninstalled}」${stateTip(word, failed.message)}`, step: failed.step, stuck }
+  const name = `「${kinds.get(kind)?.data.name ?? BLOCKED.uninstalled}」`
+  // Once the blocker is gone the failure is said by the 失败 badge or icon beside the line, so it gives no word of its own.
+  const word = (stuck && blockerWords(check)?.word) || ''
+  return { line: stateTip(name + word, failed.message), step: failed.step, stuck }
 }
