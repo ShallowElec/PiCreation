@@ -37,6 +37,7 @@ export class Devices {
   readonly #warn: (message: string) => void
   readonly #devices = new Map<string, Device>()
   readonly #revoked = new Set<(id: string) => void>()
+  readonly #added = new Set<(device: Device) => void>()
   readonly #save: () => Promise<void>
 
   /** `warn` hears a failed write of when a device was last seen, which costs nothing else. */
@@ -71,7 +72,14 @@ export class Devices {
     }
     this.#devices.set(id, device)
     await this.#save()
+    for (const listener of this.#added) listener(device)
     return { device, token: `pd_${id}_${secret}` }
+  }
+
+  /** Hears each device signed in, once it is saved: by an invite or a pairing alike. */
+  onAdd(listener: (device: Device) => void): () => void {
+    this.#added.add(listener)
+    return () => this.#added.delete(listener)
   }
 
   /** The device holding `token`, seen now from `address`; null for a token unknown, revoked or lapsed. */

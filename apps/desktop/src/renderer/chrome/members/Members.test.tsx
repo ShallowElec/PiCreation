@@ -142,6 +142,24 @@ it.each([
   expect(made).toHaveBeenCalledExactlyOnceWith(MEMBER_ID)
 })
 
+it('keeps an invite on screen until the member it invited is no longer invited, as once they redeemed it', async () => {
+  const list = [person(OWNER_ID, '阿明', 'owner'), person(MEMBER_ID, '小红', 'member')]
+  vi.spyOn(gateway, 'members.list').mockResolvedValue(list)
+  vi.spyOn(api, 'serverWorker').mockRejectedValue(new Error('worker away'))
+  vi.spyOn(gateway, 'members.reinvite').mockResolvedValue({ code: '123456', path: '/i/x', expiresAt: Date.now() + 60_000 })
+  const page = mount(<Members store={ownerStore()} />)
+  await page.settle()
+  await page.click('重新邀请')
+  await page.click('重新邀请')
+  // The list read before the invite still has them signed in; the invite stays until the list shows them invited.
+  const shown = [page.text().includes('给 小红 的邀请')]
+  await page.settle(() => stream.tell('members', [list[0], { ...list[1], invited: Date.now() + 60_000 }]))
+  shown.push(page.text().includes('给 小红 的邀请'))
+  await page.settle(() => stream.tell('members', [list[0], { ...list[1], devices: [{ id: 'd1' }] }]))
+  shown.push(page.text().includes('给 小红 的邀请'))
+  expect(shown).toEqual([true, true, false])
+})
+
 it('drops a member’s token revoked elsewhere as the gateway tells of it, and keeps its news from another member’s list', async () => {
   vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), person(MEMBER_ID, '小红', 'member')])
   vi.spyOn(api, 'serverWorker').mockRejectedValue(new Error('worker away'))

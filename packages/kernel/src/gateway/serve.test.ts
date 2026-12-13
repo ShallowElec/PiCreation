@@ -722,6 +722,16 @@ describe("a server's members and their devices", () => {
       expect((await callGateway(url, cookie, call, ...args)).status).toBe(403)
   })
 
+  it('tells the owner’s pages that a member redeemed their invite, with the device it signed in', async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    const events = await gatewayEvents(url, owner)
+    const { invite } = (await callGateway(url, owner, 'members.invite', '小红')).body as { invite: { path: string; code: string } }
+    await events.next('members')
+    await redeem(new URL(invite.path, url).href, invite.code)
+    const red = (await events.next<{ name: string; invited?: number; devices: unknown[] }[]>('members')).find((m) => m.name === '小红')
+    expect([red?.invited, red?.devices.length]).toEqual([undefined, 1])
+  })
+
   it('lists each person as online while a page of theirs is open, with what their folder holds', async () => {
     const { url, cookie: owner } = await signedInOwner()
     const cookie = await member(url, owner, '小红')

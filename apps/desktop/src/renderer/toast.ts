@@ -15,7 +15,7 @@ export interface Toast {
   action?: ToastAction
   /** What went wrong in the words it came in, such as a system error, behind 「详情」. */
   detail?: string
-  /** Opened to read its detail: it stays until closed. */
+  /** Stays until closed: opened to read its detail, or not to be missed. */
   kept?: boolean
   /** Shown long enough that waiting for it to go is a chore: it can be closed. */
   closable?: boolean
@@ -59,7 +59,7 @@ export const dismiss = (id: number) => {
   emit()
 }
 
-/** Keeps toast `id` until it is closed, as its detail is being read. */
+/** Keeps toast `id` until it is closed, as its detail is being read or it must not be missed. */
 export const keep = (id: number) => {
   toasts = toasts.map((t) => (t.id === id ? { ...t, kept: true } : t))
   emit()
@@ -96,8 +96,9 @@ function roomIn(shown: Toast[]): Toast[] {
  * Shows `text` for `ms`, with `action` and `detail` if given. The same text again replaces the toast already showing it,
  * which shows for `ms` again from then, rather than standing twice in the stack. Not when either has an action: each
  * action is bound to what its own message did, such as two projects of one name deleted, so each keeps its toast.
+ * Returns the toast's id, for one that must stay until closed (`keep`).
  */
-export function toast(text: string, ms = 3600, action?: ToastAction, detail?: string): void {
+export function toast(text: string, ms = 3600, action?: ToastAction, detail?: string): number {
   const same = action ? undefined : toasts.find((t) => t.text === text && !t.action)
   const id = same?.id ?? next++
   // Taken once: a second click would undo what the first brought back.
@@ -121,6 +122,7 @@ export function toast(text: string, ms = 3600, action?: ToastAction, detail?: st
   clocks.set(id, { left: ms, since: Date.now(), held: clocks.get(id)?.held ?? false })
   start(id)
   emit()
+  return id
 }
 
 export const useToasts = (): Toast[] =>

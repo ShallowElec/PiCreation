@@ -38,6 +38,15 @@ const hueOf = (id: string) => Number.parseInt(id.slice(0, 4), 16) % 360 || 0
 /** The worker's accounts that are person `m`'s: their own, and for the owner the worker's admin, their desktop's. */
 const accountsOf = (m: MemberInfo) => (m.role === 'owner' ? [m.id, OWNER.id] : [m.id])
 
+/** An invite just made, shown this once, and the member it signs in. */
+interface ShownInvite {
+  id: string
+  name: string
+  made: InviteInfo
+  /** The list of members has shown them invited since. */
+  listed?: boolean
+}
+
 /** GPU time in words: none is 0 分, a few seconds 不到 1 分, as a month's total is read in minutes. */
 export const gpuTime = (seconds: number) => (seconds <= 0 ? '0 分' : seconds < 60 ? '不到 1 分' : timeLeft(seconds))
 
@@ -45,8 +54,16 @@ export function Members({ store }: { store: Store }) {
   const server = useStore(store, (s) => s.server?.name ?? '')
   const [members, setMembers] = useState<MemberInfo[] | string | null>(null)
   const [use, setUse] = useState<WorkerUse | string | null>(null)
-  const [invite, setInvite] = useState<{ name: string; made: InviteInfo } | null>(null)
+  const [invite, setInvite] = useState<ShownInvite | null>(null)
   const read = useCallback(() => void gateway['members.list']().then(setMembers, (error: unknown) => setMembers(reason(error))), [])
+  // Redeemed, on whatever device, the invite opens nothing more, and its link and code go. Only once the list has
+  // shown the member invited: the list read before the invite, or before a member was invited again, says otherwise.
+  useEffect(() => {
+    if (!invite || !Array.isArray(members)) return
+    const invited = members.some((m) => m.id === invite.id && m.invited !== undefined)
+    if (invited && !invite.listed) setInvite({ ...invite, listed: true })
+    else if (!invited && invite.listed) setInvite(null)
+  }, [invite, members])
   useEffect(() => {
     const stops = [onGateway('members', setMembers), onGatewayOpen(read)]
     read()
@@ -67,7 +84,8 @@ export function Members({ store }: { store: Store }) {
         </button>
       </Foot>
     )
-  const reinvite = (m: MemberInfo) => void gateway['members.reinvite'](m.id).then((made) => setInvite({ name: m.name, made }), act.failed)
+  const reinvite = (m: MemberInfo) =>
+    void gateway['members.reinvite'](m.id).then((made) => setInvite({ id: m.id, name: m.name, made }), act.failed)
   const archived = members.filter((m) => m.archived)
   return (
     <>
@@ -285,15 +303,7 @@ function Usage({ m, use }: { m: MemberInfo; use: WorkerUse }) {
  * 邀请成员: a name makes the member and their invite, whose link, code and the certificate's fingerprint show once,
  * with 复制邀请 for sending them all in one message.
  */
-function Invite({
-  server,
-  shown,
-  onMade,
-}: {
-  server: string
-  shown: { name: string; made: InviteInfo } | null
-  onMade(invite: { name: string; made: InviteInfo }): void
-}) {
+function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite | null; onMade(invite: ShownInvite): void }) {
   const [name, setName] = useState('')
   const [spki, setSpki] = useState<string | null>(null)
   // A new invite shows at the page's end, which may be below what the person was looking at, as 重新邀请 is.
@@ -305,9 +315,9 @@ function Invite({
   const make = () => {
     const given = name.trim()
     if (!given) return
-    void gateway['members.invite'](given).then(({ invite }) => {
+    void gateway['members.invite'](given).then(({ member, invite }) => {
       setName('')
-      onMade({ name: given, made: invite })
+      onMade({ id: member.id, name: given, made: invite })
     }, act.failed)
   }
   const link = shown && new URL(shown.made.path, shown.made.origin ?? location.origin).href

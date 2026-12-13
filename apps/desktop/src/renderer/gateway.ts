@@ -9,7 +9,7 @@ import { answer, client } from './bridge'
 import { stayed } from './modal'
 import { placeAt } from './places/places'
 import type { Store } from './store'
-import { toast } from './toast'
+import { keep, toast } from './toast'
 
 export const gateway = Object.fromEntries(
   Object.keys(GATEWAY_CALLS).map((name) => [
@@ -72,14 +72,17 @@ export function followGateway(store: Store): void {
   onGateway('server', (serverDisk) => store.set({ serverDisk }))
   onGateway('join', asked)
   onGateway('joinEnded', without)
+  // Kept until closed: someone away from the screen for its ten seconds would never learn of a token they did not make.
   onGateway('agentTokenMade', ({ name, device }) =>
-    toast(`新令牌已创建：「${name}」，来自「${device}」；不是本人创建的请撤销`, 10_000, {
-      label: '查看',
-      // A page that shows something once, such as a token just made, is not left by it.
-      run: () => {
-        if (!stayed()) store.set({ place: placeAt('external-agents') })
-      },
-    }),
+    keep(
+      toast(`新令牌已创建：「${name}」，来自「${device}」；不是本人创建的请撤销`, 10_000, {
+        label: '查看',
+        // A page that shows something once, such as a token just made, is not left by it.
+        run: () => {
+          if (!stayed()) store.set({ place: placeAt('external-agents') })
+        },
+      }),
+    ),
   )
   // Each time the stream (re)opens, take again what it may have told while it was down. A join answered meanwhile
   // stays until it lapses: the gateway has no call that lists the joins still waiting. The lapse timers above do not

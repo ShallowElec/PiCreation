@@ -22,6 +22,9 @@ export function visibleAsks(asks: readonly PendingAsk[], client: string, answere
 /** The ids of joins' questions start so, which no id of the kernel's does. */
 const JOIN = 'join:'
 
+/** Whether `ask` is a device asking to join the person's account (`joinAsk`). */
+export const isJoin = (ask: PendingAsk): boolean => ask.id.startsWith(JOIN)
+
 const KIND_NAMES: Record<DeviceKind, string> = { browser: '浏览器', desktop: '桌面应用', extension: '浏览器扩展' }
 
 /**
@@ -32,7 +35,7 @@ export const joinAsk = (join: JoinInfo): PendingAsk => ({
   id: `${JOIN}${join.id}`,
   title: `${join.name} 想加入`,
   message: `一个${KIND_NAMES[join.kind]}用配对码请求登录你的账号。允许后，它能打开你的全部项目。`,
-  details: [{ type: 'text', text: `地址：${join.address}` }],
+  details: [{ type: 'fact', label: '地址', value: join.address }],
   accept: '允许',
   decline: '拒绝',
   danger: true,
@@ -46,7 +49,7 @@ export const pageAsks = (asks: readonly PendingAsk[], joins: readonly JoinInfo[]
 
 /** Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the kernel. */
 export function sendAnswer(ask: PendingAsk, reply: AskReply): Promise<unknown> {
-  if (!ask.id.startsWith(JOIN)) return api.answerAsk(ask.id, reply)
+  if (!isJoin(ask)) return api.answerAsk(ask.id, reply)
   const join = ask.id.slice(JOIN.length)
   return reply.action === 'accept' ? gateway['devices.approve'](join) : gateway['devices.reject'](join)
 }

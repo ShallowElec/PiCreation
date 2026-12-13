@@ -646,7 +646,7 @@ function Toasts({ store }: { store: Store }) {
             </button>
           )}
           {(t.kept || t.closable) && <icon.CancelButton label="关闭" small onClick={() => dismiss(t.id)} />}
-          {t.kept && <code className="toast-detail">{t.detail}</code>}
+          {t.kept && t.detail && <code className="toast-detail">{t.detail}</code>}
         </p>
       ))}
     </div>

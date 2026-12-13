@@ -158,6 +158,8 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
     )
     streams.emit('members', everyone)
   }
+  // A device signed in by an invite, which no handler here sees, as much as one a pairing lets in.
+  devices.onAdd((device) => changed(device.account))
   const invite = async (account: Account): Promise<InviteInfo> => {
     const { id, code, expiresAt } = await invites.create(account.id)
     const origin = o.origin()
@@ -168,10 +170,7 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
     me: ({ account: { id, name, role } }) => ({ account: { id, name }, role, server: o.name }),
     'devices.list': ({ account, device }) => devices.of(account.id).map((d) => deviceInfo(d, device.id)),
     'devices.pairStart': ({ account }) => pairing.start(account.id),
-    'devices.approve': async (id, { account }) => {
-      await pairing.approve(account.id, id)
-      changed(account.id)
-    },
+    'devices.approve': (id, { account }) => pairing.approve(account.id, id),
     'devices.reject': (id, { account }) => pairing.reject(account.id, id),
     'devices.remove': async (id, { account }) => {
       // Another person's device is no business of this call; it says no more than that there is none.

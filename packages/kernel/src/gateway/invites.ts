@@ -102,8 +102,16 @@ export class Invites {
       await this.#save()
       return { refused: voided ? 'voided' : 'wrong' }
     }
-    const issued = await issue(invite.account)
+    // Used up before it issues, so whoever hears of the device it makes sees its person invited no longer; put back if
+    // it issues none.
     this.#invites.delete(invite.idHash)
+    let issued: T
+    try {
+      issued = await issue(invite.account)
+    } catch (error) {
+      this.#invites.set(invite.idHash, invite)
+      throw error
+    }
     await this.#save()
     return { issued }
   }
