@@ -1,6 +1,7 @@
 /** Bringing pictures in from files, the clipboard or the web, each with the recipe its file carries. */
 import { IMAGE, nameFromPrompt, readImage, type ImageParams, type Role } from '@picreation/kernel/shared/image'
 import type { PictureInfo } from '@picreation/kernel/shared/api'
+import { choicesNamed } from '@picreation/kernel/shared/exported'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { nodeRect, placeAround } from '../canvas/geometry'
@@ -92,7 +93,13 @@ export async function importPictures(store: Store, sources: Source[], landing: L
       steps: [],
       outputs: {},
     }
-    return { key: String(i), type: IMAGE, position: places[i], params }
+    // A ControlNet the file names by its file's name is the choice of that name here; a picture brings no steps.
+    return {
+      key: String(i),
+      type: IMAGE,
+      position: places[i],
+      params: { ...params, ...choicesNamed(params, store.state.backend, () => null) },
+    }
   })
   const outcome = await send('canvas.paste', { nodes, edges: [] })
   if (!outcome.ok) return []

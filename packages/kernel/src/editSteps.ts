@@ -248,12 +248,6 @@ export class EditSteps implements StepRuns {
     return valid.success ? null : settingsMessage(entry.data, valid.error)
   }
 
-  /** The settings of a step of `kind` that name a project's file, such as a painted mask; none for a kind no plugin found declares. */
-  files(kind: string): string[] {
-    const c = this.contribution(kind)
-    return c ? assetFields(c) : []
-  }
-
   /**
    * What each step would do, in order: why it cannot run, the size it makes, what its engine calls cost and who runs
    * them. Each step is checked with the output of the one before it as its input, so a step after one that cannot

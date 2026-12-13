@@ -15,6 +15,7 @@
  *             layout control); one written before videos reads as a picture's,
  *     edits: the edit steps, in order, each { id, on, kind: <plugin>:<step>, version, settings }; their outputs are
  *            pictures and stay out, and a setting that names a file of the project (a painted mask) is null,
+ *     no id holds a path: a file the picture knows no hash of goes by its name, with a ref (exported.ts),
  *     inputs: [{ role, name of the picture it came from, from: that picture's index here when it is in the file }] }] }
  * ```
  *
@@ -26,9 +27,10 @@ import type { ProjectDocument } from '@picreation/core'
 import { explainIssues, type FieldTitles } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { IMAGE, inputEdges, OUT, readImage, RECIPE_TITLES, recipeSchema, roles, runRecipe, type ImageParams, type Recipe } from './image'
-import { refHash } from './models'
+import { exportedStep, type StepFields } from './exported'
+import { pathFreeRecipe, refHash } from './models'
 import { migrateStep } from './stepMigration'
-import { stepSchema, withoutFiles } from './steps'
+import { stepSchema } from './steps'
 
 export const RECIPE_EXTENSION = '.picreation-recipe.json'
 
@@ -98,14 +100,14 @@ const FILE_TITLES: FieldTitles = {
 
 /**
  * The recipe file of the pictures among `ids` that have a recipe; imported pictures have none and are left out.
- * `models` names the model ids the backend knows, and `files` the settings of a step kind that name a project's file,
- * which a recipe leaves out: it is a picture, not a setting.
+ * `models` names the model ids the backend knows, and `fields` the settings of each step kind, of which a recipe leaves
+ * out those that name a project's file: it is a picture, not a setting.
  */
 export function recipeFile(
   doc: ProjectDocument,
   ids: string[],
   models: { id: string; name: string }[],
-  files: (kind: string) => readonly string[],
+  fields: StepFields,
   now = new Date(),
 ): RecipeFile | null {
   const chosen = ids.flatMap((id) => {
@@ -129,13 +131,14 @@ export function recipeFile(
     exported: now.toISOString(),
     pictures: chosen.map(({ id, node, p, recipe }) => {
       const name = models.find((m) => m.id === recipe.model)?.name
+      const written = pathFreeRecipe(recipe, p)
       return {
         name: p.name,
         size: p.size,
         position: { x: node.position.x - middle.x, y: node.position.y - middle.y },
-        model: { id: recipe.model, ...(name ? { name } : {}) },
-        recipe,
-        edits: p.steps.map((step) => withoutFiles(step, files(step.kind))),
+        model: { id: written.model, ...(name ? { name } : {}) },
+        recipe: written,
+        edits: p.steps.map((step) => exportedStep(step, fields, p)),
         inputs: inputEdges(doc, id).map(({ edge, role }) => {
           const from = index.get(edge.from.node)
           return { role, name: readImage(doc.nodes[edge.from.node])?.name ?? '', ...(from === undefined ? {} : { from }) }
