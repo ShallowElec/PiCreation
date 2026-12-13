@@ -29,6 +29,12 @@ export const HISTORY_LIMIT = 50
 export const SETTLE_MS = 600
 /** How long a jump's glide takes, as long as the canvas's other glides. */
 const JUMP_MS = 320
+/**
+ * How long a fit or a step to a frame waits at most for the page's own edits on their way: past a second a key that
+ * does nothing reads as broken, so a kernel slow to answer, or an edit waiting on a question to the person, does not
+ * hold the camera longer, and the camera acts on the document as it is.
+ */
+export const EDITS_WAIT_MS = 1000
 /** Space, in px, left around what a fit shows: the same as the canvas's other fits. */
 const PAD = 120
 /**
@@ -93,6 +99,7 @@ export class Navigation {
   /** Set by the canvas whenever what it holds changes. */
   places: Places = NOWHERE
   readonly #view: NavigableView
+  readonly #edits: () => Promise<void> | null
   #stops: Camera[] = []
   /** The stop the camera is at or was last at; -1 before the first. */
   #at = -1
@@ -108,8 +115,13 @@ export class Navigation {
   #flights = 0
   readonly #listeners = new Set<() => void>()
 
-  constructor(view: NavigableView) {
+  /**
+   * `edits` resolves once the page's own edits already sent show in what the canvas holds, or is null when they do:
+   * what a fit reads is then the layout the person will see, not the one a tidy pressed just before is replacing.
+   */
+  constructor(view: NavigableView, edits: () => Promise<void> | null = () => null) {
     this.#view = view
+    this.#edits = edits
     view.subscribe(() => {
       clearTimeout(this.#settle)
       this.#settle = setTimeout(() => this.#record(), SETTLE_MS)
@@ -188,15 +200,21 @@ export class Navigation {
   }
 
   fitAll(): void {
+    this.#afterEdits(() => this.#fitAll())
+  }
+
+  #fitAll(): void {
     const box = bounds(this.places.all())
     if (box) this.goTo(box)
   }
 
   /** Fits the selection, closer than everything may come; with nothing selected, everything. */
   fitSelection(): void {
-    const box = bounds(this.places.selected())
-    if (box) this.goTo(box, { maxZoom: 2 })
-    else this.fitAll()
+    this.#afterEdits(() => {
+      const box = bounds(this.places.selected())
+      if (box) this.goTo(box, { maxZoom: 2 })
+      else this.#fitAll()
+    })
   }
 
   /**
@@ -206,6 +224,10 @@ export class Navigation {
    * not from wherever the camera is passing.
    */
   group(dir: 1 | -1): void {
+    this.#afterEdits(() => this.#group(dir))
+  }
+
+  #group(dir: 1 | -1): void {
     const frames = orderGroups(this.places.groups())
     if (frames.length === 0) return
     const { viewport } = this.#view
@@ -215,6 +237,18 @@ export class Navigation {
     const nearest = frames.reduce((a, b) => (distance(b, middle) < distance(a, middle) ? b : a))
     const next = inside ? frames[(frames.indexOf(inside) + dir + frames.length) % frames.length] : nearest
     if (next) this.goTo(next)
+  }
+
+  /** Calls `then` now, or once the page's edits on their way have landed, waiting EDITS_WAIT_MS at most. */
+  #afterEdits(then: () => void): void {
+    const edits = this.#edits()
+    if (!edits) return then()
+    let bound: ReturnType<typeof setTimeout> | undefined
+    const waited = new Promise<void>((resolve) => (bound = setTimeout(resolve, EDITS_WAIT_MS)))
+    void Promise.race([edits, waited]).then(() => {
+      clearTimeout(bound)
+      then()
+    })
   }
 
   back(): void {

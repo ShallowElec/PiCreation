@@ -286,10 +286,22 @@ const fromSession = (session: Session) => ({ ...session, doc: session.document, 
 
 /** The newest revision the page's own commands brought the document to, since the session was last taken. */
 let sent = 0
+/** The page's own commands the kernel has not answered yet. */
+const unanswered = new Set<Promise<unknown>>()
 
-/** Notes that a command of the page brought the document to `rev`. */
-export function noteSent(rev: number): void {
-  sent = Math.max(sent, rev)
+/**
+ * Notes a command of the page on its way until `answer`, which never rejects, brings the revision it took the document
+ * to; resolves with that answer.
+ */
+export async function noteSending<T extends { rev: number } | void>(answer: Promise<T>): Promise<T> {
+  unanswered.add(answer)
+  try {
+    const outcome = await answer
+    if (outcome) sent = Math.max(sent, outcome.rev)
+    return outcome
+  } finally {
+    unanswered.delete(answer)
+  }
 }
 
 export class Store {
@@ -400,6 +412,15 @@ export class Store {
    */
   caughtUp(): Promise<void> {
     return this.#until(() => this.#state.rev >= sent)
+  }
+
+  /**
+   * Resolves once the page's own commands sent so far are answered and this copy shows what they changed; null when it
+   * already does. A command refused or failed counts as answered, and leaves the document as it is.
+   */
+  settled(): Promise<void> | null {
+    if (unanswered.size === 0 && this.#state.rev >= sent) return null
+    return Promise.allSettled([...unanswered]).then(() => this.caughtUp())
   }
 
   /** Resolves once this copy shows the document at revision `rev` or later. */
