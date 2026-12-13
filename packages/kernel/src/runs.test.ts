@@ -141,7 +141,7 @@ describe('RunQueue', () => {
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
     const { runs, states, settle } = queue()
     const free: Fix = { label: '释放「ComfyUI」占用的 3.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.backend-comfyui' } }
-    runs.add('a', () => Promise.reject(new RunFailure('显存不足', [free])))
+    runs.add('a', () => Promise.reject(new RunFailure('显存不足', [free])), LOCAL_LANE)
     await settle()
     expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', fixes: [{ label: free.label }] }])
     expect(runs.fix('a', 0)).toBe(free)
@@ -155,10 +155,14 @@ describe('RunQueue', () => {
     ['the edit step it is on, as a run of steps once a generation reaches its picture’s steps', { step: { index: 1, count: 2 } }, 'steps'],
   ] as const)('shows %s that a running run reports with its progress', (_, reported, kind) => {
     const { runs, states } = queue()
-    runs.add('a', (_signal, progress) => {
-      progress({ fraction: 0.5, ...reported })
-      return new Promise(() => undefined)
-    })
+    runs.add(
+      'a',
+      (_signal, progress) => {
+        progress({ fraction: 0.5, ...reported })
+        return new Promise(() => undefined)
+      },
+      LOCAL_LANE,
+    )
     expect(states()).toEqual([{ node: 'a', state: 'running', kind, progress: 0.5, ...reported }])
   })
 
@@ -176,10 +180,10 @@ describe('RunQueue', () => {
     [
       "leaves an estimate for a cancelled run off the node's next run",
       async (runs: RunQueue, first: Run, next: Run, settle: () => Promise<unknown>) => {
-        runs.add('a', first)
+        runs.add('a', first, LOCAL_LANE)
         runs.cancel('a')
         await settle()
-        runs.add('a', next)
+        runs.add('a', next, LOCAL_LANE)
         runs.estimated(first, yuan(1))
       },
       undefined,
@@ -187,7 +191,7 @@ describe('RunQueue', () => {
     [
       'keeps what a run has spent when its estimate arrives late',
       async (runs: RunQueue, first: Run) => {
-        runs.add('a', first)
+        runs.add('a', first, LOCAL_LANE)
         runs.spent(first, yuan(0.2))
         runs.estimated(first, yuan(1))
       },

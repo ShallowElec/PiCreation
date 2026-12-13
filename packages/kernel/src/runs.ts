@@ -95,7 +95,7 @@ export const originAccount = (origin: RunOrigin | undefined): Account | undefine
 export interface RunHooks {
   /** The run for a node now, started by `origin`, or why it cannot run. */
   job(node: string, kind: RunKind, origin?: RunOrigin): Run | string
-  /** Where a run of `node` goes, as it is queued; without it, every run waits for the kernel's machine's GPU. */
+  /** Where a run `start` queues for `node` goes; without it, every run waits for the kernel's machine's GPU. */
   lane?(node: string, kind: RunKind, origin?: RunOrigin): Lane
   /**
    * The nodes whose pictures a generation of `node` reads as it starts, as it is queued: it waits for their runs ahead
@@ -266,13 +266,13 @@ export class RunQueue {
   }
 
   /**
-   * Queues a generation made elsewhere, such as one picked up after a restart, unless the node already has a run; `from`
-   * is what it is made from (`RunHooks.madeFrom`).
+   * Queues a generation made elsewhere, such as one picked up after a restart, in `lane`, unless the node already has a
+   * run; `from` is what it is made from (`RunHooks.madeFrom`). The caller names the lane, as the run may be of a recipe
+   * its node no longer has.
    */
-  add(node: string, run: Run, origin?: RunOrigin, from?: unknown): void {
+  add(node: string, run: Run, lane: Lane, origin?: RunOrigin, from?: unknown): void {
     if (this.#has(node)) return
     const made = from === undefined ? {} : { from }
-    const lane = this.#laneOf(node, 'generate', origin)
     // It runs with the inputs it was made with, which it reads from no picture as it starts.
     this.#waiting.push({ node, run, kind: 'generate', seq: this.#next(node), lane, reads: [], ...(origin ? { origin } : {}), ...made })
     this.#changed()

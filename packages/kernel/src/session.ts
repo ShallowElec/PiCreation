@@ -220,10 +220,8 @@ export class Session {
         return run
       },
       lane: (node, kind, origin) => {
-        const p = readImage(this.bus.document.nodes[node])
-        // A generation goes on to its picture's edit steps that are on, which wait where a run of steps does.
-        if (kind === 'steps' || !p?.recipe || p.steps.some((s) => s.on)) return LOCAL_LANE
-        return backends.laneOf(p.recipe.model, origin?.account)
+        const model = readImage(this.bus.document.nodes[node])?.recipe?.model
+        return kind === 'steps' || model === undefined ? LOCAL_LANE : this.#generationLane(node, model, origin)
       },
       reads: (node) => inputEdges(this.bus.document, node).map(({ edge }) => edge.from.node),
       madeFrom: (node) => madeNow(this.bus.document, node),
@@ -598,7 +596,9 @@ export class Session {
         kept.results.flatMap((r) => r.made?.cost ?? []),
       )
       const run = this.#generate(kept)
-      this.runs.add(kept.job.node, run, kept.origin, madeFrom(kept.job.recipe, kept.job.inputs))
+      const { node, recipe, inputs } = kept.job
+      // It runs the recipe it was queued with, whose model may not be its picture's now.
+      this.runs.add(node, run, this.#generationLane(node, recipe.model, kept.origin), kept.origin, madeFrom(recipe, inputs))
       this.#price(kept, run)
     }
   }
@@ -616,6 +616,15 @@ export class Session {
     for (const run of this.runs.states()) this.runs.cancel(run.node)
     await this.runs.settled()
     await Promise.all([keepRuns ? undefined : this.#kept.forget(() => false), this.flush()])
+  }
+
+  /**
+   * The lane a generation of `node` with `model` waits in: where `model` runs, unless the picture has edit steps on,
+   * which the generation goes on to (`#generate`) and which wait where a run of steps does.
+   */
+  #generationLane(node: string, model: string, origin: RunOrigin | undefined): Lane {
+    const p = readImage(this.bus.document.nodes[node])
+    return p?.steps.some((s) => s.on) ? LOCAL_LANE : this.#backends.laneOf(model, origin?.account)
   }
 
   #job(node: string): Job | string {

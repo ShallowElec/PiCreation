@@ -430,6 +430,24 @@ describe('Session', () => {
     expect(sent).toEqual([a])
   })
 
+  it('waits a run kept from before a restart where the model it was queued with runs, not where its picture’s model runs now', async () => {
+    const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+    const lanes: SessionBackends = { ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) }
+    const first = await open(APP_NODE_TYPES, lanes)
+    const [other, id] = [first.create(params({ count: 1 })), first.create(params({ count: 1, model: 'cloud' }))]
+    await first.session.close()
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    await kept.set({ job: { node: id, recipe: params({ count: 1 }).recipe!, inputs: [] }, results: [], index: 0 })
+    const { session, idle } = await open(APP_NODE_TYPES, lanes)
+    session.resume()
+    session.runs.start([other])
+    expect(session.runs.states().map((r) => [r.node, r.state])).toEqual([
+      [id, 'running'],
+      [other, 'queued'],
+    ])
+    await idle()
+  })
+
   it('leaves a picture whose prompt was edited while it waited changed in its recipe only', async () => {
     const { session, idle, a, b } = await chained()
     session.generate([a, b])
