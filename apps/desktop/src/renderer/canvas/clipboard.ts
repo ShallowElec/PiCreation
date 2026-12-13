@@ -5,8 +5,8 @@
  * The text can be pasted anywhere, so its models are named by hash or name, not by path (`pathFreeChanges`).
  */
 import type { ProjectDocument } from '@picreation/core'
-import { pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
-import { ASSET_ID, promptSource, readImage, runRecipe } from '@picreation/kernel/shared/image'
+import { choicesNamed, pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
+import { ASSET_ID, promptSource, readImage, runRecipe, type Offering } from '@picreation/kernel/shared/image'
 import type { Point, Rect } from './camera'
 import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
 
@@ -39,6 +39,17 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, project: strin
       .filter((e) => chosen.has(e.from.node) && chosen.has(e.to.node))
       .map((e) => ({ from: e.from.node, to: e.to.node, port: e.to.port, fromPort: e.from.port })),
   }
+}
+
+/**
+ * The copied pictures with each edit step model and ControlNet that the copy named by its file's name alone named again
+ * as the choice of `info` of that name (`choicesNamed`), so a paste on the machine of the copy keeps them.
+ */
+export function namedHere(nodes: Copied['nodes'], info: Offering, fields: StepFields): Copied['nodes'] {
+  return nodes.map((n) => {
+    const p = readImage({ id: n.key, type: n.type, position: n.position, params: n.params as never })
+    return p ? { ...n, params: { ...n.params, ...choicesNamed(p, info, fields) } } : n
+  })
 }
 
 /** The clipboard's text as copied pictures, or null when it is anything else. */

@@ -1930,6 +1930,43 @@ describe('Session.fillRefs', () => {
     expect(readImage(session.bus.document.nodes[id])?.recipe).toMatchObject({ model: diffusers.id, refs: [] })
   })
 
+  it('names a step model and a ControlNet an export named by their files’ names as the choices here, once every backend has reported', async () => {
+    const u2net = '/models/rembg/u2net.onnx'
+    const depth = 'path:/models/cn/depth.safetensors'
+    const field = { type: 'model', title: '模型', task: 'remove-background' }
+    let starting = true
+    const { session, create } = await open(APP_NODE_TYPES, {
+      ...backends,
+      starting: () => starting,
+      steps: { ...stepsOf(), contribution: () => ({ name: '抠图', settings: { model: field } }) as unknown as EditStepContribution },
+    })
+    const here: Offering = {
+      capabilities: ['text-to-image'],
+      ...none,
+      models: [
+        { ...choice('local:base', 'base'), tiers: [], backend: 'local' },
+        { id: u2net, name: 'U2Net', tiers: [], backend: 'local', capabilities: ['remove-background'] },
+      ],
+      backends: [{ id: 'local', offers: { ...none, controls: [{ id: depth, name: 'Depth', kinds: ['depth'] }] } }],
+    }
+    const { recipe, ...rest } = params({ model: 'local:base' })
+    if (!recipe) throw new Error('no recipe')
+    const id = create({
+      ...rest,
+      recipe: { ...recipe, control: { ...recipe.control, adapter: 'depth' } },
+      steps: [{ id: 's', on: true, kind: FREE, version: 1, settings: { model: 'u2net.onnx' } }],
+    })
+    const named = () => {
+      const p = readImage(session.bus.document.nodes[id])
+      return [p?.steps[0]?.settings['model'], p?.recipe?.control.adapter]
+    }
+    session.fillRefs(here, downloaded)
+    expect(named()).toEqual(['u2net.onnx', 'depth'])
+    starting = false
+    session.fillRefs(here, downloaded)
+    expect(named()).toEqual([u2net, depth])
+  })
+
   it('leaves a picture without refs as it is, though a backend offers a model of its name', async () => {
     const { session, create } = await open()
     const id = create(params({ model: 'base' }))

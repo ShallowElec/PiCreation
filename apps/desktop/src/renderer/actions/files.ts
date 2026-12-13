@@ -1,6 +1,7 @@
 /** Files and folders the user chooses or is handed: projects, plugins, recipe files, and pictures for other apps. */
 import { readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import { assetUrl } from '@picreation/kernel/shared/api'
+import { choicesNamed } from '@picreation/kernel/shared/exported'
 import { importRecipes, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
 import { api, uploadPluginArchive } from '../bridge'
 import { stepFieldsOf } from '../registry'
@@ -90,7 +91,8 @@ function chooseFile(accept: string): Promise<File | null> {
 
 /**
  * Adds the pictures of a recipe file's `text` centred on `at`, not made yet, with the lines among them, as one undo
- * step. A model the backend does not have is kept and shows as unavailable on its picture. Returns the new pictures' ids.
+ * step. A model the backend does not have is kept and shows as unavailable on its picture; a step model or ControlNet the
+ * file names by its file's name is the choice of that name here (`choicesNamed`). Returns the new pictures' ids.
  */
 export async function pasteRecipes(store: Store, text: string, at: { x: number; y: number }): Promise<string[]> {
   const plan = importRecipes(text, at)
@@ -98,7 +100,9 @@ export async function pasteRecipes(store: Store, text: string, at: { x: number; 
     toast(plan)
     return []
   }
-  const outcome = await send('canvas.paste', plan)
+  const fields = stepFieldsOf(store.state.contributions.entries)
+  const nodes = plan.nodes.map((n) => ({ ...n, params: { ...n.params, ...choicesNamed(n.params, store.state.backend, fields) } }))
+  const outcome = await send('canvas.paste', { ...plan, nodes })
   if (!outcome.ok) return []
   const models = new Set(store.state.backend.models.map((m) => m.id))
   const missing = plan.nodes.filter((n) => n.params.recipe && !models.has(n.params.recipe.model)).length

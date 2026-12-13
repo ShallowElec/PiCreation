@@ -3,7 +3,7 @@ import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
-import { assetsOf, copy, placed, type Copied } from './clipboard'
+import { assetsOf, copy, namedHere, placed, type Copied } from './clipboard'
 import { intersects } from './geometry'
 
 const file = (c: string, ext = 'png') => `${c.repeat(64)}.${ext}`
@@ -79,16 +79,19 @@ describe('a copied picture’s models', () => {
   const sha256 = 'c'.repeat(64)
   const model = `path:${home}/models/juggernaut-xl.safetensors`
   const lora = `path:${home}/loras/ink.safetensors`
-  const remove = { kind: 'acme.steps:remove', version: 1, settings: { model: `${home}/rembg/u2net.onnx` } }
+  const step = `${home}/rembg/u2net.onnx`
+  const control = 'C:\\Users\\zoe7\\cn\\depth.safetensors'
+  const remove = { kind: 'acme.steps:remove', version: 1, settings: { model: step } }
   const fields = () => ({ settings: { model: { type: 'model' as const, title: '模型', task: 'remove-background' } } })
 
-  /** A picture whose model only its result’s provenance knows the hash of, with a LoRA, a grid axis and a step that are paths. */
+  /**
+   * A picture whose model only its result’s provenance knows the hash of, with a LoRA, a ControlNet, a grid axis and a
+   * step that are paths.
+   */
   function pathed(): ProjectDocument {
     const backend = { models: [], runsOn: {}, backends: [] } as unknown as BackendInfo
-    const recipe = {
-      ...defaultRecipe({ model, tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔'),
-      loras: [{ id: lora, strength: 1 }],
-    }
+    const made = defaultRecipe({ model, tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
+    const recipe = { ...made, loras: [{ id: lora, strength: 1 }], control: { ...made.control, adapter: control } }
     const provenance = {
       app: '1.0.0',
       backend: { id: 'b', plugin: 'acme.b', version: '1.0.0' },
@@ -117,6 +120,18 @@ describe('a copied picture’s models', () => {
 
   it('leave its step outputs current', () => {
     expect(stepChain(copiedParams()).map((link) => link.fresh)).toEqual([true])
+  })
+
+  it('come back, pasted on the machine they were copied on, to the step model and ControlNet they were', () => {
+    const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [{ id: control, name: 'Depth', kinds: ['depth'] }] }
+    const here = {
+      models: [{ id: step, name: 'U2Net', tiers: [], backend: 'b', capabilities: ['remove-background'] }],
+      runsOn: {},
+      backends: [{ id: 'b', name: 'B', plugin: 'acme.b', ready: true, offers }],
+    } as unknown as BackendInfo
+    const pasted = namedHere(copy(pathed(), ['p'], '/here', fields)?.nodes ?? [], here, fields)[0]?.params as ImageParams
+    expect([pasted.steps[0]?.settings['model'], pasted.recipe?.control.adapter]).toEqual([step, control])
+    expect(stepChain(pasted).map((link) => link.fresh)).toEqual([true])
   })
 })
 

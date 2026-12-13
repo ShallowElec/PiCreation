@@ -43,7 +43,7 @@ import {
   type Recipe,
   type Result,
 } from './shared/image'
-import { exportedMade } from './shared/exported'
+import { choicesNamed, exportedMade } from './shared/exported'
 import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
 import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
@@ -344,9 +344,16 @@ export class Session {
   /**
    * Puts in place, in each picture's recipe, the refs a choice of the backends `info` now answers to, as once the file
    * a reproduced or imported picture was waiting on has downloaded. It is the app's doing, not a step to undo. A picture
-   * with no refs is left as it is, and so is a model picked since.
+   * with no refs is left as it is, and so is a model picked since. A step's model and a ControlNet that an export named
+   * by its file's name alone, which no ref stands for, are named as the choice of that name (`choicesNamed`), once every
+   * backend has reported: the name may be the id of a choice a backend still starting offers, and it cannot be undone.
    */
   fillRefs(info: Offering, models: ModelEntry[]): void {
+    for (const [id, node] of this.#backends.starting() ? [] : Object.entries(this.bus.document.nodes)) {
+      const p = readImage(node)
+      const changed = p && choicesNamed(p, info, (kind) => this.#backends.steps.contribution(kind))
+      if (changed && Object.keys(changed).length) this.#system(id, changed)
+    }
     for (const [id, node] of Object.entries(this.bus.document.nodes)) {
       const recipe = readImage(node)?.recipe
       if (!recipe?.refs.length) continue

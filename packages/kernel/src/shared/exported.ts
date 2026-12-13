@@ -4,11 +4,13 @@
  * never by a path: a recipe passed on from one machine tells nothing of its folders or its user's name. The project
  * keeps its own ids. A path id is no file the library has hashed, as the kernel renames an id to the hash once the
  * library has one (`Session.renameModels`), so the picture's refs and provenance are all there is to know of its hash.
- * The importer finds each by hash, then by name (`applyRefs`).
+ * The importer finds each by hash, then by name (`applyRefs`); a step's model and a ControlNet, which no ref stands for,
+ * by name (`choicesNamed`).
  */
-import { assetFields, type EditStepContribution } from '@picreation/plugin-api'
-import type { ImageParams, Provenance, Recipe } from './image'
-import { pathFree, pathFreeRecipe, type FileFacts } from './models'
+import { assetFields, type Choice, type EditStepContribution } from '@picreation/plugin-api'
+import { capabilitiesOf, offersFor, type GridAxis, type ImageParams, type Offering, type Provenance, type Recipe } from './image'
+import { pathFree, pathFreeRecipe, pathIn, type ChoiceKind, type FileFacts } from './models'
+import { namesOf } from './refs'
 import { withoutFiles, type Step, type StepCallRecord } from './steps'
 
 /** What an edit step of `kind` declares of its settings; none for a kind no plugin found declares. */
@@ -66,33 +68,42 @@ export function exportedMade<P extends Pick<Provenance, 'models'>>(
   }
 }
 
+/** How a picture's models are named anew, kind by kind; each leaves what it does not change as it is. */
+interface Renaming {
+  recipe(r: Recipe): Recipe
+  /** A step's settings, as a step of `kind` declares them. */
+  settings(kind: string, settings: StepCallRecord['settings']): StepCallRecord['settings']
+  provenance?(models: Provenance['models']): Provenance['models']
+  axis?(a: GridAxis): GridAxis
+}
+
 /**
- * The fields of picture `p` that hold a path, path-free: its recipe, its results' recipes and provenance, its edit
- * steps' settings and their outputs', and its grid axes. Each is freed alike, so a result or an output current before
- * stays current. A painted mask stays: the clipboard brings a picture's files along when pasted into another project.
+ * The fields of picture `p` that `renaming` changes: its recipe, its results' recipes and provenance, its edit steps'
+ * settings and their outputs', and its grid axes. Each is renamed alike, so a result or an output current before stays
+ * current.
  */
-export function pathFreeChanges(p: ImageParams, fields: StepFields): Partial<ImageParams> {
-  const recipe = p.recipe && pathFreeRecipe(p.recipe, p)
+function renamedFields(p: ImageParams, renaming: Renaming): Partial<ImageParams> {
+  const recipe = p.recipe && renaming.recipe(p.recipe)
   const results = p.results.map((r) => {
     if (!r.made) return r
-    const made = pathFreeRecipe(r.made.recipe, p)
-    const models = r.made.provenance && freeModels(r.made.provenance.models, p)
+    const made = renaming.recipe(r.made.recipe)
+    const models = r.made.provenance && (renaming.provenance?.(r.made.provenance.models) ?? r.made.provenance.models)
     if (made === r.made.recipe && models === r.made.provenance?.models) return r
     const provenance = r.made.provenance && models ? { ...r.made.provenance, models } : undefined
     return { ...r, made: { ...r.made, recipe: made, ...(provenance ? { provenance } : {}) } }
   })
-  const steps = p.steps.map((step) => freeCall(step, fields, p))
+  const call = <C extends StepCallRecord>(c: C): C => {
+    const settings = renaming.settings(c.kind, c.settings)
+    return settings === c.settings ? c : { ...c, settings }
+  }
+  const steps = p.steps.map(call)
   const outputs = Object.fromEntries(
     Object.entries(p.outputs).map(([step, o]) => {
-      const call = freeCall(o.made.step, fields, p)
-      return [step, call === o.made.step ? o : { ...o, made: { ...o.made, step: call } }]
+      const made = call(o.made.step)
+      return [step, made === o.made.step ? o : { ...o, made: { ...o.made, step: made } }]
     }),
   )
-  const gridAxes = p.gridAxes?.map((a) => {
-    if (a.kind !== 'lora') return a
-    const id = pathFree('lora', a.id, p)
-    return id === a.id ? a : { ...a, id }
-  })
+  const gridAxes = renaming.axis && p.gridAxes?.map(renaming.axis)
   return {
     ...(recipe !== p.recipe ? { recipe } : {}),
     ...(results.some((r, i) => r !== p.results[i]) ? { results } : {}),
@@ -100,4 +111,60 @@ export function pathFreeChanges(p: ImageParams, fields: StepFields): Partial<Ima
     ...(Object.entries(outputs).some(([step, o]) => o !== p.outputs[step]) ? { outputs } : {}),
     ...(gridAxes?.some((a, i) => a !== p.gridAxes?.[i]) ? { gridAxes } : {}),
   }
+}
+
+/**
+ * The fields of picture `p` that hold a path, path-free (`renamedFields`). A painted mask stays: the clipboard brings a
+ * picture's files along when pasted into another project.
+ */
+export function pathFreeChanges(p: ImageParams, fields: StepFields): Partial<ImageParams> {
+  return renamedFields(p, {
+    recipe: (r) => pathFreeRecipe(r, p),
+    settings: (kind, settings) => freeSettings(settings, fields(kind), p),
+    provenance: (models) => freeModels(models, p),
+    axis: (a) => {
+      if (a.kind !== 'lora') return a
+      const id = pathFree('lora', a.id, p)
+      return id === a.id ? a : { ...a, id }
+    },
+  })
+}
+
+/** A picture that knows no file's hash: what `pathFree` names a choice's own id by. */
+const UNKNOWN: FileFacts = { recipe: null, results: [] }
+
+/**
+ * The fields of picture `p` whose edit step models and ControlNets name a file by its name alone, as what leaves a
+ * project names one it knows no hash of (`pathFree`), named as the choice of `info` that goes by that name: no ref
+ * stands for either, so they are found as the picture comes in, pasted, imported or opened. A step model is looked for
+ * among the models that do its field's task, a ControlNet among what the backend of its recipe's model offers, or every
+ * backend while that model is none here. One no choice answers to keeps its name, so the picture shows what it lacks.
+ */
+export function choicesNamed(p: ImageParams, info: Offering, fields: StepFields): Partial<ImageParams> {
+  const named = (kind: ChoiceKind, id: string, choices: readonly Choice[]) => {
+    if (!id || pathIn(id) || choices.some((c) => c.id === id)) return id
+    return choices.find((c) => namesOf(c).includes(id) || pathFree(kind, c.id, UNKNOWN) === id)?.id ?? id
+  }
+  // A model named by its name alone is no choice here until its ref is put in place, so it has no backend yet.
+  const controlsFor = (model: string) =>
+    'backends' in info && !info.models.some((m) => m.id === model)
+      ? info.backends.flatMap((b) => b.offers.controls)
+      : offersFor(info, model).controls
+  return renamedFields(p, {
+    recipe: (r) => {
+      const adapter = named('control', r.control.adapter, controlsFor(r.model))
+      return adapter === r.control.adapter ? r : { ...r, control: { ...r.control, adapter } }
+    },
+    settings: (kind, settings) => {
+      let now = settings
+      for (const [key, field] of Object.entries(fields(kind)?.settings ?? {})) {
+        const id = settings[key]
+        if (field.type !== 'model' || typeof id !== 'string' || info.models.some((m) => m.id === id)) continue
+        const able = info.models.filter((m) => capabilitiesOf(info, m.id).includes(field.task))
+        const found = named('model', id, able)
+        if (found !== id) now = { ...now, [key]: found }
+      }
+      return now
+    },
+  })
 }

@@ -15,7 +15,7 @@ export interface Resolved {
 }
 
 /** The names a choice goes by: its id, its name, and its file's without folder or extension. */
-const namesOf = (c: Choice) => [c.id, c.name, ...(c.file ? [c.file.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '')] : [])]
+export const namesOf = (c: Choice) => [c.id, c.name, ...(c.file ? [c.file.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '')] : [])]
 /** A name loosely: case, separators and a file extension do not count. */
 const loose = (name: string) =>
   name
