@@ -9,6 +9,7 @@ import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { DownloadRequest, LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir, stat } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -129,7 +130,18 @@ import { registerReadTools } from './tools/read'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
-import { atMostEvery, listedByWorker, personPlugins, serverViews, sweepTakeovers, workerDispatch, workerRoutes } from './worker'
+import {
+  atMostEvery,
+  idsKey,
+  listedByWorker,
+  personPlugins,
+  serverViews,
+  sweepTakeovers,
+  withoutPaths,
+  workerDispatch,
+  workerNaming,
+  workerRoutes,
+} from './worker'
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
 import { DownloadRequests } from './workerRequests'
@@ -452,6 +464,20 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const workerClients = options.worker ? new WorkerClients(dataDir) : null
   // Its clients ask again what their people asked for once told the server's state changed.
   const requested = options.worker ? new DownloadRequests(join(dataDir, 'download-requests.json'), () => serverNews?.changed()) : null
+  // A worker's clients know a choice of no file by an id that holds none of its paths, the same after a restart.
+  const naming = options.worker ? workerNaming(await idsKey(dataDir)) : undefined
+  /**
+   * An engine's words as a worker tells them to its clients and its owner: every path cut to its name, and the folders
+   * whose names say whose they are (its owner's, its data, models, plugins and temp) to no name at all.
+   */
+  const told = (text: string) =>
+    withoutPaths(text, [
+      homedir(),
+      dataDir,
+      tmpdir(),
+      ...library.state().folders.map((folder) => folder.path),
+      ...plugins.workerPlugins().map((plugin) => plugin.dir),
+    ])
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files
     ? new WorkerJobs({
@@ -462,6 +488,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),
+        told,
         activity: () => {
           idle?.activity()
           serverNews?.changed()
@@ -549,16 +576,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // On a server a call that names no one is no one's, and signs in with no one's keys.
     options.principalHeader ? undefined : OWNER,
     (plugin, message) => logs.add(plugin, 'error', message),
+    naming,
   )
   const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
   /**
    * Each person's default model for new pictures follows its id as the backends' choices of where models run do
-   * (`Backends.current`).
+   * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedSettings`), once every backend
+   * has reported, as one still starting may offer it.
    */
   const renameDefaultModel = () => {
+    const server = !!options.principalHeader && !backends.starting()
     for (const account of persons.accounts()) {
       const chosen = persons.get(account).settings
-      const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id))
+      const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id), server)
       if (renamed === chosen) continue
       persons
         .patch(account, { settings: renamed })
@@ -640,6 +670,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (message) => logs.add('kernel', 'warn', message),
     contributions,
     (folder) => queue.pending(folder),
+    { folders: !clientOf },
   )
   const updates = new SiteUpdates({
     file: join(dataDir, 'site-updates.json'),
@@ -1307,6 +1338,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               views: servedViews,
               persons: personsNow,
               floor: options.worker ? (options.diskFloor ?? 0) : 0,
+              told,
               state: () => ({
                 backend: listedByWorker(backends.info(OWNER), library.list()),
                 models: { ...library.state(), updates: updates.current() },
@@ -1481,6 +1513,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   backends.remember({
     get: (account) => persons.get(account).runsOn ?? {},
     save: (account, runsOn) => persons.patch(account, { runsOn }),
+    ...(options.principalHeader ? { pathFree: true } : {}),
   })
   if (folder) workspace.projects = folder
   // A worker has no project to open, and runs on no machine but its own.

@@ -22,7 +22,7 @@ const result = (change: Partial<Recipe> = {}, seed = 7, inputs: Input[] = [input
   height: 512,
   made: { recipe: { ...base, ...change }, inputs, seed },
 })
-const names = { model: (r: Recipe) => `模型 ${r.model}`, node: (id: string) => `图 ${id}` }
+const names = { model: (r: Recipe) => `模型 ${r.model}`, vae: (r: Recipe) => r.vae || '模型自带', node: (id: string) => `图 ${id}` }
 
 it.each<[string, Result, string[]]>([
   ['another result of the same run differs only in its seed', result({}, 8), ['种子：8 → 7']],

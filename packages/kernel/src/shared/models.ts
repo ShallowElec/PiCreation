@@ -2,7 +2,7 @@
 import type { Capability, Choice, DownloadState, ModelEntry, ModelFormat, ModelKind, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendInfo, BackendModel } from './api'
-import type { Recipe } from './image'
+import type { ImageParams, Recipe } from './image'
 
 /** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
 export const MODEL_FORMATS: Record<string, Exclude<ModelFormat, 'folder'>> = {
@@ -93,14 +93,57 @@ export function formerRefs(backend: string, cloud: boolean, choice: Choice, mode
   return [choice.id, ...paths.map((p) => `path:${p}`), ...(cloud ? [cloudModelId(backend, choice.id)] : [])]
 }
 
-/** The id recipes name a model or LoRA by now, for an id one may have named it by before; undefined when none is known. */
-export type CurrentIds = (kind: 'model' | 'lora', id: string) => string | undefined
+/** The kinds of a backend's choices that recipes name by `modelRef`, as a result's provenance lists them. */
+export type ChoiceKind = 'model' | 'lora' | 'vae' | 'control'
 
-/** `r` with its model and LoRAs named by the ids `current` gives them; `r` itself when every id in it is current. */
+/** The id recipes name a model, LoRA, VAE or ControlNet by now, for an id one may have named it by before; undefined when none is known. */
+export type CurrentIds = (kind: ChoiceKind, id: string) => string | undefined
+
+/**
+ * `r` with its model, LoRAs, VAE and ControlNet named by the ids `current` gives them; `r` itself when every id in it
+ * is current. A VAE or ControlNet of '' is the model's own, or the backend's first, and stays ''.
+ */
 export function renamedRecipe(r: Recipe, current: CurrentIds): Recipe {
-  const model = (r.model && current('model', r.model)) || r.model
-  const loras = r.loras.map((l) => ({ ...l, id: current('lora', l.id) ?? l.id }))
-  return model === r.model && loras.every((l, i) => l.id === r.loras[i]?.id) ? r : { ...r, model, loras }
+  const now = (kind: ChoiceKind, id: string) => (id && current(kind, id)) || id
+  const model = now('model', r.model)
+  const loras = r.loras.map((l) => ({ ...l, id: now('lora', l.id) }))
+  const vae = now('vae', r.vae)
+  const adapter = now('control', r.control.adapter)
+  if (model === r.model && loras.every((l, i) => l.id === r.loras[i]?.id) && vae === r.vae && adapter === r.control.adapter) return r
+  return { ...r, model, loras, vae, control: adapter === r.control.adapter ? r.control : { ...r.control, adapter } }
+}
+
+/** A path on a machine: POSIX, in the home folder, on a Windows drive, or on a share. */
+const ABSOLUTE = /^(?:\/(?!\/)|~[\\/]|[A-Za-z]:[\\/]|\\\\)/
+/** An id that names a path after a prefix of its own, such as ComfyUI's `workflow:/home/…/flux.json`. */
+const PREFIXED = /^([A-Za-z][\w+.-]*:)(.*)$/s
+
+/** The path `value` holds, alone or after an id's prefix of its own, with that prefix; undefined when it holds none. */
+export function pathIn(value: string): { prefix: string; path: string } | undefined {
+  if (ABSOLUTE.test(value)) return { prefix: '', path: value }
+  const [, prefix = '', rest = ''] = PREFIXED.exec(value) ?? []
+  return ABSOLUTE.test(rest) ? { prefix, path: rest } : undefined
+}
+
+/**
+ * What picture `p` can name a model, LoRA, VAE or ControlNet of id `id` by without the path the id holds: the library's
+ * id of its file when the picture knows the file's hash, from a ref of the file's name or from a result whose provenance
+ * lists that id; else the file's name without a model file's or a workflow's extension, as an import names a model it
+ * cannot find. An id that holds no path is `id` itself.
+ */
+export function pathFree(kind: ChoiceKind, id: string, p: Pick<ImageParams, 'recipe' | 'results'>): string {
+  const held = pathIn(id)
+  if (!held) return id
+  const file = held.path.split(/[\\/]/).findLast((part) => part !== '') ?? ''
+  // Only a model file's or a workflow's extension: a folder's name, such as `FLUX.1-dev`, may hold a dot of its own.
+  const dot = file.lastIndexOf('.')
+  const extension = dot > 0 ? file.slice(dot).toLowerCase() : ''
+  const name = Object.hasOwn(MODEL_FORMATS, extension) || extension === '.json' ? file.slice(0, dot) : file
+  const recipes = [p.recipe, ...p.results.map((r) => r.made?.recipe)].filter((r) => r !== null && r !== undefined)
+  const sha256 =
+    recipes.flatMap((r) => r.refs).find((r) => r.kind === kind && (r.name === name || r.name === file) && r.sha256)?.sha256 ??
+    p.results.flatMap((r) => r.made?.provenance?.models ?? []).find((m) => m.kind === kind && m.id === id && m.sha256)?.sha256
+  return sha256 ? `sha256:${sha256}` : name
 }
 
 /** The SHA-256 a model id names, when it is a library entry's id of a hashed file. */

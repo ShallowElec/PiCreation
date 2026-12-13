@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -32,6 +33,7 @@ import {
 import { libraryModels } from './modelQuery'
 import { ProviderHealth } from './providerHealth'
 import { RequestFolders } from './requestFolders'
+import { workerNaming } from './worker'
 
 let requests: RequestFolders
 beforeAll(async () => {
@@ -1172,6 +1174,148 @@ describe('Backends', () => {
       expect(backends.provenance(queued)?.models.map((m) => `${m.id} ${m.name}`)).toEqual([`${SDXL} SDXL`, `${INK} Ink`])
     })
 
+    const VAE = `sha256:${'c'.repeat(64)}`
+    const DEPTH = `sha256:${'d'.repeat(64)}`
+    it.each([
+      ['vae', VAE, '/models/vae/fix.safetensors', { vae: VAE }, { vae: '/models/vae/fix.safetensors' }],
+      [
+        'control',
+        DEPTH,
+        '/models/controlnet/depth.safetensors',
+        { control: { ...recipe.control, adapter: DEPTH } },
+        { control: expect.objectContaining({ adapter: '/models/controlnet/depth.safetensors' }) },
+      ],
+    ] as const)('lists a hashed %s file by its entry and runs it as its backend names it', async (kind, id, path, asked, sent) => {
+      const generate = vi.fn(async (_backend: string, request: GenerateRequest) => ({
+        outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }],
+      }))
+      const backends = new Backends(
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+      )
+      backends.attach([{ id: 'diffusers', name: 'Diffusers', plugin: 'diffusers', version: '1.0.0' }], {
+        generate,
+      } as unknown as BackendCalls)
+      backends.libraryModels([...library, entry(id, path, kind)])
+      backends.catalog('diffusers', {
+        ...empty,
+        ready: true,
+        models: [{ id: named.diffusers.model, name: 'SDXL', tiers: [], file: '/models/sdxl.safetensors' }],
+        loras: [],
+        vaes: [{ id: '/models/vae/fix.safetensors', name: 'fix', file: '/models/vae/fix.safetensors' }],
+        controls: [
+          { id: '/models/controlnet/depth.safetensors', name: 'depth', kinds: ['depth'], file: '/models/controlnet/depth.safetensors' },
+        ],
+      })
+      const offers = backends.info(OWNER).backends[0]?.offers
+      expect((kind === 'vae' ? offers?.vaes : offers?.controls)?.map((c) => c.id)).toEqual([id])
+      const hooks = {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      }
+      await backends.runner(files).generate(job([input('control', 'c.png')], { model: SDXL, count: 1, ...asked }), hooks)
+      expect(generate).toHaveBeenCalledWith('diffusers', expect.objectContaining(sent), expect.anything())
+    })
+
+    it('shows the pipeline each hashed file its request uses under the id that request names it by', async () => {
+      const backends = new Backends(
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+      )
+      backends.attach([{ id: 'diffusers', name: 'Diffusers', plugin: 'diffusers', version: '1.0.0' }], {
+        describe: async () => null,
+      } as unknown as BackendCalls)
+      backends.libraryModels([
+        ...library,
+        entry(VAE, '/models/vae/fix.safetensors', 'vae'),
+        entry(DEPTH, '/models/controlnet/depth.safetensors', 'control'),
+      ])
+      backends.catalog('diffusers', {
+        ...empty,
+        ready: true,
+        models: [{ id: named.diffusers.model, name: 'SDXL', tiers: [], file: '/models/sdxl.safetensors' }],
+        loras: [{ id: named.diffusers.lora, name: 'Ink', file: '/models/loras/ink.safetensors' }],
+        vaes: [{ id: '/models/vae/fix.safetensors', name: 'fix', file: '/models/vae/fix.safetensors' }],
+        controls: [
+          { id: '/models/controlnet/depth.safetensors', name: 'depth', kinds: ['depth'], file: '/models/controlnet/depth.safetensors' },
+        ],
+      })
+      const info = await backends.pipeline(
+        job([input('control', 'c.png')], {
+          model: SDXL,
+          loras: [{ id: INK, strength: 0.5 }],
+          vae: VAE,
+          control: { ...recipe.control, adapter: DEPTH },
+        }),
+        files,
+      )
+      const { request } = info
+      const shown = (kind: string, id: string | undefined) => info.models.find((m) => m.kind === kind && m.id === id)?.name
+      expect([
+        shown('model', request.model),
+        shown('lora', request.loras[0]?.id),
+        shown('vae', request.vae),
+        shown('control', request.control?.adapter),
+      ]).toEqual(['SDXL', 'Ink', 'fix', 'depth'])
+    })
+
+    describe('a workflow, a choice of no file whose id holds a path', () => {
+      const FLOW = 'workflow:/w/flows/a.json'
+      const generate = vi.fn(async (_backend: string, request: GenerateRequest) => ({
+        outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }],
+      }))
+      /** Backends with ComfyUI offering the workflow, naming choices as `naming` does. */
+      const offering = (naming?: (backend: string, id: string) => string) => {
+        const backends = new Backends(
+          () => ({ fields: [], values: {} }),
+          () => undefined,
+          requests,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          naming,
+        )
+        backends.attach([{ id: 'comfyui', name: 'ComfyUI', plugin: 'comfyui', version: '1.0.0' }], { generate } as unknown as BackendCalls)
+        backends.catalog('comfyui', { ...empty, ready: true, loras: [], models: [{ id: FLOW, name: 'a', tiers: [] }] })
+        return backends
+      }
+      const listed = (backends: Backends) => backends.info(OWNER).models.map((m) => m.id)
+
+      it('is listed by a worker under an id of its key, the same with that key and another with another', () => {
+        const key = randomBytes(32)
+        const [once, again, other] = [key, Buffer.from(key), randomBytes(32)].map((k) => listed(offering(workerNaming(k)))[0])
+        expect(once).toMatch(/^worker:[0-9a-f]{24}$/)
+        expect([again, other === once]).toEqual([once, false])
+      })
+
+      it.each([
+        ['the id it is listed by', (b: Backends) => listed(b)[0] ?? ''],
+        ['its own id, as a recipe made before did', () => FLOW],
+      ])('reaches the backend as its own id from a run naming %s', async (_, asked) => {
+        generate.mockClear()
+        const backends = offering(workerNaming(randomBytes(32)))
+        const hooks = {
+          signal: new AbortController().signal,
+          progress: () => {},
+          preview: () => {},
+          submitted: () => {},
+          made: async () => {},
+        }
+        await backends.runner(files).generate(job([], { model: asked(backends), count: 1 }), hooks)
+        expect(generate).toHaveBeenCalledWith('comfyui', expect.objectContaining({ model: FLOW }), expect.anything())
+      })
+
+      it('keeps its own id on a kernel that is no worker', () => {
+        expect(listed(offering())).toEqual([FLOW])
+      })
+    })
+
     it('moves where a model runs, chosen under the id a backend gave it, to its entry, and keeps that', () => {
       const { backends, save } = three()
       expect(backends.info(OWNER).runsOn).toEqual({ [SDXL]: 'comfyui' })
@@ -1662,6 +1806,45 @@ describe('each person’s keys and choices', () => {
     const call = (account: string): TaskCall => ({ task: 'remove-background', recipe, width: 64, height: 64, account })
     const [a, b] = [await backends.checkTask(call('a')), await backends.checkTask(call('b'))]
     expect([a.ok, b.ok]).toEqual([true, false])
+  })
+
+  it.each([
+    ['drops on a server’s kernel', true, {}],
+    ['keeps on a single-user kernel', false, { 'workflow:/x/a.json': 'b@server' }],
+  ])('%s a person’s choice of where a model runs whose id holds a path no backend knows', (_, pathFree, runsOn) => {
+    const { backends } = server({}, [M])
+    const saved = new Map<string, Record<string, string>>([['a', { 'workflow:/x/a.json': 'b@server' }]])
+    backends.remember({
+      get: (account) => saved.get(account) ?? {},
+      save: async (account, choices) => void saved.set(account, choices),
+      pathFree,
+    })
+    backends.info('a')
+    backends.catalog('cloud', offering(true, [M]))
+    expect([backends.info('a').runsOn, saved.get('a')]).toEqual([runsOn, runsOn])
+  })
+
+  it('keeps on a server’s kernel a person’s choice of where a model runs whose id holds a path until every backend has reported', () => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+      undefined,
+      () => 'notify',
+      undefined,
+    )
+    backends.attach(
+      [
+        { id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' },
+        { id: 'local', name: '本机', plugin: 'l', version: '1.0.0' },
+      ],
+      {} as BackendCalls,
+    )
+    backends.remember({ get: () => ({ 'workflow:/x/a.json': 'local' }), save: async () => undefined, pathFree: true })
+    backends.catalog('cloud', offering(true, [M]))
+    const whileStarting = backends.info('a').runsOn
+    backends.catalog('local', offering(false, []))
+    expect([whileStarting, backends.info('a').runsOn]).toEqual([{ 'workflow:/x/a.json': 'local' }, {}])
   })
 
   it('keeps where one person runs a model apart from where another does', async () => {

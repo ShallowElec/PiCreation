@@ -22,14 +22,16 @@ import {
   runRecipe,
   stepChain,
   sumCosts,
+  type GridAxis,
   type ImageParams,
   type Input,
   type Offering,
   type Provenance,
   type Recipe,
+  type RecipeRef,
   type Result,
 } from './shared/image'
-import { refHash, renamedRecipe, type CurrentIds } from './shared/models'
+import { pathFree, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
 import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
@@ -66,6 +68,36 @@ function spentOn(results: Result[]): Cost | undefined {
 /** `job` for `account`, whose keys it signs in with, when one is named. */
 const forAccount = (job: Job, account: string | undefined): Job => (account === undefined ? job : { ...job, account })
 
+/**
+ * `r` of picture `p` with each model, LoRA, VAE and ControlNet that `known` does not know and whose id holds a path named
+ * without it (`pathFree`); `r` itself when none is. One the picture knows no hash of comes to a name alone, and reads as
+ * an import names a file it cannot find: the model by that name with a ref of it, a LoRA or VAE as a ref alone, which
+ * `applyRefs` puts in place once a backend offers it. A ControlNet has no ref and keeps the name.
+ */
+function pathFreeRecipe(r: Recipe, p: ImageParams, known: CurrentIds): Recipe {
+  const free = (kind: ChoiceKind, id: string) => (id && known(kind, id) === undefined ? pathFree(kind, id, p) : id)
+  const refs = [...r.refs]
+  /** Whether `id`, which `was` is now named, is a name alone, which a ref of `kind` then stands for. */
+  const toRef = (kind: RecipeRef['kind'], was: string, id: string, strength?: number) => {
+    if (id === was || refHash(id) !== undefined) return false
+    if (!refs.some((ref) => ref.kind === kind && ref.name === id))
+      refs.push({ kind, name: id, ...(strength === undefined ? {} : { strength }) })
+    return true
+  }
+  const model = free('model', r.model)
+  const loras = r.loras.flatMap((l) => {
+    const id = free('lora', l.id)
+    return toRef('lora', l.id, id, l.strength) ? [] : [id === l.id ? l : { ...l, id }]
+  })
+  const vae = free('vae', r.vae)
+  const adapter = free('control', r.control.adapter)
+  const same = loras.length === r.loras.length && loras.every((l, i) => l === r.loras[i])
+  if (same && model === r.model && vae === r.vae && adapter === r.control.adapter) return r
+  toRef('model', r.model, model)
+  const control = adapter === r.control.adapter ? r.control : { ...r.control, adapter }
+  return { ...r, model, loras, vae: toRef('vae', r.vae, vae) ? '' : vae, control, refs }
+}
+
 /** `kept`'s job as it runs: for the account that started it, which is kept once with the run, as its origin's. */
 const forRun = ({ job, origin }: KeptRun): Job => forAccount(job, origin?.account)
 
@@ -77,8 +109,10 @@ const forRun = ({ job, origin }: KeptRun): Job => forAccount(job, origin?.accoun
  */
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
-  /** The id a project names a model or LoRA by now, for one it may name it by from before; see Backends.current. */
+  /** The id a project names a model, LoRA, VAE or ControlNet by now, for one it may name it by from before; see Backends.current. */
   current: CurrentIds
+  /** Whether a backend has yet to report, so an id `current` does not know may still be one it offers; see Backends.starting. */
+  starting(): boolean
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
   priced(job: Job): boolean
   /** Why a run of `recipe` for `account` would not start, so it is refused before it is queued; see Backends.blocked. */
@@ -303,62 +337,78 @@ export class Session {
 
   /**
    * Names the models each picture uses by the ids `SessionBackends.current` gives for the ids they had: those of a
-   * project made while each backend named a file its own way, or before the library hashed the file. That is the model
-   * and LoRAs of its recipe and of the recipes and provenance its results were made with, and the models its edit steps
+   * project made while each backend named a file its own way, or before the library hashed the file. That is the model,
+   * LoRAs, VAE and ControlNet of its recipe and of the recipes and provenance its results were made with, and the models its edit steps
    * and their outputs name. An id no backend knows stays, so the recipe shows the model it needs. It is the app's doing,
    * not a step to undo, and changes nothing once every id is current. What was made changes with what it was made
    * from, so a picture or a step that was current stays current.
+   *
+   * A server's session keeps no path in the project, which every member who opens it is sent: an id no backend knows
+   * that holds one, from before the server's ids were path-free or from a project made on someone's own machine, is
+   * named as the picture knows its file instead (`pathFree`), its grid axes too. One that comes to a name alone then
+   * reads as an import names a file it cannot find (`pathFreeRecipe`), so the picture says what it lacks. That waits
+   * until every backend has reported: the id may be one a backend still starting offers, and it cannot be undone.
    */
   renameModels(): void {
-    const current: CurrentIds = (kind, id) => this.#backends.current(kind, id)
-    const named = (models: Provenance['models']): Provenance['models'] => {
+    const known: CurrentIds = (kind, id) => this.#backends.current(kind, id)
+    const named = (models: Provenance['models'], current: CurrentIds): Provenance['models'] => {
       const renamed = models.map((m) => {
-        const now = m.kind === 'model' || m.kind === 'lora' ? current(m.kind, m.id) : undefined
+        const now = current(m.kind, m.id)
         return now && now !== m.id ? { ...m, id: now } : m
       })
       return renamed.every((m, i) => m === models[i]) ? models : renamed
     }
+    const server = this.#accountNeeded && !this.#backends.starting()
     for (const [id, node] of Object.entries(this.bus.document.nodes)) {
       const p = readImage(node)
       if (!p) continue
-      const recipe = p.recipe && renamedRecipe(p.recipe, current)
+      const current: CurrentIds = server ? (kind, model) => known(kind, model) ?? pathFree(kind, model, p) : known
+      const renamed = (r: Recipe) => (server ? pathFreeRecipe(renamedRecipe(r, known), p, known) : renamedRecipe(r, known))
+      const recipe = p.recipe && renamed(p.recipe)
       const results = p.results.map((r) => {
         if (!r.made) return r
-        const made = renamedRecipe(r.made.recipe, current)
-        const models = r.made.provenance && named(r.made.provenance.models)
+        const made = renamed(r.made.recipe)
+        const models = r.made.provenance && named(r.made.provenance.models, current)
         if (made === r.made.recipe && models === r.made.provenance?.models) return r
         const provenance = r.made.provenance && models ? { ...r.made.provenance, models } : undefined
         return { ...r, made: { ...r.made, recipe: made, ...(provenance ? { provenance } : {}) } }
       })
       const steps = p.steps.map((step) => {
-        const settings = this.#renamedSettings(step.kind, step.settings)
+        const settings = this.#renamedSettings(step.kind, step.settings, current)
         return settings === step.settings ? step : { ...step, settings }
       })
       const outputs = Object.fromEntries(
         Object.entries(p.outputs).map(([step, o]) => {
-          const settings = this.#renamedSettings(o.made.step.kind, o.made.step.settings)
+          const settings = this.#renamedSettings(o.made.step.kind, o.made.step.settings, current)
           return [step, settings === o.made.step.settings ? o : { ...o, made: { ...o.made, step: { ...o.made.step, settings } } }]
         }),
       )
+      const axis = (a: GridAxis): GridAxis => {
+        if (a.kind !== 'lora') return a
+        const now = current('lora', a.id)
+        return now && now !== a.id ? { ...a, id: now } : a
+      }
+      const gridAxes = server ? p.gridAxes?.map(axis) : p.gridAxes
       const changed = {
         ...(recipe !== p.recipe ? { recipe } : {}),
         ...(results.some((r, i) => r !== p.results[i]) ? { results } : {}),
         ...(steps.some((s, i) => s !== p.steps[i]) ? { steps } : {}),
         ...(Object.entries(outputs).some(([step, o]) => o !== p.outputs[step]) ? { outputs } : {}),
+        ...(gridAxes?.some((a, i) => a !== p.gridAxes?.[i]) ? { gridAxes } : {}),
       }
       if (Object.keys(changed).length) this.#system(id, changed)
     }
   }
 
-  /** A step's `settings`, each model a model field names by an id it had before named by its id now; `settings` itself when none is. */
-  #renamedSettings(kind: string, settings: StepCallRecord['settings']): StepCallRecord['settings'] {
+  /** A step's `settings`, each model a model field names by an id it had before named by its id now (`current`); `settings` itself when none is. */
+  #renamedSettings(kind: string, settings: StepCallRecord['settings'], current: CurrentIds): StepCallRecord['settings'] {
     const fields = this.#backends.steps.contribution(kind)?.settings ?? {}
     let renamed = settings
     for (const [key, field] of Object.entries(fields)) {
       const id = settings[key]
       // '' leaves the model to the app.
       if (field.type !== 'model' || typeof id !== 'string' || !id) continue
-      const now = this.#backends.current('model', id)
+      const now = current('model', id)
       if (now && now !== id) renamed = { ...renamed, [key]: now }
     }
     return renamed
@@ -788,7 +838,10 @@ export class Session {
             const output = await this.#storeOutput(made, {
               input: from,
               // As the picture names its models now, which may have changed while it ran (`renameModels`).
-              step: { ...callOf(kept), settings: this.#renamedSettings(kept.kind, kept.settings) },
+              step: {
+                ...callOf(kept),
+                settings: this.#renamedSettings(kept.kind, kept.settings, (kind, id) => this.#backends.current(kind, id)),
+              },
               ...(spent[0] ? { cost: spent[0] } : {}),
               at: Date.now(),
             })

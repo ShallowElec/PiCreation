@@ -148,11 +148,11 @@ export async function takeLock(lock: string, shared: boolean): Promise<() => Pro
 }
 
 /**
- * Makes lock file `lock` say `text`, unless it is there; false when it is. It links `finished`, a file that says it, to
- * that name, so the lock is never seen half written. Where the file system has no links, it creates the lock only if it
+ * Makes file `lock` hold `text`, unless it is there; false when it is. It links `finished`, a file that holds it, to
+ * that name, so the file is never seen half written. Where the file system has no links, it creates the file only if it
  * is not there and writes it, so it is whole a moment later.
  */
-async function create(lock: string, finished: string, text: string): Promise<boolean> {
+export async function createWhole(lock: string, finished: string, text: string | Uint8Array): Promise<boolean> {
   try {
     await link(finished, lock)
     return true
@@ -178,7 +178,7 @@ async function create(lock: string, finished: string, text: string): Promise<boo
 async function hold(lock: string, finished: string, text: string, shared: boolean): Promise<void> {
   let waited = 0
   for (;;) {
-    if (await create(lock, finished, text)) {
+    if (await createWhole(lock, finished, text)) {
       held.add(lock)
       return
     }

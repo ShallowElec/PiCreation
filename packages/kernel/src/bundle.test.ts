@@ -532,6 +532,18 @@ describe('the models a bundle names', () => {
     expect(needed.map((m) => hasModel(m, info, []))).toEqual([false, true])
   })
 
+  it('records the library’s hash, name and sources of a model offered by its hash and no file, as on a server', async () => {
+    const ref = entry.id
+    const server: BackendInfo = {
+      ...info,
+      models: [{ id: ref, name: 'flux', sha256: entry.sha256, tiers: ['high'], backend: 'comfy', capabilities: [] }],
+    }
+    await picture({ recipe: { ...recipe('灯塔'), model: ref }, results: [] })
+    expect(neededModels((await kernel.session()).document, server, [entry])).toEqual([
+      expect.objectContaining({ ref, name: 'Flux Dev', sha256: entry.sha256, sources: [entry.source.url, entry.source.page] }),
+    ])
+  })
+
   it.each([
     ['a model', 'remote-model'],
     ['a LoRA', 'ink'],

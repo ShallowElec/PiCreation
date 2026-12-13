@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir, uptime } from 'node:os'
-import { dirname, join } from 'node:path'
+import { homedir, tmpdir, uptime } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Choice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
@@ -15,10 +15,14 @@ import { useProxy } from './download'
 import { GatewayLink } from './gatewayLink'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
-import type { BackendInfo, ServerInfo, Session } from './shared/api'
+import { extract } from './extract'
+import { isFor, isPersonChannel } from './personal'
+import { CHANNELS, EVENTS, type BackendInfo, type ServerInfo, type Session } from './shared/api'
+import { defaultRecipe, IMAGE, readImage } from './shared/image'
 import type { PendingAsk } from './shared/ask'
 import type { FirstRunInfo } from './shared/firstRun'
 import type { ModelDownloadResult, SiteStep } from './shared/sites'
+import type { ModelsPage, ModelsState } from './shared/models'
 import { ROLES, type Principal } from './shared/auth'
 import {
   ACCOUNT_HEADER,
@@ -34,12 +38,14 @@ import { API_VERSION } from '@picreation/plugin-api'
 import {
   atMostEvery,
   bootedAt,
+  idsKey,
   listedByWorker,
   lockWorker,
   personPlugins,
   publishWorker,
   sweepTakeovers,
   WORKER_PROTOCOL,
+  withoutPaths,
   workerRefusal,
 } from './worker'
 import { WorkerClients } from './workerClients'
@@ -51,8 +57,15 @@ vi.mock('sharp', () => {
   return { default: () => undefined }
 })
 
-// Lets a test hold a removal back, to run two workers' steps in a chosen order.
-const fs = vi.hoisted(() => ({ beforeRm: undefined as ((path: string) => Promise<void>) | undefined }))
+// Lets a test hold a removal back, to run two workers' steps in a chosen order, and stand in for a write or a link.
+const fs = vi.hoisted(() => ({
+  beforeRm: undefined as ((path: string) => Promise<void>) | undefined,
+  writeFile: undefined as
+    ((write: typeof FsPromises.writeFile, ...args: Parameters<typeof FsPromises.writeFile>) => Promise<void>) | undefined,
+  link: undefined as (() => Promise<void>) | undefined,
+  /** Why syncing the folder at this path fails. */
+  syncFails: undefined as { path: string; code: string } | undefined,
+}))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>()
   return {
@@ -60,6 +73,16 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     rm: async (...args: Parameters<typeof actual.rm>) => {
       await fs.beforeRm?.(String(args[0]))
       return actual.rm(...args)
+    },
+    writeFile: (...args: Parameters<typeof actual.writeFile>) =>
+      fs.writeFile ? fs.writeFile(actual.writeFile, ...args) : actual.writeFile(...args),
+    link: (...args: Parameters<typeof actual.link>) => (fs.link ? fs.link() : actual.link(...args)),
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args)
+      const fails = fs.syncFails
+      if (fails?.path === String(args[0]))
+        handle.sync = () => Promise.reject(Object.assign(new Error(`sync failed: ${fails.code}`), { code: fails.code }))
+      return handle
     },
   }
 })
@@ -202,9 +225,9 @@ it.each<[string, string | undefined, number]>([
   expect((await fetch(`${base}/files/${key}`, { method: 'PUT', headers, body })).status).toBe(status)
 })
 
-/** The events of job `job` from number `from`, sent until it ends, as the client of `token` hears them. */
-async function events(job: string, from = 0, token = TOKEN): Promise<JobEvent[]> {
-  const text = await (await fetch(`${base}/jobs/${job}/events?from=${from}`, { headers: { authorization: `Bearer ${token}` } })).text()
+/** The events of job `job` from number `from`, sent until it ends, as the client of `token` hears them from `at`. */
+async function events(job: string, from = 0, token = TOKEN, at = base): Promise<JobEvent[]> {
+  const text = await (await fetch(`${at}/jobs/${job}/events?from=${from}`, { headers: { authorization: `Bearer ${token}` } })).text()
   return [...text.matchAll(/^data: (.*)$/gm)].map(([, data]) => JSON.parse(data ?? '') as JobEvent)
 }
 
@@ -572,6 +595,261 @@ it.each([
   ).rejects.toThrow(join(data, 'gpu-rate.json'))
 })
 
+/**
+ * A worker on `data` whose one engine offers a workflow by its path, says `failure` of a run and its check (by default
+ * naming a file of `data`) and names one in the home folder in its run's phase, once that engine is listed; and the
+ * workflow's id as the worker lists it.
+ */
+async function pathsWorker(
+  data: string,
+  failure = (_plugin: string) => `cannot open ${join(data, 'models', 'x.safetensors')}`,
+): Promise<{ kernel: Kernel; flow: string }> {
+  const plugins = join(dir, `plugins-${basename(data)}`)
+  await mkdir(join(plugins, 'paths'), { recursive: true })
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.paths',
+    version: '0.1.0',
+    name: 'paths',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id: 'paths', name: 'paths' }] },
+  }
+  const said = JSON.stringify(failure(join(plugins, 'paths')))
+  await writeFile(join(plugins, 'paths', 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(
+    join(plugins, 'paths', 'host.mjs'),
+    `export function activate(context) {
+      context.backends.register({
+        id: 'paths',
+        catalog: () => ({ ready: true, models: [{ id: ${JSON.stringify(`workflow:${data}/flows/a.json`)}, name: 'a', tiers: ['standard'] }],
+          capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+        onCatalog: () => () => {},
+        check: async () => ({ ok: false, reason: ${said} }),
+        generate: async (request, job) => {
+          job.progress({ phase: ${JSON.stringify(`loading ${join(homedir(), 'flows', 'a.json')}`)} })
+          throw new Error(${said})
+        },
+      })
+    }`,
+  )
+  const kernel = await createKernel({
+    dataDir: data,
+    worker: true,
+    version: '1.2.3',
+    token: TOKEN,
+    pluginDirs: [plugins],
+    fakeBackend: true,
+    allowUnlistedPlugins: true,
+  })
+  const listed = await new Promise<BackendInfo>((resolve, reject) => {
+    const check = (backend: BackendInfo) => backend.models.some((m) => m.backend === 'paths') && resolve(backend)
+    kernel.on('backend', check)
+    kernel.dispatch('workerState', [], {}).then((state) => check((state as WorkerState).backend), reject)
+  })
+  return { kernel, flow: listed.models.find((m) => m.backend === 'paths')?.id ?? '' }
+}
+
+it('lists a workflow under the same id of no path when started again on its data folder', async () => {
+  const data = join(dir, 'named')
+  const flows: string[] = []
+  for (const _ of [1, 2]) {
+    const { kernel, flow } = await pathsWorker(data)
+    flows.push(flow)
+    await kernel.close()
+  }
+  expect(flows[0]).toMatch(/^worker:[0-9a-f]{24}$/)
+  expect(flows[1]).toBe(flows[0])
+})
+
+it.each<[string, (kernel: Kernel, request: JobRequest, client: { principal?: Principal }, at: string, token: string) => Promise<unknown>]>([
+  [
+    'a job’s failure',
+    async (kernel, request, client, at, token) => {
+      const { job } = (await kernel.dispatch('jobsSubmit', ['paths', request, 'fails', ALICE], client)) as { job: string }
+      const ended = (await events(job, 0, token, at)).at(-1)
+      return ended?.type === 'failed' ? ended.reason : ended
+    },
+  ],
+  [
+    'a check’s reason',
+    async (kernel, request, client) => ((await kernel.dispatch('backendCheck', ['paths', request], client)) as { reason?: string }).reason,
+  ],
+])('tells a kernel client %s with the worker’s files by their names', async (_, said) => {
+  const data = join(dir, 'says-paths')
+  const { kernel, flow } = await pathsWorker(data)
+  const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  try {
+    const clients = new WorkerClients(data)
+    const { client, token } = await clients.add('kernel', '项目')
+    await clients.setAccounts(client.id, ['alice'])
+    const principal = clients.verify(token) ?? undefined
+    const told = await said(kernel, { ...request, model: flow }, { principal }, `http://127.0.0.1:${served.port}`, token)
+    expect(told).toBe('cannot open x.safetensors')
+  } finally {
+    await served.close()
+    await kernel.close()
+  }
+})
+
+it('tells a kernel client a job’s phase with the worker’s files by their names', async () => {
+  const data = join(dir, 'phase-paths')
+  const { kernel, flow } = await pathsWorker(data)
+  const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  try {
+    const clients = new WorkerClients(data)
+    const { client, token } = await clients.add('kernel', '项目')
+    await clients.setAccounts(client.id, ['alice'])
+    const principal = clients.verify(token) ?? undefined
+    const { job } = (await kernel.dispatch('jobsSubmit', ['paths', { ...request, model: flow }, 'phase', ALICE], { principal })) as {
+      job: string
+    }
+    const heard = await events(job, 0, token, `http://127.0.0.1:${served.port}`)
+    expect(heard.flatMap((event) => (event.type === 'progress' ? [event.phase] : []))).toEqual(['loading a.json'])
+  } finally {
+    await served.close()
+    await kernel.close()
+  }
+})
+
+it.each([
+  ['插件只能下载到它的数据文件夹或模型库文件夹：/home/ann/.picreation/x', '插件只能下载到它的数据文件夹或模型库文件夹：x'],
+  ['无法读取/home/ann/x.png', '无法读取x.png'],
+  ['无法打开“/home/ann/x.png”', '无法打开“x.png”'],
+  ['「/home/ann/x」', '「x」'],
+  ['open file:///home/ann/x.png', 'open x.png'],
+  ['curl -F f=@/home/ann/x', 'curl -F f=@x'],
+  ['文件夹 /home/ann。', '文件夹 <folder>。'],
+  ['文件夹 /home/ann，不存在', '文件夹 <folder>，不存在'],
+  ['PYTHONPATH=/home/ann:/opt/lib', 'PYTHONPATH=<folder>:lib'],
+  ['mkdir: /home/ann: Permission denied', 'mkdir: <folder>: Permission denied'],
+  ['cannot import /opt/ComfyUI/custom_nodes/a/b.py', 'cannot import b.py'],
+  ['see https://example.com/a/b or http://127.0.0.1:8188/prompt', 'see https://example.com/a/b or http://127.0.0.1:8188/prompt'],
+  ['cannot list /var/home/ann/x', 'cannot list x'],
+  ['cannot list /home/ann.bak/x', 'cannot list x'],
+  ['cannot list ~/models/x.safetensors', 'cannot list x.safetensors'],
+  ['cannot list /home/ann', 'cannot list <folder>'],
+  ['cannot list /home/ann/ now', 'cannot list <folder> now'],
+  ['cannot list /home/ann/.picreation', 'cannot list <folder>'],
+  ['cannot write to /home/ann.', 'cannot write to <folder>.'],
+  ['HOME=/home/ann.', 'HOME=<folder>.'],
+  ['cannot list /home/ann/x.png.', 'cannot list x.png.'],
+  ['cannot list /home/anna/x', 'cannot list x'],
+  ['a / b // c and/or 1/2', 'a / b // c and/or 1/2'],
+  ['cannot open /home/张三/x.png', 'cannot open x.png'],
+  ['cannot list /home/张三', 'cannot list <folder>'],
+  ['cannot open /mnt/数据/模型/sd/x.safetensors', 'cannot open x.safetensors'],
+  ['cannot open /home/josé/x.png', 'cannot open x.png'],
+  ['cannot open /home/ann/下载/x.png', 'cannot open x.png'],
+  ['文件夹 /home/ann/。', '文件夹 <folder>。'],
+  ['无法读取 /home/ann/x.png失败', '无法读取 x.png失败'],
+  ['/home/ann/x，以及/opt/y', 'x，以及y'],
+  ['加载模型/VAE', '加载模型/VAE'],
+  ['图生图/ControlNet 失败', '图生图/ControlNet 失败'],
+  ['100%/s and loading 5 /s', '100%/s and loading 5 /s'],
+  ['see http://[::1]/api/prompt', 'see http://[::1]/api/prompt'],
+  ['open file:///home/张三', 'open <folder>'],
+  ['open file:///home/josé', 'open <folder>'],
+  ['“file:///home/张三。”', '“<folder>。”'],
+  ['open file:///mnt/数据/模型', 'open 模型'],
+  ['cannot open /home/ann/模型/真人.safetensors', 'cannot open 真人.safetensors'],
+  ['cannot open /srv/ann/真人.png失败', 'cannot open 真人.png失败'],
+  ['cannot list /home/李四', 'cannot list 李四'],
+  ['cannot list /data/模型', 'cannot list 模型'],
+  ['加载/模型', '加载/模型'],
+  ['cannot list /home/ann/x.tar.gz', 'cannot list x.tar.gz'],
+])('tells %j in an engine’s words as %j', (said, cut) => {
+  expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation', '/home/张三', '/home/josé'])).toBe(cut)
+})
+
+it.each([
+  ['dots', '/d/x' + '.'.repeat(200_000) + 'a', [], 'x' + '.'.repeat(200_000) + 'a'],
+  ['slashes after a known folder', '/home/ann' + '/'.repeat(200_000) + 'x', ['/home/ann'], 'x'],
+])('tells a path with a run of 200 000 %s without stalling', (_, said, folders, cut) => {
+  expect(withoutPaths(said, folders)).toBe(cut)
+})
+
+it.each<[string, (plugin: string, temp: string) => string]>([
+  ['its plugin’s folder', (plugin) => plugin],
+  ['its temp folder', (_, temp) => temp],
+])('tells a job’s failure naming %s as no folder of a name', async (where, folder) => {
+  const temp = join(dir, 'own-temp')
+  await mkdir(temp, { recursive: true })
+  const before = process.env.TMPDIR
+  process.env.TMPDIR = temp
+  const { kernel, flow } = await pathsWorker(
+    join(dir, `fails-in-${where.replace(/\W/g, '-')}`),
+    (plugin) => `cannot list ${folder(plugin, temp)}`,
+  )
+  const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  try {
+    const { job } = (await kernel.dispatch('jobsSubmit', ['paths', { ...request, model: flow }, 'k'], {})) as { job: string }
+    const ended = (await events(job, 0, TOKEN, `http://127.0.0.1:${served.port}`)).at(-1)
+    expect(ended).toMatchObject({ type: 'failed', reason: 'cannot list <folder>' })
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = before
+    await served.close()
+    await kernel.close()
+  }
+})
+
+it('makes a whole ids.key after a start that died writing one', async () => {
+  const data = join(dir, 'died-ids-key')
+  // A start killed mid-write leaves what it wrote so far.
+  fs.writeFile = async (write, file, bytes) => {
+    await write(file, (bytes as Uint8Array).subarray(0, 5))
+    throw new Error('killed')
+  }
+  try {
+    await expect(idsKey(data)).rejects.toThrow('killed')
+  } finally {
+    fs.writeFile = undefined
+  }
+  expect((await readdir(data)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+  expect(await idsKey(data)).toHaveLength(32)
+})
+
+it.each([
+  // A file system that cannot sync a folder still gets a key.
+  ['EINVAL', 32],
+  // A disk that failed to write it does not.
+  ['EIO', 'EIO'],
+])('answers a folder sync that fails with %s with %j', async (code, answer) => {
+  const data = join(dir, `sync-${code}`)
+  await mkdir(data, { recursive: true })
+  fs.syncFails = { path: data, code }
+  try {
+    const got = await idsKey(data).then(
+      (key) => key.length,
+      (error: NodeJS.ErrnoException) => error.code,
+    )
+    expect(got).toBe(answer)
+  } finally {
+    fs.syncFails = undefined
+  }
+})
+
+it('makes ids.key where the file system has no links', async () => {
+  const data = join(dir, 'no-links-ids-key')
+  fs.link = () => Promise.reject(Object.assign(new Error('operation not permitted'), { code: 'EPERM' }))
+  try {
+    const key = await idsKey(data)
+    expect(await readFile(join(data, 'ids.key'))).toEqual(key)
+  } finally {
+    fs.link = undefined
+  }
+})
+
+it('refuses to start with an ids.key that is no key, naming the file and saying to delete it', async () => {
+  const data = join(dir, 'bad-ids-key')
+  await mkdir(data, { recursive: true })
+  await writeFile(join(data, 'ids.key'), 'short')
+  await expect(
+    createKernel({ dataDir: data, worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [], fakeBackend: true }),
+  ).rejects.toThrow(`${join(data, 'ids.key')} holds 5 bytes, not a key of 32. Delete it`)
+})
+
 it.each(['cny', '¥', 'RMB1', 'CN', ''])('refuses a GPU rate in the currency %j, which is no ISO 4217 code', async (currency) => {
   await expect(worker.dispatch('setGpuRate', [{ amount: 1, currency }], {})).rejects.toMatchObject({ code: 'invalid' })
 })
@@ -598,7 +876,7 @@ it.each<[string, Pick<Choice, 'file' | 'fileName'>, string | null]>([
   ['a choice known by its file’s name only with the SHA-256 of the one file of that name', { fileName: 'a.safetensors' }, 'a'.repeat(64)],
   ['no choice of a file not hashed yet', { file: '/w/b.safetensors' }, null],
   ['no choice of a file its library does not hold', { file: '/w/elsewhere.safetensors' }, null],
-])('lists to its client %s, among the models and the offers alike', (_, file, sha256) => {
+])('lists to its client %s and not its file, among the models and the offers alike', (_, file, sha256) => {
   const library = [
     { id: `sha256:${'a'.repeat(64)}`, sha256: 'a'.repeat(64), path: '/w/a.safetensors' },
     { id: 'path:/w/b.safetensors', path: '/w/b.safetensors' },
@@ -623,18 +901,15 @@ it.each<[string, Pick<Choice, 'file' | 'fileName'>, string | null]>([
         name: 'b',
         plugin: 'p',
         ready: true,
-        offers: { vaes: [choice], loras: [choice], controls: [], samplers: [], schedulers: [] },
+        offers: { vaes: [choice], loras: [choice], controls: [{ ...choice, kinds: ['depth'] }], samplers: [], schedulers: [] },
       },
     ],
   } satisfies BackendInfo
   const listed = listedByWorker(info, library)
-  const hashes = (choices: Choice[] = []) => choices.map((c) => c.sha256)
-  const shown = sha256 === null ? [] : [sha256]
-  expect([hashes(listed.models), hashes(listed.backends[0]?.offers.vaes), hashes(listed.backends[0]?.offers.loras)]).toEqual([
-    shown,
-    shown,
-    shown,
-  ])
+  const offers = listed.backends[0]?.offers
+  const seen = (choices: Choice[] = []) => choices.map((c) => [c.sha256, c.file, c.fileName])
+  const shown = sha256 === null ? [] : [[sha256, undefined, undefined]]
+  expect([seen(listed.models), seen(offers?.vaes), seen(offers?.loras), seen(offers?.controls)]).toEqual([shown, shown, shown, shown])
 })
 
 it('lists to its client a choice of no file, such as a workflow, as it is', () => {
@@ -994,6 +1269,154 @@ it('tells an owner’s page of the worker’s models as they change, and a membe
     expect(member).not.toContain(join(elsewhere, 'told.safetensors'))
   })
 })
+
+it('tells a member’s page of no model folder, though the kernel has a data folder on the server, and an owner’s page of the worker’s', async () => {
+  const elsewhere = await mkdtemp(join(dir, 'models-'))
+  await writeFile(join(elsewhere, 'foldered.safetensors'), 'weights of a folder')
+  await onServer(async (kernel) => {
+    const heard: ModelsState[] = []
+    kernel.on('models', (models) => heard.push(models), MEMBER_PAGE)
+    await kernel.dispatch('importModels', [[join(elsewhere, 'foldered.safetensors')]], { principal: OWNER_PAGE })
+    await vi.waitFor(() => expect(heard.length).toBeGreaterThan(0))
+    const { models } = (await kernel.dispatch('session', [], { principal: MEMBER_PAGE })) as Session
+    const page = (await kernel.dispatch('queryModels', [{}], { principal: MEMBER_PAGE })) as ModelsPage
+    expect([...heard, models].map(({ folders, found }) => ({ folders, found }))).toEqual(
+      [...heard, models].map(() => ({ folders: [], found: [] })),
+    )
+    expect(page.disk.folders).toEqual({})
+    await vi.waitFor(async () =>
+      expect(((await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session).models.folders.map((f) => f.path)).toContain(
+        join(elsewhere, 'foldered.safetensors'),
+      ),
+    )
+  })
+})
+
+it(
+  'lets no path of the server’s reach a member’s page that runs a workflow with a VAE and a ControlNet, nor an export of theirs',
+  // A worker, its plugin's process and a kernel on it start one after the other.
+  { timeout: 30_000 },
+  async () => {
+    // Where a server keeps its data, often in its owner's home folder: nothing a member gets may say where.
+    const root = await mkdtemp(join(tmpdir(), 'home-owner-'))
+    // A copy, not a link: the kernel resolves links, and the plugin's own path must lie under the root too.
+    const plugins = join(root, 'plugins')
+    await cp(fileURLToPath(new URL('../test/fixtures/library-engine', import.meta.url)), join(plugins, 'library-engine'), {
+      recursive: true,
+    })
+    const data = join(root, 'worker')
+    await mkdir(join(data, 'models'), { recursive: true })
+    await writeFile(join(data, 'models', 'owned.safetensors'), 'the owner’s weights')
+    const owned = await createKernel({
+      dataDir: data,
+      worker: true,
+      version: '1.2.3',
+      token: TOKEN,
+      pluginDirs: [plugins],
+      fakeBackend: true,
+      allowUnlistedPlugins: true,
+    })
+    const served = await serve(owned, { host: '127.0.0.1', port: 0 })
+    const stops: (() => void)[] = []
+    let kernel: Kernel | undefined
+    try {
+      const { client, token } = await new WorkerClients(data).add('kernel', '项目')
+      await new WorkerClients(data).setAccounts(client.id, ['m'])
+      const own = join(root, 'people', 'm')
+      const member: Principal = { ...MEMBER_PAGE, root: own }
+      await mkdir(own, { recursive: true })
+      kernel = await createKernel({
+        dataDir: join(root, 'kernels', 'k'),
+        projectsDir: join(own, 'projects'),
+        version: '1.2.3',
+        principalHeader: true,
+        clientOf: { url: `http://127.0.0.1:${served.port}`, token },
+      })
+      const on = kernel
+      const as = { principal: member, client: 'tab-m' }
+      // Each channel as the member's event stream sends it (`http.ts`).
+      const heard: unknown[] = []
+      for (const channel of CHANNELS.filter((c) => member.scopes.includes(EVENTS[c].scope)))
+        stops.push(
+          on.on(
+            channel,
+            (payload) => {
+              if (!isFor(channel, payload, member)) return
+              heard.push(isPersonChannel(channel) ? on.personal(channel, payload as never, as) : payload)
+            },
+            member,
+          ),
+        )
+      const session = async () => (await on.dispatch('session', [], as)) as Session
+      const execute = async (command: string, args: unknown) => {
+        const outcome = (await on.dispatch('execute', [{ command, args }], as)) as { ok: boolean; message?: string; result?: unknown }
+        if (!outcome.ok) throw new Error(outcome.message)
+        return outcome.result as { id: string }
+      }
+      const { backend, flow, vae, control } = await vi.waitFor(
+        async () => {
+          const { backend } = await session()
+          const flow = backend.models.find((m) => m.name === 'a')
+          const offers = backend.backends.find((b) => b.id === flow?.backend)?.offers
+          const [vae, control] = [offers?.vaes[0], offers?.controls[0]]
+          if (!flow || !vae || !control) throw new Error('the engine’s choices are not listed yet')
+          return { backend, flow, vae, control }
+        },
+        { timeout: 20_000 },
+      )
+      const asset = await on.importImage(
+        await readFile(fileURLToPath(new URL('../test/fixtures/library-engine/picture.png', import.meta.url))),
+      )
+      const results = [{ asset, width: 1, height: 1 }]
+      const layout = await execute('node.create', {
+        type: IMAGE,
+        position: { x: 0, y: 0 },
+        params: { name: '构图', recipe: null, results, current: 0, size: 100, steps: [], outputs: {} },
+      })
+      const recipe = {
+        ...defaultRecipe({ model: flow.id, tier: 'standard', width: 64, height: 64, count: 1 }, backend, '灯塔'),
+        vae: vae.id,
+        control: { adapter: control.id, kind: 'depth', strength: 1, start: 0, end: 1 },
+      }
+      const picture = await execute('node.create', {
+        type: IMAGE,
+        position: { x: 400, y: 0 },
+        params: { name: '灯塔', recipe, results: [], current: 0, size: 260, steps: [], outputs: {} },
+      })
+      await execute('edge.connect', { from: { node: layout.id, port: 'image' }, to: { node: picture.id, port: 'control' } })
+      await on.dispatch('run', [[picture.id]], as)
+      await vi.waitFor(
+        async () => {
+          const now = await session()
+          const failed = now.runs.find((r) => r.state === 'failed')
+          if (failed) throw new Error(`the run failed: ${failed.message}`)
+          expect(readImage(now.document.nodes[picture.id])?.results).toHaveLength(1)
+        },
+        { timeout: 20_000 },
+      )
+      const { path } = (await on.dispatch('exportProject', [{ folder: own }], as)) as { path: string }
+      await extract(path, join(own, 'unpacked'))
+      const manifest = JSON.parse(await readFile(join(own, 'unpacked', 'picreation-project.json'), 'utf8')) as {
+        models: unknown
+      }
+      const after = await session()
+      const told = JSON.stringify({
+        session: after,
+        heard,
+        models: await on.dispatch('queryModels', [{}], as),
+        document: await readFile(join(after.project.dir, 'project.json'), 'utf8'),
+        exported: manifest.models,
+      }).replaceAll(own, '<the member’s own folder>')
+      expect([told.includes(root), told.includes('/flows/')]).toEqual([false, false])
+    } finally {
+      for (const stop of stops) stop()
+      await kernel?.close()
+      await served.close()
+      await owned.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
 
 it('gives an owner’s page the worker’s plugins and a member’s only those they key themselves, unkeyed', async () => {
   const credentials = { apiKey: { type: 'secret', title: '密钥' } }

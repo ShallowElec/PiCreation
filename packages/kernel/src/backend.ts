@@ -32,7 +32,18 @@ import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import type { Account } from './shared/calls/worker'
 import { capabilitiesOf, fitBlocker, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
-import { autoV2, entryOf, familyOf, formerRefs, modelRef, modelTitle, renamedRecipe, type LibraryEntry } from './shared/models'
+import {
+  autoV2,
+  entryOf,
+  familyOf,
+  formerRefs,
+  modelRef,
+  modelTitle,
+  pathIn,
+  renamedRecipe,
+  type ChoiceKind,
+  type LibraryEntry,
+} from './shared/models'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
@@ -357,11 +368,6 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
   }
 }
 
-/** A path on the kernel's machine: POSIX, in the home folder, on a Windows drive, or on a share. */
-const ABSOLUTE = /^(?:\/(?!\/)|~[\\/]|[A-Za-z]:[\\/]|\\\\)/
-/** An id that names a path after a prefix of its own, such as ComfyUI's `workflow:/home/…/flux.json`. */
-const PREFIXED = /^([A-Za-z][\w+.-]*:)(.*)$/s
-
 /**
  * `value` as a page may show it: every string that is a path, alone or after an id's prefix, cut to its file name,
  * which is all a page needs to tell the files apart, and every occurrence of one of `secrets` masked. A string equal to
@@ -372,8 +378,8 @@ function redacted(value: unknown, secrets: string[], keep: ReadonlySet<string>):
   if (typeof value === 'string') {
     if (keep.has(value)) return value
     const name = (path: string) => path.split(/[\\/]/).findLast((part) => part !== '') ?? ''
-    const [, prefix = '', rest = ''] = PREFIXED.exec(value) ?? []
-    return masked(ABSOLUTE.test(value) ? name(value) : ABSOLUTE.test(rest) ? `${prefix}${name(rest)}` : value, secrets)
+    const found = pathIn(value)
+    return masked(found ? `${found.prefix}${name(found.path)}` : value, secrets)
   }
   if (Array.isArray(value)) return value.map((v) => redacted(v, secrets, keep))
   if (typeof value !== 'object' || value === null) return value
@@ -427,6 +433,11 @@ function validOutputs(made: Made, dir: string): Made {
 export interface RunsOnStore {
   get(account: string): Record<string, string>
   save(account: string, choices: Record<string, string>): Promise<void>
+  /**
+   * A server's, whose people's pages are sent their choices: it keeps none of a model whose id holds a path no backend
+   * knows, as one from before the server's ids were path-free does (`#rekeyPerson`).
+   */
+  pathFree?: boolean
 }
 
 /** One person's part: the backend each model runs on as they chose it, by model id, and their last key check of each. */
@@ -441,7 +452,7 @@ interface Person {
   asked: Map<string, string>
 }
 
-/** How a backend's models, or its LoRAs, are named: by the id recipes name each by, and the other way. */
+/** How a backend's choices of one kind are named: by the id recipes name each by, and the other way. */
 interface Names {
   /** The backend's own id of each. */
   own: Map<string, string>
@@ -453,11 +464,12 @@ export class Backends {
   /** Each backend's catalog as it reported it, in its own ids. */
   readonly #reportedCatalogs = new Map<string, BackendCatalog>()
   /**
-   * Each backend's catalog with its models and LoRAs named as recipes name them (`modelRef`), so one file is one model
-   * whichever backend runs it. Everything but the requests sent to a backend (`#inOwnIds`) goes by these.
+   * Each backend's catalog with its models, LoRAs, VAEs and ControlNets named as recipes name them (`modelRef`), so one
+   * file is one choice whichever backend runs it. Everything but the requests sent to a backend (`#inOwnIds`) goes by
+   * these.
    */
   readonly #catalogs = new Map<string, BackendCatalog>()
-  readonly #names = new Map<string, { models: Names; loras: Names }>()
+  readonly #names = new Map<string, Record<ChoiceKind, Names>>()
   /** Models whose id changed while a backend was chosen for them, by the id they had, so a recipe follows that backend. */
   readonly #renamed = new Map<string, string>()
   /** The backends that have reported at least once, or dropped out before they did: none of them is starting. */
@@ -503,12 +515,16 @@ export class Backends {
   readonly #logError: (plugin: string, message: string) => void
   /** Why each backend's catalog was refused, as last logged (`leveled`). */
   readonly #refusals = new Map<string, string>()
+  /** The id a worker's clients know a choice of no file by whose own id holds a path (constructor). */
+  readonly #naming: ((backend: string, id: string) => string) | undefined
 
   /**
    * `credentials` are what a plugin's backends sign in with for an account. A call that names no account, as a worker's
    * or a run kept from before accounts were named, is `unnamed`'s: the owner's on a single-user kernel, where everything
    * is theirs; undefined on a server's, where it then has no one's keys and no one's choices. `logError` puts a line
-   * about a plugin in the app's log, under that plugin.
+   * about a plugin in the app's log, under that plugin. A worker gives `naming`, the id its clients know a choice of no
+   * file by when its own id holds a path, such as a workflow's `workflow:/home/…/a.json`: their recipes and the lists
+   * they show would carry the machine's paths otherwise.
    */
   constructor(
     credentials: (plugin: string, account: string | undefined) => PluginCredentials,
@@ -518,7 +534,9 @@ export class Backends {
     updates: (backend: string) => UpdatePolicy = () => 'notify',
     unnamed: string | undefined = OWNER,
     logError: (plugin: string, message: string) => void = () => undefined,
+    naming?: (backend: string, id: string) => string,
   ) {
+    this.#naming = naming
     this.#logError = logError
     this.#unnamed = unnamed
     this.#updates = updates
@@ -532,6 +550,8 @@ export class Backends {
   attach(declared: DeclaredBackend[], calls: BackendCalls): void {
     this.#declared = [...declared, ...this.#declared.filter((d) => this.#proxies.has(d.id))]
     this.#plugins = calls
+    // When the plugins declare no backend, none is starting from now, and no catalog will come to rekey.
+    this.#rekey()
     this.#emit()
   }
 
@@ -689,7 +709,7 @@ export class Backends {
     this.#logError(this.#declared.find((d) => d.id === backend)?.plugin ?? backend, `refused the catalog of ${backend}: ${problem}`)
   }
 
-  /** `backend`'s catalog as recipes name its models and LoRAs, from what it reported and what the library holds now. */
+  /** `backend`'s catalog as recipes name its choices, from what it reported and what the library holds now. */
   #unify(backend: string): void {
     const reported = this.#reportedCatalogs.get(backend)
     if (!reported) {
@@ -697,13 +717,14 @@ export class Backends {
       this.#names.delete(backend)
       return
     }
-    const names: { models: Names; loras: Names } = {
-      models: { own: new Map(), current: new Map() },
-      loras: { own: new Map(), current: new Map() },
-    }
+    const none = (): Names => ({ own: new Map(), current: new Map() })
+    const names: Record<ChoiceKind, Names> = { model: none(), lora: none(), vae: none(), control: none() }
     const named = <C extends Choice>(choices: C[], { own, current }: Names): C[] =>
       choices.flatMap((c) => {
-        const id = modelRef(backend, !!reported.cloud, c, this.#files)
+        const ref = modelRef(backend, !!reported.cloud, c, this.#files)
+        // The own id stays a former one, so a request or a recipe naming it still reaches the backend.
+        const opaque = c.file === undefined && c.fileName === undefined && ref === c.id && pathIn(ref) !== undefined
+        const id = opaque && this.#naming ? this.#naming(backend, ref) : ref
         for (const former of formerRefs(backend, !!reported.cloud, c, this.#files)) if (!current.has(former)) current.set(former, id)
         current.set(id, id)
         // Copies of one file that a backend lists apart are one model, run as the first it lists.
@@ -711,34 +732,46 @@ export class Backends {
         own.set(id, c.id)
         return [{ ...c, id }]
       })
-    this.#catalogs.set(backend, { ...reported, models: named(reported.models, names.models), loras: named(reported.loras, names.loras) })
+    this.#catalogs.set(backend, {
+      ...reported,
+      models: named(reported.models, names.model),
+      loras: named(reported.loras, names.lora),
+      vaes: named(reported.vaes, names.vae),
+      controls: named(reported.controls, names.control),
+    })
     this.#names.set(backend, names)
   }
 
-  /** `request` with its model and LoRAs as `backend` names them. */
+  /** `request` with its model, LoRAs, VAE and ControlNet as `backend` names them. */
   #inOwnIds(backend: string, request: GenerateRequest): GenerateRequest {
     const names = this.#names.get(backend)
     if (!names) return request
+    const own = (kind: ChoiceKind, id: string) => names[kind].own.get(this.#now(kind, id)) ?? id
+    const { control } = request
     return {
       ...request,
-      model: names.models.own.get(this.#now('model', request.model)) ?? request.model,
-      loras: request.loras.map((l) => ({ ...l, id: names.loras.own.get(this.#now('lora', l.id)) ?? l.id })),
+      model: own('model', request.model),
+      // '' is the model's own VAE, which no backend lists.
+      vae: request.vae && own('vae', request.vae),
+      loras: request.loras.map((l) => ({ ...l, id: own('lora', l.id) })),
+      ...(control ? { control: { ...control, adapter: own('control', control.adapter) } } : {}),
     }
   }
 
   /**
-   * The id recipes name a model or LoRA by now, for an id a recipe made before may name it by; undefined while no listed
-   * backend has it. When several backends had it under one id, it follows the backend chosen for it, else the first.
+   * The id recipes name a model, LoRA, VAE or ControlNet by now, for an id a recipe made before may name it by;
+   * undefined while no listed backend has it. When several backends had a model under one id, it follows the backend
+   * chosen for it, else the first.
    */
-  current(kind: 'model' | 'lora', id: string): string | undefined {
-    const names = this.#listed().flatMap((b) => this.#names.get(b)?.[kind === 'model' ? 'models' : 'loras'] ?? [])
+  current(kind: ChoiceKind, id: string): string | undefined {
+    const names = this.#listed().flatMap((b) => this.#names.get(b)?.[kind] ?? [])
     if (names.some((n) => n.own.has(id))) return id
     if (kind === 'model' && this.#renamed.has(id)) return this.#renamed.get(id)
     return names.find((n) => n.current.has(id))?.current.get(id)
   }
 
   /**
-   * `recipe` named as recipes name its model and LoRAs now. A run takes its recipe when it is queued, or before a
+   * `recipe` named as recipes name its choices now. A run takes its recipe when it is queued, or before a
    * restart, so by the time it runs or keeps what it made, a file may have been hashed or an id brought up to date.
    */
   currentRecipe(recipe: Recipe): Recipe {
@@ -746,7 +779,7 @@ export class Backends {
   }
 
   /** `id`'s id now, or `id` itself while no listed backend has it. */
-  #now(kind: 'model' | 'lora', id: string): string {
+  #now(kind: ChoiceKind, id: string): string {
     return this.current(kind, id) ?? id
   }
 
@@ -755,19 +788,26 @@ export class Backends {
     for (const [account, person] of this.#people) this.#rekeyPerson(account, person)
   }
 
-  /** Where models run as `account` chose them under ids they no longer go by: each choice moves to the model's id now, and is kept. */
+  /**
+   * Where models run as `account` chose them under ids they no longer go by: each choice moves to the model's id now, and
+   * is kept. A `pathFree` store's choice of a model whose id holds a path no backend knows is dropped, once every backend
+   * has reported: one still starting may yet know it, or rename it.
+   */
   #rekeyPerson(account: string, person: Person): void {
     const moved: Record<string, string> = {}
     const kept: Record<string, string> = {}
+    let dropped = false
+    const dropping = this.#runsOn.pathFree && !this.starting()
     for (const [id, backend] of Object.entries(person.choices)) {
-      const now = this.#names.get(backend)?.models.current.get(id) ?? id
-      if (now === id) kept[id] = backend
+      const now = this.#names.get(backend)?.model.current.get(id) ?? id
+      if (now === id && dropping && pathIn(id) && this.current('model', id) === undefined) dropped = true
+      else if (now === id) kept[id] = backend
       else {
         moved[now] = backend
         this.#renamed.set(id, now)
       }
     }
-    if (!Object.keys(moved).length) return
+    if (!Object.keys(moved).length && !dropped) return
     // A choice already made under the new id stands.
     person.choices = { ...moved, ...kept }
     this.#keep(account, person)
@@ -868,9 +908,9 @@ export class Backends {
 
   /**
    * The plugins are still being found or a backend has not reported yet, so which models can run is not known: the
-   * one the person's default model runs on may be the slowest to start.
+   * one the person's default model runs on may be the slowest to start, and an id none knows yet may be one it offers.
    */
-  #starting(): boolean {
+  starting(): boolean {
     return !this.#plugins || !this.#declared.every((d) => this.#reported.has(d.id))
   }
 
@@ -984,7 +1024,7 @@ export class Backends {
           offers: { vaes, loras, samplers, schedulers, controls },
         }
       }),
-      ...(this.#starting() ? { starting: true as const } : {}),
+      ...(this.starting() ? { starting: true as const } : {}),
     }
   }
 
@@ -1036,10 +1076,16 @@ export class Backends {
     const made = this.provenance(job)
     const description = owner !== undefined && this.#reachable(owner) ? await this.#calls.describe(owner, request) : null
     const secrets = Object.values(this.#credentialsOf(declared, job.account).values)
+    // Named as the request it shows names them, the backend's own ids, so the page finds each file the request uses.
+    const names = owner === undefined ? undefined : this.#names.get(owner)
     const info: Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'> = {
       request,
       ...(made && declared ? { backend: { ...made.backend, name: declared.name, ...(made.engine ? { engine: made.engine } : {}) } } : {}),
-      models: (made?.models ?? []).map((m) => (m.sha256 ? { ...m, autov2: autoV2(m.sha256) } : m)),
+      models: (made?.models ?? []).map((m) => ({
+        ...m,
+        id: names?.[m.kind].own.get(m.id) ?? m.id,
+        ...(m.sha256 ? { autov2: autoV2(m.sha256) } : {}),
+      })),
       ...(description ? { description } : {}),
     }
     // A model's id can hold a path too, such as an imported ComfyUI workflow's.
@@ -1462,7 +1508,7 @@ export class Backends {
       blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready}`
     }
     if (blocked) return blocked
-    if (this.#starting()) return '引擎启动中，稍后重试'
+    if (this.starting()) return '引擎启动中，稍后重试'
     return `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
   }
 
@@ -1519,7 +1565,7 @@ export class Backends {
    * (`#started`), which refuses it then.
    */
   blocked(recipe: Recipe, account: string | undefined): string | null {
-    if (this.#starting()) return null
+    if (this.starting()) return null
     if (this.#placeOf(recipe.model, account) === undefined) return this.#unplaced(recipe)
     // How the picture was made is the page's to show; a run asks only for the files its recipe names, never a plugin.
     const ready = readiness(this.currentRecipe(recipe), this.info(account), this.#files, [])
@@ -1541,7 +1587,7 @@ export class Backends {
     const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
     if (offering.length > 1) return `「${this.#nameOf(recipe)}」可以在${names}运行：先在「运行于」中选择`
     if (offering.length === 1) return `「${this.#nameOf(recipe)}」只能在按时计费的${names}运行：先在「运行于」中选择`
-    if (this.#starting()) return '引擎启动中'
+    if (this.starting()) return '引擎启动中'
     return `没有能运行「${this.#nameOf(recipe)}」的引擎或平台：在「模型库」中查找`
   }
 
@@ -1586,7 +1632,7 @@ export class Backends {
   async #settled(signal: AbortSignal, found: () => boolean): Promise<void> {
     const deadline = Date.now() + START_WAIT_MS
     // Until every backend has reported, the one that offers the model may still be starting.
-    while ((!this.#plugins || (!found() && this.#starting())) && Date.now() < deadline && !signal.aborted) {
+    while ((!this.#plugins || (!found() && this.starting())) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
         const wake = () => {
           clearTimeout(timer)

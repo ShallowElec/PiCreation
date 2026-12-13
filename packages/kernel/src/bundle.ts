@@ -22,7 +22,7 @@ import { parseProjectFile } from './project'
 import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
 import { cleanName } from './shared/delivery'
 import { ASSET_ID, offersFor, readImage } from './shared/image'
-import { autoV2, entryFor } from './shared/models'
+import { autoV2, entryOf } from './shared/models'
 import { BUNDLE_EXTENSION } from './shared/calls/bundle'
 import { APP, pluginOf } from './shared/nodeTypes'
 import { KernelError } from './shared/rpc'
@@ -120,7 +120,8 @@ export function neededModels(document: ProjectDocument, info: BackendInfo, libra
     const offers = offersFor(info, model)
     const choice =
       kind === 'model' ? info.models.find((m) => m.id === ref) : (kind === 'lora' ? offers.loras : offers.vaes).find((c) => c.id === ref)
-    const entry = choice?.file === undefined ? undefined : entryFor(library, choice.file)
+    // A server's choices name their file by its hash alone, as its members get no paths.
+    const entry = choice && entryOf(choice, library)
     const sources = [entry?.source.url, entry?.source.page].filter((u): u is string => u !== undefined && /^https?:\/\//.test(u))
     const needed = {
       ref,

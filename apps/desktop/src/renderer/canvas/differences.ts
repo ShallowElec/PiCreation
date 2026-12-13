@@ -28,11 +28,23 @@ export interface Difference {
   values?: { then: string; now: string }
 }
 
+/** How a recipe's model and VAE, and an input's picture, are known to the user. */
+interface Names {
+  model(r: Recipe): string
+  vae(r: Recipe): string
+  node(id: string): string
+}
+
+interface Setting {
+  label: string
+  show?(r: Recipe, name: Names): string
+}
+
 /**
  * How the fields `differences` counts as settings read, by recipe field, named by the recipe's field titles. The seed
  * field is the `seed` the run drew.
  */
-const SETTINGS: Partial<Record<keyof Recipe, { label: string; show?(r: Recipe): string }>> = {
+const SETTINGS: Partial<Record<keyof Recipe, Setting>> = {
   output: { label: RECIPE_TITLES.output, show: (r) => (r.output === 'video' ? '视频' : r.output === 'audio' ? '声音' : '图片') },
   negative: { label: RECIPE_TITLES.negative, show: (r) => r.negative || '无' },
   tier: { label: RECIPE_TITLES.tier, show: (r) => tierName(r.tier) },
@@ -42,7 +54,7 @@ const SETTINGS: Partial<Record<keyof Recipe, { label: string; show?(r: Recipe): 
   },
   sampler: { label: RECIPE_TITLES.sampler },
   scheduler: { label: RECIPE_TITLES.scheduler },
-  vae: { label: RECIPE_TITLES.vae, show: (r) => r.vae || '模型自带' },
+  vae: { label: RECIPE_TITLES.vae, show: (r, name) => name.vae(r) },
   steps: { label: RECIPE_TITLES.steps },
   cfg: { label: RECIPE_TITLES.cfg },
   shift: { label: RECIPE_TITLES.shift },
@@ -57,13 +69,9 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
  * What result `then` was made with differently from `now`, in the order of DIFF_KINDS; none when either was not made
- * here (an imported picture). `name` reads a recipe's model and an input's picture as the user knows them.
+ * here (an imported picture). `name` reads a recipe's model and VAE and an input's picture as the user knows them.
  */
-export function differences(
-  then: Result | undefined,
-  now: Result | undefined,
-  name: { model(r: Recipe): string; node(id: string): string },
-): Difference[] {
+export function differences(then: Result | undefined, now: Result | undefined, name: Names): Difference[] {
   const [a, b] = [then?.made, now?.made]
   if (!a || !b) return []
   const [r, s] = [a.recipe, b.recipe]
@@ -88,10 +96,10 @@ export function differences(
     if (was !== is)
       out.push({ kind: 'inputs', field: `input ${node}`, label: `输入「${name.node(node)}」`, values: { then: was, now: is } })
   }
-  for (const [key, setting] of Object.entries(SETTINGS) as [keyof Recipe, { label: string; show?(r: Recipe): string }][]) {
+  for (const [key, setting] of Object.entries(SETTINGS) as [keyof Recipe, Setting][]) {
     if (same(r[key], s[key])) continue
     const show = setting.show ?? ((x: Recipe) => String(x[key]))
-    out.push({ kind: 'settings', field: key, label: setting.label, values: { then: show(r), now: show(s) } })
+    out.push({ kind: 'settings', field: key, label: setting.label, values: { then: show(r, name), now: show(s, name) } })
   }
   return out
 }

@@ -6,8 +6,9 @@
  * can read; other clients have tokens of their own (`workerClients.ts`), and any number of them run on it at once.
  */
 import { execFile } from 'node:child_process'
+import { createHmac, randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, link, mkdir, readFile, rm, stat, statfs } from 'node:fs/promises'
+import { copyFile, link, mkdir, open, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -20,7 +21,7 @@ import { requestSchema, within, type Downloads } from './downloads'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
 import type { IdleShutdown } from './idleShutdown'
-import { Held, sweepTakeovers as sweepLockTakeovers, takeLock } from './lock'
+import { createWhole, Held, sweepTakeovers as sweepLockTakeovers, takeLock } from './lock'
 import { toldSchema, type ModelLibrary } from './modelLibrary'
 import { writeAtomic } from './project'
 import type { BackendInfo, PluginInfo } from './shared/api'
@@ -55,6 +56,9 @@ export const WORKER_PROTOCOL = 3
 const WORKER_FILE = 'worker.json'
 /** Holds the pid of the worker running on a data folder, so a second one is refused. */
 const LOCK_FILE = 'worker.pid'
+/** The key of the ids a worker gives choices of no file (`idsKey`), and its length. */
+const IDS_KEY_FILE = 'ids.key'
+const IDS_KEY_BYTES = 32
 
 /** What `<data>/worker.json` holds while a worker runs; its client reads it back through ssh (`ssh/bootstrap.ts`). */
 export const workerFileSchema = z.object({
@@ -270,15 +274,17 @@ export function personPlugins({
 
 /**
  * `info` as a worker lists it to its client: each choice of a file carries the SHA-256 its model library worked out,
- * which the client knows the model by wherever its copies are; one whose file the library has not hashed, or does not
- * hold, is left out until it has, as a path of the worker's would otherwise name the model in the client's recipes.
+ * which the client knows the model by wherever its copies are, and not the file, which is a path of the worker's; one
+ * whose file the library has not hashed, or does not hold, is left out until it has, as that path would otherwise name
+ * the model in the client's recipes.
  */
 export function listedByWorker(info: BackendInfo, models: ModelEntry[]): BackendInfo {
   const listed = <C extends Choice>(choices: C[]): C[] =>
     choices.flatMap((c) => {
       if (c.file === undefined && c.fileName === undefined) return [c]
       const sha256 = entryOf(c, models)?.sha256
-      return sha256 === undefined ? [] : [{ ...c, sha256 }]
+      const { file: _file, fileName: _fileName, ...choice } = c
+      return sha256 === undefined ? [] : [{ ...choice, sha256 } as C]
     })
   return {
     ...info,
@@ -288,6 +294,144 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[]): Backend
       offers: { ...b.offers, vaes: listed(b.offers.vaes), loras: listed(b.offers.loras), controls: listed(b.offers.controls) },
     })),
   }
+}
+
+/**
+ * The worker's key for the ids it gives choices of no file (`workerNaming`), `<data>/ids.key`: made on its first start,
+ * readable by its user only, and read after, so a recipe's id names the same choice after a restart. Rejects when the
+ * file holds anything but a key, as every id would change silently with another. The key is written and synced beside
+ * it, linked in (`createWhole`) and the folder synced, so neither a start that dies writing it nor a power cut leaves a
+ * key cut short or loses it, except on a file system with no links, where it is written in place.
+ */
+export async function idsKey(dataDir: string): Promise<Buffer> {
+  const file = join(dataDir, IDS_KEY_FILE)
+  const read = await readFile(file).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  })
+  if (read === null) {
+    const key = randomBytes(IDS_KEY_BYTES)
+    await mkdir(dataDir, { recursive: true })
+    const temp = `${file}.${randomBytes(8).toString('hex')}.tmp`
+    try {
+      const handle = await open(temp, 'wx', 0o600)
+      try {
+        await writeFile(handle, key)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+      // Never over a key another start made meanwhile; that one is read instead.
+      if (!(await createWhole(file, temp, key))) return idsKey(dataDir)
+      await syncFolder(dataDir)
+    } finally {
+      await rm(temp, { force: true })
+    }
+    return key
+  }
+  if (read.length !== IDS_KEY_BYTES)
+    throw new Error(
+      `${file} holds ${read.length} bytes, not a key of ${IDS_KEY_BYTES}. Delete it and start the worker again to make a new key. Its worker: ids (workflows and other choices of no file) then change, so pick them again where they are used.`,
+    )
+  return read
+}
+
+/** Writes out the folder's own entries, as a file just linked into it could be lost with them in a power cut. */
+async function syncFolder(dir: string): Promise<void> {
+  const folder = await open(dir, 'r')
+  try {
+    await folder.sync()
+  } catch (error) {
+    // Some file systems cannot sync a folder; the link is then as safe as they make it.
+    if (!['EINVAL', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+  } finally {
+    await folder.close()
+  }
+}
+
+/**
+ * How a worker names a choice of no file whose own id holds a path (`Backends`' `naming`), such as a workflow: `worker:`
+ * and 24 hex digits of an HMAC of the backend and the id under `key`. A plain hash of the path could be confirmed by
+ * guessing the path.
+ */
+export const workerNaming =
+  (key: Buffer) =>
+  (backend: string, id: string): string =>
+    `worker:${createHmac('sha256', key).update(`${backend}\0${id}`).digest('hex').slice(0, 24)}`
+
+/** What may not come right before a path: a character of a name or path, or the `]` of an address such as `[::1]`. */
+const PATH_START = String.raw`(?<![A-Za-z0-9_.~/\]-])`
+/** What ends a path wherever it is: whitespace, a quote, a bracket, a comma or a semicolon. */
+const ENDS = String.raw`\s"'\`<>()[\]{},;`
+/** A `:` a name goes on after, unlike the one that ends a path in `PYTHONPATH=/a:/b` or `mkdir: /a: …`. */
+const INNER_COLON = String.raw`:(?![/\s]|$)`
+/** CJK and full-width punctuation, which ends a path whatever script its folders are named in. */
+const WIDE_PUNCTUATION = String.raw`\u2018-\u201F\u3000-\u303F\uFF00-\uFFEF`
+/** What may follow a folder named itself: the end, a character no name holds, or a sentence's `.`, `!` or `?`. */
+const AFTER_FOLDER = String.raw`(?=$|[^A-Za-z0-9_.~/-]|[.!?]+(?:$|[^A-Za-z0-9_~/-]))`
+/** The same after the folder's trailing `/`, where text in another script would name a folder inside it. */
+const AFTER_SLASH = String.raw`(?=$|[^A-Za-z0-9_.~/\x7F-\uFFFF-]|[${WIDE_PUNCTUATION}]|[.!?]+(?:$|[^A-Za-z0-9_~/-]))`
+
+/** A character of a folder's or file's name in any script, short of CJK and full-width punctuation, which would join two paths. */
+const NAMED = String.raw`(?:[^${ENDS}:/${WIDE_PUNCTUATION}]|${INNER_COLON})`
+/** A character of a name in ASCII. */
+const ASCII_NAMED = String.raw`(?:[^${ENDS}:/\x7F-\uFFFF]|${INNER_COLON})`
+
+/**
+ * A path in an engine's words: `/…`, `~/…` or `file:///…`, not inside a longer name or path and not the `//` of a URL.
+ * Its folders may be named in any script; its last part is ASCII, so the words after it, as in `x.png失败`, are not
+ * taken for its name. A last part in another script, as in `/data/模型`, is left outside it (`withoutPaths`).
+ */
+const PATH = String.raw`${PATH_START}(?:file://)?~?/(?!/)(?:${NAMED}*/)*${ASCII_NAMED}*`
+/** Text in another script than ASCII, short of punctuation: a name, such as the last part of a path that ends before it. */
+const OTHER_SCRIPT = new RegExp(String.raw`^[^\x00-\x7F${WIDE_PUNCTUATION}]$`)
+
+/**
+ * `text` without the characters of `trailing` it ends in, keeping at least its first `keep`. A loop rather than a
+ * regex anchored at the end, which would scan a long run of them again from each of its characters: an engine may
+ * echo a member's prompt, and a stalled worker stalls every member.
+ */
+function trimEnd(text: string, trailing: string, keep = 0): string {
+  let end = text.length
+  while (end > keep && trailing.includes(text.charAt(end - 1))) end--
+  return text.slice(0, end)
+}
+
+/** What stands for a path that is one of the folders itself, whose last part, such as the owner's user name, says too much. */
+const A_FOLDER = '<folder>'
+
+/**
+ * `text` with each absolute path of more than one part cut to its last part, and each that is one of `folders` to
+ * `A_FOLDER`: an engine's words about a file, as in a failure, would tell the worker's clients where the owner keeps
+ * things and who they are. A path of one part, as in `加载模型/VAE`, tells nothing and stays. A `.`, `!` or `?` that
+ * ends a path ends the sentence, not the name. Its limits:
+ * - a space inside a path shows the part after the space;
+ * - a folder that is not one of `folders` shows its last part when named itself;
+ * - `~user/…`, `file://host/…` and Windows paths are not cut.
+ */
+export function withoutPaths(text: string, folders: readonly string[]): string {
+  const known = [...new Set(folders.map((folder) => trimEnd(folder, '/')).filter((folder) => folder !== ''))]
+    // A folder inside another goes first.
+    .sort((a, b) => b.length - a.length)
+  // Each folder itself, first and as written, as its name may be in a script that ends a path's last part.
+  const named = known.reduce(
+    (cut, folder) =>
+      cut.replace(
+        new RegExp(`${PATH_START}(?:file://)?${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:/+${AFTER_SLASH}|${AFTER_FOLDER})`, 'g'),
+        A_FOLDER,
+      ),
+    text,
+  )
+  return named.replace(new RegExp(PATH, 'g'), (run: string, at: number) => {
+    const path = trimEnd(run, '.!?')
+    const after = run.slice(path.length)
+    const bare = trimEnd(path.replace(/^file:\/\//, ''), '/', 1)
+    const parts = bare.split('/').filter((part) => part !== '' && part !== '~')
+    // A path whose last part is in another script, as in `/data/模型`, ends at the `/` before it; that part stays.
+    if (run.endsWith('/') && parts.length > 0 && OTHER_SCRIPT.test(named.charAt(at + run.length))) return ''
+    if (known.includes(bare)) return A_FOLDER + after
+    return parts.length < 2 ? run : parts.at(-1) + after
+  })
 }
 
 /** What the people using the worker see of it (`ServerView`), and the names of the accounts its downloads are for. */
@@ -395,6 +539,7 @@ export function workerRoutes({
   views,
   persons,
   floor,
+  told,
 }: {
   version: string
   dataDir: string
@@ -416,6 +561,8 @@ export function workerRoutes({
   persons: () => PersonPlugin[]
   /** The free bytes of its disk below which it takes no new job and no download a kernel client starts; 0 for none. */
   floor: number
+  /** An engine's words as the worker tells them to a client, its paths cut out (`withoutPaths`). */
+  told: (text: string) => string
 }): Handlers<typeof workerCalls> {
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
   const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
@@ -500,7 +647,10 @@ export function workerRoutes({
     usage: ({ since }, ctx) => usage.totals(since ?? 0, (account) => mayName(clients, ctx, account)),
     setGpuRate: (to) => rate.set(to),
     estimateGpuSeconds: (model) => usage.estimate(model),
-    backendCheck: (backend, request) => backends.checkOn(backend, asked(request)),
+    async backendCheck(backend, request) {
+      const checked = await backends.checkOn(backend, asked(request))
+      return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
+    },
     backendDescribe: (backend, request) => backends.describeOn(backend, asked(request)),
     async downloadsStart(request, given, ctx) {
       const { into: _into, ...wanted } = read(downloadSchema, request)

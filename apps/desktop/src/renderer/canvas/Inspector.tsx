@@ -33,7 +33,7 @@ import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import type { ModelPick } from '../actions'
 import { ChevronDown, Clock, Close, Copy, Film, Frame, Models, Pencil, Pick, Picture, Plugin, Text as TextGlyph, Unlink } from '../icons'
-import { modelTitle, tierName } from '../labels'
+import { modelTitle, tierName, vaeName } from '../labels'
 import { placeAt } from '../places/places'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
@@ -708,7 +708,15 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
   if (!made) return null
   const { recipe } = made
   const nodeName = (n: string) => readImage(doc.nodes[n])?.name ?? '未命名'
-  const diffs = differences(result, p.results[p.current], { model: (r) => modelTitle(backend, library, r), node: nodeName })
+  const now = p.results[p.current]
+  // Either result may have recorded the name of a VAE neither its backend nor the library knows any longer.
+  const recorded = [...(made.provenance?.models ?? []), ...(now?.made?.provenance?.models ?? [])]
+  const vaeOf = (r: Recipe) => vaeName(offersFor(backend, r.model), library, recorded, r.vae)
+  const diffs = differences(result, now, {
+    model: (r) => modelTitle(backend, library, r),
+    vae: vaeOf,
+    node: nodeName,
+  })
   const row = (key: string, label: string, fields: readonly string[], value: ReactNode, wide = false) => {
     const marked = diffs.filter((d) => fields.includes(d.field))
     return (
@@ -734,7 +742,7 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
         {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
         {row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
         {row('seed', '种子', ['seed'], made.seed)}
-        {sampling.map((f) => row(f, samplingName[f], [f], f === 'vae' ? recipe.vae || '模型自带' : recipe[f]))}
+        {sampling.map((f) => row(f, samplingName[f], [f], f === 'vae' ? vaeOf(recipe) : recipe[f]))}
         {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
         {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
       </div>

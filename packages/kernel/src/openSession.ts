@@ -55,6 +55,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
           gpu: () => parts.gpuMonitor.state(),
         }),
       current: (kind, id) => backends.current(kind, id),
+      starting: () => backends.starting(),
       check: (job, assetPath) => backends.check(job, assetPath),
       priced: (job) => backends.priced(job),
       blocked: (recipe, account) => backends.blocked(recipe, account),
