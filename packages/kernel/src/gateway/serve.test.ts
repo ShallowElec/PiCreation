@@ -1222,6 +1222,19 @@ describe('disabling and deleting a member', () => {
     await vi.waitFor(async () => expect(await heard(project)).toContainEqual({ type: 'cancelAccount', account: id }))
   })
 
+  it('tells the owner’s pages of a disabled member once, not once more for each device signed out', async () => {
+    const { url, owner, id } = await withMember()
+    const events = await gatewayEvents(url, owner)
+    await callGateway(url, owner, 'members.disable', id)
+    await callGateway(url, owner, 'members.enable', id)
+    // The second the owner's pages hear is already of 启用.
+    const told = [
+      await events.next<{ id: string; disabled: boolean }[]>('members'),
+      await events.next<{ id: string; disabled: boolean }[]>('members'),
+    ]
+    expect(told.map((list) => list.find((m) => m.id === id)?.disabled)).toEqual([true, false])
+  })
+
   it.each(['members.disable', 'members.delete'])('refuses %s of the owner', async (call) => {
     const { url, cookie } = await signedInOwner()
     expect((await callGateway(url, cookie, call, await ownerId())).status).toBe(404)

@@ -120,6 +120,8 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
     if (account?.role !== 'member' || !account.archived) throw new KernelError('not-found', NO_MEMBER)
     return { account, archived: account.archived }
   }
+  /** The accounts being disabled, whose devices' revocations `disable` tells of once itself. */
+  const disabling = new Set<string>()
   /**
    * Disables `account` and ends what they have under way: their devices are signed out and their agent tokens revoked,
    * which closes their pages and agents' streams, and every project's kernel cancels their questions, agent turns and
@@ -127,7 +129,13 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
    */
   const disable = async (account: Account) => {
     if (!account.disabled) await accounts.set(account, { disabled: true })
-    for (const device of devices.of(account.id)) await devices.revoke(device.id)
+    // The pages hear of it once, at the end, rather than once for each device as well.
+    disabling.add(account.id)
+    try {
+      for (const device of devices.of(account.id)) await devices.revoke(device.id)
+    } finally {
+      disabling.delete(account.id)
+    }
     // Enabled again, they make new ones, as their devices sign in with a new invite.
     for (const token of o.agentTokens.of(account.id)) await o.agentTokens.revoke(token.id)
     o.kernels.tell({ type: 'cancelAccount', account: account.id })
@@ -163,7 +171,9 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
   }
   // Devices come and go where no handler here sees it: signed in by an invite, or signed out again by a pairing given up.
   devices.onAdd((device) => changed(device.account))
-  devices.onRevoke((_, account) => changed(account))
+  devices.onRevoke((_, account) => {
+    if (!disabling.has(account)) changed(account)
+  })
   const invite = async (account: Account): Promise<InviteInfo> => {
     const { id, code, expiresAt } = await invites.create(account.id)
     const origin = o.origin()
