@@ -119,7 +119,7 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
           <hr />
           <Item
             hint={keyOf('tidy')}
-            onClick={pick(() => act.tidy(doc, 'canvas'))}
+            onClick={pick(() => void act.tidy(store, 'canvas'))}
             disabled={tidied}
             tip={tidied ? '已经整理好了' : undefined}
           >

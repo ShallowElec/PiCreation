@@ -2,8 +2,9 @@ import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { AddPanel, ContextMenu } from './AddPanel'
+import { AddPanel, ContextMenu, PANEL, panelSpot } from './AddPanel'
 import type { AddRow } from './addRows'
+import { intersects } from './geometry'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -134,6 +135,15 @@ it.each([
   const crosses = (r: { x: number; y: number; w: number; h: number }) =>
     r.x + r.w > room.x + room.w || (r.x < source.x + source.w && source.x < r.x + r.w)
   expect([crosses(panel), !!preview && crosses(preview)]).toEqual([false, false])
+})
+
+it('a wire let go just right of its picture, near the room edge, opens the panel off the picture and off the wire end', () => {
+  const room = { x: 64, y: 56, w: 1180, h: 836 }
+  const source = { x: 800, y: 560, w: 290, h: 300 }
+  const at = { x: room.x + room.w - 140, y: 600 }
+  const box = { ...panelSpot(at, room, source), ...PANEL }
+  const end = { ...at, w: 1, h: 1 }
+  expect([intersects(box, source), intersects(box, end)]).toEqual([false, false])
 })
 
 it('a right-click menu does what its entry says once, and closes', async () => {

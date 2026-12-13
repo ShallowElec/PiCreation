@@ -1,5 +1,5 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
-import type { Actor, Outcome, ProjectDocument, Undone } from '@picreation/core'
+import type { Actor, Outcome, Undone } from '@picreation/core'
 import {
   cardRects,
   connectBlocker,
@@ -290,19 +290,26 @@ export const createNode = async (type: string, position: { x: number; y: number 
   createdId(await send('node.create', { type, position }))
 
 /**
- * Has the canvas bring node `id`, added where the window does not show it, into sight, once this copy of the document
- * holds it to be drawn: the canvas looks for what it is asked to show among what it draws.
+ * Has the canvas bring nodes `ids`, added or moved where the window may not show them, into sight, once this copy of
+ * the document holds them where they are to be drawn: the canvas looks for what it is asked to show among what it draws.
  */
-export async function bringIntoSight(store: Store, id: string): Promise<void> {
+export async function bringIntoSight(store: Store, ids: readonly string[]): Promise<void> {
   await store.caughtUp()
-  store.set({ bringIntoSight: { ids: [id], clear: null } })
+  store.set({ bringIntoSight: { ids, clear: null } })
 }
 
-/** Tidies `target` (canvas/tidy.ts) as one undoable step, or says why it cannot. */
-export function tidy(doc: ProjectDocument, target: TidyTarget): void {
-  const moves = tidyMoves(doc, target)
+/**
+ * Tidies `target` (kernel shared/tidy.ts) as one undoable step, or says why it cannot. The cards it moved are then brought into
+ * sight: a tidy can spread them past the window's edge, where the person would not see what it did.
+ */
+export async function tidy(store: Store, target: TidyTarget): Promise<void> {
+  const moves = tidyMoves(store.state.doc, target)
   if (!moves) toast('未整理：会改变画框中的图片。先把画框拉大')
-  else if (moves.length) void move(moves)
+  else if (moves.length && (await move(moves)).ok)
+    await bringIntoSight(
+      store,
+      moves.map((m) => m.id),
+    )
 }
 
 /**

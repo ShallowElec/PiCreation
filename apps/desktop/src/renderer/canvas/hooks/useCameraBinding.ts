@@ -4,7 +4,7 @@ import { motionOff } from '../../motion'
 import { ease, framing, toWorld, worldTransform, type Camera, type Point, type Rect, type Viewport } from '../camera'
 import { focusTransform } from '../flight'
 import { bounds } from '../geometry'
-import { TITLES_GROW_BELOW } from '../lod'
+import { frameNameScale } from '../lod'
 import type { View } from '../view'
 
 interface Binding {
@@ -65,6 +65,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
     const setInv = (world: HTMLDivElement) => {
       inv.current = 1 / view.camera.z
       world.style.setProperty('--inv', String(inv.current))
+      world.style.setProperty('--name-scale', String(frameNameScale(view.camera.z)))
     }
     const before = shownFocus.current
     // Every change to the document lays the view out again, mostly to where it was: only a camera that moves eases.
@@ -95,7 +96,6 @@ export function useCameraBinding(b: Binding): CameraBinding {
         open && focus && target
           ? focusTransform(view.camera, target, focus.centre, open.depth, view.viewport, open.swing, focus.tilted)
           : worldTransform(view.camera)
-      world.classList.toggle('far', view.camera.z < TITLES_GROW_BELOW)
       world.style.setProperty('--depth', String(open?.depth ?? 0))
       const root = rootRef.current
       root?.classList.toggle('in-depth', !!open)

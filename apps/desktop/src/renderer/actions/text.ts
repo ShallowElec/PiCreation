@@ -19,7 +19,7 @@ export async function createText(store: Store, at: { x: number; y: number }, vie
   const middle = clearSpot({ x: at.x, y: at.y + (TEXT_ROOM.h - box.h) / 2 }, TEXT_ROOM, cardRects(store.state.doc), view)
   const position = { x: middle.x - box.w / 2, y: middle.y - TEXT_ROOM.h / 2 }
   const id = createdId(await send('node.create', { type: TEXT, position, params }))
-  if (id && view && !seenIn({ ...position, ...TEXT_ROOM }, view)) await bringIntoSight(store, id)
+  if (id && view && !seenIn({ ...position, ...TEXT_ROOM }, view)) await bringIntoSight(store, [id])
   return id
 }
 

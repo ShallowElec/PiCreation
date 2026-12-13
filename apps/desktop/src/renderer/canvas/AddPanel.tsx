@@ -54,6 +54,32 @@ export const inside = (
   y: Math.max(y + GAP, Math.min(at.y, y + h - size.h - GAP)),
 })
 
+/**
+ * Where the panel opened by a wire let go at `at` goes (its top-left corner): right of that point, else left of it, else
+ * above it and above `source`, the card the wire came from, each kept inside `room`. It takes the first that leaves the
+ * point, where the wire ends and the new card's preview is, uncovered and covers none of the source card; with none, the
+ * one that covers least of the card, the point uncovered among equals: the card's run button and chips matter more than
+ * the wire's end.
+ */
+export function panelSpot(at: Point, room: Rect, source: Rect | null | undefined): Point {
+  const top = Math.min(at.y, source?.y ?? at.y) - GAP - PANEL.h
+  const point = { x: at.x - GAP, y: at.y - GAP, w: 2 * GAP, h: 2 * GAP }
+  const covered = (p: Point) => {
+    if (!source) return 0
+    const w = Math.min(p.x + PANEL.w, source.x + source.w) - Math.max(p.x, source.x)
+    const h = Math.min(p.y + PANEL.h, source.y + source.h) - Math.max(p.y, source.y)
+    return w > 0 && h > 0 ? w * h : 0
+  }
+  return [
+    { x: at.x + GAP, y: at.y },
+    { x: at.x - GAP - PANEL.w, y: at.y },
+    { x: at.x - PANEL.w / 2, y: top },
+  ]
+    .map((p) => inside(p, PANEL, room))
+    .map((p) => ({ p, card: covered(p), point: intersects({ ...p, ...PANEL }, point) ? 1 : 0 }))
+    .reduce((best, s) => ((s.card - best.card || s.point - best.point) < 0 ? s : best)).p
+}
+
 /** Closes on a press anywhere outside `ref`'s element, and holds the canvas's keys while open. */
 function useDismiss(ref: { current: HTMLElement | null }, close: () => void) {
   useEffect(() => holdModal('add'), [])
@@ -154,7 +180,8 @@ export function AddPanel({
     setActive(0)
   }
 
-  const box = inside(at, PANEL, room)
+  // Only a wire's end is a point to keep clear; elsewhere `at` is where the panel's corner was asked to be.
+  const box = from.from === 'output' ? panelSpot(at, room, source) : inside(at, PANEL, room)
   // Beside the panel on the right, or on its left where the room has none there. Where both would cover the card it was
   // opened from, its run button and chips among them, it does not show: the rows still say what each adds.
   const sides = [PANEL.w + GAP, -CARD_W - GAP]
