@@ -396,7 +396,7 @@ export class Servers {
   async trust(id: string, typed: string): Promise<void> {
     const problem = this.problems.get(id)
     if (problem?.kind !== 'certificate') throw new Error('这台服务器的证书没有改变')
-    if (typed.trim().toUpperCase() !== problem.presented.slice(0, 4)) throw new Error('输入的不是新证书指纹的第一组')
+    if (typed.trim().toUpperCase() !== problem.presented.slice(0, 4)) throw new Error('输入的不是新指纹的第一组')
     const before = this.list.get(id)!
     await this.list.pin(id, problem.presented)
     this.problems.delete(id)
