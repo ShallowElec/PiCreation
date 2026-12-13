@@ -236,6 +236,32 @@ it('a portrait picture’s 4:3 reads and crops as 3:4, and 对调横竖 turns th
 })
 
 it.each([
+  ['has no known size', null, '对调横竖：尺寸未知'],
+  ['is square', { width: 1024, height: 1024, kind: 'image' as const }, '对调横竖：正方形不分横竖'],
+])('a crop’s 对调横竖 is greyed, and says why, while the picture %s', (_, input, tip) => {
+  const adjust = {
+    plugin: 'p',
+    kind: 'editSteps',
+    id: 'adjust',
+    data: { name: '裁剪与调整', version: 1, settings: { crop: { type: 'crop', title: '裁剪' } } },
+  } as unknown as Contribution<'editSteps'>
+  const page = mount(
+    <StepSettings
+      store={store()}
+      step={adjust}
+      settings={{ crop: null }}
+      input={input}
+      check={undefined}
+      models={offering}
+      cannotSelect={undefined}
+      onChange={() => undefined}
+    />,
+  )
+  const swap = page.tagged('button').find((b) => b['aria-label']?.startsWith('对调横竖'))
+  expect([swap?.['data-tip'], 'disabled' in (swap ?? {})]).toEqual([tip, true])
+})
+
+it.each([
   ['greyed with no crop', null, true],
   ['ready with one', { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, false],
 ])('a crop’s 重置 is always there, so the panel does not shift: %s', (_, crop, disabled) => {

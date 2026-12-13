@@ -1273,6 +1273,28 @@ it('an older result’s 结果 leaves its seed to 生成参数, so the history c
   expect([page.text().split('种子').length - 1, page.text().includes('用时3.0 秒')]).toEqual([1, true])
 })
 
+it.each([
+  ['none of them for a model offered nothing that names no VAE', {}, made(), []],
+  ['its steps for a model that declares their range', { limits: { steps: { min: 1, max: 8 } } }, made(), ['步数']],
+  ['its VAE for a recipe that names one', {}, made({ vae: 'ft-mse' }), ['VAE']],
+])('an older result’s 生成参数 from a cloud platform lists only the settings its model took: %s', (_, own, recipe, listed) => {
+  const info = {
+    models: [{ ...textToImage, id: 'm', name: 'FLUX.2 [pro]', backend: 'bfl', ...own }],
+    backends: [{ id: 'bfl', name: 'Black Forest Labs', ready: true, cloud: true, offers }],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const node = picture('n1')
+  const result = (seed: number) => ({ asset: `${String(seed).repeat(64)}.png`, width: 4, height: 3, made: { recipe, inputs: [], seed } })
+  const page = mount(
+    inspector(storeWith([{ ...node, params: { ...node.params, results: [result(8), result(7)], current: 1 } }], [], info), {
+      kind: 'focus',
+      id: 'n1',
+      card: { kind: 'result', index: 0, aspect: 0.75 },
+    }),
+  )
+  expect(['采样器', '调度器', 'VAE', '步数', 'CFG'].filter((label) => page.text().includes(label))).toEqual(listed)
+})
+
 it('the inspector’s fold and close buttons, and the tab it folds to, say what they do on hover', async () => {
   const page = mount(inspector(storeWith([picture('n1')]), { kind: 'picture', id: 'n1' }))
   await page.settle()

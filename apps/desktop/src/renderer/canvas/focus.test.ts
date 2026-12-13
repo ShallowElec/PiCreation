@@ -223,9 +223,9 @@ describe('focusLayout', () => {
     const middle = (Math.min(...steps.map((c) => c.x)) + Math.max(...steps.map((c) => c.x + c.w))) / 2
     expect({
       apart: (cards[HISTORY] ?? []).filter((h) => steps.some((s) => meet(h, s))).length,
-      offCentre: Math.abs(middle - (wide.x + wide.w / 2)) <= 1,
+      centred: Math.abs(middle - (wide.x + wide.w / 2)) <= 1,
       bottoms: new Set(steps.map((c) => Math.round(c.y + c.h))).size,
-    }).toEqual({ apart: 0, offCentre: true, bottoms: 1 })
+    }).toEqual({ apart: 0, centred: true, bottoms: 1 })
   })
 })
 

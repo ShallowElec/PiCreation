@@ -776,6 +776,24 @@ it.each([
   expect(page.said().filter((b) => b.startsWith('第 ')).length).toBe(shown)
 })
 
+it('the one 32:9 picture selected whose run failed keeps the reason on its media, its strip giving way to a count', async () => {
+  const page = mount(
+    soloCard(storeWith(picture({ results: [result, result, result] }), failedAs('generate')), { rect: { x: 0, y: 0, w: 320, h: 90 } }),
+  )
+  await page.settle()
+  expect({
+    reason: page.text().includes('显存不足'),
+    strip: page.said().filter((b) => b.startsWith('第 ')).length,
+    count: page.tagged('span').some((a) => a.class === 'card2d-count'),
+  }).toEqual({ reason: true, strip: 0, count: true })
+})
+
+it('a picture not selected whose run failed still shows how many results it has', async () => {
+  const page = mount(card(storeWith(picture({ results: [result, result] }), failedAs('generate'))))
+  await page.settle()
+  expect(page.tagged('span').filter((a) => a.class === 'card2d-count').length).toBe(1)
+})
+
 it.each([
   [320, { tight: true, gear: false, shape: true, tier: true }],
   [260, { tight: true, gear: false, shape: false, tier: true }],

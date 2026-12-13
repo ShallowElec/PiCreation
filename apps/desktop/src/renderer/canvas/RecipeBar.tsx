@@ -21,6 +21,7 @@ import {
   type Recipe,
   type Result,
   type Role,
+  unfitWords,
 } from '@picreation/kernel/shared/image'
 import { autoV2 } from '@picreation/kernel/shared/models'
 import { NEED_KIND, type Need, type Readiness } from '@picreation/kernel/shared/readiness'
@@ -125,7 +126,7 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
       return tier !== undefined ? (
         item(tier)
       ) : (
-        <MenuItem key={name} picked={false} onPick={() => undefined} unsupported={`${model.name} 没有这个质量`}>
+        <MenuItem key={name} picked={false} onPick={() => undefined} unsupported={unfitWords.tier(model.name, name)}>
           {name}
         </MenuItem>
       )
@@ -145,7 +146,7 @@ export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
   // Keyed by size: two sizes near one shape, such as 1344×768 and 1280×720, are called by the same.
   return [
     off ? (
-      <MenuItem key="off" picked onPick={() => undefined} unsupported={`${model.name} 没有这个尺寸`}>
+      <MenuItem key="off" picked onPick={() => undefined} unsupported={unfitWords.size(model.name, recipe.width, recipe.height)}>
         {shapeOf(recipe.width, recipe.height)}
         <span className="quiet-inline">
           {recipe.width}×{recipe.height}

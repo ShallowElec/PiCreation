@@ -3,7 +3,7 @@
  * something to work on, so it sheds what costs frames and what cannot be read at that size: the older results peeking
  * out, then its port, veil and status line, until it is a single coloured dot.
  */
-import { CARD_CHROME } from '@picreation/kernel/shared/layout'
+import { CARD_CHROME, CARD_GAP } from '@picreation/kernel/shared/layout'
 
 /**
  * - `full`: everything.
@@ -22,7 +22,7 @@ const BLOCK_FROM = 12
  * World px above a frame that a frame name may take: the gap `besides` leaves between cards and the chrome over the top of
  * the card above. A taller name would lie on that card's control row.
  */
-const NAME_ROOM = 40 + CARD_CHROME.top
+const NAME_ROOM = CARD_GAP + CARD_CHROME.top
 /** CSS px a frame name is tall before it is scaled: its 16 px line and the 6 px under it (shell.css). */
 const NAME_HEIGHT = 22
 

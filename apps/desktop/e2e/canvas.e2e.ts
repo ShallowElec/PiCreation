@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { CARD_CHROME, CARD_GAP } from '@picreation/kernel/shared/layout'
 import { expect, type Locator, type Page, type Route } from '@playwright/test'
 import { cameraOf, draftAt, hoverWire, launch, makePicture, media, newHome, node, stillCamera, test, TWO_RUNS } from './app'
 
@@ -1510,11 +1511,11 @@ test('far out, pictures become blocks and a frame name shrinks to the room above
     await window.keyboard.up('Control')
     await expect(window.locator('.node[data-tier="block"]')).toHaveCount(2)
     await expect(window.locator('.canvas.moving')).toHaveCount(0)
-    // Above a frame are the 40 world px between cards and a card's 28 px chrome; a taller name lies on the card above.
-    const room = await name.evaluate((el) => {
+    // Above a frame are the world px between cards and a card's chrome; a taller name lies on the card above.
+    const room = await name.evaluate((el, above) => {
       const frame = el.closest<HTMLElement>('.frame')
-      return frame ? (68 * frame.getBoundingClientRect().width) / frame.offsetWidth : 0
-    })
+      return frame ? (above * frame.getBoundingClientRect().width) / frame.offsetWidth : 0
+    }, CARD_GAP + CARD_CHROME.top)
     expect(await height()).toBeLessThan(close)
     expect(await height()).toBeLessThanOrEqual(room + 0.5)
     // A heart is wider than a block this far out, so a liked block is outlined instead.

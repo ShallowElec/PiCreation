@@ -165,6 +165,18 @@ const STRIP_PAD = 24
 const ALL = 60
 /** How many results the strip of a card `w` wide shows with 全部 still inside it. */
 const stripRoom = (w: number): number => Math.max(1, Math.min(STRIP, Math.floor((w - STRIP_PAD - ALL) / THUMB)))
+/**
+ * The world px of what the foot of a card's media carries (`.card2d-over`): its inset from the media's top and bottom,
+ * or from above a video's length and scrubber; the strip, 30 px thumbnails in 4 px of padding; a failure's band, its
+ * one-line reason over a row of chips in 8 px of padding; and the gap between them.
+ */
+const OVER = { inset: 8, video: 40, strip: 38, failed: 66, gap: 6 }
+/**
+ * Whether the strip fits on media `h` tall above a failed run's band, if `failed`, which must show whole: on short
+ * media, such as a panorama's or a video's, the strip gives way and the count says how many results there are.
+ */
+export const stripFits = (h: number, video: boolean, failed: boolean): boolean =>
+  h - OVER.inset - (video ? OVER.video : OVER.inset) >= OVER.strip + (failed ? OVER.gap + OVER.failed : 0)
 /** How many pictures or clips one run may make. */
 const MOST = 4
 
@@ -1375,6 +1387,7 @@ export function Failed({
   actions,
   retry,
   inspected,
+  children,
 }: {
   store: Store
   id: string
@@ -1386,6 +1399,8 @@ export function Failed({
   retry: (() => void) | undefined
   /** The inspector is on this card: the card is the one selected. */
   inspected: boolean
+  /** What else the band carries at the end of its chips, as the card's count of results. */
+  children?: ReactNode
 }) {
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
@@ -1421,6 +1436,7 @@ export function Failed({
           编辑
         </button>
       )}
+      {children}
     </div>
   )
 }
