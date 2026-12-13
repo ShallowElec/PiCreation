@@ -4,7 +4,7 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { draftAt, launch, newHome, test } from './app'
+import { draftAt, launch, newHome, test, unfoldPlaces } from './app'
 
 const workspace = fileURLToPath(new URL('../../..', import.meta.url))
 const TOKEN = 'machines-e2e-token'
@@ -83,8 +83,7 @@ function addMachine(window: Page, port: number, rate?: { amount: number; currenc
 
 /** Opens 引擎与平台 from the ✦ row, which stays unfolded after coming back from a place, and returns the place. */
 async function engines(window: Page) {
-  const menu = window.getByRole('button', { name: '页面' })
-  if ((await menu.getAttribute('aria-expanded')) !== 'true') await menu.click()
+  if ((await window.getByRole('button', { name: '页面' }).getAttribute('aria-expanded')) !== 'true') await unfoldPlaces(window)
   await window
     .locator('.unfold')
     .getByRole('button', { name: /^引擎与平台/ })

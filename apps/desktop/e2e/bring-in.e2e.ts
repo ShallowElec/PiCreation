@@ -1,6 +1,6 @@
 import { crc32 } from 'node:zlib'
 import { expect, type ElectronApplication, type Page } from '@playwright/test'
-import { launch, makePicture, media, node, test } from './app'
+import { launch, makePicture, media, node, test, unfoldPlaces } from './app'
 
 const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -190,7 +190,7 @@ test('copying with text selected in the log copies that text, not the selected p
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.5], '雾中灯塔')
     await node(window, '雾中灯塔').click()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: /^引擎与平台/ }).click()
     const message = window.getByRole('log').locator('.log-message', { hasText: '雾中灯塔' }).first()
     await message.selectText()
