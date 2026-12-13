@@ -45,7 +45,7 @@ import {
   publishWorker,
   sweepTakeovers,
   WORKER_PROTOCOL,
-  withoutFolders,
+  withoutPaths,
   workerRefusal,
 } from './worker'
 import { WorkerClients } from './workerClients'
@@ -704,34 +704,50 @@ it('tells a kernel client a job’s phase with the worker’s files by their nam
 })
 
 it.each([
-  ['/home/ann', '<folder>'],
-  ['/home/ann/', '<folder>'],
-  ['/home/ann/.picreation', '<folder>'],
-  ['/home/ann:', '<folder>:'],
-  ['/home/ann.', '<folder>.'],
+  ['插件只能下载到它的数据文件夹或模型库文件夹：/home/ann/.picreation/x', '插件只能下载到它的数据文件夹或模型库文件夹：x'],
+  ['无法读取/home/ann/x.png', '无法读取x.png'],
+  ['无法打开“/home/ann/x.png”', '无法打开“x.png”'],
+  ['「/home/ann/x」', '「x」'],
+  ['open file:///home/ann/x.png', 'open x.png'],
+  ['curl -F f=@/home/ann/x', 'curl -F f=@x'],
+  ['文件夹 /home/ann。', '文件夹 <folder>。'],
+  ['文件夹 /home/ann，不存在', '文件夹 <folder>，不存在'],
+  ['PYTHONPATH=/home/ann:/opt/lib', 'PYTHONPATH=<folder>:lib'],
+  ['mkdir: /home/ann: Permission denied', 'mkdir: <folder>: Permission denied'],
+  ['cannot import /opt/ComfyUI/custom_nodes/a/b.py', 'cannot import b.py'],
+  ['see https://example.com/a/b or http://127.0.0.1:8188/prompt', 'see https://example.com/a/b or http://127.0.0.1:8188/prompt'],
+  ['cannot list /var/home/ann/x', 'cannot list x'],
+  ['cannot list /home/ann.bak/x', 'cannot list x'],
+  ['cannot list ~/models/x.safetensors', 'cannot list x.safetensors'],
+  ['cannot list /home/ann', 'cannot list <folder>'],
+  ['cannot list /home/ann/ now', 'cannot list <folder> now'],
+  ['cannot list /home/ann/.picreation', 'cannot list <folder>'],
+  ['cannot write to /home/ann.', 'cannot write to <folder>.'],
   ['HOME=/home/ann.', 'HOME=<folder>.'],
-  ['/home/ann/x.png.', 'x.png.'],
-  ['/home/anna/x', '/home/anna/x'],
-  ['/home/ann.bak', '/home/ann.bak'],
-  ['/var/home/ann/x', '/var/home/ann/x'],
-])('tells %j in an engine’s words as %j', (path, cut) => {
-  expect(withoutFolders(`cannot list ${path} now`, ['/home/ann', '/home/ann/.picreation'])).toBe(`cannot list ${cut} now`)
+  ['cannot list /home/ann/x.png.', 'cannot list x.png.'],
+  ['cannot list /home/anna/x', 'cannot list x'],
+  ['a / b // c and/or 1/2', 'a / b // c and/or 1/2'],
+])('tells %j in an engine’s words as %j', (said, cut) => {
+  expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation'])).toBe(cut)
 })
 
-it.each<[string, (plugin: string, temp: string) => string, string]>([
-  ['its plugin’s folder', (plugin) => `cannot import ${join(plugin, 'nodes', 'a.py')}`, 'cannot import a.py'],
-  ['its own temp folder', (_, temp) => `cannot write ${join(temp, 'x.png')}`, 'cannot write x.png'],
-])('tells a job’s failure with a file in %s by its name', async (where, failure, cut) => {
+it.each<[string, (plugin: string, temp: string) => string]>([
+  ['its plugin’s folder', (plugin) => plugin],
+  ['its temp folder', (_, temp) => temp],
+])('tells a job’s failure naming %s as no folder of a name', async (where, folder) => {
   const temp = join(dir, 'own-temp')
   await mkdir(temp, { recursive: true })
   const before = process.env.TMPDIR
   process.env.TMPDIR = temp
-  const { kernel, flow } = await pathsWorker(join(dir, `fails-in-${where.replace(/\W/g, '-')}`), (plugin) => failure(plugin, temp))
+  const { kernel, flow } = await pathsWorker(
+    join(dir, `fails-in-${where.replace(/\W/g, '-')}`),
+    (plugin) => `cannot list ${folder(plugin, temp)}`,
+  )
   const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
   try {
     const { job } = (await kernel.dispatch('jobsSubmit', ['paths', { ...request, model: flow }, 'k'], {})) as { job: string }
     const ended = (await events(job, 0, TOKEN, `http://127.0.0.1:${served.port}`)).at(-1)
-    expect(ended).toMatchObject({ type: 'failed', reason: cut })
+    expect(ended).toMatchObject({ type: 'failed', reason: 'cannot list <folder>' })
   } finally {
     if (before === undefined) delete process.env.TMPDIR
     else process.env.TMPDIR = before

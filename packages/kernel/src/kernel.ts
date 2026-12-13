@@ -137,7 +137,7 @@ import {
   personPlugins,
   serverViews,
   sweepTakeovers,
-  withoutFolders,
+  withoutPaths,
   workerDispatch,
   workerNaming,
   workerRoutes,
@@ -467,17 +467,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // A worker's clients know a choice of no file by an id that holds none of its paths, the same after a restart.
   const naming = options.worker ? workerNaming(await idsKey(dataDir)) : undefined
   /**
-   * An engine's words as a worker tells them to its clients: the paths in its owner's folders cut to their names. Its
-   * plugins' folders count, as an engine installed elsewhere names its own files, and so does the temp folder when it is
-   * one of its own, unlike `/tmp`.
+   * An engine's words as a worker tells them to its clients and its owner: every path cut to its name, and the folders
+   * whose names say whose they are (its owner's, its data, models, plugins and temp) to no name at all.
    */
   const told = (text: string) =>
-    withoutFolders(text, [
+    withoutPaths(text, [
       homedir(),
       dataDir,
+      tmpdir(),
       ...library.state().folders.map((folder) => folder.path),
       ...plugins.workerPlugins().map((plugin) => plugin.dir),
-      ...(['/', '/tmp'].includes(tmpdir()) ? [] : [tmpdir()]),
     ])
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files

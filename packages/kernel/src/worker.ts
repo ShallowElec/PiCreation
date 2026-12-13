@@ -300,8 +300,8 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[]): Backend
  * The worker's key for the ids it gives choices of no file (`workerNaming`), `<data>/ids.key`: made on its first start,
  * readable by its user only, and read after, so a recipe's id names the same choice after a restart. Rejects when the
  * file holds anything but a key, as every id would change silently with another. The key is written and synced beside
- * it and linked in (`createWhole`), so neither a start that dies writing it nor a power cut leaves a key cut short,
- * except on a file system with no links, where it is written in place.
+ * it, linked in (`createWhole`) and the folder synced, so neither a start that dies writing it nor a power cut leaves a
+ * key cut short or loses it, except on a file system with no links, where it is written in place.
  */
 export async function idsKey(dataDir: string): Promise<Buffer> {
   const file = join(dataDir, IDS_KEY_FILE)
@@ -323,6 +323,7 @@ export async function idsKey(dataDir: string): Promise<Buffer> {
       }
       // Never over a key another start made meanwhile; that one is read instead.
       if (!(await createWhole(file, temp, key))) return idsKey(dataDir)
+      await syncFolder(dataDir)
     } finally {
       await rm(temp, { force: true })
     }
@@ -335,6 +336,19 @@ export async function idsKey(dataDir: string): Promise<Buffer> {
   return read
 }
 
+/** Writes out the folder's own entries, as a file just linked into it could be lost with them in a power cut. */
+async function syncFolder(dir: string): Promise<void> {
+  const folder = await open(dir, 'r')
+  try {
+    await folder.sync()
+  } catch (error) {
+    // Some file systems cannot sync a folder; the link is then as safe as they make it.
+    if (!['EISDIR', 'EINVAL', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+  } finally {
+    await folder.close()
+  }
+}
+
 /**
  * How a worker names a choice of no file whose own id holds a path (`Backends`' `naming`), such as a workflow: `worker:`
  * and 24 hex digits of an HMAC of the backend and the id under `key`. A plain hash of the path could be confirmed by
@@ -345,36 +359,31 @@ export const workerNaming =
   (backend: string, id: string): string =>
     `worker:${createHmac('sha256', key).update(`${backend}\0${id}`).digest('hex').slice(0, 24)}`
 
-/** How far a path in an engine's words runs: up to a space, a quote, a bracket or a comma. */
-const PATH_RUN = String.raw`[^\s"'\`<>()[\]{},;]*`
-/** What may come right before a path: what ends one, or `=` and `:` as in `HOME=/home/ann`; never part of a longer path. */
-const PATH_START = String.raw`(?<![^\s"'\`<>()[\]{},;=:])`
+/**
+ * A path in an engine's words: `/…`, `~/…` or `file:///…`, not inside a longer name or path and not the `//` of a URL.
+ * It runs over ASCII until whitespace, a quote, a bracket, a comma or a semicolon, and over a `:` only when a name goes
+ * on after it, so a list such as `PYTHONPATH=/a:/b` and `mkdir: /a: …` end each path at its colon. Text in another
+ * script, such as Chinese and its punctuation, ends a path too.
+ */
+const PATH = String.raw`(?<![A-Za-z0-9_.~/-])(?:file://)?~?/(?!/)(?:[^\s"'\`<>()[\]{},;:\x7F-\uFFFF]|:(?![/\s]|$))+`
 
 /** What stands for a path that is one of the folders itself, whose last part, such as the owner's user name, says too much. */
 const A_FOLDER = '<folder>'
 
 /**
- * `text` with each path in one of `folders` cut to its last part, and each path that is one of them to `A_FOLDER`: an
- * engine's words about a file of the worker's, as in a failure, would tell its clients where the owner keeps things.
- * Punctuation that ends a sentence or a field after a path is kept outside it. The root alone is no folder here, as it
- * would cut every path.
+ * `text` with each absolute path cut to its last part, and each that is one of `folders` to `A_FOLDER`: an engine's
+ * words about a file, as in a failure, would tell the worker's clients where the owner keeps things and who they are.
+ * A `.`, `!` or `?` that ends a path ends the sentence, not the name.
  */
-export function withoutFolders(text: string, folders: readonly string[]): string {
-  const roots = folders
-    .map((folder) => folder.replace(/[\\/]+$/, ''))
-    .filter((folder) => folder !== '')
-    // A folder inside another goes first, so the path is cut at its own last part either way.
-    .sort((a, b) => b.length - a.length)
-  return roots.reduce((cut, root) => {
-    const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    return cut.replace(new RegExp(`${PATH_START}${escaped}${PATH_RUN}`, 'g'), (run) => {
-      const [, path = run, after = ''] = /^(.*?)([.:!?|]*)$/.exec(run) ?? []
-      const rest = path.slice(root.length)
-      // `/home/ann` does not hold `/home/anna/x` or `/home/ann.bak`.
-      if (!/^(?:[\\/]|$)/.test(rest)) return run
-      return (rest.split(/[\\/]/).findLast((part) => part !== '') ?? A_FOLDER) + after
-    })
-  }, text)
+export function withoutPaths(text: string, folders: readonly string[]): string {
+  const known = new Set(folders.map((folder) => folder.replace(/\/+$/, '')).filter((folder) => folder !== ''))
+  return text.replace(new RegExp(PATH, 'g'), (run) => {
+    const [, path = run, after = ''] = /^(.*?)([.!?]*)$/.exec(run) ?? []
+    const bare = path.replace(/^file:\/\//, '').replace(/\/+$/, '')
+    if (known.has(bare)) return A_FOLDER + after
+    const last = bare.split('/').findLast((part) => part !== '' && part !== '~')
+    return last === undefined ? run : last + after
+  })
 }
 
 /** What the people using the worker see of it (`ServerView`), and the names of the accounts its downloads are for. */
@@ -504,7 +513,7 @@ export function workerRoutes({
   persons: () => PersonPlugin[]
   /** The free bytes of its disk below which it takes no new job and no download a kernel client starts; 0 for none. */
   floor: number
-  /** An engine's words as the worker tells them to a client, its folders cut out (`withoutFolders`). */
+  /** An engine's words as the worker tells them to a client, its paths cut out (`withoutPaths`). */
   told: (text: string) => string
 }): Handlers<typeof workerCalls> {
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
