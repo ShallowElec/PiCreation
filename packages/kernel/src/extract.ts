@@ -36,14 +36,26 @@ function placeOf(root: string, name: string): string | null {
 
 class Unpacker {
   readonly root: string
-  readonly #real: Promise<string>
+  /** Where the root really is, links followed. */
+  readonly #real: string
   readonly #links: { path: string; target: string }[] = []
   readonly #only: ExtractOptions['only']
 
-  constructor(root: string, only: ExtractOptions['only']) {
-    this.root = resolve(root)
+  private constructor(root: string, real: string, only: ExtractOptions['only']) {
+    this.root = root
+    this.#real = real
     this.#only = only
-    this.#real = mkdir(this.root, { recursive: true }).then(() => realpath(this.root))
+  }
+
+  /**
+   * Makes the root and finds where it really is before any entry is read. Started in a constructor instead, the work
+   * would outlive an archive refused at once: its caller removes the folder, which the late `realpath` then fails on
+   * with nobody to hear it, or the late `mkdir` makes again.
+   */
+  static async open(root: string, only: ExtractOptions['only']): Promise<Unpacker> {
+    const path = resolve(root)
+    await mkdir(path, { recursive: true })
+    return new Unpacker(path, await realpath(path), only)
   }
 
   /** Whether the entry of `size` bytes at `path` is unpacked. */
@@ -57,7 +69,7 @@ class Unpacker {
     // With a filter, folders come only with the files that are kept.
     if (!path || (this.#only && (folder || !this.#keeps(path, size)))) return null
     await mkdir(folder ? path : dirname(path), { recursive: true })
-    if (!inside(await this.#real, await realpath(folder ? path : dirname(path)))) throw new Error(`压缩包里的路径经链接跳出了目录：${name}`)
+    if (!inside(this.#real, await realpath(folder ? path : dirname(path)))) throw new Error(`压缩包里的路径经链接跳出了目录：${name}`)
     return folder ? null : path
   }
 
@@ -84,7 +96,6 @@ class Unpacker {
 
   /** Makes the links, now that what they point to is there, and keeps only those that really stay inside. */
   async finish(): Promise<void> {
-    const real = await this.#real
     for (const { path, target } of this.#links) {
       await mkdir(dirname(path), { recursive: true })
       await rm(path, { force: true })
@@ -97,7 +108,7 @@ class Unpacker {
     for (const { path } of this.#links) {
       // A link to nothing is refused too: where it points could be made outside later.
       const to = await realpath(path).catch(() => null)
-      if (!to || !inside(real, to)) {
+      if (!to || !inside(this.#real, to)) {
         await rm(path, { force: true })
         throw new Error(`压缩包里的链接指向目录外：${relative(this.root, path)} → ${await readlink(path).catch(() => '')}`)
       }
@@ -110,7 +121,7 @@ export async function extract(archive: string, into: string, options: ExtractOpt
   const head = Buffer.alloc(512)
   const handle = await open(archive, 'r')
   const { bytesRead } = await handle.read(head, 0, 512, 0).finally(() => handle.close())
-  const unpacker = new Unpacker(into, options.only)
+  const unpacker = await Unpacker.open(into, options.only)
   if (head.readUInt32LE(0) === 0x04034b50 || head.readUInt32LE(0) === 0x06054b50) await unzip(archive, unpacker)
   else if (head[0] === 0x1f && head[1] === 0x8b) await untar(createReadStream(archive).pipe(createGunzip()), unpacker)
   else if (bytesRead === 512 && head.toString('latin1', 257, 262) === 'ustar') await untar(createReadStream(archive), unpacker)
