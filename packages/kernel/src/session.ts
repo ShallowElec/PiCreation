@@ -814,14 +814,15 @@ export class Session {
     let read = input.asset
     const job = this.#stepJob(node, p, input, steps)
     try {
+      // A run of steps from here, before its check, which may wait on an engine or the network: the budget gate weighs a
+      // run by its kind, and an estimate of making the pictures would count them again now that they are stored.
+      progress({ fraction: 0, step: { index: 0, count: steps.length } })
       // Checked once, from the picture it starts on, the chain runs the steps before the first that cannot run and
       // counts only those, as the edit view's 运行 N 个步骤 does; it then fails on that step, with its reason.
       const checks = await this.#backends.steps.check(origin?.account === undefined ? job : { ...job, account: origin.account })
       const stop = checks.findIndex((c) => c.blocker !== undefined)
       const runnable = stop < 0 ? steps : steps.slice(0, stop)
-      // A run of steps from here, not only once the first step is ready: the budget gate weighs a run by its kind, and an
-      // estimate of making the pictures would count them again now that they are stored.
-      if (runnable.length) progress({ fraction: 0, step: { index: 0, count: runnable.length } })
+      if (runnable.length && runnable.length !== steps.length) progress({ fraction: 0, step: { index: 0, count: runnable.length } })
       await this.#backends.steps.run(
         { ...job, steps: runnable, input },
         {
