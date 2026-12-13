@@ -5,6 +5,7 @@ import type { BackendInfo } from './api'
 import {
   anyCanRun,
   connectBlocker,
+  fitBlocker,
   fitChange,
   fitRecipe,
   freshness,
@@ -290,6 +291,24 @@ describe('fitChange', () => {
     ['keeps every ref while the model stays', { model: 'xl', width: 768 }, [model, xlLora, anyLora]],
   ])('%s', (_, patch, refs) => {
     expect(fitChange(imported, patch, two).refs).toEqual(refs)
+  })
+})
+
+describe('fitBlocker', () => {
+  it('refuses a size the model does not list', () => {
+    const sizes = [
+      { width: 1024, height: 1024 },
+      { width: 1344, height: 768 },
+      { width: 768, height: 1344 },
+      { width: 1184, height: 864 },
+      { width: 864, height: 1184 },
+    ]
+    const catalog = {
+      ...nothingOffered,
+      capabilities: ['text-to-image' as const],
+      models: [{ id: 'm', name: 'Gemini', tiers: ['high'], limits: { sizes } }],
+    }
+    expect(fitBlocker(catalog, recipe)).toBe('Gemini 没有尺寸「1024×768」')
   })
 })
 

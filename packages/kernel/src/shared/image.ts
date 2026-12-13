@@ -206,6 +206,7 @@ export const levelOf = (tier: string, model?: Pick<ModelChoice, 'levels'>): stri
 /** Why model `model` cannot take a value of a recipe, in the words a grid's cell and a refused run of it share. */
 export const unfitWords = {
   tier: (model: string, level: string) => `${model} 没有质量「${level}」`,
+  size: (model: string, width: number, height: number) => `${model} 没有尺寸「${width}×${height}」`,
   /** `end` is the end of the model's range that `steps` is past. */
   steps: (model: string, steps: number, end: number) =>
     steps > end ? `「${steps} 步」超出 ${model} 的上限 ${end}` : `「${steps} 步」低于 ${model} 的下限 ${end}`,
@@ -214,8 +215,8 @@ export const unfitWords = {
 }
 
 /**
- * Why `recipe`'s model cannot make it as it stands: fitting it to the model (`fitRecipe`) would change its 质量, steps,
- * sampler or LoRAs, as in a grid's cell the model cannot make or an imported recipe. A run is refused then, never fitted,
+ * Why `recipe`'s model cannot make it as it stands: fitting it to the model (`fitRecipe`) would change its 质量, size,
+ * steps, sampler or LoRAs, as in a grid's cell the model cannot make or an imported recipe. A run is refused then, never fitted,
  * which would make another picture than its recipe says. Null when it can, and when `catalog` does not offer the model
  * for the recipe's output, which where it runs explains.
  */
@@ -224,6 +225,7 @@ export function fitBlocker(catalog: Offering, recipe: Recipe): string | null {
   const fitted = fitRecipe(recipe, catalog)
   if (!model || fitted.model !== recipe.model) return null
   if (fitted.tier !== recipe.tier) return unfitWords.tier(model.name, levelOf(recipe.tier, model) ?? recipe.tier)
+  if (fitted.width !== recipe.width || fitted.height !== recipe.height) return unfitWords.size(model.name, recipe.width, recipe.height)
   if (fitted.steps !== recipe.steps) return unfitWords.steps(model.name, recipe.steps, fitted.steps)
   if (fitted.sampler !== recipe.sampler) return unfitWords.sampler(model.name, recipe.sampler)
   const dropped = recipe.loras.find((l) => !fitted.loras.some((f) => f.id === l.id))
