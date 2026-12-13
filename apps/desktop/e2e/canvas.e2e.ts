@@ -535,12 +535,8 @@ test('the sample tidied and fitted, its cards drawn compact, keeps 白瓷花瓶�
     await notice.locator('.import-needs li').getByRole('button', { name: '换成默认模型' }).click()
     await notice.getByRole('button', { name: '关闭' }).click()
     const vase = node(window, '白瓷花瓶')
-    const placed = () => vase.evaluate((el: HTMLElement) => el.style.transform)
-    const untidy = await placed()
+    // Pressed while the kernel still carries the tidy out, the fit waits for the tidy's moves and fits where they land.
     await window.keyboard.press('Shift+T')
-    // The kernel carries the tidy out. Fitted before its moves are back, the board is fitted as it was, which it
-    // already is, and the moves then land where the camera does not reach.
-    await expect.poll(placed).not.toBe(untidy)
     await window.keyboard.press('Shift+Digit1')
     await stillCamera(window)
     await expect(vase).toHaveAttribute('data-tier', 'compact')

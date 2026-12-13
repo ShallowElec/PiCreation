@@ -20,7 +20,7 @@ import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
 import { assetsOf, placed, type Copied } from '../canvas/clipboard'
 import { gridNames } from '../labels'
-import { noteSent, type Store } from '../store'
+import { noteSending, type Store } from '../store'
 import { toast } from '../toast'
 
 /**
@@ -101,13 +101,14 @@ export function runPluginCommand(id: string): void {
  */
 export async function send(command: string, args: unknown, plugin?: string, baseRev?: number): Promise<Outcome | Declined> {
   const request = { command, args, ...(baseRev === undefined ? {} : { baseRev }) }
-  const outcome = await (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
-    failed(error)
-    return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
-  })
+  const outcome = await noteSending(
+    (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
+      failed(error)
+      return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
+    }),
+  )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
     toast(explain(outcome))
-  noteSent(outcome.rev)
   return outcome
 }
 
@@ -327,15 +328,15 @@ function undone(outcome: UndoOutcome | void): boolean {
 
 /** Undoes the newest step. */
 export async function undo(): Promise<void> {
-  undone(await api.undo().catch(failed))
+  undone(await noteSending(api.undo().catch(failed)))
 }
 
 /** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
 export async function undoTurn(turn: string): Promise<boolean> {
-  return undone(await api.undoTurn(turn).catch(failed))
+  return undone(await noteSending(api.undoTurn(turn).catch(failed)))
 }
 
 export async function redo(): Promise<void> {
-  const outcome = await api.redo().catch(failed)
+  const outcome = await noteSending(api.redo().catch(failed))
   if (outcome && !outcome.ok && outcome.code !== 'nothing_to_redo') toast(explain(outcome))
 }

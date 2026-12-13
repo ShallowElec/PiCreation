@@ -22,7 +22,7 @@ import { OnServer } from './ui/labels'
 
 function App({ store }: { store: Store }) {
   const [view] = useState(() => new View())
-  const [navigation] = useState(() => new Navigation(view))
+  const [navigation] = useState(() => new Navigation(view, () => store.settled()))
   const online = useStore(store, (s) => s.online)
   const paused = useStore(store, (s) => s.paused)
   const server = useStore(store, (s) => s.server !== undefined)
