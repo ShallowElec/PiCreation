@@ -384,7 +384,18 @@ const ASCII_NAMED = String.raw`(?:[^${ENDS}:/\x7F-\uFFFF]|${INNER_COLON})`
  */
 const PATH = String.raw`${PATH_START}(?:file://)?~?/(?!/)(?:${NAMED}*/)*${ASCII_NAMED}*`
 /** Text in another script than ASCII, short of punctuation: a name, such as the last part of a path that ends before it. */
-const OTHER_SCRIPT = new RegExp(String.raw`^[^\x00-\x7F${WIDE_PUNCTUATION}]`)
+const OTHER_SCRIPT = new RegExp(String.raw`^[^\x00-\x7F${WIDE_PUNCTUATION}]$`)
+
+/**
+ * `text` without the characters of `trailing` it ends in, keeping at least its first `keep`. A loop rather than a
+ * regex anchored at the end, which would scan a long run of them again from each of its characters: an engine may
+ * echo a member's prompt, and a stalled worker stalls every member.
+ */
+function trimEnd(text: string, trailing: string, keep = 0): string {
+  let end = text.length
+  while (end > keep && trailing.includes(text.charAt(end - 1))) end--
+  return text.slice(0, end)
+}
 
 /** What stands for a path that is one of the folders itself, whose last part, such as the owner's user name, says too much. */
 const A_FOLDER = '<folder>'
@@ -399,7 +410,7 @@ const A_FOLDER = '<folder>'
  * - `~user/…`, `file://host/…` and Windows paths are not cut.
  */
 export function withoutPaths(text: string, folders: readonly string[]): string {
-  const known = [...new Set(folders.map((folder) => folder.replace(/\/+$/, '')).filter((folder) => folder !== ''))]
+  const known = [...new Set(folders.map((folder) => trimEnd(folder, '/')).filter((folder) => folder !== ''))]
     // A folder inside another goes first.
     .sort((a, b) => b.length - a.length)
   // Each folder itself, first and as written, as its name may be in a script that ends a path's last part.
@@ -412,11 +423,12 @@ export function withoutPaths(text: string, folders: readonly string[]): string {
     text,
   )
   return named.replace(new RegExp(PATH, 'g'), (run: string, at: number) => {
-    const [, path = run, after = ''] = /^(.*?)([.!?]*)$/.exec(run) ?? []
-    const bare = path.replace(/^file:\/\//, '').replace(/\/+$/, '')
+    const path = trimEnd(run, '.!?')
+    const after = run.slice(path.length)
+    const bare = trimEnd(path.replace(/^file:\/\//, ''), '/', 1)
     const parts = bare.split('/').filter((part) => part !== '' && part !== '~')
     // A path whose last part is in another script, as in `/data/模型`, ends at the `/` before it; that part stays.
-    if (run.endsWith('/') && parts.length > 0 && OTHER_SCRIPT.test(named.slice(at + run.length))) return ''
+    if (run.endsWith('/') && parts.length > 0 && OTHER_SCRIPT.test(named.charAt(at + run.length))) return ''
     if (known.includes(bare)) return A_FOLDER + after
     return parts.length < 2 ? run : parts.at(-1) + after
   })

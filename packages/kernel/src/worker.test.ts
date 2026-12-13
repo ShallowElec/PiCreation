@@ -762,6 +762,13 @@ it.each([
   expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation', '/home/张三', '/home/josé'])).toBe(cut)
 })
 
+it.each([
+  ['dots', '/d/x' + '.'.repeat(200_000) + 'a', [], 'x' + '.'.repeat(200_000) + 'a'],
+  ['slashes after a known folder', '/home/ann' + '/'.repeat(200_000) + 'x', ['/home/ann'], 'x'],
+])('tells a path with a run of 200 000 %s without stalling', (_, said, folders, cut) => {
+  expect(withoutPaths(said, folders)).toBe(cut)
+})
+
 it.each<[string, (plugin: string, temp: string) => string]>([
   ['its plugin’s folder', (plugin) => plugin],
   ['its temp folder', (_, temp) => temp],
