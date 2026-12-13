@@ -309,10 +309,10 @@ export function runOrFix(
 
 /**
  * Of pictures `ids`, those a run starts and those something keeps from running here, in order; an imported picture,
- * with nothing to make, is in neither.
+ * with nothing to make, is in neither, nor is one already queued or under way, whose own run button offers no run.
  */
 function runnableOf(store: Store, ids: readonly string[]): { runnable: string[]; blocked: string[] } {
-  const made = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
+  const made = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe && !busy(store.state.runs.get(id)))
   const blocked = made.filter((id) => stopOf(store, id))
   return { runnable: made.filter((id) => !blocked.includes(id)), blocked }
 }
@@ -1026,25 +1026,13 @@ const busy = (run: RunState | undefined): run is RunState & { state: 'queued' | 
  * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is; while
  * any of them is queued or under way, what the set's run has done and the one button that cancels it all (`SetRun`).
  */
-export function RunAll({
-  store,
-  ids,
-  actions,
-}: {
-  store: Store
-  ids: string[]
-  actions: Pick<CardActions, 'select' | 'askPrompt' | 'cancel'>
-}) {
+export function RunAll({ store, ids, actions }: { store: Store; ids: string[]; actions: Pick<CardActions, 'select' | 'askPrompt'> }) {
   const runs = useStore(store, (s) => s.runs)
   const going = ids.flatMap((id) => {
     const run = runs.get(id)
     return busy(run) ? [run] : []
   })
-  return going.length ? (
-    <SetRun store={store} ids={ids} going={going} cancel={actions.cancel} />
-  ) : (
-    <RunSet store={store} ids={ids} actions={actions} />
-  )
+  return going.length ? <SetRun store={store} ids={ids} going={going} /> : <RunSet store={store} ids={ids} actions={actions} />
 }
 
 /**
@@ -1053,17 +1041,7 @@ export function RunAll({
  * estimate, as the one picture's button shows none while it runs. One worded button cancels every run of the set; it
  * says 取消排队, as the one picture's does, only while every run still waits in the app's queue.
  */
-function SetRun({
-  store,
-  ids,
-  going,
-  cancel,
-}: {
-  store: Store
-  ids: readonly string[]
-  going: (RunState & { state: 'queued' | 'running' })[]
-  cancel(id: string): void
-}) {
+function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; going: (RunState & { state: 'queued' | 'running' })[] }) {
   const doc = useStore(store, (s) => s.doc)
   const runs = useStore(store, (s) => s.runs)
   // Those a run can go through: made from a recipe, or an imported one with edit steps, and any with a run listed, so
@@ -1092,7 +1070,7 @@ function SetRun({
         )}
       </span>
       <span className="card2d-go">
-        <button className="card2d-run" onClick={() => going.forEach((r) => cancel(r.node))}>
+        <button className="card2d-run" onClick={() => void act.cancelRuns(going)}>
           <Stop />
           <span className="card2d-value">{label}</span>
         </button>
@@ -1406,7 +1384,7 @@ export function Failed({
         model={model}
         {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
       />
-      {retry && !failure?.stuck && (
+      {retry && !failure?.stuck && !failure?.checking && (
         <button className="chip card2d-retry" onClick={retry}>
           重试
         </button>

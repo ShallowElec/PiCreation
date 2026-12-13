@@ -73,6 +73,7 @@ import {
   othersOf,
   OutputItems,
   outputsOf,
+  madeCount,
   phaseOf,
   type QueuePlace,
   SeedItems,
@@ -239,13 +240,13 @@ function RunBadge({
   if (run?.state !== 'running') return null
   const left = (step ?? run).etaSeconds
   const eta = left !== undefined && left >= 1 ? Math.ceil(left) : null
+  const made = madeCount(run, step, count)
   return (
     <span className="card2d-state running">
       {phaseOf(run, step)}
-      {/* How many pictures the recipe makes, which a run of its edit steps does not. */}
-      {count > 1 && !step && (
-        <span className="card2d-eta" data-tip={`数量 ${count}`}>
-          ×{count}
+      {made !== undefined && (
+        <span className="card2d-eta" data-tip={`数量 ${made}`}>
+          ×{made}
         </span>
       )}
       <b>{Math.round(run.progress * 100)}%</b>

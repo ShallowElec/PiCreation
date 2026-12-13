@@ -13,7 +13,6 @@ import {
   HISTORY,
   INPUTS,
   RUN_ROW,
-  runRoom,
   STEPS,
   stepChoice,
   type FocusGroup,
@@ -183,16 +182,6 @@ describe('focusLayout', () => {
     expect((cards[INPUTS] ?? []).filter((input) => row.some((card) => meet(input, card)))).toEqual([])
   })
 
-  it('the run row may be wider than the picture, short of the inputs and of an older result chosen beside it', () => {
-    const { cards, lifted } = focusLayout(rect, groups, true, true)
-    const [left, right] = [rect.x + rect.w / 2 - runRoom(rect.w) / 2, rect.x + rect.w / 2 + runRoom(rect.w) / 2]
-    expect({
-      wider: right - left > rect.w,
-      clearOfInputs: (cards[INPUTS] ?? []).every((c) => c.x + c.w < left),
-      clearOfOlder: lifted !== null && lifted.x > right,
-    }).toEqual({ wider: true, clearOfInputs: true, clearOfOlder: true })
-  })
-
   it.each([2, 7, 12])('flat, the row of older results stays centred over the picture with %i results', (results) => {
     const { cards, more } = focusLayout(rect, focusGroups(docOf([picture('p', results)]), 'p', []), false)
     const row = [...(cards[HISTORY] ?? []), ...(more ? [more] : [])]
@@ -337,24 +326,45 @@ describe('focusCamera', () => {
   })
 
   it.each([
-    ['flat', false],
-    ['tilted', true],
-  ])('%s in a 1024×640 window, leaves the run row and 4 px between a tall picture and its three steps', (_, tilted) => {
+    ['flat', false, 1],
+    ['tilted', true, 1],
+    ['flat', false, 3],
+    ['tilted', true, 3],
+  ])(
+    '%s in a 1024×640 window, a tall picture with %i inputs and three steps keeps its run row 4 px above the steps and clear of the inputs',
+    (_, tilted, inputs) => {
+      const viewport = { w: 1024, h: 640 }
+      const tall = { x: 2000, y: -300, w: 280, h: 420 }
+      const middle = { x: tall.x + tall.w / 2, y: tall.y + tall.h / 2 }
+      const refs = Array.from({ length: inputs }, (_, i) => picture(`ref${i}`, 1))
+      const edges = refs.map((r, i) => ({ id: `e${i}`, from: r.id, to: 'p', role: 'reference' }))
+      const three = focusGroups(docOf([picture('p', 1, 0, ['s1', 's2', 's3']), ...refs], edges), 'p', [])
+      const layout = focusFit(tall, three, tilted, false, viewport, true)
+      const camera = focusCamera(layout, middle, viewport, true, tilted)
+      const shown = (x: number, y: number, z: number) =>
+        tilted ? tiltedPoint(camera, middle, { x, y, z }, viewport) : toScreen(camera, { x, y })
+      // The run row as the page draws it: under the picture, in its plane, RUN_ROW px of world at the camera's zoom, and
+      // no wider than the picture (--run-room).
+      const run = [tall.x, tall.x + tall.w].flatMap((x) => [0, RUN_ROW / camera.z].map((d) => shown(x, tall.y + tall.h + d, 0)))
+      const row = [layout.base!, ...layout.cards[STEPS]!]
+      const top = Math.min(...row.flatMap((c) => [shown(c.x, c.y, c.z).y, shown(c.x + c.w, c.y, c.z).y]))
+      const inputsRight = Math.max(
+        ...layout.cards[INPUTS]!.flatMap((c) => [shown(c.x + c.w, c.y, c.z).x, shown(c.x + c.w, c.y + c.h, c.z).x]),
+      )
+      expect({
+        clear: top - Math.max(...run.map((p) => p.y)) >= 4,
+        beside: Math.min(...run.map((p) => p.x)) > inputsRight,
+      }).toEqual({ clear: true, beside: true })
+    },
+  )
+
+  it('in a 1024×640 window, a picture with nothing around it keeps its run row inside the room above the group bar', () => {
     const viewport = { w: 1024, h: 640 }
-    const tall = { x: 2000, y: -300, w: 280, h: 420 }
-    const middle = { x: tall.x + tall.w / 2, y: tall.y + tall.h / 2 }
-    const three = focusGroups(
-      docOf([picture('p', 1, 0, ['s1', 's2', 's3']), picture('ref', 1)], [{ id: 'e', from: 'ref', to: 'p', role: 'init' }]),
-      'p',
-      [],
-    )
-    const layout = focusFit(tall, three, tilted, false, viewport, true)
-    const camera = focusCamera(layout, middle, viewport, true, tilted)
-    const y = (x: number, at: number, z: number) =>
-      tilted ? tiltedPoint(camera, middle, { x, y: at, z }, viewport).y : toScreen(camera, { x, y: at }).y
-    const bottom = Math.max(y(tall.x, tall.y + tall.h, 0), y(tall.x + tall.w, tall.y + tall.h, 0))
-    const row = [layout.base!, ...layout.cards[STEPS]!]
-    const top = Math.min(...row.flatMap((c) => [y(c.x, c.y, c.z), y(c.x + c.w, c.y, c.z)]))
-    expect(top - bottom).toBeGreaterThanOrEqual(RUN_ROW + 4)
+    const wide = { x: 0, y: 0, w: 420, h: 236.25 }
+    const middle = { x: wide.x + wide.w / 2, y: wide.y + wide.h / 2 }
+    const layout = focusFit(wide, focusGroups(docOf([picture('p', 1)]), 'p', []), false, false, viewport, false)
+    const camera = focusCamera(layout, middle, viewport, false, false)
+    // The room ends 80 px above the window's foot, where the group bar stands.
+    expect(toScreen(camera, { x: wide.x, y: wide.y + wide.h }).y + RUN_ROW).toBeLessThanOrEqual(640 - 80 + 1)
   })
 })

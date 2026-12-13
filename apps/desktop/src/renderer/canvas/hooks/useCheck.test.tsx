@@ -1,9 +1,10 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, readImage } from '@picreation/kernel/shared/image'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
+import { useStepChecks } from '../EditLayer'
 import { useCheck } from './useCheck'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -79,4 +80,45 @@ it('checks a picture again on the backend its model is moved to, so the estimate
   await shown.settle(() => vi.advanceTimersByTime(400))
   expect(check).toHaveBeenCalledTimes(2)
   expect(shown.text()).toContain('20 秒 0.3')
+})
+
+/** Picture `p` of `page`'s store with an edit step `s`, as `useStepChecks` reads it, and what it says of the step. */
+function withStep() {
+  const kinds = new Map()
+  const store = page(offering({ sketch: 'local' }))
+  const node = store.state.doc.nodes.p!
+  const step = { id: 's', on: true, kind: 'test.edit:crop', version: 1, settings: {} }
+  store.set({ doc: { ...store.state.doc, nodes: { p: { ...node, params: { ...node.params, steps: [step] } } } } })
+  const p = readImage(store.state.doc.nodes.p)!
+  const Said = ({ asked }: { asked: boolean }) => {
+    const { checks, checked } = useStepChecks(store, 'p', asked ? p : null, kinds)
+    return <p>{`${checks.get('s')?.blocker ?? '无'} ${checked ? '已查' : '未查'}`}</p>
+  }
+  return { store, Said }
+}
+
+it('the checks of a picture’s steps are dropped while they are not asked for, so the next ask starts from none', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [], blocker: '显存不足', cause: 'refused' }])
+  const { Said } = withStep()
+  const shown = mount(<Said asked />)
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  const first = shown.text()
+  await shown.settle(() => shown.show(<Said asked={false} />))
+  await shown.settle(() => shown.show(<Said asked />))
+  expect({ first, again: shown.text() }).toEqual({ first: '显存不足 已查', again: '无 未查' })
+})
+
+it('two parts that check one picture’s steps at once ask the kernel once', async () => {
+  vi.useFakeTimers()
+  const asked = vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [] }])
+  const { Said } = withStep()
+  const shown = mount(
+    <>
+      <Said asked />
+      <Said asked />
+    </>,
+  )
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  expect({ calls: asked.mock.calls.length, said: shown.text() }).toEqual({ calls: 1, said: '无 已查无 已查' })
 })

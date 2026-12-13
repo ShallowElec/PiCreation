@@ -154,6 +154,8 @@ export interface FocusLayout {
    * what the camera fits.
    */
   bounds: Rect
+  /** The picture's bottom edge, which the run row hangs from, RUN_ROW screen px tall at any zoom (`focusCamera`). */
+  under: { x: number; y: number; w: number }
   /**
    * The picture, with room for its tab and its run button, then each card drawn, with room for a tab above it and a
    * name under it, as they stand tilted.
@@ -275,7 +277,8 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
     { ...rect, z: 0, y: rect.y - TAB * u, h: rect.h + (TAB + RUN) * u },
     ...[...others, ...(lifted ? [lifted] : [])].map((r) => ({ ...r, y: r.y - TAB * u, h: r.h + (TAB + NAME) * u })),
   ]
-  return { cards, more, base, lifted, bounds: { x, y, w: right - x, h: bottom - y }, boxes }
+  const under = { x: rect.x, y: rect.y + rect.h, w: rect.w }
+  return { cards, more, base, lifted, bounds: { x, y, w: right - x, h: bottom - y }, under, boxes }
 }
 
 /** The most of the room's width and height the picture with its tab and run button takes. */
@@ -298,9 +301,25 @@ function focusArea(viewport: Viewport, inspector: boolean): Rect {
 }
 
 /**
+ * Screen px the run row takes under the picture: `.focus-run`'s offset (10) and its button's height (30) in
+ * canvas2d.css. It keeps that size on screen at any zoom (--control), so the smaller the view, the more world it takes.
+ */
+export const RUN_ROW = 40
+
+/**
+ * The corners of the run row of `layout` on screen with `camera`: RUN_ROW px of world at the camera's zoom under the
+ * picture, in its plane, so tilted, it shows a little shorter, as that plane leans back.
+ */
+function runRowShown(layout: FocusLayout, camera: Camera, show: (p: Point & { z: number }) => Point): Point[] {
+  const { x, y, w } = layout.under
+  return [x, x + w].flatMap((at) => [y, y + RUN_ROW / camera.z].map((down) => show({ x: at, y: down, z: 0 })))
+}
+
+/**
  * The flat camera that shows the whole focus view `layout` of the picture whose middle is `centre` in the free part of
- * the window, in its middle. Tilted, the scene shows turned and leaning back about the picture, so it is not where its
- * flat bounds are: the camera is fitted to its outline on screen instead, twice, as the perspective is not quite linear.
+ * the window, in its middle. It is fitted to what shows on screen, twice: tilted, the scene shows turned and leaning
+ * back about the picture, so it is not where its flat bounds are, and the perspective is not quite linear; the run row
+ * keeps its size on screen, so in a small window it reaches further below the picture than any world room kept for it.
  */
 export function focusCamera(layout: FocusLayout, centre: Point, viewport: Viewport, inspector: boolean, tilted: boolean): Camera {
   const area = focusArea(viewport, inspector)
@@ -315,11 +334,13 @@ export function focusCamera(layout: FocusLayout, centre: Point, viewport: Viewpo
     const k = most / camera.z
     camera = { x: mid.x - (mid.x - camera.x) * k, y: mid.y - (mid.y - camera.y) * k, z: most }
   }
-  for (let round = 0; tilted && round < 2; round++) {
+  for (let round = 0; round < 2; round++) {
     const cam = camera
-    const shown = layout.boxes.flatMap((b) =>
-      [b.x, b.x + b.w].flatMap((x) => [b.y, b.y + b.h].map((y) => tiltedPoint(cam, centre, { x, y, z: b.z }, viewport))),
-    )
+    const show = (p: Point & { z: number }) => (tilted ? tiltedPoint(cam, centre, p, viewport) : toScreen(cam, p))
+    const shown = [
+      ...layout.boxes.flatMap((b) => [b.x, b.x + b.w].flatMap((x) => [b.y, b.y + b.h].map((y) => show({ x, y, z: b.z })))),
+      ...runRowShown(layout, cam, show),
+    ]
     const [left, right] = [Math.min(...shown.map((p) => p.x)), Math.max(...shown.map((p) => p.x))]
     const [top, bottom] = [Math.min(...shown.map((p) => p.y)), Math.max(...shown.map((p) => p.y))]
     const z = Math.min(most, Math.max(MIN_ZOOM, cam.z * Math.min(area.w / (right - left), area.h / (bottom - top))))
@@ -332,22 +353,8 @@ export function focusCamera(layout: FocusLayout, centre: Point, viewport: Viewpo
   return camera
 }
 
-/**
- * Screen px the run row takes under the picture: `.focus-run`'s offset (10) and its button's height (30) in
- * canvas2d.css. It keeps that size on screen at any zoom (--control), so the smaller the view, the more world it takes.
- */
-export const RUN_ROW = 40
 /** Screen px kept clear between the run row and the cards along the bottom. */
 const RUN_CLEAR = 4
-/**
- * World px at a picture 420 wide that the run row may reach past either side of the picture: 12 short of the nearer of
- * the inputs' column (INPUT, 80 away) and an older result chosen beside it (BESIDE). Held to the picture's width, a
- * narrow picture left a failed step's 重试 no room beside 重新生成.
- */
-const RUN_SIDE = Math.min(INPUT.left - INPUT.w, BESIDE) - 12
-
-/** World px wide the run row under a picture `w` wide may be (`.focus-run`), clear of the cards beside the picture. */
-export const runRoom = (w: number) => w * (1 + (2 * RUN_SIDE) / UNIT)
 
 /**
  * The layout (focusLayout) for `viewport`, with the row along the bottom low enough that the run row fits above it on
@@ -372,11 +379,11 @@ export function focusFit(
     const first = row[0]
     if (!first) break
     const camera = focusCamera(layout, centre, viewport, inspector, tilted)
-    const shown = (x: number, y: number, z: number) =>
-      tilted ? tiltedPoint(camera, centre, { x, y, z }, viewport).y : toScreen(camera, { x, y }).y
-    const bottom = Math.max(shown(rect.x, rect.y + rect.h, 0), shown(rect.x + rect.w, rect.y + rect.h, 0))
+    const show = (p: Point & { z: number }) => (tilted ? tiltedPoint(camera, centre, p, viewport) : toScreen(camera, p))
+    const shown = (x: number, y: number, z: number) => show({ x, y, z }).y
+    const bottom = Math.max(...runRowShown(layout, camera, show).map((p) => p.y))
     const top = Math.min(...row.flatMap((c) => [shown(c.x, c.y, c.z), shown(c.x + c.w, c.y, c.z)]))
-    const short = RUN_ROW + RUN_CLEAR - (top - bottom)
+    const short = bottom + RUN_CLEAR - top
     if (short <= 0) break
     // By the screen px the row moves per world px it is moved down, and a pixel past, so the rounds end with room to spare.
     lower += (short + 1) / (shown(first.x, first.y + 1, first.z) - shown(first.x, first.y, first.z))

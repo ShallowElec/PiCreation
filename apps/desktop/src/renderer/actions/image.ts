@@ -26,6 +26,7 @@ import { frameAroundCards } from '@picreation/kernel/shared/tidy'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
+import type { RunState } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
@@ -178,6 +179,18 @@ export async function run(store: Store, ids: string[]): Promise<void> {
  */
 export async function runSteps(id: string, until?: string): Promise<void> {
   await (until === undefined ? api.runSteps(id) : api.runSteps(id, until)).catch(failed)
+}
+
+/**
+ * Cancels `runs`, those that wait first, once the kernel has them all out of the queue the ones under way: a run that
+ * stops frees its place, which would start the next one waiting, maybe a paid one, before that one's cancel came.
+ */
+export async function cancelRuns(runs: readonly RunState[]): Promise<void> {
+  const cancel = (state: (s: RunState['state']) => boolean) =>
+    Promise.all(runs.filter((r) => state(r.state)).map((r) => api.cancel(r.node)))
+  await cancel((s) => s === 'queued')
+    .then(() => cancel((s) => s !== 'queued'))
+    .catch(failed)
 }
 
 /** Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again. */
