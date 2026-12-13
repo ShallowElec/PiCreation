@@ -121,6 +121,7 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
       update: () => undefined,
       runs: () => undefined,
       llmSpent: () => undefined,
+      spent: () => undefined,
       save: () => undefined,
       error: (e) => expect.fail(String(e)),
     },

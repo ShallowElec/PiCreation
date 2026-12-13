@@ -2,8 +2,10 @@
  * The `person` channels (`EVENTS`) as one stream's hearer gets them, which the session's parts of the same follow. Each
  * channel's news is made as the owner (`OWNER`) sees it; a page of any other account gets that person's own instead:
  * their saved keys, key checks, choices of where models run and agent logins (`PersonViews`). The project's spend
- * outside runs stays the owner's alone. Questions go only to the person and the page they are for.
+ * outside runs stays the owner's alone; what the project has spent is the person's own on a server. Questions go only to
+ * the person and the page they are for.
  */
+import type { Cost } from '@picreation/plugin-api'
 import { shownTo } from './ask'
 import { accountOf, OWNER } from './auth'
 import type { AgentState } from './shared/agent'
@@ -36,6 +38,8 @@ export interface PersonViews {
   /** Whether plugin `plugin`'s credentials are each person's (`personalCredentials`), not the machine's. */
   personal(plugin: string): boolean
   agent(account: string): AgentState
+  /** What `account` has spent in the open project, as the budget gate weighs it (`SpendGate.spent`). */
+  spent(account: string): Cost[]
 }
 
 /** Whether `principal` may run the machine; an in-process caller, with none, is the owner. */
@@ -70,6 +74,7 @@ export function personalViews(of: PersonViews) {
     backend: (_info, _hearer, account) => of.backend(account),
     agent: (_state, _hearer, account) => of.agent(account),
     llmSpent: () => [],
+    spent: (_total, _hearer, account) => of.spent(account),
     // Only the person's own streams hear it (`isFor`).
     person: (news) => news,
   }

@@ -75,6 +75,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },
       llmSpent: [],
+      spent: [],
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -522,7 +523,7 @@ it.each<[string, { amount: number; currency: string } | null, { amount: number; 
 ])('预算剩余 in the foot shows %s', async (_, budget, spent, left) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('a'), picture('b')])
-  store.set({ preferences: { ...store.state.preferences, budget }, llmSpent: spent })
+  store.set({ preferences: { ...store.state.preferences, budget }, spent })
   const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   expect(/预算剩余(¥[\d.]+)/.exec(page.text())?.[1] ?? null).toBe(left)

@@ -6,7 +6,7 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, StepMade } from '@picreation/plugin-api'
-import type { ProjectDocument } from '@picreation/core'
+import type { Actor, ProjectDocument } from '@picreation/core'
 import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
 import { TEXT } from './shared/text'
@@ -219,6 +219,8 @@ async function open(
   const reported: RunState[][] = []
   /** What calls to language models cost, as the session told the pages each time. */
   const llm: Cost[][] = []
+  /** How many times the session told the pages that what the project spent changed. */
+  const spent = { count: 0 }
   /** What the session told the pages of saving the project, oldest first. */
   const saves: SaveState[] = []
   const waiting: (() => void)[] = []
@@ -235,6 +237,7 @@ async function open(
         if (!busy()) waiting.splice(0).forEach((resolve) => resolve())
       },
       llmSpent: (total) => llm.push(total),
+      spent: () => spent.count++,
       save: (state) => saves.push(state),
       error,
     },
@@ -257,7 +260,7 @@ async function open(
   }
   /** Resolves once no run is queued or running. */
   const idle = () => (busy() ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve())
-  return { session, create, idle, runs: () => runs, reported, grants, llm, saves }
+  return { session, create, idle, runs: () => runs, reported, grants, llm, spent, saves }
 }
 
 describe('Session', () => {
@@ -730,23 +733,59 @@ describe('Session', () => {
       expect(session.runs.states()).toEqual([])
     })
 
-    const made = {
+    const madeBy = (actor: Actor) => ({
       at: expect.any(Number),
-      actor: 'agent:a',
+      actor,
       turn: 't',
       kind: 'run',
       title: '生成「灯塔」',
       cost: [yuan(0.2)],
       estimated: false,
-    }
-    it.each([
-      ['to the agent and turn that started it, a picture at a time', 'agent:a', [made, made]],
-      ['to no one when the person started it, as the picture records it', 'user', []],
-    ] as const)('puts what a run spent down in the ledger %s', async (_, actor, entries) => {
+    })
+    it.each<[string, Actor]>([
+      ['an agent', 'agent:a'],
+      ['the person', 'user'],
+    ])('puts what a run %s started spent down in the ledger to it and its turn, a picture at a time', async (_, actor) => {
       const { session, spend, id, idle } = await gated(async () => ({ action: 'accept', values: {} }))
       await spend.run({ actor, turn: 't', kind: 'generate', nodes: [id] })
       await idle()
-      expect(session.ledger.turn('t').entries).toEqual(entries.map((e) => ({ ...e, targets: [id] })))
+      expect(session.ledger.turn('t').entries).toEqual([madeBy(actor), madeBy(actor)].map((e) => ({ ...e, targets: [id] })))
+    })
+
+    it('sends a picture without a 底图 connected while the person was asked about its cost, and leaves it changed in its inputs', async () => {
+      const sent: string[][] = []
+      const runner = backends.runner(() => null)
+      const recording: SessionBackends = {
+        ...backends,
+        runner: () => ({
+          generate: (job, hooks) => {
+            sent.push(job.inputs.map((i) => i.role))
+            return runner.generate(job, hooks)
+          },
+        }),
+      }
+      const { session, idle, create, b, made } = await chained(recording)
+      const base = create({ ...params({ count: 1 }), name: '底图', results: [{ asset: await photo(session), width: 40, height: 30 }] })
+      const spend = new SpendGate({
+        session: () => session,
+        budget: () => yuan(0.1),
+        warn: (m) => expect.fail(m),
+        ask: async () => {
+          session.execute(
+            { command: 'edge.connect', args: { from: { node: base, port: 'image' }, to: { node: b, port: 'init' } } },
+            undefined,
+          )
+          return { action: 'accept', values: {} }
+        },
+      })
+      session.execute({ command: 'image.setRecipe', args: { id: b, recipe: { model: 'cloud' } } }, undefined)
+      await spend.run({ actor: 'user', kind: 'generate', nodes: [b] })
+      await idle()
+      expect({ sent: sent.at(-1), inputs: made(b)?.inputs.map((i) => i.role), freshness: freshness(session.bus.document, b) }).toEqual({
+        sent: ['reference'],
+        inputs: ['reference'],
+        freshness: 'stale-inputs',
+      })
     })
 
     it('counts what calls to language models cost in what the project spent, and what an agent’s run spent once', async () => {
@@ -844,6 +883,32 @@ describe('Session', () => {
     await session.ledger.add({ ...llmCall(0.02), kind: 'tool', title: '试用平台' })
     await session.ledger.add({ ...llmCall(0), kind: 'tool', title: '查看', cost: [] })
     expect(llm).toEqual([[usd(0.01)], [usd(0.03)]])
+  })
+
+  it('tells the pages that what the project spent changed each time the ledger records a cost, a run’s too', async () => {
+    const { session, spent } = await open()
+    await session.ledger.add({ ...llmCall(0.2), actor: 'user', kind: 'run', title: '生成' })
+    await session.ledger.add({ ...llmCall(0), kind: 'tool', title: '查看', cost: [] })
+    expect(spent.count).toBe(1)
+  })
+
+  it('writes down once, on open, what the pictures of a project from before every run was in the ledger recorded', async () => {
+    const first = await open()
+    const result = {
+      asset: `${'0'.repeat(64)}.png`,
+      width: 96,
+      height: 64,
+      made: { recipe: params().recipe!, inputs: [], seed: 7, cost: yuan(0.3) },
+    }
+    first.create({ ...params(), results: [result, result] })
+    await first.session.ledger.add(llmCall(0.01))
+    await first.session.flush()
+    const before = (await open()).session
+    await before.flush()
+    const { session } = await open()
+    expect(session.ledger.runs()).toEqual([
+      expect.objectContaining({ actor: 'user', title: '此前的花费', cost: projectCost(session.bus.document) }),
+    ])
   })
 
   it('has a flush wait for the ledger to be written', async () => {

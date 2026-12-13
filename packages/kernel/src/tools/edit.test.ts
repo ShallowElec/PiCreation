@@ -98,6 +98,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
       update: () => undefined,
       runs: () => undefined,
       llmSpent: () => undefined,
+      spent: () => undefined,
       save: () => undefined,
       error: (e) => expect.fail(String(e)),
     },

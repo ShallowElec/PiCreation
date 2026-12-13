@@ -18,7 +18,7 @@ vi.hoisted(() => {
 vi.mock('./Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
 
 /**
- * A page on project 海边灯塔 whose language models cost `spent` yuan, with a budget of `budget` yuan or none; with
+ * A page on project 海边灯塔 that has spent `spent` yuan, with a budget of `budget` yuan or none; with
  * `owner`, the project is theirs, shared with the page's person. Its file stands as `saved` when the page opens.
  */
 function page({
@@ -33,7 +33,8 @@ function page({
     runs: [],
     document: { nodes: {}, edges: {} },
     project: { name: '海边灯塔', dir: '/projects/lighthouse', ...(owner ? { owner } : {}) },
-    llmSpent: spent ? [{ amount: spent, currency: 'CNY' }] : [],
+    llmSpent: [],
+    spent: spent ? [{ amount: spent, currency: 'CNY' }] : [],
     preferences: { remoteMachines: false, budget: budget === null ? null : { amount: budget, currency: 'CNY' } },
     principal: { scopes },
   }

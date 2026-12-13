@@ -614,6 +614,8 @@ export interface Session {
   runs: RunState[]
   /** What the project spent outside runs, on calls to language models and tools' own requests, as on `llmSpent`: no picture records it. */
   llmSpent: Cost[]
+  /** What the project has spent, as on `spent`. */
+  spent: Cost[]
   settings: Settings
   preferences: Preferences
   app: AppInfo
@@ -780,6 +782,11 @@ export const EVENTS = {
   runs: project<RunState[]>('view'),
   /** What the open project's calls to language models have cost, per currency, after another was recorded. */
   llmSpent: person<Cost[]>('view'),
+  /**
+   * What the open project has spent, per currency, as the budget weighs it, after the ledger recorded another cost: on
+   * a server, what the hearer spent there.
+   */
+  spent: person<Cost[]>('view'),
   /** Problems the kernel hit on its own, such as a failed save, in words for the user. */
   error: machine<string>('view'),
   backend: person<BackendInfo>('view'),

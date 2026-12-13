@@ -18,6 +18,7 @@ import {
   kindOf,
   madeFrom,
   madeNow,
+  projectCost,
   readImage,
   runBlocker,
   runRecipe,
@@ -131,6 +132,8 @@ export interface SessionEvents {
   runs(runs: RunState[]): void
   /** What the project spent outside runs, after the ledger recorded another cost of a model call or a tool. */
   llmSpent(total: Cost[]): void
+  /** The ledger recorded another cost, of a run or anything else, so what the project has spent changed. */
+  spent(): void
   /** Whether the project's file has the changes, as that changes. */
   save(state: SaveState): void
   /** A save or a subscriber failed; the change itself stands. */
@@ -141,7 +144,7 @@ export class Session {
   readonly bus: CommandBus
   readonly runs: RunQueue
   readonly project: Project
-  /** What actors other than the person spent here, and what anyone spent outside runs: what the document does not record. */
+  /** What was spent here, which the budget weighs: the document's records go when a picture does. */
   readonly ledger: Ledger
   #closed = false
   /** Closed with its runs kept for the next start, so what they still do is kept too. */
@@ -149,10 +152,11 @@ export class Session {
   /** What each run under way has put down in the ledger so far, by its node, which runs one thing at a time. */
   readonly #charged = new Map<string, Cost[]>()
   /**
-   * What the budget gate weighed a run at, and for a run of edit steps the step it runs up to (all that are out of date
-   * when undefined), by its node, from when it is started until its job is made.
+   * What the budget gate weighed a run at, for a generation the job it weighed (`job`), and for a run of edit steps the
+   * step it runs up to (all that are out of date when undefined), by its node, from when it is started until its job is
+   * made.
    */
-  readonly #weighed = new Map<string, { cost: Cost[]; until: string | undefined }>()
+  readonly #weighed = new Map<string, { cost: Cost[]; until: string | undefined; job?: Job | string }>()
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
@@ -231,7 +235,14 @@ export class Session {
       }),
     })
     this.#keepError = events.error
-    ledger.listen(open((entry) => entry.kind !== 'run' && entry.cost.length > 0 && events.llmSpent(ledger.outsideRuns())))
+    if (!accountNeeded) this.#carryOver()
+    ledger.listen(
+      open((entry) => {
+        if (!entry.cost.length) return
+        if (entry.kind !== 'run') events.llmSpent(ledger.outsideRuns())
+        events.spent()
+      }),
+    )
     const update = open(events.update)
     const tell = open(events.save)
     const saveState = (state: SaveState) => {
@@ -393,10 +404,15 @@ export class Session {
    * Makes pictures `nodes` again for `origin`, each then running its edit steps that are on, as one run: the steps are a
    * stack on the picture, which a new picture puts out of date, so the card ends on the picture it shows. `weighed` is
    * what the budget gate weighed each at, by node; what its generation does not spend of that is left for its steps.
-   * A picture runs after those of `nodes` it uses (`upstreamFirst`).
+   * `jobs` are the jobs it weighed (`job`), which are queued as they were: a line drawn while the person was asked about
+   * the cost was not weighed, so it is not sent, and the picture comes out of date. A picture runs after those of
+   * `nodes` it uses (`upstreamFirst`).
    */
-  generate(nodes: string[], origin?: RunOrigin, weighed = new Map<string, Cost[]>()): void {
-    for (const node of nodes) this.#weighed.set(node, { cost: weighed.get(node) ?? [], until: undefined })
+  generate(nodes: string[], origin?: RunOrigin, weighed = new Map<string, Cost[]>(), jobs = new Map<string, Job | string>()): void {
+    for (const node of nodes) {
+      const job = jobs.get(node)
+      this.#weighed.set(node, { cost: weighed.get(node) ?? [], until: undefined, ...(job === undefined ? {} : { job }) })
+    }
     try {
       this.runs.start(upstreamFirst(this.bus.document, nodes), 'generate', origin)
     } finally {
@@ -426,7 +442,7 @@ export class Session {
    * check, with their keys.
    */
   check(node: string, account: string | undefined, recipe?: Recipe): Promise<CheckResult> {
-    const job = this.#job(node)
+    const job = this.job(node)
     if (typeof job === 'string') return Promise.resolve({ ok: false, reason: job })
     return this.#backends.check(forAccount(recipe ? { ...job, recipe } : job, account), (asset) => this.project.assetPath(asset))
   }
@@ -443,7 +459,7 @@ export class Session {
    */
   async estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]> {
     if (kind === 'steps') return this.#stepsCost(node, account, (links) => staleUpTo(links, until))
-    const job = this.#job(node)
+    const job = this.job(node)
     if (typeof job === 'string') return []
     const cost = await estimate(forAccount(recipe ? { ...job, recipe } : job, account), this.#pricing)
     const made = cost ? [cost] : []
@@ -609,7 +625,8 @@ export class Session {
     await Promise.all([keepRuns ? undefined : this.#kept.forget(() => false), this.flush()])
   }
 
-  #job(node: string): Job | string {
+  /** What a generation of `node` would be sent as now, or why it would not run. */
+  job(node: string): Job | string {
     const doc = this.bus.document
     const blocker = runBlocker(doc, node)
     const p = readImage(doc.nodes[node])
@@ -618,7 +635,7 @@ export class Session {
   }
 
   #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
-    const job = this.#job(node)
+    const job = this.#weighed.get(node)?.job ?? this.job(node)
     if (typeof job === 'string') return job
     const blocked = this.#backends.blocked(job.recipe, origin?.account)
     if (blocked) return blocked
@@ -894,18 +911,43 @@ export class Session {
   }
 
   /**
-   * Puts what a run of `node` just spent down to `origin` in the ledger when that is an actor other than the person,
-   * whose spend the document records in the results; on a server the person's too, as the results do not say whose a
-   * cost is, and each person's spend is weighed on its own.
+   * Puts what a run of `node` just spent down to `origin` in the ledger, whoever that is: the budget weighs the ledger,
+   * so what a picture's results record and lose when it is deleted, or gain again when it is pasted, does not count. A
+   * run nobody named, as the kernel's own on a single-user kernel, is the owner's.
    */
   #charge(origin: RunOrigin | undefined, verb: string, node: string, cost: Cost[]): void {
-    if (!origin || (!this.#accountNeeded && isPerson(origin.actor)) || !cost.length) return
+    if (!cost.length) return
     this.#charged.set(node, [...(this.#charged.get(node) ?? []), ...cost])
     const name = readImage(this.bus.document.nodes[node])?.name
     const title = name ? `${verb}「${name}」` : verb
     this.ledger
-      .add({ at: Date.now(), ...origin, kind: 'run', title, targets: [node], cost: sumCosts(cost), estimated: false })
+      .add({
+        at: Date.now(),
+        ...(origin ?? { actor: 'user' }),
+        kind: 'run',
+        title,
+        targets: [node],
+        cost: sumCosts(cost),
+        estimated: false,
+      })
       .catch(this.#keepError)
+  }
+
+  /**
+   * Writes down once what a single-user project's pictures recorded before the person's runs were put in the ledger, so
+   * its budget does not start again. Those ledgers had runs of other actors only, which the pictures record as well, so
+   * only the rest is new. The entry is written even when nothing is left, so the project is not carried over twice, as
+   * when a priced picture is pasted later.
+   */
+  #carryOver(): void {
+    const runs = this.ledger.runs()
+    const recorded = projectCost(this.bus.document)
+    if (runs.some((e) => isPerson(e.actor)) || !recorded.length) return
+    const cost = unpaid(
+      recorded,
+      runs.flatMap((e) => e.cost),
+    ).filter((c) => c.amount > 0)
+    this.ledger.add({ at: Date.now(), actor: 'user', kind: 'run', title: '此前的花费', cost, estimated: false }).catch(this.#keepError)
   }
 
   /**
