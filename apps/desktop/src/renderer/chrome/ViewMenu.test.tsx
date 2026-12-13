@@ -63,3 +63,23 @@ it.each([
   vi.advanceTimersByTime(500)
   expect(view.camera.z).toBeCloseTo(1 / 1.5 ** 2)
 })
+
+it('a click on 缩小 after the camera is moved during a glide steps out from where it was moved to', async () => {
+  vi.useFakeTimers()
+  setMotion({ motion: 'normal', still: [] })
+  const view = new View()
+  view.setViewport({ w: 1000, h: 800 })
+  const page = mount(
+    <ZoomCluster store={new Store(session(), { state: 'idle' })} view={view} navigation={new Navigation(view)} map={null} />,
+  )
+  const out = page.said().find((label) => label.startsWith('缩小')) ?? ''
+  await page.click(out)
+  vi.advanceTimersByTime(74)
+  const moved = view.camera.z
+  view.setCamera({ x: 300, y: 0, z: moved })
+  await page.click(out)
+  vi.advanceTimersByTime(500)
+  // About the window's middle, x 500: 200 px right of the moved camera's origin, 200 / 1.5 once zoomed out.
+  expect(view.camera.z).toBeCloseTo(moved / 1.5)
+  expect(view.camera.x).toBeCloseTo(500 - 200 / 1.5)
+})

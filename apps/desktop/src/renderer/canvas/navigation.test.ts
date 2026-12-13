@@ -19,8 +19,13 @@ function fakeView({ later = false } = {}) {
   const listeners = new Set<() => void>()
   const emit = () => listeners.forEach((l) => l())
   let landing: ((arrived: boolean) => void) | null = null
+  let heading: Camera | null = null
   const view = {
     camera: { x: 0, y: 0, z: 1 } as Camera,
+    /** As the real view's: where the glide under way is going, else the camera. */
+    get heading(): Camera {
+      return heading ?? view.camera
+    },
     viewport: { w: 1000, h: 800 },
     insets: { bottomRight: { w: 0, h: 0 }, inspector: false as boolean, left: 0 },
     pulses: [] as string[],
@@ -38,9 +43,11 @@ function fakeView({ later = false } = {}) {
       const from = view.camera
       view.camera = { x: (from.x + target.x) / 2, y: (from.y + target.y) / 2, z: (from.z + target.z) / 2 }
       emit()
+      heading = target
       return new Promise<boolean>((resolve) => {
         landing = (arrived) => {
           landing = null
+          heading = null
           if (arrived) {
             view.camera = target
             emit()
