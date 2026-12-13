@@ -46,7 +46,7 @@ import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import { undoTarget } from './undo'
 import type { KeptRun, KeptRuns } from './keptRuns'
-import { carriedOver, type Ledger } from './ledger'
+import type { Ledger } from './ledger'
 import { unpaid, type Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
@@ -947,7 +947,7 @@ export class Session {
       recorded,
       runs.flatMap((e) => e.cost),
     ).filter((c) => c.amount > 0)
-    this.ledger.add(carriedOver(cost)).catch(this.#keepError)
+    this.ledger.add({ at: Date.now(), actor: 'user', kind: 'run', title: '此前的花费', cost, estimated: false }).catch(this.#keepError)
   }
 
   /**

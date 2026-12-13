@@ -1,14 +1,14 @@
 /**
- * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved and the assets the document
- * uses, stored. Nothing else of the project goes in, neither its ledger, so what it spent starts again where it is
- * opened, nor its shares, kept runs, trash or older project files, and nothing of the app's (preferences, plugin settings, credentials), so opening a
+ * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved, its ledger when there
+ * is one, and the assets the document uses, stored. Nothing else of the project goes in, neither its shares, kept runs,
+ * trash nor older project files, and nothing of the app's (preferences, plugin settings, credentials), so opening a
  * bundle can never set a path, a program to run or a secret. Unpacking checks every entry against the manifest and
  * every asset against its hash before the project appears, and never lands on a folder that is there.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { lstat, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { ProjectDocument } from '@picreation/core'
 import type { ModelEntry } from '@picreation/plugin-api'
@@ -16,7 +16,7 @@ import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { referencedAssets } from './assetUsage'
 import { extract } from './extract'
-import { carriedOver, LEDGER } from './ledger'
+import { LEDGER } from './ledger'
 import { FORMAT, type RawProject } from './formats'
 import { parseProjectFile } from './project'
 import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
@@ -33,6 +33,8 @@ export const BUNDLE_LIMIT = 0xffffffff
 
 const MANIFEST = 'picreation-project.json'
 const PROJECT = 'project.json'
+/** The largest ledger a bundle holds: what the project spent is kept beside the document, not in it, and travels with it. */
+const LEDGER_LIMIT = 16 * 1024 * 1024
 /** The largest manifest or project.json a bundle may hold: as large as a call's body, which carries a whole document. */
 const DOCUMENT_LIMIT = 32 * 1024 * 1024
 /** How long an upload is kept when it is never imported, such as when its page closed first. */
@@ -155,6 +157,7 @@ export function usedPlugins(
 export interface Bundle {
   manifest: BundleManifest
   project: Uint8Array
+  ledger: Uint8Array | null
   assets: { id: string; path: string }[]
 }
 
@@ -167,6 +170,16 @@ const sizeOf = (path: string) =>
       throw error
     },
   )
+
+/** The ledger of the project in `dir`, whole lines only; null when it has none. */
+async function readLedger(dir: string): Promise<Uint8Array | null> {
+  const size = await sizeOf(join(dir, LEDGER))
+  if (size === null) return null
+  if (size > LEDGER_LIMIT) throw refused('花费记录超过 16 MB，项目文件装不下')
+  const bytes = await readFile(join(dir, LEDGER))
+  // The agent appends as it works, so the last line may be half written; it goes in the next export.
+  return bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1)
+}
 
 /**
  * What a bundle of the project in `dir` holds, read now from its saved project.json, so that must be saved first.
@@ -198,7 +211,7 @@ export async function bundleOf(o: {
     models: o.models,
     plugins: o.plugins,
   }
-  return { manifest, project, assets: assets.map(({ id, path }) => ({ id, path })) }
+  return { manifest, project, ledger: await readLedger(o.dir), assets: assets.map(({ id, path }) => ({ id, path })) }
 }
 
 /** Writes `bundle` as a zip, piece by piece; `write` resolves when it can take the next piece. */
@@ -206,6 +219,7 @@ export async function writeBundle(bundle: Bundle, write: (chunk: Uint8Array) => 
   const zip = new ZipWriter(write)
   await zip.add(MANIFEST, Buffer.from(JSON.stringify(bundle.manifest, null, 2)), true)
   await zip.add(PROJECT, bundle.project, true)
+  if (bundle.ledger) await zip.add(LEDGER, bundle.ledger, true)
   for (const { id, path } of bundle.assets) await zip.addFile(`assets/${id}`, path)
   await zip.finish()
 }
@@ -255,6 +269,20 @@ async function checkAsset(path: string, id: string): Promise<void> {
   if (hash.digest('hex') !== id.slice(0, 64)) throw refused(`项目文件里的 assets/${id} 已损坏：内容和名字对不上`)
 }
 
+/** Refuses a ledger with a line that is not JSON. */
+async function checkLedger(path: string): Promise<void> {
+  if ((await entrySize(path, LEDGER)) === null) return
+  const lines = (await readFile(path, 'utf8')).split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  lines.forEach((line, i) => {
+    try {
+      JSON.parse(line)
+    } catch {
+      throw refused(`项目文件里的 Agent 花费记录第 ${i + 1} 行不是 JSON`)
+    }
+  })
+}
+
 /** Checks of an entry's size, made before any of it is written: a few deflated megabytes can unpack to gigabytes. */
 type SizeCheck = (size: number) => true
 const atMost =
@@ -300,16 +328,16 @@ export async function unpackBundle(
     const listed = new Map<string, SizeCheck>([
       [MANIFEST, manifestFits],
       [PROJECT, atMost(PROJECT, DOCUMENT_LIMIT)],
+      [LEDGER, atMost(LEDGER, LEDGER_LIMIT)],
       ...manifest.assets.map(({ id, bytes }): [string, SizeCheck] => [`assets/${id}`, exactly(`assets/${id}`, bytes)]),
     ])
     await unpackChecked(archive, temp, (path, size) => {
-      // Bundles once carried the ledger, which is left behind like the rest of a project's spend.
-      if (path === LEDGER) return false
       const fits = listed.get(path)
       if (!fits) throw refused(`项目文件里有清单上没有的文件：${path}`)
       return fits(size)
     })
     for (const { id } of manifest.assets) await checkAsset(join(temp, 'assets', id), id)
+    await checkLedger(join(temp, LEDGER))
     if ((await entrySize(join(temp, PROJECT), PROJECT)) === null) throw refused(`项目文件里缺少 ${PROJECT}`)
     const text = await readFile(join(temp, PROJECT), 'utf8')
     let file: ReturnType<typeof parseProjectFile>
@@ -320,9 +348,6 @@ export async function unpackBundle(
       throw refused(error instanceof Error ? error.message : String(error))
     }
     await rm(join(temp, MANIFEST))
-    // Without it, the project would carry over on opening what its pictures recorded, which was spent elsewhere.
-    await mkdir(dirname(join(temp, LEDGER)), { recursive: true })
-    await writeFile(join(temp, LEDGER), `${JSON.stringify(carriedOver([]))}\n`)
     const dir = join(projects, await freeName(cleanName(manifest.name)))
     await rename(temp, dir)
     return { dir, name: file.name, document: file.document, manifest }
