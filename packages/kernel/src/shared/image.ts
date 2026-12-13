@@ -741,6 +741,21 @@ export function offersFor(info: Offering, model: string): Offers {
   return info.backends.find((b) => b.id === owner)?.offers ?? { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 }
 
+/**
+ * Which of a recipe's settings its model takes, by what the backend that runs it offers, as LoRA goes by the LoRAs it
+ * offers: a VAE when it offers any or the recipe names one; the sampler, scheduler, CFG and shift when it offers
+ * samplers; the steps then too, or when the model declares their range. A cloud platform offers none of them. A model
+ * no backend here offers, as one not installed, takes them all: nothing says otherwise, and its recipe's values are
+ * what it runs with once it is.
+ */
+export function takes(info: Offering, recipe: Pick<Recipe, 'model' | 'vae'>): { vae: boolean; sampler: boolean; steps: boolean } {
+  const model = info.models.find((m) => m.id === recipe.model)
+  if (!model) return { vae: true, sampler: true, steps: true }
+  const offers = offersFor(info, recipe.model)
+  const sampler = offers.samplers.length > 0
+  return { vae: offers.vaes.length > 0 || recipe.vae !== '', sampler, steps: sampler || model.limits?.steps !== undefined }
+}
+
 /** Costs summed per currency, in the order the currencies first appear. */
 export function sumCosts(costs: Cost[]): Cost[] {
   const sums = new Map<string, number>()
@@ -750,16 +765,31 @@ export function sumCosts(costs: Cost[]): Cost[] {
 
 /**
  * What the project's runs cost, summed per currency, in the order the currencies first appear: its pictures' results,
- * and the outputs of the edit steps they still have.
+ * and the outputs of the edit steps they still have. Each result asset and each output asset counts once: a pasted
+ * picture holds the same assets, and their cost, as the one it was copied from, but was not paid for again.
  */
-export const projectCost = (doc: ProjectDocument): Cost[] =>
-  sumCosts(
+export function projectCost(doc: ProjectDocument): Cost[] {
+  const results = new Set<string>()
+  const outputs = new Set<string>()
+  const once = (seen: Set<string>, asset: string) => {
+    if (seen.has(asset)) return false
+    seen.add(asset)
+    return true
+  }
+  return sumCosts(
     Object.values(doc.nodes).flatMap((node) => {
       const p = readImage(node)
       if (!p) return []
-      return [...p.results.flatMap((r) => r.made?.cost ?? []), ...p.steps.flatMap((s) => p.outputs[s.id]?.made.cost ?? [])]
+      return [
+        ...p.results.flatMap((r) => (once(results, r.asset) ? (r.made?.cost ?? []) : [])),
+        ...p.steps.flatMap((s) => {
+          const output = p.outputs[s.id]
+          return output && once(outputs, output.asset) ? (output.made.cost ?? []) : []
+        }),
+      ]
     }),
   )
+}
 
 /**
  * What the project's spend would come to with costs `more` added, when that goes past `budget`; null when it stays

@@ -394,6 +394,16 @@ describe('projectCost', () => {
       { amount: 0.04, currency: 'USD' },
     ])
   })
+
+  it('counts a result two pictures hold once, as a paste was not paid for again', () => {
+    const made = { recipe, inputs: [], seed: 0, cost: { amount: 1, currency: 'CNY' } }
+    const holding = (id: string) => {
+      const p = picture(id)
+      p.params.results = [{ asset: assetId('a', 0), width: 1024, height: 768, made }]
+      return p
+    }
+    expect(projectCost(doc([holding('a'), holding('b')]))).toEqual([{ amount: 1, currency: 'CNY' }])
+  })
 })
 
 describe('pastBudget', () => {
