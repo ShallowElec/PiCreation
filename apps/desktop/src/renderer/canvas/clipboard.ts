@@ -82,7 +82,8 @@ export function assetsOf(copied: Copied): string[] {
   const found = new Set<string>()
   // A video's poster is a file of its own beside the video.
   const add = (m: { asset?: unknown; poster?: unknown }) => {
-    for (const v of [m.asset, m.poster]) if (typeof v === 'string') found.add(v)
+    // A plugin's node type keeps params nothing checks, and the kernel refuses a paste naming anything but asset ids.
+    for (const v of [m.asset, m.poster]) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   for (const n of copied.nodes) {
     const results = (n.params as { results?: { asset?: unknown; poster?: unknown }[] }).results ?? []

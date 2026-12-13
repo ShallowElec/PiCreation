@@ -40,6 +40,22 @@ describe('the files a copied picture brings along', () => {
   ])('include %s', (_, params, files) => {
     expect(assetsOf(copied(params)).sort()).toEqual(files.sort())
   })
+
+  it('leave out what a plugin’s card names a file by that is no asset id, so the others still come along', () => {
+    const board: Copied = {
+      kind: 'picreation/pictures',
+      nodes: [
+        {
+          key: 'b',
+          type: 'acme.boards:board',
+          position: { x: 0, y: 0 },
+          params: { results: [{ asset: 'cover.png', poster: '../x.png' }, { asset: file('a') }] },
+        },
+      ],
+      edges: [],
+    }
+    expect(assetsOf(board)).toEqual([file('a')])
+  })
 })
 
 /** Picture `p`, described as 旧的描述 in its own recipe and 雾中灯塔 by text `t`, with values of a plugin's recipe field. */
