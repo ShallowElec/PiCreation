@@ -168,6 +168,21 @@ describe('focusLayout', () => {
     expect((cards[INPUTS] ?? []).filter((input) => row.some((card) => meet(input, card)))).toEqual([])
   })
 
+  it.each([
+    [3, true],
+    [4, true],
+    [3, false],
+    [4, false],
+  ])('the row of steps clears the column of %i inputs, tilted %s', (count, tilted) => {
+    const refs = Array.from({ length: count }, (_, i) => picture(`ref${i}`, 1))
+    const edges = refs.map((r, i) => ({ id: `e${i}`, from: r.id, to: 'p', role: 'reference' }))
+    const p = picture('p', 1, 0, ['s1', 's2', 's3', 's4', 's5'])
+    const { cards, base } = focusLayout(rect, focusGroups(docOf([p, ...refs], edges), 'p', [notes]), tilted)
+    const row = [base!, ...cards.slice(STEPS).flat()]
+    const meet = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    expect((cards[INPUTS] ?? []).filter((input) => row.some((card) => meet(input, card)))).toEqual([])
+  })
+
   it('the run row may be wider than the picture, short of the inputs and of an older result chosen beside it', () => {
     const { cards, lifted } = focusLayout(rect, groups, true, true)
     const [left, right] = [rect.x + rect.w / 2 - runRoom(rect.w) / 2, rect.x + rect.w / 2 + runRoom(rect.w) / 2]
