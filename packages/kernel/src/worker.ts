@@ -343,7 +343,7 @@ async function syncFolder(dir: string): Promise<void> {
     await folder.sync()
   } catch (error) {
     // Some file systems cannot sync a folder; the link is then as safe as they make it.
-    if (!['EISDIR', 'EINVAL', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    if (!['EINVAL', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
   } finally {
     await folder.close()
   }
@@ -359,30 +359,57 @@ export const workerNaming =
   (backend: string, id: string): string =>
     `worker:${createHmac('sha256', key).update(`${backend}\0${id}`).digest('hex').slice(0, 24)}`
 
+/** What may not come right before a path: a character of a name or path, or the `]` of an address such as `[::1]`. */
+const PATH_START = String.raw`(?<![A-Za-z0-9_.~/\]-])`
+/** What ends a path wherever it is: whitespace, a quote, a bracket, a comma or a semicolon. */
+const ENDS = String.raw`\s"'\`<>()[\]{},;`
+/** A `:` a name goes on after, unlike the one that ends a path in `PYTHONPATH=/a:/b` or `mkdir: /a: …`. */
+const INNER_COLON = String.raw`:(?![/\s]|$)`
+/** CJK and full-width punctuation, which ends a path whatever script its folders are named in. */
+const WIDE_PUNCTUATION = String.raw`\u2018-\u201F\u3000-\u303F\uFF00-\uFFEF`
+/** What may follow a folder named itself: the end, a character no name holds, or a sentence's `.`, `!` or `?`. */
+const AFTER_FOLDER = String.raw`(?=$|[^A-Za-z0-9_.~/-]|[.!?]+(?:$|[^A-Za-z0-9_~/-]))`
+/** The same after the folder's trailing `/`, where text in another script would name a folder inside it. */
+const AFTER_SLASH = String.raw`(?=$|[^A-Za-z0-9_.~/\x7F-\uFFFF-]|[${WIDE_PUNCTUATION}]|[.!?]+(?:$|[^A-Za-z0-9_~/-]))`
+
 /**
  * A path in an engine's words: `/…`, `~/…` or `file:///…`, not inside a longer name or path and not the `//` of a URL.
- * It runs over ASCII until whitespace, a quote, a bracket, a comma or a semicolon, and over a `:` only when a name goes
- * on after it, so a list such as `PYTHONPATH=/a:/b` and `mkdir: /a: …` end each path at its colon. Text in another
- * script, such as Chinese and its punctuation, ends a path too.
+ * Its folders may be named in any script, short of CJK and full-width punctuation, which would join two paths into
+ * one; its last part is ASCII, so the words after it, as in `x.png失败`, are not taken for its name.
  */
-const PATH = String.raw`(?<![A-Za-z0-9_.~/-])(?:file://)?~?/(?!/)(?:[^\s"'\`<>()[\]{},;:\x7F-\uFFFF]|:(?![/\s]|$))+`
+const PATH = String.raw`${PATH_START}(?:file://)?~?/(?!/)(?:(?:[^${ENDS}:${WIDE_PUNCTUATION}]|${INNER_COLON})*/)*(?:[^${ENDS}:\x7F-\uFFFF]|${INNER_COLON})*`
 
 /** What stands for a path that is one of the folders itself, whose last part, such as the owner's user name, says too much. */
 const A_FOLDER = '<folder>'
 
 /**
- * `text` with each absolute path cut to its last part, and each that is one of `folders` to `A_FOLDER`: an engine's
- * words about a file, as in a failure, would tell the worker's clients where the owner keeps things and who they are.
- * A `.`, `!` or `?` that ends a path ends the sentence, not the name.
+ * `text` with each absolute path of more than one part cut to its last part, and each that is one of `folders` to
+ * `A_FOLDER`: an engine's words about a file, as in a failure, would tell the worker's clients where the owner keeps
+ * things and who they are. A path of one part, as in `加载模型/VAE`, tells nothing and stays. A `.`, `!` or `?` that
+ * ends a path ends the sentence, not the name. Its limits:
+ * - a space inside a path shows the part after the space;
+ * - a folder that is not one of `folders` shows its last part when named itself;
+ * - `~user/…`, `file://host/…` and Windows paths are not cut.
  */
 export function withoutPaths(text: string, folders: readonly string[]): string {
-  const known = new Set(folders.map((folder) => folder.replace(/\/+$/, '')).filter((folder) => folder !== ''))
-  return text.replace(new RegExp(PATH, 'g'), (run) => {
+  const known = [...new Set(folders.map((folder) => folder.replace(/\/+$/, '')).filter((folder) => folder !== ''))]
+    // A folder inside another goes first.
+    .sort((a, b) => b.length - a.length)
+  // Each folder itself, first and as written, as its name may be in a script that ends a path's last part.
+  const named = known.reduce(
+    (cut, folder) =>
+      cut.replace(
+        new RegExp(`${PATH_START}${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:/+${AFTER_SLASH}|${AFTER_FOLDER})`, 'g'),
+        A_FOLDER,
+      ),
+    text,
+  )
+  return named.replace(new RegExp(PATH, 'g'), (run) => {
     const [, path = run, after = ''] = /^(.*?)([.!?]*)$/.exec(run) ?? []
     const bare = path.replace(/^file:\/\//, '').replace(/\/+$/, '')
-    if (known.has(bare)) return A_FOLDER + after
-    const last = bare.split('/').findLast((part) => part !== '' && part !== '~')
-    return last === undefined ? run : last + after
+    if (known.includes(bare)) return A_FOLDER + after
+    const parts = bare.split('/').filter((part) => part !== '' && part !== '~')
+    return parts.length < 2 ? run : parts.at(-1) + after
   })
 }
 

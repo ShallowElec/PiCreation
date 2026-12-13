@@ -63,6 +63,8 @@ const fs = vi.hoisted(() => ({
   writeFile: undefined as
     ((write: typeof FsPromises.writeFile, ...args: Parameters<typeof FsPromises.writeFile>) => Promise<void>) | undefined,
   link: undefined as (() => Promise<void>) | undefined,
+  /** Why syncing the folder at this path fails. */
+  syncFails: undefined as { path: string; code: string } | undefined,
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>()
@@ -75,6 +77,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     writeFile: (...args: Parameters<typeof actual.writeFile>) =>
       fs.writeFile ? fs.writeFile(actual.writeFile, ...args) : actual.writeFile(...args),
     link: (...args: Parameters<typeof actual.link>) => (fs.link ? fs.link() : actual.link(...args)),
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args)
+      const fails = fs.syncFails
+      if (fails?.path === String(args[0]))
+        handle.sync = () => Promise.reject(Object.assign(new Error(`sync failed: ${fails.code}`), { code: fails.code }))
+      return handle
+    },
   }
 })
 
@@ -727,8 +736,20 @@ it.each([
   ['cannot list /home/ann/x.png.', 'cannot list x.png.'],
   ['cannot list /home/anna/x', 'cannot list x'],
   ['a / b // c and/or 1/2', 'a / b // c and/or 1/2'],
+  ['cannot open /home/张三/x.png', 'cannot open x.png'],
+  ['cannot list /home/张三', 'cannot list <folder>'],
+  ['cannot open /mnt/数据/模型/sd/x.safetensors', 'cannot open x.safetensors'],
+  ['cannot open /home/josé/x.png', 'cannot open x.png'],
+  ['cannot open /home/ann/下载/x.png', 'cannot open x.png'],
+  ['文件夹 /home/ann/。', '文件夹 <folder>。'],
+  ['无法读取 /home/ann/x.png失败', '无法读取 x.png失败'],
+  ['/home/ann/x，以及/opt/y', 'x，以及y'],
+  ['加载模型/VAE', '加载模型/VAE'],
+  ['图生图/ControlNet 失败', '图生图/ControlNet 失败'],
+  ['100%/s and loading 5 /s', '100%/s and loading 5 /s'],
+  ['see http://[::1]/api/prompt', 'see http://[::1]/api/prompt'],
 ])('tells %j in an engine’s words as %j', (said, cut) => {
-  expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation'])).toBe(cut)
+  expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation', '/home/张三'])).toBe(cut)
 })
 
 it.each<[string, (plugin: string, temp: string) => string]>([
@@ -770,6 +791,26 @@ it('makes a whole ids.key after a start that died writing one', async () => {
   }
   expect((await readdir(data)).filter((name) => name.endsWith('.tmp'))).toEqual([])
   expect(await idsKey(data)).toHaveLength(32)
+})
+
+it.each([
+  // A file system that cannot sync a folder still gets a key.
+  ['EINVAL', 32],
+  // A disk that failed to write it does not.
+  ['EIO', 'EIO'],
+])('answers a folder sync that fails with %s with %j', async (code, answer) => {
+  const data = join(dir, `sync-${code}`)
+  await mkdir(data, { recursive: true })
+  fs.syncFails = { path: data, code }
+  try {
+    const got = await idsKey(data).then(
+      (key) => key.length,
+      (error: NodeJS.ErrnoException) => error.code,
+    )
+    expect(got).toBe(answer)
+  } finally {
+    fs.syncFails = undefined
+  }
 })
 
 it('makes ids.key where the file system has no links', async () => {
