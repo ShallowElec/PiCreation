@@ -9,6 +9,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, freshness, inputEdges, readImage, roleName, shownResult, stepChain, stillOf } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { failedStep } from '@picreation/kernel/shared/steps'
 import { readText } from '@picreation/kernel/shared/text'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import * as act from '../actions'
@@ -22,7 +23,7 @@ import { CountBadge, Status } from '../ui/labels'
 import type { Rect } from './camera'
 import { CancelRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
-import type { StepKinds } from './EditLayer'
+import { useStepChecks, type StepKinds } from './EditLayer'
 import { Clip } from './ImageNode'
 import { RunOverlay } from './NodeCard'
 import { othersOf } from './RecipeBar'
@@ -45,6 +46,7 @@ import {
 } from './focus'
 import type { FocusFrame } from './hooks/useCameraBinding'
 import { useFailure } from './hooks/useCheck'
+import { queuedSteps, runningStep, stepBadge } from './stepState'
 import { useView, type View } from './view'
 
 /** A picture's focus view as the canvas holds it: its groups, where their cards sit, the camera's way in, and the card chosen. */
@@ -314,6 +316,8 @@ export const FocusScene = memo(function FocusScene({
     for (const image of scene.current?.querySelectorAll('img') ?? []) image.decode().catch(() => undefined)
   }, [open, focus])
   const p = readImage(doc.nodes[id])
+  // The step cards' dots say why a step cannot run, so the steps are checked while the view is built.
+  const { checks } = useStepChecks(store, id, p?.steps.length ? p : null, kinds)
   if (!p) return null
   const u = rect.w / 420
   const still = motionOff()
@@ -336,9 +340,15 @@ export const FocusScene = memo(function FocusScene({
     )
   const thumb = (asset: string, w: number) => thumbUrl(asset, steppedWidth(w * zoom, window.devicePixelRatio) ?? 1024)
   const links = stepChain(p)
+  const running = runningStep(links, run)
+  const queued = queuedSteps(links, run)
+  const failed = failedStep(links, run)
   const ring = (key: string) => still && <span key={key} className="focus-ring" aria-hidden="true" />
 
-  const face = (card: FocusCard, at: Placed): { label: string; body: ReactNode; tab?: ReactNode; hue?: number; name?: ReactNode } => {
+  const face = (
+    card: FocusCard,
+    at: Placed,
+  ): { label: string; body: ReactNode; tab?: ReactNode; hue?: number; name?: ReactNode; tip?: string } => {
     switch (card.kind) {
       case 'input': {
         const source = readImage(doc.nodes[card.from])
@@ -375,7 +385,17 @@ export const FocusScene = memo(function FocusScene({
         const link = links.find((l) => l.step.id === card.step)
         const s = link?.output && stillOf(link.output)
         const name = link ? (kinds.get(link.step.kind)?.data.name ?? link.step.kind) : ''
-        const state = !link?.step.on ? 'off' : link.fresh ? 'ok' : 'stale'
+        // The dot says what the step's badge in the editor says, the words in its tip.
+        const badge =
+          link &&
+          stepBadge(
+            link,
+            checks.get(link.step.id),
+            running === link.step.id ? run : undefined,
+            failed?.step === link.step.id ? failed.message : undefined,
+            queued.has(link.step.id),
+          )
+        const state = badge === null ? 'ok' : (badge?.busy ?? badge?.tone ?? 'neutral')
         return {
           label: name,
           body: s ? <img src={thumb(s, at.w)} alt="" draggable={false} /> : <span className="focus-empty" />,
@@ -385,6 +405,7 @@ export const FocusScene = memo(function FocusScene({
               {name}
             </>
           ),
+          tip: badge === null ? '已是最新' : (badge?.tip ?? badge?.text),
         }
       }
       case 'plugin':
@@ -501,7 +522,7 @@ export const FocusScene = memo(function FocusScene({
           const card = groups[g]?.cards[i]
           if (!card) return null
           const picked = choice?.group === g && choice.card === i
-          const { label, body, tab, hue, name } = face(card, at)
+          const { label, body, tab, hue, name, tip } = face(card, at)
           // Tilted, the chosen card stands forward; an older result comes out of the stack to its place in front of the picture.
           const out = picked && card.kind === 'result' && layout.lifted
           const lift = !picked || !focus.frame.tilted || out ? 0 : LIFT * u
@@ -528,7 +549,11 @@ export const FocusScene = memo(function FocusScene({
                     </span>
                   )
                 : tabbed && <span className="focus-tab">{tabbed}</span>}
-              {name && <span className="focus-name">{name}</span>}
+              {name && (
+                <span className="focus-name" data-tip={tip} aria-description={tip}>
+                  {name}
+                </span>
+              )}
               {picked && open && ring(`${g}:${i}`)}
             </div>
           )

@@ -61,7 +61,7 @@ import {
 import { Chip, Field, Text } from './controls'
 import { differences, diffLine } from './differences'
 import { StepInspector, StepList } from './EditLayer'
-import { useFailure } from './hooks/useCheck'
+import { useFailure, useRunStep } from './hooks/useCheck'
 import type { FocusCard } from './focus'
 import { pluginFields, PluginFieldRows } from './PluginRecipeFields'
 import { SectionBody, useDetailBodies, useDetailSections } from './RecipeDetails'
@@ -281,6 +281,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const queue = useQueuePlace(store, id)
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
+  const step = useRunStep(store, id, run)
   const p = useMemo(() => readImage(node), [node])
   if (!p) return null
   const { recipe } = p
@@ -292,7 +293,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
     blocked && !busy
       ? { text: blocked.reason, bad: true }
       : busy || run?.state === 'failed' || isStale(fresh)
-        ? statusOf(run, fresh, queue, failure?.line)
+        ? statusOf(run, fresh, queue, failure?.line, step)
         : null
   const go = () => runOrFix(store, id, actions, { choose: () => choosePlace(store, id), lacking: () => needing[1](true) })
   const roles = inputEdges(doc, id).map((e) => e.role)

@@ -1,6 +1,6 @@
 import type { CheckResult, Cost } from '@picreation/plugin-api'
 import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
-import { currentResult, fitChange, inputEdges, placeOf, readImage, sumCosts } from '@picreation/kernel/shared/image'
+import { currentResult, fitChange, inputEdges, placeOf, readImage, stepChain, sumCosts } from '@picreation/kernel/shared/image'
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
@@ -9,7 +9,8 @@ import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
 import { useStore, type Store } from '../../store'
 import { BLOCKED, stateTip } from '../../ui/labels'
-import { blockerWords, stepChecksKey, useStepChecks } from '../EditLayer'
+import { stepChecksKey, useStepChecks } from '../EditLayer'
+import { blockerWords, runStepOf, type RunStep } from '../stepState'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
 export interface ModelCheck {
@@ -213,4 +214,18 @@ export function useFailure(store: Store, id: string, run: RunState | undefined):
   // Once the blocker is gone the failure is said by the 失败 badge or icon beside the line, so it gives no word of its own.
   const word = (stuck && blockerWords(check)?.word) || ''
   return { line: stateTip(name + word, failed.message), step: failed.step, stuck }
+}
+
+/**
+ * The edit step picture `id`'s run `run` is on, by name and place, and the time it has left (`runStepOf`), as its card,
+ * its focus view and the inspector say it in place of the engine's phase. Its steps are checked, for the time the ones
+ * after it take, only while it runs them.
+ */
+export function useRunStep(store: Store, id: string, run: RunState | undefined): RunStep | undefined {
+  const kinds = useEditSteps(store)
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const p = useMemo(() => readImage(node), [node])
+  const on = run?.state === 'running' && run.step !== undefined ? p : null
+  const { checks } = useStepChecks(store, id, on, kinds)
+  return on ? runStepOf(stepChain(on), run, kinds, checks) : undefined
 }

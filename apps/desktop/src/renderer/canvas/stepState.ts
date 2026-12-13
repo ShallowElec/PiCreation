@@ -1,0 +1,98 @@
+/**
+ * How a picture's edit steps stand, in the words and tones every place that shows them uses: the timeline's cards and
+ * panel, the inspector's list, the focus view's step cards, and a run's progress on the card and in the inspector.
+ */
+import type { Contribution, RunState } from '@picreation/kernel/shared/api'
+import { staleSteps, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
+import { BLOCKED, stateTip } from '../ui/labels'
+
+/** The badge of a step that a run is on (`running`) or comes to later (`queued`), which the focus view draws as a dot. */
+type Busy = 'running' | 'queued'
+
+/**
+ * What a step's state badge says of step `link`, its tone and its tip: how far `running`, the run on it, has got, why
+ * it cannot run (`check`), that the run failed on it (`failed`), that the run under way comes to it later (`queued`),
+ * or else its state; null for a current one. What it lacks reads neutral until a run was tried and stopped on it, as a
+ * new step lacks it before anyone did anything wrong; a refusal or a fault reads as an error at once.
+ */
+export function stepBadge(
+  link: Link,
+  check: Pick<StepCheck, 'blocker' | 'cause'> | undefined,
+  running?: RunState,
+  failed?: string,
+  queued?: boolean,
+): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string; busy?: Busy } | null {
+  if (link.step.on && running)
+    return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral', busy: 'running' }
+  if (!link.step.on) return { text: '已停用', tone: 'neutral' }
+  if (link.fresh) return null
+  const blocked = blockerWords(check)
+  if (blocked) return { text: blocked.word, tone: check?.cause || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
+  if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
+  if (queued) return { text: '排队中', tone: 'neutral', busy: 'queued' }
+  return { text: stepWord(link), tone: link.output ? 'warn' : 'neutral' }
+}
+
+/** A step blocker's state word by its cause (`StepCheck.cause`); one it lacks, with no cause, is 待设置. */
+const CAUSE_WORDS: Record<StepCause, string> = { refused: BLOCKED.unsupported, fault: '异常' }
+
+/** Step check `check`'s blocker as a state word and its 「状态：原因」 tip. */
+export function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undefined): { word: string; tip: string } | undefined {
+  if (!check?.blocker) return undefined
+  const word = check.cause ? CAUSE_WORDS[check.cause] : '待设置'
+  return { word, tip: stateTip(word, check.blocker) }
+}
+
+/** Step `link`'s state in one word, the same on its card and in its panel: whether it is on, current, and ran before. */
+export const stepWord = (link: Link): string => (!link.step.on ? '已停用' : link.fresh ? '已是最新' : link.output ? '待更新' : '未运行')
+
+export const isBusy = (run: RunState | undefined): boolean => run?.state === 'running' || run?.state === 'queued'
+
+/** The step picture's run `run` is on, by id: the first that is not current, as a run goes through them in order. */
+export const runningStep = (links: Link[], run: RunState | undefined): string | undefined =>
+  isBusy(run) ? staleSteps(links)[0]?.step.id : undefined
+
+/**
+ * The steps picture's run `run` comes to after the one it is on (`runningStep`), by id: the next out of date, as many
+ * as are left of those it counts (`RunState.step`). None while it has not said how many, as before it starts.
+ */
+export function queuedSteps(links: Link[], run: RunState | undefined): ReadonlySet<string> {
+  if (run?.state !== 'running' || !run.step) return new Set()
+  const left = run.step.count - run.step.index - 1
+  return new Set(
+    staleSteps(links)
+      .slice(1, 1 + left)
+      .map((l) => l.step.id),
+  )
+}
+
+/** What a run of edit steps is on, as its progress says it in place of the engine's phase, and about how long it has left. */
+export interface RunStep {
+  text: string
+  etaSeconds?: number
+}
+
+/**
+ * What run `run` of a picture whose steps are `links` is on: the step's name, as `kinds` name it, with its place among
+ * those the run goes through when there are several, 「局部重绘 1/3」, and as the time left, the engine's for this step
+ * and what `checks` say the steps it comes to after take, a step they do not time adding nothing. Without the engine's
+ * time it says none, as the rest is not the whole. Undefined while the run is on no step it counted (`RunState.step`),
+ * as while it makes the picture.
+ */
+export function runStepOf(
+  links: Link[],
+  run: RunState | undefined,
+  kinds: ReadonlyMap<string, Contribution<'editSteps'>>,
+  checks: ReadonlyMap<string, Pick<StepCheck, 'seconds'>>,
+): RunStep | undefined {
+  if (run?.state !== 'running' || !run.step) return undefined
+  const on = runningStep(links, run)
+  const link = links.find((l) => l.step.id === on)
+  if (!link) return undefined
+  const name = kinds.get(link.step.kind)?.data.name ?? BLOCKED.uninstalled
+  const { index, count } = run.step
+  const text = count > 1 ? `${name} ${index + 1}/${count}` : name
+  if (run.etaSeconds === undefined) return { text }
+  const after = [...queuedSteps(links, run)].reduce((sum, id) => sum + (checks.get(id)?.seconds ?? 0), 0)
+  return { text, etaSeconds: run.etaSeconds + after }
+}
