@@ -14,7 +14,7 @@ describe('what a paste or a drop brings', () => {
   })
 
   it('takes pictures copied in PiCreation before the image put beside them for other apps', () => {
-    const copied = JSON.stringify({ kind: 'picreation/pictures', project: '/p', nodes: [], edges: [] })
+    const copied = JSON.stringify({ kind: 'picreation/pictures', nodes: [], edges: [] })
     expect(incoming([png], data({ 'text/plain': copied }))?.kind).toBe('copied')
   })
 

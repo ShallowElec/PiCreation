@@ -1051,7 +1051,6 @@ describe('a gateway naming the person a request is for', () => {
   const outside = join(tmpdir(), 'elsewhere')
   /** Every call that takes a path on the kernel's machine, with that path outside the person's folder. */
   const PATH_CALLS: [string, keyof typeof CALLS, unknown[]][] = [
-    ['adoptAssets', 'adoptAssets', [outside, []]],
     [
       'exportPictures',
       'exportPictures',
@@ -1087,6 +1086,24 @@ describe('a gateway naming the person a request is for', () => {
   it.each(PATH_CALLS)('keeps the person to their own folder in %s', async (_, name, args) => {
     const { status, body } = await at(gated.url, TOKEN, person('小明', [...ROLES.owner]), name, ...args)
     expect([status, (body as { error: string }).error]).toEqual([422, '只能使用你自己的文件夹'])
+  })
+
+  it("looks for a picture the person pastes only in projects of their own folder, not in the owner's", async () => {
+    const asset = `${'e'.repeat(64)}.png`
+    const owners = join(dir, 'projects', 'owners')
+    await mkdir(join(owners, 'assets'), { recursive: true })
+    try {
+      await writeFile(
+        join(owners, 'assets', asset),
+        await sharp({ create: { width: 2, height: 2, channels: 3, background: '#000' } })
+          .png()
+          .toBuffer(),
+      )
+      const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.owner]), 'adoptAssets', [asset])
+      expect(body).toEqual([asset])
+    } finally {
+      await rm(owners, { recursive: true, force: true })
+    }
   })
 
   it('has every call that takes a path keep the person to their own folder', () => {

@@ -616,13 +616,13 @@ describe('unused files', () => {
     expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(png(1)))
   })
 
-  it("copies a picture pasted from another project out of that project's trash", async () => {
+  it("copies a picture pasted from another of the person's projects out of that project's trash", async () => {
     const bytes = png(9)
     const asset = `${createHash('sha256').update(bytes).digest('hex')}.png`
-    const other = join(dir, 'other')
+    const other = join(dir, 'projects', 'other')
     await mkdir(join(other, 'trash', '20261101000000'), { recursive: true })
     await writeFile(join(other, 'trash', '20261101000000', asset), bytes)
-    expect(await kernel.adoptAssets(other, [asset])).toEqual([])
+    expect(await kernel.adoptAssets([asset])).toEqual([])
     expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(bytes))
   })
 })

@@ -4,7 +4,7 @@
  */
 import { z } from 'zod'
 import type { PictureInfo } from '../api'
-import { absolutePath, call, type CallTable } from '../rpc'
+import { call, type CallTable } from '../rpc'
 
 /** A batch of a project's trash of unused files: `<yyyymmddHHMMss>` in UTC, with `-<n>` when two were made in one second. */
 export const UNUSED_BATCH = /^(\d{14})(?:-\d+)?$/
@@ -17,8 +17,11 @@ export const assetsCalls = {
   importUrl: call('edit', z.string()).returns<string>(),
   /** The size of a stored picture and the recipe its file carries. */
   pictureInfo: call('view', z.string()).returns<PictureInfo>(),
-  /** Copies pictures from another project's folder into this one; returns the ids it could not find there. */
-  adoptAssets: call('edit', absolutePath('项目文件夹'), z.array(z.string())).returns<string[]>(),
+  /**
+   * Copies the pictures of `assets` this project lacks from another of the caller's projects, as when they are pasted
+   * from one; returns the ids found in none.
+   */
+  adoptAssets: call('edit', z.array(z.string())).returns<string[]>(),
   /** How many files of the open project nothing uses (its document, its shares or its kept runs), and their bytes. */
   unusedFiles: call('edit').returns<{ count: number; bytes: number }>(),
   /**

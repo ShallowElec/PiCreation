@@ -46,7 +46,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       const hearer = { principal: ctx.principal, client: ctx.client }
       const server = parts.machines.server()
       return {
-        // The project's folder is a path on the kernel's machine; `adoptAssets` is the one call short of `own` that takes it.
+        // The project's folder is a path on the kernel's machine, so only whoever may edit the project is told it.
         project: {
           name: s.project.name,
           dir: scopes.includes('edit') ? s.project.dir : '',

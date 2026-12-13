@@ -17,7 +17,15 @@ const PICTURE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jp
 
 const total = (files: AssetFile[]) => ({ count: files.length, bytes: files.reduce((sum, f) => sum + f.bytes, 0) })
 
-export function assetsRoutes({ current, backends, settings, shares, formats, library }: KernelParts): Handlers<typeof assetsCalls> {
+export function assetsRoutes({
+  current,
+  backends,
+  settings,
+  shares,
+  formats,
+  library,
+  projects,
+}: KernelParts): Handlers<typeof assetsCalls> {
   /** The open project and the files of it nothing uses. */
   async function unused() {
     const s = current()
@@ -40,15 +48,34 @@ export function assetsRoutes({ current, backends, settings, shares, formats, lib
       if (!found) return { width, height, recipe: null }
       return { width, height, ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
     },
-    async adoptAssets(given, assets, ctx) {
-      const from = await jailed(ctx.principal, given, true)
+    async adoptAssets(assets, ctx) {
       const s = current()
       const missing: string[] = []
+      /** The person's projects they may read, found once a picture is not in this one. */
+      let from: Promise<string[]> | undefined
+      const readable = async () => {
+        const folders = await projects.folders(accountOf(ctx.principal))
+        const allowed = await Promise.all(
+          folders.map((dir) =>
+            jailed(ctx.principal, dir, true).catch((error: unknown) => {
+              // A project the person may not read, such as the kernel's own where no gateway lists theirs, is not looked in.
+              if (error instanceof KernelError && error.code === 'refused') return null
+              throw error
+            }),
+          ),
+        )
+        return allowed.filter((dir) => dir !== null)
+      }
       for (const id of assets) {
-        // Ids come from the page, so only well-formed asset names are read, and only from that project's assets folder.
-        if (!ASSET_ID.test(id)) continue
-        const file = await Project.findAsset(from, id)
-        const bytes = file === null ? null : await readFile(file).catch(() => null)
+        // Ids come from the page, so only well-formed asset names are read, and only from projects' assets folders.
+        // Asset ids are their bytes' hashes, so a file of that id in any project is the picture.
+        if (!ASSET_ID.test(id) || (await Project.findAsset(s.project.dir, id)) !== null) continue
+        let bytes: Buffer | null = null
+        for (const dir of await (from ??= readable())) {
+          const file = await Project.findAsset(dir, id)
+          bytes = file === null ? null : await readFile(file).catch(() => null)
+          if (bytes) break
+        }
         if (bytes) await s.project.putAsset(bytes)
         else missing.push(id)
       }

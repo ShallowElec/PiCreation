@@ -106,7 +106,7 @@ export function cardActions(
   const result = p?.results[p.current]
   const liked = !!result?.liked
   const shown = p && shownResult(p)
-  const copied = copy(doc, ids, project.dir, stepFieldsOf(store.state.contributions.entries))
+  const copied = copy(doc, ids, stepFieldsOf(store.state.contributions.entries))
   const noVideo = videoBlocked(store.state.backend, store.state.envs)
   // 导出 says what it hands out: 视频 or 图片 when they are all one kind, neither for some of each.
   const videos = pictures.filter((id) => {

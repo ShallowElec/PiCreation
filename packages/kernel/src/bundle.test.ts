@@ -565,6 +565,26 @@ describe('the models a bundle names', () => {
   })
 
   it.each([
+    ['the library’s entry of its file', [entry], [], 'Flux Dev'],
+    ['the provenance of what the picture made', [], [{ kind: 'model' as const, id: file, name: 'flux', sha256: 'b'.repeat(64) }], 'flux'],
+  ])(
+    'records the hash of a model no backend offers now, known from %s, and an import matches it by that hash',
+    async (_, library, models, name) => {
+      const r = { ...recipe('灯塔'), model: file }
+      const provenance = { app: '1.0.0', backend: { id: 'comfy', plugin: 'acme.comfy', version: '1.0.0' }, models }
+      await picture({
+        recipe: r,
+        results: [{ asset: `${'1'.repeat(64)}.png`, width: 8, height: 8, made: { recipe: r, inputs: [], seed: 1, provenance } }],
+      })
+      const none: BackendInfo = { models: [], runsOn: {}, backends: [] }
+      const [needed] = neededModels((await kernel.session()).document, none, library)
+      expect(needed).toMatchObject({ ref: entry.id, name, sha256: entry.sha256 })
+      expect(JSON.stringify(needed)).not.toContain('/models')
+      expect(hasModel(needed!, none, [{ ...entry, path: '/elsewhere/flux-dev.safetensors' }])).toBe(true)
+    },
+  )
+
+  it.each([
     ['a model', 'remote-model'],
     ['a LoRA', 'ink'],
   ])('counts %s that only a remote machine’s backend offers as not there', (_, ref) => {
