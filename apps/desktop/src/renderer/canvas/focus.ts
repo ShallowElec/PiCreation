@@ -144,9 +144,9 @@ export interface FocusLayout {
   /**
    * Tilted, while an older result is chosen, where it stands, as wide as the widest drawn and as tall as the tallest (it
    * keeps its own size, from this box's top left): in front, beside the picture, so the two are seen side by side. In
-   * its own place far back, perspective had drawn it small and towards the middle,
-   * so the camera, fitted to that, left the deeper ones lifted from there off the window; just in front of the picture,
-   * it covered the picture and its tab. Kept for none while none is chosen, so the camera keeps no room free for it.
+   * its own place far back, perspective had drawn it small and towards the middle, so the camera, fitted to that, left
+   * the deeper ones lifted from there off the window; just in front of the picture, it covered the picture and its tab.
+   * Kept for none while none is chosen, so the camera keeps no room free for it.
    */
   lifted: Placed | null
   /**

@@ -685,7 +685,7 @@ it('the size menu of a model without the picture’s 1024×768 shows that size f
   const recipe = defaultRecipe({ model: 'gemini', tier: 'high', width: 1024, height: 768, count: 1 }, { ...offered, models: [] } as never)
   const page = mount(<SizeItems model={gemini as never} recipe={recipe} set={() => undefined} close={() => undefined} />)
   expect(page.tagged('button').map((b) => [b['aria-checked'], b['data-tip'] ?? null])).toEqual([
-    [true, '不支持：gemini 没有这个尺寸'],
+    [true, '不支持：gemini 没有尺寸「1024×768」'],
     [false, null],
     [false, null],
   ])
@@ -698,7 +698,7 @@ it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in 
   const page = mount(<TierItems model={sketch as never} recipe={recipe} set={() => undefined} close={() => undefined} />)
   expect(page.tagged('button').map((b) => [b['aria-disabled'] ?? null, b['data-tip'] ?? null])).toEqual([
     [null, null],
-    ['true', '不支持：sketch 没有这个质量'],
+    ['true', '不支持：sketch 没有质量「标准」'],
     [null, null],
     [null, null],
   ])

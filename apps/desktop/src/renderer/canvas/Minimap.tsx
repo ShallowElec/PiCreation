@@ -184,8 +184,12 @@ function MapView({ view, navigation, pictures, frames, size, motion, onFolded }:
     const world = fromMap(latest.current, size, p)
     view.setCamera({ ...view.camera, x: -world.x * view.camera.z, y: -world.y * view.camera.z })
   }
-  const glideTo = (world: Point) =>
-    view.glide({ ...view.camera, x: view.viewport.w / 2 - world.x * view.camera.z, y: view.viewport.h / 2 - world.y * view.camera.z })
+  // From where a glide under way is heading, not from where it has got to: a zoom step's glide keeps its zoom, and a
+  // second arrow press within a pan's glide moves a whole step further.
+  const glideTo = (world: Point) => {
+    const { z } = view.heading
+    view.glide({ x: view.viewport.w / 2 - world.x * z, y: view.viewport.h / 2 - world.y * z, z })
+  }
   const click = (p: Point) => {
     const m = latest.current
     const arrow = outlierAt(m, size, p)
@@ -235,10 +239,8 @@ function MapView({ view, navigation, pictures, frames, size, motion, onFolded }:
         const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
         if (step) {
           const [dx = 0, dy = 0] = step
-          view.glide(
-            { ...view.camera, x: view.camera.x - dx * KEY_PAN * view.viewport.w, y: view.camera.y - dy * KEY_PAN * view.viewport.h },
-            160,
-          )
+          const from = view.heading
+          view.glide({ ...from, x: from.x - dx * KEY_PAN * view.viewport.w, y: from.y - dy * KEY_PAN * view.viewport.h }, 160)
         } else if (e.key === 'Enter') glideTo({ x: model.bounds.x + model.bounds.w / 2, y: model.bounds.y + model.bounds.h / 2 })
         else return
         // The canvas's keys would act on the selection too: Enter opens it.
