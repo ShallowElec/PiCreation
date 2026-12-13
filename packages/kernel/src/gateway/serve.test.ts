@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { request } from 'node:http'
+import { request, ServerResponse } from 'node:http'
 import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { takeLock } from '../lock'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
@@ -883,6 +883,24 @@ describe("a server's members and their devices", () => {
       headers: { cookie: waiting, origin: new URL(url).origin },
     })
     expect(await events.next<unknown[]>('devices')).toHaveLength(1)
+  })
+
+  it('sends a device removed from another nothing more before its stream ends, and the other its devices', async () => {
+    const { url, cookie: a } = await signedInOwner()
+    const { waiting, join } = await joining(url, a)
+    await callGateway(url, a, 'devices.approve', join.id)
+    const b = `picreation=${/picreation=(pd_[^;]+)/.exec((await get(url, '/join', waiting)).headers.get('set-cookie') ?? '')![1]}`
+    const [seenByA, seenByB] = [await gatewayEvents(url, a), await gatewayEvents(url, b)]
+    const listed = (await callGateway(url, a, 'devices.list')).body as { id: string; current?: true }[]
+    // Read as the gateway writes it: a write just before the stream is destroyed may never reach the other end.
+    const written = vi.spyOn(ServerResponse.prototype, 'write')
+    onTestFinished(() => written.mockRestore())
+    await callGateway(url, a, 'devices.remove', listed.find((d) => !d.current)!.id)
+    const toB = written.mock.contexts.flatMap((res, i) =>
+      (res as ServerResponse).req.headers.cookie === b ? [String(written.mock.calls[i]![0])] : [],
+    )
+    await expect(seenByB.next('devices')).rejects.toThrow()
+    expect([toB.filter((text) => text.startsWith('event:')), await seenByA.next<unknown[]>('devices')]).toEqual([[], [expect.anything()]])
   })
 
   it('signs a join in only for the secret its browser holds, not for its code typed again', async () => {

@@ -19,7 +19,7 @@ import type { Kernels } from './kernels'
 import type { Pairing } from './pairing'
 import type { People } from './people'
 import type { ProjectIndex } from './projects'
-import type { GatewayHandlers, GatewayStreams } from './rpc'
+import type { Caller, GatewayHandlers, GatewayStreams } from './rpc'
 import type { Settings } from './settings'
 import type { GatewayWorker } from './worker'
 import type { SharingCall } from './sharing'
@@ -151,12 +151,15 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       }),
     )
   const everyone = () => accounts.list().map(member)
+  // A device signed out hears none of this, whichever listener to its revocation runs first: the one that closes its
+  // streams, or the one here that tells the pages.
+  const signedIn = (caller: Caller) => devices.get(caller.device.id) !== undefined
   /** Tells `account`'s pages their devices, and the owner's pages everyone's. */
   const changed = (account: string) => {
     streams.emit('devices', (caller) =>
-      caller.account.id === account ? devices.of(account).map((d) => deviceInfo(d, caller.device.id)) : undefined,
+      caller.account.id === account && signedIn(caller) ? devices.of(account).map((d) => deviceInfo(d, caller.device.id)) : undefined,
     )
-    streams.emit('members', everyone)
+    streams.emit('members', (caller) => (signedIn(caller) ? everyone() : undefined))
   }
   // Devices come and go where no handler here sees it: signed in by an invite, or signed out again by a pairing given up.
   devices.onAdd((device) => changed(device.account))
