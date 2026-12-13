@@ -393,7 +393,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
               hint={keyOf('tidy')}
               onClick={() => {
                 close()
-                act.tidy(doc, 'canvas')
+                void act.tidy(store, 'canvas')
               }}
             >
               <icon.Tidy />

@@ -150,7 +150,7 @@ export function useAdding(a: Adding) {
     let shown: Rect | undefined
     const inView = () => (shown ??= bring.inView(true))
     const placed = (id: string | null, at: Point, size: { w: number; h: number }) =>
-      id && !seenIn({ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }, inView()) ? act.bringIntoSight(store, id) : undefined
+      id && !seenIn({ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }, inView()) ? act.bringIntoSight(store, [id]) : undefined
     if (action.do === 'picture') {
       const recipe = action.model
         ? fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, store.state.backend)

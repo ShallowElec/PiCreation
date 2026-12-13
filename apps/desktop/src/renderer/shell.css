@@ -106,6 +106,7 @@ a.link {
   height: 0;
   transform-origin: 0 0;
   --inv: 1;
+  --name-scale: 1;
   --depth: 0;
 }
 
@@ -5147,30 +5148,27 @@ input.island-name {
 }
 
 /*
- * Scaled back to one size on screen, a name is never drawn wider than its frame there: the frame's width over `--inv`
- * before the scale, its end cut with an ellipsis, the whole name in its tip.
+ * Scaled back to one size on screen as far as the room above its frame allows (`--name-scale`, lod.ts), a name is never
+ * drawn wider than its frame: the frame's width over the scale before it, its end cut with an ellipsis, the whole name
+ * in its tip. Its line height is fixed, as lod.ts counts it.
  */
 .frame-name {
   position: absolute;
   left: 0;
   bottom: 100%;
   box-sizing: border-box;
-  max-width: calc(100% / var(--inv));
+  max-width: calc(100% / var(--name-scale));
   overflow: hidden;
   text-overflow: ellipsis;
-  transform: scale(var(--inv));
+  transform: scale(var(--name-scale));
   transform-origin: 0 100%;
   padding: 0 2px 6px;
   font-size: 13px;
+  line-height: 16px;
   font-weight: 500;
   color: var(--sr-t2);
   white-space: nowrap;
   cursor: default;
-}
-
-/* Far out the groups are the landmarks, so their names grow a step (lod.ts). */
-.world.far .frame-name {
-  font-size: 18px;
 }
 
 input.frame-name {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CardTiers, lodOf, tierOf, type Lod, type Tier } from './lod'
+import { CardTiers, frameNameScale, lodOf, tierOf, type Lod, type Tier } from './lod'
 
 describe('lodOf', () => {
   it.each<[number, boolean, Lod]>([
@@ -56,6 +56,17 @@ describe('tierOf', () => {
     [120, true],
   ])('a held card %f px wide draws its name only as a card of its width that is not held would: %s', (width, titled) => {
     expect(tierOf(width, 'compact', undefined, true).titled).toBe(titled)
+  })
+})
+
+describe('frameNameScale', () => {
+  // A name is 22 px tall before it is scaled; above a frame are the 40 px gap between cards and the 28 px chrome.
+  it('keeps a frame name at 11% inside the 68 world px above its frame', () => {
+    expect(frameNameScale(0.11) * 22).toBeLessThanOrEqual(68)
+  })
+
+  it('draws a frame name at its own size at 100%', () => {
+    expect(frameNameScale(1)).toBe(1)
   })
 })
 
