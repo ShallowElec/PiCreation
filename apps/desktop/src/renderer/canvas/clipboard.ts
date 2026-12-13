@@ -2,8 +2,10 @@
  * Pictures on the clipboard: what ⌘C puts there and ⌘V reads back, as JSON text, so a copy survives switching
  * projects. The connections among the copied pictures go with them; connections to pictures left behind do not, so a
  * picture copied without the text that gives it its description carries that description in its own recipe instead.
+ * The text can be pasted anywhere, so its models are named by hash or name, not by path (`pathFreeChanges`).
  */
 import type { ProjectDocument } from '@picreation/core'
+import { pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
 import { ASSET_ID, promptSource, readImage, runRecipe } from '@picreation/kernel/shared/image'
 import type { Point, Rect } from './camera'
 import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
@@ -16,7 +18,8 @@ export interface Copied {
   edges: { from: string; to: string; port: string; fromPort: string }[]
 }
 
-export function copy(doc: ProjectDocument, ids: Iterable<string>, project: string): Copied | null {
+/** The cards of `ids` as copied, `fields` giving each edit step kind's settings. */
+export function copy(doc: ProjectDocument, ids: Iterable<string>, project: string, fields: StepFields): Copied | null {
   const chosen = new Set([...ids].filter((id) => doc.nodes[id]))
   if (chosen.size === 0) return null
   return {
@@ -25,10 +28,11 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, project: strin
     nodes: [...chosen].flatMap((id) => {
       const node = doc.nodes[id]
       if (!node) return []
-      const recipe = readImage(node)?.recipe
+      const p = readImage(node)
+      if (!p) return [{ key: id, type: node.type, position: node.position, params: node.params }]
       const source = promptSource(doc, id)
-      const params =
-        recipe && source && !chosen.has(source.edge.from.node) ? { ...node.params, recipe: runRecipe(doc, id, recipe) } : node.params
+      const drawn = p.recipe && source && !chosen.has(source.edge.from.node) ? { ...p, recipe: runRecipe(doc, id, p.recipe) } : p
+      const params = { ...node.params, ...(drawn === p ? {} : { recipe: drawn.recipe }), ...pathFreeChanges(drawn, fields) }
       return [{ key: id, type: node.type, position: node.position, params }]
     }),
     edges: Object.values(doc.edges)

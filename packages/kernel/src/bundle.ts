@@ -22,7 +22,7 @@ import { parseProjectFile } from './project'
 import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
 import { cleanName } from './shared/delivery'
 import { ASSET_ID, offersFor, readImage } from './shared/image'
-import { autoV2, entryOf } from './shared/models'
+import { autoV2, entryOf, pathFree, pathIn } from './shared/models'
 import { BUNDLE_EXTENSION } from './shared/calls/bundle'
 import { APP, pluginOf } from './shared/nodeTypes'
 import { KernelError } from './shared/rpc'
@@ -114,15 +114,20 @@ export function hasModel(model: Pick<NeededModel, 'ref' | 'sha256' | 'alternates
   )
 }
 
-/** What the document's recipes need, told from the backends' choices and the model library's entries for their files. */
+/**
+ * What the document's recipes need, told from the backends' choices and the model library's entries for their files.
+ * The manifest goes to whoever the bundle is given to, so it names each by its hash, else by its file's name, never by
+ * a path (`pathFree`); whether this machine has it is told from the id itself.
+ */
 export function neededModels(document: ProjectDocument, info: BackendInfo, library: ModelEntry[]): NeededModel[] {
-  return refsOf(document).map(({ ref, kind, model }) => {
+  return refsOf(document).map(({ ref: id, kind, model }) => {
     const offers = offersFor(info, model)
     const choice =
-      kind === 'model' ? info.models.find((m) => m.id === ref) : (kind === 'lora' ? offers.loras : offers.vaes).find((c) => c.id === ref)
+      kind === 'model' ? info.models.find((m) => m.id === id) : (kind === 'lora' ? offers.loras : offers.vaes).find((c) => c.id === id)
     // A server's choices name their file by its hash alone, as its members get no paths.
     const entry = choice && entryOf(choice, library)
     const sources = [entry?.source.url, entry?.source.page].filter((u): u is string => u !== undefined && /^https?:\/\//.test(u))
+    const ref = pathIn(id) && entry?.sha256 ? `sha256:${entry.sha256}` : pathFree(kind, id, { recipe: null, results: [] })
     const needed = {
       ref,
       name: entry?.card.name ?? choice?.name ?? ref,
@@ -130,7 +135,7 @@ export function neededModels(document: ProjectDocument, info: BackendInfo, libra
       kind: entry?.kind ?? kind,
       sources: [...new Set(sources)],
     }
-    return { ...needed, present: hasModel(needed, info, library) }
+    return { ...needed, present: hasModel({ ...needed, ref: id }, info, library) }
   })
 }
 

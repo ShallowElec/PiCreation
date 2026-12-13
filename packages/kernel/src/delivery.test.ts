@@ -3,13 +3,16 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { ModelEntry } from '@picreation/plugin-api'
 import sharp, { type Sharp } from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { neededModels } from './bundle'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions } from './shared/delivery'
 import { defaultRecipe, fitChange, fitRecipe, IMAGE, inputEdges, PROMPT, readImage, type ImageParams, type Recipe } from './shared/image'
 import { TEXT, TEXT_OUT } from './shared/text'
+import { readiness } from './shared/readiness'
 import { importRecipes, recipeFile } from './shared/recipe'
 
 let dir = ''
@@ -270,8 +273,8 @@ describe('recipe files', () => {
     version: 1,
     settings: { mask, prompt: '', strength: 1, seed: null, count: 1 },
   })
-  /** What names a file among a step's settings: its mask. */
-  const maskOnly = () => ['mask']
+  /** A step's settings, of which its mask names a file. */
+  const maskOnly = () => ({ settings: { mask: { type: 'mask' as const, title: '遮罩' } } })
 
   it('make the same pictures again, with their recipes, edit settings and the lines among them', async () => {
     const outside = await picture('外面', recipe('外面', 1))
@@ -423,5 +426,107 @@ describe('recipe files', () => {
     expect(plan.nodes[0]?.params.steps).toEqual([
       { id: 's1', on: true, kind: 'picreation.steps-basic:upscale', version: 1, settings: { factor: 3, strength: 0.2, seed: 4 } },
     ])
+  })
+})
+
+describe('what leaves the project for others', () => {
+  /** The exporter's own folders, which nothing given to others may show. */
+  const home = '/home/zoe7'
+  const sha256 = 'c'.repeat(64)
+  const model = `path:${home}/models/juggernaut-xl.safetensors`
+  const remover = 'picreation.step-background:remove'
+  const fields = (kind: string) =>
+    kind === remover ? { settings: { model: { type: 'model' as const, title: '模型', task: 'remove-background' } } } : undefined
+
+  /** A LoRA of a hashed file beside one, a VAE, a ControlNet and a step model that are paths with no hash known. */
+  const others: Partial<Recipe> = {
+    loras: [
+      { id: `path:${home}/loras/ink.safetensors`, strength: 0.8 },
+      { id: `sha256:${'d'.repeat(64)}`, strength: 1 },
+    ],
+    vae: `${home}/vae/sdxl-vae.safetensors`,
+    control: { ...recipe('', 0).control, adapter: 'C:\\Users\\zoe7\\cn\\depth.safetensors' },
+  }
+
+  /** A picture whose model is known by its hash only from the provenance of what it made, with `more` in its recipe. */
+  async function pathed(more = others): Promise<string> {
+    const made: Recipe = { ...recipe('雾中灯塔', 5), model, ...more }
+    const png = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#335' } })
+      .png()
+      .toBuffer()
+    const asset = await kernel.importImage(new Uint8Array(png))
+    const provenance = {
+      app: '1.0.0',
+      backend: { id: 'moss', plugin: 'picreation.backend-moss', version: '1.0.0' },
+      models: [{ kind: 'model' as const, id: model, name: 'Juggernaut XL', sha256 }],
+    }
+    const params: ImageParams = {
+      name: '塔',
+      recipe: made,
+      results: [{ asset, width: 64, height: 48, made: { recipe: made, inputs: [], seed: 5, provenance } }],
+      current: 0,
+      size: 260,
+      steps: [{ id: 's1', on: true, kind: remover, version: 1, settings: { model: `${home}/rembg/u2net.onnx` } }],
+      outputs: {},
+    }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    return (outcome.result as { id: string }).id
+  }
+
+  it.each([
+    ['a recipe file', async (id: string) => JSON.stringify(recipeFile((await kernel.session()).document, [id], [], fields)), sha256],
+    [
+      'a picture’s file with its recipe',
+      async (id: string) => {
+        const out = await folder()
+        await kernel.exportPictures(options([id], { metadata: true }), out, 'job')
+        const png = await sharp(join(out, (await readdir(out))[0] ?? '')).metadata()
+        return JSON.stringify(png.comments)
+      },
+      sha256,
+    ],
+    [
+      'a project file’s list of models',
+      async () => JSON.stringify(neededModels((await kernel.session()).document, backend, [])),
+      'juggernaut-xl',
+    ],
+  ])('%s names each model by its hash or its file’s name, never by a path', async (_, written, model) => {
+    const text = await written(await pathed())
+    expect(text).not.toMatch(/zoe7/)
+    expect(text).toContain(model)
+    expect(text).toContain('ink')
+  })
+
+  it('a recipe file brings a model back by its hash on a machine that keeps the file in another folder', async () => {
+    const id = await pathed({})
+    const file = recipeFile((await kernel.session()).document, [id], [], fields)
+    const plan = importRecipes(JSON.stringify(file), { x: 0, y: 0 })
+    if (typeof plan === 'string') throw new Error(plan)
+    const hashed = `sha256:${sha256}`
+    const there = '/srv/checkpoints/juggernaut-xl.safetensors'
+    const library: ModelEntry[] = [
+      {
+        id: hashed,
+        sha256,
+        path: there,
+        copies: [],
+        kind: 'model',
+        format: 'safetensors',
+        size: 1,
+        modified: 0,
+        downloaded: false,
+        source: {},
+        card: { name: 'juggernaut-xl' },
+      },
+    ]
+    const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    const info: BackendInfo = {
+      models: [{ id: hashed, name: 'juggernaut-xl', file: there, tiers: ['high'], backend: 'diffusers', capabilities: ['text-to-image'] }],
+      runsOn: {},
+      backends: [{ id: 'diffusers', name: 'Diffusers', plugin: 'picreation.backend-diffusers', ready: true, offers }],
+    }
+    const imported = plan.nodes[0]?.params.recipe
+    expect(imported && readiness(imported, info, library, [])).toEqual({ ready: true })
   })
 })

@@ -1213,6 +1213,30 @@ describe('Session', () => {
     expect(asked).toEqual(['image/png 灯塔 7', 'image/png 灯塔 8'])
   })
 
+  it('writes into a picture’s file each model by its hash or its file’s name, never by its path', async () => {
+    const written: string[] = []
+    const model = '/home/zoe7/models/juggernaut-xl.safetensors'
+    const sha256 = 'c'.repeat(64)
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      provenance: () => ({
+        app: '1.0.0',
+        backend: { id: 'diffusers', plugin: 'picreation.backend-diffusers', version: '1.0.0' },
+        models: [{ kind: 'model', id: model, name: 'Juggernaut XL', sha256 }],
+      }),
+      embed: async (_file, _mime, meta) => void written.push(JSON.stringify(meta)),
+    })
+    const id = create(params({ model, loras: [{ id: 'path:/home/zoe7/loras/ink.safetensors', strength: 1 }] }))
+    session.runs.start([id])
+    await idle()
+    expect(written).toHaveLength(2)
+    for (const meta of written) {
+      expect(meta).not.toMatch(/zoe7/)
+      expect(meta).toContain(`sha256:${sha256}`)
+      expect(meta).toContain('"name":"ink"')
+    }
+  })
+
   it('reports a run the backend refuses as failed with its reason', async () => {
     const { session, create, idle, runs } = await open()
     const id = create(params({ width: 4096, height: 4096 }))

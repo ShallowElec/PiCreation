@@ -1,10 +1,9 @@
 /** Files and folders the user chooses or is handed: projects, plugins, recipe files, and pictures for other apps. */
-import { assetFields } from '@picreation/plugin-api'
 import { readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { importRecipes, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
 import { api, uploadPluginArchive } from '../bridge'
-import { editStepsOf } from '../registry'
+import { stepFieldsOf } from '../registry'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
 import { toast } from '../toast'
@@ -51,11 +50,7 @@ export function download(url: string, name = ''): void {
 /** The recipe file of the pictures among `ids`, or null, said in a toast, when all are imported and have no recipe. */
 function recipesOf(store: Store, ids: string[]) {
   const { doc, backend, contributions } = store.state
-  const steps = editStepsOf(contributions.entries)
-  const file = recipeFile(doc, ids, backend.models, (kind) => {
-    const step = steps.get(kind)
-    return step ? assetFields(step.data) : []
-  })
+  const file = recipeFile(doc, ids, backend.models, stepFieldsOf(contributions.entries))
   if (!file) toast('所选图片均为导入，没有生成参数')
   return file
 }

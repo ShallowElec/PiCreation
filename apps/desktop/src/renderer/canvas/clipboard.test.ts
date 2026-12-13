@@ -1,6 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
 import { assetsOf, copy, placed, type Copied } from './clipboard'
@@ -57,7 +57,8 @@ function described(): ProjectDocument {
   } as unknown as ProjectDocument
 }
 const PLUGINS = { 'acme.style': { style: 'ink' } }
-const copiedRecipe = (ids: string[]) => (copy(described(), ids, '/here')?.nodes.find((n) => n.key === 'p')?.params as ImageParams).recipe
+const copiedRecipe = (ids: string[]) =>
+  (copy(described(), ids, '/here', () => undefined)?.nodes.find((n) => n.key === 'p')?.params as ImageParams).recipe
 
 it.each([
   ['without the text keeps the text’s description in its own recipe', ['p'], '雾中灯塔'],
@@ -71,6 +72,52 @@ it.each([
   ['with the text that describes it', ['p', 't']],
 ])('a picture copied %s keeps the values of plugins’ recipe fields', (_, ids) => {
   expect(copiedRecipe(ids)?.plugins).toEqual(PLUGINS)
+})
+
+describe('a copied picture’s models', () => {
+  const home = '/home/zoe7'
+  const sha256 = 'c'.repeat(64)
+  const model = `path:${home}/models/juggernaut-xl.safetensors`
+  const lora = `path:${home}/loras/ink.safetensors`
+  const remove = { kind: 'acme.steps:remove', version: 1, settings: { model: `${home}/rembg/u2net.onnx` } }
+  const fields = () => ({ settings: { model: { type: 'model' as const, title: '模型', task: 'remove-background' } } })
+
+  /** A picture whose model only its result’s provenance knows the hash of, with a LoRA, a grid axis and a step that are paths. */
+  function pathed(): ProjectDocument {
+    const backend = { models: [], runsOn: {}, backends: [] } as unknown as BackendInfo
+    const recipe = {
+      ...defaultRecipe({ model, tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔'),
+      loras: [{ id: lora, strength: 1 }],
+    }
+    const provenance = {
+      app: '1.0.0',
+      backend: { id: 'b', plugin: 'acme.b', version: '1.0.0' },
+      models: [{ kind: 'model' as const, id: model, name: 'J', sha256 }],
+    }
+    const params: ImageParams = {
+      name: '灯塔',
+      recipe,
+      results: [{ asset: file('1'), width: 64, height: 64, made: { recipe, inputs: [], seed: 1, provenance } }],
+      current: 0,
+      size: 256,
+      steps: [{ id: 's1', on: true, ...remove }],
+      outputs: { s1: { asset: file('2'), width: 64, height: 64, made: { input: file('1'), step: remove } } },
+      gridAxes: [{ kind: 'lora', id: lora }],
+    }
+    return { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } as unknown as ProjectDocument
+  }
+  const copiedParams = () => copy(pathed(), ['p'], '/here', fields)?.nodes[0]?.params as ImageParams
+
+  it('are named by their hash or their file’s name, never by a path', () => {
+    const text = JSON.stringify(copiedParams())
+    expect(text).not.toMatch(/zoe7/)
+    expect(text).toContain(`sha256:${sha256}`)
+    expect(text).toContain('"ink"')
+  })
+
+  it('leave its step outputs current', () => {
+    expect(stepChain(copiedParams()).map((link) => link.fresh)).toEqual([true])
+  })
 })
 
 describe('where pasted pictures go', () => {

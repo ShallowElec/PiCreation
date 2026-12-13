@@ -59,7 +59,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       (a) => s.project.assetPath(a),
       // Which models there are is the same for everyone; whose choices order them does not matter here.
       (recipe) => modelTitle(backends.info(OWNER).models, library.list(), recipe),
-      (kind) => steps.files(kind),
+      (kind) => steps.contribution(kind),
     )
     if (found.length === 0) throw new KernelError('refused', '所选图片都还没有结果')
     return found

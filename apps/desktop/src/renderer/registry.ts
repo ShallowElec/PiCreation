@@ -7,6 +7,7 @@ import { stepKind, when, type WhenContext } from '@picreation/plugin-api'
 import { useEffect, useMemo, useState } from 'react'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
+import type { StepFields } from '@picreation/kernel/shared/exported'
 import { SCOPES, type Scope } from '@picreation/kernel/shared/auth'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
@@ -98,8 +99,14 @@ export function useMenu(store: Store, menu: string): Contribution<'commands'>[] 
 }
 
 /** The edit steps of every plugin found, turned on or off, by the kind a stored step names (`<plugin>:<step>`). */
-export const editStepsOf = (entries: readonly Contribution[]): ReadonlyMap<string, Contribution<'editSteps'>> =>
+const editStepsOf = (entries: readonly Contribution[]): ReadonlyMap<string, Contribution<'editSteps'>> =>
   new Map(entries.flatMap((e) => (e.kind === 'editSteps' ? [[stepKind(e.plugin, e.id), e] as const] : [])))
+
+/** What each edit step kind declares of its settings, as an export reads them (`StepFields`). */
+export function stepFieldsOf(entries: readonly Contribution[]): StepFields {
+  const steps = editStepsOf(entries)
+  return (kind) => steps.get(kind)?.data
+}
 
 /** The edit steps as `editStepsOf` gives them, made again only when the index changes. */
 export function useEditSteps(store: Store): ReadonlyMap<string, Contribution<'editSteps'>> {
