@@ -44,6 +44,15 @@ export const OFFERS: Offer[] = [
   },
 ]
 
+/**
+ * The video memory of the smallest starter plan of the other engines, Diffusers' SD 1.5, below which the first-run map
+ * has none to offer. Taken to the nearest whole GiB, as the map does, since a card sold as 6 GB reports a little less.
+ */
+const PLAN_GIB = 6
+
+/** An NVIDIA GPU with memory of its own enough for a starter plan of the other engines. */
+const roomy = (d: GpuDevice) => d.vendor === 'nvidia' && !d.unified && Math.round(d.totalBytes / 2 ** 30) >= PLAN_GIB
+
 export interface OfferHooks extends Pick<PluginServices, 'downloads' | 'models'> {
   /** The machine's GPUs, which decide whether the offers are what to start with here. */
   devices(): Promise<GpuDevice[]>
@@ -62,8 +71,8 @@ export class Offers {
   /** Why a download could not be queued. */
   readonly #failed = new Map<string, string>()
   /**
-   * Whether the offers are what this machine starts with: only where it has no NVIDIA GPU with memory of its own, on
-   * which the other engines run larger models far faster. Unknown until the GPUs answer, as nothing is then.
+   * Whether the offers are what this machine starts with: only where it has no NVIDIA GPU with memory enough for the
+   * other engines, which run larger models far faster there. Unknown until the GPUs answer, as nothing is then.
    */
   #recommended = false
 
@@ -74,7 +83,7 @@ export class Offers {
     hooks.models.onChange(() => this.#changed())
     void hooks.devices().then(
       (devices) => {
-        this.#recommended = !devices.some((d) => d.vendor === 'nvidia' && !d.unified)
+        this.#recommended = !devices.some(roomy)
         this.#changed()
       },
       (error: unknown) => hooks.log(`could not look at the GPUs: ${String(error)}`, 'warn'),

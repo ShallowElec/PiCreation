@@ -59,7 +59,10 @@ const RTX: GpuDevice = {
 it.each([
   ['recommends', 'without a GPU', [], true],
   ['recommends', 'beside a GPU that shares the system memory', [{ ...RTX, unified: true }], true],
-  ['does not recommend', 'beside an NVIDIA GPU with memory of its own', [RTX], false],
+  ['recommends', 'beside an NVIDIA GPU with less memory of its own than a starter plan needs', [{ ...RTX, totalBytes: 4 * 2 ** 30 }], true],
+  // A card sold as 6 GB reports a little less.
+  ['does not recommend', 'beside an NVIDIA GPU with the 6 GB a starter plan needs', [{ ...RTX, totalBytes: 6070 * 2 ** 20 }], false],
+  ['does not recommend', 'beside an NVIDIA GPU with more memory of its own', [RTX], false],
 ])('%s its model to start with on a machine %s', async (_, _machine, devices: GpuDevice[], recommended) => {
   const { lib } = library([], devices)
   await Promise.resolve()

@@ -575,6 +575,61 @@ it.each<[string, LibraryItem['state'], boolean[]]>([
   ])
 })
 
+it('where the recommended start has no model, the engine of a starter plan leads, as the plan leads the first-run map', () => {
+  const store = placeStore({}, [])
+  store.set({
+    backend: {
+      models: [],
+      runsOn: {},
+      backends: [
+        // As on a GTX 1060 6 GB: sd.cpp recommends its CUDA build and keeps its model back.
+        {
+          id: 'sdcpp',
+          name: 'sd.cpp',
+          plugin: 'sdcpp',
+          ready: false,
+          offers: {},
+          library: {
+            items: [
+              { id: 'engine:cuda12', kind: 'engine', name: 'cuda12', state: 'available', recommended: true },
+              { id: 'sd15', kind: 'model', name: 'SD 1.5', state: 'available' },
+            ],
+          },
+        },
+        { id: 'diffusers', name: 'Diffusers', plugin: 'diffusers', ready: false, offers: {} },
+      ],
+    } as unknown as Store['state']['backend'],
+    envs: [{ plugin: 'diffusers', id: 'diffusers', name: '运行环境', state: 'absent', previous: false, bytes: 26e8 }],
+    contributions: {
+      entries: [
+        {
+          plugin: 'diffusers',
+          version: '1.0.0',
+          enabled: true,
+          builtIn: true,
+          kind: 'starterPlans',
+          id: 'sd15',
+          data: {
+            id: 'sd15',
+            name: 'Stable Diffusion 1.5',
+            backend: 'diffusers',
+            env: 'diffusers',
+            page: 'https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5',
+            vramGb: 6,
+            licence: { id: 'LicenseRef-CreativeML-OpenRAIL-M', name: 'CreativeML OpenRAIL-M', commercial: true },
+          },
+        },
+      ],
+    } as unknown as Store['state']['contributions'],
+  })
+  const shown = mount(<Engines store={store} />)
+  const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
+  expect([shown.text().indexOf('Diffusers') < shown.text().indexOf('sd.cpp'), installs.map((c) => c.includes('primary'))]).toEqual([
+    true,
+    [true, false],
+  ])
+})
+
 it('once the recommended start’s engine is installed, no other engine’s 安装 is the next step', () => {
   const store = placeStore({}, [])
   const build = (id: string, state: LibraryItem['state']): LibraryItem => ({ id, kind: 'engine', name: id, state, recommended: true })

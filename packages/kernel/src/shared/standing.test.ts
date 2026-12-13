@@ -111,7 +111,21 @@ describe('localStart', () => {
       'sdcpp',
       'sdcpp-model',
     ],
-    ['an engine that recommends no model', [engine('sdcpp', true, false)], undefined, 'sdcpp', undefined],
+    // As a GTX 1060 6 GB: sd.cpp recommends its CUDA build and keeps its model back for the starter plan that fits.
+    [
+      'an NVIDIA GPU MOSS does not run on',
+      [engine('diffusers', true, true), engine('moss', false, true), engine('sdcpp', true, false)],
+      undefined,
+      'sdcpp',
+      undefined,
+    ],
+    [
+      'an engine recommending a build alone before one recommending a model too',
+      [engine('sdcpp', true, false), engine('moss', true, true)],
+      undefined,
+      'moss',
+      'moss-model',
+    ],
     [
       'a remote machine, of its own engines',
       [engine('sdcpp', true, true), engine('moss', true, true, 'gpu-box')],

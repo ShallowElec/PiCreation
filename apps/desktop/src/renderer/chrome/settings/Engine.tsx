@@ -126,17 +126,33 @@ export function Engines({ store }: { store: Store }) {
   // A kernel on a server shows its one machine, the server, whatever the preference.
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)
-  // A machine's backends show on its own card, not as this machine's engines. Of those not ready, the recommended
-  // start's (`localStart`), as sd.cpp's without an NVIDIA GPU, leads, and keeps its place while it installs.
+  // A machine's backends show on its own card, not as this machine's engines. Of those not ready, the one the first-run
+  // map starts with leads, and keeps its place while it installs: the recommended start's (`localStart`), as sd.cpp's
+  // without an NVIDIA GPU. A start without a model gives way to a starter plan, as on the map, which has one that fits
+  // wherever sd.cpp keeps its model back (`offers.ts`): the plan's engine leads then.
   const state = (b: BackendSummary) =>
     engineState(
       b,
       envs.filter((e) => e.plugin === b.plugin),
     )
-  const start = useOwnStart(store)?.backend.id
-  const local = ranked(useOwnEngines(store), (b) => (b.ready ? 0 : b.id === start ? 1 : 2))
+  const own = useOwnEngines(store)
+  const recommended = useOwnStart(store)
+  const contributions = useStore(store, (s) => s.contributions.entries)
+  const planned = recommended?.model
+    ? undefined
+    : own.find((b) =>
+        contributions.some(
+          (c) =>
+            c.kind === 'starterPlans' &&
+            c.enabled &&
+            c.plugin === b.plugin &&
+            b.id === (b.machine === undefined ? c.data.backend : `${c.data.backend}@${b.machine}`),
+        ),
+      )
+  const start = (planned ?? recommended?.backend)?.id
+  const local = ranked(own, (b) => (b.ready ? 0 : b.id === start ? 1 : 2))
   const here = OWN_MACHINE[useStore(store, (s) => (s.server ? 'server' : 'here'))]
-  // One 安装 is the place's next step: the recommended start's, or without one the first engine that runs here; the
+  // One 安装 is the place's next step: the leading engine's, or without one the first engine that runs here; the
   // others' are plain. While an engine installs, that install is the step, and no other 安装 takes its place.
   const lead = local.some((b) => state(b) === 'installing')
     ? undefined

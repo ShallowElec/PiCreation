@@ -224,19 +224,23 @@ export interface LocalStart {
 
 /**
  * The one start recommended on `machine` (this computer when undefined, as a backend's `machine` is): the first of its
- * engines that recommends a build there, with the model it recommends. The first-run map offers it, 引擎与平台 leads
- * with it and the 模型库 tags its model 推荐, so the three never name different engines. The engine plugins weigh the
- * GPU in what they recommend, as MOSS recommends no build without an NVIDIA GPU it runs on.
+ * engines that recommends a build there and a model with it, or else the first that recommends a build alone. The
+ * 模型库 tags its model 推荐; with a model the first-run map and 引擎与平台 lead with it. A start without one gives way
+ * to a starter plan that fits, which the map leads with and 引擎与平台 with the plan's engine, so the three never name
+ * different engines. The engine plugins weigh the GPU in what they recommend, as MOSS recommends no build without an
+ * NVIDIA GPU it runs on and sd.cpp its model only where no starter plan fits the GPU.
  */
 export function localStart(backends: readonly BackendSummary[], envs: Envs, machine?: string): LocalStart | undefined {
+  let alone: LocalStart | undefined
   for (const backend of backends) {
     if (backend.cloud || backend.machine !== machine || !recommends(backend, envs)) continue
     const items = backend.library?.items ?? []
     const engine = items.find((i) => i.kind === 'engine' && i.recommended)
     const model = items.find((i) => i.kind === 'model' && i.recommended)
-    if (engine) return { backend, engine, ...(model ? { model } : {}) }
+    if (engine && model) return { backend, engine, model }
+    if (engine) alone ??= { backend, engine }
   }
-  return undefined
+  return alone
 }
 
 /** A platform's model: blocked only while no platform that offers it has a key that is good or not checked yet. */
