@@ -112,7 +112,7 @@ export function ExternalAgents({ store }: { store: Store }) {
     <>
       {/* Where the settings search leads to the making of a token and to those given out (settingsIndex.ts). */}
       <div data-setting={'agentTokenNew' satisfies SettingId}>
-        <Making store={store} onServer={kept === KEPT.server} made={refresh} />
+        <Making store={store} onServer={kept === KEPT.server} tokens={tokens} made={refresh} />
       </div>
       <div data-setting={'agentTokens' satisfies SettingId}>
         <Group title="已发出的令牌" note="撤销后，Agent 的下一次调用即被拒绝，进行中的调用也会停止。">
@@ -177,8 +177,9 @@ export function TokenList({ tokens, revoke }: { tokens: ListedToken[]; revoke(id
 /** How what a token just made reaches PiCreation: this machine's kernel as launched, or the person's projects on a server. */
 type Reach = { local: McpLaunch } | { server: AgentMcp }
 
-/** A token just made, shown this once. */
+/** A token just made, shown this once; `id` is the list's for it, where a server's gateway keeps it. */
 interface Made {
+  id?: string
   token: string
   reach?: Reach
 }
@@ -186,7 +187,7 @@ interface Made {
 /** A token the page asks a server's gateway for itself, once the person confirmed it in the page. */
 async function fromPage({ ttlDays, ...request }: AgentTokenRequest): Promise<Made> {
   const answer = await gateway['agentTokens.create']({ ...request, ttlMs: ttlDays === null ? null : ttlDays * DAY_MS })
-  return { token: answer.token, reach: { server: answer.mcp } }
+  return { id: answer.info.id, token: answer.token, reach: { server: answer.mcp } }
 }
 
 /**
@@ -194,16 +195,17 @@ async function fromPage({ ttlDays, ...request }: AgentTokenRequest): Promise<Mad
  * server, after its native confirmation; on a server with no such shell, from the page after a confirmation in it; in a
  * browser on this machine's kernel, the CLI's command.
  */
-function Making({ store, onServer, made }: { store: Store; onServer: boolean; made(): void }) {
+function Making({ store, onServer, tokens, made }: { store: Store; onServer: boolean; tokens: readonly ListedToken[]; made(): void }) {
   if (onServer) {
     // A server's page may be newer than the desktop app it opens in, whose shell then cannot make one.
-    if (!serverShell || serverShell.version < SERVER_TOKENS_VERSION) return <NewToken store={store} create={fromPage} made={made} inPage />
+    if (!serverShell || serverShell.version < SERVER_TOKENS_VERSION)
+      return <NewToken store={store} create={fromPage} tokens={tokens} made={made} inPage />
     const { createToken } = serverShell
     const create = async (request: AgentTokenRequest): Promise<Made | null> => {
       const answer = await createToken(request)
-      return answer && { token: answer.token, reach: { server: answer.mcp } }
+      return answer && { id: answer.info.id, token: answer.token, reach: { server: answer.mcp } }
     }
-    return <NewToken store={store} create={create} made={made} />
+    return <NewToken store={store} create={create} tokens={tokens} made={made} />
   }
   if (!shell) return <FromTheCommandLine />
   const { createToken } = shell.security
@@ -211,7 +213,7 @@ function Making({ store, onServer, made }: { store: Store; onServer: boolean; ma
     const answer = await createToken(request)
     return answer && { token: answer.token, ...(answer.mcp && { reach: { local: answer.mcp } }) }
   }
-  return <NewToken store={store} create={create} made={made} />
+  return <NewToken store={store} create={create} tokens={tokens} made={made} />
 }
 
 function FromTheCommandLine() {
@@ -238,11 +240,13 @@ function FromTheCommandLine() {
 function NewToken({
   store,
   create: make,
+  tokens,
   made,
   inPage = false,
 }: {
   store: Store
   create(request: AgentTokenRequest): Promise<Made | null>
+  tokens: readonly ListedToken[]
   made(): void
   inPage?: boolean
 }) {
@@ -256,7 +260,7 @@ function NewToken({
   const [created, setCreated] = useState<(Made & { name: string }) | null>(null)
 
   // Kept in this component only, so the token is gone once the person is done or leaves the section.
-  if (created) return <Created store={store} {...created} onDone={() => setCreated(null)} />
+  if (created) return <Created store={store} {...created} tokens={tokens} onDone={() => setCreated(null)} />
 
   const finish = async (request: AgentTokenRequest) => {
     const answer = await make(request)
@@ -268,10 +272,10 @@ function NewToken({
   if (asking)
     return <ConfirmToken request={asking} onCreate={() => finish(asking).then(() => setAsking(null))} onCancel={() => setAsking(null)} />
 
+  // Null when left empty, undefined when typed but not above 0.
+  const allowance = tier.value === 'run' ? typedAmount(amount) : null
   const create = async () => {
-    const allowance = tier.value === 'run' ? typedAmount(amount) : null
     if (allowance === undefined) return toast('额度需大于 0，或留空')
-    if (inPage && tier.value === 'run' && allowance === null) return toast('在浏览器里创建可生成的访问令牌要填额度')
     const limits = { ...(allowance !== null && { allowance: { amount: allowance, currency } }), ...(elicit && { elicit }) }
     const request: AgentTokenRequest = {
       name: name.trim(),
@@ -283,12 +287,13 @@ function NewToken({
     if (inPage) return setAsking(request)
     await finish(request)
   }
-  // The kernel refuses a token without a name, which would only be said after the native confirmation. Greyed with a
-  // tip rather than `disabled`, which would keep the tip that says why from the pointer and the keyboard.
-  const named = name.trim() !== ''
-  const unnamed = named ? undefined : '先填写名称'
+  // The kernel refuses a token without a name, which would only be said after the native confirmation, and the gateway
+  // a page's token that may run without an allowance, so there one not above 0 is no more left empty than a blank one.
+  // Greyed with a tip rather than `disabled`, which would keep the tip that says why from the pointer and the keyboard.
+  const unfunded = inPage && tier.value === 'run' && !allowance ? (allowance === null ? '先填写额度' : '额度需大于 0') : undefined
+  const blocked = name.trim() === '' ? '先填写名称' : unfunded
   const submit = () => {
-    if (named) void create().catch(act.failed)
+    if (!blocked) void create().catch(act.failed)
   }
 
   return (
@@ -318,6 +323,7 @@ function NewToken({
             inputMode="decimal"
             placeholder="无"
             aria-label="额度"
+            aria-invalid={unfunded ? true : undefined}
             onChange={(e) => setAmount(e.currentTarget.value)}
           />
           <Choice value={currency} options={CURRENCIES} onChange={setCurrency} />
@@ -335,10 +341,10 @@ function NewToken({
       )}
       <Row label="访问令牌" note="创建后只显示一次。">
         <button
-          className={named ? 'link' : 'link unavailable'}
-          aria-disabled={named ? undefined : 'true'}
-          aria-description={unnamed}
-          data-tip={unnamed}
+          className={blocked ? 'link unavailable' : 'link'}
+          aria-disabled={blocked ? 'true' : undefined}
+          aria-description={blocked}
+          data-tip={blocked}
           onClick={submit}
         >
           创建访问令牌
@@ -413,8 +419,28 @@ type HttpClientDef = (typeof HTTP_CLIENTS)[number]
 /** The Claude Code command on a server adds the one project picked, under a name of its own, for every folder. */
 const PROJECT_COMMAND = '在终端运行这条命令，在任何文件夹打开 Claude Code 都能连接这个项目。'
 
-/** The token just made, shown this once, and the config that carries it for the client picked. */
-function Created({ store, name, token, reach, onDone }: Made & { store: Store; name: string; onDone(): void }) {
+/**
+ * The token just made, shown this once, and the config that carries it for the client picked; once the list has named
+ * it and named it no more, revoked from another device or by the owner, that it is.
+ */
+function Created({ id, tokens, ...shown }: Made & { store: Store; name: string; tokens: readonly ListedToken[]; onDone(): void }) {
+  const listed = id !== undefined && tokens.some((t) => t.id === id)
+  // The list read before the token was made does not name it yet.
+  const [seen, setSeen] = useState(false)
+  if (listed && !seen) setSeen(true)
+  if (!seen || listed) return <Shown {...shown} />
+  return (
+    <Group title={`「${shown.name}」的访问令牌`}>
+      <Row label="已在其他设备撤销" note="这个访问令牌已失效，用它的配置无法再连接。">
+        <button className="link" onClick={shown.onDone}>
+          完成
+        </button>
+      </Row>
+    </Group>
+  )
+}
+
+function Shown({ store, name, token, reach, onDone }: Omit<Made, 'id'> & { store: Store; name: string; onDone(): void }) {
   // Leaving would throw away a token shown this once, which stays valid: only 完成 leaves it, not Escape, the place's
   // 返回, 设置's section list and search, or the ✦ row.
   const keep = () => toast('访问令牌只显示这一次，复制后点「完成」')

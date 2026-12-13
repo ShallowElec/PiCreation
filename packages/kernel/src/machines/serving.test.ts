@@ -29,7 +29,7 @@ sleep 300 & wait
  */
 const FAKE_RUN = `#!/bin/sh
 root=$3
-printf 'PiCreation 服务器所有者的邀请：\\n  链接    https://127.0.0.1:47610/i/${'a'.repeat(32)}\\n  验证码  123456\\n  证书指纹（桌面应用核对）  ${'ABCD-'.repeat(7)}ABCD\\n' > "$root/owner-invite.txt"
+printf 'PiCreation 服务器所有者的邀请：\\n  链接    https://127.0.0.1:47610/i/${'a'.repeat(32)}\\n  验证码  123456\\n  桌面应用指纹  ${'ABCD-'.repeat(7)}ABCD\\n' > "$root/owner-invite.txt"
 "\${0%/*}/node" cli.js --worker --data "$root/worker" &
 trap 'kill $! 2>/dev/null; exit' TERM
 wait

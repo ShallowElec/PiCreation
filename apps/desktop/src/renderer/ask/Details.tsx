@@ -5,6 +5,7 @@ import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { AskDetail } from '@picreation/kernel/shared/ask'
 import { money } from '@picreation/kernel/shared/image'
 import * as icon from '../icons'
+import { Stat } from '../ui/labels'
 import { safeLink } from './asks'
 
 const EFFECT: Record<'read' | 'edit' | 'run' | 'destructive', { label: string; icon: ComponentType }> = {
@@ -25,6 +26,12 @@ function Detail({ detail }: { detail: AskDetail }) {
   switch (detail.type) {
     case 'text':
       return <p className="ask-text">{detail.text}</p>
+    case 'fact':
+      return (
+        <p className="ask-text">
+          <Stat label={detail.label}>{detail.value}</Stat>
+        </p>
+      )
     case 'link': {
       const href = safeLink(detail.url)
       return href ? (

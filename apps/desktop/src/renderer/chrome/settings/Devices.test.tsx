@@ -1,12 +1,17 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import { ROLES } from '@picreation/kernel/shared/auth'
 import type { DeviceInfo } from '@picreation/kernel/shared/gateway'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
+import { Store } from '../../store'
 import { Devices } from './Devices'
 
 /** The gateway's event stream: `reopen` tells its listeners that it connected again. */
 const stream = vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  // A question asked in the page listens for its keys on the window, and checks what has the focus.
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('HTMLElement', class {})
   vi.stubGlobal('location', { origin: 'https://gpu.example', assign: vi.fn() })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const opened = new Set<() => void>()
@@ -24,6 +29,13 @@ const stream = vi.hoisted(() => {
   return { reopen: () => opened.forEach((listener) => listener()) }
 })
 
+/** The store of a member's page on a server, with no device asking to join yet. */
+const pageStore = () =>
+  new Store(
+    { runs: [], asks: [], principal: { scopes: [...ROLES.member] }, server: { name: '机房', role: 'member' } } as unknown as Session,
+    { state: 'idle' },
+  )
+
 const device = (id: string, name: string, more: Partial<DeviceInfo> = {}): DeviceInfo => ({
   id,
   name,
@@ -37,7 +49,7 @@ const device = (id: string, name: string, more: Partial<DeviceInfo> = {}): Devic
 it('signs a device out only once its removal is confirmed', async () => {
   vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true }), device('d2', '平板')])
   const remove = vi.spyOn(gateway, 'devices.remove').mockResolvedValue(undefined)
-  const page = mount(<Devices />)
+  const page = mount(<Devices store={pageStore()} />)
   await page.settle()
   expect(page.text()).toContain('本设备')
   await page.click('移除')
@@ -53,7 +65,7 @@ it.each([
   vi.mocked(location.assign).mockClear()
   vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', which), device('d2', '平板')])
   vi.spyOn(gateway, 'devices.remove').mockResolvedValue(undefined)
-  const page = mount(<Devices />)
+  const page = mount(<Devices store={pageStore()} />)
   await page.settle()
   await page.click('移除')
   await page.click('确认移除')
@@ -73,14 +85,32 @@ it.each([
   )
   vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true })])
   vi.spyOn(gateway, 'devices.pairStart').mockResolvedValue({ code: '123456', expiresAt: Date.now() + 300_000 })
-  const page = mount(<Devices />)
+  const page = mount(<Devices store={pageStore()} />)
   await page.settle()
   await page.click('生成配对码')
-  expect([page.text().includes('123 456'), page.text().includes('https://gpu.example'), page.text().includes(PIN)]).toEqual([
+  const text = page.text()
+  // The desktop app pins the key's fingerprint; a browser shows the certificate's SHA-256.
+  expect([text.includes('123 456'), text.includes('https://gpu.example'), text.includes(PIN), text.includes('AB:CD')]).toEqual([
     true,
     true,
     pinned,
+    pinned,
   ])
+})
+
+it('asks about a device joining inside 添加设备 while its code waits, rather than in the corner', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.resolve(Response.json({}))),
+  )
+  vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true })])
+  vi.spyOn(gateway, 'devices.pairStart').mockResolvedValue({ code: '123456', expiresAt: Date.now() + 300_000 })
+  const store = pageStore()
+  store.set({ joins: [{ id: 'j1', name: '平板', kind: 'browser', address: '10.0.0.9', at: Date.now(), expiresAt: Date.now() + 300_000 }] })
+  const page = mount(<Devices store={store} />)
+  await page.settle()
+  await page.click('生成配对码')
+  expect([page.text().includes('平板 想加入'), page.tagged('button').some((b) => b['data-choice'] === 'accept')]).toEqual([true, true])
 })
 
 it('says how long a code has left in words, with no space before 后失效', async () => {
@@ -90,7 +120,7 @@ it('says how long a code has left in words, with no space before 后失效', asy
   )
   vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true })])
   vi.spyOn(gateway, 'devices.pairStart').mockResolvedValue({ code: '123456', expiresAt: Date.now() + 299_000 })
-  const page = mount(<Devices />)
+  const page = mount(<Devices store={pageStore()} />)
   await page.settle()
   await page.click('生成配对码')
   expect(page.text()).toMatch(/\d+ 分 \d+ 秒后失效/)
@@ -98,7 +128,7 @@ it('says how long a code has left in words, with no space before 后失效', asy
 
 it('removes a device with the revoke icon, as tokens and members are', async () => {
   vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true })])
-  const page = mount(<Devices />)
+  const page = mount(<Devices store={pageStore()} />)
   await page.settle()
   // Revoke's stroke through a link, which the bin does not draw.
   expect(page.tagged('path').map((p) => p.d)).toContain('M4 4l16 16')
@@ -106,7 +136,7 @@ it('removes a device with the revoke icon, as tokens and members are', async () 
 
 it('shows a device signed out while the stream was down once it reopens', async () => {
   const list = vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true }), device('d2', '平板')])
-  const page = mount(<Devices />)
+  const page = mount(<Devices store={pageStore()} />)
   await page.settle()
   list.mockResolvedValue([device('d1', '笔记本', { current: true })])
   stream.reopen()
@@ -126,7 +156,7 @@ it('removing this page’s own device in a desktop window on a server signs out 
   vi.mocked(location.assign).mockClear()
   vi.spyOn(on, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true, kind: 'desktop' })])
   const remove = vi.spyOn(on, 'devices.remove').mockResolvedValue(undefined)
-  const page = mountOn(<Listed />)
+  const page = mountOn(<Listed store={pageStore()} />)
   await page.settle()
   await page.click('移除')
   await page.click('确认移除')

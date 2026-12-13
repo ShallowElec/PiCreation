@@ -56,8 +56,8 @@ export async function redeem(manage: Servers, opened: ServerOpened): Promise<str
   if (added.state === 'added') return added.id
   throw new Error(
     added.state === 'mismatch'
-      ? '证书指纹与邀请不一致，未登录。请向所有者核对邀请'
-      : '邀请缺少证书指纹，未登录：在「服务器」中用下方邀请添加',
+      ? '桌面应用指纹与邀请不一致，未登录。请向所有者核对邀请'
+      : '邀请缺少桌面应用指纹，未登录：在「服务器」中用下方邀请添加',
   )
 }
 
@@ -295,7 +295,7 @@ function Opened({ opened, signedIn, error, onClose }: SignIn & { onClose(): void
           </Stat>
         )}
         {opened.fingerprint && (
-          <Stat label="证书指纹" mono>
+          <Stat label="桌面应用指纹" mono>
             {opened.fingerprint}
           </Stat>
         )}

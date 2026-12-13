@@ -27,7 +27,7 @@ afterEach(async () => {
 it.each([
   [
     'as the server prints it',
-    `PiCreation 服务器所有者的邀请，24 小时内有效，只能用一次：\n  链接    https://203.0.113.7:47610/i/${ID}\n  验证码  042917\n  证书指纹（桌面应用核对）  ${PIN.toLowerCase()}\n  证书 SHA-256（浏览器显示）  AB:12:34:56:78:90`,
+    `PiCreation 服务器所有者的邀请，24 小时内有效，只能用一次：\n  链接    https://203.0.113.7:47610/i/${ID}\n  验证码  042917\n  桌面应用指纹  ${PIN.toLowerCase()}\n  浏览器 SHA-256 指纹  AB:12:34:56:78:90`,
     { origin: 'https://203.0.113.7:47610', id: ID, code: '042917', spki: PIN },
   ],
   [
@@ -39,7 +39,7 @@ it.each([
   ['as a pairing: the address and a code from a signed-in device', 'https://h:1 123456', { origin: 'https://h:1', code: '123456' }],
   [
     'as a pairing with the fingerprint shown beside the code',
-    `https://203.0.113.7:47610/\n配对码 042917\n证书指纹 ${PIN}`,
+    `https://203.0.113.7:47610/\n配对码 042917\n桌面应用指纹 ${PIN}`,
     { origin: 'https://203.0.113.7:47610', code: '042917', spki: PIN },
   ],
 ])('reads an invite pasted %s', (_, text, invite) => {

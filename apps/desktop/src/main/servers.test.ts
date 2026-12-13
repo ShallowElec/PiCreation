@@ -133,7 +133,7 @@ it.each([
     () => 'trusted',
     (error: unknown) => String(error),
   )
-  expect(answer).toBe(trusted ? 'trusted' : 'Error: 输入的不是新证书指纹的第一组')
+  expect(answer).toBe(trusted ? 'trusted' : 'Error: 输入的不是新指纹的第一组')
   expect(servers.list.get(id)?.spki).toBe(trusted ? NEW : OLD)
 })
 
