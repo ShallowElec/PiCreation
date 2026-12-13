@@ -173,6 +173,14 @@ describe('shownPath', () => {
     expect(shownPath(path, '/r/people/a')).toBe(shown)
   })
 
+  it.each([
+    ['their folder itself', '.', '我的文件夹'],
+    ['a folder inside theirs', './projects/海报', '我的文件夹/projects/海报'],
+    ['a project shared with them from another person', '../b/projects/海报', '…/海报'],
+  ])('shows a member %s as it is sent from their folder', (_, path, shown) => {
+    expect(shownPath(path, '.')).toBe(shown)
+  })
+
   it('shows a path whole where no folder keeps the person', () => {
     expect(shownPath('/home/me/PiCreation', undefined)).toBe('/home/me/PiCreation')
   })

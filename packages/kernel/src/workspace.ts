@@ -112,10 +112,19 @@ export class Workspace {
     return saved
   }
 
-  /** A folder name in the projects folder that nothing uses yet: `base`, `base 2`, … */
-  async freeName(base: string): Promise<string> {
+  /**
+   * The projects folder of the person whose state is `person`: the one they chose, else, for a person on a server, the
+   * one in their own folder `root`, where the gateway makes their new projects, else this kernel's. A server's kernel
+   * has its project owner's as its own, which is no one else's to make projects in.
+   */
+  projectsOf(person: Pick<Person, 'projects'>, root: string | undefined): string {
+    return person.projects ?? (root === undefined ? this.projects : join(root, 'projects'))
+  }
+
+  /** A folder name in `folder`, the projects folder unless given, that nothing uses yet: `base`, `base 2`, … */
+  async freeName(base: string, folder = this.projects): Promise<string> {
     const taken = new Set(
-      await readdir(this.projects).catch((error: NodeJS.ErrnoException) => {
+      await readdir(folder).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return []
         throw error
       }),
