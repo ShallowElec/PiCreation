@@ -18,7 +18,6 @@ import {
   type Link,
   type Output,
   type Step,
-  type StepCause,
   type StepCheck,
 } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
@@ -30,7 +29,7 @@ import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type RailTool, type Store } from '../store'
 import { Switch } from '../ui/inputs'
-import { BLOCKED, Chip as Badge, Stat, stateTip } from '../ui/labels'
+import { BLOCKED, Chip as Badge, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import type { Rect } from './camera'
 import { cancelLabel } from './CardControls'
@@ -40,6 +39,7 @@ import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
 import { phaseOf } from './RecipeBar'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
+import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepWord } from './stepState'
 import { TrimBar, type Trim } from './TrimBar'
 
 /** The edit steps plugins contribute, by kind; see `useEditSteps`. */
@@ -506,42 +506,6 @@ function AddStepItems({
 }
 
 /**
- * What a step's state badge says of step `link`, its tone and its tip: how far `running`, the run on it, has got, why
- * it cannot run (`check`), that the run failed on it (`failed`), that the run under way comes to it later (`queued`),
- * or else its state; null for a current one. What it lacks reads neutral until a run was tried and stopped on it, as a
- * new step lacks it before anyone did anything wrong; a refusal or a fault reads as an error at once.
- */
-function stepBadge(
-  link: Link,
-  check: Pick<StepCheck, 'blocker' | 'cause'> | undefined,
-  running?: RunState,
-  failed?: string,
-  queued?: boolean,
-): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string } | null {
-  if (link.step.on && running) return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral' }
-  if (!link.step.on) return { text: '已停用', tone: 'neutral' }
-  if (link.fresh) return null
-  const blocked = blockerWords(check)
-  if (blocked) return { text: blocked.word, tone: check?.cause || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
-  if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
-  if (queued) return { text: '排队中', tone: 'neutral' }
-  return { text: stepWord(link), tone: link.output ? 'warn' : 'neutral' }
-}
-
-/** A step blocker's state word by its cause (`StepCheck.cause`); one it lacks, with no cause, is 待设置. */
-const CAUSE_WORDS: Record<StepCause, string> = { refused: BLOCKED.unsupported, fault: '异常' }
-
-/** Step check `check`'s blocker as a state word and its 「状态：原因」 tip. */
-export function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undefined): { word: string; tip: string } | undefined {
-  if (!check?.blocker) return undefined
-  const word = check.cause ? CAUSE_WORDS[check.cause] : '待设置'
-  return { word, tip: stateTip(word, check.blocker) }
-}
-
-/** Step `link`'s state in one word, the same on its card and in its panel: whether it is on, current, and ran before. */
-const stepWord = (link: Link): string => (!link.step.on ? '已停用' : link.fresh ? '已是最新' : link.output ? '待更新' : '未运行')
-
-/**
  * Picture `id`'s edit steps in the inspector, in order, each with what it made, its name and its state, to turn on or
  * off, move, or delete, each one undo step; ＋ 添加步骤 adds one. Choosing a step, or adding one, opens it in the editor
  * with `open`, where its tool works on the picture and its settings are; without `open` the steps are only listed.
@@ -627,26 +591,6 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
         )}
       </Chip>
     </>
-  )
-}
-
-const isBusy = (run: RunState | undefined): boolean => run?.state === 'running' || run?.state === 'queued'
-
-/** The step picture's run `run` is on, by id: the first that is not current, as a run goes through them in order. */
-const runningStep = (links: Link[], run: RunState | undefined): string | undefined =>
-  isBusy(run) ? staleSteps(links)[0]?.step.id : undefined
-
-/**
- * The steps picture's run `run` comes to after the one it is on (`runningStep`), by id: the next out of date, as many
- * as are left of those it counts (`RunState.step`). None while it has not said how many, as before it starts.
- */
-function queuedSteps(links: Link[], run: RunState | undefined): ReadonlySet<string> {
-  if (run?.state !== 'running' || !run.step) return new Set()
-  const left = run.step.count - run.step.index - 1
-  return new Set(
-    staleSteps(links)
-      .slice(1, 1 + left)
-      .map((l) => l.step.id),
   )
 }
 

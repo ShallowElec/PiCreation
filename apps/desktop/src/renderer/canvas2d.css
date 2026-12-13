@@ -2706,8 +2706,22 @@ body,
   background: var(--sr-ok);
 }
 
-.focus-state.stale {
+.focus-state.warn {
   background: var(--sr-warn);
+}
+
+.focus-state.danger {
+  background: var(--sr-err);
+}
+
+/* The step a run is on is lit as the card's running badge is; one it comes to later is a ring, not yet filled. */
+.focus-state.running {
+  background: var(--sr-star);
+}
+
+.focus-state.queued {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--sr-t3);
 }
 
 /*

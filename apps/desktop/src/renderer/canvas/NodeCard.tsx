@@ -61,7 +61,7 @@ import {
 } from './CardControls'
 import { Chip, Text } from './controls'
 import { RoleTag } from './EdgeChip'
-import { blockerWords, useStepChecks } from './EditLayer'
+import { useStepChecks } from './EditLayer'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
@@ -86,6 +86,8 @@ import {
 } from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
+import { blockerWords, type RunStep } from './stepState'
+import { useRunStep } from './hooks/useCheck'
 import { DRAFT } from './hooks/useDraft'
 import type { Pulse } from './view'
 import { readInputs } from './wires'
@@ -203,7 +205,18 @@ function CardName({ store, id, name }: { store: Store; id: string; name: string 
  * place in the queue is words, 第 2 位, as a round badge would read as a count, such as the ×N of a run that makes
  * `count` pictures, which a run under way shows beside what it is doing.
  */
-function RunBadge({ run, queue, count }: { run: RunState | undefined; queue: QueuePlace | null; count: number }) {
+function RunBadge({
+  run,
+  step,
+  queue,
+  count,
+}: {
+  run: RunState | undefined
+  /** The edit step the run is on (`useRunStep`), which it names in place of the engine's phase. */
+  step: RunStep | undefined
+  queue: QueuePlace | null
+  count: number
+}) {
   // One a platform queues is under way in the app's queue, so it has no place in it.
   if (waiting(run))
     return (
@@ -224,11 +237,13 @@ function RunBadge({ run, queue, count }: { run: RunState | undefined; queue: Que
       </span>
     )
   if (run?.state !== 'running') return null
-  const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? Math.ceil(run.etaSeconds) : null
+  const left = (step ?? run).etaSeconds
+  const eta = left !== undefined && left >= 1 ? Math.ceil(left) : null
   return (
     <span className="card2d-state running">
-      {phaseOf(run)}
-      {count > 1 && (
+      {phaseOf(run, step)}
+      {/* How many pictures the recipe makes, which a run of its edit steps does not. */}
+      {count > 1 && !step && (
         <span className="card2d-eta" data-tip={`数量 ${count}`}>
           ×{count}
         </span>
@@ -246,12 +261,13 @@ function RunBadge({ run, queue, count }: { run: RunState | undefined; queue: Que
 export function RunOverlay({ store, id, run }: { store: Store; id: string; run: RunState | undefined }) {
   const queue = useQueuePlace(store, id)
   const count = useStore(store, (s) => readImage(s.doc.nodes[id])?.recipe?.count ?? 1)
+  const step = useRunStep(store, id, run)
   return (
     <>
       {run?.state === 'running' && run.preview && (
         <img className="card2d-preview" src={previewUrl(id, run.preview)} alt="" draggable={false} />
       )}
-      <RunBadge run={run} queue={queue} count={count} />
+      <RunBadge run={run} step={step} queue={queue} count={count} />
       {(run?.state === 'running' || run?.state === 'queued') && (
         <span className="card2d-progress">
           <i style={{ width: `${run.state === 'running' && !waiting(run) ? Math.round(run.progress * 100) : 0}%` }} />
