@@ -200,7 +200,8 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   const library = useStore(store, (s) => s.models.models)
   const steps = useEditSteps(store)
   const p = readImage(doc.nodes[id])
-  const key = p?.recipe ? JSON.stringify([p.recipe, currentInputs(doc, id), p.steps, placesKey(backend, [p.recipe.model])]) : ''
+  const recipe = p?.recipe
+  const key = recipe ? JSON.stringify([recipe, currentInputs(doc, id), p.steps, placesKey(backend, [recipe.model])]) : ''
   const [shown, setShown] = useState<{ info: PipelineInfo } | { error: string } | null>(null)
   const [raw, setRaw] = useState(false)
   // `key` changes with what the kernel works the pipeline out from, so the kernel is asked again then.
@@ -217,7 +218,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   }, [key, id])
 
   // An imported picture was not made here: there is nothing for the kernel to work a pipeline out from.
-  if (!key) return <p className="quiet">导入的图片没有生成参数，也就没有流程。</p>
+  if (!recipe) return <p className="quiet">导入的图片没有生成参数，也就没有流程。</p>
   if (!shown) return <p className="quiet">正在读取流程…</p>
   if ('error' in shown) return <p className="flow-problem">无法读取流程：{shown.error}</p>
   const { info } = shown
@@ -232,8 +233,9 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
         info={info}
         doc={doc}
         steps={steps}
-        title={modelTitle(backend, library, { model: info.request.model, refs: p?.recipe?.refs ?? [] })}
-        taken={takes(backend, info.request)}
+        title={modelTitle(backend, library, { model: info.request.model, refs: recipe.refs })}
+        // The request is in the backend's own ids, which the catalog's are not; the recipe is in the catalog's.
+        taken={takes(backend, recipe)}
       />
       <div className="flow-raw">
         <button className="show-all" role="switch" aria-checked={raw} onClick={() => setRaw(!raw)}>
