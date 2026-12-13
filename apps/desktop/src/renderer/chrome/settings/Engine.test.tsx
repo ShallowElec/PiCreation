@@ -181,6 +181,15 @@ it.each<[string, Partial<CredentialInfo>, { name: string; href: string }[]]>([
   expect(shown.links()).toEqual(links)
 })
 
+it.each<[string, BackendSummary['key'], number]>([
+  ['links to the platform’s key page where the platform refused it', { state: 'invalid', reason: 'API 密钥无效' }, 1],
+  ['has no such link where the platform took it', { state: 'valid' }, 0],
+])('a platform card with a saved key %s', (_, key, links) => {
+  const getKeyUrl = 'https://acme.example/keys'
+  const shown = place({ cloud: true, ready: true, key }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: true, getKeyUrl }])
+  expect(shown.links().filter((l) => l.name === '获取密钥' && l.href === getKeyUrl)).toHaveLength(links)
+})
+
 it('a pasted key is saved, and the card shows the check the kernel then makes, asking the platform no second time', async () => {
   const saved = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
   const checked = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'valid', balance: { amount: 1, currency: 'USD' } })
@@ -578,7 +587,7 @@ it.each<[string, Partial<BackendSummary>]>([
 })
 
 it('a platform whose catalog the kernel refused says why under 不支持, and neither 未验证 nor what it could run', () => {
-  const problem = '模型「X」的质量「fast」没有对应的级别：插件要在 levels 里把它对应到 极速、标准、高 或 最高'
+  const problem = '模型「X」的质量「fast」无法识别：需要更新插件'
   const shown = platformWith({ ready: false, problem, modelCount: 0, key: { state: 'unknown' } })
   const tips = shown.tagged('span').map((a) => a['data-tip'])
   expect({

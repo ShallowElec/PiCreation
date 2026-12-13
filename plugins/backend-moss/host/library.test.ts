@@ -170,7 +170,7 @@ describe('the moss library', () => {
       (dir) => writeFile(join(dir, 'library.json'), JSON.stringify({ release: { tag: 'v1', assets: [] } })),
       '模型列表更新失败，显示的是上次保存的；引擎版本列表更新失败，显示的是上次保存的',
     ],
-  ])('says on its card, not as a warning in the log, that it could not look for a newer list or engine: %s', async (_, before, problem) => {
+  ])('says on its card, and only in the log’s file, that it could not look for a newer list or engine: %s', async (_, before, problem) => {
     await before(dir)
     const levels: string[] = []
     const hooks = {
@@ -184,7 +184,7 @@ describe('the moss library', () => {
     await library.start()
     await library.refresh()
     expect(library.state().problem).toBe(problem)
-    expect(levels.filter((l) => l !== 'info')).toEqual([])
+    expect([...new Set(levels)]).toEqual(['debug'])
   })
 
   it.each<[string, GpuDevice[], string]>([

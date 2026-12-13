@@ -418,7 +418,7 @@ export class MossLibrary implements Library {
 
   /**
    * Fetches the model list; says why not when it cannot, which the card shows. A failed look of its own is no fault the
-   * person has to see in the log before they use the engine, so it is logged as information.
+   * person has to see in the log before they use the engine, so it goes to the log's file only.
    */
   async #checkCatalog(): Promise<string | undefined> {
     try {
@@ -436,7 +436,7 @@ export class MossLibrary implements Library {
     } catch (error) {
       this.#hooks.log(
         `could not refresh the model list from ${CATALOG_URL}: ${error instanceof Error ? error.message : String(error)}`,
-        'info',
+        'debug',
       )
       return this.#catalogFrom ? `模型列表更新失败，${SHOWN[this.#catalogFrom]}` : '模型列表更新失败'
     }
@@ -452,7 +452,7 @@ export class MossLibrary implements Library {
       return undefined
     } catch (error) {
       // As #checkCatalog's: GitHub's rate limit refusing the look is nothing the person has to see in the log.
-      this.#hooks.log(`could not check for engine releases: ${error instanceof Error ? error.message : String(error)}`, 'info')
+      this.#hooks.log(`could not check for engine releases: ${error instanceof Error ? error.message : String(error)}`, 'debug')
       // No engine list ships with the plugin, so one is shown only once a check has saved it.
       return this.#saved.release ? `引擎版本列表更新失败，${SHOWN.saved}` : '引擎版本列表更新失败'
     }

@@ -479,7 +479,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
           </Go>
         ) : (
           <Go why={target ? undefined : (parseError ?? '先填写 SSH 登录命令')} busy={busy} onClick={() => target && read(target)}>
-            {busy ? '正在读取…' : '读取主机指纹'}
+            {busy ? '读取中' : '读取主机指纹'}
           </Go>
         )}
       </div>

@@ -21,9 +21,9 @@ const ENTRIES: LogEntry[] = [
   { seq: 4, time: 0, level: 'error', source: 'acme.b', message: '乙 failed' },
 ]
 
-/** The log of `ENTRIES`, mounted, and what its copy hands the clipboard. */
-async function log() {
-  vi.spyOn(api, 'logs').mockResolvedValue({ entries: ENTRIES, unseen: 0 })
+/** The log of `entries`, mounted, and what its copy hands the clipboard. */
+async function log(entries = ENTRIES) {
+  vi.spyOn(api, 'logs').mockResolvedValue({ entries, unseen: 0 })
   vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { clipboard: { writeText } })
@@ -56,6 +56,12 @@ it.each<[string, (shown: Awaited<ReturnType<typeof log>>['shown']) => Promise<vo
   await filter(shown)
   await shown.click(`复制 ${lines.length} 条`)
   expect(copied().map((line) => line.replace(/^.*\] /, ''))).toEqual(lines)
+})
+
+it('leaves out what any source logs at debug, which is for the log’s file', async () => {
+  const { shown, copied } = await log([...ENTRIES, { seq: 5, time: 0, level: 'debug', source: 'acme.b', message: '乙 could not look' }])
+  await shown.click(`复制 ${ENTRIES.length} 条`)
+  expect(copied().some((line) => line.includes('乙 could not look'))).toBe(false)
 })
 
 it('scrolled up, the log offers 回到底部, which takes it to the newest line', async () => {
