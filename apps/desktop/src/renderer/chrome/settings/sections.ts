@@ -49,6 +49,8 @@ export interface SectionDef {
   intro: string
   /** The sentence instead for a page without `admin`, where the section shows only part of itself. */
   memberIntro?: string
+  /** The sentence instead on a server's page (`session().server`), where what the section shows is the server's. */
+  serverIntro?: string
   /** What the section shows; absent for the 插件 place's tabs, which it draws itself (`PluginsPlace`). */
   Component?: (props: { store: Store }) => ReactNode
   /** The plugin that declares it, for a plugin's own, which its page in 插件 shows. */
@@ -90,6 +92,8 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     group: '偏好设置',
     name: '通用',
     intro: '版本与软件更新、项目的存放位置，以及从其他设备访问这个画布。',
+    // A server is reached through its gateway, so its page has no remote access to set (`General`).
+    serverIntro: '版本与软件更新，以及项目的存放位置。',
     Component: General,
   },
   {
@@ -155,6 +159,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     group: '生成',
     name: PLACE_NAMES.engines,
     intro: '在本机运行模型的引擎、云端平台的密钥与花费，以及它们共用的运行环境。',
+    serverIntro: '在服务器上运行模型的引擎、云端平台的密钥与花费，以及它们共用的运行环境。',
     memberIntro: '云端平台的密钥与花费。',
     Component: Engines,
     // A person's cloud keys are their own; the machine's parts of the page show to `admin` only (`Engines`).

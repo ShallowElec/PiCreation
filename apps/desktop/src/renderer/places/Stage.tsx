@@ -343,7 +343,9 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
 /** A section's page; one a place holds alone, or one under a tab, has no title of its own, as the place's heading or the tab names it already. */
 function Page({ store, section, titled, tab }: { store: Store; section: SectionDef; titled: boolean; tab: boolean }) {
   const { name, Component } = section
-  const intro = useStore(store, (s) => (holds(s, 'admin') ? undefined : section.memberIntro)) ?? section.intro
+  const intro =
+    useStore(store, (s) => (holds(s, 'admin') ? undefined : section.memberIntro) ?? (s.server ? section.serverIntro : undefined)) ??
+    section.intro
   return (
     <div className="settings-page" role={tab ? 'tabpanel' : undefined} aria-label={tab ? name : undefined}>
       <header className="settings-head">

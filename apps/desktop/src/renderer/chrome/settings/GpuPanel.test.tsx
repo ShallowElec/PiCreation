@@ -28,7 +28,9 @@ const GPU: GpuState = {
 
 /** The bar's parts, as percentages of the device, in order. */
 const widths = (gpu: GpuState) =>
-  [...renderToStaticMarkup(<GpuPanel gpu={gpu} />).matchAll(/class="gpu-part [a-z]+" style="width:([\d.]+)%/g)].map((m) => Number(m[1]))
+  [...renderToStaticMarkup(<GpuPanel gpu={gpu} machine="本机" />).matchAll(/class="gpu-part [a-z]+" style="width:([\d.]+)%/g)].map((m) =>
+    Number(m[1]),
+  )
 
 it.each([
   ['the driver says what is used', GPU, [25, 12.5, 25, 37.5]],
@@ -47,7 +49,7 @@ it.each([
 
 it('the other programs show once each by name, with how many and what they hold when it is worth a number', () => {
   const others = [...[1, 2, 3].map((pid) => ({ pid, name: 'electron', bytes: 20 * 2 ** 20 })), { pid: 4, name: 'blender', bytes: 3 * GiB }]
-  const html = renderToStaticMarkup(<GpuPanel gpu={{ ...GPU, others }} />)
+  const html = renderToStaticMarkup(<GpuPanel gpu={{ ...GPU, others }} machine="本机" />)
   const chips = [...html.matchAll(/<span class="ui-chip ui-neutral"[^>]*>(.*?)<\/span><\/?(?:span|li)/g)].map((m) =>
     m[1]?.split(/<[^>]+>/).filter(Boolean),
   )
@@ -70,6 +72,6 @@ function clicksOf(node: ReactNode, label: string): (() => void)[] {
 
 it('the release button of a holder asks that runtime to free its memory', () => {
   const gpuFree = vi.spyOn(api, 'gpuFree').mockResolvedValue(undefined)
-  clicksOf(GpuPanel({ gpu: GPU }), '释放显存')[1]?.()
+  clicksOf(GpuPanel({ gpu: GPU, machine: '本机' }), '释放显存')[1]?.()
   expect(gpuFree).toHaveBeenCalledExactlyOnceWith('backend-diffusers')
 })

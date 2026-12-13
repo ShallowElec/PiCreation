@@ -1,5 +1,6 @@
+import type { ServerResponse } from 'node:http'
 import { describe, expect, it } from 'vitest'
-import { deviceCookie, joinCookie } from './pages'
+import { deviceCookie, joinCookie, preparingPage } from './pages'
 
 describe('the gateway cookies', () => {
   it.each([
@@ -21,4 +22,17 @@ describe('the gateway cookies', () => {
   it('forgets a join with an expired cookie', () => {
     expect(joinCookie('picreation-join', '', false)).toContain('Max-Age=0')
   })
+})
+
+it('a project whose kernel is starting is named in quotes, as a title the person gave it', () => {
+  let body = ''
+  const res = {
+    setHeader: () => res,
+    writeHead: () => res,
+    end: (html: string) => {
+      body = html
+    },
+  }
+  preparingPage(res as unknown as ServerResponse, '未命名项目')
+  expect(body).toContain('「未命名项目」马上就好')
 })

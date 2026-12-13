@@ -947,11 +947,16 @@ describe('share links and the disk', () => {
     const upload = () =>
       fetch(new URL(`/p/${ids[0]}/assets`, url), { method: 'POST', headers: { cookie, 'x-picreation-client': 'tab-1' }, body: 'png' })
     expect((await upload()).status).toBe(200)
-    // The floor of a 1 TB disk is 5 % of it, 50 GB.
-    space = { free: 49e9, total: 1000e9 }
+    // The floor is 2 GiB, whatever the disk's size.
+    space = { free: 2 * 2 ** 30 - 1, total: 1000e9 }
     const refused = await upload()
     expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
-    expect((await callGateway(url, cookie, 'server.disk')).body).toEqual({ free: 49e9, total: 1000e9, floor: 50e9, low: true })
+    expect((await callGateway(url, cookie, 'server.disk')).body).toEqual({
+      free: 2 * 2 ** 30 - 1,
+      total: 1000e9,
+      floor: 2 * 2 ** 30,
+      low: true,
+    })
   })
 })
 
@@ -997,8 +1002,8 @@ describe('uploads in parts', () => {
     const { url, cookie } = await signedInOwner()
     const home = (await get(url, '/', cookie)).headers.get('location')!
     await echoed(url, home, cookie, PAGE)
-    // 10 bytes above the 50 GB floor of a 1 TB disk: room for either part, not for both.
-    space = { free: 50e9 + 10, total: 1000e9 }
+    // 10 bytes above the 2 GiB floor: room for either part, not for both.
+    space = { free: 2 * 2 ** 30 + 10, total: 1000e9 }
     const id = 'c'.repeat(32)
     expect((await putPart(url, cookie, id, 0, 2, `${home}assets`, 'part0;')).status).toBe(204)
     const last = await putPart(url, cookie, id, 1, 2, `${home}assets`, 'part1;')
@@ -1075,8 +1080,8 @@ describe("the server's worker", () => {
     await start()
     const args = await workerArgs()
     expect(args).toContain('--no-halt')
-    // The floor of a 1 TB disk is 5 % of it, 50 GB.
-    expect(args[args.indexOf('--disk-floor') + 1]).toBe('50000000000')
+    // The disk's floor, 2 GiB.
+    expect(args[args.indexOf('--disk-floor') + 1]).toBe(String(2 * 2 ** 30))
   })
 
   it("runs its worker and each project's kernel on the plugin catalog it is given", async () => {

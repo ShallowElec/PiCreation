@@ -190,3 +190,39 @@ it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>]>([
   expect(toasted).toHaveBeenCalledWith('访问令牌只显示这一次，复制后点「完成」')
   expect(page.text()).toContain('pc-shown-once')
 })
+
+it.each([
+  ['引擎与平台', { place: 'engines', section: 'engine' }],
+  ['通用', { place: 'settings', section: 'general' }],
+] as const)('a server owner’s %s speaks of the server, not of 本机 or of other devices reaching it', async (_, place) => {
+  const store = new Store(
+    {
+      runs: [],
+      llmSpent: [],
+      document: { nodes: {}, edges: {} },
+      backend: { models: [], backends: [] },
+      plugins: { plugins: [], problems: [] },
+      contributions: { entries: [] },
+      app: { version: '1.0.0', projects: '/srv/picreation/people/a/projects' },
+      project: { dir: '/srv/picreation/people/a/projects/未命名项目' },
+      preferences: defaultPreferences('1.0.0'),
+      settings: defaultSettings([]),
+      downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
+      components: [],
+      envs: [],
+      gpu: { devices: [{ index: 0, name: 'RTX 4090', totalBytes: 2 ** 34 }], holders: [], others: [], pressure: 'ok' },
+      principal: { scopes: [...ROLES.owner] },
+      server: { name: '机房', role: 'owner' },
+      serverState: { online: true, view: null },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  store.set({ place })
+  const page = mount(
+    <Stage store={store} view={new View()}>
+      {null}
+    </Stage>,
+  )
+  await page.settle()
+  expect([page.text().includes('本机'), page.text().includes('其他设备')]).toEqual([false, false])
+})

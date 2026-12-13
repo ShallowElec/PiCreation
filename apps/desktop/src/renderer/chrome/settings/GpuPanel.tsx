@@ -103,12 +103,12 @@ function DeviceBar({ device, segments, high }: { device: Device; segments: Segme
  * The 显卡 block of 引擎与平台's runtimes. Holders are counted on the first device, the one the kernel shares between the
  * runtimes; a further device shows what is used on it as other programs.
  */
-export function GpuPanel({ gpu }: { gpu: GpuState }) {
+export function GpuPanel({ gpu, machine }: { gpu: GpuState; machine: string }) {
   if (!gpu.devices.length) return null
   const othersBytes = gpu.others.reduce((sum, o) => sum + (o.bytes ?? 0), 0)
   const high = gpu.pressure === 'high'
   return (
-    <Group title="显卡" note="显存由 PiCreation 的本地运行环境与本机其他程序共用。">
+    <Group title="显卡" note={`显存由 PiCreation 的运行环境与${machine}上的其他程序共用。`}>
       {gpu.devices.map((d, i) => (
         <DeviceBar key={d.index} device={d} high={high} segments={segmentsOf(d, i === 0 ? gpu.holders : [], i === 0 ? othersBytes : 0)} />
       ))}
