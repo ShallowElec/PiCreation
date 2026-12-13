@@ -142,8 +142,9 @@ export interface FocusLayout {
   /** The picture as it was before its steps, at the start of the bottom row while it has steps. */
   base: Placed | null
   /**
-   * Tilted, while an older result is chosen, where it stands, at the height of the tallest: in front, beside the picture,
-   * so the two are seen side by side. In its own place far back, perspective had drawn it small and towards the middle,
+   * Tilted, while an older result is chosen, where it stands, as wide as the widest drawn and as tall as the tallest (it
+   * keeps its own size, from this box's top left): in front, beside the picture, so the two are seen side by side. In
+   * its own place far back, perspective had drawn it small and towards the middle,
    * so the camera, fitted to that, left the deeper ones lifted from there off the window; just in front of the picture,
    * it covered the picture and its tab. Kept for none while none is chosen, so the camera keeps no room free for it.
    */
@@ -169,13 +170,20 @@ const FAN = { x: 85, y: -55, z: -130 }
 export const LIFT = 40
 /** World px at a picture 420 wide between the picture and the older result chosen beside it. */
 const BESIDE = 60
-const ROW = { w: 140, below: 96, pitch: 176, left: -10 }
+const ROW = { w: 140, below: 96, pitch: 176 }
 /** Flat, the older results are a row of small cards above the picture, centred over it. */
 const FLAT_HISTORY = { share: 0.3, gap: 20, above: 56 }
 /** Room above a card for its tab, under a step for its name, and under the picture for its run button. */
 const TAB = 30
 const NAME = 28
 const RUN = 60
+
+/** The largest box of height over width `aspect` that fits in `box`, in its middle. */
+function contain(box: Rect, aspect: number): Rect {
+  const w = Math.min(box.w, box.h / aspect)
+  const h = w * aspect
+  return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h }
+}
 
 /**
  * Where each card of `groups` sits around the picture at `rect`: fanned back in 3D when `tilted`, in rows when flat.
@@ -205,9 +213,14 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
   const shownCount = older.length + (history && history.count > older.length ? 1 : 0)
   const centred = rect.x + rect.w / 2 - (shownCount * flatW + Math.max(0, shownCount - 1) * FLAT_HISTORY.gap * u) / 2
   const rowStart = inputs.length ? Math.max(centred, rect.x + (INPUT.w - INPUT.left + FLAT_HISTORY.gap) * u) : centred
+  // Tilted, each older result fills the picture's box moved back along the fan as far as its own shape lets it: at the
+  // picture's width, a portrait result behind a landscape picture reached down through the row of steps.
   const olderAt = (i: number, aspect: number): Placed =>
     tilted
-      ? { x: rect.x + FAN.x * u * (i + 1), y: rect.y + FAN.y * u * (i + 1), w: rect.w, h: rect.w * aspect, z: FAN.z * u * (i + 1) }
+      ? {
+          ...contain({ x: rect.x + FAN.x * u * (i + 1), y: rect.y + FAN.y * u * (i + 1), w: rect.w, h: rect.h }, aspect),
+          z: FAN.z * u * (i + 1),
+        }
       : {
           x: rowStart + i * (flatW + FLAT_HISTORY.gap * u),
           y: rect.y - flatH - FLAT_HISTORY.above * u,
@@ -217,26 +230,39 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
         }
   const historyCards = older.map((c, i) => olderAt(i, c.aspect))
   const more = history && history.count > older.length ? olderAt(older.length, older.at(-1)?.aspect ?? rect.h / rect.w) : null
-  const tallest = Math.max(...older.map((c) => c.aspect))
   const lifted =
-    tilted && olderChosen && older.length
-      ? { x: rect.x + rect.w + BESIDE * u, y: rect.y, w: rect.w, h: rect.w * tallest, z: LIFT * u }
+    tilted && olderChosen && historyCards.length
+      ? {
+          x: rect.x + rect.w + BESIDE * u,
+          y: rect.y,
+          w: Math.max(...historyCards.map((c) => c.w)),
+          h: Math.max(...historyCards.map((c) => c.h)),
+          z: LIFT * u,
+        }
       : null
 
   const steps = groups[STEPS]?.cards ?? []
   const rowY = rect.y + rect.h + ROW.below * u + lower
-  const slot = (j: number, aspect: number): Placed => ({
-    x: rect.x + (ROW.left + j * ROW.pitch) * u,
-    y: rowY,
-    w: ROW.w * u,
-    h: clampH(ROW.w * u, aspect),
-    z: tilted ? 20 * u : 0,
-  })
+  const plugins = groups.slice(STEPS + 1)
+  const baseAspect = steps.length ? [rect.h / rect.w] : []
+  const rowAspects = [...baseAspect, ...steps.map((c) => c.aspect), ...plugins.flatMap((g) => g.cards.map((c) => c.aspect))]
+  // One height for every slot, the tallest card's, each card standing on its bottom: the names under them then share
+  // a line, and the row's top, which focusFit keeps clear of the run row, is the tallest card's.
+  const slotH = Math.max(0, ...rowAspects.map((a) => clampH(ROW.w * u, a)))
+  // Centred under the picture, as the older results are over it, so the view stays balanced about it; but no further
+  // left than the inputs' column, a gap clear of it.
+  const rowW = rowAspects.length * ROW.pitch * u - (ROW.pitch - ROW.w) * u
+  const rowCentred = rect.x + rect.w / 2 - rowW / 2
+  const rowLeft = inputs.length ? Math.max(rowCentred, rect.x + (INPUT.w - INPUT.left + ROW.pitch - ROW.w) * u) : rowCentred
+  const slot = (j: number, aspect: number): Placed => {
+    const h = clampH(ROW.w * u, aspect)
+    return { x: rowLeft + j * ROW.pitch * u, y: rowY + slotH - h, w: ROW.w * u, h, z: tilted ? 20 * u : 0 }
+  }
   const base = steps.length ? slot(0, rect.h / rect.w) : null
   const first = base ? 1 : 0
   const stepCards = steps.map((c, j) => slot(first + j, c.aspect))
   let next = first + steps.length
-  const pluginCards = groups.slice(STEPS + 1).map((g) => g.cards.map((c) => slot(next++, c.aspect)))
+  const pluginCards = plugins.map((g) => g.cards.map((c) => slot(next++, c.aspect)))
 
   const cards = [inputCards, historyCards, stepCards, ...pluginCards]
   const others: Placed[] = [...cards.flat(), ...(more ? [more] : []), ...(base ? [base] : [])]
