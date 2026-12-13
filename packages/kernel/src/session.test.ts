@@ -956,28 +956,32 @@ describe('Session', () => {
   it('carries nothing over when a priced picture is pasted into a project that had spent nothing', async () => {
     const first = await open()
     const made = { recipe: params().recipe!, inputs: [], seed: 7, cost: yuan(0.3) }
-    const pasted = first.session.execute(
-      {
-        command: 'canvas.paste',
-        args: {
-          nodes: [
-            {
-              key: 'a',
-              type: IMAGE,
-              position: { x: 0, y: 0 },
-              params: { ...params(), results: [{ asset: `${'0'.repeat(64)}.png`, width: 96, height: 64, made }] },
-            },
-          ],
-          edges: [],
+    // Twice, so a second priced picture is seen not to write the entry again.
+    for (const key of ['a', 'b']) {
+      const pasted = first.session.execute(
+        {
+          command: 'canvas.paste',
+          args: {
+            nodes: [
+              {
+                key,
+                type: IMAGE,
+                position: { x: 0, y: 0 },
+                params: { ...params(), results: [{ asset: `${'0'.repeat(64)}.png`, width: 96, height: 64, made }] },
+              },
+            ],
+            edges: [],
+          },
         },
-      },
-      undefined,
-    )
-    if (!pasted.ok) throw new Error(pasted.message)
+        undefined,
+      )
+      if (!pasted.ok) throw new Error(pasted.message)
+    }
     await first.session.flush()
     const { session } = await open()
-    expect(projectCost(session.bus.document)).toEqual([yuan(0.3)])
+    expect(projectCost(session.bus.document)).toEqual([yuan(0.6)])
     expect(session.ledger.total()).toEqual([])
+    expect(session.ledger.runs()).toEqual([expect.objectContaining({ title: '此前的花费', cost: [] })])
   })
 
   it('has a flush wait for the ledger to be written', async () => {

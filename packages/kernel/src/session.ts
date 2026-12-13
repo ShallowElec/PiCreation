@@ -6,7 +6,16 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { builtinCommands, CommandBus, type Actor, type Effect, type Invocation, type Outcome, type ProjectDocument } from '@picreation/core'
+import {
+  builtinCommands,
+  CommandBus,
+  type Actor,
+  type Change,
+  type Effect,
+  type Invocation,
+  type Outcome,
+  type ProjectDocument,
+} from '@picreation/core'
 import type { History, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { ObjectPoint } from './shared/calls/document'
@@ -259,7 +268,7 @@ export class Session {
     const settled = (state: SaveState) => --saving === 0 && saveState(state)
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
       update({ broadcast, history: this.history() })
-      if (this.#uncarried && projectCost(this.bus.document).length) {
+      if (this.#uncarried && this.#priced(broadcast.changes)) {
         this.#uncarried = false
         this.#carried([])
       }
@@ -963,6 +972,15 @@ export class Session {
         runs.flatMap((e) => e.cost),
       ).filter((c) => c.amount > 0),
     )
+  }
+
+  /** Whether a picture `changes` touch records a cost: only those, as weighing the whole document each time grows with it. */
+  #priced(changes: readonly Change[]): boolean {
+    const nodes = this.bus.document.nodes
+    return changes.some((c) => {
+      const node = c.table === 'nodes' ? nodes[c.id] : undefined
+      return node !== undefined && projectCost({ nodes: { [c.id]: node }, edges: {} }).length > 0
+    })
   }
 
   /** Writes down `cost` as what the project spent before the person's runs were in its ledger. */

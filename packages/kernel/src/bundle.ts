@@ -177,7 +177,7 @@ async function readLedger(dir: string): Promise<Uint8Array | null> {
   if (size === null) return null
   if (size > LEDGER_LIMIT) throw refused('花费记录超过 16 MB，项目文件装不下')
   const bytes = await readFile(join(dir, LEDGER))
-  // The agent appends as it works, so the last line may be half written; it goes in the next export.
+  // Runs and agents append as they spend, so the last line may be half written; it goes in the next export.
   return bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1)
 }
 
@@ -278,7 +278,7 @@ async function checkLedger(path: string): Promise<void> {
     try {
       JSON.parse(line)
     } catch {
-      throw refused(`项目文件里的 Agent 花费记录第 ${i + 1} 行不是 JSON`)
+      throw refused(`项目文件里的花费记录第 ${i + 1} 行不是 JSON`)
     }
   })
 }
