@@ -272,8 +272,9 @@ function NewToken({
   if (asking)
     return <ConfirmToken request={asking} onCreate={() => finish(asking).then(() => setAsking(null))} onCancel={() => setAsking(null)} />
 
+  // Null when left empty, undefined when typed but not above 0.
+  const allowance = tier.value === 'run' ? typedAmount(amount) : null
   const create = async () => {
-    const allowance = tier.value === 'run' ? typedAmount(amount) : null
     if (allowance === undefined) return toast('额度需大于 0，或留空')
     const limits = { ...(allowance !== null && { allowance: { amount: allowance, currency } }), ...(elicit && { elicit }) }
     const request: AgentTokenRequest = {
@@ -287,10 +288,10 @@ function NewToken({
     await finish(request)
   }
   // The kernel refuses a token without a name, which would only be said after the native confirmation, and the gateway
-  // a page's token that may run without an allowance. Greyed with a tip rather than `disabled`, which would keep the
-  // tip that says why from the pointer and the keyboard.
-  const unfunded = inPage && tier.value === 'run' && amount.trim() === ''
-  const blocked = name.trim() === '' ? '先填写名称' : unfunded ? '先填写额度' : undefined
+  // a page's token that may run without an allowance, so there one not above 0 is no more left empty than a blank one.
+  // Greyed with a tip rather than `disabled`, which would keep the tip that says why from the pointer and the keyboard.
+  const unfunded = inPage && tier.value === 'run' && !allowance ? (allowance === null ? '先填写额度' : '额度需大于 0') : undefined
+  const blocked = name.trim() === '' ? '先填写名称' : unfunded
   const submit = () => {
     if (!blocked) void create().catch(act.failed)
   }
@@ -322,7 +323,7 @@ function NewToken({
             inputMode="decimal"
             placeholder="无"
             aria-label="额度"
-            aria-invalid={unfunded || undefined}
+            aria-invalid={unfunded ? true : undefined}
             onChange={(e) => setAmount(e.currentTarget.value)}
           />
           <Choice value={currency} options={CURRENCIES} onChange={setCurrency} />
