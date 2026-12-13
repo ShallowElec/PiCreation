@@ -185,6 +185,33 @@ describe('focusLayout', () => {
     const right = Math.max(...row.map((c) => c.x + c.w))
     expect((left + right) / 2).toBeCloseTo(rect.x + rect.w / 2)
   })
+
+  it('tilted, keeps the older results clear of the steps, the row of steps centred under the picture on one baseline', () => {
+    // A 16:9 picture with two portrait results behind it and five steps, two of them with outputs of other shapes.
+    const p = picture('p', 3, 2, ['s1', 's2', 's3', 's4', 's5'])
+    const wide = { x: 1000, y: 500, w: 420, h: 236.25 }
+    p.params.results = [
+      { asset: asset(0), width: 896, height: 1152 },
+      { asset: asset(1), width: 896, height: 1152 },
+      { asset: asset(2), width: 1344, height: 756 },
+    ]
+    const output = (width: number, height: number) => ({
+      asset: asset(9),
+      width,
+      height,
+      made: { input: asset(2), step: { kind: 'test.edit:crop', version: 1, settings: {} } },
+    })
+    Object.assign(p.params, { outputs: { s2: output(896, 1152), s4: output(1024, 1024) } })
+    const { cards, base } = focusLayout(wide, focusGroups(docOf([p]), 'p', []), true)
+    const steps = [base!, ...(cards[STEPS] ?? [])]
+    const meet = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    const middle = (Math.min(...steps.map((c) => c.x)) + Math.max(...steps.map((c) => c.x + c.w))) / 2
+    expect({
+      apart: (cards[HISTORY] ?? []).filter((h) => steps.some((s) => meet(h, s))).length,
+      offCentre: Math.abs(middle - (wide.x + wide.w / 2)) <= 1,
+      bottoms: new Set(steps.map((c) => Math.round(c.y + c.h))).size,
+    }).toEqual({ apart: 0, offCentre: true, bottoms: 1 })
+  })
 })
 
 describe('focusCamera', () => {
@@ -235,7 +262,7 @@ describe('focusCamera', () => {
     // Nine results: eight older ones drawn, the deepest of them chosen.
     const many = focusLayout(rect, focusGroups(docOf([picture('p', 9)]), 'p', []), true, true)
     const camera = focusCamera(many, centre, { w, h }, true, true)
-    const card = { ...many.lifted!, h: many.cards[HISTORY]!.at(-1)!.h }
+    const card = { ...many.lifted!, w: many.cards[HISTORY]!.at(-1)!.w, h: many.cards[HISTORY]!.at(-1)!.h }
     const shown = [card.x, card.x + card.w].flatMap((x) =>
       [card.y, card.y + card.h].map((y) => tiltedPoint(camera, centre, { x, y, z: card.z }, { w, h })),
     )
@@ -256,7 +283,7 @@ describe('focusCamera', () => {
       [b.x, b.x + b.w].flatMap((x) => [b.y, b.y + b.h].map((y) => tiltedPoint(camera, centre, { x, y, z: b.z }, { w, h }).x))
     // The picture's box with its tab above it, as it shows, and the chosen card at its height as drawn.
     const main = xs(many.boxes[0]!)
-    const card = xs({ ...many.lifted!, h: many.cards[HISTORY]!.at(-1)!.h })
+    const card = xs({ ...many.lifted!, w: many.cards[HISTORY]!.at(-1)!.w, h: many.cards[HISTORY]!.at(-1)!.h })
     expect(Math.min(...card)).toBeGreaterThan(Math.max(...main))
   })
 

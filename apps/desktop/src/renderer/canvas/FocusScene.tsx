@@ -514,7 +514,11 @@ export const FocusScene = memo(function FocusScene({
               role="button"
               tabIndex={-1}
               className={`focus-card ${card.kind}${picked ? ' chosen' : ''}`}
-              style={placeStyle(out ? { ...out, h: at.h } : at, lift, hue === undefined ? undefined : ({ '--hue': hue } as CSSProperties))}
+              style={placeStyle(
+                out ? { ...out, w: at.w, h: at.h } : at,
+                lift,
+                hue === undefined ? undefined : ({ '--hue': hue } as CSSProperties),
+              )}
               aria-label={label}
               aria-pressed={picked}
               onClick={() => choose({ group: g, card: i })}
