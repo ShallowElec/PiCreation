@@ -74,7 +74,8 @@ function imagePlatforms(info: BackendInfo): BackendInfo['backends'] {
 /**
  * A field for a platform's key: pasting one saves it, as does Enter, then `saved` is called; the kernel asks the
  * platform about a key once it is saved. `field` is the input, which the row focuses to replace a saved key; `stored`
- * says a key is saved already, which the field then asks to replace.
+ * says a key is saved already, which the field then asks to replace. `draft`, what is typed, is the row's, whose
+ * 取消 shows once something is.
  */
 function KeyField({
   platform,
@@ -82,14 +83,17 @@ function KeyField({
   stored,
   saved,
   field,
+  draft,
+  setDraft,
 }: {
   platform: string
   credential: CredentialInfo
   stored: boolean
   saved(): void
   field: Ref<HTMLInputElement>
+  draft: string
+  setDraft(draft: string): void
 }) {
-  const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
   const save = (value: string) => {
     if (!value.trim() || saving) return
@@ -138,8 +142,9 @@ function KeyField({
  * A platform: its key field while it has none, the platform refused it or the person replaces it, what the platform
  * said of the key, as the 引擎与平台 place says it, and the ways to replace or clear a saved key, clearing once it is
  * confirmed. A key the platform could not be asked about counts, as nothing says it is wrong; one whose check never
- * reached it can be asked again. However the field opened, 取消 or Escape closes it and drops what was typed, and the
- * keys go back to 更换密钥, so the row still hears Escape.
+ * reached it can be asked again. 取消 or Escape closes the field and drops what was typed, and the keys go back to
+ * 更换密钥, so the row still hears Escape; a field that opened by itself for a refused key offers 取消 once something is
+ * typed in it.
  *
  * Under the row one line says what the platform said of the key, else, while the row asks for one, where to get it.
  * The line is there however the key stands, so a reason that comes or goes moves nothing: the map stands in the middle
@@ -150,6 +155,7 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   // Whether the person opened the key field or closed it; until either, it is open where no key works.
   const [shown, setShown] = useState<boolean>()
   const [clearing, setClearing] = useState(false)
+  const [draft, setDraft] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const keep = useRef<HTMLButtonElement>(null)
@@ -179,8 +185,13 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   }, [clearing])
   const open = state === 'none' || (shown ?? state === 'invalid')
   const stored = state !== 'none'
+  // Opened by itself for a refused key, the field has nothing to take back until something is typed in it, and the
+  // key it asks to replace has nothing to clear that a new one would not: the row keeps to one line without the two.
+  const selfOpened = shown === undefined && state === 'invalid'
+  const cancellable = open && stored && (!selfOpened || draft !== '')
   const close = () => {
     setShown(false)
+    setDraft('')
     if (clearing) {
       back.current = true
       setClearing(false)
@@ -191,10 +202,10 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   const said = !!reason && !replacing
   return (
     <li
-      className="first-run-platform"
+      className={`first-run-platform${selfOpened ? ' self-opened' : ''}`}
       // Escape anywhere in the row, as on its 取消, keeps the saved key, before the place hears it.
       onKeyDown={(e) => {
-        if (e.key !== 'Escape' || !((open && stored) || clearing)) return
+        if (e.key !== 'Escape' || !(cancellable || clearing)) return
         e.stopPropagation()
         close()
       }}
@@ -202,7 +213,15 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
       <span className="first-run-row">
         <span className="first-run-name">{b.name}</span>
         {open && credential && (
-          <KeyField platform={b.name} credential={credential} stored={stored} saved={() => setShown(undefined)} field={field} />
+          <KeyField
+            platform={b.name}
+            credential={credential}
+            stored={stored}
+            saved={() => setShown(undefined)}
+            field={field}
+            draft={draft}
+            setDraft={setDraft}
+          />
         )}
         {!replacing && (stored || asked) && <Status tone={look.tone}>{look.label}</Status>}
         {state === 'offline' && !asked && !replacing && (
@@ -235,21 +254,22 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
             </>
           ) : (
             <>
-              {credential && stored && (
-                <>
-                  <IconButton ref={toggle} label={open ? '取消' : '更换密钥'} onClick={() => (open ? close() : setShown(true))}>
-                    {open ? <Close size={16} /> : <Key />}
-                  </IconButton>
-                  <IconButton
-                    label="清除密钥"
-                    onClick={() => {
-                      setShown(false)
-                      setClearing(true)
-                    }}
-                  >
-                    <Trash />
-                  </IconButton>
-                </>
+              {credential && stored && (!open || cancellable) && (
+                <IconButton ref={toggle} label={open ? '取消' : '更换密钥'} onClick={() => (open ? close() : setShown(true))}>
+                  {open ? <Close size={16} /> : <Key />}
+                </IconButton>
+              )}
+              {credential && stored && !selfOpened && (
+                <IconButton
+                  label="清除密钥"
+                  onClick={() => {
+                    setShown(false)
+                    setDraft('')
+                    setClearing(true)
+                  }}
+                >
+                  <Trash />
+                </IconButton>
               )}
               {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
             </>
@@ -274,7 +294,7 @@ export function CloudPath({ store, recommended }: { store: Store; recommended: b
       name="用云端"
       recommended={recommended}
       lit={runnableBy(info, 'cloud').length > 0}
-      line="填入 API 密钥即可生成。按次付费，不占用本机显卡。"
+      line="填入 API 密钥即可生成。按次付费，不占用显卡。"
     >
       {platforms.length === 0 ? (
         <p className="first-run-note">
@@ -478,7 +498,10 @@ export function LocalPath({
   const plan = plans.find((p) => p.id === chosen) ?? plans.find((p) => noRoom(totalFor(p), free) === undefined) ?? plans[0]
   const size = plan && sizes.get(plan.id)
   const env = plan && envOf(plan)
-  const downloading = net.downloads.some((d) => d.state === 'running' || d.state === 'queued') || env?.state === 'installing'
+  // Only the plan's own model counts: a download of something else leaves this one to start.
+  const downloading =
+    net.downloads.some((d) => d.page === plan?.model.page && (d.state === 'running' || d.state === 'verifying' || d.state === 'queued')) ||
+    env?.state === 'installing'
   const parts = plan ? partsOf(plan, size, env?.state === 'ready') : []
   const total = totalOf(parts)
   const full = noRoom(total, free)

@@ -8,8 +8,11 @@ import type { Json, ProviderHooks } from './provider'
 import type { PluginServices } from './services'
 import type { SiteHook } from './sites'
 
-/** How much a log line matters: `warn` and `error` are marked in the app until the user has seen them. */
-export type LogLevel = 'info' | 'warn' | 'error'
+/**
+ * How much a log line matters: `warn` and `error` are marked in the app until the user has seen them, and `debug` is
+ * for the log's file only, which the app's log panel leaves out.
+ */
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
 /** A record of the document: a picture, a frame, a note, or a line between two of them. */
 export interface DocumentNode {

@@ -490,6 +490,15 @@ describe('Downloads as pages see them', () => {
     expect([group!.path, group!.kind]).toEqual([join(dir, path), kind])
   })
 
+  it('says which model site page a download in parts was asked for from', async () => {
+    const { queue } = await open()
+    queue.limit(0)
+    const page = 'https://huggingface.co/stabilityai/sdxl-turbo'
+    queue.add('test', { ...request('vae'), group: M, model: { kind: 'vae' } })
+    queue.add('test', { ...request('model'), group: M, model: { kind: 'model', page } })
+    expect(queue.groups(dir).map((g) => g.page)).toEqual([page])
+  })
+
   it.each<[string, (queue: Downloads, ids: [string, string]) => Promise<void>, DownloadInfo['state'][]]>([
     ['pausing one file pauses the other', async (queue, [, b]) => queue.pause(b), ['paused', 'paused']],
     [

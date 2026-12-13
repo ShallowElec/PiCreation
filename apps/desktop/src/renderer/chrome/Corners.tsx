@@ -120,13 +120,16 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const starName = '页面'
   const serverTrouble = useServerTrouble(store)
   const onServer = useStore(store, (s) => s.server !== undefined)
+  // The star turns red for failed runs (`bad`), and its tip says why, after a question that waits for an answer.
   const starTip = asking
     ? `${starName}：有询问等待回答`
-    : repair
-      ? `${starName}：有插件需要处理`
-      : serverTrouble
-        ? `${starName}：无法连接上次的服务器`
-        : starName
+    : failed
+      ? `${starName}：${failed} 个运行失败`
+      : repair
+        ? `${starName}：有插件需要处理`
+        : serverTrouble
+          ? `${starName}：无法连接上次的服务器`
+          : starName
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
   // While the backends are starting none is known to be unable to run; while the first-run map is up, it says so.
   const noBackend = useStore(store, (s) => !s.backend.starting && !s.firstRun && !anyCanRun(s.backend))

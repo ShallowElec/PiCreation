@@ -7138,6 +7138,14 @@ body:has(.deliver-card) .first-run {
 }
 
 /*
+ * A refused key's field that opened by itself has only the state and 获取密钥 beside it: it gives up room before they
+ * would go to a second line, and grows back into what is left.
+ */
+.first-run-platform.self-opened .first-run-key {
+  min-width: 3em;
+}
+
+/*
  * The icon buttons' own round hit areas already space their icons, so they sit close: a saved key's row, its state, two
  * icons and 获取密钥 stays on one line in the cloud way's card at three cards a row.
  */

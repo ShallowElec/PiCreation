@@ -25,7 +25,7 @@ else fakeKernel()
  * The server's worker as the gateway's tests run it: it writes its arguments to `args.json` in its data folder and its
  * `worker.json` there once it listens, reports ready, and with its launch token answers each call `POST /rpc/<name>`,
  * adding it to `calls` there as a line: `clientAdd` with a new client's id and token, `workerHello` with the machine
- * booted FAKE_WORKER_UP_MS ago, others with null. `GET /events` is its event stream, which sends what
+ * booted FAKE_WORKER_UP_MS ago, others with null; a call named on a line of `fail-calls` there is refused. `GET /events` is its event stream, which sends what
  * `POST /emit` with `{ type, data }` gives it.
  */
 function fakeWorker() {
@@ -61,6 +61,11 @@ function fakeWorker() {
       }
       const name = /^\/rpc\/(.+)$/.exec(req.url)?.[1]
       appendFileSync(join(values.data, 'calls'), `${JSON.stringify({ name, args: body })}\n`)
+      // A call named in `fail-calls` is refused, as by a worker that is restarting.
+      if (existsSync(join(values.data, 'fail-calls')) && readFileSync(join(values.data, 'fail-calls'), 'utf8').split('\n').includes(name))
+        return res
+          .writeHead(503, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ error: { code: 'unavailable', message: 'restarting' } }))
       // A client listed in `fail-accounts` cannot be told its people, as when the worker is restarting.
       if (
         name === 'clientAccounts' &&

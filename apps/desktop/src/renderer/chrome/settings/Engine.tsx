@@ -746,6 +746,8 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
                 <Trash />
               </IconButton>
             )}
+            {/* A refused key is replaced by a new one, which the platform's page gives, as the empty field links it. */}
+            {state === 'invalid' && secret.getKeyUrl && <GetKey href={secret.getKeyUrl} />}
           </div>
         ) : (
           <KeyField
