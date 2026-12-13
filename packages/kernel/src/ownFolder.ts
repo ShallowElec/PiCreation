@@ -139,18 +139,36 @@ export function givenArgs(own: OwnFolder, name: string, args: unknown): unknown 
   return schema ? mapPaths(schema, args, (path) => givenPath(own, path)) : args
 }
 
-type Calls = typeof CALLS
-type Shown = { [N in keyof Calls]?: (result: ResultOf<Calls[N]>, shown: (path: string) => string) => ResultOf<Calls[N]> }
+type Words<T> = (payload: T, text: (said: string) => string) => T
 
-/** How each call's answer names a path, which goes to the person's page from their folder; the others name none. */
+const saveWords: Words<Events['save']> = (save, text) => (save.state === 'failed' ? { ...save, reason: text(save.reason) } : save)
+const runsWords: Words<Events['runs']> = (runs, text) =>
+  runs.map((run) => (run.state === 'failed' ? { ...run, message: text(run.message) } : run))
+
+/** How the news of each channel that quotes a failure's words reads to the person; the others quote none. */
+const WORDS: { [C in Channel]?: Words<Events[C]> } = { error: (said, text) => text(said), save: saveWords, runs: runsWords }
+
+type Calls = typeof CALLS
+type Shown = {
+  [N in keyof Calls]?: (result: ResultOf<Calls[N]>, shown: (path: string) => string, text: (said: string) => string) => ResultOf<Calls[N]>
+}
+
+/**
+ * How each call's answer names a path, which goes to the person's page from their folder, or quotes a failure's words
+ * that may hold one; the others do neither.
+ */
 const SHOWN: Shown = {
-  session: (s, shown) => ({
+  // The news the page missed, as its stream would have sent it (`WORDS`).
+  session: (s, shown, text) => ({
     ...s,
     project: { ...s.project, dir: shown(s.project.dir) },
     app: { ...s.app, projects: shown(s.app.projects) },
     principal: s.principal.root === undefined ? s.principal : { ...s.principal, root: shown(s.principal.root) },
+    saved: saveWords(s.saved, text),
+    runs: runsWords(s.runs, text),
   }),
-  listProjects: (list, shown) => list.map((p) => ({ ...p, dir: shown(p.dir) })),
+  listProjects: (list, shown, text) =>
+    list.map((p) => ({ ...p, dir: shown(p.dir), ...(p.problem === undefined ? {} : { problem: text(p.problem) }) })),
   moveProjects: (folder, shown) => shown(folder),
   listFolder: (folder, shown) => ({
     path: shown(folder.path),
@@ -169,8 +187,15 @@ const SHOWN: Shown = {
 
 /** What call `name` answered, as the page of the person `own` is for gets it. */
 export function shownResult(own: OwnFolder, name: string, result: unknown): unknown {
-  const shown = (SHOWN as Record<string, ((result: unknown, shown: (path: string) => string) => unknown) | undefined>)[name]
-  return shown ? shown(result, (path) => shownPath(own, path)) : result
+  type Mapper = (result: unknown, shown: (path: string) => string, text: (said: string) => string) => unknown
+  const shown = (SHOWN as Record<string, Mapper | undefined>)[name]
+  return shown
+    ? shown(
+        result,
+        (path) => shownPath(own, path),
+        (said) => shownText(own, said),
+      )
+    : result
 }
 
 /** A call's failure as the page of the person `own` is for reads it: its words with their paths from their folder. */
@@ -184,15 +209,8 @@ export function shownError(own: OwnFolder, error: unknown): unknown {
   return new Error(message, { cause: error })
 }
 
-/** How the news of each channel that quotes a failure's words reads to the person; the others quote none. */
-const WORDS: { [C in Channel]?: (payload: Events[C], text: (said: string) => string) => Events[C] } = {
-  error: (said, text) => text(said),
-  save: (save, text) => (save.state === 'failed' ? { ...save, reason: text(save.reason) } : save),
-  runs: (runs, text) => runs.map((run) => (run.state === 'failed' ? { ...run, message: text(run.message) } : run)),
-}
-
 /** News on `channel` as the stream of the person `own` is for sends it: the words of failures with their paths from their folder. */
 export function shownEvent<C extends Channel>(own: OwnFolder, channel: C, payload: Events[C]): Events[C] {
-  const shown = WORDS[channel] as ((payload: Events[C], text: (said: string) => string) => Events[C]) | undefined
+  const shown = WORDS[channel] as Words<Events[C]> | undefined
   return shown ? shown(payload, (said) => shownText(own, said)) : payload
 }

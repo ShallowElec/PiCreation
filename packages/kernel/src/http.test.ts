@@ -996,6 +996,8 @@ describe('a gateway naming the person a request is for', () => {
       },
       body: JSON.stringify(args),
     }).then(async (res) => ({ status: res.status, body: (await res.json()) as unknown }))
+  /** A refusal to use a path outside the person's folders, which names no path. */
+  const OUTSIDE_ERROR = { code: 'refused', error: '只能使用你自己的文件夹' }
   let gated: Server
   beforeAll(async () => {
     gated = await serve(kernel, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
@@ -1339,6 +1341,8 @@ describe('a gateway naming the person a request is for', () => {
       for (const listener of listeners) listener(message)
     }
     const people = new Map<string, Person>()
+    /** Each person's projects in the gateway's index, beside the open one, which 阿明 shared. */
+    const indexed = new Map<string, string[]>()
     const gateway = new GatewayLink(
       (report) => {
         if (report.type === 'answer') return void answered.push(report)
@@ -1353,7 +1357,7 @@ describe('a gateway naming the person a request is for', () => {
               : ask.op === 'create'
                 ? { navigate: '/p/0123456789abcdef/' }
                 : ask.op === 'list'
-                  ? [{ dir: dirOf(), owner: '阿明' }]
+                  ? [{ dir: dirOf(), owner: '阿明' }, ...(indexed.get(ask.account) ?? []).map((dir) => ({ dir }))]
                   : null
         queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
       },
@@ -1481,6 +1485,44 @@ describe('a gateway naming the person a request is for', () => {
     it('lists the projects shared with a person with their owner’s name, from the person’s own folder', async () => {
       const { body } = await at(served.url, TOKEN, person('b', [...ROLES.member], 'laptop', { granted: [dirOf()] }), 'listProjects')
       expect(body).toContainEqual(expect.objectContaining({ dir: '../gateway-projects/海边', owner: '阿明' }))
+    })
+
+    it('names a project of a member’s that cannot be read, and why, from their own folder', async () => {
+      // A folder where the file should be: reading it fails with its path.
+      const unreadable = join(dir, 'c', 'projects', '坏')
+      await mkdir(join(unreadable, 'project.json'), { recursive: true })
+      indexed.set('c', [unreadable])
+      people.set('c', { recentProjects: [unreadable] })
+      const { body } = await at(served.url, TOKEN, person('c', [...ROLES.member]), 'listProjects')
+      expect(body).toContainEqual(
+        expect.objectContaining({ dir: './projects/坏', problem: expect.stringContaining('./projects/坏/project.json') }),
+      )
+      expect(JSON.stringify(body)).not.toContain(dir)
+    })
+
+    it.each([
+      ['opens a picture of a project shared with them', 'adoptAssets', ['../gateway-projects/海边', []], 200, []],
+      ['is refused one of a project not shared with them', 'adoptAssets', ['../gateway-projects/山间', []], 422, OUTSIDE_ERROR],
+      [
+        'is refused writing into a project shared with them',
+        'exportPictures',
+        [
+          { pictures: [{ node: 'n' }], format: 'png', quality: 90, size: { kind: 'original' }, naming: '{name}', metadata: false },
+          '../gateway-projects/海边',
+          'job',
+        ],
+        422,
+        OUTSIDE_ERROR,
+      ],
+    ] as const)('a member naming a folder above their own %s', async (_, name, args, status, answer) => {
+      const { status: got, body } = await at(
+        served.url,
+        TOKEN,
+        person('b', [...ROLES.member], 'laptop', { granted: [dirOf()] }),
+        name,
+        ...args,
+      )
+      expect([got, body]).toEqual([status, answer])
     })
 
     /** Person `b`, whom 阿明 shared the open project with. */
