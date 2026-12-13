@@ -143,6 +143,26 @@ describe('a project bundle', () => {
     expect(report.pictures).toBe(2)
   })
 
+  it('moves what a project spent with its bundle, and opening it does not carry its pictures over again', async () => {
+    const asset = await kernel.importImage(png(1))
+    const made = { recipe: recipe('灯塔'), inputs: [], seed: 7, cost: { amount: 0.3, currency: 'CNY' } }
+    await picture({ results: [{ asset: asset!, width: 1, height: 1, made }] })
+    const project = await openDir()
+    await kernel.newProject()
+    const run = { at: 1, actor: 'user', kind: 'run', title: '生成', cost: [{ amount: 0.3, currency: 'CNY' }], estimated: false }
+    const llm = { at: 2, actor: 'agent:a', kind: 'llm', title: '对话', cost: [{ amount: 0.01, currency: 'USD' }], estimated: true }
+    await mkdir(join(project, 'agent'), { recursive: true })
+    await writeFile(join(project, 'agent', 'ledger.jsonl'), [run, llm].map((e) => `${JSON.stringify(e)}\n`).join(''))
+    await kernel.openProject(project)
+    const spent = (await kernel.session()).spent
+    expect(spent).not.toEqual([])
+
+    const report = await kernel.importProject({ path: await exported() })
+    expect((await kernel.session()).spent).toEqual(spent)
+    const lines = (await readFile(join(report.dir, 'agent', 'ledger.jsonl'), 'utf8')).trim().split('\n')
+    expect(lines.map((line) => (JSON.parse(line) as { title: string }).title)).toEqual(['生成', '对话'])
+  })
+
   it('leaves unused files out of a bundle', async () => {
     const [used] = await Promise.all([kernel.importImage(png(1)), kernel.importImage(png(2))])
     await picture({ results: [{ asset: used!, width: 1, height: 1 }] })

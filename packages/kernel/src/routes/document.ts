@@ -1,5 +1,5 @@
 import type { ProjectDocument } from '@picreation/core'
-import { accountOf, actorOf, EFFECT_SCOPE, namedAccount, originOf, requireScope } from '../auth'
+import { accountOf, actorOf, EFFECT_SCOPE, namedAccount, originOf, OWNER, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import { EVENTS, type Channel, type Request, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
@@ -59,6 +59,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         backend: backends.info(account),
         runs: s.runs.states(),
         llmSpent: personal('llmSpent', s.ledger.outsideRuns(), hearer),
+        spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
         settings: parts.settings(account),
         preferences: parts.preferences(account),
         plugins: hears('plugins') ? personal('plugins', plugins.info(), hearer) : { plugins: [], problems: [], allowsUnlisted: false },

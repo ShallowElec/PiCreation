@@ -56,7 +56,8 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
       return { project, document: project.document }
     }
     const s = current()
-    await s.project.save(s.bus.document)
+    // The ledger too, as what a run or a paste just put down may still be on its way to the file.
+    await Promise.all([s.project.save(s.bus.document), s.ledger.saved()])
     return { project: s.project, document: s.bus.document }
   }
 

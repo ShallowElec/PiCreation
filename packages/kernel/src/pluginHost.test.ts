@@ -340,7 +340,8 @@ export function activate(context) {
     const project: Spending = {
       bus: { document: { nodes: {}, edges: {} } },
       runs: { states: () => [], origin: () => undefined },
-      ledger: { outsideRuns: () => entries.flatMap((e) => e.cost), spentBy: () => [], add: async (entry) => void entries.push(entry) },
+      ledger: { total: () => entries.flatMap((e) => e.cost), spentBy: () => [], add: async (entry) => void entries.push(entry) },
+      job: () => 'nothing runs',
       estimate: async () => [],
       charged: () => [],
       generate: () => {},

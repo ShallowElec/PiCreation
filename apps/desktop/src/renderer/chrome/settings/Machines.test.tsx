@@ -57,6 +57,7 @@ function place(remoteMachines = true) {
     document: { nodes: {}, edges: {} },
     runs: [],
     llmSpent: [],
+    spent: [],
     backend: {
       models: [],
       backends: [{ id: 'fake@m-aaaaaaaaaa', name: '演示后端（机房）', plugin: 'fake', machine: MACHINE.id, ready: true, offers: {} }],
