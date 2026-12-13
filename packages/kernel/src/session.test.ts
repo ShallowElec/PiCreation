@@ -18,6 +18,7 @@ import {
   readImage,
   shownResult,
   stepChain,
+  sumCosts,
   type ImageParams,
   type Offering,
 } from './shared/image'
@@ -909,6 +910,39 @@ describe('Session', () => {
     expect(session.ledger.runs()).toEqual([
       expect.objectContaining({ actor: 'user', title: '此前的花费', cost: projectCost(session.bus.document) }),
     ])
+  })
+
+  const generation = (actor: LedgerEntry['actor'], cost: number): LedgerEntry => ({
+    at: 1,
+    actor,
+    kind: 'run',
+    title: '生成',
+    cost: [yuan(cost)],
+    estimated: false,
+  })
+  it.each([
+    ['carries over only what no run in the ledger has, when an agent made some of them', generation('agent:a', 0.25), [[yuan(0.25)]]],
+    ['carries over nothing when the ledger has a run of the person', generation('user', 0.5), []],
+  ])('%s', async (_name, run, carried) => {
+    const first = await open()
+    const result = (cost: number) => ({
+      asset: `${'0'.repeat(64)}.png`,
+      width: 96,
+      height: 64,
+      made: { recipe: params().recipe!, inputs: [], seed: 7, cost: yuan(cost) },
+    })
+    first.create({ ...params(), results: [result(0.25), result(0.25)] })
+    await first.session.ledger.add(run)
+    await first.session.ledger.add(llmCall(0.01))
+    await first.session.flush()
+    const { session } = await open()
+    expect(
+      session.ledger
+        .runs()
+        .filter((e) => e.title === '此前的花费')
+        .map((e) => e.cost),
+    ).toEqual(carried)
+    expect(session.ledger.total()).toEqual(sumCosts([...projectCost(session.bus.document), usd(0.01)]))
   })
 
   it('has a flush wait for the ledger to be written', async () => {
