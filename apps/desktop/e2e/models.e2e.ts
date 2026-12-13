@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
-import { launch, newHome, test } from './app'
+import { launch, newHome, test, unfoldPlaces } from './app'
 
 /** A safetensors file of one-byte tensors with these names: enough for the library to tell what it is. */
 function safetensors(path: string, names: string[]): void {
@@ -31,7 +31,7 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
     }, folder)
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
     await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
@@ -88,7 +88,7 @@ test('未识别 in the 模型库’s filters opens the unrecognised files and br
     }, folder)
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
     await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
@@ -125,7 +125,7 @@ test('a model file selected in the 模型库 shows where it is and its size at o
     }, folder)
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
     await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
@@ -163,7 +163,7 @@ test('a LoRA imported while no engine is installed says 未安装 in its details
     }, folder)
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
     await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
@@ -183,7 +183,7 @@ test('新建图片 in a platform’s model’s details drafts a picture with tha
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window
       .locator('.unfold')
       .getByRole('button', { name: /^引擎与平台/ })
@@ -212,7 +212,7 @@ test('a platform that refused its key keeps its models in the 模型库, which s
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window
       .locator('.unfold')
       .getByRole('button', { name: /^引擎与平台/ })
@@ -248,7 +248,7 @@ test('浏览推荐模型 in an empty 下载 tab slides to the 模型 tab and bri
     }, folder)
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
     await place.getByRole('button', { name: '导入文件夹', exact: true }).first().dispatchEvent('click')
@@ -283,7 +283,7 @@ test('a model site is four clicks from the folded ✦ at first, and three once t
       await window.locator('.canvas').waitFor()
       const opened = app.waitForEvent('window')
       // These clicks and nothing between them: a step more needed anywhere leaves the window unopened.
-      await window.getByRole('button', { name: '页面' }).click()
+      await unfoldPlaces(window)
       await window.getByRole('button', { name: '模型库', exact: true }).click()
       const place = window.getByRole('region', { name: '模型库' })
       if (clicks === 4) await place.getByRole('tab', { name: '发现' }).click()
@@ -314,7 +314,7 @@ test('a model site’s window goes back, forward, to a typed address and closes 
     })
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
     await place.getByRole('tab', { name: '发现' }).click()

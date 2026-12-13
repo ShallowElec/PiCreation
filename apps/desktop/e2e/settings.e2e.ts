@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
-import { cameraOf, launch, makePicture, node, stillCamera, test } from './app'
+import { cameraOf, launch, makePicture, node, stillCamera, test, unfoldPlaces } from './app'
 
 /**
  * Each place beside the canvas, by its icon in the ✦ row, with its sections in the order its side list shows them, or
@@ -17,7 +17,7 @@ test('every place opens from its icon, and every section of it from its side lis
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     for (const [place, sections] of PLACES) {
       await test.step(place, async () => {
         // An icon's name goes on to say what is new there, such as the engines' new log lines.
@@ -51,7 +51,7 @@ test('every place has its heading and Esc 回到画布 at the same spots, so the
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     const spots = new Set<string>()
     for (const place of [...PLACES.map(([name]) => name), '插件']) {
       await window
@@ -83,7 +83,7 @@ test('settings slide the canvas off the window with nothing laid over it, and Es
     let camera = { x: 0, y: 0, z: 1 }
     await expect.poll(async () => (camera = await stillCamera(window)).z).not.toBe(1)
 
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     // The place takes the window but for the band of the ✦ row, so nothing on its page scrolls under the row.
@@ -112,7 +112,7 @@ test('a setting found by search is changed in its row, and keeps its value and i
     const window = await app.firstWindow()
     const open = async () => {
       await window.locator('.canvas').waitFor()
-      await window.getByRole('button', { name: '页面' }).click()
+      await unfoldPlaces(window)
       await window.getByRole('button', { name: '设置', exact: true }).click()
     }
     await open()
@@ -142,7 +142,7 @@ test('a search result chosen keeps the search and its results, so the next is on
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     const field = place.getByRole('searchbox', { name: '搜索设置' })
@@ -161,7 +161,7 @@ test('Escape after a search result was clicked empties the search and stays in s
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     const field = place.getByRole('searchbox', { name: '搜索设置' })
@@ -183,7 +183,7 @@ test('只看已修改的 on a fresh home says every setting is at its default', 
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     await place.getByRole('button', { name: /^只看已修改的/ }).click()
@@ -198,7 +198,7 @@ test('只看已修改的 shows an upstream whose download source was picked, mar
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     await place.locator('.place-nav-group').getByRole('button', { name: '网络', exact: true }).click()
@@ -217,7 +217,7 @@ test('the switch for share links on the local network, found by search, opens th
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     await place.getByRole('searchbox', { name: '搜索设置' }).fill('局域网')
@@ -238,7 +238,7 @@ test('a search for 访问令牌 finds the external agents’ tokens, and choosin
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     await place.getByRole('searchbox', { name: '搜索设置' }).fill('访问令牌')
@@ -257,7 +257,7 @@ test('the default model is one picker showing the model new pictures get, picked
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     await place.locator('.place-nav-group').getByRole('button', { name: '新图片默认值', exact: true }).click()
@@ -277,7 +277,7 @@ async function shortSettings(app: Awaited<ReturnType<typeof launch>>) {
   const window = await app.firstWindow()
   await window.locator('.canvas').waitFor()
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 480))
-  await window.getByRole('button', { name: '页面' }).click()
+  await unfoldPlaces(window)
   await window.getByRole('button', { name: '设置', exact: true }).click()
   return window.getByRole('region', { name: '设置' })
 }
@@ -332,7 +332,7 @@ test('on a fresh home, the WebUI the person would run themselves shows 未连接
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window
       .locator('.unfold')
       .getByRole('button', { name: /^引擎与平台/ })
@@ -355,7 +355,7 @@ test('an engine’s card opens its log, and a platform’s card takes a key once
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.5], '雾中灯塔')
     await expect(node(window, '雾中灯塔')).toBeVisible()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window
       .locator('.unfold')
       .getByRole('button', { name: /^引擎与平台/ })
@@ -384,7 +384,7 @@ test('a platform that cannot be reached keeps its card in the grid with 未连�
   const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
   try {
     const window = await app.firstWindow()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window
       .locator('.unfold')
       .getByRole('button', { name: /^引擎与平台/ })

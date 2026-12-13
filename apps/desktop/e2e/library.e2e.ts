@@ -61,9 +61,16 @@ async function still(target: Locator) {
   return box
 }
 
+/**
+ * Double-clicks the sky, which makes a project and opens it, and waits for the page of that project. Opening a project
+ * loads the page anew, and what is pressed before the new page is up is lost with the old one.
+ */
 async function doubleClickSky(window: Page) {
   const at = await skyPoint(window)
+  const loaded = window.waitForEvent('load')
   await window.mouse.dblclick(at.x, at.y)
+  await loaded
+  await window.locator('.canvas').waitFor()
 }
 
 /** Pinches out over the middle of the canvas: in one burst, or `sustained`, one step a frame until the library shows. */

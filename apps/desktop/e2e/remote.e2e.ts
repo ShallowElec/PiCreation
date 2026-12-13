@@ -3,7 +3,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { isAbsolute } from 'node:path'
 import { expect, type Browser, type ElectronApplication, type Page } from '@playwright/test'
 import { LOCAL_PORT } from '../src/shared/shell'
-import { launch, test } from './app'
+import { launch, test, unfoldPlaces } from './app'
 
 // The second device is Chrome, launched once for the file by Playwright's worker-scoped `browser` (see browser.e2e.ts).
 test.use({ channel: 'chrome' })
@@ -35,7 +35,7 @@ const asked = (app: ElectronApplication) => app.evaluate(() => (globalThis as { 
 
 /** Opens settings › 通用, which holds 远程访问, in the app's window. */
 async function openRemote(window: Page) {
-  await window.getByRole('button', { name: '页面' }).click()
+  await unfoldPlaces(window)
   await window.getByRole('button', { name: '设置', exact: true }).click()
   const card = window.getByRole('region', { name: '设置' })
   await card.locator('nav').getByRole('button', { name: '通用', exact: true }).click()
@@ -110,7 +110,7 @@ test('revoking a device signs its page out, which leads to pairing again', async
 
 /** Opens 设置 › 外部 Agent in the app's window. */
 async function openExternalAgents(window: Page) {
-  await window.getByRole('button', { name: '页面' }).click()
+  await unfoldPlaces(window)
   await window.locator('.unfold').getByRole('button', { name: '设置', exact: true }).click()
   const card = window.getByRole('region', { name: '设置' })
   await card.locator('.place-nav').getByRole('button', { name: '外部 Agent', exact: true }).click()

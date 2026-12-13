@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page, type Route } from '@playwright/test'
-import { cameraOf, draftAt, hoverWire, launch, makePicture, media, newHome, node, stillCamera, test, TWO_RUNS } from './app'
+import { cameraOf, draftAt, hoverWire, launch, makePicture, media, newHome, node, stillCamera, test, TWO_RUNS, unfoldPlaces } from './app'
 
 /** The backends that look for an engine on this machine or ask the network, which a first run in a test turns off. */
 const PROBING = [
@@ -124,7 +124,7 @@ test('a key the platform refused stays refused on the map when a later check can
     await expect(row.getByText('密钥无效', { exact: true })).toBeVisible()
 
     // The map says nothing can run yet, so the place's icon does not say it again.
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     const engines = window.locator('.unfold').getByRole('button', { name: /^引擎与平台/ })
     await expect(engines).not.toHaveAccessibleName(/没有可用的引擎或平台/)
     await engines.click()
@@ -194,6 +194,9 @@ async function smallFirstRun(env: Record<string, string> = {}, size: [number, nu
   const window = await app.firstWindow()
   await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h), size)
   await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual(size)
+  // The page is loaded first, as every test waits for: on a busy machine the kernel serves it slower than the map's
+  // own wait allows.
+  await window.locator('.canvas').waitFor()
   const map = window.getByRole('region', { name: '开始使用' })
   await expect(map.getByRole('heading', { name: '怎样开始画第一张图？' })).toBeVisible()
   return { app, window, map }
@@ -530,10 +533,15 @@ test('the sample tidied and fitted, its cards drawn compact, keeps 白瓷花瓶�
     // Swapped, every picture's recipe differs from what made it: 已改动 beside the vase's edit step.
     await notice.locator('.import-needs li').getByRole('button', { name: '换成默认模型' }).click()
     await notice.getByRole('button', { name: '关闭' }).click()
+    const vase = node(window, '白瓷花瓶')
+    const placed = () => vase.evaluate((el: HTMLElement) => el.style.transform)
+    const untidy = await placed()
     await window.keyboard.press('Shift+T')
+    // The kernel carries the tidy out. Fitted before its moves are back, the board is fitted as it was, which it
+    // already is, and the moves then land where the camera does not reach.
+    await expect.poll(placed).not.toBe(untidy)
     await window.keyboard.press('Shift+Digit1')
     await stillCamera(window)
-    const vase = node(window, '白瓷花瓶')
     await expect(vase).toHaveAttribute('data-tier', 'compact')
     await expect(vase.locator('.card2d-title .card2d-tag')).toHaveCount(2)
     const name = vase.locator('.card2d-name')
@@ -1563,7 +1571,7 @@ test('settings open from the star, keep a change after a restart, and leave with
     await makePicture(window, [0.4, 0.3], '灯塔')
     await expect(node(window, '灯塔')).toBeVisible()
     await expect(window.locator('canvas.sky')).toBeHidden()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '外观与动画', exact: true }).click()
     await window.locator('.pref', { hasText: '始终显示星空' }).getByRole('switch').click()
@@ -1588,7 +1596,7 @@ test('with the 3D view off, Enter opens the focus view flat, and the settings st
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '页面' }).click()
+    await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '画布与输入', exact: true }).click()
     await window.getByRole('switch', { name: '3D 视图' }).click()
