@@ -945,6 +945,28 @@ test("the edit timeline keeps left of the step's settings, which would otherwise
   }
 })
 
+test('with more steps than the edit timeline has room for, only the steps scroll: its run button stays round', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1024)
+    await makePicture(window, [0.4, 0.3], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title > svg').dblclick()
+    for (let i = 0; i < 6; i++) {
+      await window.locator('.timeline .chip').click()
+      await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
+    }
+    await expect(window.locator('.timeline-steps .step-card:not(.base)')).toHaveCount(6)
+    const run = (await window.locator('.timeline > .icon-button.primary').boundingBox())!
+    expect(run.width).toBe(run.height)
+  } finally {
+    await app.close()
+  }
+})
+
 test('choosing the picture as made leaves the edit timeline where it was with a step chosen', async () => {
   const app = await launch()
   try {
