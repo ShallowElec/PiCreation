@@ -164,6 +164,12 @@ export interface BackendInfo {
   starting?: true
 }
 
+/** A queue lane as pages see it: `slots` is how many of its runs go at once. */
+export interface RunLane {
+  id: string
+  slots: number
+}
+
 /** Making a picture from its recipe, or running its edit steps. */
 export type RunKind = 'generate' | 'steps'
 
@@ -175,13 +181,20 @@ export type RunKind = 'generate' | 'steps'
  * it again.
  */
 export type RunState =
-  /** `cost` is about what a priced run will cost, and once it has made something, what it has spent so far. */
-  | { node: string; state: 'queued'; kind: RunKind; cost?: Cost }
+  /**
+   * `cost` is about what a priced run will cost, and once it has made something, what it has spent so far. `lane` is
+   * the place it waits its turn at, a remote machine or a cloud platform (`runs.ts`), with how many of its runs go at
+   * once; absent for the kernel's machine, which runs one: a run waits only for those of its own lane. `held` says it
+   * waits for a run ahead of it, maybe in another lane, to make a picture it reads, so when it starts is not its lane's
+   * to say; the runs behind it in its lane wait with it.
+   */
+  | { node: string; state: 'queued'; kind: RunKind; cost?: Cost; lane?: RunLane; held?: true }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `step` is, for a run of edit steps, the one under way,
    * counting from 0, of the `count` the run goes through. `preview` counts the previews so far; the newest is at
    * `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
    * `machine` the remote machine a run is on, by id, which pages tell from its state while the connection is lost.
+   * `lane` is as for a queued run.
    */
   | {
       node: string
@@ -195,6 +208,7 @@ export type RunState =
       cost?: Cost
       vram?: { usedBytes: number; totalBytes: number }
       machine?: string
+      lane?: RunLane
     }
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
