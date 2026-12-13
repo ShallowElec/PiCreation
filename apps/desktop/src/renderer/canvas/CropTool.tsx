@@ -294,7 +294,7 @@ export function CropRatios({
       />
       <IconButton
         small
-        label={square(shape) ? '对调横竖：正方形不分横竖' : '对调横竖'}
+        label={!input ? '对调横竖：尺寸未知' : square(shape) ? '对调横竖：正方形不分横竖' : '对调横竖'}
         disabled={!input || square(shape)}
         onClick={() => cut(1 / shape)}
       >

@@ -23,6 +23,7 @@ import {
   roleName,
   stepChain,
   stillOf,
+  takes,
   type ImageParams,
   type Recipe,
   type Result,
@@ -735,6 +736,9 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
   const at = made.provenance?.backend.id
   const sampling = ['sampler', 'scheduler', 'vae', 'steps', 'cfg'] as const
   const samplingName = { sampler: '采样器', scheduler: '调度器', vae: 'VAE', steps: '步数', cfg: 'CFG' }
+  // Only those its model took, as its recipe's fields show them: a cloud platform's result was made with no sampler.
+  const taken = takes(backend, recipe)
+  const used = sampling.filter((f) => (f === 'vae' ? taken.vae : f === 'steps' ? taken.steps : taken.sampler))
   // The settings without a row of their own say what differs in a row each, with their value then.
   const others = diffs.filter((d) => d.kind === 'settings' && !(sampling as readonly string[]).includes(d.field))
   return (
@@ -745,7 +749,7 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
         {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
         {row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
         {row('seed', '种子', ['seed'], made.seed)}
-        {sampling.map((f) => row(f, samplingName[f], [f], f === 'vae' ? vaeOf(recipe) : recipe[f]))}
+        {used.map((f) => row(f, samplingName[f], [f], f === 'vae' ? vaeOf(recipe) : recipe[f]))}
         {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
         {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
       </div>

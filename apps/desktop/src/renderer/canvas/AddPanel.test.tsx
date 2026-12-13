@@ -146,6 +146,27 @@ it('a wire let go just right of its picture, near the room edge, opens the panel
   expect([intersects(box, source), intersects(box, end)]).toEqual([false, false])
 })
 
+it('a wire let go near the room’s right edge opens the preview off the wire end, where the panel left it', () => {
+  const room = { x: 64, y: 56, w: 1180, h: 836 }
+  const at = { x: 950, y: 300 }
+  const shown = mount(
+    <AddPanel
+      store={page()}
+      from={{ from: 'output', node: 'p' }}
+      at={at}
+      room={room}
+      source={{ x: 80, y: 600, w: 200, h: 200 }}
+      solo={null}
+      canEdit={() => true}
+      close={() => undefined}
+      pick={() => undefined}
+    />,
+  )
+  const px = (name: string, side: string) => parseFloat(String(shown.styleOf(name)?.[side]))
+  const preview = { x: px('add-panel', 'left') + px('add-about', 'left'), y: px('add-panel', 'top'), w: 260, h: 460 }
+  expect({ shown: !Number.isNaN(preview.x), onEnd: intersects(preview, { ...at, w: 1, h: 1 }) }).toEqual({ shown: true, onEnd: false })
+})
+
 it('a right-click menu does what its entry says once, and closes', async () => {
   const done: string[] = []
   let closed = 0

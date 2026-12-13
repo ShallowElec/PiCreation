@@ -797,13 +797,16 @@ body,
 /*
  * What the foot of a card's media carries: the results of the one card selected, then why a run failed. Drawn over the
  * media, as its count and its run's state are, so the card grows by nothing that placing and tidying do not keep room
- * for (CONTROL_ROW in shared/layout.ts).
+ * for (CONTROL_ROW in shared/layout.ts). No taller than the media leaves it, so on short media its top, a failure's
+ * reason, stays in sight and what does not fit is cut at its foot; the strip gives way before (`stripFits`).
  */
 .card2d-over {
   position: absolute;
   left: 8px;
   right: 8px;
   bottom: 8px;
+  max-height: calc(100% - 16px);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -812,6 +815,7 @@ body,
 /* Above a video's length and scrubber, as the count is. */
 .card2d .clip-length ~ .card2d-over {
   bottom: 40px;
+  max-height: calc(100% - 48px);
 }
 
 /* The results of the one picture selected: the current one ringed in the star light. */
@@ -947,6 +951,13 @@ body,
   order: 1;
   background: #ffffff10;
   color: var(--sr-t1);
+}
+
+/* The count of results, at the end of the chips, where the band covers its corner of the media. */
+.card2d-error .card2d-count {
+  position: static;
+  order: 3;
+  margin-left: auto;
 }
 
 .card2d-prompt {
