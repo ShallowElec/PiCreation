@@ -1044,9 +1044,9 @@ export function RunAll({
 
 /**
  * A set's run while `going`, its runs queued or under way: 排队中 until one starts, then 生成中 with how many of the
- * pictures it makes are done and a bar of the whole, each one under way counted by its own share done. No estimate, as
- * the one picture's button shows none while it runs. One worded button cancels every run of the set; it says 取消排队,
- * as the one picture's does, only while every run still waits in the app's queue.
+ * pictures it goes through are done and a bar of the whole, each one under way counted by its own share done. No
+ * estimate, as the one picture's button shows none while it runs. One worded button cancels every run of the set; it
+ * says 取消排队, as the one picture's does, only while every run still waits in the app's queue.
  */
 function SetRun({
   store,
@@ -1061,23 +1061,28 @@ function SetRun({
 }) {
   const doc = useStore(store, (s) => s.doc)
   const runs = useStore(store, (s) => s.runs)
-  const made = ids.filter((id) => readImage(doc.nodes[id])?.recipe)
+  // Those a run can go through: made from a recipe, or an imported one with edit steps, and any with a run listed, so
+  // every run cancelled here is counted; an imported one stays counted once its steps' run ends.
+  const counted = ids.filter((id) => {
+    const p = readImage(doc.nodes[id])
+    return p && (p.recipe || p.steps.length > 0 || runs.has(id))
+  })
   // Done once it has a result and no run of it waits, goes or has failed.
-  const done = made.filter((id) => {
+  const done = counted.filter((id) => {
     const p = readImage(doc.nodes[id])
     return p?.results[p.current] !== undefined && !runs.has(id)
   }).length
   const started = going.filter((r) => r.state === 'running' && !waiting(r))
-  const share = started.reduce((sum, r) => sum + (r.state === 'running' ? r.progress : 0), done) / Math.max(made.length, 1)
+  const share = started.reduce((sum, r) => sum + (r.state === 'running' ? r.progress : 0), done) / Math.max(counted.length, 1)
   const label = `全部${cancelLabel(going.find((r) => r.state !== 'queued') ?? going[0])}`
   return (
     <>
       <span className="inspector-summary">
         {started.length ? (
-          <Meter value={share} label="生成中" valueText={`${done}/${made.length}`} progress />
+          <Meter value={share} label="生成中" valueText={`${done}/${counted.length}`} progress />
         ) : (
           <Stat label="排队中" mono>
-            {going.length} {unitOf(doc, made)}
+            {going.length} {unitOf(doc, counted)}
           </Stat>
         )}
       </span>

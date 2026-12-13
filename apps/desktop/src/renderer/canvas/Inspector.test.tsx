@@ -634,15 +634,28 @@ it.each<[string, Inspected]>([
   })
 })
 
-it('the foot of several pictures, one of them under way, counts the done ones of all and offers no run', async () => {
+const fresh = (id: string) => ({ ...picture(id), params: { ...picture(id).params, results: [] } })
+const imported = (id: string) => ({
+  ...picture(id),
+  params: { ...picture(id).params, recipe: null, steps: [{ id: 's', on: true, kind: 'test.steps:cut', version: 1, settings: {} }] },
+})
+
+it.each([
+  ['three new pictures, one generating', [fresh('a'), fresh('b'), fresh('c')], 'generate' as const, '生成中0/3'],
+  [
+    'two made pictures and an imported one running its edit steps',
+    [picture('b'), picture('c'), imported('a')],
+    'steps' as const,
+    '生成中2/3',
+  ],
+])('the foot of %s counts the done ones of all and offers no run', async (_, nodes, kind, progress) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
-  const fresh = (id: string) => ({ ...picture(id), params: { ...picture(id).params, results: [] } })
-  const store = storeWith([fresh('a'), fresh('b'), fresh('c')], [], offered)
-  store.set({ runs: new Map([['a', { node: 'a', state: 'running', kind: 'generate', progress: 0.4 }]]) })
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b', 'c'], label: '已选 3 张' }))
+  const store = storeWith(nodes as ReturnType<typeof picture>[], [], offered)
+  store.set({ runs: new Map([['a', { node: 'a', state: 'running', kind, progress: 0.4 }]]) })
+  const page = mount(inspector(store, { kind: 'pictures', ids: nodes.map((n) => n.id), label: '已选 3 张' }))
   await page.settle()
   expect({
-    progress: page.text().includes('生成中0/3'),
+    progress: page.text().includes(progress),
     runs: page.said().filter((b) => /^(全部(重新)?生成|生成 \d)/.test(b)),
     stop: page.said().includes('全部停止生成'),
   }).toEqual({ progress: true, runs: [], stop: true })
