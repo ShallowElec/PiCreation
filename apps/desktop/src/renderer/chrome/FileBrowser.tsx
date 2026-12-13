@@ -283,7 +283,7 @@ function Browser({ request, root }: { request: Request; root: string | undefined
               />
               显示隐藏项
             </label>
-            <span className="files-chosen">{chosen.length > 1 ? `已选 ${chosen.length} 项` : (chosen[0] ?? '')}</span>
+            <span className="files-chosen">{chosen.length > 1 ? `已选 ${chosen.length} 项` : shownPath(chosen[0] ?? '', top)}</span>
             <button className="link quiet-link" onClick={() => settle([])}>
               取消
             </button>

@@ -71,3 +71,17 @@ it('gives ↑/↓ back to the list once the path field is left with Escape', asy
   await page.click('选择')
   expect(await picked).toEqual(['/home/a/models'])
 })
+
+it('shows the folder chosen by a person on a server from 我的文件夹, not where the server keeps it', async () => {
+  const root = '/srv/people/a'
+  vi.spyOn(api, 'folderRoots').mockResolvedValue([{ name: '我的文件夹', path: root }])
+  vi.spyOn(api, 'listFolder').mockResolvedValue({ ...folder(root, ['projects']), trail: [{ name: '我的文件夹', path: root }] })
+  const page = mount(<FileBrowser root={root} />)
+  await page.settle(() => {
+    void browse({ kind: 'folder', title: '打开项目', many: false, machine: false })
+  })
+  await page.click('我的文件夹')
+  await page.key('ArrowDown')
+  expect(page.text()).toContain('我的文件夹/projects')
+  expect(page.text()).not.toContain('/srv/')
+})

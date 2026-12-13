@@ -6374,9 +6374,11 @@ input.frame-name {
   background: oklch(0.975 0.014 85 / 0.085);
 }
 
+/* The column may be narrower than a long chosen path in the foot, which ellipsizes rather than push 选择 out. */
 .files-main {
   display: grid;
   grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 
@@ -7133,6 +7135,14 @@ body:has(.deliver-card) .first-run {
 
 .first-run-platform .first-run-key {
   min-width: 6em;
+}
+
+/*
+ * A refused key's field that opened by itself has only the state and 获取密钥 beside it: it gives up room before they
+ * would go to a second line, and grows back into what is left.
+ */
+.first-run-platform.self-opened .first-run-key {
+  min-width: 3em;
 }
 
 /*

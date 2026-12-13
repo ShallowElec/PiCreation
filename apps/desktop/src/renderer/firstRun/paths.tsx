@@ -3,13 +3,14 @@
  * downloads an engine and a model fitted to this GPU, and what other tools left on this machine, shared in place.
  */
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import type { BackendInfo, BackendSummary, CredentialInfo, EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
-import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import type { BackendInfo, BackendSummary, CredentialInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import type { LibraryItem } from '@picreation/plugin-api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { money } from '@picreation/kernel/shared/image'
+import type { LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { useOwnStart } from '../chrome/settings/Components'
 import { GetKey, PLATFORM_LOOK, platformState, useSteadyOrder } from '../chrome/settings/Engine'
 import { OFFERED } from '../chrome/settings/Models'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
@@ -74,7 +75,8 @@ function imagePlatforms(info: BackendInfo): BackendInfo['backends'] {
 /**
  * A field for a platform's key: pasting one saves it, as does Enter, then `saved` is called; the kernel asks the
  * platform about a key once it is saved. `field` is the input, which the row focuses to replace a saved key; `stored`
- * says a key is saved already, which the field then asks to replace.
+ * says a key is saved already, which the field then asks to replace. `draft`, what is typed, is the row's, whose
+ * 取消 shows once something is.
  */
 function KeyField({
   platform,
@@ -82,14 +84,17 @@ function KeyField({
   stored,
   saved,
   field,
+  draft,
+  setDraft,
 }: {
   platform: string
   credential: CredentialInfo
   stored: boolean
   saved(): void
   field: Ref<HTMLInputElement>
+  draft: string
+  setDraft(draft: string): void
 }) {
-  const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
   const save = (value: string) => {
     if (!value.trim() || saving) return
@@ -138,8 +143,9 @@ function KeyField({
  * A platform: its key field while it has none, the platform refused it or the person replaces it, what the platform
  * said of the key, as the 引擎与平台 place says it, and the ways to replace or clear a saved key, clearing once it is
  * confirmed. A key the platform could not be asked about counts, as nothing says it is wrong; one whose check never
- * reached it can be asked again. However the field opened, 取消 or Escape closes it and drops what was typed, and the
- * keys go back to 更换密钥, so the row still hears Escape.
+ * reached it can be asked again. 取消 or Escape closes the field and drops what was typed, and the keys go back to
+ * 更换密钥, so the row still hears Escape; a field that opened by itself for a refused key offers 取消 once something is
+ * typed in it.
  *
  * Under the row one line says what the platform said of the key, else, while the row asks for one, where to get it.
  * The line is there however the key stands, so a reason that comes or goes moves nothing: the map stands in the middle
@@ -150,6 +156,7 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   // Whether the person opened the key field or closed it; until either, it is open where no key works.
   const [shown, setShown] = useState<boolean>()
   const [clearing, setClearing] = useState(false)
+  const [draft, setDraft] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const keep = useRef<HTMLButtonElement>(null)
@@ -179,8 +186,13 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   }, [clearing])
   const open = state === 'none' || (shown ?? state === 'invalid')
   const stored = state !== 'none'
+  // Opened by itself for a refused key, the field has nothing to take back until something is typed in it, and the
+  // key it asks to replace has nothing to clear that a new one would not: the row keeps to one line without the two.
+  const selfOpened = shown === undefined && state === 'invalid'
+  const cancellable = open && stored && (!selfOpened || draft !== '')
   const close = () => {
     setShown(false)
+    setDraft('')
     if (clearing) {
       back.current = true
       setClearing(false)
@@ -191,10 +203,10 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   const said = !!reason && !replacing
   return (
     <li
-      className="first-run-platform"
+      className={`first-run-platform${selfOpened ? ' self-opened' : ''}`}
       // Escape anywhere in the row, as on its 取消, keeps the saved key, before the place hears it.
       onKeyDown={(e) => {
-        if (e.key !== 'Escape' || !((open && stored) || clearing)) return
+        if (e.key !== 'Escape' || !(cancellable || clearing)) return
         e.stopPropagation()
         close()
       }}
@@ -202,7 +214,15 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
       <span className="first-run-row">
         <span className="first-run-name">{b.name}</span>
         {open && credential && (
-          <KeyField platform={b.name} credential={credential} stored={stored} saved={() => setShown(undefined)} field={field} />
+          <KeyField
+            platform={b.name}
+            credential={credential}
+            stored={stored}
+            saved={() => setShown(undefined)}
+            field={field}
+            draft={draft}
+            setDraft={setDraft}
+          />
         )}
         {!replacing && (stored || asked) && <Status tone={look.tone}>{look.label}</Status>}
         {state === 'offline' && !asked && !replacing && (
@@ -235,21 +255,22 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
             </>
           ) : (
             <>
-              {credential && stored && (
-                <>
-                  <IconButton ref={toggle} label={open ? '取消' : '更换密钥'} onClick={() => (open ? close() : setShown(true))}>
-                    {open ? <Close size={16} /> : <Key />}
-                  </IconButton>
-                  <IconButton
-                    label="清除密钥"
-                    onClick={() => {
-                      setShown(false)
-                      setClearing(true)
-                    }}
-                  >
-                    <Trash />
-                  </IconButton>
-                </>
+              {credential && stored && (!open || cancellable) && (
+                <IconButton ref={toggle} label={open ? '取消' : '更换密钥'} onClick={() => (open ? close() : setShown(true))}>
+                  {open ? <Close size={16} /> : <Key />}
+                </IconButton>
+              )}
+              {credential && stored && !selfOpened && (
+                <IconButton
+                  label="清除密钥"
+                  onClick={() => {
+                    setShown(false)
+                    setDraft('')
+                    setClearing(true)
+                  }}
+                >
+                  <Trash />
+                </IconButton>
               )}
               {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
             </>
@@ -274,7 +295,7 @@ export function CloudPath({ store, recommended }: { store: Store; recommended: b
       name="用云端"
       recommended={recommended}
       lit={runnableBy(info, 'cloud').length > 0}
-      line="填入 API 密钥即可生成。按次付费，不占用本机显卡。"
+      line="填入 API 密钥即可生成。按次付费，不占用显卡。"
     >
       {platforms.length === 0 ? (
         <p className="first-run-note">
@@ -344,6 +365,21 @@ function partsOf(plan: StarterPlan, size: Size, engineReady: boolean): Part[] {
   ]
 }
 
+/**
+ * What is left to download of `start`, each part keyed by its library item's id: the engine's build unless one is
+ * installed, and the model unless it is.
+ */
+function startParts({ backend, engine, model }: LocalStart): Part[] {
+  const left = [engine, ...(model ? [model] : [])].filter(
+    (i) => !(i === engine && backend.ready) && i.state !== 'installed' && i.state !== 'update',
+  )
+  return left.map((i) =>
+    i === engine
+      ? { key: i.id, name: backend.name, note: i.note ?? '引擎', bytes: i.size ?? null }
+      : { key: i.id, name: i.name, note: '模型', bytes: i.size ?? null },
+  )
+}
+
 /** The bytes of every part, undefined while one is being asked, or null while the size of one is not known. */
 function totalOf(parts: Part[]): number | null | undefined {
   if (parts.some((p) => p.bytes === undefined)) return undefined
@@ -388,9 +424,9 @@ const MACHINE = {
 const useMachine = (store: Store) => MACHINE[useStore(store, (s) => (s.server ? 'server' : 'here'))]
 
 /**
- * An engine of this machine's that runs without the GPU the plans need, such as one on the CPU or on another GPU: its
- * backend's build recommended for this machine, to install, then a model for it from the 模型库. It is the fallback
- * beside the cloud, which the map recommends then, so its actions are plain pills and the bright one is not here.
+ * The recommended start of an engine that recommends no model of its own, such as one on another GPU than the plans
+ * need: its build, to install, then a model for it from the 模型库. It is the fallback beside the cloud, which the map
+ * recommends then, so its actions are plain pills and the bright one is not here.
  */
 function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item: LibraryItem }) {
   if (b.ready || item.active || item.state === 'installed' || item.state === 'update')
@@ -428,24 +464,100 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
 }
 
 /**
- * The build of a local engine recommended for this machine, with its backend: on a server, the server's own, which its
- * kernel reaches as a machine. An engine whose plugin builds a Python environment is left out: that is PyTorch,
- * gigabytes made for the GPU the plans need, and its plugin may recommend its release whatever the machine. The others
- * recommend a build only where it runs on this machine.
+ * The recommended start with its model (`localStart`), as the plans are shown: what is left to download of it, its
+ * model's licence, and one action that downloads it all. `bright` gives that action the map's one primary look.
  */
-function otherEngine(info: BackendInfo, envs: readonly EnvInfo[]): { b: BackendSummary; item: LibraryItem } | undefined {
-  for (const b of info.backends) {
-    const remote = b.machine !== undefined && b.machine !== SERVER_MACHINE
-    if (b.cloud || remote || envs.some((e) => e.plugin === b.plugin)) continue
-    const item = b.library?.items.find((i) => i.kind === 'engine' && i.recommended)
-    if (item) return { b, item }
+function StartPlan({
+  store,
+  start,
+  free,
+  recheck,
+  bright,
+}: {
+  store: Store
+  start: LocalStart
+  free: number | undefined
+  recheck(): void
+  bright: boolean
+}) {
+  const { backend, engine, model } = start
+  const items = [engine, ...(model ? [model] : [])]
+  const parts = startParts(start)
+  const total = totalOf(parts)
+  const full = noRoom(total, free)
+  const failed = items.find((i) => i.state === 'failed')
+  const download = () => {
+    for (const p of parts) void act.library.download(p.key, backend.id)
   }
-  return undefined
+  return (
+    <>
+      <ul className="first-run-parts">
+        {parts.map((p) => (
+          <li key={p.key}>
+            <span className="first-run-name">{p.name}</span>
+            <Chip>{p.note}</Chip>
+            <span className="ui-mono">{sizeText(p.bytes)}</span>
+          </li>
+        ))}
+      </ul>
+      {model?.licence && (
+        <span className="first-run-chips">
+          <Chip tone={model.licence.commercial ? 'neutral' : 'warn'}>{model.licence.commercial ? '可商用' : '非商用'}</Chip>
+          <Chip>{model.licence.name}</Chip>
+        </span>
+      )}
+      {typeof total === 'number' && total > 0 && (
+        <div className="first-run-stats">
+          <Stat label="共" mono>
+            {bytes(total)}
+          </Stat>
+        </div>
+      )}
+      {full && (
+        <span className="first-run-actions">
+          <Status tone="warn">{full}</Status>
+          <button className="link" onClick={recheck}>
+            重新检查
+          </button>
+        </span>
+      )}
+      {failed && (
+        <span className="first-run-actions">
+          <Status tone="danger">{failed === engine ? '引擎安装失败' : '模型下载失败'}</Status>
+          <button
+            className="link"
+            onClick={() => store.set({ place: failed === engine ? placeAt('engine', backend.plugin) : placeAt('downloads') })}
+          >
+            查看原因
+          </button>
+        </span>
+      )}
+      {items.some((i) => i.state === 'downloading') ? (
+        <span className="first-run-actions">
+          <Status tone="info">下载中</Status>
+          <button className="link" onClick={() => store.set({ place: placeAt('downloads') })}>
+            查看下载
+          </button>
+        </span>
+      ) : parts.length > 0 ? (
+        <button className={`pill${bright ? ' primary' : ''} first-run-go`} disabled={full !== undefined} onClick={download}>
+          开始下载
+        </button>
+      ) : (
+        <Status tone="ok">{backend.name} 已装好</Status>
+      )}
+    </>
+  )
 }
 
+/** What 换一个方案 picks for the recommended start, beside the plans' own ids. */
+const START = 'start'
+
 /**
- * `recheck` reads the free space again, so a plan that did not fit can start once space is made. Without a plan that
- * fits, an engine that runs here without one is offered.
+ * The recommended start (`localStart`) leads when its plugin recommends a model with it, as 引擎与平台 and the 模型库
+ * name the same; the plans are the other ways, under 换一个方案. `recheck` reads the free space again, so a way that did
+ * not fit can start once space is made. Without a model of the start's and a plan that fits, the start's engine alone
+ * is offered.
  */
 export function LocalPath({
   store,
@@ -461,6 +573,8 @@ export function LocalPath({
   const info = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const net = useStore(store, (s) => s.downloads)
+  const own = useOwnStart(store)
+  const lead = own?.model ? own : undefined
   const machine = useMachine(store)
   const [chosen, setChosen] = useState<string | null>(null)
   const [others, setOthers] = useState(false)
@@ -474,11 +588,18 @@ export function LocalPath({
   // An alternative leaves out an engine already built, as the plan shown does, so one that fits is never greyed out.
   const totalFor = (p: StarterPlan) => totalOf(partsOf(p, sizes.get(p.id), envOf(p)?.state === 'ready'))
   const free = known?.disk.freeBytes
-  // Until the user picks one, the first plan that fits: the recommended one may not, where another does.
-  const plan = plans.find((p) => p.id === chosen) ?? plans.find((p) => noRoom(totalFor(p), free) === undefined) ?? plans[0]
+  const leadNeeds = lead && totalOf(startParts(lead))
+  const leadRoom = noRoom(leadNeeds, free)
+  // Until the user picks one, the first way that fits: the recommended one may not, where another does.
+  const fitting = plans.find((p) => noRoom(totalFor(p), free) === undefined)
+  const leading = !!lead && (chosen === START || (chosen === null && (leadRoom === undefined || !fitting)))
+  const plan = leading ? undefined : (plans.find((p) => p.id === chosen) ?? fitting ?? plans[0])
   const size = plan && sizes.get(plan.id)
   const env = plan && envOf(plan)
-  const downloading = net.downloads.some((d) => d.state === 'running' || d.state === 'queued') || env?.state === 'installing'
+  // Only the plan's own model counts: a download of something else leaves this one to start.
+  const downloading =
+    net.downloads.some((d) => d.page === plan?.model.page && (d.state === 'running' || d.state === 'verifying' || d.state === 'queued')) ||
+    env?.state === 'installing'
   const parts = plan ? partsOf(plan, size, env?.state === 'ready') : []
   const total = totalOf(parts)
   const full = noRoom(total, free)
@@ -493,17 +614,74 @@ export function LocalPath({
       .finally(() => setStarting(false))
   }
 
+  const ways = plans.length + (lead ? 1 : 0)
+  const switcher = (
+    <>
+      {ways > 1 && (
+        <button className="link" aria-expanded={others} onClick={() => setOthers(!others)}>
+          换一个方案
+        </button>
+      )}
+      {others && (
+        <ul className="first-run-rows" role="radiogroup" aria-label="方案">
+          {lead && (
+            <li>
+              <button
+                className="first-run-row first-run-plan"
+                role="radio"
+                aria-checked={leading}
+                disabled={leadRoom !== undefined}
+                onClick={() => setChosen(START)}
+              >
+                <span className="first-run-name">{lead.model?.name}</span>
+                <Chip>{lead.backend.name}</Chip>
+                {lead.model?.licence?.commercial === false && <Chip tone="warn">非商用</Chip>}
+                {leadRoom ? <Status tone="warn">{leadRoom}</Status> : <span className="ui-mono">{sizeText(leadNeeds)}</span>}
+              </button>
+            </li>
+          )}
+          {plans.map((p) => {
+            const need = totalFor(p)
+            const reason = noRoom(need, free)
+            return (
+              <li key={p.id}>
+                <button
+                  className="first-run-row first-run-plan"
+                  role="radio"
+                  aria-checked={p.id === plan?.id}
+                  disabled={reason !== undefined}
+                  onClick={() => setChosen(p.id)}
+                >
+                  <span className="first-run-name">{p.model.name}</span>
+                  <Chip>{p.vramGb} GB 显存起</Chip>
+                  {!p.licence.commercial && <Chip tone="warn">非商用</Chip>}
+                  {reason ? <Status tone="warn">{reason}</Status> : <span className="ui-mono">{sizeText(need)}</span>}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </>
+  )
+
   let body: ReactNode
   if (ready > 0) body = <Status tone="ok">{ready} 个模型可用</Status>
   else if (lookup === undefined) body = <p className="first-run-note">正在检测硬件…</p>
   else if (lookup instanceof Error) body = <p className="first-run-note error">{lookup.message}</p>
   else if (!plan) {
-    const other = otherEngine(info, envs)
     const why = gpu ? machine.smallGpu : machine.noGpu
     body = (
       <>
-        <p className="first-run-note">{other ? `${why}。可以用云端，或者装下面的引擎，速度会慢一些。` : `${why}，可以用云端。`}</p>
-        {other && <OtherEngine store={store} {...other} />}
+        {!recommended && (
+          <p className="first-run-note">{own ? `${why}。可以用云端，或者装下面的引擎，速度会慢一些。` : `${why}，可以用云端。`}</p>
+        )}
+        {lead ? (
+          <StartPlan store={store} start={lead} free={free} recheck={recheck} bright={recommended} />
+        ) : (
+          own && <OtherEngine store={store} b={own.backend} item={own.engine} />
+        )}
+        {switcher}
       </>
     )
   } else
@@ -582,35 +760,7 @@ export function LocalPath({
             开始下载
           </button>
         )}
-        {plans.length > 1 && (
-          <button className="link" aria-expanded={others} onClick={() => setOthers(!others)}>
-            换一个方案
-          </button>
-        )}
-        {others && (
-          <ul className="first-run-rows" role="radiogroup" aria-label="方案">
-            {plans.map((p) => {
-              const need = totalFor(p)
-              const reason = noRoom(need, free)
-              return (
-                <li key={p.id}>
-                  <button
-                    className="first-run-row first-run-plan"
-                    role="radio"
-                    aria-checked={p.id === plan.id}
-                    disabled={reason !== undefined}
-                    onClick={() => setChosen(p.id)}
-                  >
-                    <span className="first-run-name">{p.model.name}</span>
-                    <Chip>{p.vramGb} GB 显存起</Chip>
-                    {!p.licence.commercial && <Chip tone="warn">非商用</Chip>}
-                    {reason ? <Status tone="warn">{reason}</Status> : <span className="ui-mono">{sizeText(need)}</span>}
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        )}
+        {switcher}
       </>
     )
 

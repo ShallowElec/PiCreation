@@ -432,6 +432,7 @@ const offering = (backends: unknown[], machines: MachineInfo[] = []) => {
     {
       runs: [],
       backend: { backends },
+      envs: [],
       preferences: { remoteMachines: machines.length > 0 },
       principal: { scopes: ['view', 'own', 'admin'] },
     } as unknown as Session,
@@ -473,6 +474,22 @@ it.each([
   Object.assign(b.library.items[0]!, { active: false, ...build })
   const shown = mount(<Offered store={offering([b])} />)
   expect(shown.text().includes('Stable Diffusion 1.5')).toBe(offered)
+})
+
+it('tags 推荐 only on the model of the start recommended on this machine, not on what its plugins recommend besides', () => {
+  const recommendedBy = (id: string, items: LibraryItem[]) => {
+    const b = backend(id, `${id} 模型`)
+    b.library.items = [
+      { id: `engine:${id}`, kind: 'engine', name: id, state: 'available', recommended: true },
+      { ...b.library.items[1]!, recommended: true },
+      ...items,
+    ]
+    return b
+  }
+  const encoder: LibraryItem = { id: 'qwen', kind: 'text-encoder', name: '文本编码器', state: 'available', recommended: true }
+  const shown = mount(<Offered store={offering([recommendedBy('moss', [encoder]), recommendedBy('sdcpp', [])])} />)
+  // A row's name runs straight into its chips.
+  expect(['moss 模型推荐', 'sdcpp 模型推荐', '文本编码器推荐'].map((tagged) => shown.text().includes(tagged))).toEqual([true, false, false])
 })
 
 it.each([

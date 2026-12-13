@@ -432,7 +432,8 @@ function contextFor(plugin: HostedPlugin): PluginContext {
   return {
     id: plugin.id,
     // Plugins in plain JavaScript are not held to the types, and the page counts only the levels it knows.
-    log: (message, level) => send({ type: 'log', message: String(message), level: level === 'warn' || level === 'error' ? level : 'info' }),
+    log: (message, level) =>
+      send({ type: 'log', message: String(message), level: level === 'warn' || level === 'error' || level === 'debug' ? level : 'info' }),
     dataDir: plugin.dataDir,
     components: {
       need,

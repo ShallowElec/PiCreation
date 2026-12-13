@@ -19,7 +19,7 @@ import {
   type ModelsPage,
   sourceOf,
 } from '@picreation/kernel/shared/models'
-import { keyAction, modelStanding, unreached, type ModelStanding, type Standing } from '@picreation/kernel/shared/standing'
+import { keyAction, localStart, modelStanding, unreached, type ModelStanding, type Standing } from '@picreation/kernel/shared/standing'
 import type { LibraryItem, ModelCard, ModelKind, Price } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { within } from '../../actions/library'
@@ -1426,12 +1426,19 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
  */
 export function Offered({ store }: { store: Store }) {
   const backends = useStore(store, (s) => s.backend.backends)
+  const envs = useStore(store, (s) => s.envs)
   const disk = useDisk()
   // With remote machines off, nothing offers one.
   const on = useStore(store, (s) => s.preferences.remoteMachines)
   const { machines } = useMachines(store, on)
   const remote = on ? (machines?.machines ?? []) : []
   const offers = backends.map((b) => ({ b, items: offeredItems(b) })).filter(({ items }) => items.length > 0)
+  // 推荐 goes only to the model of the start recommended on the backend's machine, as the first-run map offers it; what
+  // a plugin recommends besides, such as the text encoder its model downloads with, is not a way to start.
+  const startOf = (b: (typeof backends)[number]) => {
+    const start = localStart(backends, envs, b.machine)
+    return start?.backend.id === b.id ? start.model?.id : undefined
+  }
   return offers.map(({ b, items }) => (
     <Group
       key={b.id}
@@ -1449,6 +1456,7 @@ export function Offered({ store }: { store: Store }) {
             key={item.id}
             item={item}
             backend={b.id}
+            recommended={item.id === startOf(b)}
             short={disk && item.size !== undefined && item.size > disk.free ? item.size - disk.free : undefined}
             {...(remote.some((m) => takes(m, b.id)) && {
               downloadTo: (close: () => void) => (

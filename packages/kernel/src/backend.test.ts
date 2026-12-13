@@ -777,7 +777,11 @@ describe('Backends', () => {
   })
 
   it.each<[string, Record<string, 'turbo'> | undefined, string | undefined]>([
-    ['refuses a catalog with a tier that is no 质量 level, naming it', undefined, '模型「X」的质量「fast」没有对应的级别'],
+    [
+      'refuses a catalog with a tier that is no 质量 level, naming the model and the tier, not how the plugin maps it',
+      undefined,
+      '模型「X」的质量「fast」无法识别：需要更新插件',
+    ],
     ['offers a tier its catalog maps to a level as that level', { fast: 'turbo' }, undefined],
   ])('%s', (_, levels, problem) => {
     const backends = new Backends(
@@ -791,7 +795,7 @@ describe('Backends', () => {
     backends.catalog('local', { ready: true, models: [model], ...empty })
     const info = backends.info(OWNER)
     const offered = info.models.find((m) => m.id === 'x')
-    expect({ problem: info.backends[0]?.problem?.split('：')[0], level: offered && levelOf('fast', offered) }).toEqual({
+    expect({ problem: info.backends[0]?.problem, level: offered && levelOf('fast', offered) }).toEqual({
       problem,
       level: problem ? undefined : '极速',
     })
@@ -813,7 +817,8 @@ describe('Backends', () => {
     const report = () => backends.catalog('local', { ready: true, models: [{ id: 'x', name: 'X', tiers: ['fast'] }], ...empty })
     report()
     report()
-    expect(logged.map(([plugin, message]) => [plugin, message.includes('「fast」')])).toEqual([['p', true]])
+    // The plugin's author reads there how to map it, which the card leaves out.
+    expect(logged.map(([plugin, message]) => [plugin, message.includes('"fast"') && message.includes('levels')])).toEqual([['p', true]])
   })
 
   it.each([

@@ -121,7 +121,8 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
         取消下载
       </button>
       <button className="pill" onClick={() => setCancelling(false)}>
-        继续下载
+        {/* One that is not coming in now is kept as it is, not set going. */}
+        {coming ? '继续下载' : '保留'}
       </button>
     </>
   )

@@ -19,7 +19,7 @@ import type { Kernels } from './kernels'
 import type { Pairing } from './pairing'
 import type { People } from './people'
 import type { ProjectIndex } from './projects'
-import type { GatewayHandlers, GatewayStreams } from './rpc'
+import type { Caller, GatewayHandlers, GatewayStreams } from './rpc'
 import type { Settings } from './settings'
 import type { GatewayWorker } from './worker'
 import type { SharingCall } from './sharing'
@@ -120,6 +120,8 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
     if (account?.role !== 'member' || !account.archived) throw new KernelError('not-found', NO_MEMBER)
     return { account, archived: account.archived }
   }
+  /** The accounts being disabled, whose devices' revocations `disable` tells of once itself. */
+  const disabling = new Set<string>()
   /**
    * Disables `account` and ends what they have under way: their devices are signed out and their agent tokens revoked,
    * which closes their pages and agents' streams, and every project's kernel cancels their questions, agent turns and
@@ -127,12 +129,19 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
    */
   const disable = async (account: Account) => {
     if (!account.disabled) await accounts.set(account, { disabled: true })
-    for (const device of devices.of(account.id)) await devices.revoke(device.id)
+    // The pages hear of it once, once the devices are signed out, rather than once for each device as well; whatever
+    // fails after, such as a worker that cannot be reached, they have heard it all the same.
+    disabling.add(account.id)
+    try {
+      for (const device of devices.of(account.id)) await devices.revoke(device.id)
+    } finally {
+      disabling.delete(account.id)
+      changed(account.id)
+    }
     // Enabled again, they make new ones, as their devices sign in with a new invite.
     for (const token of o.agentTokens.of(account.id)) await o.agentTokens.revoke(token.id)
     o.kernels.tell({ type: 'cancelAccount', account: account.id })
     await o.worker.call('cancelAccount', [account.id])
-    changed(account.id)
   }
   /** Measures again each person's folder whose measure is an hour old. */
   const measure = () =>
@@ -151,13 +160,21 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       }),
     )
   const everyone = () => accounts.list().map(member)
+  // A device signed out hears none of this, whichever listener to its revocation runs first: the one that closes its
+  // streams, or the one here that tells the pages.
+  const signedIn = (caller: Caller) => devices.get(caller.device.id) !== undefined
   /** Tells `account`'s pages their devices, and the owner's pages everyone's. */
   const changed = (account: string) => {
     streams.emit('devices', (caller) =>
-      caller.account.id === account ? devices.of(account).map((d) => deviceInfo(d, caller.device.id)) : undefined,
+      caller.account.id === account && signedIn(caller) ? devices.of(account).map((d) => deviceInfo(d, caller.device.id)) : undefined,
     )
-    streams.emit('members', everyone)
+    streams.emit('members', (caller) => (signedIn(caller) ? everyone() : undefined))
   }
+  // Devices come and go where no handler here sees it: signed in by an invite, or signed out again by a pairing given up.
+  devices.onAdd((device) => changed(device.account))
+  devices.onRevoke((_, account) => {
+    if (!disabling.has(account)) changed(account)
+  })
   const invite = async (account: Account): Promise<InviteInfo> => {
     const { id, code, expiresAt } = await invites.create(account.id)
     const origin = o.origin()
@@ -168,16 +185,12 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
     me: ({ account: { id, name, role } }) => ({ account: { id, name }, role, server: o.name }),
     'devices.list': ({ account, device }) => devices.of(account.id).map((d) => deviceInfo(d, device.id)),
     'devices.pairStart': ({ account }) => pairing.start(account.id),
-    'devices.approve': async (id, { account }) => {
-      await pairing.approve(account.id, id)
-      changed(account.id)
-    },
+    'devices.approve': (id, { account }) => pairing.approve(account.id, id),
     'devices.reject': (id, { account }) => pairing.reject(account.id, id),
     'devices.remove': async (id, { account }) => {
       // Another person's device is no business of this call; it says no more than that there is none.
       if (devices.get(id)?.account !== account.id) throw new KernelError('not-found', NO_DEVICE)
       await devices.revoke(id)
-      changed(account.id)
     },
     'members.list': async () => {
       await measure()
@@ -208,7 +221,6 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       if (!device) throw new KernelError('not-found', NO_DEVICE)
       await devices.revoke(id)
       o.log(`signed out the device ${id} of ${device.account}`)
-      changed(device.account)
     },
     'members.disable': async (id) => {
       await disable(memberOf(id))

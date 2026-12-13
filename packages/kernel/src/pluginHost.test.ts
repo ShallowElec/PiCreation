@@ -430,6 +430,23 @@ export function activate(context) {
     await expect.poll(() => said, { timeout: 10_000 }).toEqual([JSON.stringify(gpu)])
   })
 
+  it('passes on the level a plugin logs at, debug as well, and one it does not know as info', async () => {
+    const lines: string[][] = []
+    const source = `export function activate(context) {
+  for (const level of ['debug', 'info', 'warn', 'error', 'loud']) context.log(level, level)
+}`
+    await start(source, events({ log: (from, level, line) => from === 'test.c' && lines.push([level, line]) }))
+    await expect
+      .poll(() => lines, { timeout: 10_000 })
+      .toEqual([
+        ['debug', 'debug'],
+        ['info', 'info'],
+        ['warn', 'warn'],
+        ['error', 'error'],
+        ['info', 'loud'],
+      ])
+  })
+
   it('answers a failed api request with its error, which the plugin judges, and notes it as the kernel’s, not the plugin’s', async () => {
     const lines: string[][] = []
     const source = `export async function activate(context) {

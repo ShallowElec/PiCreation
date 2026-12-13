@@ -1,14 +1,18 @@
 /**
  * 我的设备, on a server: the person's own devices signed in to it, this one marked, each of which they can sign out; and
  * a code for adding another, which the new device types at the server's address under 我已有账号, or a desktop app
- * with that address in 连接服务器, and which a page of theirs then lets in (`joinAsk`). The server's owner sees everyone's devices in 成员 instead.
+ * with that address in 连接服务器, and which a page of theirs then lets in (`joinAsk`), this one beside the code while it
+ * waits. The server's owner sees everyone's devices in 成员 instead.
  */
 import { useEffect, useState, type ComponentType } from 'react'
 import type { DeviceInfo, DeviceKind } from '@picreation/kernel/shared/gateway'
 import * as act from '../../actions'
+import { AskCard, useClaimAsks } from '../../ask/AskCard'
+import { isJoin } from '../../ask/asks'
 import { gateway, onGateway, onGatewayOpen, selfSigned } from '../../gateway'
 import { signOut } from '../../shell'
 import { Globe, IconButton, Monitor, Plugin, Revoke } from '../../icons'
+import type { Store } from '../../store'
 import { Chip, Stat } from '../../ui/labels'
 import { PairCode } from './Remote'
 import { Foot, Group, Row, timeLeft } from './primitives'
@@ -20,7 +24,7 @@ const KINDS: Record<DeviceKind, { name: string; Icon: ComponentType }> = {
   extension: { name: '浏览器扩展', Icon: Plugin },
 }
 
-export function Devices() {
+export function Devices({ store }: { store: Store }) {
   const [devices, setDevices] = useState<DeviceInfo[] | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   useEffect(() => {
@@ -81,19 +85,25 @@ export function Devices() {
           })}
         </ul>
       </Group>
-      <AddDevice count={devices.length} />
+      <AddDevice store={store} count={devices.length} />
       <Foot text="移除后，该设备立即退出，要再次加入需重新配对；移除本设备会让这个页面退出。">{null}</Foot>
     </>
   )
 }
 
 /**
- * 添加设备: a six-digit code while it waits to be typed, with the time it has left, and beside it the fingerprint of a
- * certificate the server made itself, which a desktop app checks and pins as an invite's. It goes once it lapses, or
- * once a device more than when it was made is signed in, as one that used it is.
+ * 添加设备: a six-digit code while it waits to be typed, with the time it has left, and beside it the fingerprints of a
+ * certificate the server made itself: its key's, which a desktop app checks and pins as an invite's, and the
+ * certificate's SHA-256, which a browser shows. The device that typed it asks to join right here. It goes once it
+ * lapses, or once a device more than when it was made is signed in, as one that used it is.
  */
-function AddDevice({ count }: { count: number }) {
-  const [code, setCode] = useState<{ code: string; expiresAt: number; count: number; spki: string | null } | null>(null)
+function AddDevice({ store, count }: { store: Store; count: number }) {
+  const [code, setCode] = useState<{
+    code: string
+    expiresAt: number
+    count: number
+    shown: { spki: string; certificate: string } | null
+  } | null>(null)
   const [now, setNow] = useState(Date.now)
   const left = code ? Math.max(0, code.expiresAt - now) : 0
   const waiting = code !== null && left > 0 && count <= code.count
@@ -105,7 +115,7 @@ function AddDevice({ count }: { count: number }) {
   const start = () =>
     void Promise.all([gateway['devices.pairStart'](), selfSigned()]).then(([made, shown]) => {
       setNow(Date.now())
-      setCode({ ...made, count, spki: shown?.spki ?? null })
+      setCode({ ...made, count, shown })
     }, act.failed)
   if (!waiting)
     return (
@@ -128,10 +138,15 @@ function AddDevice({ count }: { count: number }) {
         detail={
           <span className="library-facts">
             <PairCode code={code.code} />
-            {code.spki && (
-              <Stat label="证书指纹" mono>
-                {code.spki}
-              </Stat>
+            {code.shown && (
+              <>
+                <Stat label="桌面应用指纹" mono>
+                  {code.shown.spki}
+                </Stat>
+                <Stat label="浏览器 SHA-256 指纹" mono>
+                  {code.shown.certificate}
+                </Stat>
+              </>
             )}
           </span>
         }
@@ -140,6 +155,13 @@ function AddDevice({ count }: { count: number }) {
           重新生成
         </button>
       </Row>
+      <Join store={store} />
     </Group>
   )
+}
+
+/** A device asking to join, asked here while a code waits rather than in the corner, beside the code it typed. */
+function Join({ store }: { store: Store }) {
+  useClaimAsks(isJoin)
+  return <AskCard store={store} only={isJoin} />
 }

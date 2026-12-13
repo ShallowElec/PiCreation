@@ -296,6 +296,8 @@ export interface DownloadGroup {
   ended?: number
   /** The remote machine downloading it, by id, into its own library; absent for this machine's (`path` then too). */
   machine?: string
+  /** The model site's page it was asked for from, when it was. */
+  page?: string
 }
 
 export interface DownloadsState {

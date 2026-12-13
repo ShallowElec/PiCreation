@@ -63,6 +63,7 @@ import {
 import { Held, takeLock } from '../lock'
 import { writeAtomic } from '../project'
 import { CALLS, PROTOCOL } from '../shared/api'
+import { RESERVE } from '../shared/calls/machines'
 import type { IdleState } from '../shared/calls/worker'
 import { ROLES, type Scope } from '../shared/auth'
 import { SHELL_HEADER, UPLOAD_PART, type DeviceKind } from '../shared/gateway'
@@ -71,7 +72,7 @@ import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
 import { agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
-import { Disk, diskSpace, floorOf, type DiskSpace } from './disk'
+import { Disk, diskSpace, type DiskSpace } from './disk'
 import { INVITE_MS, Invites, SERVER_WINDOW_MS, type Refusal } from './invites'
 import { HaltRule, readGatewayFile } from './halt'
 import { Full, Kernels, type KernelState } from './kernels'
@@ -277,7 +278,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       entry: options.kernel,
       args: plugins,
       halt: halting?.haltAllowed === true,
-      floor: floorOf((await space(root)).total),
+      // The disk's floor (`Disk`), as the worker's jobs fill the same disk as everyone's uploads.
+      floor: RESERVE,
       log,
       started: () =>
         void rule
@@ -372,6 +374,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     /** With `--tls none`, the loopback address it listens on, once it does: where an SSH tunnel to it ends. */
     let loopback: string | undefined
     const inviteOrigin = () => publicOrigin ?? loopback
+    /** Ends what device or agent token `id` has open, as it is signed out or revoked. */
+    const close = (id: string) => {
+      for (const res of open.get(id) ?? []) res.destroy()
+    }
+    // Before the handlers listen to revocations too, so a device signed out is gone before anyone is told of it.
+    const stopRevoke = devices.onRevoke(close)
+    const stopAgentRevoke = agentTokens.onRevoke(close)
     const handlers = {
       ...memberHandlers({
         root,
@@ -410,12 +419,6 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const shareLinks = new ShareLinks({ projects, kernels, ...(options.web ? { web: options.web } : {}) })
     const uploads = new Uploads(root, now)
 
-    /** Ends what device or agent token `id` has open, as it is signed out or revoked. */
-    const close = (id: string) => {
-      for (const res of open.get(id) ?? []) res.destroy()
-    }
-    const stopRevoke = devices.onRevoke(close)
-    const stopAgentRevoke = agentTokens.onRevoke(close)
     const stopAgentNews = agentTokens.onChange((account) =>
       streams.emit('agentTokens', (c) =>
         c.account.id === account || c.account.role === 'owner' ? { account, tokens: agentTokens.of(account) } : undefined,
@@ -956,7 +959,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       log(`made the owner's account ${owner.id}`)
     } else if (newOwnerInvite) await invites.voidFor(owner.id)
     else owner = undefined
-    const certificate = shown ? [`  证书指纹（桌面应用核对）  ${shown.spki}`, `  证书 SHA-256（浏览器显示）  ${shown.certificate}`] : []
+    const certificate = shown ? [`  桌面应用指纹  ${shown.spki}`, `  浏览器 SHA-256 指纹  ${shown.certificate}`] : []
     if (owner) {
       const { id, code } = await invites.create(owner.id)
       const lines = [

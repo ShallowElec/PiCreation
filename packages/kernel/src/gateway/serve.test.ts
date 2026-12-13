@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { request } from 'node:http'
+import { request, ServerResponse } from 'node:http'
 import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { takeLock } from '../lock'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
@@ -722,6 +722,16 @@ describe("a server's members and their devices", () => {
       expect((await callGateway(url, cookie, call, ...args)).status).toBe(403)
   })
 
+  it('tells the owner’s pages that a member redeemed their invite, with the device it signed in', async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    const events = await gatewayEvents(url, owner)
+    const { invite } = (await callGateway(url, owner, 'members.invite', '小红')).body as { invite: { path: string; code: string } }
+    await events.next('members')
+    await redeem(new URL(invite.path, url).href, invite.code)
+    const red = (await events.next<{ name: string; invited?: number; devices: unknown[] }[]>('members')).find((m) => m.name === '小红')
+    expect([red?.invited, red?.devices.length]).toEqual([undefined, 1])
+  })
+
   it('lists each person as online while a page of theirs is open, with what their folder holds', async () => {
     const { url, cookie: owner } = await signedInOwner()
     const cookie = await member(url, owner, '小红')
@@ -861,6 +871,38 @@ describe("a server's members and their devices", () => {
     expect(await (await get(url, '/join', waiting)).text()).toContain('请求加入')
   })
 
+  it('lists no device for a join given up once approved, before its browser took the device', async () => {
+    const { url, cookie } = await signedInOwner()
+    const { waiting, join } = await joining(url, cookie)
+    const events = await gatewayEvents(url, cookie)
+    await callGateway(url, cookie, 'devices.approve', join.id)
+    expect(await events.next<unknown[]>('devices')).toHaveLength(2)
+    await fetch(new URL('/join?cancel', url), {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { cookie: waiting, origin: new URL(url).origin },
+    })
+    expect(await events.next<unknown[]>('devices')).toHaveLength(1)
+  })
+
+  it('sends a device removed from another nothing more before its stream ends, and the other its devices', async () => {
+    const { url, cookie: a } = await signedInOwner()
+    const { waiting, join } = await joining(url, a)
+    await callGateway(url, a, 'devices.approve', join.id)
+    const b = `picreation=${/picreation=(pd_[^;]+)/.exec((await get(url, '/join', waiting)).headers.get('set-cookie') ?? '')![1]}`
+    const [seenByA, seenByB] = [await gatewayEvents(url, a), await gatewayEvents(url, b)]
+    const listed = (await callGateway(url, a, 'devices.list')).body as { id: string; current?: true }[]
+    // Read as the gateway writes it: a write just before the stream is destroyed may never reach the other end.
+    const written = vi.spyOn(ServerResponse.prototype, 'write')
+    onTestFinished(() => written.mockRestore())
+    await callGateway(url, a, 'devices.remove', listed.find((d) => !d.current)!.id)
+    const toB = written.mock.contexts.flatMap((res, i) =>
+      (res as ServerResponse).req.headers.cookie === b ? [String(written.mock.calls[i]![0])] : [],
+    )
+    await expect(seenByB.next('devices')).rejects.toThrow()
+    expect([toB.filter((text) => text.startsWith('event:')), await seenByA.next<unknown[]>('devices')]).toEqual([[], [expect.anything()]])
+  })
+
   it('signs a join in only for the secret its browser holds, not for its code typed again', async () => {
     const { url, cookie } = await signedInOwner()
     const { code, waiting, join } = await joining(url, cookie)
@@ -947,11 +989,16 @@ describe('share links and the disk', () => {
     const upload = () =>
       fetch(new URL(`/p/${ids[0]}/assets`, url), { method: 'POST', headers: { cookie, 'x-picreation-client': 'tab-1' }, body: 'png' })
     expect((await upload()).status).toBe(200)
-    // The floor of a 1 TB disk is 5 % of it, 50 GB.
-    space = { free: 49e9, total: 1000e9 }
+    // The floor is 2 GiB, whatever the disk's size.
+    space = { free: 2 * 2 ** 30 - 1, total: 1000e9 }
     const refused = await upload()
     expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
-    expect((await callGateway(url, cookie, 'server.disk')).body).toEqual({ free: 49e9, total: 1000e9, floor: 50e9, low: true })
+    expect((await callGateway(url, cookie, 'server.disk')).body).toEqual({
+      free: 2 * 2 ** 30 - 1,
+      total: 1000e9,
+      floor: 2 * 2 ** 30,
+      low: true,
+    })
   })
 })
 
@@ -997,8 +1044,8 @@ describe('uploads in parts', () => {
     const { url, cookie } = await signedInOwner()
     const home = (await get(url, '/', cookie)).headers.get('location')!
     await echoed(url, home, cookie, PAGE)
-    // 10 bytes above the 50 GB floor of a 1 TB disk: room for either part, not for both.
-    space = { free: 50e9 + 10, total: 1000e9 }
+    // 10 bytes above the 2 GiB floor: room for either part, not for both.
+    space = { free: 2 * 2 ** 30 + 10, total: 1000e9 }
     const id = 'c'.repeat(32)
     expect((await putPart(url, cookie, id, 0, 2, `${home}assets`, 'part0;')).status).toBe(204)
     const last = await putPart(url, cookie, id, 1, 2, `${home}assets`, 'part1;')
@@ -1075,8 +1122,8 @@ describe("the server's worker", () => {
     await start()
     const args = await workerArgs()
     expect(args).toContain('--no-halt')
-    // The floor of a 1 TB disk is 5 % of it, 50 GB.
-    expect(args[args.indexOf('--disk-floor') + 1]).toBe('50000000000')
+    // The disk's floor, 2 GiB.
+    expect(args[args.indexOf('--disk-floor') + 1]).toBe(String(2 * 2 ** 30))
   })
 
   it("runs its worker and each project's kernel on the plugin catalog it is given", async () => {
@@ -1173,6 +1220,29 @@ describe('disabling and deleting a member', () => {
     // The kernels are told without an answer, so what a kernel heard is read once it has written it.
     const project = /^\/p\/([0-9a-f]{16})\/$/.exec(home)![1]!
     await vi.waitFor(async () => expect(await heard(project)).toContainEqual({ type: 'cancelAccount', account: id }))
+  })
+
+  it('tells the owner’s pages of a disabled member once, not once more for each device signed out', async () => {
+    const { url, owner, id } = await withMember()
+    const events = await gatewayEvents(url, owner)
+    await callGateway(url, owner, 'members.disable', id)
+    await callGateway(url, owner, 'members.enable', id)
+    // The second the owner's pages hear is already of 启用.
+    const told = [
+      await events.next<{ id: string; disabled: boolean }[]>('members'),
+      await events.next<{ id: string; disabled: boolean }[]>('members'),
+    ]
+    expect(told.map((list) => list.find((m) => m.id === id)?.disabled)).toEqual([true, false])
+  })
+
+  it('tells the owner’s pages of a disabled member signed out even when the worker cannot be reached', async () => {
+    const { url, owner, id } = await withMember()
+    await mkdir(join(root, 'worker'), { recursive: true })
+    await writeFile(join(root, 'worker', 'fail-calls'), 'cancelAccount')
+    const events = await gatewayEvents(url, owner)
+    expect((await callGateway(url, owner, 'members.disable', id)).status).not.toBe(200)
+    const told = await events.next<{ id: string; disabled: boolean; devices: unknown[] }[]>('members')
+    expect(told.find((m) => m.id === id)).toMatchObject({ disabled: true, devices: [] })
   })
 
   it.each(['members.disable', 'members.delete'])('refuses %s of the owner', async (call) => {

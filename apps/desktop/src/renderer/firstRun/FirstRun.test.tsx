@@ -251,6 +251,15 @@ it.each([
   expect(page.text().includes('下载在后台进行')).toBe(said)
 })
 
+it.each([
+  ['reads 下载中 while its own model downloads', 'https://huggingface.co/stabilityai/sdxl-turbo', true],
+  ['still offers 开始下载 while another model downloads', 'https://huggingface.co/other/model', false],
+])('the plan %s', async (_, page, own) => {
+  const map = mount(<FirstRun store={firstRun({ downloads: [{ id: 'a', state: 'running', page }] })} onFirstPicture={none} onDone={none} />)
+  await map.settle()
+  expect([map.text().includes('下载中'), map.said().includes('开始下载')]).toEqual([own, !own])
+})
+
 it('a pasted key is saved, and the map leaves asking the platform about it to the kernel', async () => {
   const save = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
   const check = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'unknown' })
@@ -389,17 +398,32 @@ it('更换密钥 puts the keys in the new key’s field, and Escape in the row k
   expect(page.text()).toContain('密钥有效')
 })
 
-it('a refused key’s open field offers 取消, not 更换密钥, and Escape drops what was typed and leaves the keys in the row', async () => {
+/** The map with the platform's saved key, which the platform refuses while the map shows, opening the field by itself. */
+async function refusedOnTheMap() {
   const store = firstRun({ platform: { missing: undefined, key: { state: 'unknown' } } })
   const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
   await page.settle()
-  // The platform refuses the key, which opens the field for another before anything is pressed.
   const { backend } = store.state
   const refused = { state: 'invalid' as const, reason: '平台说：密钥不存在' }
   await page.settle(() => store.set({ backend: { ...backend, backends: backend.backends.map((b) => ({ ...b, key: refused })) } }))
+  return page
+}
+
+it('a refused key’s field opens by itself without 取消 or 清除密钥, and opened again by 更换密钥 has 取消', async () => {
+  const page = await refusedOnTheMap()
+  const ends = () => page.said().filter((name) => ['取消', '清除密钥', '更换密钥'].includes(name))
+  const selfOpened = ends()
+  await page.type('云的API 密钥', 'sk-typo')
+  await page.click('取消')
+  await page.click('更换密钥')
+  expect({ selfOpened, replacing: ends() }).toEqual({ selfOpened: [], replacing: ['取消', '清除密钥'] })
+})
+
+it('a refused key’s open field offers 取消 once something is typed, and Escape drops it and leaves the keys in the row', async () => {
+  const page = await refusedOnTheMap()
   expect(page.said()).not.toContain('更换密钥')
   await page.type('云的API 密钥', 'sk-typo')
-  expect(page.said()).toContain('保存')
+  expect(page.said()).toEqual(expect.arrayContaining(['保存', '取消']))
   // On the field's 取消, as a key sent to a field goes through React's handling of old browsers' typing (`focusedFields`).
   await page.fire('keydown', '取消', { key: 'Escape' })
   expect(page.tagged('input').filter((i) => i['aria-label'] === '云的API 密钥' && i.value)).toEqual([])
@@ -460,6 +484,8 @@ it('says under a platform’s key field where to get a key, in the line its reas
   await page.settle()
   const lines = () => page.tagged('p').filter((p) => p.class?.includes('first-run-reason')).length
   expect([page.text().includes('平台说：密钥不存在'), lines()]).toEqual([true, 1])
+  // The field opened by itself offers 取消 once something is typed in it.
+  await page.type('云的API 密钥', 'sk-typo')
   await page.click('取消')
   await page.click('更换密钥')
   expect([page.text().includes(description), lines()]).toEqual([true, 1])
@@ -479,6 +505,63 @@ it.each([
 /** An engine whose library has one build, which its backend recommends. */
 const engineOf = (id: string, note: string) => ({
   library: { items: [{ id, kind: 'engine' as const, name: id, note, size: 31e6, state: 'available' as const, recommended: true }] },
+})
+
+/** An engine whose library recommends one build and one model for this machine, as MOSS's does beside an NVIDIA GPU. */
+const startOf = (commercial: boolean) => ({
+  name: 'MOSS',
+  library: {
+    items: [
+      {
+        id: 'cu13',
+        kind: 'engine' as const,
+        name: 'MOSS 引擎',
+        note: 'CUDA 13',
+        size: 4e8,
+        state: 'available' as const,
+        recommended: true,
+      },
+      {
+        id: 'moss-int8',
+        kind: 'model' as const,
+        name: 'MOSS-Image INT8',
+        size: 9e9,
+        state: 'available' as const,
+        recommended: true,
+        licence: { name: 'Some Licence', commercial },
+      },
+    ],
+  },
+})
+
+it('leads with the engine recommended for this machine and its model, with its licence, and downloads both', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const plan = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const page = mount(<FirstRun store={firstRun({ engines: [startOf(false)] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(['MOSS-Image INT8', '非商用', 'Some Licence', '9.4 GB', 'SDXL Turbo'].map((said) => page.text().includes(said))).toEqual([
+    true,
+    true,
+    true,
+    true,
+    false,
+  ])
+  await page.click('开始下载')
+  expect(call.mock.calls).toEqual([
+    ['download', ['cu13'], 'engine-0'],
+    ['download', ['moss-int8'], 'engine-0'],
+  ])
+  expect(plan).not.toHaveBeenCalled()
+})
+
+it('offers the plans beside the recommended start under 换一个方案, and one picked there starts', async () => {
+  const plan = vi.spyOn(api, 'startStarter').mockClear().mockResolvedValue(undefined)
+  const page = mount(<FirstRun store={firstRun({ engines: [startOf(true)] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('换一个方案')
+  await page.click(page.said().find((s) => s.startsWith('SDXL Turbo'))!)
+  await page.click('开始下载')
+  expect(plan.mock.calls).toEqual([['diffusers/sdxl-turbo']])
 })
 
 it('without an NVIDIA GPU offers to install an engine that runs here all the same', async () => {

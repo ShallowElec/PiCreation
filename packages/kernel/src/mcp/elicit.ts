@@ -45,6 +45,8 @@ function lines(detail: AskDetail): string[] {
   switch (detail.type) {
     case 'text':
       return [detail.text]
+    case 'fact':
+      return [`${detail.label}：${detail.value}`]
     case 'link':
       return [`${detail.label}：${detail.url}`]
     case 'steps':

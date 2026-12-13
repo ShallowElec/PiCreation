@@ -814,6 +814,7 @@ export class Machine {
         {
           id,
           name: `${b.name}（${this.#record.name}）`,
+          ownName: b.name,
           plugin: b.plugin,
           version: b.version,
           machine: this.id,

@@ -213,11 +213,40 @@ const envsOf = (b: Pick<BackendSummary, 'plugin'>, envs: Envs) => envs.filter((e
 const runsListed = (b: BackendSummary, envs: Envs) => !!b.cloud || b.machine !== undefined || installed(engineState(b, envsOf(b, envs)))
 
 /**
- * Whether `b` recommends a build of its engine for this machine, as 引擎与平台 and the first-run map offer it. One whose
- * plugin builds a Python environment is left out, as on the map: that plugin may recommend its release whatever the
- * machine.
+ * Whether `b` recommends a build of its engine for its machine. One whose plugin builds a Python environment is left
+ * out: that is PyTorch, gigabytes made for an NVIDIA GPU, and its plugin may recommend its release whatever the machine.
  */
-export const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
+const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
+
+/** The way to start making pictures recommended on a machine: an engine, its build and the model it starts with. */
+export interface LocalStart {
+  backend: BackendSummary
+  /** The build of its engine recommended for the machine. */
+  engine: LibraryItem
+  /** The image model its plugin recommends for the machine, with its licence where the plugin names one. */
+  model?: LibraryItem
+}
+
+/**
+ * The one start recommended on `machine` (this computer when undefined, as a backend's `machine` is): the first of its
+ * engines that recommends a build there and a model with it, or else the first that recommends a build alone. The
+ * 模型库 tags its model 推荐; with a model the first-run map and 引擎与平台 lead with it. A start without one gives way
+ * to a starter plan that fits, which the map leads with and 引擎与平台 with the plan's engine, so the three never name
+ * different engines. The engine plugins weigh the GPU in what they recommend, as MOSS recommends no build without an
+ * NVIDIA GPU it runs on and sd.cpp its model only where no starter plan fits the GPU.
+ */
+export function localStart(backends: readonly BackendSummary[], envs: Envs, machine?: string): LocalStart | undefined {
+  let alone: LocalStart | undefined
+  for (const backend of backends) {
+    if (backend.cloud || backend.machine !== machine || !recommends(backend, envs)) continue
+    const items = backend.library?.items ?? []
+    const engine = items.find((i) => i.kind === 'engine' && i.recommended)
+    const model = items.find((i) => i.kind === 'model' && i.recommended)
+    if (engine && model) return { backend, engine, model }
+    if (engine) alone ??= { backend, engine }
+  }
+  return alone
+}
 
 /** A platform's model: blocked only while no platform that offers it has a key that is good or not checked yet. */
 function platformStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>): ModelStanding {

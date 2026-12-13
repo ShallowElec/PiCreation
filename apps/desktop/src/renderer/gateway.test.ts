@@ -1,19 +1,23 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
+import { createElement } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { pageAsks, visibleAsks } from './ask/asks'
 import { client } from './bridge'
+import { mount } from './fakeDom'
 import { followGateway, gateway } from './gateway'
 import { Store } from './store'
-import type { ToastAction } from './toast'
+import { useToasts, type toast, type Toast } from './toast'
 
 /**
  * The gateway's one event stream as the page opened it: `send` delivers an event on a channel to it, `open` tells it
  * that it (re)connected.
  */
 const stream = vi.hoisted(() => {
-  // A page in a browser, which has no shell; the page's modules read the window at import.
-  vi.stubGlobal('window', {})
+  // A page in a browser, which has no shell; the page's modules read the window at import. React checks it for a
+  // focused iframe on each commit, and `act` warns unless told it runs in a test.
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const listeners = new Map<string, ((event: { data: string }) => void)[]>()
   vi.stubGlobal(
     'EventSource',
@@ -34,8 +38,12 @@ const stream = vi.hoisted(() => {
   }
 })
 
-const toasted = vi.hoisted(() => vi.fn<(text: string, ms?: number, action?: ToastAction) => void>())
-vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: toasted }))
+// Each toast is shown as well, for what the page lists.
+const toasted = vi.hoisted(() => vi.fn<typeof toast>())
+vi.mock(import('./toast'), async (original) => {
+  const real = await original()
+  return { ...real, toast: toasted.mockImplementation(real.toast) }
+})
 
 afterEach(() => {
   vi.useRealTimers()
@@ -107,4 +115,17 @@ it('says an agent token made on another device of the person’s, with 查看 le
   expect(text).toBe('新令牌已创建：「Claude Code」，来自「书房的电脑」；不是本人创建的请撤销')
   action?.run()
   expect(store.state.place).toMatchObject({ place: 'settings', section: 'external-agents' })
+})
+
+it('keeps saying an agent token was made on another device until the person closes it', async () => {
+  const seen: { toasts: Toast[] } = { toasts: [] }
+  function Seen() {
+    seen.toasts = useToasts()
+    return null
+  }
+  const shown = mount(createElement(Seen))
+  await page()
+  await shown.settle(() => stream.send('agentTokenMade', { name: 'Cursor', device: '书房的电脑' }))
+  await shown.settle(() => vi.advanceTimersByTime(60_000))
+  expect(seen.toasts.map((t) => t.text)).toContain('新令牌已创建：「Cursor」，来自「书房的电脑」；不是本人创建的请撤销')
 })

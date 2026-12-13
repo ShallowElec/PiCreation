@@ -61,7 +61,7 @@ export class Logs {
     const entry: LogEntry = { seq: ++this.#seq, time: Date.now(), source, level, message }
     this.#entries.push(entry)
     if (this.#entries.length > this.#keep) this.#entries.shift()
-    if (level !== 'info') this.#unseen += 1
+    if (level === 'warn' || level === 'error') this.#unseen += 1
     const line = `[${source}] ${message}`
     if (level === 'error') console.error(line)
     else if (level === 'warn') console.warn(line)

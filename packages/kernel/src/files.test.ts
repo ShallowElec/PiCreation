@@ -42,6 +42,15 @@ describe('listFolder', () => {
     ])
   })
 
+  it("leaves out the vault, its key and the preferences the server keeps at the top of a person's folder", async () => {
+    const own = join(dir, 'people', 'a')
+    await mkdir(join(own, 'vault'), { recursive: true })
+    await mkdir(join(own, 'projects'))
+    await writeFile(join(own, 'vault.key'), '')
+    await writeFile(join(own, 'prefs.json'), '{}')
+    expect((await listFolder(own, own)).entries.map((e) => e.name)).toEqual(['projects'])
+  })
+
   it('lists any folder the user can read, also outside the projects', async () => {
     expect((await listFolder('/')).trail).toEqual([{ name: '根目录', path: '/' }])
   })

@@ -356,7 +356,7 @@ function InviteField({ text, busy, onChange }: { text: string; busy: boolean; on
         className="ui-mono"
         rows={4}
         value={text}
-        placeholder={'https://服务器地址/i/…  或  https://服务器地址\n邀请码或配对码  123456\n证书指纹  ABCD-…'}
+        placeholder={'https://服务器地址/i/…  或  https://服务器地址\n邀请码或配对码  123456\n桌面应用指纹  ABCD-…'}
         spellCheck={false}
         disabled={busy}
         onChange={(e) => onChange(e.target.value)}
@@ -479,7 +479,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
           </Go>
         ) : (
           <Go why={target ? undefined : (parseError ?? '先填写 SSH 登录命令')} busy={busy} onClick={() => target && read(target)}>
-            {busy ? '正在读取…' : '读取主机指纹'}
+            {busy ? '读取中' : '读取主机指纹'}
           </Go>
         )}
       </div>
@@ -533,7 +533,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
       )}
       {asked?.state === 'mismatch' && (
         <>
-          <Problem text="证书指纹与粘贴的不一致，未连接。请重新核对指纹。" />
+          <Problem text="桌面应用指纹与粘贴的不一致，未连接。请重新核对指纹。" />
           <span className="engine-chips">
             <Stat label="粘贴的指纹" mono>
               {asked.expected}

@@ -6,6 +6,7 @@
 import { useState } from 'react'
 import type { BackendSummary, ComponentInfo, Contribution } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import { localStart, type LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, type Tone } from '../../ui/labels'
@@ -13,7 +14,7 @@ import { Meter } from '../../ui/meters'
 import { EnvRows } from './EnvRows'
 import { bytes, Foot, Group } from './primitives'
 
-type Engine = Pick<BackendSummary, 'id' | 'plugin' | 'name'>
+type Engine = Pick<BackendSummary, 'id' | 'plugin' | 'name' | 'ownName' | 'machine'>
 
 /**
  * How a shared runtime stands, as its row's state: its dot, its word, and in the tip what the word is too short to say.
@@ -43,14 +44,31 @@ function lookOf(c: ComponentInfo): { tone: Tone; word: string; tip?: string } | 
  * one's, or on a server's page the server's, which its kernel lists as `<id>@server` and acts on there.
  */
 export function useOwnEngines(store: Store): BackendSummary[] {
-  const machine = useStore(store, (s) => (s.server ? SERVER_MACHINE : undefined))
+  const machine = useOwnMachine(store)
   return useStore(store, (s) => s.backend.backends).filter((b) => !b.cloud && b.machine === machine)
 }
 
-/** Whether engine `b` uses runtime `c`: its plugin provides it, or its manifest names it among the backend's runtimes. */
+/** The machine whose engines the page shows as its own: on a server's page, the server. */
+const useOwnMachine = (store: Store) => useStore(store, (s) => (s.server ? SERVER_MACHINE : undefined))
+
+/** The start recommended on the machine whose engines the page shows (`localStart`). */
+export function useOwnStart(store: Store): LocalStart | undefined {
+  const machine = useOwnMachine(store)
+  return localStart(
+    useStore(store, (s) => s.backend.backends),
+    useStore(store, (s) => s.envs),
+    machine,
+  )
+}
+
+/**
+ * Whether engine `b` uses runtime `c`: its plugin provides it, or its manifest names it among the backend's runtimes. A
+ * machine's engine, such as the server's, is listed as `<id>@<machine>`, and its manifest names it by its id alone.
+ */
 export function uses(entries: readonly Contribution[], b: Engine, c: ComponentInfo): boolean {
   if (c.owner === b.plugin) return true
-  const declared = entries.find((e): e is Contribution<'backends'> => e.kind === 'backends' && e.plugin === b.plugin && e.id === b.id)
+  const id = b.machine === undefined ? b.id : b.id.slice(0, -`@${b.machine}`.length)
+  const declared = entries.find((e): e is Contribution<'backends'> => e.kind === 'backends' && e.plugin === b.plugin && e.id === id)
   return declared?.data.components?.includes(c.id) ?? false
 }
 
@@ -166,7 +184,7 @@ export function EngineRuntimes({ store, b }: { store: Store; b: Engine }) {
   const components = useStore(store, (s) => s.components)
   const envs = useStore(store, (s) => s.envs).filter((e) => e.plugin === b.plugin)
   const engines = useOwnEngines(store)
-  const others = (c: ComponentInfo) => engines.filter((o) => o.id !== b.id && uses(entries, o, c)).map((o) => o.name)
+  const others = (c: ComponentInfo) => engines.filter((o) => o.id !== b.id && uses(entries, o, c)).map((o) => o.ownName ?? o.name)
   return (
     <Group title="运行环境" note="优先用本机已装的版本，缺少时才下载；几个引擎共用的只下载一份。">
       <ul className="library">

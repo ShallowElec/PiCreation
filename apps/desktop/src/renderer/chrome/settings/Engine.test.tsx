@@ -182,6 +182,15 @@ it.each<[string, Partial<CredentialInfo>, { name: string; href: string }[]]>([
   expect(shown.links()).toEqual(links)
 })
 
+it.each<[string, BackendSummary['key'], number]>([
+  ['links to the platform’s key page where the platform refused it', { state: 'invalid', reason: 'API 密钥无效' }, 1],
+  ['has no such link where the platform took it', { state: 'valid' }, 0],
+])('a platform card with a saved key %s', (_, key, links) => {
+  const getKeyUrl = 'https://acme.example/keys'
+  const shown = place({ cloud: true, ready: true, key }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: true, getKeyUrl }])
+  expect(shown.links().filter((l) => l.name === '获取密钥' && l.href === getKeyUrl)).toHaveLength(links)
+})
+
 it('a pasted key is saved, and the card shows the check the kernel then makes, asking the platform no second time', async () => {
   const saved = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
   const checked = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'valid', balance: { amount: 1, currency: 'USD' } })
@@ -209,6 +218,33 @@ it('the owner’s page on a server lists the server’s engines under 服务器�
     false,
     false,
   ])
+})
+
+it('a server’s engine under 服务器引擎 is titled by its own name and lists the runtimes its manifest names', async () => {
+  const store = placeStore({ id: 'moss@server', name: 'MOSS（服务器）', ownName: 'MOSS', machine: 'server', ready: true }, [])
+  store.set({
+    server: { name: '书房', role: 'owner' },
+    serverState: { online: true, view: null },
+    // The server's kernel runs none of the worker's plugins, so their declarations are there turned off.
+    contributions: {
+      entries: [
+        {
+          plugin: 'acme.engine',
+          version: '1',
+          enabled: false,
+          builtIn: true,
+          kind: 'backends',
+          id: 'moss',
+          data: { name: 'MOSS', components: ['shared-lib'] },
+        },
+      ],
+    },
+    components: [{ id: 'shared-lib', owner: 'picreation.app', name: '共用库', purpose: '用途', state: 'installed' }],
+  })
+  const shown = mount(<Engines store={store} />)
+  expect([shown.text().includes('MOSS（服务器）'), shown.text().includes('其他运行环境')]).toEqual([false, false])
+  await shown.click('运行环境')
+  expect(shown.text().split('共用库').length - 1).toBe(1)
 })
 
 it('a member’s page shows the cloud platforms only, with a key field for those that are theirs to key', () => {
@@ -542,6 +578,95 @@ it.each<[string, LibraryItem['state'], boolean[]]>([
   ])
 })
 
+it('where the recommended start has no model, the engine of a starter plan leads, as the plan leads the first-run map', () => {
+  const store = placeStore({}, [])
+  store.set({
+    backend: {
+      models: [],
+      runsOn: {},
+      backends: [
+        // As on a GTX 1060 6 GB: sd.cpp recommends its CUDA build and keeps its model back.
+        {
+          id: 'sdcpp',
+          name: 'sd.cpp',
+          plugin: 'sdcpp',
+          ready: false,
+          offers: {},
+          library: {
+            items: [
+              { id: 'engine:cuda12', kind: 'engine', name: 'cuda12', state: 'available', recommended: true },
+              { id: 'sd15', kind: 'model', name: 'SD 1.5', state: 'available' },
+            ],
+          },
+        },
+        { id: 'diffusers', name: 'Diffusers', plugin: 'diffusers', ready: false, offers: {} },
+      ],
+    } as unknown as Store['state']['backend'],
+    envs: [{ plugin: 'diffusers', id: 'diffusers', name: '运行环境', state: 'absent', previous: false, bytes: 26e8 }],
+    contributions: {
+      entries: [
+        {
+          plugin: 'diffusers',
+          version: '1.0.0',
+          enabled: true,
+          builtIn: true,
+          kind: 'starterPlans',
+          id: 'sd15',
+          data: {
+            id: 'sd15',
+            name: 'Stable Diffusion 1.5',
+            backend: 'diffusers',
+            env: 'diffusers',
+            page: 'https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5',
+            vramGb: 6,
+            licence: { id: 'LicenseRef-CreativeML-OpenRAIL-M', name: 'CreativeML OpenRAIL-M', commercial: true },
+          },
+        },
+      ],
+    } as unknown as Store['state']['contributions'],
+  })
+  const shown = mount(<Engines store={store} />)
+  const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
+  expect([shown.text().indexOf('Diffusers') < shown.text().indexOf('sd.cpp'), installs.map((c) => c.includes('primary'))]).toEqual([
+    true,
+    [true, false],
+  ])
+})
+
+it('once the recommended start’s engine is installed, no other engine’s 安装 is the next step', () => {
+  const store = placeStore({}, [])
+  const build = (id: string, state: LibraryItem['state']): LibraryItem => ({ id, kind: 'engine', name: id, state, recommended: true })
+  store.set({
+    backend: {
+      models: [],
+      runsOn: {},
+      backends: [
+        {
+          id: 'moss',
+          name: 'MOSS',
+          plugin: 'moss',
+          ready: false,
+          noModels: true,
+          offers: {},
+          library: { items: [build('engine:cu13', 'installed')] },
+        },
+        {
+          id: 'sdcpp',
+          name: 'sd.cpp',
+          plugin: 'sdcpp',
+          ready: false,
+          offers: {},
+          library: { items: [build('engine:vulkan', 'available')] },
+        },
+      ],
+    } as unknown as Store['state']['backend'],
+    envs: [],
+  })
+  const shown = mount(<Engines store={store} />)
+  const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
+  expect(installs.filter((c) => c.includes('primary'))).toEqual([])
+})
+
 /** The place with one cloud platform that runs two models, its key saved and standing as `b` says. */
 const platformWith = (b: Partial<BackendSummary>) =>
   place({ cloud: true, modelCount: 2, ...b }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: true }])
@@ -554,7 +679,7 @@ it.each<[string, Partial<BackendSummary>]>([
 })
 
 it('a platform whose catalog the kernel refused says why under 不支持, and neither 未验证 nor what it could run', () => {
-  const problem = '模型「X」的质量「fast」没有对应的级别：插件要在 levels 里把它对应到 极速、标准、高 或 最高'
+  const problem = '模型「X」的质量「fast」无法识别：需要更新插件'
   const shown = platformWith({ ready: false, problem, modelCount: 0, key: { state: 'unknown' } })
   const tips = shown.tagged('span').map((a) => a['data-tip'])
   expect({
