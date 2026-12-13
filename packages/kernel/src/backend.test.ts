@@ -1579,6 +1579,14 @@ describe('Backends', () => {
       expect(check).toHaveBeenCalledTimes(1)
     })
 
+    it('takes as long as all the tiles of a redraw past the model’s limit, drawn one after another', async () => {
+      const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }
+      const backends = editing({ check: async () => ({ ok: true, seconds: 2 }) }, undefined, { limits })
+      // 3 by 3 tiles of 64, as above.
+      const result = await backends.checkRedraw({ ...recipe, model: 'm' }, OWNER, { width: 128, height: 128 }, null)
+      expect(result.seconds).toBe(18)
+    })
+
     it('costs a redraw through the box of a mask not written yet as one through that mask', async () => {
       const check = vi.fn(async () => ({ ok: true, cost: { amount: 0.1, currency: 'USD' } }))
       const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }

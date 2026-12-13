@@ -5,8 +5,10 @@ import { useEffect, useState } from 'react'
 import type * as act from '../../actions'
 import { api } from '../../bridge'
 import { modelName } from '../../labels'
+import { useEditSteps } from '../../registry'
 import { useStore, type Store } from '../../store'
-import { stepChecksKey } from '../EditLayer'
+import { BLOCKED } from '../../ui/labels'
+import { blockerWords, stepChecksKey } from '../EditLayer'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
 export interface ModelCheck {
@@ -118,36 +120,58 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
   return result
 }
 
+/** What a picture's run button runs of its edit steps after making it: what they take and cost, and where they stop. */
+export interface StepsEstimate {
+  costs: Cost[]
+  seconds?: number
+  /** The first step that cannot run, by its name, and why, as its card says it: the run stops there. */
+  stop?: { name: string; tip: string }
+}
+
+const NO_STEPS: StepsEstimate = { costs: [] }
+
 /**
- * What picture `id`'s edit steps that are on would cost when its run button makes it again, which runs them after it
- * (`Session.generate`): what `checkSteps` says, up to the first that cannot run, as the kernel weighs them for the
- * budget. They are checked from the picture they read now, which the new one replaces; none while no step is on. A
- * check that fails adds nothing, as in the kernel's estimate: the run reports what goes wrong.
+ * What picture `id`'s edit steps that are on would take and cost when its run button makes it again, which runs them
+ * after it (`Session.generate`): what `checkSteps` says, up to the first that cannot run, as the kernel runs and weighs
+ * them, and that step, where the run stops. They are checked from the picture they read now, which the new one
+ * replaces; none while no step is on. A check that fails adds nothing, as in the kernel's estimate: the run reports
+ * what goes wrong.
  */
-export function useStepsCost(store: Store, id: string): Cost[] {
+export function useStepsCost(store: Store, id: string): StepsEstimate {
+  const kinds = useEditSteps(store)
   const key = useStore(store, (s) => {
     const p = readImage(s.doc.nodes[id])
     return p?.steps.some((step) => step.on) ? stepChecksKey(p, s.backend) : null
   })
-  const [costs, setCosts] = useState<Cost[]>([])
+  const [estimate, setEstimate] = useState<StepsEstimate>(NO_STEPS)
   useEffect(() => {
     if (key === null) return
     let live = true
     const timer = setTimeout(() => {
-      const on = new Set(readImage(store.state.doc.nodes[id])?.steps.flatMap((step) => (step.on ? [step.id] : [])))
+      const on = readImage(store.state.doc.nodes[id])?.steps.filter((step) => step.on) ?? []
       void api.checkSteps(id).then(
         (checks) => {
-          const run = checks.filter((c) => on.has(c.id))
+          const run = checks.filter((c) => on.some((step) => step.id === c.id))
           const until = run.findIndex((c) => c.blocker !== undefined)
-          if (live) setCosts(sumCosts((until < 0 ? run : run.slice(0, until)).flatMap((c) => c.costs)))
+          const ran = until < 0 ? run : run.slice(0, until)
+          const timed = ran.flatMap((c) => c.seconds ?? [])
+          const blocked = run[until]
+          const words = blockerWords(blocked)
+          const kind = on.find((step) => step.id === blocked?.id)?.kind ?? ''
+          if (live)
+            setEstimate({
+              costs: sumCosts(ran.flatMap((c) => c.costs)),
+              ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+              ...(words ? { stop: { name: kinds.get(kind)?.data.name ?? BLOCKED.uninstalled, tip: words.tip } } : {}),
+            })
         },
-        () => live && setCosts([]),
+        () => live && setEstimate(NO_STEPS),
       )
     }, CHECK_AFTER_MS)
     return () => {
       live = false
       clearTimeout(timer)
     }
-  }, [store, id, key])
-  return key === null ? [] : costs
+  }, [store, id, key, kinds])
+  return key === null ? NO_STEPS : estimate
 }

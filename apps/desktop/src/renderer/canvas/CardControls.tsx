@@ -875,9 +875,13 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
   const making = blocked || needs || silent || refusal || !check ? null : checked(check, recipe.count)
-  // A run makes the picture and then runs its edit steps that are on, so it costs both.
-  const estimated = making && { ...making, costs: sumCosts([...making.costs, ...steps]) }
-  return { blocked, needs, refusal, estimated }
+  // A run makes the picture and then runs its edit steps that are on, up to the first that cannot run, so it takes and
+  // costs both.
+  const estimated = making && {
+    ...(making.seconds === undefined ? {} : { seconds: making.seconds + (steps.seconds ?? 0) }),
+    costs: sumCosts([...making.costs, ...steps.costs]),
+  }
+  return { blocked, needs, refusal, estimated, stop: steps.stop }
 }
 
 /**
@@ -1247,13 +1251,15 @@ function RunButton({
   said: ReturnType<typeof useRunGo>
   lacksApart?: boolean
 }) {
-  const { blocked, needs, refusal, estimated, label, estimate } = said
+  const { blocked, needs, refusal, estimated, stop, label, estimate } = said
   const own = useState(false)
   const shown = needing ?? own
   const key = useKeyOf(store)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
-  const tip = blocked?.reason ?? lacking ?? refusal ?? `${label}${estimateTip(estimated)} ${key('run')}`
+  // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
+  const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
+  const tip = blocked?.reason ?? lacking ?? refusal ?? `${label}${estimateTip(estimated)}${stops} ${key('run')}`
   return busy ? null : (
     <span className={`card2d-go${blocked || needs ? ' blocked' : ''}`}>
       <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={needs ? () => shown[1](true) : go}>

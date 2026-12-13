@@ -750,9 +750,6 @@ export class Session {
       const chain = this.#staleChain(kept.job.node)
       // Sound has no edit steps, and a picture with none on has nothing more to run.
       if (typeof chain === 'string' || !chain.steps.length) return
-      // A run of steps from here, not only once the first step is ready: the budget gate weighs a run by its kind, and an
-      // estimate of making the pictures would count them again now that they are stored.
-      progress({ fraction: 0, step: { index: 0, count: chain.steps.length } })
       const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
       await this.#runChain(kept.job.node, kept.origin, chain, unpaid(weighed, paid), signal, progress)
     }
@@ -865,9 +862,19 @@ export class Session {
     // The step a failure stops on: the first not stored yet, reading what the one before it made.
     let at = 0
     let read = input.asset
+    const job = this.#stepJob(node, p, input, steps)
     try {
+      // A run of steps from here, before its check, which may wait on an engine or the network: the budget gate weighs a
+      // run by its kind, and an estimate of making the pictures would count them again now that they are stored.
+      progress({ fraction: 0, step: { index: 0, count: steps.length } })
+      // Checked once, from the picture it starts on, the chain runs the steps before the first that cannot run and
+      // counts only those, as the edit view's 运行 N 个步骤 does; it then fails on that step, with its reason.
+      const checks = await this.#backends.steps.check(origin?.account === undefined ? job : { ...job, account: origin.account })
+      const stop = checks.findIndex((c) => c.blocker !== undefined)
+      const runnable = stop < 0 ? steps : steps.slice(0, stop)
+      if (runnable.length && runnable.length !== steps.length) progress({ fraction: 0, step: { index: 0, count: runnable.length } })
       await this.#backends.steps.run(
-        { ...this.#stepJob(node, p, input, steps), input },
+        { ...job, steps: runnable, input },
         {
           signal,
           progress,
@@ -899,6 +906,8 @@ export class Session {
           },
         },
       )
+      const blocker = checks[stop]?.blocker
+      if (blocker !== undefined) throw new Error(blocker)
     } catch (error) {
       const failed = steps[at]
       if (!failed) throw error
