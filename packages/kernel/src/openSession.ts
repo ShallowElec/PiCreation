@@ -7,6 +7,7 @@ import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
 import { Project } from './project'
+import { laneAt } from './runs'
 import { Session } from './session'
 import { readImage } from './shared/image'
 import { newPictureRecipe } from './shared/standing'
@@ -33,18 +34,25 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
   const { backends, formats, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
+  /**
+   * Model `id` as `account` sees it, with the backend it runs on first; a run kept from before its model's id changed
+   * names it by the id it had.
+   */
+  const placed = (id: string, account: string | undefined) => {
+    const info = backends.info(account)
+    const now = backends.current('model', id) ?? id
+    const model = info.models.find((m) => m.id === now)
+    return model && { model, backend: info.backends.find((b) => b.id === model.backend) }
+  }
   const session: Session = new Session(
     project,
     {
       runner: (assetPath) =>
         gpuRunner(backends.runner(assetPath), {
           model: (id, account) => {
-            const info = backends.info(account)
-            // A run kept from before its model's id changed names it by the id it had.
-            const now = backends.current('model', id) ?? id
-            const model = info.models.find((m) => m.id === now)
-            if (!model) return undefined
-            const backend = info.backends.find((b) => b.id === model.backend)
+            const found = placed(id, account)
+            if (!found) return undefined
+            const { model, backend } = found
             return {
               cloud: !!backend?.cloud,
               ...(backend?.machine ? { machine: backend.machine } : {}),
@@ -59,6 +67,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       check: (job, assetPath) => backends.check(job, assetPath),
       priced: (job) => backends.priced(job),
       blocked: (recipe, account) => backends.blocked(recipe, account),
+      laneOf: (model, account) => laneAt(placed(model, account)?.backend),
       steps: parts.steps,
       // A selection answers the page's call; nothing cancels it, and it reports no progress.
       task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),

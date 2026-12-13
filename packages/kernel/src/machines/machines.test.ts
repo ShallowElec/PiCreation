@@ -37,6 +37,7 @@ import type { MachineCaller, MachineRecord } from './machine'
 import { Machines } from './machines'
 import { MachineModels } from './models'
 import { SshHome } from './ssh'
+import { LOCAL_LANE } from '../runs'
 
 const TOKEN = 'client-token'
 const MODEL = 'moss-image-sft'
@@ -523,6 +524,7 @@ it.each([
           check: (j, assetPath) => c.backends.check(j, assetPath),
           priced: (j) => c.backends.priced(j),
           blocked: (recipe, account) => c.backends.blocked(recipe, account),
+          laneOf: () => LOCAL_LANE,
           steps: { contribution: () => null, settingsProblem: () => null, check: async () => [], run: async () => undefined },
           task: () => Promise.reject(new Error('no task here')),
           checkTask: () => Promise.reject(new Error('no task here')),

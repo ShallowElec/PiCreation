@@ -20,6 +20,7 @@ import { Views } from '../views'
 import { Dispatcher, Plans } from './dispatcher'
 import { registerReadTools } from './read'
 import { ToolRegistry } from './registry'
+import { LOCAL_LANE } from '../runs'
 
 const unused = () => {
   throw new Error('not used by these tests')
@@ -29,6 +30,7 @@ const backends: SessionBackends = {
   check: unused,
   priced: () => false,
   blocked: () => null,
+  laneOf: () => LOCAL_LANE,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
