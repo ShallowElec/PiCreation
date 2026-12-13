@@ -372,12 +372,19 @@ const AFTER_FOLDER = String.raw`(?=$|[^A-Za-z0-9_.~/-]|[.!?]+(?:$|[^A-Za-z0-9_~/
 /** The same after the folder's trailing `/`, where text in another script would name a folder inside it. */
 const AFTER_SLASH = String.raw`(?=$|[^A-Za-z0-9_.~/\x7F-\uFFFF-]|[${WIDE_PUNCTUATION}]|[.!?]+(?:$|[^A-Za-z0-9_~/-]))`
 
+/** A character of a folder's or file's name in any script, short of CJK and full-width punctuation, which would join two paths. */
+const NAMED = String.raw`(?:[^${ENDS}:/${WIDE_PUNCTUATION}]|${INNER_COLON})`
+/** A character of a name in ASCII. */
+const ASCII_NAMED = String.raw`(?:[^${ENDS}:/\x7F-\uFFFF]|${INNER_COLON})`
+
 /**
  * A path in an engine's words: `/…`, `~/…` or `file:///…`, not inside a longer name or path and not the `//` of a URL.
- * Its folders may be named in any script, short of CJK and full-width punctuation, which would join two paths into
- * one; its last part is ASCII, so the words after it, as in `x.png失败`, are not taken for its name.
+ * Its folders may be named in any script; its last part is ASCII, so the words after it, as in `x.png失败`, are not
+ * taken for its name. A last part in another script, as in `/data/模型`, is left outside it (`withoutPaths`).
  */
-const PATH = String.raw`${PATH_START}(?:file://)?~?/(?!/)(?:(?:[^${ENDS}:${WIDE_PUNCTUATION}]|${INNER_COLON})*/)*(?:[^${ENDS}:\x7F-\uFFFF]|${INNER_COLON})*`
+const PATH = String.raw`${PATH_START}(?:file://)?~?/(?!/)(?:${NAMED}*/)*${ASCII_NAMED}*`
+/** Text in another script than ASCII, short of punctuation: a name, such as the last part of a path that ends before it. */
+const OTHER_SCRIPT = new RegExp(String.raw`^[^\x00-\x7F${WIDE_PUNCTUATION}]`)
 
 /** What stands for a path that is one of the folders itself, whose last part, such as the owner's user name, says too much. */
 const A_FOLDER = '<folder>'
@@ -399,16 +406,18 @@ export function withoutPaths(text: string, folders: readonly string[]): string {
   const named = known.reduce(
     (cut, folder) =>
       cut.replace(
-        new RegExp(`${PATH_START}${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:/+${AFTER_SLASH}|${AFTER_FOLDER})`, 'g'),
+        new RegExp(`${PATH_START}(?:file://)?${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:/+${AFTER_SLASH}|${AFTER_FOLDER})`, 'g'),
         A_FOLDER,
       ),
     text,
   )
-  return named.replace(new RegExp(PATH, 'g'), (run) => {
+  return named.replace(new RegExp(PATH, 'g'), (run: string, at: number) => {
     const [, path = run, after = ''] = /^(.*?)([.!?]*)$/.exec(run) ?? []
     const bare = path.replace(/^file:\/\//, '').replace(/\/+$/, '')
-    if (known.includes(bare)) return A_FOLDER + after
     const parts = bare.split('/').filter((part) => part !== '' && part !== '~')
+    // A path whose last part is in another script, as in `/data/模型`, ends at the `/` before it; that part stays.
+    if (run.endsWith('/') && parts.length > 0 && OTHER_SCRIPT.test(named.slice(at + run.length))) return ''
+    if (known.includes(bare)) return A_FOLDER + after
     return parts.length < 2 ? run : parts.at(-1) + after
   })
 }

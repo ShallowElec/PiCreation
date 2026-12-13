@@ -748,8 +748,18 @@ it.each([
   ['图生图/ControlNet 失败', '图生图/ControlNet 失败'],
   ['100%/s and loading 5 /s', '100%/s and loading 5 /s'],
   ['see http://[::1]/api/prompt', 'see http://[::1]/api/prompt'],
+  ['open file:///home/张三', 'open <folder>'],
+  ['open file:///home/josé', 'open <folder>'],
+  ['“file:///home/张三。”', '“<folder>。”'],
+  ['open file:///mnt/数据/模型', 'open 模型'],
+  ['cannot open /home/ann/模型/真人.safetensors', 'cannot open 真人.safetensors'],
+  ['cannot open /srv/ann/真人.png失败', 'cannot open 真人.png失败'],
+  ['cannot list /home/李四', 'cannot list 李四'],
+  ['cannot list /data/模型', 'cannot list 模型'],
+  ['加载/模型', '加载/模型'],
+  ['cannot list /home/ann/x.tar.gz', 'cannot list x.tar.gz'],
 ])('tells %j in an engine’s words as %j', (said, cut) => {
-  expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation', '/home/张三'])).toBe(cut)
+  expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation', '/home/张三', '/home/josé'])).toBe(cut)
 })
 
 it.each<[string, (plugin: string, temp: string) => string]>([
