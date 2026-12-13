@@ -6,7 +6,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { PipelineInfo } from '@picreation/kernel/shared/api'
-import { currentInputs, outputName, readImage } from '@picreation/kernel/shared/image'
+import { currentInputs, outputName, readImage, takes } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { modelTitle, tierName } from '../labels'
@@ -47,9 +47,21 @@ const fixed = (n: number) => n.toFixed(2)
 
 /**
  * The stages of `info` from the inputs down to the output; `steps` names its edit steps, `title` its model where no
- * backend offers it. Each value is a field of its own.
+ * backend offers it, `taken` the settings its model takes, as the inspector shows them. Each value is a field of its own.
  */
-function Stages({ info, doc, steps, title }: { info: PipelineInfo; doc: ProjectDocument; steps: StepKinds; title: string }) {
+function Stages({
+  info,
+  doc,
+  steps,
+  title,
+  taken,
+}: {
+  info: PipelineInfo
+  doc: ProjectDocument
+  steps: StepKinds
+  title: string
+  taken: ReturnType<typeof takes>
+}) {
   const r = info.request
   const model = (kind: Model['kind'], id: string) => info.models.find((m) => m.kind === kind && m.id === id)
   const main = model('model', r.model)
@@ -95,9 +107,11 @@ function Stages({ info, doc, steps, title }: { info: PipelineInfo; doc: ProjectD
           <Hashed name={main?.name ?? title} model={main} />
           {r.tier && <Chip>{tierName(r.tier)}</Chip>}
         </span>
-        <span className="flow-stats">
-          <Stat label="VAE">{r.vae ? <Hashed name={vae?.name ?? r.vae} model={vae} /> : '模型自带'}</Stat>
-        </span>
+        {taken.vae && (
+          <span className="flow-stats">
+            <Stat label="VAE">{r.vae ? <Hashed name={vae?.name ?? r.vae} model={vae} /> : '模型自带'}</Stat>
+          </span>
+        )}
         {info.backend ? (
           <span className="flow-stats">
             <Stat label="运行于">{info.backend.name}</Stat>
@@ -127,17 +141,23 @@ function Stages({ info, doc, steps, title }: { info: PipelineInfo; doc: ProjectD
       </Stage>
       <Stage name="采样">
         <span className="flow-stats">
-          <Stat label="采样器">{r.sampler}</Stat>
-          <Stat label="调度器">{r.scheduler}</Stat>
-          <Stat label="步数" mono>
-            {r.steps}
-          </Stat>
-          <Stat label="CFG" mono>
-            {r.cfg}
-          </Stat>
-          <Stat label="偏移" mono>
-            {r.shift}
-          </Stat>
+          {taken.sampler && <Stat label="采样器">{r.sampler}</Stat>}
+          {taken.sampler && <Stat label="调度器">{r.scheduler}</Stat>}
+          {taken.steps && (
+            <Stat label="步数" mono>
+              {r.steps}
+            </Stat>
+          )}
+          {taken.sampler && (
+            <Stat label="CFG" mono>
+              {r.cfg}
+            </Stat>
+          )}
+          {taken.sampler && (
+            <Stat label="偏移" mono>
+              {r.shift}
+            </Stat>
+          )}
           <Stat label="种子" mono>
             {r.seed ?? '随机'}
           </Stat>
@@ -213,6 +233,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
         doc={doc}
         steps={steps}
         title={modelTitle(backend, library, { model: info.request.model, refs: p?.recipe?.refs ?? [] })}
+        taken={takes(backend, info.request)}
       />
       <div className="flow-raw">
         <button className="show-all" role="switch" aria-checked={raw} onClick={() => setRaw(!raw)}>
