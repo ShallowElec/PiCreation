@@ -183,6 +183,36 @@ describe('focusLayout', () => {
     expect((cards[INPUTS] ?? []).filter((input) => row.some((card) => meet(input, card)))).toEqual([])
   })
 
+  it.each([
+    { w: 1024, h: 640 },
+    { w: 1440, h: 900 },
+    { w: 2000, h: 1080 },
+  ])(
+    'tilted in a $w×$h window, the run row is wider than the picture, 4 px clear of the inputs on screen and short of an older result chosen beside it',
+    (viewport) => {
+      const middle = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
+      const layout = focusLayout(rect, groups, true, true)
+      const camera = focusCamera(layout, middle, viewport, true, true)
+      const box = (r: Rect & { z: number }) => {
+        const corners = [r.x, r.x + r.w].flatMap((x) =>
+          [r.y, r.y + r.h].map((y) => tiltedPoint(camera, middle, { x, y, z: r.z }, viewport)),
+        )
+        const [x, y] = [Math.min(...corners.map((p) => p.x)), Math.min(...corners.map((p) => p.y))]
+        return { x, y, w: Math.max(...corners.map((p) => p.x)) - x, h: Math.max(...corners.map((p) => p.y)) - y }
+      }
+      const meet = (a: Rect, b: Rect) => a.x < b.x + b.w + 4 && b.x < a.x + a.w + 4 && a.y < b.y + b.h + 4 && b.y < a.y + a.h + 4
+      const room = runRoom(layout, camera, middle, viewport, true)
+      const row = box({ x: middle.x - room / 2, y: rect.y + rect.h, w: room, h: RUN_ROW / camera.z, z: 0 })
+      expect({
+        wider: room > rect.w,
+        inputs: (layout.cards[INPUTS] ?? []).filter((c) => meet(box(c), row)).length,
+        // That result stands forward of the picture, so on screen it overlaps the row's ends sideways but stays above it;
+        // in the picture's plane, the row's room stops short of where it stands (RUN_SIDE, BESIDE).
+        older: layout.lifted !== null && middle.x + room / 2 < layout.lifted.x,
+      }).toEqual({ wider: true, inputs: 0, older: true })
+    },
+  )
+
   it.each([2, 7, 12])('flat, the row of older results stays centred over the picture with %i results', (results) => {
     const { cards, more } = focusLayout(rect, focusGroups(docOf([picture('p', results)]), 'p', []), false)
     const row = [...(cards[HISTORY] ?? []), ...(more ? [more] : [])]
