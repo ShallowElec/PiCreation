@@ -979,7 +979,7 @@ describe('tokens and their scopes', () => {
 
 describe('a gateway naming the person a request is for', () => {
   // A header carries bytes, so a name in it is written with JSON's escapes.
-  const person = (account: string, scopes: Scope[], device = 'laptop', more: { projectOwner?: string } = {}) =>
+  const person = (account: string, scopes: Scope[], device = 'laptop', more: { projectOwner?: string; granted?: string[] } = {}) =>
     JSON.stringify({
       device: { id: device, name: device, kind: 'browser' },
       account: { id: account, name: account },
@@ -1088,20 +1088,33 @@ describe('a gateway naming the person a request is for', () => {
     expect([status, (body as { error: string }).error]).toEqual([422, '只能使用你自己的文件夹'])
   })
 
-  it("looks for a picture the person pastes only in projects of their own folder, not in the owner's", async () => {
-    const asset = `${'e'.repeat(64)}.png`
-    const owners = join(dir, 'projects', 'owners')
-    await mkdir(join(owners, 'assets'), { recursive: true })
+  it.each([
+    ['finds it in a project shared with them, even one they may only view', 'shared', 'file', [] as string[]],
+    ['does not look in a project outside their folder that is not shared with them', 'unshared', 'file', ['the asset']],
+    ['does not follow a link in a shared project to the owner’s file', 'shared', 'link', ['the asset']],
+  ])('of the pictures a person pastes, %s', async (_, sharing, kind, missing) => {
+    // Bytes of their own for each row, so a picture one row brought over is not already in the open project.
+    const bytes = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: { r: missing.length, g: kind.length, b: sharing.length } },
+    })
+      .png()
+      .toBuffer()
+    const asset = `${createHash('sha256').update(bytes).digest('hex')}.png`
+    const project = join(dir, 'projects', `paste-${sharing}-${kind}`)
+    const owners = join(dir, 'owners-files')
+    await mkdir(join(project, 'assets'), { recursive: true })
+    await mkdir(owners, { recursive: true })
     try {
-      await writeFile(
-        join(owners, 'assets', asset),
-        await sharp({ create: { width: 2, height: 2, channels: 3, background: '#000' } })
-          .png()
-          .toBuffer(),
-      )
-      const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.owner]), 'adoptAssets', [asset])
-      expect(body).toEqual([asset])
+      if (kind === 'file') await writeFile(join(project, 'assets', asset), bytes)
+      else {
+        await writeFile(join(owners, asset), bytes)
+        await symlink(join(owners, asset), join(project, 'assets', asset))
+      }
+      const granted = sharing === 'shared' ? { granted: [project] } : {}
+      const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.owner], 'laptop', granted), 'adoptAssets', [asset])
+      expect(body).toEqual(missing.map(() => asset))
     } finally {
+      await rm(project, { recursive: true, force: true })
       await rm(owners, { recursive: true, force: true })
     }
   })

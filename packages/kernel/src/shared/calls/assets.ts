@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import type { PictureInfo } from '../api'
+import { ASSET_ID } from '../image'
 import { call, type CallTable } from '../rpc'
 
 /** A batch of a project's trash of unused files: `<yyyymmddHHMMss>` in UTC, with `-<n>` when two were made in one second. */
@@ -21,7 +22,9 @@ export const assetsCalls = {
    * Copies the pictures of `assets` this project lacks from another of the caller's projects, as when they are pasted
    * from one; returns the ids found in none.
    */
-  adoptAssets: call('edit', z.array(z.string())).returns<string[]>(),
+  // Ids are looked up in memory once each project is listed, so the bound caps only the body: a copy of every card of a
+  // large project still fits, at about 70 bytes an id.
+  adoptAssets: call('edit', z.array(z.string().regex(ASSET_ID)).max(20000)).returns<string[]>(),
   /** How many files of the open project nothing uses (its document, its shares or its kept runs), and their bytes. */
   unusedFiles: call('edit').returns<{ count: number; bytes: number }>(),
   /**
