@@ -2,7 +2,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import type { RunState } from './shared/api'
 import type { Fix } from './gpu/fixes'
-import { RunFailure, RunQueue, type Run } from './runs'
+import { CLOUD_SLOTS, laneAt, LOCAL_LANE, RunFailure, RunQueue, type Lane, type Run } from './runs'
 import { callOf, chain, type Output, type Step } from './shared/steps'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
@@ -28,7 +28,7 @@ function controlled() {
   }
 }
 
-function queue(blocked: Record<string, string> = {}) {
+function queue(blocked: Record<string, string> = {}, lanes: Record<string, Lane> = {}, reads: Record<string, string[]> = {}) {
   const ctl = controlled()
   const done: string[] = []
   let states: RunState[] = []
@@ -39,6 +39,8 @@ function queue(blocked: Record<string, string> = {}) {
         ctl
           .run(node)(signal, progress, preview)
           .then(() => void done.push(node))),
+    lane: (node) => lanes[node] ?? LOCAL_LANE,
+    reads: (node) => reads[node] ?? [],
     changed: (s) => (states = s),
   })
   const settle = () => new Promise((r) => setTimeout(r, 0))
@@ -55,6 +57,45 @@ describe('RunQueue', () => {
     await settle()
     expect(done).toEqual(['a'])
     expect(ctl.started).toEqual(['a', 'b'])
+  })
+
+  it('starts a cloud run queued behind local runs before the first local run ends', () => {
+    const { runs, ctl, states } = queue({}, { d: laneAt({ plugin: 'acme.cloud', cloud: true }) })
+    runs.start(['a', 'b', 'c', 'd'])
+    expect(ctl.started).toEqual(['a', 'd'])
+    expect(states().find((s) => s.node === 'd')).toMatchObject({ state: 'running', lane: 'cloud:acme.cloud' })
+  })
+
+  it('starts a cloud run that reads a picture a local run is making once that run ends, and the cloud runs after it then', async () => {
+    const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+    const { runs, ctl, settle } = queue({}, { b: cloud, c: cloud }, { b: ['a'] })
+    runs.start(['a', 'b', 'c'])
+    expect(ctl.started).toEqual(['a'])
+    ctl.finish('a')
+    await settle()
+    expect(ctl.started).toEqual(['a', 'b', 'c'])
+  })
+
+  it('starts a cloud run that reads a picture once that picture’s queued run is cancelled', async () => {
+    const { runs, ctl, settle } = queue({}, { c: laneAt({ plugin: 'acme.cloud', cloud: true }) }, { c: ['b'] })
+    runs.start(['a', 'b', 'c'])
+    runs.cancel('b')
+    await settle()
+    expect(ctl.started).toEqual(['a', 'c'])
+  })
+
+  it.each([
+    ['a remote machine', { plugin: 'acme.engine', machine: 'm-1' }, 1],
+    ['a cloud platform', { plugin: 'acme.cloud', cloud: true }, CLOUD_SLOTS],
+  ])('runs the runs of one lane, on %s, as many at once as it takes and the rest in order', async (_, backend, slots) => {
+    const lane = laneAt(backend)
+    const nodes = ['a', 'b', 'c', 'd']
+    const { runs, ctl, settle } = queue({}, Object.fromEntries(nodes.map((n) => [n, lane])))
+    runs.start(nodes)
+    expect(ctl.started).toEqual(nodes.slice(0, slots))
+    ctl.finish('a')
+    await settle()
+    expect(ctl.started).toEqual(nodes.slice(0, slots + 1))
   })
 
   it('does not queue a node twice', () => {

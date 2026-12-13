@@ -18,6 +18,7 @@ import { SpendGate } from '../spend'
 import { Dispatcher, Plans } from './dispatcher'
 import { ToolRegistry } from './registry'
 import { registerRunTools } from './run'
+import { LOCAL_LANE } from '../runs'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 const unused = () => {
@@ -53,6 +54,7 @@ const backends: SessionBackends = {
   check: async (job) => ({ ok: true, cost: yuan(job.recipe.model === 'penny' ? 0.003 : 0.25) }),
   priced: (job) => job.recipe.model !== 'local',
   blocked: () => null,
+  laneOf: () => LOCAL_LANE,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,

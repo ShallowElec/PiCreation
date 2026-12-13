@@ -1,5 +1,5 @@
 import type { Scope } from '@picreation/kernel/shared/auth'
-import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
@@ -12,7 +12,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { placeAt } from '../places/places'
 import { DraftCard, PictureCard } from './NodeCard'
-import { RemovePart, shapeOf, statusOf, TierItems } from './RecipeBar'
+import { RemovePart, shapeOf, statusOf, TierItems, useQueuePlace } from './RecipeBar'
 import { runStepOf } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -685,4 +685,17 @@ it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in 
     [null, null],
   ])
   expect(page.text()).toBe('极速标准不支持高✓最高')
+})
+
+it('a waiting run’s place and wait count only the runs of its own lane', () => {
+  const runs: RunState[] = [
+    { node: 'a', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 30 },
+    { node: 'c', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 5, lane: 'cloud:acme' },
+    { node: 'b', state: 'queued', kind: 'generate' },
+    { node: 'd', state: 'queued', kind: 'generate', lane: 'cloud:acme' },
+  ]
+  const session = { document: { nodes: {}, edges: {} }, runs, backend: { models: [], backends: [], runsOn: {} } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const Place = ({ id }: { id: string }) => <span>{JSON.stringify(useQueuePlace(store, id))}</span>
+  expect(mount(<Place id="d" />).text()).toBe(JSON.stringify({ position: 2, startsIn: 5 }))
 })

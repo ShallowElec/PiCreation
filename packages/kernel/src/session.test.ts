@@ -40,6 +40,7 @@ import { runtimesRoutes } from './routes/runtimes'
 import { runtimesCalls } from './shared/calls/runtimes'
 import { undoAsking } from './undo'
 import { ROLES, type Principal } from './shared/auth'
+import { laneAt, LOCAL_LANE } from './runs'
 
 /** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
@@ -124,6 +125,7 @@ const backends: SessionBackends = {
   check: async () => ({ ok: true, cost: yuan(0.25) }),
   priced: (job) => job.recipe.model === 'cloud',
   blocked: () => null,
+  laneOf: () => LOCAL_LANE,
   steps: stepsOf(),
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
   checkTask: () => Promise.reject(new Error('no session test checks a task but the one that says so')),
@@ -368,6 +370,64 @@ describe('Session', () => {
     await idle()
     expect(made(b)?.inputs.map((i) => i.asset)).toEqual([asset(a)])
     expect(freshness(session.bus.document, b)).toBe('fresh')
+  })
+
+  it.each([
+    ['starts beside a picture made on this machine', () => undefined, 'running'],
+    [
+      'with an edit step on waits for it, as its steps may run on this machine',
+      (session: Session, _: string, b: string) =>
+        session.execute(
+          {
+            command: 'image.setSteps',
+            args: { id: b, steps: [{ id: 's', on: true, kind: FREE, version: 1, settings: { brightness: 0 } }] },
+          },
+          undefined,
+        ),
+      'queued',
+    ],
+    [
+      'that uses it waits for its new picture',
+      (session: Session, a: string, b: string) =>
+        session.execute(
+          { command: 'edge.connect', args: { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } } },
+          undefined,
+        ),
+      'queued',
+    ],
+  ] as const)('a picture made at a cloud platform %s', async (_, change, state) => {
+    const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) })
+    const a = create(params({ count: 1 }))
+    const b = create(params({ count: 1, model: 'cloud' }))
+    session.runs.start([a])
+    await idle()
+    change(session, a, b)
+    session.generate([a, b])
+    expect(session.runs.states().map((r) => r.state)).toEqual(['running', state])
+    await idle()
+  })
+
+  it('starts no run as it closes, not even a cloud one that waited for a picture of a run it cancels', async () => {
+    const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+    const sent: string[] = []
+    const { generate } = backends.runner(() => null)
+    const runner = () => ({
+      generate: (job: Parameters<typeof generate>[0], hooks: Parameters<typeof generate>[1]) => (sent.push(job.node), generate(job, hooks)),
+    })
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      runner,
+      laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE),
+    })
+    const [a, b, c] = [create(params({ count: 1 })), create(params({ count: 1 })), create(params({ count: 1, model: 'cloud' }))]
+    session.runs.start([b])
+    await idle()
+    session.execute({ command: 'edge.connect', args: { from: { node: b, port: 'image' }, to: { node: c, port: 'reference' } } }, undefined)
+    sent.length = 0
+    session.generate([a, b, c])
+    await session.close()
+    expect(sent).toEqual([a])
   })
 
   it('leaves a picture whose prompt was edited while it waited changed in its recipe only', async () => {

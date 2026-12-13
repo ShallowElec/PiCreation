@@ -708,21 +708,24 @@ export interface QueuePlace {
 }
 
 /**
- * Where each waiting run is in `runs`, which list the run under way first and then those waiting in the order they
- * start. One starts once those before it are done: the one under way in the time it says is left, each waiting one in
- * the time `seconds` says its run takes. Without a time for any of them, only its place is known.
+ * Where each waiting run is in `runs`, which list the runs under way first and then those waiting in the order they
+ * start. A run waits only for those of its own lane (`RunState.lane`), and starts once those before it there are done:
+ * the one under way in the time it says is left, each waiting one in the time `seconds` says its run takes. Without a
+ * time for any of them, only its place is known.
  */
 function queuePlaces(runs: ReadonlyMap<string, RunState>, seconds: (node: string) => number | undefined): Map<string, QueuePlace> {
   const places = new Map<string, QueuePlace>()
-  let position = 0
-  let waited: number | undefined = 0
+  const lanes = new Map<string | undefined, { position: number; waited: number | undefined }>()
   for (const r of runs.values()) {
     if (r.state !== 'running' && r.state !== 'queued') continue
-    position++
+    const lane = lanes.get(r.lane) ?? { position: 0, waited: 0 }
+    lanes.set(r.lane, lane)
+    lane.position++
+    const { position, waited } = lane
     if (r.state === 'queued') places.set(r.node, waited === undefined ? { position } : { position, startsIn: waited })
     if (waited === undefined) continue
     const time = r.state === 'running' ? (r.etaSeconds ?? times(seconds(r.node), 1 - r.progress)) : seconds(r.node)
-    waited = time === undefined ? undefined : waited + time
+    lane.waited = time === undefined ? undefined : waited + time
   }
   return places
 }

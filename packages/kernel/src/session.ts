@@ -50,7 +50,7 @@ import { unpaid, type Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
-import { originAccount, RunFailure, RunQueue, type Run, type RunOrigin } from './runs'
+import { LOCAL_LANE, originAccount, RunFailure, RunQueue, type Lane, type Run, type RunOrigin } from './runs'
 import { accountOf, actorOf, isPerson } from './auth'
 import { readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
@@ -108,6 +108,8 @@ export interface SessionBackends {
   priced(job: Job): boolean
   /** Why a run of `recipe` for `account` would not start, so it is refused before it is queued; see Backends.blocked. */
   blocked(recipe: Recipe, account: string | undefined): string | null
+  /** The lane a generation with `model` for `account` waits in: the place it runs (`laneAt`). */
+  laneOf(model: string, account: string | undefined): Lane
   /** Checks and runs edit steps in their plugins' processes; see editSteps.ts. */
   steps: Pick<EditSteps, 'check' | 'run' | 'contribution' | 'settingsProblem'>
   /** Runs an engine task on the model `Backends.task` chooses, into `dir`, an empty folder the session removes after. */
@@ -217,6 +219,13 @@ export class Session {
         if (typeof run !== 'string') this.#startedBy(node, origin)
         return run
       },
+      lane: (node, kind, origin) => {
+        const p = readImage(this.bus.document.nodes[node])
+        // A generation goes on to its picture's edit steps that are on, which wait where a run of steps does.
+        if (kind === 'steps' || !p?.recipe || p.steps.some((s) => s.on)) return LOCAL_LANE
+        return backends.laneOf(p.recipe.model, origin?.account)
+      },
+      reads: (node) => inputEdges(this.bus.document, node).map(({ edge }) => edge.from.node),
       madeFrom: (node) => madeNow(this.bus.document, node),
       steps: (node) => {
         const p = readImage(this.bus.document.nodes[node])
