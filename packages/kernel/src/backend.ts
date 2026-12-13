@@ -190,6 +190,8 @@ export interface DeclaredBackend {
   generated?: boolean
   /** The remote machine it runs on (`machines/`), by id; absent for one of this machine's plugins. */
   machine?: string
+  /** For a remote machine's, its name there, without the machine that `name` adds for lists of every machine's. */
+  ownName?: string
   /** Runs on it are paid for by the time, so none lands there unless the person chose it. */
   billed?: boolean
 }
@@ -1009,6 +1011,7 @@ export class Backends {
           ready: c?.ready ?? false,
           ...(c?.cloud ? { cloud: true } : {}),
           ...(d.machine === undefined ? {} : { machine: d.machine }),
+          ...(d.ownName === undefined ? {} : { ownName: d.ownName }),
           ...(d.billed ? { billed: true as const } : {}),
           ...(!c?.ready && problem ? { problem } : {}),
           ...(!c?.ready && c?.noModels ? { noModels: true as const } : {}),

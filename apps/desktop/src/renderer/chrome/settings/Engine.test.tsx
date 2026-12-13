@@ -211,6 +211,33 @@ it('the owner’s page on a server lists the server’s engines under 服务器�
   ])
 })
 
+it('a server’s engine under 服务器引擎 is titled by its own name and lists the runtimes its manifest names', async () => {
+  const store = placeStore({ id: 'moss@server', name: 'MOSS（服务器）', ownName: 'MOSS', machine: 'server', ready: true }, [])
+  store.set({
+    server: { name: '书房', role: 'owner' },
+    serverState: { online: true, view: null },
+    // The server's kernel runs none of the worker's plugins, so their declarations are there turned off.
+    contributions: {
+      entries: [
+        {
+          plugin: 'acme.engine',
+          version: '1',
+          enabled: false,
+          builtIn: true,
+          kind: 'backends',
+          id: 'moss',
+          data: { name: 'MOSS', components: ['shared-lib'] },
+        },
+      ],
+    },
+    components: [{ id: 'shared-lib', owner: 'picreation.app', name: '共用库', purpose: '用途', state: 'installed' }],
+  })
+  const shown = mount(<Engines store={store} />)
+  expect([shown.text().includes('MOSS（服务器）'), shown.text().includes('其他运行环境')]).toEqual([false, false])
+  await shown.click('运行环境')
+  expect(shown.text().split('共用库').length - 1).toBe(1)
+})
+
 it('a member’s page shows the cloud platforms only, with a key field for those that are theirs to key', () => {
   const plugin = (id: string, enabled: boolean, title: string): Partial<PluginInfo> => ({
     id,

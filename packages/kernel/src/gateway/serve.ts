@@ -63,6 +63,7 @@ import {
 import { Held, takeLock } from '../lock'
 import { writeAtomic } from '../project'
 import { CALLS, PROTOCOL } from '../shared/api'
+import { RESERVE } from '../shared/calls/machines'
 import type { IdleState } from '../shared/calls/worker'
 import { ROLES, type Scope } from '../shared/auth'
 import { SHELL_HEADER, UPLOAD_PART, type DeviceKind } from '../shared/gateway'
@@ -71,7 +72,7 @@ import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
 import { agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
-import { Disk, diskSpace, floorOf, type DiskSpace } from './disk'
+import { Disk, diskSpace, type DiskSpace } from './disk'
 import { INVITE_MS, Invites, SERVER_WINDOW_MS, type Refusal } from './invites'
 import { HaltRule, readGatewayFile } from './halt'
 import { Full, Kernels, type KernelState } from './kernels'
@@ -277,7 +278,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       entry: options.kernel,
       args: plugins,
       halt: halting?.haltAllowed === true,
-      floor: floorOf((await space(root)).total),
+      // The disk's floor (`Disk`), as the worker's jobs fill the same disk as everyone's uploads.
+      floor: RESERVE,
       log,
       started: () =>
         void rule

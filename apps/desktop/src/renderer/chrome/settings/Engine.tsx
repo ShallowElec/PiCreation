@@ -185,7 +185,7 @@ export function Engines({ store }: { store: Store }) {
                 </div>
               ))}
             </div>
-            <GpuPanel gpu={gpu} />
+            <GpuPanel gpu={gpu} machine={here.name} />
             <OtherRuntimes store={store} />
           </section>
           {remote && <RemoteMachines store={store} onAdd={() => setAdding(true)} />}
@@ -360,7 +360,8 @@ function EngineCard({
   return (
     <Card className={`engine-card ${state}`}>
       <header className="engine-card-head">
-        <h4>{b.name}</h4>
+        {/* Under 服务器引擎 the machine goes without saying, which 运行于's lists of every machine's still name. */}
+        <h4>{b.ownName ?? b.name}</h4>
         <Status tone={look.tone} tip={look.tip}>
           {look.label}
         </Status>
