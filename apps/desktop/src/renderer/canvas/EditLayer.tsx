@@ -992,8 +992,16 @@ function StepCard({
   const still = output && stillOf(output)
   const name = kind?.data.name ?? MISSING
   const state = stepBadge(link, check, running, failed, queued)
+  const card = useRef<HTMLDivElement>(null)
+  // A timeline longer than the room beside the inspector scrolls: a step chosen, by its key or from the focus view,
+  // comes into it, where in a small window it sat past the end with only its edge showing. In braces, as Chromium's
+  // scrollIntoView returns a promise, which React would take for the effect's cleanup.
+  useEffect(() => {
+    if (chosen) card.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [chosen])
   return (
     <div
+      ref={card}
       className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}${lifted ? ' lifted' : ''}${kind ? '' : ' missing'}`}
       role="listitem"
       style={{ '--hue': kind?.data.hue ?? 0, ...(shift === undefined ? {} : { transform: `translateX(${shift}px)` }) } as CSSProperties}
@@ -1110,6 +1118,8 @@ function StepPanel({
   const tool = kind && Object.values(kind.data.settings).some((f) => f.type === 'mask') ? selecting : null
   // A setting still to fill in is no error until a run stops on it (`failed`); a refusal or a fault (`cause`) is.
   const bad = tool ? tool.bad : failed !== undefined || !!check?.cause || (!check?.blocker && !!problem)
+  // Up to date or turned off, the step asks nothing of the person: its word is no warning.
+  const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && (link.fresh || !step.on)
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
   const variants = link.output?.variants ?? []
@@ -1159,7 +1169,9 @@ function StepPanel({
         {/* There before the check says what goes in it, as a row's room, so the foot does not move as it comes in. */}
         {kind && (
           <div className="step-facts">
-            {check?.output && (
+            {/* A step refused as it is set makes nothing: the reason names the size the engine was asked to draw, which a
+                redraw's passes take from the picture, and a size beside it it would make would read as a second answer. */}
+            {check?.output && check.cause !== 'refused' && (
               <Stat label="输出" mono>
                 {check.output.width}×{check.output.height}
               </Stat>
@@ -1203,7 +1215,7 @@ function StepPanel({
             </IconButton>
           </>
         ) : (
-          <span className={`bar-status${bad ? ' bad' : ''}`}>
+          <span className={`bar-status${bad ? ' bad' : settled ? ' settled' : ''}`}>
             {tool?.text ?? failed ?? blocker ?? (queued ? '排队中' : stepWord(link))}
           </span>
         )}

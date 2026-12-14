@@ -18,6 +18,7 @@ import type { Step } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
+import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, type Copied } from '../canvas/clipboard'
 import { gridNames } from '../labels'
 import { stepFieldsOf } from '../registry'
@@ -265,10 +266,11 @@ export async function setRecipes(store: Store, changes: { id: string; recipe: Re
 }
 
 /**
- * Pastes copied pictures centred on `at`, or the nearest place there clear of the cards on the canvas, as one undoable step; pictures copied from another project bring their files
- * over first. Returns the new pictures' ids.
+ * Pastes copied pictures centred on `at`, or the nearest place there clear of the cards on the canvas, inside world box
+ * `view` when there is room there (`placed`), as one undoable step; pictures copied from another project bring their
+ * files over first. Returns the new pictures' ids.
  */
-export async function paste(store: Store, copied: Copied, at: { x: number; y: number }): Promise<string[]> {
+export async function paste(store: Store, copied: Copied, at: { x: number; y: number }, view?: Rect): Promise<string[]> {
   const missing = await api.adoptAssets(assetsOf(copied)).catch((error: unknown) => {
     failed(error)
     return null
@@ -276,7 +278,7 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
   if (missing === null) return []
   if (missing.length) toast(`有 ${missing.length} 张图在原来的项目里找不到了，粘贴过来会是空的`)
   const nodes = namedHere(
-    placed(copied, at, cardRects(store.state.doc)),
+    placed(copied, at, cardRects(store.state.doc), view),
     store.state.backend,
     stepFieldsOf(store.state.contributions.entries),
   )
@@ -304,17 +306,19 @@ export async function bringIntoSight(store: Store, ids: readonly string[]): Prom
 }
 
 /**
- * Tidies `target` (kernel shared/tidy.ts) as one undoable step, or says why it cannot. The cards it moved are then brought into
- * sight: a tidy can spread them past the window's edge, where the person would not see what it did.
+ * Tidies `target` (kernel shared/tidy.ts) as one undoable step, or says why it cannot, or that it already is. All it
+ * tidied is then brought into sight, the cards it left where they were too: a tidy can spread them past the window's
+ * edge, where the person would not see what it did, and the board is seen whole only with all of it.
  */
 export async function tidy(store: Store, target: TidyTarget): Promise<void> {
-  const moves = tidyMoves(store.state.doc, target)
+  const { doc } = store.state
+  const moves = tidyMoves(doc, target)
   if (!moves) toast('未整理：会改变画框中的图片。先把画框拉大')
-  else if (moves.length && (await move(moves)).ok)
-    await bringIntoSight(
-      store,
-      moves.map((m) => m.id),
-    )
+  else if (!moves.length) toast('已经整齐')
+  else if ((await move(moves)).ok) {
+    const tidied = target === 'canvas' ? Object.keys(doc.nodes) : 'ids' in target ? target.ids : [target.frame]
+    await bringIntoSight(store, [...new Set([...tidied, ...moves.map((m) => m.id)])])
+  }
 }
 
 /**

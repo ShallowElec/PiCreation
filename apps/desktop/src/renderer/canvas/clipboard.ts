@@ -63,15 +63,17 @@ export function readCopied(text: string): Copied | null {
 /**
  * The copied pictures moved so that together they are centred on `at`, or on the nearest place there clear of the cards
  * at `others` (`clearSpot`), keeping their places to one another: pasting twice in one place does not stack the copies.
+ * Inside world box `view` when there is such a place there, as a new card lands clear of the tool rail and the window's
+ * edges.
  */
-export function placed(copied: Copied, at: Point, others: Rect[]): Copied['nodes'] {
+export function placed(copied: Copied, at: Point, others: Rect[], view?: Rect): Copied['nodes'] {
   const rects = copied.nodes.map((n) => {
     const node = { id: n.key, type: n.type, position: n.position, params: n.params as never }
     const p = readImage(node)
     return p ? nodeRect(node, p) : cardRect(node)
   })
   const box = bounds(rects) ?? { x: at.x, y: at.y, w: 0, h: 0 }
-  const middle = clearSpot(at, box, others)
+  const middle = clearSpot(at, box, others, view)
   const dx = middle.x - (box.x + box.w / 2)
   const dy = middle.y - (box.y + box.h / 2)
   return copied.nodes.map((n) => ({ ...n, position: { x: n.position.x + dx, y: n.position.y + dy } }))

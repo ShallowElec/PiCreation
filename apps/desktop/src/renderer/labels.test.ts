@@ -30,6 +30,17 @@ describe('modelTitle', () => {
   })
 
   it.each([
+    [
+      'a path, as a recipe pasted from another machine holds, by its file’s name',
+      'path:/workspace/SECRETDIR/myModel.safetensors',
+      'myModel',
+    ],
+    ['an id with a slash in it, which is no path, by the id', 'black-forest-labs/FLUX.1-dev', 'black-forest-labs/FLUX.1-dev'],
+  ])('names a model nothing offers or has by %s', (_, model, title) => {
+    expect(modelTitle({ models: [] } as never, [], { model, refs: [] })).toBe(title)
+  })
+
+  it.each([
     ['at its tier as a backend offers it in two', { models: [{ id, name: 'SDXL Base', tiers: ['high', 'low'] }] }, 'SDXL Base 高'],
     ['by its file in the library, as comparing names it, when no backend offers it', { models: [] }, 'sd_xl_base_1.0'],
   ])('modelName names a model %s', (_, backend, name) => {

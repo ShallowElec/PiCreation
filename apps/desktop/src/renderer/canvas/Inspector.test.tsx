@@ -323,7 +323,7 @@ it('the run key on several pictures that each lack a model opens what they lack 
   await page.settle()
   const { handlers } = keyHandlers({
     store,
-    scene: { selected: new Set(['a', 'b']), solo: null },
+    scene: { selected: new Set(['a', 'b']), solo: null, frameById: new Map() },
     setSelection: none,
     askPrompt: none,
   } as unknown as Parameters<typeof keyHandlers>[0])
@@ -385,6 +385,15 @@ it('⋯ on the one picture selected lists what plugins put in node.bar, and runs
   expect(run.mock.calls).toEqual([['test.flip.flip']])
 })
 
+it.each([
+  ['pictures count it in 张', made(), '1 张'],
+  ['a picture beside a video count it in neither 张 nor 段', made({ output: 'video' }), '1'],
+])('several selected %s', async (_, other, said) => {
+  const page = mount(inspector(storeWith([picture('a'), picture('b', other)]), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 项' }))
+  await page.settle()
+  expect(page.said()).toContain(said)
+})
+
 it('several pictures that differ in 张数 say 混合 there, and a count picked is set on all of them in one step', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const page = mount(
@@ -443,6 +452,8 @@ it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: n
 })
 
 const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+/** What an engine on this machine offers: a sampler, so its models take CFG, steps and a sampler, as a grid sweeps them. */
+const engine = { ...offers, samplers: ['euler'] }
 const textToImage = { tiers: [''], capabilities: ['text-to-image'], backend: 'a' }
 /** Models SDXL (`m`), Flux (`n`) and Qwen (`q`), each offered by backend 本机 alone. */
 const three = {
@@ -451,7 +462,7 @@ const three = {
     { ...textToImage, id: 'n', name: 'Flux' },
     { ...textToImage, id: 'q', name: 'Qwen' },
   ],
-  backends: [{ id: 'a', name: '本机', ready: true, offers }],
+  backends: [{ id: 'a', name: '本机', ready: true, offers: engine }],
   runsOn: {},
 } as unknown as BackendInfo
 
@@ -1126,7 +1137,7 @@ it('参数网格’s model menu lists each model once, however many places offer
       model('kontext', 'FLUX.1 Kontext', [''], 'b'),
       model('kontext', 'FLUX.1 Kontext', [''], 'c'),
     ],
-    backends: ['a', 'b', 'c'].map((id) => ({ id, name: id, ready: true, offers })),
+    backends: ['a', 'b', 'c'].map((id) => ({ id, name: id, ready: true, offers: engine })),
     runsOn: {},
   } as unknown as BackendInfo
   const recipe = made({ model: 'sft', tier: 'high' })
@@ -1146,7 +1157,7 @@ it('参数网格’s model menu lists each model once, however many places offer
 it('参数网格’s 质量 axis greys the levels the picture’s model does not have, says why, and a click does not add one', async () => {
   const info = {
     models: [{ id: 'base', name: 'MOSS-Image Base', tiers: ['reference', 'high'], capabilities: ['text-to-image'], backend: 'a' }],
-    backends: [{ id: 'a', name: '本机', ready: true, offers }],
+    backends: [{ id: 'a', name: '本机', ready: true, offers: engine }],
     runsOn: {},
   } as unknown as BackendInfo
   const recipe = made({ model: 'base', tier: 'high' })
@@ -1176,7 +1187,7 @@ it('参数网格’s model menu greys a model whose platform has no key, says �
       { id: 'pro', name: 'FLUX.2 [pro]', tiers: [''], capabilities: ['text-to-image'], backend: 'bfl' },
     ],
     backends: [
-      { id: 'a', name: '本机', ready: true, offers },
+      { id: 'a', name: '本机', ready: true, offers: engine },
       { id: 'bfl', name: 'Black Forest Labs', ready: true, cloud: true, missing: 'API 密钥', offers },
     ],
     runsOn: {},
@@ -1423,6 +1434,22 @@ it('参数网格’s 纵轴 menu greys the kind the 横轴 has, and says why', a
   expect(options.flatMap((b) => (b['aria-disabled'] ? [b['data-tip']] : []))).toEqual(['不支持：横轴已是 CFG'])
 })
 
+it('参数网格 on a platform’s model offers only what the model takes, 种子 first, so no CFG grid of the same paid run', async () => {
+  const cloud = {
+    models: [{ ...textToImage, id: 'c', name: '映射模型', backend: 'p' }],
+    backends: [{ id: 'p', name: '映射云', ready: true, cloud: true, offers }],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const recipe = made({ model: 'c' })
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)], [], cloud)} id="n1" recipe={recipe} backend={cloud} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.click('种子')
+  const roles = page.tagged('button').map((b) => b.role)
+  expect(page.said().filter((_, i) => roles[i] === 'menuitemradio')).toEqual(['种子✓', '模型', '质量', '提示词'])
+})
+
 it('a sweep of a video counts its cells in 段', async () => {
   const recipe = made({ output: 'video' })
   const page = mount(
@@ -1471,7 +1498,7 @@ const leveled = {
     { ...textToImage, id: 'half', name: 'Half', tiers: ['high'] },
     { ...textToImage, id: 'lite', name: 'Lite', tiers: ['turbo'] },
   ],
-  backends: [{ id: 'a', name: '本机', ready: true, offers }],
+  backends: [{ id: 'a', name: '本机', ready: true, offers: engine }],
   runsOn: {},
 } as unknown as BackendInfo
 

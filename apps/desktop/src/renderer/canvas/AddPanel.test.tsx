@@ -146,6 +146,26 @@ it('a wire let go just right of its picture, near the room edge, opens the panel
   expect([intersects(box, source), intersects(box, end)]).toEqual([false, false])
 })
 
+it.each([
+  // Beside the inspector: right of the point there is no room, and left of it is the card the wire came from.
+  [
+    'beside the inspector, where right of it is the room’s edge and left of it the card',
+    { x: 64, y: 56, w: 1188, h: 907 },
+    { x: 1120, y: 200 },
+    { x: 700, y: 120, w: 330, h: 420 },
+  ],
+  // Near the window's right edge, the card just left of the point, its controls along its foot.
+  [
+    'near the window’s edge, just right of the card',
+    { x: 64, y: 56, w: 1524, h: 907 },
+    { x: 1480, y: 420 },
+    { x: 990, y: 200, w: 298, h: 420 },
+  ],
+])('a wire let go %s opens the panel on a free side, off the card and the wire’s end', (_, room, at, source) => {
+  const box = { ...panelSpot(at, room, source), ...PANEL }
+  expect([intersects(box, source), intersects(box, { ...at, w: 1, h: 1 })]).toEqual([false, false])
+})
+
 it('a wire let go near the room’s right edge opens the preview off the wire end, where the panel left it', () => {
   const room = { x: 64, y: 56, w: 1180, h: 836 }
   const at = { x: 950, y: 300 }

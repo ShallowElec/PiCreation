@@ -474,7 +474,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
               `#${from + i + 1}`,
               ...(kindOf(r) === 'image' ? [] : [`${kindOf(r)}${r.duration === undefined ? '' : ` ${r.duration} s`}`]),
               `${r.width}×${r.height}`,
-              ...(made ? [`seed ${made.seed}`] : ['imported']),
+              ...(made ? (made.seed === undefined ? [] : [`seed ${made.seed}`]) : ['imported']),
               ...(made?.cost ? [`cost ${money(made.cost)}`] : []),
               ...(made?.at === undefined ? [] : [`made ${new Date(made.at).toISOString().slice(0, 16)}Z`]),
               ...(r.liked ? ['liked'] : []),

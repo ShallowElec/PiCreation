@@ -145,6 +145,16 @@ it('a queued picture held at compact, too narrow for its name to read, shows its
   expect({ bar: classes.includes('card2d-progress'), words: classes.includes('card2d-state') }).toEqual({ bar: true, words: false })
 })
 
+it.each<[string, RunState, string]>([
+  ['waits', { node: 'n1', state: 'queued', kind: 'generate' }, '排队中：第 1 位'],
+  ['runs', { node: 'n1', state: 'running', kind: 'generate', progress: 0.9, phase: '采样' }, '采样 90%'],
+])('a card at compact whose run %s shows a dot saying so in its tip, as its words would be a few px tall', async (_, run, says) => {
+  const page = mount(card(storeWith(picture(), [run]), { tier: 'compact' }))
+  await page.settle()
+  const badge = page.tagged('span').find((a) => a.class?.startsWith('card2d-state'))
+  expect({ tip: badge?.['data-tip'], words: page.text().includes(says) }).toEqual({ tip: says, words: false })
+})
+
 it('a card shows a change to its own node from the store, without the canvas drawing it again', async () => {
   const store = storeWith()
   const page = mount(card(store))
@@ -803,9 +813,12 @@ it.each([
   expect(page.said().filter((b) => b.startsWith('第 ')).length).toBe(shown)
 })
 
-it('the one 32:9 picture selected whose run failed keeps the reason on its media, its strip giving way to a count', async () => {
+it.each([
+  ['32:9', 90],
+  ['16:9', 180],
+])('the one %s picture selected whose run failed keeps the reason on its media, its strip giving way to a count', async (_, h) => {
   const page = mount(
-    soloCard(storeWith(picture({ results: [result, result, result] }), failedAs('generate')), { rect: { x: 0, y: 0, w: 320, h: 90 } }),
+    soloCard(storeWith(picture({ results: [result, result, result] }), failedAs('generate')), { rect: { x: 0, y: 0, w: 320, h } }),
   )
   await page.settle()
   expect({

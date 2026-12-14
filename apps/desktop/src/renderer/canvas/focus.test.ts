@@ -213,6 +213,45 @@ describe('focusLayout', () => {
     },
   )
 
+  it.each([
+    ['portrait behind a wide picture', 1344, 756, 768, 1344],
+    ['wide behind a portrait picture', 768, 1344, 1344, 756],
+  ])(
+    'tilted, an older result %s keeps its shape at the picture’s top-right corner, a strip of it beside the picture',
+    (_, pw, ph, rw, rh) => {
+      const p = picture('p', 2, 1)
+      p.params.results = [
+        { asset: asset(0), width: rw, height: rh },
+        { asset: asset(1), width: pw, height: ph },
+      ]
+      const at = { x: 1000, y: 500, w: 420, h: (420 * ph) / pw }
+      const [older] = focusLayout(at, focusGroups(docOf([p]), 'p', []), true).cards[HISTORY] ?? []
+      // The first older result stands one step of the fan (85, −55 at a picture 420 wide) up and to the right.
+      expect({
+        shape: Math.round((older!.h / older!.w) * 1000),
+        right: Math.round(older!.x + older!.w),
+        top: Math.round(older!.y),
+      }).toEqual({ shape: Math.round((rh / rw) * 1000), right: at.x + at.w + 85, top: at.y - 55 })
+    },
+  )
+
+  it('starts the row of steps with the picture as made, portrait, when its steps have made it landscape', () => {
+    const p = picture('p', 1, 0, ['s'])
+    p.params.results = [{ asset: asset(0), width: 768, height: 1344 }]
+    Object.assign(p.params, {
+      outputs: {
+        s: {
+          asset: asset(9),
+          width: 1344,
+          height: 768,
+          made: { input: asset(0), step: { kind: 'test.edit:crop', version: 1, settings: {} } },
+        },
+      },
+    })
+    const { base } = focusLayout({ x: 1000, y: 500, w: 420, h: 240 }, focusGroups(docOf([p]), 'p', []), true)
+    expect(base!.h > base!.w).toBe(true)
+  })
+
   it.each([2, 7, 12])('flat, the row of older results stays centred over the picture with %i results', (results) => {
     const { cards, more } = focusLayout(rect, focusGroups(docOf([picture('p', results)]), 'p', []), false)
     const row = [...(cards[HISTORY] ?? []), ...(more ? [more] : [])]

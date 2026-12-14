@@ -6,7 +6,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Contribution } from '@picreation/kernel/shared/api'
-import { inputEdges, promptSource, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
+import { currentResult, inputEdges, promptSource, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
 import { textBox } from '@picreation/kernel/shared/text'
 import { fitInto, MAX_ZOOM, MIN_ZOOM, tiltedPoint, toScreen, type Camera, type Point, type Rect, type Viewport } from './camera'
 import { inspectorRest } from './geometry'
@@ -25,6 +25,8 @@ export interface FocusGroup {
   cards: FocusCard[]
   /** What the group bar counts: its cards, or for 历史 every older result, shown or not. */
   count: number
+  /** 编辑's: the shape of the picture as made, before its steps, which may have changed it, as the row starts with it. */
+  base?: number
 }
 
 /** The card chosen: a group's place in the bar and the card's in the group. Nothing chosen is the picture itself. */
@@ -68,7 +70,7 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
   return [
     { name: '输入', cards: inputs, count: inputs.length },
     { name: '历史', cards: older.slice(0, HISTORY_SHOWN), count: older.length },
-    { name: '编辑', cards: steps, count: steps.length },
+    { name: '编辑', cards: steps, count: steps.length, base: aspectOf(currentResult(p), own) },
     ...depthCards
       .slice(0, PLUGIN_GROUPS)
       .map((entry) => ({ name: entry.data.title, cards: [{ kind: 'plugin' as const, entry, aspect: 0.75 }], count: 0 })),
@@ -180,11 +182,10 @@ const TAB = 30
 const NAME = 28
 const RUN = 60
 
-/** The largest box of height over width `aspect` that fits in `box`, in its middle. */
-function contain(box: Rect, aspect: number): Rect {
+/** The largest box of height over width `aspect` that fits in `box`, in its top-right corner. */
+function containTopRight(box: Rect, aspect: number): Rect {
   const w = Math.min(box.w, box.h / aspect)
-  const h = w * aspect
-  return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h }
+  return { x: box.x + box.w - w, y: box.y, w, h: w * aspect }
 }
 
 /**
@@ -216,11 +217,13 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
   const centred = rect.x + rect.w / 2 - (shownCount * flatW + Math.max(0, shownCount - 1) * FLAT_HISTORY.gap * u) / 2
   const rowStart = inputs.length ? Math.max(centred, rect.x + (INPUT.w - INPUT.left + FLAT_HISTORY.gap) * u) : centred
   // Tilted, each older result fills the picture's box moved back along the fan as far as its own shape lets it: at the
-  // picture's width, a portrait result behind a landscape picture reached down through the row of steps.
+  // picture's width, a portrait result behind a landscape picture reached down through the row of steps. It keeps to
+  // the box's top-right corner, the way the fan runs: centred, a portrait result behind a landscape picture hid behind
+  // it whole, where at the corner a strip of it shows beside the picture.
   const olderAt = (i: number, aspect: number): Placed =>
     tilted
       ? {
-          ...contain({ x: rect.x + FAN.x * u * (i + 1), y: rect.y + FAN.y * u * (i + 1), w: rect.w, h: rect.h }, aspect),
+          ...containTopRight({ x: rect.x + FAN.x * u * (i + 1), y: rect.y + FAN.y * u * (i + 1), w: rect.w, h: rect.h }, aspect),
           z: FAN.z * u * (i + 1),
         }
       : {
@@ -246,7 +249,7 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
   const steps = groups[STEPS]?.cards ?? []
   const rowY = rect.y + rect.h + ROW.below * u + lower
   const plugins = groups.slice(STEPS + 1)
-  const baseAspect = steps.length ? [rect.h / rect.w] : []
+  const baseAspect = steps.length ? [groups[STEPS]?.base ?? rect.h / rect.w] : []
   const rowAspects = [...baseAspect, ...steps.map((c) => c.aspect), ...plugins.flatMap((g) => g.cards.map((c) => c.aspect))]
   // One height for every slot, the tallest card's, each card standing on its bottom: the names under them then share
   // a line, and the row's top, which focusFit keeps clear of the run row, is the tallest card's.
@@ -260,7 +263,7 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
     const h = clampH(ROW.w * u, aspect)
     return { x: rowLeft + j * ROW.pitch * u, y: rowY + slotH - h, w: ROW.w * u, h, z: tilted ? 20 * u : 0 }
   }
-  const base = steps.length ? slot(0, rect.h / rect.w) : null
+  const base = baseAspect[0] === undefined ? null : slot(0, baseAspect[0])
   const first = base ? 1 : 0
   const stepCards = steps.map((c, j) => slot(first + j, c.aspect))
   let next = first + steps.length

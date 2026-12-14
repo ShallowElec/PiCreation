@@ -191,7 +191,7 @@ type KeyHandler = 'handlers' | 'runCommand' | 'dropTool' | 'closeDepth' | 'leave
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
   const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focus, navigation, center } = t
-  const { selected, solo, byId, frameById, items, cards } = scene
+  const { selected, solo, byId, frameById, membersOfFrame, items, cards } = scene
   /** Shows the selected card's result `by` places on from the one it shows, stopping at either end. */
   const stepResult = (by: number) => {
     const p = solo ? byId.get(solo)?.p : undefined
@@ -240,9 +240,10 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       run: () => {
         if (solo) t.runPicture(solo)
-        // As a click on 全部生成 does: what the first lacks opens in its menu, and its words are asked for.
+        // As a click on 全部生成 does: what the first lacks opens in its menu, and its words are asked for. A frame runs
+        // the pictures it holds, as its own 生成 button does.
         else
-          runAll(store, [...selected], {
+          runAll(store, [...new Set([...selected].flatMap((id) => (frameById.has(id) ? membersOfFrame(id) : [id])))], {
             select: (id) => setSelection(new Set([id])),
             lacking: (id) => askNeeds(store, id),
             prompt: (id) => t.askPrompt(id),

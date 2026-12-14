@@ -160,4 +160,12 @@ describe('where pasted pictures go', () => {
     const first = box(placed(one, { x: 0, y: 0 }, []))
     expect(intersects(box(placed(one, { x: 0, y: 0 }, [first])), first)).toBe(false)
   })
+
+  it('keeps a paste at the window’s edge inside the room in view, its ports clear of the tool rail', () => {
+    // The room a new card lands in, its left past the tool rail (useBringIn); the paste asked for at its edge.
+    const view = { x: 64, y: 40, w: 1500, h: 900 }
+    const { x } = box(placed(one, { x: 200, y: 600 }, [], view))
+    // The ports hang 26 px left of the picture (CARD_CHROME), which is what must clear the room's edge.
+    expect(x - 26).toBeGreaterThanOrEqual(view.x)
+  })
 })

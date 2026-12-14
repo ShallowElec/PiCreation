@@ -839,7 +839,7 @@ export class Session {
    * carries it, and its asset is the file with the recipe. That copy goes to others, so its recipe names no path
    * (`exportedMade`); the result keeps the project's ids.
    */
-  async #store(asked: Job, made: Made & { seed: number }, at: number, ms: number): Promise<Result[]> {
+  async #store(asked: Job, made: Made, at: number, ms: number): Promise<Result[]> {
     // The picture's recipe follows its models' ids while the run is under way (`renameModels`), so what it made does too.
     const job = { ...asked, recipe: renamedRecipe(asked.recipe, (kind, id) => this.#backends.current(kind, id)) }
     const share = made.cost && { ...made.cost, amount: made.cost.amount / made.outputs.length }
@@ -848,7 +848,7 @@ export class Session {
     const meta: ExportMeta = {
       name: readImage(this.bus.document.nodes[job.node])?.name ?? '',
       ...exportedMade(job.recipe, provenance),
-      seed: made.seed,
+      ...(made.seed === undefined ? {} : { seed: made.seed }),
       ...(modelName ? { modelName } : {}),
       edits: [],
     }
@@ -870,7 +870,8 @@ export class Session {
         made: {
           recipe: job.recipe,
           inputs: job.inputs,
-          seed: made.seed,
+          // A document holds JSON, which has no undefined: a platform that told no seed leaves the key out.
+          ...(made.seed === undefined ? {} : { seed: made.seed }),
           ...(share ? { cost: share } : {}),
           at,
           ms,

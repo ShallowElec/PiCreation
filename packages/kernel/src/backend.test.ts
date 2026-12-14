@@ -1725,6 +1725,31 @@ describe('the errors of a provider an agent wrote', () => {
     expect(health.failing('agent.pix', declared.version)).toEqual(failing)
   })
 
+  it('keeps no seed for a picture whose platform drew its own and told none, rather than a 0 that makes nothing again', async () => {
+    const backends = new Backends(
+      () => ({ fields: [], values: { apiKey: KEY } }),
+      () => {},
+      requests,
+    )
+    const out = (request: GenerateRequest) => ({
+      kind: 'image' as const,
+      file: join(request.dir, 'out.png'),
+      mime: 'image/png',
+      width: 8,
+      height: 8,
+    })
+    const calls = {
+      generate: async (_backend: string, request: GenerateRequest) => ({ outputs: [out(request)] }),
+    } as unknown as BackendCalls
+    backends.attach([{ id: 'pix', name: 'Pix', plugin: 'agent.pix', version: '0.1.0' }], calls)
+    backends.catalog('pix', offering)
+    const seeds: (number | undefined)[] = []
+    const made = async (_index: number, m: { seed?: number }) => void seeds.push(m.seed)
+    const hooks = { signal: new AbortController().signal, progress: () => {}, preview: () => {}, submitted: () => {}, made }
+    await backends.runner(files).generate(job([], { model: 'cloud:pix:m', count: 1, seed: null }), hooks)
+    expect(seeds).toEqual([undefined])
+  })
+
   it('a run whose key the platform refuses names the place where the key is fixed', async () => {
     const backends = new Backends(
       () => ({ fields: [], values: { apiKey: KEY } }),

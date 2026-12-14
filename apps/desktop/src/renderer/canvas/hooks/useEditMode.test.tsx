@@ -21,21 +21,28 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-/** The frames asked for and not yet drawn; `frames(n)` draws n of them, 50 ms apart on the page's clock. */
-let asked: ((now: number) => void)[] = []
+/** The frames asked for and not yet drawn, by their ids; `frames(n)` draws n of them, 50 ms apart on the page's clock. */
+let asked = new Map<number, (now: number) => void>()
+let lastId = 0
 let clock = 0
 const frames = (n: number) =>
   act(() => {
-    for (let i = 0; i < n; i++) asked.splice(0).forEach((draw) => draw((clock += 50)))
+    for (let i = 0; i < n; i++) {
+      const due = [...asked.values()]
+      asked.clear()
+      due.forEach((draw) => draw((clock += 50)))
+    }
   })
 beforeEach(() => {
-  asked = []
+  asked = new Map()
+  lastId = 0
   clock = 0
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
-  vi.stubGlobal('requestAnimationFrame', (draw: (now: number) => void) => asked.push(draw))
-  vi.stubGlobal('cancelAnimationFrame', (n: number) => {
-    if (n) asked[n - 1] = () => undefined
+  vi.stubGlobal('requestAnimationFrame', (draw: (now: number) => void) => {
+    asked.set(++lastId, draw)
+    return lastId
   })
+  vi.stubGlobal('cancelAnimationFrame', (n: number) => asked.delete(n))
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
 })
 afterEach(() => vi.restoreAllMocks())
@@ -231,6 +238,24 @@ it.each([
   expect(view.camera.x - before).toBe(dx)
 })
 
+it('a selected card made taller, as a 9:16 picked for it makes it, brings the camera along until its foot shows again', () => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  let bottom = 300
+  const card = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 100, right: 420, top: 200, bottom }) }] }
+  const root = {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    querySelector: (selector: string) => (selector.startsWith('[data-node') ? card : null),
+  } as unknown as HTMLDivElement
+  const { view, reshape, item } = canvas(new Map(), { root })
+  frames(21)
+  const before = view.camera.y
+  bottom = 1000
+  reshape(item.rect.h * 2)
+  frames(21)
+  // The room ends 64 px above the window's foot (CARD_ROOM): the card's foot at 1000 comes up to 936.
+  expect(view.camera.y - before).toBe(-64)
+})
+
 it('a picture the editor shows at another shape, as a crop makes it, is framed again in the middle of the window', () => {
   const { view, modes, reshape, item } = canvas()
   act(() => void modes().enterEdit('p'))
@@ -263,4 +288,35 @@ it('a picture padded on one side, shown as its result with the pad tool down, is
   frames(20)
   const result = middle(item.rect.h * 0.6)
   expect({ x: Math.round(result.x), y: Math.round(result.y) }).toEqual({ x: Math.round(down.x), y: Math.round(down.y) })
+})
+
+it('a step whose edge handles come up as the editor opens on it from the focus view still flattens the focus view away', () => {
+  const pad = {
+    plugin: 'test.steps',
+    id: 'pad',
+    enabled: true,
+    data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: { pad: { type: 'pad' } } },
+  }
+  const step = { id: 's', on: true, kind: 'test.steps:pad', version: 1, settings: { pad: { left: 200, top: 0, right: 0, bottom: 0 } } }
+  const { store, modes, held, reshape, item } = canvas(new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]), null, [
+    step,
+  ])
+  reshape(item.rect.h)
+  act(() => modes().openDepth('p'))
+  frames(20)
+  act(() => void modes().enterEdit('p', 's'))
+  frames(20)
+  expect({ tool: store.state.tool, held: held() }).toEqual({ tool: 'edit', held: { id: 'p', open: false, leaving: true } })
+})
+
+it('a picture reshaped by a step chosen as the editor opens is framed in the middle of the window', () => {
+  const { view, modes, reshape, item } = canvas()
+  act(() => {
+    modes().enterEdit('p')
+    reshape(item.rect.h * 0.5)
+  })
+  frames(20)
+  const middle = toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: item.rect.y + item.rect.h * 0.25 })
+  // The room above the timeline: 40 px down, as tall as the window less 150 px for the timeline and 72 more (editArea).
+  expect({ x: Math.round(middle.x), y: Math.round(middle.y) }).toEqual({ x: 800, y: 40 + (1000 - 150 - 72) / 2 })
 })

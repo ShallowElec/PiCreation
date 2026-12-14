@@ -7,15 +7,18 @@ import { canDragOut, dragOut, prepareDragOut } from '../../shell'
 import { sparkleOutline } from '../../sparkle'
 import type { Store } from '../../store'
 import { fit, toWorld, type Point, type Rect } from '../camera'
-import { bounds } from '../geometry'
+import { bounds, TOOLBAR_EDGE } from '../geometry'
 import { incoming, MODEL_TYPE, type Incoming } from '../incoming'
 import type { Dropping, Picture } from '../layers/NodesLayer'
 import type { LibraryState } from '../library/Library'
 import type { View } from '../view'
 import type { Sockets } from './useLinking'
 
-/** Room, in screen pixels, kept at the window's edges for pictures brought in; below them their bar opens. */
-const IN_VIEW = { side: 40, top: 40, bottom: 120 }
+/**
+ * Room, in screen pixels, kept at the window's edges for pictures brought in; below them their bar opens. At the left
+ * it is the tool rail's (TOOLBAR_EDGE), which would hide a card's ports.
+ */
+const IN_VIEW = { left: TOOLBAR_EDGE.left, side: 40, top: 40, bottom: 120 }
 
 interface Bring {
   store: Store
@@ -95,9 +98,9 @@ export function useBringIn(b: Bring): BringIn {
   const inView = useCallback(
     (placing = false): Rect => {
       const { camera: c, viewport: v } = view
-      const top = toWorld(c, { x: IN_VIEW.side, y: IN_VIEW.top })
+      const top = toWorld(c, { x: IN_VIEW.left, y: IN_VIEW.top })
       const bottom = placing ? IN_VIEW.side : IN_VIEW.bottom
-      return { ...top, w: (v.w - 2 * IN_VIEW.side) / c.z, h: (v.h - IN_VIEW.top - bottom) / c.z }
+      return { ...top, w: (v.w - IN_VIEW.left - IN_VIEW.side) / c.z, h: (v.h - IN_VIEW.top - bottom) / c.z }
     },
     [view],
   )
@@ -171,7 +174,7 @@ export function useBringIn(b: Bring): BringIn {
   )
 
   const bringIn = (what: Incoming, at: Point, into = socketUnder(at)) => {
-    if (what.kind === 'copied') void arrive(act.paste(store, what.copied, at))
+    if (what.kind === 'copied') void arrive(act.paste(store, what.copied, at, inView(true)))
     else if (what.kind === 'project') void act.projects.importFile(what.file).catch(act.failed)
     else if (what.kind === 'recipes') void arrive(act.pasteRecipes(store, what.text, at))
     else if (what.kind === 'pictures') {

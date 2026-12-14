@@ -9,7 +9,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { connect, latestPrompt, setRecipe, setSteps } from './commands'
+import { connect, latestPrompt, setRecipe, setSteps, tidy } from './commands'
 import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -168,13 +168,13 @@ it('adds a text asked for over a picture clear of it, so its port does not land 
   expect(intersects({ ...position, ...textBox('') }, { x: 0, y: 0, w: 256, h: 256 })).toBe(false)
 })
 
-it('a tidy brings the cards it moved into sight once the page shows them moved', async () => {
+it('a tidy brings the whole board it tidied into sight once the page shows it moved, the cards it left alone too', async () => {
   // A page of its own: the page counts the revisions its commands sent as its own until it has seen them, and other
   // tests' commands would count on a page they share.
   vi.resetModules()
   const [{ Store }, { api }, { tidy }] = await Promise.all([import('../store'), import('../bridge'), import('./commands')])
   const at = (id: string, x: number): NodeRecord => ({ ...picture('a cat'), id, position: { x, y: 0 } })
-  const session = { document: { nodes: { a: at('a', 0), b: at('b', 40) }, edges: {} }, rev: 0, runs: [] }
+  const session = { document: { nodes: { a: at('a', 0), b: at('b', 40), c: at('c', 9000) }, edges: {} }, rev: 0, runs: [] }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const execute = vi.spyOn(api, 'execute').mockImplementation(async (request) => {
     const { moves } = request.args as { moves: { id: string; position: { x: number; y: number } }[] }
@@ -184,6 +184,16 @@ it('a tidy brings the cards it moved into sight once the page shows them moved',
   })
   await tidy(store, 'canvas')
   const { moves } = (execute.mock.calls[0]?.[0] as { args: { moves: { id: string }[] } }).args
-  expect(moves.length).toBeGreaterThan(0)
-  expect(store.state.bringIntoSight?.ids).toEqual(moves.map((m) => m.id))
+  expect({ moved: moves.length < 3, shown: [...(store.state.bringIntoSight?.ids ?? [])].sort() }).toEqual({
+    moved: true,
+    shown: ['a', 'b', 'c'],
+  })
+})
+
+it('a tidy of a board already tidy moves nothing and says so', async () => {
+  const execute = vi.spyOn(api, 'execute')
+  const session = { document: { nodes: { a: picture('a cat') }, edges: {} }, rev: 0, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  await tidy(store, 'canvas')
+  expect({ sent: execute.mock.calls.length, said: vi.mocked(toast).mock.calls }).toEqual({ sent: 0, said: [['已经整齐']] })
 })

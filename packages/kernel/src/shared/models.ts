@@ -125,6 +125,17 @@ export function pathIn(value: string): { prefix: string; path: string } | undefi
   return ABSOLUTE.test(rest) ? { prefix, path: rest } : undefined
 }
 
+/**
+ * The file `path` ends in, and its name without a model file's or a workflow's extension: a folder's name, such as
+ * `FLUX.1-dev`, may hold a dot of its own.
+ */
+function fileNamed(path: string): { file: string; name: string } {
+  const file = path.split(/[\\/]/).findLast((part) => part !== '') ?? ''
+  const dot = file.lastIndexOf('.')
+  const extension = dot > 0 ? file.slice(dot).toLowerCase() : ''
+  return { file, name: Object.hasOwn(MODEL_FORMATS, extension) || extension === '.json' ? file.slice(0, dot) : file }
+}
+
 /** What a picture knows of its models' files: the refs of its recipes and what its results were made with. */
 export interface FileFacts {
   recipe: Pick<Recipe, 'refs'> | null
@@ -140,11 +151,7 @@ export interface FileFacts {
 export function pathFree(kind: ChoiceKind, id: string, p: FileFacts): string {
   const held = pathIn(id)
   if (!held) return id
-  const file = held.path.split(/[\\/]/).findLast((part) => part !== '') ?? ''
-  // Only a model file's or a workflow's extension: a folder's name, such as `FLUX.1-dev`, may hold a dot of its own.
-  const dot = file.lastIndexOf('.')
-  const extension = dot > 0 ? file.slice(dot).toLowerCase() : ''
-  const name = Object.hasOwn(MODEL_FORMATS, extension) || extension === '.json' ? file.slice(0, dot) : file
+  const { file, name } = fileNamed(held.path)
   const recipes = [p.recipe, ...p.results.map((r) => r.made?.recipe)].filter((r) => r !== null && r !== undefined)
   const sha256 =
     recipes.flatMap((r) => r.refs).find((r) => r.kind === kind && (r.name === name || r.name === file) && r.sha256)?.sha256 ??
@@ -191,7 +198,8 @@ export const autoV2 = (sha256: string): string => sha256.slice(0, 10).toLowerCas
 /**
  * What a recipe's model is called wherever the app names it, the kernel's messages too: as a backend in `offered`
  * names it; else as the model library has it, by its file's name unless given another; else by the name the recipe
- * brought along for it. Never by its full hash: a hashed file nothing else names goes by the short one other tools show.
+ * brought along for it. Never by its full hash: a hashed file nothing else names goes by the short one other tools show;
+ * nor by a path, which a recipe pasted from another machine may hold: a file nothing names goes by its file's name.
  */
 export function modelTitle(
   offered: readonly Pick<BackendModel, 'id' | 'name'>[],
@@ -200,11 +208,12 @@ export function modelTitle(
 ): string {
   const { model, refs } = recipe
   const sha256 = refHash(model)
+  const held = pathIn(model)
   return (
     offered.find((m) => m.id === model)?.name ??
     library.find((m) => m.id === model)?.card.name ??
     refs.find((r) => r.kind === 'model' && sha256 !== undefined && r.sha256 === sha256)?.name ??
-    (sha256 === undefined ? model : `AutoV2 ${autoV2(sha256)}`)
+    (sha256 !== undefined ? `AutoV2 ${autoV2(sha256)}` : held ? fileNamed(held.path).name : model)
   )
 }
 

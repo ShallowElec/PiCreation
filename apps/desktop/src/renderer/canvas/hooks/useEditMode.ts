@@ -72,6 +72,9 @@ function restingRoom(root: HTMLElement, view: View, coming = false): { room: Rec
  */
 const editArea = ({ w, h }: Viewport): Rect => ({ x: EDIT_SIDE, y: 40, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 72 })
 
+/** What the edited picture `node` is framed for: the border kept around it, in its pixels, and its height on the canvas. */
+const framing = (node: string, border: object | null, h: number | null): string => JSON.stringify([node, border, h])
+
 /**
  * How the camera swings into a focus view: it flies and tilts, or, with the 3D view off or motion reduced (which keep
  * the view flat, FocusScene.tsx), only flies.
@@ -162,6 +165,11 @@ export function useEditMode(m: EditMode) {
     [store, view, setSelection],
   )
   /**
+   * What the camera last framed the edited picture for (`framing`): its node, the border kept around it and its height.
+   * Entering the editor frames the picture as it is about to show, so only a later change of these moves the camera.
+   */
+  const framed = useRef<string | null>(null)
+  /**
    * Pushes the camera into picture `id` until it fills the window above the timeline, and opens its timeline at `step`;
    * nothing for one no step can edit, which it returns false for. From the picture's focus view the camera untilts on
    * its way there, as the focus view flattens into the editor.
@@ -173,6 +181,9 @@ export function useEditMode(m: EditMode) {
       // The picture as the editor shows it at `step`, whose shape its steps may have changed.
       const shown = editShown(item.p, { step, held: false, inHand: false }, steps, item.rect)?.rect ?? item.rect
       const target = fitInto(shown, editArea(view.viewport))
+      // A step chosen along with this, as the add panel's new step is, reshapes the picture before the framing below
+      // first looks: it sees the change and frames the picture again, where it had taken that shape for the one framed.
+      framed.current = framing(id, null, shown.h)
       const focused = view.open?.node === id
       setSelection(new Set([id]))
       // The camera behind the focus view is the canvas's as it was before; that is where leaving both goes back to.
@@ -296,20 +307,23 @@ export function useEditMode(m: EditMode) {
   // (enterEdit), so only a later change moves the camera; held up to compare, the picture flicks to its other side in
   // place, so the camera stays.
   const inHand = useStore(store, (s) => s.tool === 'edit')
-  const framed = useRef<string | null>(null)
   useEffect(() => {
     if (editing?.held) return
     const item = editing ? byId.get(editing.node) : undefined
     const pad = editing && item && inHand ? padOf(item.p, editing.step, steps) : null
     const border = pad && Object.values(pad).some((v) => v > 0) ? pad : null
-    const key = editing ? JSON.stringify([editing.node, border, item?.rect.h ?? null]) : null
+    const key = editing ? framing(editing.node, border, item?.rect.h ?? null) : null
     const last = framed.current
     framed.current = key
     if (key === null || last === null || last === key || !item?.frame) return
     // The border is in the picture's pixels, the camera fits world units.
     const k = item.rect.w / item.frame.width
     const around = border && { left: border.left * k, top: border.top * k, right: border.right * k, bottom: border.bottom * k }
-    view.glide(fitInto(item.rect, editArea(view.viewport), around ?? undefined), 420)
+    const target = fitInto(item.rect, editArea(view.viewport), around ?? undefined)
+    // Still flattening out of the focus view, the camera goes on flattening onto the new framing: a glide would end
+    // that flatten half way, leaving the focus view open over the editor.
+    if (view.open) view.closeDepth(FLATTEN_MS, target)
+    else view.glide(target, 420)
   }, [editing, byId, steps, view, inHand])
 
   /**
@@ -338,20 +352,33 @@ export function useEditMode(m: EditMode) {
 
   // A card selected or drafted partly off screen, or under the inspector, brings the camera along the least way until all of it, its run
   // button and the ports hanging outside its edges too, is in sight and clear of the inspector (`clearOf`). A drafted card also comes to a zoom it can be written at (`writable`).
-  // Only once per selection: later pans are the user's. With motion reduced the camera cuts there (`glide`).
+  // Only once per selection, and again once the card takes another shape, as a 9:16 picked for it makes it taller: later
+  // pans are the user's, but a card that grew past the window's edge did so at their pick. With motion reduced the
+  // camera cuts there (`glide`).
   const cardChecked = useRef<string | null>(null)
   // The draft's rect is a new object on every render: keyed on it, each render would cancel the frame the card is
-  // measured in, and a canvas rendering every frame would never bring the card into sight.
+  // measured in, and a canvas rendering every frame would never bring the card into sight. Its size is what is kept,
+  // as last seen on the canvas: the editor and a focus view frame the picture themselves, whatever shape it takes there.
   const drafting = ghost !== null
+  const shaped = drafting ? ghost : solo ? byId.get(solo)?.rect : undefined
+  const seenShape = useRef('')
+  if (!editing && !view.open) seenShape.current = shaped ? `${shaped.w}×${shaped.h}` : ''
+  const shape = seenShape.current
   useLayoutEffect(() => {
-    const key = drafting ? 'draft' : solo
+    const key = drafting ? `draft ${shape}` : solo && `${solo} ${shape}`
     if (key === null) cardChecked.current = null
     if (cardChecked.current === key) return
     // The camera waits for the press that selected the card to end, so a card being dragged is not moved.
     if (!still) return
-    // Measured a frame later, once the inspector the selection opens has laid out. A card not drawn yet, as a picture
-    // just made, is looked for again as the pictures change.
-    const frame = requestAnimationFrame(() => {
+    // Measured a frame later, once the inspector the selection opens has laid out, and once a glide of the camera, as
+    // back out of the editor, has arrived: measured on the way, the card would be brought from where it passes. A card
+    // not drawn yet, as a picture just made, is looked for again as the pictures change.
+    let frame = 0
+    const measure = () => {
+      if (view.heading !== view.camera) {
+        frame = requestAnimationFrame(measure)
+        return
+      }
       const root = rootRef.current
       const card = root?.querySelector(drafting ? '.draft-card' : `[data-node="${CSS.escape(solo ?? '')}"]`)
       const parts = [...(card?.querySelectorAll('.card2d-title, .card2d-stack, .port2d, .card2d-out') ?? [])].map((e) =>
@@ -378,9 +405,10 @@ export function useEditMode(m: EditMode) {
           ? writable(shown, cam, room, cover, INSPECTOR_GAP, drafting ? 1 : 0)
           : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
       if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 240)
-    })
+    }
+    frame = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(frame)
-  }, [solo, drafting, byId, still, view, rootRef, store])
+  }, [solo, drafting, shape, byId, still, view, rootRef, store])
 
   // What a turn of the agent made, which its prompt line asks to see as the turn ends: all of it, titles, prompts, control
   // rows and ports included, as the kernel placed it, comes where a selected card is brought, clear of the inspector

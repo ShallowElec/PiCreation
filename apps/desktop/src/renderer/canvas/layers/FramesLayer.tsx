@@ -2,6 +2,7 @@ import type { NodeRecord } from '@picreation/core'
 import type { Box, FrameParams } from '@picreation/kernel/shared/frame'
 import type { Rect } from '../camera'
 import { FrameNode } from '../FrameNode'
+import type { Store } from '../../store'
 import type { Pulse } from '../view'
 
 /** A frame on the canvas, with the box it takes. */
@@ -19,6 +20,7 @@ export function FramesLayer({
   nodes,
   pulsed,
   mayEdit,
+  store,
 }: {
   frames: readonly FramePiece[]
   rectOf(id: string): Rect | null
@@ -28,6 +30,7 @@ export function FramesLayer({
   nodes: Readonly<Record<string, NodeRecord>>
   pulsed: Pulse | null
   mayEdit: boolean
+  store: Store
 }) {
   return frames.map(({ node, f }) => {
     const box = rectOf(node.id)
@@ -42,6 +45,7 @@ export function FramesLayer({
         members={members}
         pulse={pulsed?.id === node.id ? pulsed : null}
         mayEdit={mayEdit}
+        store={store}
       />
     ) : null
   })
