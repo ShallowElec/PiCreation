@@ -677,7 +677,7 @@ export class Session {
    * Queues the runs kept from before, to finish what they started, and lists the failures kept from before again. A run
    * that had sent a request nothing can find again, as the backend handed over no state for it, is not sent again, which
    * a platform may charge for twice: it keeps the pictures it made, which were charged as they came, and shows as
-   * interrupted, for the person to run again.
+   * interrupted, for the person to run again, unless it had made them all.
    */
   resume(): void {
     // Read first: each change to the runs below keeps the failures the queue has, which are none yet.
@@ -687,6 +687,9 @@ export class Session {
         const { node } = kept.job
         if (kept.results.length) this.#done(kept, new AbortController().signal)
         this.#kept.forget((n) => n !== node).catch(this.#keepError)
+        // Every request was made, so its picture is whole: what was cut off came after, its edit steps, which stay out of
+        // date for the card's generate button to run. Making the picture again would spend its time and money twice.
+        if (kept.index >= kept.job.recipe.count) continue
         // Listed until the picture runs again, whatever changed since: it tells what became of the run that was sent.
         if (this.bus.document.nodes[node]) this.runs.restore({ node, kind: 'generate', message: INTERRUPTED, interrupted: true })
         continue
