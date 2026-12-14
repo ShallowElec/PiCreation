@@ -135,16 +135,23 @@ describe('failures', () => {
     expect(lines.map((e) => e.message.split('：')[0])).toEqual(['「海浪」生成失败'])
   })
 
-  it('does not log a failure kept from before a restart again', { timeout: 20_000 }, async () => {
+  it('does not log the failures kept from before a restart again', { timeout: 20_000 }, async () => {
     const first = await start()
-    const id = await tooBig(first.kernel, first.backend)
-    const failed = runs(first.kernel, (r) => r.some((s) => s.state === 'failed'))
-    await first.kernel.run([id])
+    const a = await tooBig(first.kernel, first.backend)
+    const b = await tooBig(first.kernel, first.backend)
+    const failed = runs(first.kernel, (r) => r.filter((s) => s.state === 'failed').length === 2)
+    await first.kernel.run([a, b])
     await failed
+    // A run picked up after the restart changes the runs before the failures are listed again.
+    const long = await video(first.kernel, first.backend)
+    const queued = runs(first.kernel, (r) => r.some((s) => s.state === 'running' && s.phase === '排队中'))
+    await first.kernel.run([long])
+    await queued
     await stop(first.kernel)
 
     const { kernel } = await start()
-    expect((await kernel.session()).runs).toMatchObject([{ node: id, state: 'failed' }])
+    const kept = (await kernel.session()).runs.filter((r) => r.state === 'failed')
+    expect(kept.map((r) => r.node).sort()).toEqual([a, b].sort())
     const logs = await kernel.logs()
     expect(logs.entries.filter((e) => e.level === 'error')).toEqual([])
     expect(logs.unseen).toBe(0)
