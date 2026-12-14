@@ -244,7 +244,7 @@ function RunBadge({
   const left = (step ?? run).etaSeconds
   const eta = left !== undefined && left >= 1 ? Math.ceil(left) : null
   const late = overdue(run, left)
-  const made = madeCount(run, step, count)
+  const made = madeCount(run, count)
   return (
     <span className="card2d-state running">
       {phaseOf(run, step)}

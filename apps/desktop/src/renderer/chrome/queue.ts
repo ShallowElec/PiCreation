@@ -4,6 +4,7 @@ import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { runsFree } from '../canvas/RecipeBar'
+import { OWN_MACHINE } from '../labels'
 
 /**
  * What the queue holds, counted by runs, as its panel lists them: a run of several pictures is one, and one waiting is
@@ -26,18 +27,19 @@ export function comingText(runs: readonly RunState[], nodes: ProjectDocument['no
 }
 
 /**
- * Where run `r` waits its turn (`RunState.lane`), as 运行于 names the place: 本机显卡, the remote machine by its name
- * among `machines`, or the platform; each place has a queue of its own. Undefined for a run that waits nowhere, as one
- * that failed.
+ * Where run `r` waits its turn (`RunState.lane`), as 运行于 names the place: the GPU of the machine the page is of, the
+ * server's on a `server` page (`OWN_MACHINE`), the remote machine by its name among `machines`, or the platform; each
+ * place has a queue of its own. Undefined for a run that waits nowhere, as one that failed.
  */
 export function laneName(
   r: RunState,
   info: Pick<BackendInfo, 'backends'>,
   machines: readonly MachineInfo[] | undefined,
+  server: boolean,
 ): string | undefined {
   if (r.state === 'failed') return undefined
   const id = r.lane?.id
-  if (id === undefined) return '本机显卡'
+  if (id === undefined) return OWN_MACHINE[server ? 'server' : 'here'].gpu
   if (id.startsWith('machine:')) return machines?.find((m) => `machine:${m.id}` === id)?.name ?? '远程机器'
   return info.backends.find((b) => b.cloud && `cloud:${b.plugin}` === id)?.name ?? '云端平台'
 }

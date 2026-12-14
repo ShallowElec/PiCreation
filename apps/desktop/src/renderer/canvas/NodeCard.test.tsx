@@ -565,6 +565,34 @@ it.each<[string, number | null, string]>([
   expect(String(page.tagged('button').find((a) => a.class === 'card2d-run')?.['data-tip']).trim()).toBe(tip)
 })
 
+it.each<[string, number | null, boolean, string]>([
+  ['a new seed for every run counts its edit step in its passes and its time', null, true, '30'],
+  ['a fixed seed counts only the picture, as its step stays current and does not run', 314, false, '10'],
+])('a card making its picture again, whose edit step is current, with %s', async (_, seed, passes, eta) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], seconds: 20 }])
+  const fixed = { ...recipe, seed }
+  const removed = step('s1')
+  const output = { asset: `${'b'.repeat(64)}.png`, width: 512, height: 384, made: { input: ASSET, step: callOf(removed), seed: 1 } }
+  const made = { ...result, made: { recipe: fixed, inputs: [], seed: 314 } }
+  const node = picture({ recipe: fixed, results: [made], steps: [removed], outputs: { s1: output } } as unknown as Partial<ImageParams>)
+  const run: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.5, phase: '采样', etaSeconds: 10 }
+  const page = mount(card(storeWith(node, [run])))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect({ passes: page.text().includes('采样 1/2'), eta: /约 (\d+) 秒/.exec(page.text())?.[1] }).toEqual({ passes, eta })
+})
+
+it('a card making 3 pictures that an edit step comes after says ×3 while it makes them', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [] }])
+  const run: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.33 }
+  const page = mount(card(storeWith(picture({ recipe: { ...recipe, count: 3 }, steps: [step('s1')] }), [run])))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(/生成中 1\/2(×\d)?33%/.exec(page.text())?.[1] ?? null).toBe('×3')
+})
+
 it('a card’s run button estimates the time of every picture its run makes, one after another, in its tip as well', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })

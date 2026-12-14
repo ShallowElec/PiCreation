@@ -588,8 +588,9 @@ function QueueRow({ store, run: r, mayRun, show }: { store: Store; run: RunState
     r,
     useStore(store, (s) => s.backend),
     useStore(store, (s) => s.machines?.machines),
+    useStore(store, (s) => s.server !== undefined),
   )
-  const count = madeCount(r, step, p?.recipe?.count ?? 1)
+  const count = madeCount(r, p?.recipe?.count ?? 1)
   const text =
     r.state === 'failed'
       ? (failure?.line ?? r.message)

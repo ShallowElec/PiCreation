@@ -18,7 +18,7 @@ import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Again, Close, Engine as EngineIcon, Eye, IconButton, Key, Layers, Log, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
-import { dateTime, pasteText } from '../../labels'
+import { dateTime, OWN_MACHINE, pasteText } from '../../labels'
 import { placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useProjectSpent, useStore, type Store } from '../../store'
@@ -97,12 +97,6 @@ export function monthSpent(doc: ProjectDocument, backend: string, now: Date): Co
     ),
   )
 }
-
-/** The machine whose engines the place lists, and the GPU they generate with: on a server's page, the server. */
-const OWN_MACHINE = {
-  here: { name: '本机', gpu: '这台电脑的显卡' },
-  server: { name: '服务器', gpu: '服务器的显卡' },
-} as const
 
 /** The whole log at the foot of the place, where the place's count of new lines and a page's error lead. */
 export const ENGINE_LOGS: Where = { ...placeAt('engine'), setting: 'logs' }

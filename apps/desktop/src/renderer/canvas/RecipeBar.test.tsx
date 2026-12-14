@@ -638,20 +638,20 @@ const inpaints = (ids: string[]) => ({
 it('a run of edit steps under way reads the step it is on, not the engine’s phase', () => {
   const { links, kinds } = inpaints(['s1'])
   const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase: '采样', step: { index: 0, count: 1 } } as const
-  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map()))?.text).toBe('局部重绘')
+  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe('局部重绘')
 })
 
 it('a run of edit steps under way names its place and has the time left of this step and those after it', () => {
   const { links, kinds } = inpaints(['s1', 's2'])
   const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, etaSeconds: 10, step: { index: 0, count: 2 } } as const
-  const line = statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map([['s2', { seconds: 20 }]])))
+  const line = statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map([['s2', { seconds: 20 }]]), false))
   expect({ text: line?.text, eta: line?.eta }).toEqual({ text: '局部重绘 1/2', eta: 30 })
 })
 
 it('a run of edit steps after the picture it made counts that picture as its first pass', () => {
   const { links, kinds } = inpaints(['s1', 's2'])
   const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, step: { index: 0, count: 2, base: true } } as const
-  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map()))?.text).toBe('局部重绘 2/3')
+  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe('局部重绘 2/3')
 })
 
 it('a run making a picture its edit steps come after names its pass and has the time left of the whole chain', () => {
@@ -661,7 +661,7 @@ it('a run making a picture its edit steps come after names its pass and has the 
     ['s1', { seconds: 20 }],
     ['s2', { seconds: 20 }],
   ])
-  const line = statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, checks))
+  const line = statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, checks, false))
   expect({ text: line?.text, eta: line?.eta }).toEqual({ text: '采样 1/3', eta: 50 })
 })
 

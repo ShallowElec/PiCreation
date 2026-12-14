@@ -62,10 +62,11 @@ const makingFirst = (run: RunState | undefined): boolean => run?.state === 'runn
 /**
  * The steps picture's run `run` comes to after the one it is on (`runningStep`), by id: the next out of date, as many
  * as are left of those it counts (`RunState.step`); while it makes the picture, every step that is on, as the new
- * picture puts them all out of date. None while it has not started.
+ * picture puts them all out of date, or when it makes the same picture again (`same`, `remakesSame`), only those out
+ * of date now, as the kernel runs no step on a picture it has run it on. None while it has not started.
  */
-export function queuedSteps(links: Link[], run: RunState | undefined): ReadonlySet<string> {
-  if (makingFirst(run)) return new Set(links.filter((l) => l.step.on).map((l) => l.step.id))
+export function queuedSteps(links: Link[], run: RunState | undefined, same: boolean): ReadonlySet<string> {
+  if (makingFirst(run)) return new Set(links.filter((l) => l.step.on && !(same && l.fresh)).map((l) => l.step.id))
   if (run?.state !== 'running' || !run.step) return new Set()
   const left = run.step.count - run.step.index - 1
   return new Set(
@@ -87,17 +88,19 @@ export interface RunStep {
  * and as the time left, the engine's for this step and what `checks` say the steps it comes to after take, a step they
  * do not time adding nothing. Without the engine's time it says none, as the rest is not the whole. While it makes the
  * picture and steps come after, the engine's phase with its pass, 「采样 1/3」, and the time of all of them, the steps up
- * to the first that cannot run, where the run stops. Undefined otherwise, as for a picture with no step on.
+ * to the first that cannot run, where the run stops; those it comes to are `queuedSteps`', by `same`. Undefined
+ * otherwise, as for a picture with no step on.
  */
 export function runStepOf(
   links: Link[],
   run: RunState | undefined,
   kinds: ReadonlyMap<string, Contribution<'editSteps'>>,
   checks: ReadonlyMap<string, Pick<StepCheck, 'seconds' | 'blocker'>>,
+  same: boolean,
 ): RunStep | undefined {
   const time = (ids: Iterable<string>) => [...ids].reduce((sum, id) => sum + (checks.get(id)?.seconds ?? 0), 0)
   if (run?.state === 'running' && makingFirst(run)) {
-    const on = [...queuedSteps(links, run)]
+    const on = [...queuedSteps(links, run, same)]
     const stop = on.findIndex((id) => checks.get(id)?.blocker !== undefined)
     const after = stop < 0 ? on : on.slice(0, stop)
     if (!after.length) return undefined
@@ -115,5 +118,5 @@ export function runStepOf(
   const [pass, passes] = base ? [index + 2, count + 1] : [index + 1, count]
   const text = passes > 1 ? `${name} ${pass}/${passes}` : name
   if (run.etaSeconds === undefined) return { text }
-  return { text, etaSeconds: run.etaSeconds + time(queuedSteps(links, run)) }
+  return { text, etaSeconds: run.etaSeconds + time(queuedSteps(links, run, same)) }
 }

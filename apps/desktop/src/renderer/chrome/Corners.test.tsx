@@ -140,6 +140,20 @@ it.each([
   expect(/×\d+/.exec(page.text())?.[0] ?? null).toBe(badge)
 })
 
+it('a queue row of a run making 4 pictures that an edit step comes after says ×4 while it makes them', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [] }])
+  const crop = { id: 's1', on: true, kind: 'test.edit:crop', version: 1, settings: {} }
+  const page = queued(4, { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }, (store) => {
+    const node = store.state.doc.nodes.n1!
+    store.set({ doc: { ...store.state.doc, nodes: { n1: { ...node, params: { ...node.params, steps: [crop] } } } } })
+  })
+  await page.click('队列：1 项生成中')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect({ chain: page.text().includes('生成中 1/2'), times: /×\d+/.exec(page.text())?.[0] }).toEqual({ chain: true, times: '×4' })
+})
+
 it.each([
   [{ index: 1, count: 2 }, '裁剪 2/2 50%'],
   [{ index: 0, count: 1 }, '裁剪 50%'],
@@ -176,12 +190,21 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
   expect(page.text()).not.toMatch(/重试|移除/)
 })
 
-it.each<[string, RunState, string]>([
-  ['on this machine’s GPU', { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }, '本机显卡'],
-  ['at a platform, by its name', { node: 'n1', state: 'queued', kind: 'generate', lane: { id: 'cloud:g', slots: 2 } }, 'Google Gemini'],
-])('a queue row says where its run waits its turn: %s', async (_, run, place) => {
+const here: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }
+it.each<[string, RunState, boolean, string]>([
+  ['on this computer’s GPU', here, false, '这台电脑的显卡'],
+  ['on the server’s GPU, on a server’s page, not the member’s computer', here, true, '服务器的显卡'],
+  [
+    'at a platform, by its name',
+    { node: 'n1', state: 'queued', kind: 'generate', lane: { id: 'cloud:g', slots: 2 } },
+    false,
+    'Google Gemini',
+  ],
+])('a queue row says where its run waits its turn: %s', async (_, run, server, place) => {
   const gemini = { id: 'gemini', name: 'Google Gemini', plugin: 'g', cloud: true, ready: true }
-  const page = queued(1, run, (store) => store.set({ backend: { ...store.state.backend, backends: [gemini] } as never }))
+  const page = queued(1, run, (store) =>
+    store.set({ backend: { ...store.state.backend, backends: [gemini] } as never, ...(server && { server: {} as never }) }),
+  )
   await page.click(run.state === 'queued' ? '队列：1 项排队中' : '队列：1 项生成中')
   expect(page.text()).toContain(place)
 })

@@ -256,9 +256,10 @@ export function useRunStep(store: Store, id: string, run: RunState | undefined):
   const kinds = useEditSteps(store)
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = useMemo(() => readImage(node), [node])
+  const same = useStore(store, (s) => remakesSame(s.doc, id))
   // While it makes the picture too, as the steps that come after count in its passes and its time.
   const chained = run?.state === 'running' && (run.step !== undefined || (run.kind === 'generate' && !!p?.steps.some((s) => s.on)))
   const on = chained ? p : null
   const { checks } = useStepChecks(store, id, on, kinds)
-  return on ? runStepOf(stepChain(on), run, kinds, checks) : undefined
+  return on ? runStepOf(stepChain(on), run, kinds, checks, same) : undefined
 }
