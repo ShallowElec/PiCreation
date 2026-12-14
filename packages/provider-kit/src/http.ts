@@ -21,6 +21,22 @@ export interface Transport {
 export const ANSWER_MS = 60_000
 
 /**
+ * How fast a request's body is taken to go out while its answer is waited for, in bytes per ms: 64 KB/s, a slow uplink.
+ * The answer comes only once the body has been sent, so a large input picture or a submit carrying pictures inline is
+ * given that long on top of `ANSWER_MS`, and only silence after it fails the request.
+ */
+const SENDING_BYTES_PER_MS = 64
+
+/** About how many bytes body `body` sends: a string by its length, which is its size in bytes for the base64 it mostly is. */
+function bodyBytes(body: RequestInit['body']): number {
+  if (typeof body === 'string') return body.length
+  if (body instanceof Blob) return body.size
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return body.byteLength
+  if (body instanceof FormData) return [...body.values()].reduce((sum, v) => sum + (typeof v === 'string' ? v.length : v.size), 0)
+  return 0
+}
+
+/**
  * The messages for the failures every provider has. A refused key says no more than that: where the key is fixed
  * depends on where the message shows, so the caller adds the way there, as the kernel does to a run's failure.
  */
@@ -55,8 +71,9 @@ export function stalled(message: string): boolean {
 }
 
 /**
- * `transport.fetch`, given up as `MESSAGES.stalled` when no answer comes within `answerMs`, and as
- * `MESSAGES.unreachable` when it cannot be sent; once the answer has come, only `signal` stops reading its body.
+ * `transport.fetch`, given up as `MESSAGES.stalled` when no answer comes within `answerMs` of its body being sent
+ * (`SENDING_BYTES_PER_MS`), and as `MESSAGES.unreachable` when it cannot be sent; once the answer has come, only
+ * `signal` stops reading its body.
  */
 export async function answered(
   transport: Pick<Transport, 'fetch'>,
@@ -66,7 +83,7 @@ export async function answered(
   answerMs = ANSWER_MS,
 ): Promise<Response> {
   const late = new AbortController()
-  const timer = setTimeout(() => late.abort(), answerMs)
+  const timer = setTimeout(() => late.abort(), answerMs + bodyBytes(init.body) / SENDING_BYTES_PER_MS)
   try {
     // The app hands every backend the platform's AbortSignal; plugin-api only names its shape.
     return await transport.fetch(url, { ...init, signal: AbortSignal.any([signal as AbortSignal, late.signal]) })
