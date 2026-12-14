@@ -48,6 +48,7 @@ export type View =
   { kind: 'pair'; address: string; note?: string } | { kind: 'note'; text: string; repair?: string } | OfferView | ConsentView | CaptureView
 
 const NOT_A_MODEL: View = { kind: 'note', text: '这个页面不是已知网站的模型页' }
+const REQUESTED = '已请求，等待所有者批准'
 const TAKING_OVER = '在这个网站上用它自己的下载按钮下载模型时，扩展会提出改用 PiCreation 下载'
 const hostsOf = (site: Site) => site.hosts.join('、')
 
@@ -118,8 +119,13 @@ async function send(view: OfferView, choice: Choice, login?: () => Promise<strin
     async () => {
       const cookie = await login?.()
       const chosen = 'group' in choice ? { group: choice.group } : { files: [choice.file] }
-      const { queued } = await kernel(paired).downloadModel({ offer: view.offer.id, ...chosen, ...(cookie ? { cookie } : {}) })
-      return { ...view, note: queued.length ? '已加入下载队列' : '模型库中已有' }
+      const { queued, requested = [] } = await kernel(paired).downloadModel({
+        offer: view.offer.id,
+        ...chosen,
+        ...(cookie ? { cookie } : {}),
+      })
+      // A server member's download waits for the owner: their page says so in the same words.
+      return { ...view, note: requested.length ? REQUESTED : queued.length ? '已加入下载队列' : '模型库中已有' }
     },
     view,
   )
