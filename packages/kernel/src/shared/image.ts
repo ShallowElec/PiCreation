@@ -7,7 +7,7 @@
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, ModelRef } from '@picreation/plugin-api'
 import type { FieldTitles } from '@picreation/plugin-api/issues'
-import { qualityLevel, type QualityLevel } from '@picreation/plugin-api/quality'
+import { QUALITY_LEVEL_IDS, qualityLevel, type QualityLevel } from '@picreation/plugin-api/quality'
 import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
 import { readFrame } from './frame'
@@ -289,7 +289,8 @@ export const resultSchema = z.object({
     .object({
       recipe: recipeSchema,
       inputs: z.array(inputSchema),
-      seed: z.int(),
+      /** Absent when the backend told none and none was sent, as a platform that draws its own. */
+      seed: z.int().optional(),
       cost: costSchema.optional(),
       at: z.int().nonnegative().optional(),
       ms: z.number().nonnegative().optional(),
@@ -695,18 +696,44 @@ const nearest = (options: number[] | undefined, value: number): number =>
 const listed = (options: string[], value: string): string => (!options.length || options.includes(value) ? value : (options[0] ?? value))
 
 /**
+ * The tier of `model` that keeps 质量 level `level`, which tier `tier` had: `tier` itself where it is that level, else
+ * the model's tier of that level, else of the nearest, the lower of two as near, which costs and takes less. A tier of
+ * no level known keeps its id where the model has it, else gives way to the model's first.
+ */
+function tierAtLevel(model: Pick<ModelChoice, 'tiers' | 'levels'>, tier: string, level: QualityLevel | undefined): string {
+  const first = model.tiers.includes(tier) ? tier : (model.tiers[0] ?? tier)
+  if (level === undefined) return first
+  const want = QUALITY_LEVEL_IDS.indexOf(level)
+  const leveled = model.tiers.flatMap((t) => {
+    const at = qualityLevel(t, model)
+    return at === undefined ? [] : [{ t, i: QUALITY_LEVEL_IDS.indexOf(at) }]
+  })
+  if (leveled.some(({ t, i }) => t === tier && i === want)) return tier
+  const [nearest] = leveled.sort((a, b) => Math.abs(a.i - want) - Math.abs(b.i - want) || a.i - b.i)
+  return nearest?.t ?? first
+}
+
+/**
  * A recipe brought within what its model can do, after the user changed what it makes or which model makes it: a
  * model that cannot make the output gives way to the first that can, and size, steps, duration and frame rate move to
- * the nearest the model takes. A size the model does not make gives way to its size of the nearest shape. LoRAs, the
- * VAE, sampler, scheduler and control adapter are the model's backend's: one it does not offer, or a LoRA or VAE it
- * offers for another base-model family, is dropped (an SDXL LoRA on a Flux model), and nothing brings it back when the
- * model changes back.
+ * the nearest the model takes. Its 质量 keeps its level, as tier `recipe.tier` of model `from` is (by default the
+ * recipe's own model), rather than its tier id: a platform's `fast` is an engine's `turbo`, both 极速 (`tierAtLevel`).
+ * A size the model does not make gives way to its size of the nearest shape. LoRAs, the VAE, sampler, scheduler and
+ * control adapter are the model's backend's: one it does not offer, or a LoRA or VAE it offers for another base-model
+ * family, is dropped (an SDXL LoRA on a Flux model), and nothing brings it back when the model changes back.
  */
-export function fitRecipe(recipe: Recipe, catalog: Offering): Recipe {
+export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model): Recipe {
   const able = catalog.models.filter((m) => canMake(catalog, m.id, recipe.output))
   const model = able.find((m) => m.id === recipe.model) ?? able[0]
   if (!model) return recipe
-  const tier = model.tiers.includes(recipe.tier) ? recipe.tier : (model.tiers[0] ?? recipe.tier)
+  const tier = tierAtLevel(
+    model,
+    recipe.tier,
+    qualityLevel(
+      recipe.tier,
+      catalog.models.find((m) => m.id === from),
+    ),
+  )
   const { sizes, steps, durations, fps } = model.limits ?? {}
   const shape = (s: { width: number; height: number }) => Math.abs(Math.log(s.width / s.height / (recipe.width / recipe.height)))
   const size =
@@ -737,12 +764,14 @@ export function fitRecipe(recipe: Recipe, catalog: Offering): Recipe {
 }
 
 /**
- * `recipe` with `patch`, fitted to its model. Once that makes it another model's, as when the person picks one, the
+ * `recipe` with `patch`, fitted to its model. Its 质量 keeps the level it had on the model it had, unless `patch` sets
+ * the tier, which is then the new model's own. Once that makes it another model's, as when the person picks one, the
  * refs that stood for the model it had go: its model ref, which readiness, a fill and an exported recipe would still
  * take for the model, and the LoRA and VAE refs made for another family than the new model's.
  */
 export function fitChange(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Recipe {
-  const fitted = fitRecipe({ ...recipe, ...patch }, catalog)
+  const changed = { ...recipe, ...patch }
+  const fitted = fitRecipe(changed, catalog, 'tier' in patch ? changed.model : recipe.model)
   if (fitted.model === recipe.model) return fitted
   const family = catalog.models.find((m) => m.id === fitted.model)?.family
   return { ...fitted, refs: fitted.refs.filter((r) => r.kind !== 'model' && sameFamily(r.family, family)) }
@@ -764,17 +793,22 @@ export function offersFor(info: Offering, model: string): Offers {
 
 /**
  * Which of a recipe's settings its model takes, by what the backend that runs it offers, as LoRA goes by the LoRAs it
- * offers: a VAE when it offers any or the recipe names one; the sampler, scheduler, CFG and shift when it offers
+ * offers: a VAE for a picture when it offers any, or when the recipe names one; the sampler, scheduler, CFG and shift when it offers
  * samplers; the steps then too, or when the model declares their range. A cloud platform offers none of them. A model
  * no backend here offers, as one not installed, takes them all: nothing says otherwise, and its recipe's values are
  * what it runs with once it is.
  */
-export function takes(info: Offering, recipe: Pick<Recipe, 'model' | 'vae'>): { vae: boolean; sampler: boolean; steps: boolean } {
+export function takes(
+  info: Offering,
+  recipe: Pick<Recipe, 'model' | 'vae' | 'output'>,
+): { vae: boolean; sampler: boolean; steps: boolean } {
   const model = info.models.find((m) => m.id === recipe.model)
-  if (!model) return { vae: true, sampler: true, steps: true }
+  // The VAEs a backend lists decode pictures; a video model decodes its frames with its own.
+  const picture = recipe.output !== 'video'
+  if (!model) return { vae: picture || recipe.vae !== '', sampler: true, steps: true }
   const offers = offersFor(info, recipe.model)
   const sampler = offers.samplers.length > 0
-  return { vae: offers.vaes.length > 0 || recipe.vae !== '', sampler, steps: sampler || model.limits?.steps !== undefined }
+  return { vae: (picture && offers.vaes.length > 0) || recipe.vae !== '', sampler, steps: sampler || model.limits?.steps !== undefined }
 }
 
 /** Costs summed per currency, in the order the currencies first appear. */

@@ -677,15 +677,15 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
 }
 
 /**
- * How a result was made, each a label over its value: its seed when `seed` is set, how long it took and what it cost; or
- * that it was imported. A history card leaves the seed to its 生成参数, which marks it when it differs.
+ * How a result was made, each a label over its value: its seed when `seed` is set and it has one, how long it took and
+ * what it cost; or that it was imported. A history card leaves the seed to its 生成参数, which marks it when it differs.
  */
 function MadeStats({ made, seed = false }: { made: Result['made']; seed?: boolean }) {
   return (
     <div className="inspector-stats">
       {made ? (
         <>
-          {seed && (
+          {seed && made.seed !== undefined && (
             <Stat label="种子" mono>
               {made.seed}
             </Stat>
@@ -748,7 +748,8 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
         {row('model', '模型', ['model'], modelTitle(backend, library, recipe), true)}
         {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
         {row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
-        {row('seed', '种子', ['seed'], made.seed)}
+        {/* A platform that draws its own seed tells none: a number here would not make the picture again. */}
+        {made.seed !== undefined && row('seed', '种子', ['seed'], made.seed)}
         {used.map((f) => row(f, samplingName[f], [f], f === 'vae' ? vaeOf(recipe) : recipe[f]))}
         {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
         {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
@@ -855,7 +856,9 @@ function SharedFields({
       recipes.map(({ id, recipe }) => ({ id, recipe: fitChange(recipe, patch, backend) })),
     )
   const [tiered, sized, counted] = [same((r) => r.tier), same((r) => [r.width, r.height]), same((r) => r.count)]
-  const unit = recipes.every(({ recipe }) => recipe.output === 'video') ? '段' : '张'
+  // Pictures beside videos are counted by neither 张 nor 段: the number alone says how many each makes.
+  const outputs = new Set(recipes.map(({ recipe }) => recipe.output))
+  const unit = outputs.size > 1 ? '' : outputs.has('video') ? ' 段' : ' 张'
   // A model picked must take every role any of them is fed in.
   const roles = [...new Set(recipes.flatMap(({ id }) => inputEdges(doc, id).map((e) => e.role)))]
   const toEngine = (close: () => void) => (plugin: string) => {
@@ -907,7 +910,7 @@ function SharedFields({
           </Chip>
         </Field>
         <Field label="数量">
-          <Chip label={counted ? `${first.count} ${unit}` : MIXED} title="数量">
+          <Chip label={counted ? `${first.count}${unit}` : MIXED} title="数量">
             {(close) => <CountItems recipe={first} mixed={!counted} set={set} close={close} />}
           </Chip>
         </Field>

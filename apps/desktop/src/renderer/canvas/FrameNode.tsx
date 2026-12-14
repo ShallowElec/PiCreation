@@ -4,7 +4,7 @@
  * what can be done to the whole group and, on a page that may edit, a handle to resize it.
  */
 import type { NodeRecord } from '@picreation/core'
-import { memo, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, type CSSProperties, type ReactNode } from 'react'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { readFrame, type Box, type FrameParams } from '@picreation/kernel/shared/frame'
 import { currentResult, kindOf, readImage, stillOf } from '@picreation/kernel/shared/image'
@@ -52,13 +52,18 @@ interface Props {
   members: readonly NodeRecord[]
   /** The flash that says "here" (navigation.ts), while this frame has one. */
   pulse: Pulse | null
-  /** The page may change the project: a double-click on the name renames the frame, and its handle resizes it. */
+  /**
+   * The page may change the project: its name is a field while the store asks to rename it (`renameNode`), which a
+   * double-click on the name does (usePointerGestures), and its handle resizes it.
+   */
   mayEdit: boolean
+  store: Store
 }
 
-function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit }: Props) {
+function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit, store }: Props) {
   const folded = f.collapsed ? foldedSummary(members) : null
-  const [renaming, setRenaming] = useState(false)
+  const renaming = useStore(store, (s) => s.renameNode === node.id) && mayEdit
+  const stopRenaming = () => store.set({ renameNode: null })
   const style = { transform: `translate(${box.x}px, ${box.y}px)`, width: box.w, height: box.h } as CSSProperties
   return (
     <div className={`frame${selected ? ' selected' : ''}${f.collapsed ? ' collapsed' : ''}`} data-frame={node.id} style={style}>
@@ -68,7 +73,7 @@ function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit }: Prop
           defaultValue={f.name}
           autoFocus
           onBlur={(e) => {
-            setRenaming(false)
+            stopRenaming()
             const name = e.currentTarget.value.trim()
             if (name && name !== f.name) void act.setFrame(node.id, { name })
           }}
@@ -76,17 +81,14 @@ function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit }: Prop
             if (isEnter(e)) e.currentTarget.blur()
             if (e.key === 'Escape') {
               e.stopPropagation()
-              setRenaming(false)
+              stopRenaming()
             }
           }}
         />
       ) : (
-        // The tip names it whole, as far out it is cut to its frame's width (shell.css).
-        <span
-          className="frame-name"
-          data-tip={mayEdit ? `${f.name}\n双击改名` : f.name}
-          {...(mayEdit ? { onDoubleClick: () => setRenaming(true) } : {})}
-        >
+        // The tip names it whole, as far out it is cut to its frame's width (shell.css). A press on it selects the frame,
+        // its handle, as in other canvas tools.
+        <span className="frame-name" data-tip={mayEdit ? `${f.name}\n双击改名` : f.name}>
           {f.name}
         </span>
       )}

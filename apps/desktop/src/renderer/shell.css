@@ -665,6 +665,8 @@ a.link {
 .menu {
   position: fixed;
   z-index: 80;
+  /* Its padding inside the height it is placed with (popover.tsx), so a menu that fills the room runs off no edge. */
+  box-sizing: border-box;
   width: max-content;
   max-width: calc(100vw - 28px);
   min-width: 180px;

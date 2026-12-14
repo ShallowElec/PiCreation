@@ -169,9 +169,10 @@ export class Navigation {
     const { viewport, insets } = this.#view
     const right = clearOfPanel(viewport, FLUSH, !o.whole && (o.inspector ?? insets.inspector) ? inspectorRest(viewport) : null)
     const left = o.whole ? 0 : Math.max(0, Math.min(insets.left - right.x, right.w))
-    // The padding on both sides never takes more than half the width, or a narrow area would leave what it shows a speck.
+    // The padding on both sides never takes more than half the width or the height, or a narrow area, or a short one
+    // such as the room above a narrow window's inspector sheet, would leave what it shows a speck.
     const fitIn = (area: Rect): Camera => {
-      const fitted = fit(rect, area, Math.max(0, Math.min(o.pad ?? PAD, area.w / 4)), o.maxZoom ?? 1)
+      const fitted = fit(rect, area, Math.max(0, Math.min(o.pad ?? PAD, area.w / 4, area.h / 4)), o.maxZoom ?? 1)
       return { ...fitted, x: fitted.x + area.x, y: fitted.y + area.y }
     }
     const under = fitIn(right)

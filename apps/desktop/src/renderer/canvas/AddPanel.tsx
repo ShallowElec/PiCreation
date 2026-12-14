@@ -59,10 +59,11 @@ const wireEnd = (at: Point): Rect => ({ x: at.x - GAP, y: at.y - GAP, w: 2 * GAP
 
 /**
  * Where the panel opened by a wire let go at `at` goes (its top-left corner): right of that point, else left of it, else
- * above it and above `source`, the card the wire came from, each kept inside `room`. It takes the first that leaves the
- * point, where the wire ends and the new card's preview is, uncovered and covers none of the source card; with none, the
- * one that covers least of the card, the point uncovered among equals: the card's run button and chips matter more than
- * the wire's end.
+ * above it and above `source`, the card the wire came from; else, where those leave neither clear, the free side of
+ * either: left, right, above or below the point or the card. Each is kept inside `room`. It takes the first that leaves
+ * the point, where the wire ends and the new card's preview is, uncovered and covers none of the source card, nearest
+ * the point among those; with none, the one that covers least of the card, the point uncovered among equals: the card's
+ * run button and chips matter more than the wire's end.
  */
 export function panelSpot(at: Point, room: Rect, source: Rect | null | undefined): Point {
   const top = Math.min(at.y, source?.y ?? at.y) - GAP - PANEL.h
@@ -73,14 +74,27 @@ export function panelSpot(at: Point, room: Rect, source: Rect | null | undefined
     const h = Math.min(p.y + PANEL.h, source.y + source.h) - Math.max(p.y, source.y)
     return w > 0 && h > 0 ? w * h : 0
   }
+  // How far the panel is from the point, so of the spots that cover nothing, the one by the wire's end is taken.
+  const away = (p: Point) => Math.hypot(Math.max(p.x - at.x, 0, at.x - (p.x + PANEL.w)), Math.max(p.y - at.y, 0, at.y - (p.y + PANEL.h)))
+  const sides = source
+    ? {
+        x: [at.x + GAP, at.x - GAP - PANEL.w, at.x - PANEL.w / 2, source.x - GAP - PANEL.w, source.x + source.w + GAP],
+        y: [at.y, at.y - PANEL.h, at.y + GAP, top, Math.max(at.y, source.y + source.h) + GAP],
+      }
+    : { x: [], y: [] }
   return [
     { x: at.x + GAP, y: at.y },
     { x: at.x - GAP - PANEL.w, y: at.y },
     { x: at.x - PANEL.w / 2, y: top },
+    ...sides.x.flatMap((x) => sides.y.map((y) => ({ x, y }))),
   ]
     .map((p) => inside(p, PANEL, room))
-    .map((p) => ({ p, card: covered(p), point: intersects({ ...p, ...PANEL }, point) ? 1 : 0 }))
-    .reduce((best, s) => ((s.card - best.card || s.point - best.point) < 0 ? s : best)).p
+    .map((p) => ({ p, card: covered(p), point: intersects({ ...p, ...PANEL }, point) ? 1 : 0, away: away(p) }))
+    .reduce((best, s) => {
+      const clear = !s.card && !s.point
+      const order = s.card - best.card || s.point - best.point || (clear ? s.away - best.away : 0)
+      return order < 0 ? s : best
+    }).p
 }
 
 /** Closes on a press anywhere outside `ref`'s element, and holds the canvas's keys while open. */

@@ -27,7 +27,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 const UI =
-  'button, input, textarea, select, label, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner'
+  'button, input, textarea, select, label, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -496,6 +496,12 @@ export function usePointerGestures(input: Gestures) {
     }
     // Each of these makes or changes something in the project, as editing a picture or a new one does.
     if (!holds(store.state, 'edit')) return
+    // A frame's name renames it, as a card's does; a press on it, as on the frame, selected the frame.
+    const frame = target.closest('.frame-name') && target.closest('[data-frame]')?.getAttribute('data-frame')
+    if (frame) {
+      store.set({ renameNode: frame })
+      return
+    }
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
     // A double-click on a card's name renames it, a picture or a text alike; on a picture's media it looks into it;

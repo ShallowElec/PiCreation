@@ -348,6 +348,28 @@ body,
   color: var(--sr-err);
 }
 
+/* At `compact` the badge is a dot in its state's colour, its words in its tip (RunDot), as a title row's warning is. */
+.card2d-state.dot {
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 5px solid #0e0c09c8;
+  background: var(--sr-t3);
+}
+
+.card2d-state.dot::before {
+  content: none;
+}
+
+.card2d-state.dot.running {
+  background: var(--sr-star);
+}
+
+.card2d-state.dot.failed {
+  background: var(--sr-err);
+}
+
 .card2d-eta {
   color: var(--sr-t3);
 }

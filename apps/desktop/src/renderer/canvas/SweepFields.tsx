@@ -4,7 +4,17 @@
  */
 import { useState, type ReactNode } from 'react'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
-import { canMake, fitChange, levelOf, money, offersFor, QUALITY_LEVELS, type Recipe, type Role } from '@picreation/kernel/shared/image'
+import {
+  canMake,
+  fitChange,
+  levelOf,
+  money,
+  offersFor,
+  QUALITY_LEVELS,
+  takes,
+  type Recipe,
+  type Role,
+} from '@picreation/kernel/shared/image'
 import {
   axisName,
   cellsOf,
@@ -28,6 +38,28 @@ import { useCheck, type ModelCheck } from './hooks/useCheck'
 import { keyWanted } from './ModelPicker'
 
 const KINDS: AxisKind[] = ['cfg', 'seed', 'steps', 'model', 'quality', 'lora', 'prompt', 'sampler']
+
+/**
+ * The kinds a grid of `recipe` sweeps, in KINDS's order: only the settings its model takes, as the inspector shows them
+ * (`takes`), with LoRA where its backend offers any. A cloud platform's model is offered no CFG, steps, sampler or LoRA,
+ * whose cells would all be the same run, each paid for.
+ */
+function kindsOf(recipe: Recipe, backend: BackendInfo): AxisKind[] {
+  const taken = takes(backend, recipe)
+  const loras = offersFor(backend, recipe.model).loras.length > 0
+  const offered: Partial<Record<AxisKind, boolean>> = { cfg: taken.sampler, sampler: taken.sampler, steps: taken.steps, lora: loras }
+  return KINDS.filter((k) => offered[k] ?? true)
+}
+
+/**
+ * The drafts as the model takes them: a kind it no longer takes, after the picture's model changed, gives way, on the
+ * first axis to the first kind it takes that the second has not, on the second to none.
+ */
+function fitDrafts([first, second]: [Draft, Draft], kinds: AxisKind[]): [Draft, Draft] {
+  const down = second.kind && !kinds.includes(second.kind) ? empty(null) : second
+  const across = first.kind && kinds.includes(first.kind) ? first : empty(kinds.find((k) => k !== down.kind) ?? null)
+  return [across, down]
+}
 
 // A hint opens with 「例如」, so an empty field never reads as values already set.
 const PLACEHOLDER: Record<AxisKind, string> = {
@@ -199,6 +231,7 @@ function AxisFields({
   draft,
   other,
   optional,
+  kinds,
   recipe,
   backend,
   roles,
@@ -209,6 +242,7 @@ function AxisFields({
   draft: Draft
   other: Draft
   optional: boolean
+  kinds: AxisKind[]
   recipe: Recipe
   backend: BackendInfo
   roles: readonly Role[]
@@ -225,7 +259,7 @@ function AxisFields({
       <span className="sweep-label">{label}</span>
       <Chip label={kind ? axisName[kind] : '无'} title={`${label}参数`}>
         {(close) =>
-          [...(optional ? [null] : []), ...KINDS].map((k) => (
+          [...(optional ? [null] : []), ...kinds].map((k) => (
             <MenuItem
               key={k ?? ''}
               picked={k === kind}
@@ -330,13 +364,19 @@ export function SweepFields({
   roles: readonly Role[]
   create(cells: Cell[], title: string): void
 }) {
-  const [drafts, setDrafts] = useState<[Draft, Draft]>([empty('cfg'), empty(null)])
+  const kinds = kindsOf(recipe, backend)
+  const [own, setDrafts] = useState<[Draft, Draft]>(() => [empty(kinds[0] ?? null), empty(null)])
+  const drafts = fitDrafts(own, kinds)
   const [salt] = useState(() => Math.floor(Math.random() * 2 ** 32))
   // The same draws on every render, so the seeds shown, the one a sweep fixes and those 随机 draws, are the ones made.
   let draws = 0
   const random = () => ((salt + ++draws * 0x9e3779b9) >>> 0) / 2 ** 32
   const plan = planOf(drafts, recipe, backend, roles, random)
-  const change = (i: 0 | 1) => (draft: Draft) => setDrafts((d) => (i === 0 ? [draft, d[1]] : [d[0], draft]))
+  const change = (i: 0 | 1) => (draft: Draft) =>
+    setDrafts((d) => {
+      const [first, second] = fitDrafts(d, kinds)
+      return i === 0 ? [draft, second] : [first, draft]
+    })
   const checks = useCheck(store, id, 'cells' in plan ? othersIn(fitting(plan.cells), recipe) : [])
   const library = useStore(store, (s) => s.models)
   const plugins = useStore(store, (s) => s.plugins)
@@ -358,7 +398,7 @@ export function SweepFields({
         draft={drafts[0]}
         other={drafts[1]}
         optional={false}
-        {...{ recipe, backend, roles }}
+        {...{ kinds, recipe, backend, roles }}
         change={change(0)}
       />
       <AxisFields
@@ -367,7 +407,7 @@ export function SweepFields({
         draft={drafts[1]}
         other={drafts[0]}
         optional
-        {...{ recipe, backend, roles }}
+        {...{ kinds, recipe, backend, roles }}
         change={change(1)}
       />
       <div className="sweep-foot">

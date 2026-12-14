@@ -505,6 +505,21 @@ describe('Session', () => {
     })
   })
 
+  it('keeps a picture a platform drew its own seed for, its result with no seed', async () => {
+    const runner = backends.runner(() => null)
+    const unseeded: SessionBackends = {
+      ...backends,
+      runner: () => ({
+        generate: (job, hooks) => runner.generate(job, { ...hooks, made: (index, { seed: _, ...made }) => hooks.made(index, made) }),
+      }),
+    }
+    const { session, idle, a, made } = await chained(unseeded)
+    session.generate([a])
+    await idle()
+    const result = made(a)
+    expect({ runs: session.runs.states(), seeded: result && 'seed' in result }).toEqual({ runs: [], seeded: false })
+  })
+
   /** Picture `海报`, whose second result is a video, wired into `b` as 构图 while it shows its first, a picture. */
   async function posterInto(session: Session, create: (p: ImageParams) => string, b: string) {
     const video = { kind: 'video' as const, asset: `${'1'.repeat(64)}.mp4`, width: 40, height: 30, duration: 5, fps: 24 }

@@ -154,8 +154,8 @@ export interface State {
    */
   growing: { id: string; h: number } | null
   /**
-   * The card whose name is a field to rename it in, as a double-click on its name asks: the canvas holds the pointer,
-   * so it hears the double-click, not the name; null once done.
+   * The card or frame whose name is a field to rename it in, as a double-click on its name asks: the canvas holds the
+   * pointer, so it hears the double-click, not the name; null once done.
    */
   renameNode: string | null
   /**

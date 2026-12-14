@@ -130,8 +130,11 @@ export interface GenerateHooks {
   from?: { index: number; state?: JobState }
   /** Request `index` was handed to a provider; `state` finds it again. */
   submitted(index: number, state: JobState): void
-  /** Takes what request `index` made, with the seed it used, before its files are deleted. */
-  made(index: number, made: Made & { seed: number }): Promise<void>
+  /**
+   * Takes what request `index` made, with the seed it used, before its files are deleted. A platform that tells no seed,
+   * when none was sent, leaves it out: a made-up one would not make the picture again.
+   */
+  made(index: number, made: Made): Promise<void>
   /** Whose run it is, as its origin names them (`RunOrigin`). */
   account?: Account
 }
@@ -1699,7 +1702,8 @@ export class Backends {
               )
           },
         })
-        await hooks.made(i, { ...validOutputs(made, dir), seed: made.seed ?? request.seed ?? 0 })
+        const seed = made.seed ?? request.seed ?? undefined
+        await hooks.made(i, { ...validOutputs(made, dir), ...(seed === undefined ? {} : { seed }) })
         // Only once the project has it: a store that fails leaves the request to be picked up again.
         if (kept !== undefined) await calls.taken?.(backend, kept)
       } finally {
