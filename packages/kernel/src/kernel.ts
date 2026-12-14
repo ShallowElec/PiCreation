@@ -1177,6 +1177,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         return { id, requested: asked }
       }
     : undefined
+  const serverLibrary = clientOf
+    ? async (item: string, backend: string, principal: Principal | undefined) => {
+        // A backend of this kernel's own, a cloud provider's, has no library on the worker.
+        if (!backend.endsWith(`@${SERVER_MACHINE}`)) throw new KernelError('forbidden', '只能请求下载服务器上引擎的模型')
+        const server = machines.machine(SERVER_MACHINE)
+        const client = await server.reach(AbortSignal.timeout(SERVER_REACH_MS))
+        await server.requestLibraryItem(client, backend.slice(0, -`@${SERVER_MACHINE}`.length), item, namedAccount(principal))
+      }
+    : undefined
   const parts: KernelParts = {
     version,
     base,
@@ -1236,6 +1245,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     gateway,
     serverName: options.serverName,
     serverDownload,
+    serverLibrary,
   }
   const takeNotice = () => {
     const once = notice

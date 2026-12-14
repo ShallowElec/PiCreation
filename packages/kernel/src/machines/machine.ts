@@ -1249,6 +1249,14 @@ export class Machine {
     return client.call<string | null>('downloadsStart', [request, ...this.#named(account)])
   }
 
+  /**
+   * Has the worker download item `item` of its backend `backend`'s library for `account`; answers the request's id, or
+   * null when it started at once.
+   */
+  requestLibraryItem(client: WorkerClient, backend: string, item: string, account: Account): Promise<string | null> {
+    return client.call<string | null>('libraryRequest', [backend, item, ...this.#named(account)])
+  }
+
   /** The worker's idle time changed. */
   #idleHeard(idle: IdleState): void {
     this.#idle = idle

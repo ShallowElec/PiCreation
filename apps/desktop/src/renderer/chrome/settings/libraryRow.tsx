@@ -6,6 +6,7 @@ import { IconMenu } from '../../canvas/controls'
 import { Chip, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { bytes, timeLeft } from './primitives'
+import { ASKED } from './SiteFinder'
 
 const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
   available: '未安装',
@@ -31,8 +32,9 @@ const STATE_TONE: Record<LibraryItem['state'], Tone> = {
  * it stands, and the one thing to do next. A downloaded model is deleted from the model library's list, which holds it.
  * With `downloadTo`, 下载 opens the menu it draws, of the places to download to, rather than starting at once. Without
  * it, `short` is how much room this machine's disk lacks for the download: 下载 is greyed with 空间不足, as it would only
- * fill the disk and fail. `recommended` tags it 推荐, by default where its backend recommends it. With `ownerOnly`, why
- * the page may not change the library, nothing is done to it: what it would do next is greyed, 仅所有者.
+ * fill the disk and fail. `recommended` tags it 推荐, by default where its backend recommends it. On the page of a
+ * `member` of a server, whose owner manages the library, what it would do next downloads it, as a request to the owner
+ * when `asks` (请求下载), and nothing else is done to it.
  */
 export function LibraryRow({
   item,
@@ -40,14 +42,14 @@ export function LibraryRow({
   downloadTo,
   short,
   recommended = item.recommended,
-  ownerOnly,
+  member,
 }: {
   item: LibraryItem
   backend: string
   downloadTo?: (close: () => void) => ReactNode
   short?: number | undefined
   recommended?: boolean | undefined
-  ownerOnly?: string
+  member?: { asks: boolean } | undefined
 }) {
   const lib = act.library
   const progress = item.progress
@@ -104,12 +106,16 @@ export function LibraryRow({
           </span>
         )}
       </div>
-      {ownerOnly !== undefined ? (
+      {member ? (
         <span className="links">
           {item.state in NEXT && (
-            <Unavailable look="link" reason="owner" why={ownerOnly}>
-              {item.state === 'available' && pack ? '安装' : NEXT[item.state]}
-            </Unavailable>
+            <button
+              className="link"
+              {...(member.asks && { 'data-tip': ASKED, 'aria-description': ASKED })}
+              onClick={() => void lib.request(item.id, backend, member.asks)}
+            >
+              {item.state === 'available' && member.asks ? '请求下载' : NEXT[item.state]}
+            </button>
           )}
         </span>
       ) : (

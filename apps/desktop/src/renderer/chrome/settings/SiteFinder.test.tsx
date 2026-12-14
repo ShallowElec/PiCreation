@@ -1,3 +1,6 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import { ROLES } from '@picreation/kernel/shared/auth'
+import type { DeviceInfo } from '@picreation/kernel/shared/gateway'
 import type { SiteOffer, SiteShellRule, SiteStep } from '@picreation/kernel/shared/sites'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { isValidElement, type ReactNode } from 'react'
@@ -6,17 +9,27 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { gateway } from '../../gateway'
+import { Store } from '../../store'
 import { toast } from '../../toast'
 import type { Choice } from '../../actions/sites'
 import type { LocalPort, Shell } from '../../../shared/shell'
-import { ExtensionPairing, KernelAddress, OfferFiles, SiteFinder, SiteIcons } from './SiteFinder'
+import { ExtensionPairing, KernelAddress, OfferFiles, ServerExtensionPairing, SiteFinder, SiteIcons } from './SiteFinder'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
-// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. A page on a server
+// follows its gateway's stream, which tells nothing here.
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('location', { hostname: '127.0.0.1', origin: 'http://127.0.0.1:7860' })
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      addEventListener() {}
+      removeEventListener() {}
+    },
+  )
 })
 
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -174,6 +187,31 @@ it('重新生成 makes a new pairing code in one click', async () => {
   await page.click('重新生成')
   expect(pair).toHaveBeenCalledTimes(2)
   expect(page.text()).toContain('123 452')
+})
+
+it('on a server pairs a member’s own extension with a code of their account, and disconnects it there', async () => {
+  const device = (id: string, name: string, kind: DeviceInfo['kind']): DeviceInfo => ({
+    id,
+    name,
+    kind,
+    createdAt: 1,
+    lastSeen: 2,
+    lastAddress: '10.0.0.2',
+  })
+  vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', 'browser'), device('e1', 'Chrome 扩展', 'extension')])
+  const start = vi.spyOn(gateway, 'devices.pairStart').mockResolvedValue({ code: '123456', expiresAt: Date.now() + 300_000 })
+  const remove = vi.spyOn(gateway, 'devices.remove').mockResolvedValue(undefined)
+  const store = new Store(
+    { runs: [], asks: [], principal: { scopes: [...ROLES.member] }, server: { name: '机房', role: 'member' } } as unknown as Session,
+    { state: 'idle' },
+  )
+  const page = mount(<ServerExtensionPairing store={store} />)
+  await page.settle()
+  await page.click('生成配对码')
+  expect([start.mock.calls.length, page.text().includes('123 456'), page.text().includes('笔记本')]).toEqual([1, true, false])
+  await page.click('断开')
+  await page.click('确认断开')
+  expect(remove).toHaveBeenCalledWith('e1')
 })
 
 it.each<[string, LocalPort | null, string, boolean]>([

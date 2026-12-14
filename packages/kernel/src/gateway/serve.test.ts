@@ -1257,6 +1257,15 @@ describe('disabling and deleting a member', () => {
     await vi.waitFor(async () => expect(await heard(project)).toContainEqual({ type: 'cancelAccount', account: id }))
   })
 
+  it('passes a member’s extension’s download to their project as theirs, and turns the extension away once they are disabled', async () => {
+    const { url, owner, cookie, id } = await withMember()
+    const { token } = await extension(url, cookie)
+    const heard = (await (await sitesCall(url, token, 'downloadModel')).json()) as { headers: Record<string, string> }
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ account: { id, name: '小红' }, scopes: ['sites'] })
+    await callGateway(url, owner, 'members.disable', id)
+    expect((await sitesCall(url, token, 'downloadModel')).status).toBe(401)
+  })
+
   it('tells the owner’s pages of a disabled member once, not once more for each device signed out', async () => {
     const { url, owner, id } = await withMember()
     const events = await gatewayEvents(url, owner)

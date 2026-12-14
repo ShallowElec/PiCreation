@@ -6,11 +6,15 @@ import { api } from '../bridge'
 import { pickPath, pickPaths } from '../shell'
 import { toast } from '../toast'
 import { failed } from './commands'
+import { REQUESTED } from './sites'
 
 /** What the user can do in a backend's library; its state comes with the backend (`state.backend.backends[].library`). */
 const libraryCall = (method: LibraryMethod, args: string[], backend: string) => api.libraryCall(method, args, backend).catch(failed)
 export const library = {
   download: (id: string, backend: string) => libraryCall('download', [id], backend),
+  /** A member's download of an item of their server's engine: asked of its owner when `asks`, which is said. */
+  request: (id: string, backend: string, asks: boolean) =>
+    api.libraryCall('download', [id], backend).then(() => void (asks && toast(REQUESTED)), failed),
   cancel: (id: string, backend: string) => libraryCall('cancel', [id], backend),
   remove: (id: string, backend: string) => libraryCall('remove', [id], backend),
   use: (id: string, backend: string) => libraryCall('use', [id], backend),

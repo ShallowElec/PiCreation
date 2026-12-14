@@ -13,6 +13,15 @@ export const backendsCalls = {
   setEngineUpdate: call('admin', z.string(), updatePolicySchema).returns(),
   /** Runs a model on a backend that offers it from now on: `runOn(model, backend)`, kept in the preferences. */
   runOn: call('run', z.string().min(1), z.string().min(1)).returns(),
-  /** Acts on a backend's library, e.g. `libraryCall('download', [id], 'comfyui')`; see the plugin-api's Library. */
-  libraryCall: call('admin', libraryMethod, z.array(z.union([z.string(), z.array(z.string())])).max(1), z.string().min(1)).returns(),
+  /**
+   * Acts on a backend's library, e.g. `libraryCall('download', [id], 'comfyui')`; see the plugin-api's Library. `admin`;
+   * on a kernel that runs on a server's worker, `own` may download one of its engines' models too, which is the
+   * person's request for the owner to approve (`serverLibrary`); elsewhere the handler requires `admin`.
+   */
+  libraryCall: call(
+    ['admin', 'own'],
+    libraryMethod,
+    z.array(z.union([z.string(), z.array(z.string())])).max(1),
+    z.string().min(1),
+  ).returns(),
 } satisfies CallTable
