@@ -1011,7 +1011,23 @@ describe('Session', () => {
     await idle()
     expect(session.ledger.turn('t').total).toEqual([yuan(0.2)])
     expect(readImage(session.bus.document.nodes[id])?.results).toHaveLength(1)
-    expect(runs()).toEqual([expect.objectContaining({ node: id, state: 'failed', message: expect.stringMatching(/^已中断：/) })])
+    expect(runs()).toEqual([expect.objectContaining({ node: id, state: 'failed', interrupted: true })])
+  })
+
+  it('shows a run the app was closed on as interrupted, not failed, and still after the next restart', async () => {
+    const opened = await open()
+    const id = opened.create(params())
+    await opened.session.close(true)
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    await kept.set({ job: { node: id, recipe: params().recipe!, inputs: [] }, results: [], index: 0, sent: true })
+    const interrupted = { node: id, state: 'failed', kind: 'generate', message: '已中断：应用关闭时还在生成', interrupted: true }
+    const first = await open()
+    first.session.resume()
+    expect(first.runs()).toEqual([interrupted])
+    await first.session.close(true)
+    const { session, runs } = await open()
+    session.resume()
+    expect(runs()).toEqual([interrupted])
   })
 
   it('tells the pages what was spent outside runs each time a call to a model or a tool records a cost', async () => {
@@ -1284,6 +1300,29 @@ describe('Session', () => {
     await idle()
     expect(runs()).toEqual([{ node: id, state: 'failed', kind: 'generate', message: expect.stringContaining('显存不足') }])
     expect(readImage(session.bus.document.nodes[id])?.results).toEqual([])
+  })
+
+  /** A session whose run of a new picture failed, closed as the app quits, and the next one opened from disk. */
+  async function restartedAfterFailure() {
+    const first = await open()
+    const id = first.create(params({ width: 4096, height: 4096 }))
+    first.session.runs.start([id])
+    await first.idle()
+    await first.session.close(true)
+    const next = await open()
+    next.session.resume()
+    return { ...next, id }
+  }
+
+  it('still lists a failed run with its reason after a restart', async () => {
+    const { runs, id } = await restartedAfterFailure()
+    expect(runs()).toEqual([{ node: id, state: 'failed', kind: 'generate', message: expect.stringContaining('显存不足') }])
+  })
+
+  it('forgets a failed run kept from before a restart once its recipe changes', async () => {
+    const { session, runs, id } = await restartedAfterFailure()
+    session.execute({ command: 'node.setParams', args: { id, params: { recipe: { ...params().recipe!, width: 1024 } } } }, undefined)
+    expect(runs()).toEqual([])
   })
 
   describe('on a server', () => {
@@ -1683,6 +1722,19 @@ describe('Session', () => {
       await run()
       const read = image()?.outputs['a']?.asset
       expect(runs()).toEqual([expect.objectContaining({ state: 'failed', step: { id: 'b', input: read, call: callOf(blocked) } })])
+    })
+
+    it('still names the step a failed run stopped on after a restart', async () => {
+      const blocked = step('b', BLOCKED)
+      const { session: first, run, image } = await edited([step('a'), blocked])
+      await run()
+      const read = image()?.outputs['a']?.asset
+      await first.close(true)
+      const { session, runs } = await open()
+      session.resume()
+      expect(runs()).toEqual([
+        expect.objectContaining({ state: 'failed', kind: 'steps', step: { id: 'b', input: read, call: callOf(blocked) } }),
+      ])
     })
 
     describe('when the picture is made again', () => {

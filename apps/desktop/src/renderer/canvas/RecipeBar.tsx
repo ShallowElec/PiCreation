@@ -730,7 +730,9 @@ export function statusOf(
     return { text: phaseOf(run, step), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
-  if (run?.state === 'failed') return { text: failed ?? run.message, bad: true, failed: true }
+  // A run the app was closed on did not fail, so it says so in words alone, without the failure's colour and badge.
+  if (run?.state === 'failed')
+    return run.interrupted ? { text: run.message, bad: false } : { text: failed ?? run.message, bad: true, failed: true }
   if (fresh === 'empty') return { text: '未生成', bad: false }
   const why = staleWhy(fresh)
   return why ? { text: `已改动：${why}`, bad: false } : null
@@ -886,7 +888,9 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
 
 /** The run button's word for the picture's state, and for one that matches its result, how many a run adds. */
 export function runLabel(run: RunState | undefined, fresh: Freshness, count: number): string {
-  // A failure of the edit steps is retried on its own (Failed); this button makes the picture again.
+  // A failure of the edit steps is retried on its own (Failed); this button makes the picture again. A run the app was
+  // closed on did not fail, so making it again is no retry.
+  if (run?.state === 'failed' && run.interrupted) return '重新生成'
   if (run?.state === 'failed' && run.kind === 'generate') return '重试'
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'

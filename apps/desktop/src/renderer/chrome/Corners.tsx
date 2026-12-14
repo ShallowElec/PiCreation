@@ -116,7 +116,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const shown = [...runs.values()].filter((r) => doc.nodes[r.node])
   const active = shown.filter((r) => r.state !== 'failed').length
   const running = shown.filter((r) => r.state === 'running').length
-  const failed = shown.filter((r) => r.state === 'failed').length
+  // A run the app was closed on did not fail, so it does not turn the star red.
+  const failed = shown.filter((r) => r.state === 'failed' && !r.interrupted).length
   const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair))
   const starName = '页面'
@@ -599,14 +600,16 @@ function QueueRow({ store, run: r, mayRun, show }: { store: Store; run: RunState
         : '排队中'
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
   const retry = r.state === 'failed' && !(stopped !== undefined && (failure?.stuck || failure?.checking))
+  // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
+  const bad = r.state === 'failed' && !r.interrupted
   return (
     <div className="run">
       <button className="link" onClick={() => show(r.node)}>
         {p?.name ?? '?'}
       </button>
-      <span className={r.state === 'failed' ? 'run-state bad' : 'run-state quiet'}>
+      <span className={bad ? 'run-state bad' : 'run-state quiet'}>
         {count !== undefined && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
-        {r.state === 'failed' && <Status tone="danger">失败</Status>}
+        {bad && <Status tone="danger">失败</Status>}
         {text}
         {r.state === 'queued' && queue && <Chip tip={`排队位置：${queue.position}`}>第 {queue.position} 位</Chip>}
         {place && <Chip tip={`运行于：${place}`}>{place}</Chip>}
@@ -621,7 +624,7 @@ function QueueRow({ store, run: r, mayRun, show }: { store: Store; run: RunState
             </icon.IconButton>
           )}
           {retry && (
-            <icon.IconButton label="重试" small onClick={() => void act.run(store, [r.node])}>
+            <icon.IconButton label={bad ? '重试' : '重新生成'} small onClick={() => void act.run(store, [r.node])}>
               <icon.Again />
             </icon.IconButton>
           )}

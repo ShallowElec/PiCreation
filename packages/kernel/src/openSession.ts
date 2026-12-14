@@ -34,6 +34,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
   const { backends, formats, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
+  /** While `resume` runs: the failures it lists again were logged when they happened, before the restart. */
+  let resuming = false
   /**
    * Model `id` as `account` sees it, with the backend it runs on first; a run kept from before its model's id changed
    * names it by the id it had.
@@ -96,7 +98,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       update: (update) => emit('update', update),
       runs: (runs) => {
         for (const r of runs) {
-          if (r.state !== 'failed' || failed.has(r.node)) continue
+          // A run the app was closed on did not fail.
+          if (r.state !== 'failed' || r.interrupted || resuming || failed.has(r.node)) continue
           const picture = readImage(session.bus.document.nodes[r.node])?.name || r.node
           // The panel shows it, in the words the card uses.
           logs.add('kernel', 'error', `「${picture}」生成失败：${r.message}`)
@@ -120,6 +123,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     ledger,
     parts.accountNeeded,
   )
+  resuming = true
   session.resume()
+  resuming = false
   return session
 }

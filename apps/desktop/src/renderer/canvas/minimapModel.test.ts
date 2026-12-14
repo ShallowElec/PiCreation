@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { Rect } from './camera'
-import { arrowAt, hit, mapModel, mapShown, mapSize, outlierAt, scaleOf, viewOnMap, type MapFrame, type MapPicture } from './minimapModel'
+import {
+  arrowAt,
+  blockState,
+  hit,
+  mapModel,
+  mapShown,
+  mapSize,
+  outlierAt,
+  scaleOf,
+  viewOnMap,
+  type MapFrame,
+  type MapPicture,
+} from './minimapModel'
 
 const viewport = { w: 1000, h: 500 }
 const picture = (id: string, x: number, y: number, over: Partial<MapPicture> = {}): MapPicture => ({
@@ -14,6 +26,13 @@ const picture = (id: string, x: number, y: number, over: Partial<MapPicture> = {
 const cluster = [picture('a', 0, 0), picture('b', 300, 0), picture('c', 0, 240), picture('d', 300, 240)]
 const contains = (outer: Rect, inner: Rect) =>
   inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h
+
+it.each([
+  ['a failed run is', { node: 'n', state: 'failed', kind: 'generate', message: '显存不足' }, 'failed'],
+  ['a run the app was closed on is not', { node: 'n', state: 'failed', kind: 'generate', message: '已中断', interrupted: true }, 'idle'],
+] as const)('%s marked failed on the map', (_, run, state) => {
+  expect(blockState(run, false)).toBe(state)
+})
 
 describe('mapModel', () => {
   it.each([

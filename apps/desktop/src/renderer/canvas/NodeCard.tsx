@@ -235,7 +235,11 @@ function RunBadge({
       </span>
     )
   if (run?.state === 'failed')
-    return (
+    return run.interrupted ? (
+      <span className="card2d-state" data-tip={run.message}>
+        已中断
+      </span>
+    ) : (
       <span className="card2d-state failed" data-tip={run.message}>
         失败
       </span>
@@ -451,7 +455,8 @@ function PictureCardView(props: CardProps) {
   const retry =
     run?.state !== 'failed' || !mayRun ? undefined : run.kind === 'steps' ? () => void act.runSteps(id) : p.recipe && !ran ? go : undefined
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
-  const failed = tier === 'full' && run?.state === 'failed' ? run : undefined
+  // A run the app was closed on did not fail: its badge says so, and the run button makes the picture again.
+  const failed = tier === 'full' && run?.state === 'failed' && !run.interrupted ? run : undefined
   const strip = controls && solo && older > 0 && stripFits(rect.h, !!clip, !!failed)
   const over = strip || !!failed
   // Status always shows: the count gives way only to the strip, whose 全部 says it; a failure's band carries it.

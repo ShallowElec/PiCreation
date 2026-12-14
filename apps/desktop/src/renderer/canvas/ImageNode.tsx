@@ -259,7 +259,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
 
   // Out of date or not, the picture edited shows at full strength: its timeline says which steps are not made yet.
   const shell = {
-    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${run?.state === 'failed' ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
+    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${run?.state === 'failed' && !run.interrupted ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
     'data-node': node.id,
     style,
     onPointerEnter: () => setHovered(true),

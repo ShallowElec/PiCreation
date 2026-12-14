@@ -251,6 +251,12 @@ it('with a failed run, the red ✦ says on its tip how many runs failed', () => 
   expect([star?.class?.split(' ').includes('bad'), star?.['data-tip']]).toEqual([true, '页面：1 个运行失败'])
 })
 
+it('a run the app was closed on leaves the ✦ unmarked, as it did not fail', () => {
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '已中断：应用关闭时还在生成', interrupted: true })
+  const star = page.tagged('button').find((b) => b.class?.split(' ').includes('star'))
+  expect([star?.class?.split(' ').includes('bad'), star?.['data-tip']]).toEqual([false, '页面'])
+})
+
 /** The page was loaded by importing the sample board, which lacks one model. */
 function imported() {
   const report: ImportReport = {
