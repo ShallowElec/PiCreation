@@ -930,8 +930,9 @@ describe("a server's members and their devices", () => {
     // Which the member's kernel on the server keeps as a request for the owner to approve.
     ['a member', 'downloadModel', 200],
     ['a member', 'captureDownload', 403],
-    ['a member', 'siteStep', 403],
-    ['a member', 'siteOffer', 403],
+    // A model page read, as their page reads one in 发现, whose download is then such a request.
+    ['a member', 'siteStep', 200],
+    ['a member', 'siteOffer', 200],
     ['a member', 'siteRules', 200],
   ])("answers %s's extension calling %s with %i, as a member downloads only with the owner's approval", async (who, call, status) => {
     const { url, cookie: owner } = await signedInOwner()

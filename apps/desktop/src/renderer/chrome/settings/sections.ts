@@ -173,6 +173,8 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     Component: Models,
     count: listedModels,
     needs: 'admin',
+    // A member sees the server's models, which its owner manages, with what changes them greyed (`Models`).
+    serverNeeds: 'own',
   },
   {
     id: 'downloads',
@@ -192,6 +194,8 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     intro: '在模型网站找模型、粘贴页面地址下载，或填写访问令牌。',
     Component: SitesSection,
     needs: 'admin',
+    // A member finds a model there and asks the server's owner for its download (`downloadModel`).
+    serverNeeds: 'own',
   },
   {
     id: 'plugins',

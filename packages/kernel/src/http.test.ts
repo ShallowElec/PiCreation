@@ -782,6 +782,9 @@ describe('tokens and their scopes', () => {
     ['editor', 'revokeDevice', ['nobody'], 403, 'forbidden'],
     ['member', 'installPlugin', ['/nowhere'], 403, 'forbidden'],
     ['member', 'probeMirrors', [], 403, 'forbidden'],
+    // Not on a server's worker, what a site's page offers is for this machine's library, its owner's.
+    ['member', 'siteStep', ['acme', 'https://acme.invalid/m/1', {}], 403, 'forbidden'],
+    ['member', 'siteOffer', ['https://acme.invalid/m/1'], 403, 'forbidden'],
   ] as const)('refuses a call outside the principal’s scopes with 403: a %s calling %s', async (role, name, args, status, code) => {
     const { token } = await makeToken([...ROLES[role]])
     const { status: got, body } = await callAs(token, name, ...args)

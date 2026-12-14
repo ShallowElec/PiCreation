@@ -357,7 +357,7 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
               <div className="download-main">
                 <div className="download-name">
                   <span>{r.name}</span>
-                  {r.declinedAt === undefined ? <Status tone="warn">待批准</Status> : <Status tone="danger">已拒绝</Status>}
+                  {r.declinedAt === undefined ? <Status tone="warn">等待批准</Status> : <Status tone="danger">已拒绝</Status>}
                 </div>
               </div>
               <div className="download-facts">

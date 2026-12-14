@@ -372,6 +372,7 @@ const serverViewSchema = z.object({
       declinedAt: instant.optional(),
     }),
   ),
+  anyone: z.boolean(),
 }) satisfies z.ZodType<ServerView>
 /** What a server's worker says an hour of its GPU costs its people (`ServerState.rate`). */
 const rateSchema = costSchema.nullable()

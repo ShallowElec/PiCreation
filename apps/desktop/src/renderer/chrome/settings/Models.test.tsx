@@ -728,6 +728,25 @@ it('the 模型库 keeps the order picked when it opens again, which the preferen
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ modelsSort: 'size' }))
 })
 
+it('a member of a server sees its models with what changes the library greyed in place, 仅所有者, and changes nothing', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const imported = vi.spyOn(api, 'importModels').mockClear()
+  const removed = vi.spyOn(api, 'removeModels').mockClear()
+  const store = holding([model({})])
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'own'] } })
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  const owners = ['导入模型文件', '重新扫描模型文件夹', '收藏', '重新读取资料', '移动到文件夹', '删除']
+  const greyed = shown.tagged('button').filter((b) => owners.includes(b['aria-label'] ?? ''))
+  expect(greyed.map((b) => [b['aria-label'], b['aria-disabled'], b['data-tip']])).toEqual(
+    owners.map((label) => [label, 'true', '仅所有者：模型库由服务器所有者管理']),
+  )
+  await shown.click('删除')
+  expect([shown.said().includes('确认删除'), imported.mock.calls.length, removed.mock.calls.length]).toEqual([false, 0, 0])
+  expect(shown.said()).not.toContain('导入文件夹')
+})
+
 it('a selection of platforms’ models alone greys what the bar does to files in place, saying why', async () => {
   const flux = model({ id: 'cloud:flux', source: 'cloud', locations: [], size: 0, runsOn: [] })
   vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [flux], total: 1 })
