@@ -161,7 +161,7 @@ function AddDevice({ store, count }: { store: Store; count: number }) {
 }
 
 /** A device asking to join, asked here while a code waits rather than in the corner, beside the code it typed. */
-function Join({ store }: { store: Store }) {
+export function Join({ store }: { store: Store }) {
   useClaimAsks(isJoin)
   return <AskCard store={store} only={isJoin} />
 }

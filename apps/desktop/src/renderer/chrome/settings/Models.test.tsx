@@ -737,7 +737,7 @@ it('a member of a server sees its models with what changes the library greyed in
   const shown = mount(<Models store={store} />)
   await shown.settle()
   await shown.click('选择 FLUX.1 dev')
-  const owners = ['导入模型文件', '重新扫描模型文件夹', '收藏', '重新读取资料', '移动到文件夹', '删除']
+  const owners = ['导入模型文件', '重新扫描模型文件夹', '重新读取资料', '移动到文件夹', '删除']
   const greyed = shown.tagged('button').filter((b) => owners.includes(b['aria-label'] ?? ''))
   expect(greyed.map((b) => [b['aria-label'], b['aria-disabled'], b['data-tip']])).toEqual(
     owners.map((label) => [label, 'true', '仅所有者：模型库由服务器所有者管理']),
@@ -745,6 +745,33 @@ it('a member of a server sees its models with what changes the library greyed in
   await shown.click('删除')
   expect([shown.said().includes('确认删除'), imported.mock.calls.length, removed.mock.calls.length]).toEqual([false, 0, 0])
   expect(shown.said()).not.toContain('导入文件夹')
+})
+
+it('a member of a server stars a model for themselves, as stars are each person’s', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const favourite = vi.spyOn(api, 'favouriteModels').mockClear().mockResolvedValue(undefined)
+  const store = holding([model({})])
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'own'] } })
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  await shown.click('收藏')
+  expect(favourite).toHaveBeenCalledWith([model({}).id], true)
+})
+
+it.each([
+  ['asks its owner for', false, '请求下载'],
+  ['downloads at once, as its owner lets anyone,', true, '下载'],
+])('a member of a server %s a model its engines offer', async (_, anyone, label) => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  const store = holding([model({})], [backend('comfyui@server', 'Wan 2.2')])
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'own'] } })
+  store.set({ serverState: { view: { anyone } } as never })
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  await shown.click(label)
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['Wan 2.2'], 'comfyui@server')
 })
 
 it('a selection of platforms’ models alone greys what the bar does to files in place, saying why', async () => {

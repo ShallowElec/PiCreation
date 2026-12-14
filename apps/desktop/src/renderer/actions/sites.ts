@@ -47,7 +47,8 @@ function newerFile(model: LibraryEntry, offer: SiteOffer): Choice | undefined {
 }
 
 /** What a member's download on a server comes to: a request the server's owner approves. */
-const REQUESTED = '已请求，等待所有者批准'
+/** What a download a member of a server asked for says, which waits for its owner. */
+export const REQUESTED = '已请求，等待所有者批准'
 
 /** Has the kernel download the file or group `choice` of `offer`, and says what came of it. */
 async function queue(offer: Pick<SiteOffer, 'id'>, choice: Choice): Promise<string> {

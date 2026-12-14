@@ -1055,13 +1055,14 @@ const MEMBER_PAGE: Principal = { ...OWNER_PAGE, id: 'm', name: '成员', scopes:
 
 /**
  * Plugin `id` at `version` packed as an archive, with a choice setting `quality` of `low` or `high`, what `more`
- * declares and `files` by their paths in it; answers its file.
+ * declares, `files` by their paths in it and the manifest's fields `top`; answers its file.
  */
 async function pluginArchive(
   id: string,
   version = '1.0.0',
   more: Record<string, unknown> = {},
   files: Record<string, string> = {},
+  top: Record<string, unknown> = {},
 ): Promise<string> {
   const folder = await mkdtemp(join(dir, 'archive-'))
   await mkdir(join(folder, 'plugin'))
@@ -1075,6 +1076,7 @@ async function pluginArchive(
     version,
     name: id,
     engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    ...top,
     contributes: {
       settings: {
         quality: {
@@ -1234,6 +1236,89 @@ it('reads a site’s model page for a member’s page, and sends their download 
     },
     [join(dir, 'data', 'installed-plugins')],
   )
+})
+
+/**
+ * Backend `shelf` (书架) of plugin `test.shelf`, whose library offers the model 甲模型 and an engine build; downloading
+ * one only marks it 下载中.
+ */
+const SHELF = `export function activate(context) {
+  const items = [
+    { id: 'model:a', kind: 'model', name: '甲模型', size: 7, state: 'available' },
+    { id: 'engine:x', kind: 'engine', name: '引擎', state: 'available' },
+  ]
+  const listeners = new Set()
+  context.backends.register({
+    id: 'shelf',
+    catalog: () => ({ ready: true, models: [], capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+    onCatalog: () => () => {},
+    check: async () => ({ ok: true }),
+    generate: async () => ({}),
+    library: {
+      state: () => ({ items: items.map((i) => ({ ...i })) }),
+      onChange: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      download: (id) => {
+        items.find((i) => i.id === id).state = 'downloading'
+        for (const listener of listeners) listener()
+      },
+      cancel: () => {},
+      remove: async () => {},
+      refresh: async () => {},
+    },
+  })
+}`
+
+it('keeps a member’s download of a model of the server engine’s library as a request, started only once the owner approves it', async () => {
+  const archive = await pluginArchive(
+    'test.shelf',
+    '1.0.0',
+    { backends: [{ id: 'shelf', name: '书架' }] },
+    { 'host.mjs': SHELF },
+    { host: 'host.mjs' },
+  )
+  const shelf = async () =>
+    ((await worker.dispatch('workerState', [], {})) as WorkerState).backend.backends.find((b) => b.id === 'shelf')?.library?.items ?? []
+  await onServer(async (kernel) => {
+    const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+    await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+    try {
+      await vi.waitFor(async () => expect(await shelf()).not.toEqual([]))
+      await kernel.dispatch('libraryCall', ['download', ['model:a'], 'shelf@server'], { principal: MEMBER_PAGE })
+      const [asked] = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
+      expect(asked).toMatchObject({ account: { id: 'm', name: '成员' }, name: '甲模型', size: 7, engine: '书架', sources: [] })
+      expect((await shelf()).find((i) => i.id === 'model:a')?.state).toBe('available')
+      await kernel.dispatch('serverWorker', ['downloadsApprove', [asked!.id]], { principal: OWNER_PAGE })
+      await vi.waitFor(async () => expect((await shelf()).find((i) => i.id === 'model:a')?.state).toBe('downloading'))
+      expect(await call(TOKEN, 'downloadsRequested')).toEqual([])
+    } finally {
+      await kernel.dispatch('removePlugin', ['test.shelf'], { principal: OWNER_PAGE })
+    }
+  })
+})
+
+it('refuses a kernel client’s download of an engine build of a backend’s library, which is code the admin installs', async () => {
+  const archive = await pluginArchive(
+    'test.shelf',
+    '1.0.0',
+    { backends: [{ id: 'shelf', name: '书架' }] },
+    { 'host.mjs': SHELF },
+    { host: 'host.mjs' },
+  )
+  await onServer(async (kernel) => {
+    const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+    await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+    try {
+      const a = await kernelClient(['alice'])
+      await vi.waitFor(async () => expect(await call(a, 'libraryRequest', 'shelf', 'model:a', ALICE)).toEqual(expect.any(String)))
+      await expect(call(a, 'libraryRequest', 'shelf', 'engine:x', ALICE)).rejects.toMatchObject({ code: 'forbidden' })
+      await call(TOKEN, 'cancelAccount', 'alice')
+    } finally {
+      await kernel.dispatch('removePlugin', ['test.shelf'], { principal: OWNER_PAGE })
+    }
+  })
 })
 
 it('refuses a member’s plugin install before it reaches the worker', async () => {

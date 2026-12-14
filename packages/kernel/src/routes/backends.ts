@@ -1,9 +1,9 @@
-import { accountOf } from '../auth'
+import { accountOf, refusal, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import type { backendsCalls } from '../shared/calls/backends'
 import type { Handlers } from '../shared/rpc'
 
-export function backendsRoutes({ backends, prefs }: KernelParts): Handlers<typeof backendsCalls> {
+export function backendsRoutes({ backends, prefs, serverLibrary }: KernelParts): Handlers<typeof backendsCalls> {
   return {
     runOn: (model, backend, ctx) => backends.runOn(model, backend, accountOf(ctx.principal)),
     checkKey: (id, ctx) => backends.checkKey(id, accountOf(ctx.principal)),
@@ -13,6 +13,14 @@ export function backendsRoutes({ backends, prefs }: KernelParts): Handlers<typeo
       await prefs.update({ engineUpdates: policy === 'notify' ? others : { ...others, [id]: policy } })
       backends.updatePolicyChanged(id)
     },
-    libraryCall: (method, args, backend) => backends.libraryCall(method, args, backend),
+    libraryCall: async (method, args, backend, ctx) => {
+      // On a server, a person who does not manage it asks for a model its engines offer, as for one found in 发现; the
+      // rest of what is done to a library, and everything elsewhere, is the machine's owner's.
+      const [item] = args
+      if (serverLibrary && method === 'download' && typeof item === 'string' && refusal(ctx.principal, 'admin'))
+        return serverLibrary(item, backend, ctx.principal)
+      requireScope(ctx.principal, 'admin')
+      return backends.libraryCall(method, args, backend)
+    },
   }
 }

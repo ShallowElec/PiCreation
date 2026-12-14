@@ -48,6 +48,7 @@ import { SearchField, Switch } from '../../ui/inputs'
 import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, Unavailable, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { LibraryRow } from './libraryRow'
+import { ASKED } from './SiteFinder'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Group, Row } from './primitives'
@@ -72,6 +73,9 @@ export const OFFERED: Where = { ...placeAt('models'), setting: 'offered' }
  * which its owner manages, with what changes them greyed in place (`OwnerOnly`).
  */
 const Manages = createContext(true)
+
+/** On the page of a member of a server, whether their download waits for its owner, who may let anyone download at once. */
+const Asks = createContext(false)
 
 /** Why a member of a server cannot change the library. */
 const OWNERS_LIBRARY = '模型库由服务器所有者管理'
@@ -366,13 +370,15 @@ const filling = (model: LibraryModel, standing: ModelStanding) => model.missing?
 /** For a model that lacks a part: the one download that fetches it, or, where none is known, what it lacks. */
 function Fill({ model }: { model: LibraryModel }) {
   const manages = useContext(Manages)
+  const asks = useContext(Asks)
   const part = model.missing?.[0]
   if (!part) return null
   const offer = part.offers[0]
   if (!offer) return <Chip tone="warn">缺 {PARTS[part.kind]}</Chip>
-  if (!manages) return <OwnerOnly look="model-fill">{`补全 ${PARTS[part.kind]}`}</OwnerOnly>
+  // A member's download of what the server's engine offers is theirs to ask for, as a model found in 发现 is.
+  const fill = () => void (manages ? act.library.download(offer.item, offer.backend) : act.library.request(offer.item, offer.backend, asks))
   return (
-    <button type="button" className="model-fill" onClick={() => void act.library.download(offer.item, offer.backend)}>
+    <button type="button" className="model-fill" {...(!manages && asks && { 'data-tip': ASKED, 'aria-description': ASKED })} onClick={fill}>
       <span>补全 {PARTS[part.kind]}</span>
       {offer.size !== undefined && <span className="ui-mono">{bytes(offer.size)}</span>}
     </button>
@@ -635,7 +641,9 @@ function useNames(store: Store): Names {
 export function Models({ store }: { store: Store }) {
   return (
     <Manages.Provider value={useStore(store, (s) => holds(s, 'admin'))}>
-      <ModelsTab store={store} />
+      <Asks.Provider value={useStore(store, (s) => s.serverState?.view?.anyone !== true)}>
+        <ModelsTab store={store} />
+      </Asks.Provider>
     </Manages.Provider>
   )
 }
@@ -1068,6 +1076,12 @@ function SelectionBar({
   // Deleting a model the app downloaded deletes its files anyway: the switch would change nothing.
   const downloaded = own !== undefined && files.every((m) => m.locations.every((p) => within(p, own)))
   const favourite = models.every((m) => m.favourite)
+  // A person's stars are their own, on a server too, where the rest of the library is its owner's.
+  const star = (
+    <IconButton label={favourite ? '取消收藏' : '收藏'} onClick={() => void act.models.favourite(ids, !favourite).then(onChanged)}>
+      <Heart filled={favourite} />
+    </IconButton>
+  )
   const into = intoFolders(folders)
   // What a machine can be given: a model the library has an entry for, which a platform's or one downloading has not.
   const movable = models.filter((m) => m.source !== 'cloud' && m.entry)
@@ -1113,9 +1127,7 @@ function SelectionBar({
               已选
               <CountBadge count={ids.length} />
             </span>
-            <OwnerOnly look="icon-button" label="收藏">
-              <Heart />
-            </OwnerOnly>
+            {star}
             <OwnerOnly look="icon-button" label="重新读取资料">
               <Again />
             </OwnerOnly>
@@ -1135,9 +1147,7 @@ function SelectionBar({
               已选
               <CountBadge count={ids.length} />
             </span>
-            <IconButton label={favourite ? '取消收藏' : '收藏'} onClick={() => void act.models.favourite(ids, !favourite).then(onChanged)}>
-              <Heart filled={favourite} />
-            </IconButton>
+            {star}
             {local.length ? (
               <IconButton label="重新读取资料" onClick={() => void act.models.refresh(local)}>
                 <Again />
@@ -1516,6 +1526,7 @@ export function Offered({ store }: { store: Store }) {
   const backends = useStore(store, (s) => s.backend.backends)
   const envs = useStore(store, (s) => s.envs)
   const manages = useContext(Manages)
+  const member = { asks: useContext(Asks) }
   const disk = useDisk(manages)
   // With remote machines off, nothing offers one.
   const on = useStore(store, (s) => s.preferences.remoteMachines)
@@ -1546,7 +1557,7 @@ export function Offered({ store }: { store: Store }) {
             item={item}
             backend={b.id}
             recommended={item.id === startOf(b)}
-            {...(manages ? {} : { ownerOnly: OWNERS_LIBRARY })}
+            member={manages ? undefined : member}
             short={disk && item.size !== undefined && item.size > disk.free ? item.size - disk.free : undefined}
             {...(remote.some((m) => takes(m, b.id)) && {
               downloadTo: (close: () => void) => (

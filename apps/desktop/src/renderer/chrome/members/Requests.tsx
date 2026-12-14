@@ -1,8 +1,8 @@
 /**
  * 下载请求, in the owner's 成员: the downloads members asked for, each with what it is, how large, where the server would
- * fetch it from, its format and who asked, declined or approved here. A file that may run code when loaded is marked,
- * and approving it asks again in the ask card, naming its format (`ServerAdmin.approve`). The worker tells no page of
- * its requests, so they are read again every few seconds while shown.
+ * fetch it from (the engine, for a model of an engine's library), its format and who asked, declined or approved here.
+ * A file that may run code when loaded is marked, and approving it asks again in the ask card, naming its format
+ * (`ServerAdmin.approve`). The worker tells no page of its requests, so they are read again every few seconds while shown.
  */
 import { useCallback, useEffect, useState } from 'react'
 import { pickleFormat, type RequestedDownload } from '@picreation/kernel/shared/calls/worker'
@@ -65,7 +65,7 @@ export function Requests() {
               <div className="library-text">
                 <span className="library-name">
                   {r.name}
-                  {formatChip(r.file)}
+                  {r.file !== undefined && formatChip(r.file)}
                 </span>
                 <span className="library-facts">
                   <Stat label="请求者">{r.account.name}</Stat>
@@ -74,10 +74,15 @@ export function Requests() {
                       {bytes(r.size)}
                     </Stat>
                   )}
-                  {host && (
-                    <Stat label="来源" mono>
-                      {host}
-                    </Stat>
+                  {/* An engine's model comes from where its plugin knows, which the owner installed. */}
+                  {r.engine !== undefined ? (
+                    <Stat label="来源">{r.engine}</Stat>
+                  ) : (
+                    host && (
+                      <Stat label="来源" mono>
+                        {host}
+                      </Stat>
+                    )
                   )}
                 </span>
               </div>

@@ -146,4 +146,9 @@ export interface KernelParts {
    */
   serverDownload:
     ((request: DownloadRequest, principal: Principal | undefined) => Promise<{ id: string | null; requested: boolean }>) | undefined
+  /**
+   * On such a kernel, a download of item `item` of `backend`'s library, `<id>@server` for one of the worker's, by a
+   * person without `admin`: theirs, which waits for the owner's approval as `serverDownload`'s does. None elsewhere.
+   */
+  serverLibrary: ((item: string, backend: string, principal: Principal | undefined) => Promise<void>) | undefined
 }

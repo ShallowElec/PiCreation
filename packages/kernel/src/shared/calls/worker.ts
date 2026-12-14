@@ -293,17 +293,22 @@ export interface RequestedDownload {
   id: string
   account: Account
   name: string
-  /** Its file in the worker's models folder. */
-  file: string
+  /** Its file in the worker's models folder; none for an item of an engine's library, which its plugin names. */
+  file?: string
   size?: number
   sha256?: string
   /**
    * Where the worker would fetch it from, with its own network: each of its addresses with no login, query or fragment,
-   * so the admin sees a private or cloud metadata address before approving it.
+   * so the admin sees a private or cloud metadata address before approving it. None for an item of an engine's library.
    */
   sources: string[]
   /** The site the client says it found it on. */
   site?: string
+  /**
+   * For an item of an engine's library (`libraryRequest`), the engine's name: the item is one of the list its plugin
+   * offers, which the plugin downloads from where it knows once the admin approves.
+   */
+  engine?: string
   /** When it was asked for. */
   at: number
   /**
@@ -409,6 +414,13 @@ export const workerCalls = {
    * lets anyone download (`downloadsAnyone`), and is refused while the worker's disk is below its floor.
    */
   downloadsStart: call('run', json, accountSchema.optional()).returns<string | null>(),
+  /**
+   * Downloads item `item` of backend `backend`'s library, a model file it offers, for `account` as `downloadsStart`
+   * names it, and as that call does, only asks for it unless the admin lets anyone download: answers the request's id,
+   * or null once the backend's plugin was told to download it. A kernel client's may not name an engine build or a node
+   * pack, which are code the admin installs, and is refused while the worker's disk is below its floor.
+   */
+  libraryRequest: call('run', z.string().min(1), z.string().min(1), accountSchema.optional()).returns<string | null>(),
   /** The downloads asked for and waiting for the admin: the caller's accounts', or for the admin every one's. */
   downloadsRequested: call('view').returns<RequestedDownload[]>(),
   /**

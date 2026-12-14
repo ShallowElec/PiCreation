@@ -14,8 +14,16 @@ import { DECLINED_MS, pickleFormat, type Account, type RequestedDownload, type S
 /** A request as it waits: what the client asked to download, its file relative to the models folder. */
 export type Asked = Omit<DownloadRequest, 'into'>
 
+/** An item of a backend's library asked for, which approving has the backend's plugin download. */
+export interface AskedItem {
+  backend: string
+  item: string
+}
+
 interface Waiting extends RequestedDownload {
-  asked: Asked
+  /** What to download, or for an item of a backend's library, `item`. */
+  asked?: Asked
+  item?: AskedItem
   declinedAt?: undefined
 }
 
@@ -86,7 +94,7 @@ export class DownloadRequests {
   list(shown: (account: string) => boolean): RequestedDownload[] {
     return this.#kept.waiting
       .filter((w): w is Waiting => w.declinedAt === undefined && shown(w.account.id))
-      .map(({ asked: _, ...request }) => request)
+      .map(({ asked: _asked, item: _item, ...request }) => request)
   }
 
   /** What the accounts `shown` lets through asked for, those waiting and those declined within the week, as their pages show it. */
@@ -95,7 +103,7 @@ export class DownloadRequests {
   }
 
   /** Request `id` while it waits: whose it is and what it asks; undefined when there is no such request. */
-  find(id: string): Pick<Waiting, 'account' | 'asked' | 'pickle' | 'file'> | undefined {
+  find(id: string): Pick<Waiting, 'account' | 'asked' | 'item' | 'pickle' | 'file'> | undefined {
     return this.#kept.waiting.find((w): w is Waiting => w.id === id && w.declinedAt === undefined)
   }
 
@@ -119,6 +127,31 @@ export class DownloadRequests {
       at: this.#now(),
       pickle: pickleFormat(file) !== undefined,
       asked,
+    }
+    return this.#change((kept) => [{ ...kept, waiting: [...kept.waiting, waiting] }, id])
+  }
+
+  /**
+   * Keeps the item `item` of a backend's library, named `name` and of `size` bytes in the library of engine `engine`, for
+   * `account` until the admin decides; answers its id. Its plugin downloads it from where it knows, so it has no
+   * address to show, and its file, which the plugin names, is none a person chose.
+   */
+  addItem(
+    account: Account,
+    item: AskedItem,
+    { name, size, engine }: { name: string; size?: number | undefined; engine: string },
+  ): Promise<string> {
+    const id = randomUUID()
+    const waiting: Waiting = {
+      id,
+      account,
+      name,
+      ...(size === undefined ? {} : { size }),
+      sources: [],
+      engine,
+      at: this.#now(),
+      pickle: false,
+      item,
     }
     return this.#change((kept) => [{ ...kept, waiting: [...kept.waiting, waiting] }, id])
   }
