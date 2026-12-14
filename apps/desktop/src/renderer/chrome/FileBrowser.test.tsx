@@ -85,3 +85,31 @@ it('shows the folder chosen by a person on a server from 我的文件夹, not wh
   expect(page.text()).toContain('我的文件夹/projects')
   expect(page.text()).not.toContain('/srv/')
 })
+
+it.each([
+  ['the owner, whose paths are whole', '/srv/people/o', 'vault', '/srv/people/o/vault'],
+  ['a member, whose paths are from their folder', '.', 'nothere', './nothere'],
+])('opens a path typed without 我的文件夹 from there for %s, as the trail shows paths', async (_, root, typed, asked) => {
+  vi.spyOn(api, 'folderRoots').mockResolvedValue([{ name: '我的文件夹', path: root }])
+  const listed = vi.spyOn(api, 'listFolder').mockResolvedValue({ ...folder(root, []), trail: [{ name: '我的文件夹', path: root }] })
+  const page = mount(<FileBrowser root={root} />)
+  await page.settle(() => {
+    void browse({ kind: 'folder', title: '打开项目', many: false, machine: false })
+  })
+  await page.click('我的文件夹')
+  await page.click('输入路径')
+  await page.type('路径', typed)
+  await page.press('路径', 'Enter')
+  await page.settle()
+  expect(listed).toHaveBeenLastCalledWith(asked)
+})
+
+it('asks for a whole path where there is no 我的文件夹 to start from, rather than sending one the kernel refuses', async () => {
+  const { page, listed } = await browser()
+  const before = listed.mock.calls.length
+  await page.click('输入路径')
+  await page.type('路径', 'models')
+  await page.press('路径', 'Enter')
+  await page.settle()
+  expect([listed.mock.calls.length, page.text().includes('请输入完整的文件夹路径')]).toEqual([before, true])
+})

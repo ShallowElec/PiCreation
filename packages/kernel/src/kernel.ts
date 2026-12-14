@@ -1167,14 +1167,24 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   /** Where a model download goes on a kernel that runs on a server's worker: to the worker, for the person who asked. */
   const serverDownload = clientOf
     ? async (request: DownloadRequest, principal: Principal | undefined) => {
-        // The owner's starts at once, through the admin's token; anyone else's waits for the owner unless they let it.
-        if (serverAdmin && principal?.scopes.includes('admin'))
-          return { id: (await serverAdmin.call('downloadsStart', [request], principal)) as string | null, requested: false }
+        // The owner's, from their page or their browser extension, starts at once, through the admin's token; anyone
+        // else's waits for the owner unless they let it.
+        if (serverAdmin && (principal?.scopes.includes('admin') || principal?.serverOwner))
+          return { id: await serverAdmin.ownersDownload(request, principal), requested: false }
         const server = machines.machine(SERVER_MACHINE)
         const client = await server.reach(AbortSignal.timeout(SERVER_REACH_MS))
         const id = await server.startDownload(client, request, namedAccount(principal))
         const asked = id !== null && (await client.call<RequestedDownload[]>('downloadsRequested', [])).some((r) => r.id === id)
         return { id, requested: asked }
+      }
+    : undefined
+  const serverLibrary = clientOf
+    ? async (item: string, backend: string, principal: Principal | undefined) => {
+        // A backend of this kernel's own, a cloud provider's, has no library on the worker.
+        if (!backend.endsWith(`@${SERVER_MACHINE}`)) throw new KernelError('forbidden', '只能请求下载服务器上引擎的模型')
+        const server = machines.machine(SERVER_MACHINE)
+        const client = await server.reach(AbortSignal.timeout(SERVER_REACH_MS))
+        await server.requestLibraryItem(client, backend.slice(0, -`@${SERVER_MACHINE}`.length), item, namedAccount(principal))
       }
     : undefined
   const parts: KernelParts = {
@@ -1236,6 +1246,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     gateway,
     serverName: options.serverName,
     serverDownload,
+    serverLibrary,
   }
   const takeNotice = () => {
     const once = notice
@@ -1268,7 +1279,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...componentsRoutes(parts),
     ...filesRoutes(parts),
     ...firstRunRoutes(
-      { ...parts, sampleBoard: options.sampleBoard },
+      { ...parts, clients, sampleBoard: options.sampleBoard },
       { ...siteHandlers, unpack: (archive, by) => unpackProject(parts, archive, by) },
     ),
     ...deliveryRoutes(parts, prepared),

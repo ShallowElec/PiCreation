@@ -2,13 +2,14 @@ import { totalmem } from 'node:os'
 import type { Contribution, ImportReport } from '../shared/api'
 import { accountOf } from '../auth'
 import { countModels, cudaDevice, diskOf, fits } from '../firstRun'
+import type { Clients } from '../clients'
 import type { KernelParts } from '../parts'
 import type { firstRunCalls } from '../shared/calls/firstRun'
 import type { sitesCalls } from '../shared/calls/sites'
 import type { StarterPlan } from '../shared/firstRun'
 import type { SiteFileGroup } from '../shared/sites'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
-import { NEW_PROJECT } from '../workspace'
+import { UNTITLED } from '../workspace'
 
 type SiteHandlers = Pick<Handlers<typeof sitesCalls>, 'siteOffer' | 'downloadModel'>
 /** Unpacks and opens the bundle at a path the kernel was given, which is not the caller's to be jailed to (`unpackProject`). */
@@ -16,9 +17,6 @@ type Unpack = { unpack: (archive: string, by: CallContext) => Promise<ImportRepo
 type Plan = Contribution<'starterPlans'>
 
 const planId = (plan: Plan) => `${plan.plugin}/${plan.id}`
-
-/** A name `newProject` gives, `未命名项目` or `未命名项目 2`…, which renaming the project replaces. */
-const UNTITLED = new RegExp(`^${NEW_PROJECT}( \\d+)?$`)
 
 export function firstRunRoutes(
   {
@@ -33,8 +31,10 @@ export function firstRunRoutes(
     workspace,
     projects,
     current,
+    gateway,
+    clients,
     sampleBoard,
-  }: Pick<KernelParts, 'library' | 'contributions' | 'logs' | 'current'> & {
+  }: Pick<KernelParts, 'library' | 'contributions' | 'logs' | 'current' | 'gateway'> & {
     persons: Pick<KernelParts['persons'], 'get'>
     workspace: Pick<KernelParts['workspace'], 'projects'>
     projects: Pick<KernelParts['projects'], 'isOpen' | 'removeEmpty'>
@@ -42,6 +42,8 @@ export function firstRunRoutes(
     envs: Pick<KernelParts['envs'], 'info' | 'install'>
     network: Pick<KernelParts['network'], 'upstreamOf'>
     queue: Pick<KernelParts['queue'], 'forStarter'>
+    /** The pages open on the project. */
+    clients: Pick<Clients, 'present' | 'whenLeft'>
     /** The project bundle of the sample board the app came with; see KernelOptions. */
     sampleBoard?: string | undefined
   },
@@ -147,12 +149,17 @@ export function firstRunRoutes(
       // Unpacked as any project file is, into a folder of its own that never lands on one already there. Not through
       // `importProject`, which keeps a person on a server to their own folder: the app's board is outside every one.
       const report = await calls.unpack(sampleBoard, ctx)
-      // On a server the sample opens in a page of its own, and this kernel keeps the empty project open.
-      if (left !== null && !projects.isOpen(left))
-        // The sample is open by now, which a project left behind does not undo.
-        await projects
-          .removeEmpty(left, accountOf(ctx.principal))
-          .catch((error: unknown) => logs.add('kernel', 'warn', `could not delete the empty project ${left}: ${String(error)}`))
+      const account = accountOf(ctx.principal)
+      const failed = (error: unknown) => logs.add('kernel', 'warn', `could not delete the empty project ${left}: ${String(error)}`)
+      // The sample is open by now, which a project left behind does not undo.
+      if (left !== null && !projects.isOpen(left)) await projects.removeEmpty(left, account).catch(failed)
+      // On a server the sample opens in a page of its own, and the empty project stays open here until the page that
+      // asked goes there. Only then, with no page of anyone's left on it, is the gateway asked to delete it, which
+      // stops this kernel first; one shared with them is another's to keep.
+      else if (left !== null && gateway && ctx.client !== undefined && ctx.principal?.projectOwner === undefined)
+        clients.whenLeft(ctx.client, () => {
+          if (!clients.present()) void gateway.ask('removeEmpty', { account, dir: left }).catch(failed)
+        })
       return report
     },
   }

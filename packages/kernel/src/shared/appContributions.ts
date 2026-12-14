@@ -94,7 +94,8 @@ export const APP_COMMANDS = [
   { id: 'queue', title: '队列', effect: 'read' },
   { id: 'importRecipes', title: '导入参数…', effect: 'edit', when: 'scope.edit' },
   { id: 'exportLiked', title: '导出喜欢的图片', effect: 'read' },
-  { id: 'models', title: '模型库', effect: 'read', when: 'scope.admin' },
+  // A member's shows the server's models, which its owner manages, and asks for downloads (`Models`).
+  { id: 'models', title: '模型库', effect: 'read', when: 'scope.own' },
   // A member's shows the cloud platforms with their own keys.
   { id: 'engines', title: '引擎与平台', effect: 'read', when: 'scope.own' },
   { id: 'plugins', title: '插件', effect: 'read', when: 'scope.admin' },

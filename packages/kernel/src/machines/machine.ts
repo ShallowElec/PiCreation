@@ -372,6 +372,7 @@ const serverViewSchema = z.object({
       declinedAt: instant.optional(),
     }),
   ),
+  anyone: z.boolean(),
 }) satisfies z.ZodType<ServerView>
 /** What a server's worker says an hour of its GPU costs its people (`ServerState.rate`). */
 const rateSchema = costSchema.nullable()
@@ -1246,6 +1247,14 @@ export class Machine {
   /** Has the worker download `request` into its library for `account`; answers its id, or null when it holds the file. */
   startDownload(client: WorkerClient, request: DownloadRequest, account: Account): Promise<string | null> {
     return client.call<string | null>('downloadsStart', [request, ...this.#named(account)])
+  }
+
+  /**
+   * Has the worker download item `item` of its backend `backend`'s library for `account`; answers the request's id, or
+   * null when it started at once.
+   */
+  requestLibraryItem(client: WorkerClient, backend: string, item: string, account: Account): Promise<string | null> {
+    return client.call<string | null>('libraryRequest', [backend, item, ...this.#named(account)])
   }
 
   /** The worker's idle time changed. */

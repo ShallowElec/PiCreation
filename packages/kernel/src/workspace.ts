@@ -26,6 +26,11 @@ export const personSchema = z.object({
     .optional(),
   /** Where new projects go, when the user moved them from the default. */
   projects: z.string().optional(),
+  /**
+   * The models a person of a server starred in the 模型库, by id, which no one else sees. A single-user app keeps its
+   * one person's stars with its library's marks instead (`ModelLibrary.favourite`).
+   */
+  favourites: z.array(z.string()).optional(),
 })
 export type Person = z.infer<typeof personSchema>
 
@@ -56,6 +61,9 @@ function machineMoved(prefs: Prefs): Prefs {
 }
 
 export const NEW_PROJECT = '未命名项目'
+
+/** A name a new project is given, `未命名项目` or `未命名项目 2`…, which renaming the project replaces. */
+export const UNTITLED = new RegExp(`^${NEW_PROJECT}( \\d+)?$`)
 
 /** How many app versions `installs` remembers. */
 const INSTALLS_KEPT = 10

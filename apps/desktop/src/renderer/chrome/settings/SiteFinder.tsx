@@ -3,28 +3,33 @@
  * opens in their own windows, where a model page offers its files, and a browser in new tabs, where the browser
  * extension sends a model to the app; and a model page's address, pasted, listing the files the page offers, the one
  * clicked queued into the library. The address is the way in where there is no site window, as in a browser. The
- * browser extension pairs with this kernel in the same tab.
+ * browser extension pairs with this kernel in the same tab, or on a server with the person's account there.
  */
 import type { Principal } from '@picreation/kernel/shared/auth'
+import type { DeviceInfo } from '@picreation/kernel/shared/gateway'
 import type { SiteOffer, SiteShellRule } from '@picreation/kernel/shared/sites'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { LocalPort, Shell } from '../../../shared/shell'
 import * as act from '../../actions'
 import type { Choice, Found } from '../../actions/sites'
 import { api } from '../../bridge'
-import { ArrowForward, Check, Copy, Folder, IconButton, PluginImage } from '../../icons'
+import { gateway, onGateway, onGatewayOpen } from '../../gateway'
+import { ArrowForward, Check, Copy, Download, Folder, IconButton, PluginImage } from '../../icons'
 import { Chip, Unavailable } from '../../ui/labels'
 import { shell } from '../../shell'
+import type { Store } from '../../store'
 import { toast } from '../../toast'
 import { PortTaken, useLocalPort } from './LocalConnection'
-import { bytes, Group } from './primitives'
+import { Join } from './Devices'
+import { bytes, Group, timeLeft } from './primitives'
 import { PairCode, usePairingCode } from './Remote'
 
 /**
  * The sites to open, and the field a model page's address is pasted into with the files the page offers; opened at
- * `page`, as a missing model's source leads here, the field holds it and its files are read at once.
+ * `page`, as a missing model's source leads here, the field holds it and its files are read at once. With `asks`, a
+ * file picked is asked for, as a member of a server asks its owner (`OfferFiles`).
  */
-export function SiteFinder({ sites, page }: { sites: readonly SiteShellRule[]; page?: string | undefined }) {
+export function SiteFinder({ sites, page, asks = false }: { sites: readonly SiteShellRule[]; page?: string | undefined; asks?: boolean }) {
   const [found, setFound] = useState<Found | 'looking' | null>(null)
   const [refused, setRefused] = useState<string>()
   // An answer for an address pasted before the last one would show files of a page the field no longer names.
@@ -65,7 +70,7 @@ export function SiteFinder({ sites, page }: { sites: readonly SiteShellRule[]; p
         {found === 'looking' && <p className="quiet">正在读取模型信息…</p>}
         {found && found !== 'looking' && 'problem' in found && <p className="bad">{found.problem}</p>}
         {found && found !== 'looking' && 'offer' in found && (
-          <OfferFiles offer={found.offer} onPick={(choice) => void act.sites.download(found.offer, choice).then(setRefused)} />
+          <OfferFiles offer={found.offer} asks={asks} onPick={(choice) => void act.sites.download(found.offer, choice).then(setRefused)} />
         )}
         {refused && <p className="bad">{refused}</p>}
       </div>
@@ -128,7 +133,6 @@ export function OpenSite({
  */
 export function ExtensionPairing({ security }: { security: Shell['security'] | undefined }) {
   const [devices, setDevices] = useState<Principal[]>([])
-  const [revoking, setRevoking] = useState<string | null>(null)
   const [local] = useLocalPort()
   const refresh = useCallback(() => void api.devices().then(setDevices, act.failed), [])
   useEffect(refresh, [refresh])
@@ -170,35 +174,102 @@ export function ExtensionPairing({ security }: { security: Shell['security'] | u
           </button>
         </>
       )}
-      {paired.map((d) => (
-        <p key={d.id} className="paired">
-          <span>{d.name}</span>
-          {revoking === d.id ? (
-            <span className="links">
-              <button
-                className="link bad"
-                onClick={() =>
-                  void api.revokeDevice(d.id).then(() => {
-                    setRevoking(null)
-                    refresh()
-                  }, act.failed)
-                }
-              >
-                确认断开
-              </button>
-              <button className="link quiet-link" onClick={() => setRevoking(null)}>
-                取消
-              </button>
-            </span>
-          ) : (
-            <button className="link" onClick={() => setRevoking(d.id)}>
-              断开
-            </button>
-          )}
-        </p>
-      ))}
+      <Paired list={paired} revoke={(id) => api.revokeDevice(id).then(refresh)} />
     </div>
   )
+}
+
+/**
+ * 连接浏览器扩展 on a server: its address, and a pairing code of the person's own, as for a new device of theirs
+ * (`devices.pairStart`), which the extension types and a page of theirs then lets in, here beside the code while it
+ * waits; and their extensions paired, each to 断开 after asking. Each person pairs their own, whose downloads are
+ * theirs, a member's waiting for the owner's approval; stopping or deleting the person signs it out with their devices.
+ */
+export function ServerExtensionPairing({ store }: { store: Store }) {
+  const [devices, setDevices] = useState<DeviceInfo[]>([])
+  const [code, setCode] = useState<{ code: string; expiresAt: number; before: ReadonlySet<string> } | null>(null)
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const read = () => void gateway['devices.list']().then(setDevices, act.failed)
+    // A change told while the stream was down is lost, so the list is read again when it is back.
+    const stops = [onGateway('devices', setDevices), onGatewayOpen(read)]
+    read()
+    return () => stops.forEach((stop) => stop())
+  }, [])
+  const paired = devices.filter((d) => d.kind === 'extension')
+  // By the extensions there before the code, as the server's clock, which dates a device, need not be the page's.
+  const joined = code ? paired.find((d) => !code.before.has(d.id)) : undefined
+  const left = code ? Math.max(0, code.expiresAt - now) : 0
+  const waiting = left > 0 && !joined
+  useEffect(() => {
+    if (!waiting) return
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(tick)
+  }, [waiting])
+  const pair = () => {
+    const before = new Set(paired.map((d) => d.id))
+    void gateway['devices.pairStart']().then((made) => {
+      setNow(Date.now())
+      setCode({ ...made, before })
+    }, act.failed)
+  }
+  return (
+    <div className="extension">
+      <p className="quiet">在扩展中填入 PiCreation 地址和配对码</p>
+      <KernelAddress local={null} />
+      {!code ? (
+        <button className="link" onClick={pair}>
+          生成配对码
+        </button>
+      ) : joined ? (
+        <p className="paired">
+          <span>{`${joined.name} 已连接`}</span>
+          <button className="link" onClick={pair}>
+            再连接一个
+          </button>
+        </p>
+      ) : (
+        <>
+          {waiting && (
+            <span className="extension-line">
+              <PairCode code={code.code} />
+              <CopyButton label="复制配对码" text={code.code} />
+            </span>
+          )}
+          <p className="quiet">{waiting ? `仅限一次，${timeLeft(Math.ceil(left / 1000))}后失效` : '已过期'}</p>
+          <button className="link" onClick={pair}>
+            重新生成
+          </button>
+          {waiting && <Join store={store} />}
+        </>
+      )}
+      <Paired list={paired} revoke={(id) => gateway['devices.remove'](id)} />
+    </div>
+  )
+}
+
+/** The extensions paired, each to 断开 after asking, which `revoke` does. */
+function Paired({ list, revoke }: { list: readonly { id: string; name: string }[]; revoke(id: string): Promise<unknown> }) {
+  const [revoking, setRevoking] = useState<string | null>(null)
+  return list.map((d) => (
+    <p key={d.id} className="paired">
+      <span>{d.name}</span>
+      {revoking === d.id ? (
+        <span className="links">
+          <button className="link bad" onClick={() => void revoke(d.id).then(() => setRevoking(null), act.failed)}>
+            确认断开
+          </button>
+          <button className="link quiet-link" onClick={() => setRevoking(null)}>
+            取消
+          </button>
+        </span>
+      ) : (
+        <button className="link" onClick={() => setRevoking(d.id)}>
+          断开
+        </button>
+      )}
+    </p>
+  ))
 }
 
 /** An icon button that copies `text`, saying so in a toast. */
@@ -246,28 +317,39 @@ const SiteGlyph = ({ site }: { site: SiteShellRule }) =>
     </span>
   )
 
+/** What picking a file of an offer does when it is asked for, as its tip says. */
+export const ASKED = '请求下载：服务器所有者批准后开始下载'
+
 /**
  * The files of an offer to pick one from: its groups first, each a whole folder or set of parts downloaded as one
- * model, then its files.
+ * model, then its files. With `asks`, picking one asks for its download, which each file says, and a group, which a
+ * server takes no request for, cannot be picked.
  */
-export function OfferFiles({ offer, onPick }: { offer: SiteOffer; onPick: (choice: Choice) => void }) {
+export function OfferFiles({ offer, onPick, asks = false }: { offer: SiteOffer; onPick: (choice: Choice) => void; asks?: boolean }) {
   return (
     <div className="offer">
       <p className="offer-name">{offer.card.name}</p>
-      {offer.groups.map((group) => (
-        <button key={group.id} className="item group" onClick={() => onPick({ group: group.id })}>
-          <span className="offer-file">{group.name}</span>
-          <span className="offer-facts">
-            <Chip icon={<Folder />}>整个文件夹</Chip>
-            <Chip>{group.files.length} 个文件</Chip>
-            {group.size !== undefined && <kbd>{bytes(group.size)}</kbd>}
-          </span>
-        </button>
-      ))}
+      {!asks &&
+        offer.groups.map((group) => (
+          <button key={group.id} className="item group" onClick={() => onPick({ group: group.id })}>
+            <span className="offer-file">{group.name}</span>
+            <span className="offer-facts">
+              <Chip icon={<Folder />}>整个文件夹</Chip>
+              <Chip>{group.files.length} 个文件</Chip>
+              {group.size !== undefined && <kbd>{bytes(group.size)}</kbd>}
+            </span>
+          </button>
+        ))}
       {offer.files.map((file) => (
-        <button key={file.id} className="item" onClick={() => onPick({ file: file.id })}>
+        <button
+          key={file.id}
+          className="item"
+          {...(asks && !file.have ? { 'data-tip': ASKED, 'aria-description': ASKED } : {})}
+          onClick={() => onPick({ file: file.id })}
+        >
           <span className="offer-file">{file.name}</span>
           <span className="offer-facts">
+            {asks && !file.have && <Chip icon={<Download />}>请求下载</Chip>}
             {file.have && (
               <Chip tone="ok" icon={<Check />}>
                 已入库

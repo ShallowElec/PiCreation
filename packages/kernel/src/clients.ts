@@ -21,6 +21,8 @@ export class Clients {
   readonly #pages = new Map<string, Page>()
   readonly #left: (client: string) => void
   readonly #changed: (present: Presence[]) => void
+  /** What to do once each page has left (`whenLeft`). */
+  readonly #leaving = new Map<string, (() => void)[]>()
 
   /**
    * `left` hears a page whose last stream closed. `changed` hears who is there each time a stream opens, so the page
@@ -50,7 +52,16 @@ export class Clients {
       this.#pages.delete(client)
       this.#left(client)
       this.#changed(this.list())
+      const waiting = this.#leaving.get(client) ?? []
+      this.#leaving.delete(client)
+      for (const then of waiting) then()
     }
+  }
+
+  /** Calls `then` once the page `client` has left, its last stream closed; at once when it is not there. */
+  whenLeft(client: string, then: () => void): void {
+    if (!this.#pages.has(client)) return then()
+    this.#leaving.set(client, [...(this.#leaving.get(client) ?? []), then])
   }
 
   /**

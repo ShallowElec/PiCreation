@@ -20,11 +20,13 @@ export const sitesCalls = {
    * requests itself and answers with the offer. `admin`, as the two calls below: the kernel fetches with the token
    * the owner saved for the site, and `downloadModel` fills the download queue and the library. Or `sites`, as for
    * `siteRules`, `siteOffer`, `downloadModel` and `captureDownload`: the browser extension's token holds that scope
-   * only, and these five, which send a site's model page to the library, are all it may call.
+   * only, and these five, which send a site's model page to the library, are all it may call. On a kernel that runs on
+   * a server's worker, `own` may too, as for `downloadModel`: a person finds a model there to ask for, with their own
+   * login of the site; elsewhere the handler requires `admin` or `sites`.
    */
-  siteStep: call(['admin', 'sites'], z.string(), z.string(), answersSchema).returns<SiteStep>(),
-  /** What the page `url` offers, the kernel fetching the site's API itself, as for a pasted link. */
-  siteOffer: call(['admin', 'sites'], z.string()).returns<SiteStep>(),
+  siteStep: call(['admin', 'own', 'sites'], z.string(), z.string(), answersSchema).returns<SiteStep>(),
+  /** What the page `url` offers, the kernel fetching the site's API itself, as for a pasted link; who may, as for `siteStep`. */
+  siteOffer: call(['admin', 'own', 'sites'], z.string()).returns<SiteStep>(),
   /**
    * Downloads files of an offer into the library, by their ids, or one of its groups whole: never an address or a path
    * a caller names. `cookie` is the site's session cookies, sent only to the site when no token is saved for it. On a

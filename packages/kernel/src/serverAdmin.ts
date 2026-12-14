@@ -11,6 +11,7 @@ import { basename, join } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
+import type { DownloadRequest } from '@picreation/plugin-api'
 import { accountOf, requireScope } from './auth'
 import { Unreachable, WorkerClient } from './machines/client'
 import { CALLS, type CredentialInfo, type Events, type Session } from './shared/api'
@@ -100,6 +101,20 @@ export class ServerAdmin {
   async call(name: string, args: unknown[], principal: Principal | undefined): Promise<unknown> {
     // Never the admin's token for anyone else, whatever a caller of this got wrong.
     requireScope(principal, 'admin')
+    return this.#call(name, args)
+  }
+
+  /**
+   * Starts `request` on the worker as the owner's own download, answering its id, null when the worker holds the file:
+   * for an owner's page, and for their browser extension, which holds `sites` alone, never `admin`, but downloads as
+   * them (`serverOwner`). This is the one call of the admin's that extension makes.
+   */
+  async ownersDownload(request: DownloadRequest, principal: Principal | undefined): Promise<string | null> {
+    if (!principal?.serverOwner) requireScope(principal, 'admin')
+    return (await this.#call('downloadsStart', [request])) as string | null
+  }
+
+  async #call(name: string, args: unknown[]): Promise<unknown> {
     try {
       return await this.#client().call(name, args)
     } catch (error) {
@@ -125,13 +140,14 @@ export class ServerAdmin {
   async approve(id: unknown, ctx: CallContext): Promise<void> {
     const requested = (await this.call('downloadsRequested', [], ctx.principal)) as RequestedDownload[]
     const found = requested.find((r) => r.id === id)
-    const format = found && pickleFormat(found.file)
-    if (!found || format === undefined) {
+    const file = found?.file
+    const format = file === undefined ? undefined : pickleFormat(file)
+    if (!found || file === undefined || format === undefined) {
       await this.call('downloadsApprove', [id], ctx.principal)
       return
     }
     const answer = await this.#d.ask({
-      title: `「${basename(found.file)}」是 ${format} 格式，可能含有可执行代码`,
+      title: `「${basename(file)}」是 ${format} 格式，可能含有可执行代码`,
       message: `${found.account.name} 请求下载「${found.name}」。服务器加载这个文件时可能运行其中的代码，只批准来自可信来源的文件。`,
       accept: '批准',
       danger: true,

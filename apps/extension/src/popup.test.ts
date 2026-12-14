@@ -121,6 +121,14 @@ it('queues the picked file', async () => {
   expect(view).toEqual({ ...shown, note: '已加入下载队列' })
 })
 
+it('says a download on a server was requested of its owner', async () => {
+  paired()
+  answers['/rpc/downloadModel'] = () => json({ queued: [], already: [], requested: ['d1'] })
+  const shown = { kind: 'offer', offer: OFFER, site: RULE, kernel: KERNEL, login: false } as const
+
+  expect(await pick(shown, { file: 'f1' })).toEqual({ ...shown, note: '已请求，等待所有者批准' })
+})
+
 it('asks to pair again after a 401', async () => {
   paired()
   answers['/rpc/siteRules'] = () => json({ error: '访问链接已过期或无效' }, 401)

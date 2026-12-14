@@ -12,7 +12,8 @@ import { createKernel, type Kernel } from './kernel'
 import { folderIdentity, ModelLibrary, type HeldModel } from './modelLibrary'
 import { libraryModels } from './modelQuery'
 import type * as Classify from './classify'
-import type { LibraryEntry, ModelState } from './shared/models'
+import { ROLES, type Principal } from './shared/auth'
+import type { LibraryEntry, ModelState, ModelsPage } from './shared/models'
 
 /** While set, a scan opening a file waits on it, which lets a test act while a scan is under way. */
 const reading = vi.hoisted(() => ({ wait: undefined as ((path: string) => Promise<void>) | undefined }))
@@ -808,6 +809,19 @@ describe('the 模型库 query', () => {
     await k.favouriteModels([film!.id], false)
     expect(await favourites()).toBe(0)
     await expect(k.favouriteModels(['sha256:none'], true)).rejects.toMatchObject({ code: 'not-found' })
+  })
+
+  it('keeps the stars of each person a gateway names to themselves, apart from the library’s', async () => {
+    await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    const k = await start()
+    const [film] = (await k.queryModels({})).models
+    const member = (account: string): { principal: Principal } => ({
+      principal: { id: account, name: account, kind: 'person', scopes: [...ROLES.member], account, createdAt: 0, expiresAt: null },
+    })
+    const starred = async (ctx: object) =>
+      ((await k.dispatch('queryModels', [{ facets: { favourite: ['yes'] } }], ctx)) as ModelsPage).models.map((m) => m.id)
+    await k.dispatch('favouriteModels', [[film!.id], true], member('小明'))
+    expect([await starred(member('小明')), await starred(member('小红')), await starred({})]).toEqual([[film!.id], [], []])
   })
 
   it('lists a removed model of a shared folder again once the person imports it', async () => {

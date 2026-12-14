@@ -457,12 +457,20 @@ button.unavailable[aria-disabled].pill.primary:hover {
   color: var(--sr-t1);
 }
 
-/* A tab's count is a superscript on its corner, taking no room: the tab's name stays centred in its pill, and a count
-   that comes or goes moves no tab. */
-.ui-tabs > button > .ui-count {
+/* A count that asks for attention (work under way, trouble) is a superscript on the tab's corner, taking no room: the
+   tab's name stays centred in its pill, and a count that comes or goes moves no tab. A neutral count only says how many
+   things the tab holds, so it sits after the name, quiet, as a tally rather than a notification. */
+.ui-tabs > button > .ui-count:not(.ui-neutral) {
   position: absolute;
   top: -6px;
   right: -6px;
+}
+
+.ui-tabs > button > .ui-count.ui-neutral {
+  min-width: 0;
+  padding: 0;
+  background: none;
+  color: var(--sr-t3);
 }
 
 :root[data-motion='off'] :is(.ui-chip, .ui-meter-fill, .ui-ring-fill, .ui-switch, .ui-switch-thumb, .ui-search, .ui-tabs > button) {
