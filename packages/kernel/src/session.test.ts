@@ -1722,6 +1722,41 @@ describe('Session', () => {
       ])
     })
 
+    it.each(['its runner was ending, its picture made', 'its steps ran'])(
+      'keeps the picture a run made and leaves its steps out of date, not interrupted, after the app closed as %s',
+      async (when) => {
+        let reached = () => {}
+        const held = new Promise<void>((resolve) => (reached = resolve))
+        /** Holds the run until the app closes, whose cancel ends it. */
+        const hold = (signal: AbortSignal) => {
+          reached()
+          return new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+        }
+        const using: SessionBackends =
+          when === 'its steps ran'
+            ? { ...backends, steps: { ...stepsOf(), run: (_, hooks) => hold(hooks.signal) } }
+            : {
+                ...backends,
+                // As a platform's request is marked taken after its picture is stored.
+                runner: (assetPath) => ({
+                  generate: async (job, hooks) => {
+                    await backends.runner(assetPath).generate(job, hooks)
+                    await hold(hooks.signal)
+                  },
+                }),
+              }
+        const first = await open(APP_NODE_TYPES, using)
+        const id = first.create({ ...params({ count: 1 }), steps: [step('a')] })
+        first.session.generate([id])
+        await held
+        await first.session.close(true)
+        const { session, runs } = await open()
+        session.resume()
+        const p = readImage(session.bus.document.nodes[id])
+        expect([p?.results.length, p && stepChain(p).map((l) => l.fresh), runs()]).toEqual([1, [false], []])
+      },
+    )
+
     describe('when the picture is made again', () => {
       it('runs its steps out of date on the new picture in the same run, ending on their output', async () => {
         const { session, id, idle, image } = await edited([step('a')])
