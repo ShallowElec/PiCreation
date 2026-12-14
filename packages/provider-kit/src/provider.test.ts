@@ -1,5 +1,5 @@
 import { truncate } from 'node:fs/promises'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createProvider } from './provider'
 import { fakeProvider, inputPicture, mp4, png, runOn, type FakeProvider, type Routes } from '../test/fake'
 
@@ -169,6 +169,31 @@ describe('a provider definition', () => {
     await expect(failure).rejects.toThrow(/^无法连接平台：检查网络或代理后重试$/)
   })
 
+  it('a request that gets no answer within a minute is given up, as a stalled proxy never answers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      // As a proxy that takes the connection and never answers: the request ends only when it is called off.
+      let sent = () => {}
+      const asked = new Promise<void>((resolve) => (sent = resolve))
+      const silent = (_: unknown, init?: RequestInit) => {
+        sent()
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new TypeError('fetch failed'))))
+      }
+      const backend = createProvider(definition, {}, { fetch: silent as typeof fetch, wait: async () => {} })
+      const failure = runOn(backend, { model: 'pic' })
+      await asked
+      const settled = vi.fn()
+      failure.catch(settled)
+      await vi.advanceTimersByTimeAsync(59_000)
+      expect(settled).not.toHaveBeenCalled()
+      // A second more, as the minute starts once the small JSON body has gone out.
+      await vi.advanceTimersByTimeAsync(2_000)
+      await expect(failure).rejects.toThrow(/^平台长时间没有回应：检查网络或代理后重试$/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a key check resolves once the platform answers', async () => {
     fake = await fakeProvider({ 'GET api.demo.test/v1/me': { json: { data: [] } } })
     const backend = createProvider({ ...definition, keyCheck: { url: '/me' } }, {}, fake)
@@ -241,7 +266,7 @@ describe('a provider definition', () => {
   })
 
   /** `definition` with a video upscale whose request carries the video and a `factor` of the request's own. */
-  const upscaler = async (routes: Routes) => {
+  const upscaler = async (routes: Routes, through?: (real: typeof fetch) => typeof fetch) => {
     const clip = { id: 'clip', name: 'Clip', params: { quality: 'high' }, uses: { 'video-upscale': { operation: 'upscale' } } }
     const upscale = {
       submit: {
@@ -258,7 +283,11 @@ describe('a provider definition', () => {
       'GET files.demo.test/out.mp4': { bytes: mp4() },
       ...routes,
     })
-    return createProvider({ ...definition, models: [clip], operations: { upscale }, upload }, {}, fake)
+    return createProvider(
+      { ...definition, models: [clip], operations: { upscale }, upload },
+      {},
+      through ? { ...fake, fetch: through(fake.fetch) } : fake,
+    )
   }
   const upscaling = (media: string, params: Record<string, number | string> = { factor: 2 }) => ({
     model: 'clip',
@@ -282,6 +311,29 @@ describe('a provider definition', () => {
     const backend = await upscaler({})
     await runOn(backend, upscaling(await inputPicture(1, 1, mp4()), { factor: 4, quality: 'low' }))
     expect(fake.received[2]?.json).toMatchObject({ factor: 4, quality: 'high' })
+  })
+
+  it('an upload still being sent after a minute is answered, as a large file takes long on a slow uplink', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      // As a 4 MB file going out at 50 KB/s: the platform answers the PUT 90 s after it began.
+      let sending = () => {}
+      const began = new Promise<void>((resolve) => (sending = resolve))
+      const backend = await upscaler({}, (real) => async (input, init) => {
+        if (init?.method !== 'PUT') return real(input, init)
+        sending()
+        await new Promise((resolve) => setTimeout(resolve, 90_000))
+        return real(input, init)
+      })
+      const big = await inputPicture(1, 1, mp4())
+      await truncate(big, 4 * 2 ** 20)
+      const made = runOn(backend, upscaling(big))
+      await began
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect((await made).made.outputs).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('refuses an input file over 200 MB before sending anything', async () => {

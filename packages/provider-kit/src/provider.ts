@@ -30,7 +30,7 @@ import {
   type ProviderModel,
   type ProviderOperation,
 } from './definition.ts'
-import { build, known, MESSAGES, said, send, type Transport } from './http.ts'
+import { ANSWER_MS, answered, build, known, MESSAGES, said, send, type Transport } from './http.ts'
 import { extension, pictureSize, sniff } from './media.ts'
 import { decodePng, encodePng } from './png.ts'
 import { first, select, type Lazy } from './template.ts'
@@ -243,8 +243,12 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     c: ProviderCall,
     variables: Record<string, unknown>,
     job: Pick<JobContext, 'signal' | 'progress'>,
+    answerMs?: number,
   ) {
-    const answer = await send(def, net, await build(def, c, variables), job.signal, { progress: job.progress })
+    const answer = await send(def, net, await build(def, c, variables), job.signal, {
+      progress: job.progress,
+      ...(answerMs === undefined ? {} : { answerMs }),
+    })
     return hooks.response ? hooks.response(operation, answer) : answer
   }
 
@@ -257,12 +261,12 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     if (def.upload.put) {
       const target = first(answer, def.upload.put)
       if (typeof target !== 'string') throw new Error('平台没有给出上传的地址')
-      const put = await net.fetch(target, {
-        method: 'PUT',
-        headers: { 'content-type': await picture.mime() },
-        body: new Uint8Array(await picture.bytes()),
-        signal: signal as AbortSignal,
-      })
+      const put = await answered(
+        net,
+        target,
+        { method: 'PUT', headers: { 'content-type': await picture.mime() }, body: new Uint8Array(await picture.bytes()) },
+        signal,
+      )
       if (!put.ok) throw new Error(`上传输入图片失败，稍后重试（状态码 ${put.status}）`)
     }
     return url
@@ -362,7 +366,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         const request = spec.auth
           ? await build(def, { url, method: 'GET' }, { credentials })
           : { url: new URL(url), init: { method: 'GET' } }
-        const response = await net.fetch(request.url, { ...request.init, signal: signal as AbortSignal })
+        const response = await answered(net, request.url, request.init, signal)
         if (!response.ok) throw new Error(`下载结果失败，稍后重试（状态码 ${response.status}）`)
         bytes = new Uint8Array(await response.arrayBuffer())
       } else continue
@@ -400,7 +404,9 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     let answer: Json
     if (!op.job) {
       job.progress({ phase: '生成中' })
-      answer = await call(name, op.submit, vars, job)
+      // One request makes the picture and answers only once it is made, so it may take longer than an answer usually
+      // does: a slow model's own time, with room to spare.
+      answer = await call(name, op.submit, vars, job, Math.max(ANSWER_MS, (model.seconds ?? 0) * 3000))
     } else {
       if (!resumed) {
         job.progress({ phase: '提交中' })

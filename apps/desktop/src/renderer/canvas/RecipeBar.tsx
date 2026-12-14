@@ -677,6 +677,8 @@ export interface StatusLine {
   failed?: boolean
   progress?: number
   eta?: number
+  /** It has run past its estimate with nothing left to say of the time (`RunState.overdue`). */
+  late?: true
   cost?: Cost
   queue?: QueuePlace
 }
@@ -689,6 +691,12 @@ export interface StatusLine {
 export const waiting = (run: RunState | undefined): boolean =>
   run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
 
+/** Whether running `run`, with `left` of the time its status says, has run past its estimate with none left to tell. */
+export const overdue = (run: RunState & { state: 'running' }, left: number | undefined): boolean => left === undefined && !!run.overdue
+
+/** What a run that has run past its estimate says in place of the time left. */
+export const LATE = '比预计久'
+
 /**
  * What a running run is doing, in words: the edit step it is on (`useRunStep`), when given, as the engine's phase is of
  * that step alone; else the backend's phase, or when it reports none, making or editing the picture.
@@ -697,11 +705,11 @@ export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): s
   step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
 
 /**
- * How many pictures run `run` of a recipe that makes `count` makes, as its ×N says; none while it is on an edit step
- * (`step`), or for a run of edit steps alone, which make no new pictures.
+ * How many pictures run `run` of a recipe that makes `count` makes, as its ×N says: while it makes them too when edit
+ * steps come after; none once it is on a step (`RunState.step`), or for a run of edit steps alone, which make none.
  */
-export const madeCount = (run: RunState, step: RunStep | undefined, count: number): number | undefined =>
-  count > 1 && !step && run.kind !== 'steps' ? count : undefined
+export const madeCount = (run: RunState, count: number): number | undefined =>
+  count > 1 && run.kind !== 'steps' && !(run.state === 'running' && run.step) ? count : undefined
 
 /**
  * What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say; a failed
@@ -718,7 +726,7 @@ export function statusOf(
   if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
     const left = (step ?? run).etaSeconds
-    const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : {}
+    const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : overdue(run, left) ? { late: true as const } : {}
     return { text: phaseOf(run, step), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
@@ -887,17 +895,27 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, count: num
 
 /**
  * What a run of `recipe` takes and costs on the backend its model runs on, as that backend declares it, or as the runs
- * of it in `doc` took; only a price per run is known before the size of what it makes. Nothing while it cannot run.
+ * of it in `doc` took: a price per run, per second of a video, or per megapixel of the size asked for. Nothing while it
+ * cannot run.
  */
 export function declared(info: BackendInfo, doc: ProjectDocument, recipe: Recipe): Estimated | null {
   const model = info.models.find((m) => m.id === recipe.model)
   if (!model || runBlocker(info, recipe.model)) return null
   const seconds = timer(info, doc)(recipe)
-  const price = model.prices?.find((p) => p.tier === recipe.tier && p.per === 'run')
+  const price = model.prices?.find((p) => p.tier === recipe.tier && units(p.per, recipe) !== undefined)
+  const amount = price && price.amount * (units(price.per, recipe) ?? 0) * recipe.count
   return {
     ...(seconds === undefined ? {} : { seconds }),
-    costs: price ? [{ amount: price.amount * recipe.count, currency: price.currency }] : [],
+    costs: price && amount !== undefined ? [{ amount, currency: price.currency }] : [],
   }
+}
+
+/** How many of what a price is per one picture or video of `recipe` makes: none for a price per hour, nor per second of a picture. */
+function units(per: NonNullable<BackendModel['prices']>[number]['per'], recipe: Recipe): number | undefined {
+  if (per === 'run') return 1
+  if (per === 'second') return recipe.output === 'video' ? recipe.duration : undefined
+  if (per === 'megapixel') return (recipe.width * recipe.height) / 2 ** 20
+  return undefined
 }
 
 /**

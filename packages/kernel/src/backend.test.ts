@@ -28,6 +28,7 @@ import {
   type Call,
   type Job,
   type PluginCredentials,
+  type RunProgress,
   type TaskCall,
 } from './backend'
 import { libraryModels } from './modelQuery'
@@ -1686,6 +1687,7 @@ describe('the errors of a provider an agent wrote', () => {
     ['no refusal of the content', ['e1', 'e2', REFUSED], true, undefined],
     ['no request that found no connection', ['e1', 'e2', '无法连接平台：检查网络或代理后重试'], true, undefined],
     ['no request sent too often', ['e1', 'e2', '平台请求过多，稍后重试'], true, undefined],
+    ['no request the platform never answered', ['e1', 'e2', '平台长时间没有回应：检查网络或代理后重试'], true, undefined],
     ['no account short of money', ['e1', 'e2', '账户余额不足，请充值后重试'], true, undefined],
     ['errors on either side of a refusal in a row', ['e1', REFUSED, 'e2', 'e3'], true, ['e1', 'e2', 'e3']],
   ])('count towards a repair: %s', async (_, outcomes, generated, failing) => {
@@ -1737,6 +1739,66 @@ describe('the errors of a provider an agent wrote', () => {
     const hooks = { signal: new AbortController().signal, progress: () => {}, preview: () => {}, submitted: () => {}, made: async () => {} }
     await expect(backends.runner(files).generate(job([], { model: 'cloud:pix:m', count: 1 }), hooks)).rejects.toThrow(
       'API 密钥无效或无权限：在「引擎与平台」中检查',
+    )
+  })
+
+  it('a run its platform tells nothing of counts down from the model’s usual time, then says it is taking longer', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      const backends = new Backends(
+        () => ({ fields: [], values: { apiKey: KEY } }),
+        () => {},
+        requests,
+      )
+      let sent = () => {}
+      const asked = new Promise<void>((resolve) => (sent = resolve))
+      let answer = (_: unknown) => {}
+      const calls = {
+        // As a platform's one call that answers with the picture: one word as it starts, then nothing until it is made.
+        generate: (_backend: string, request: GenerateRequest, call: { progress(p: object): void }) => {
+          call.progress({ phase: '生成中' })
+          sent()
+          return new Promise((resolve) => {
+            answer = () =>
+              resolve({ outputs: [{ kind: 'image', file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }] })
+          })
+        },
+      } as unknown as BackendCalls
+      backends.attach([{ id: 'pix', name: 'Pix', plugin: 'agent.pix', version: '0.1.0' }], calls)
+      backends.catalog('pix', { ...offering, models: [{ ...offering.models[0]!, seconds: 20 }] })
+      const told: RunProgress[] = []
+      const hooks = {
+        signal: new AbortController().signal,
+        progress: (p: RunProgress) => told.push(p),
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      }
+      const run = backends.runner(files).generate(job([], { model: 'cloud:pix:m', count: 1 }), hooks)
+      await asked
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(told.at(-1)).toMatchObject({ etaSeconds: 15 })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect([told.at(-1)?.overdue, told.at(-1)?.etaSeconds]).toEqual([true, undefined])
+      answer(undefined)
+      await run.catch(() => undefined)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a run the platform never answered names the platform', async () => {
+    const backends = new Backends(
+      () => ({ fields: [], values: { apiKey: KEY } }),
+      () => {},
+      requests,
+    )
+    const calls = { generate: () => Promise.reject(new Error('平台长时间没有回应：检查网络或代理后重试')) } as unknown as BackendCalls
+    backends.attach([{ id: 'pix', name: 'Pix', plugin: 'agent.pix', version: '0.1.0' }], calls)
+    backends.catalog('pix', offering)
+    const hooks = { signal: new AbortController().signal, progress: () => {}, preview: () => {}, submitted: () => {}, made: async () => {} }
+    await expect(backends.runner(files).generate(job([], { model: 'cloud:pix:m', count: 1 }), hooks)).rejects.toThrow(
+      /^「Pix」长时间没有回应：检查网络或代理后重试$/,
     )
   })
 })

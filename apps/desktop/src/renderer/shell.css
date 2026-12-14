@@ -1898,6 +1898,14 @@ input.number {
   outline: none;
 }
 
+/* A picture's name stays on one line, cut short where it is long, so each row keeps its shape. */
+.flyout .run > .link {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .flyout .run button {
   font-size: 12px;
   color: var(--sr-t3);

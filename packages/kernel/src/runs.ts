@@ -189,6 +189,7 @@ export class RunQueue {
         ...(progress.phase ? { phase: progress.phase } : {}),
         ...(progress.step ? { step: progress.step } : {}),
         ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
+        ...(progress.overdue ? { overdue: true } : {}),
         ...(preview ? { preview: preview.count } : {}),
         ...(job.cost ? { cost: job.cost.cost } : {}),
         ...(progress.vram ? { vram: progress.vram } : {}),
@@ -290,6 +291,16 @@ export class RunQueue {
     this.#waiting.push({ node, run, kind: 'generate', seq: this.#next(node), lane, reads: [], ...(origin ? { origin } : {}), ...made })
     this.#changed()
     this.#pump()
+  }
+
+  /**
+   * Lists a generation of `node` that ended without running here, such as one the app was closed on, as failed with
+   * `message`, unless the node has a run; `from` is what it was made from (`RunHooks.madeFrom`).
+   */
+  interrupted(node: string, message: string, from?: unknown): void {
+    if (this.#has(node)) return
+    this.#failed.set(node, { kind: 'generate', message, seq: this.#next(node), fixes: [], ...(from === undefined ? {} : { from }) })
+    this.#changed()
   }
 
   /**

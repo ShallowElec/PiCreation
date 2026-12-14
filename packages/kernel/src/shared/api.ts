@@ -196,7 +196,8 @@ export type RunState =
   | { node: string; state: 'queued'; kind: RunKind; cost?: Cost; lane?: RunLane; held?: true }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `step` is, for a run of edit steps, the one under way,
-   * counting from 0, of the `count` the run goes through. `preview` counts the previews so far; the newest is at
+   * counting from 0, of the `count` the run goes through, with `base` when the run made the picture before them, which is
+   * its first pass. `overdue` says it has taken longer than its model usually does, so it tells no time left. `preview` counts the previews so far; the newest is at
    * `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
    * `machine` the remote machine a run is on, by id, which pages tell from its state while the connection is lost.
    * `lane` is as for a queued run.
@@ -207,8 +208,9 @@ export type RunState =
       kind: RunKind
       progress: number
       phase?: string
-      step?: { index: number; count: number }
+      step?: { index: number; count: number; base?: true }
       etaSeconds?: number
+      overdue?: true
       preview?: number
       cost?: Cost
       vram?: { usedBytes: number; totalBytes: number }

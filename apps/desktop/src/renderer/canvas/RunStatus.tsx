@@ -13,7 +13,7 @@ import { SettingsText } from '../chrome/settings/sections'
 import type { Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { startsInText, type StatusLine } from './RecipeBar'
+import { LATE, startsInText, type StatusLine } from './RecipeBar'
 
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
 const VRAM_SHOWN = 0.8
@@ -71,6 +71,7 @@ export function RunStatus({
           约 {status.eta} 秒
         </Stat>
       )}
+      {status?.late && <Chip tone="warn">{LATE}</Chip>}
       {/* Words, as the card's are (RunBadge): a round badge would read as a count, such as the ×N of a run. */}
       {status?.queue && (
         <Stat label="位置" mono>

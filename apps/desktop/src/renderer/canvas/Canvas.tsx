@@ -505,6 +505,13 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   })
 
   useShowNode({ store, navigation, byId, cardById, setSelection, inspectorShown })
+  // A failed row of the queue asks for the step its run stopped on, which the editor opens on, as the card's 编辑 does.
+  const editAsked = useStore(store, (s) => s.editNode)
+  useEffect(() => {
+    if (!editAsked) return
+    store.set({ editNode: null })
+    enterEdit(editAsked.node, editAsked.step)
+  }, [editAsked, store, enterEdit])
 
   const pointerHandlers = usePointerGestures({
     state: gestureState,

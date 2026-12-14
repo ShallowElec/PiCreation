@@ -442,6 +442,18 @@ it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: n
   expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes(estimate)).toBe(true)
 })
 
+it('the foot of several pictures adds the time of the edit steps each one’s run goes on to', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], seconds: 20 }])
+  const upscaled = picture('a', made({ count: 1 }))
+  Object.assign(upscaled.params, { steps: [{ id: 's1', on: true, kind: 'test.steps:upscale', version: 1, settings: {} }] })
+  const store = storeWith([upscaled, picture('b', made({ count: 1 }))], [], offered)
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  await page.settle()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.text()).toContain('约 36 秒')
+})
+
 const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
 const textToImage = { tiers: [''], capabilities: ['text-to-image'], backend: 'a' }
 /** Models SDXL (`m`), Flux (`n`) and Qwen (`q`), each offered by backend 本机 alone. */
@@ -671,8 +683,20 @@ const imported = (id: string) => ({
   params: { ...picture(id).params, recipe: null, steps: [{ id: 's', on: true, kind: 'test.steps:cut', version: 1, settings: {} }] },
 })
 
+/** A new picture with no words, which its run skips. */
+const wordless = (id: string) => {
+  const p = fresh(id)
+  return { ...p, params: { ...p.params, recipe: { ...p.params.recipe!, prompt: '' } } }
+}
+
 it.each([
   ['three new pictures, one generating', [fresh('a'), fresh('b'), fresh('c')], 'generate' as const, '生成中0/3'],
+  [
+    'three new pictures, one generating and one skipped as it cannot run',
+    [fresh('a'), fresh('b'), wordless('c')],
+    'generate' as const,
+    '生成中0/2',
+  ],
   [
     'two made pictures and an imported one running its edit steps',
     [picture('b'), picture('c'), imported('a')],
