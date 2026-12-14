@@ -4,7 +4,7 @@
  * panel (`CropRatios`) holds while the handles are dragged, as in image editors; the size kept reads out meanwhile.
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { IconButton, Orientation } from '../icons'
+import { Orientation } from '../icons'
 import { Choice } from './controls'
 
 export type Crop = { x: number; y: number; w: number; h: number }
@@ -262,8 +262,9 @@ export function CropFrame({
 /**
  * The ratios to hold a crop to, for a picture `input` pixels in size: choosing one other than 自由 makes the crop the
  * largest of it in the whole picture around the crop's middle (`fitRatio`), as one change. With no size known nothing
- * can be cut to a ratio, so only 自由 shows chosen. The ratios read as the crop stands, 3:4 on an upright one; 对调横竖
- * makes the largest crop of the crop's shape turned, which a square does not have.
+ * can be cut to a ratio, so only 自由 shows chosen. The ratios read as the crop stands, 3:4 on an upright one; 对调横竖,
+ * under them with its name, as an icon alone at the row's end read as nothing, makes the largest crop of the crop's
+ * shape turned, which a square does not have.
  */
 export function CropRatios({
   crop,
@@ -277,6 +278,7 @@ export function CropRatios({
   const aspect = input ? input.width / input.height : NaN
   const [shape, turned] = [shapeOf(crop, aspect), upright(crop, aspect)]
   const name = heldRatio(useRatio(), crop, aspect)
+  const why = !input ? '尺寸未知' : square(shape) ? '正方形不分横竖' : undefined
   const cut = (ratio: number) => {
     const next = fitRatio(crop, ratio, aspect)
     if (next !== crop) onChange(next)
@@ -292,14 +294,16 @@ export function CropRatios({
           if (input && ratio !== null) cut(ratio)
         }}
       />
-      <IconButton
-        small
-        label={!input ? '对调横竖：尺寸未知' : square(shape) ? '对调横竖：正方形不分横竖' : '对调横竖'}
-        disabled={!input || square(shape)}
+      <button
+        className="chip crop-turn"
+        aria-label={why ? `对调横竖：${why}` : '对调横竖'}
+        {...(why ? { 'data-tip': `对调横竖：${why}` } : {})}
+        disabled={why !== undefined}
         onClick={() => cut(1 / shape)}
       >
         <Orientation />
-      </IconButton>
+        对调横竖
+      </button>
     </div>
   )
 }

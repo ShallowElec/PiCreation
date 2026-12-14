@@ -151,6 +151,32 @@ it.each([
   expect(onChange.mock.calls).toEqual(changes)
 })
 
+it('greys 扩展为 16:9 on a picture 16:9 already, with its state and why in its tip', () => {
+  const outpaint = {
+    plugin: 'p',
+    kind: 'editSteps',
+    id: 'outpaint',
+    data: { name: '扩图', version: 1, settings: { pad: { type: 'pad', title: '扩展范围' } } },
+  } as unknown as Contribution<'editSteps'>
+  const page = mount(
+    <StepSettings
+      store={store()}
+      step={outpaint}
+      settings={{ pad: { left: 0, top: 0, right: 0, bottom: 0 } }}
+      input={{ width: 1920, height: 1080, kind: 'image' }}
+      check={undefined}
+      models={offering}
+      cannotSelect={undefined}
+      onChange={() => undefined}
+    />,
+  )
+  const button = page.tagged('button').find((b) => b['aria-label'] === '扩展为 16:9')
+  expect({ disabled: button?.['aria-disabled'], tip: button?.['data-tip'] }).toEqual({
+    disabled: 'true',
+    tip: '不支持：图片已是 16:9 或更宽',
+  })
+})
+
 it.each([
   ['the ratio the stored crop has, before any is chosen', { x: 0.25, y: 0, w: 0.5, h: 1 }, { width: 2048, height: 1024 }, null, '1:1'],
   ['自由 after a ratio is chosen while the picture’s size is not known, as nothing was cut', null, null, '1:1', '自由'],
@@ -233,6 +259,28 @@ it('a portrait picture’s 4:3 reads and crops as 3:4, and 对调横竖 turns th
   const upright = await clicked(null, '3:4')
   const turned = await clicked(upright?.crop ?? null, '对调横竖')
   expect([upright?.pixels, turned?.pixels]).toEqual(['864×1152', '896×672'])
+})
+
+it('a crop’s 对调横竖 shows its name beside its icon, not only in its tip', () => {
+  const adjust = {
+    plugin: 'p',
+    kind: 'editSteps',
+    id: 'adjust',
+    data: { name: '裁剪与调整', version: 1, settings: { crop: { type: 'crop', title: '裁剪' } } },
+  } as unknown as Contribution<'editSteps'>
+  const page = mount(
+    <StepSettings
+      store={store()}
+      step={adjust}
+      settings={{ crop: null }}
+      input={{ width: 896, height: 1152, kind: 'image' }}
+      check={undefined}
+      models={offering}
+      cannotSelect={undefined}
+      onChange={() => undefined}
+    />,
+  )
+  expect(page.text()).toContain('对调横竖')
 })
 
 it.each([

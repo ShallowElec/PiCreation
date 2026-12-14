@@ -376,6 +376,28 @@ test('in a 1024×640 window the chosen step’s status and 运行到这一步 st
   }
 })
 
+test('a chosen crop’s settings in the inspector reach down beside the timeline to the window’s foot, its 输出 in view', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await editedWith(window, ['裁剪与调整'])
+    const panel = inspectorOf(window)
+    await expect(panel.locator('.step-facts')).toContainText('输出')
+    const [inspector, timeline, height] = [
+      (await panel.boundingBox())!,
+      (await window.locator('.timeline').boundingBox())!,
+      await window.evaluate(() => innerHeight),
+    ]
+    // 16 px off the window's foot (canvas2d.css `.inspector`), and beside the timeline, which keeps clear of it.
+    expect({ foot: Math.round(height - inspector.y - inspector.height), beside: timeline.x + timeline.width <= inspector.x }).toEqual({
+      foot: 16,
+      beside: true,
+    })
+  } finally {
+    await app.close()
+  }
+})
+
 type Steps = { nodes: Record<string, { params: { steps?: { settings: { factor?: number } }[] } }> }
 
 test('a step card chosen in a focus view has the step’s settings in the inspector, and a setting changed there is the picture’s', async () => {

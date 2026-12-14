@@ -318,11 +318,30 @@ it.each([
  * The edit timeline of a picture with a step out of date for each of `checks`, which say what its check does, of a kind
  * with no tool and with fields `fields`, and with the picture's run `runs`; with step `chosen` chosen.
  */
-async function timeline(checks: StepCheck[], runs: RunState[], chosen: string | null = null, fields: Record<string, unknown> = {}) {
+/** Picture `p`'s timeline, a step for each of `checks`; with `made`, its first step has made its output from the picture. */
+async function timeline(
+  checks: StepCheck[],
+  runs: RunState[],
+  chosen: string | null = null,
+  fields: Record<string, unknown> = {},
+  made = false,
+) {
   vi.useFakeTimers()
   const steps = checks.map((c) => ({ id: c.id, on: true, kind: 'test.steps:x', version: 1, settings: {} }) as Step)
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }]
-  const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps }
+  const first = checks[0]?.id
+  const outputs =
+    made && first
+      ? {
+          [first]: {
+            asset: `${'b'.repeat(64)}.png`,
+            width: 4,
+            height: 4,
+            made: { input: results[0]!.asset, step: { kind: 'test.steps:x', version: 1, settings: {} } },
+          },
+        }
+      : {}
+  const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps, outputs }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
   const session = { document, rev: 0, runs, backend: { models: [], backends: [] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
@@ -426,6 +445,24 @@ it.each<[string, Partial<StepCheck>, string]>([
   expect(page.tagged('span').find((a) => a.class?.startsWith('bar-status'))?.class).toBe(status)
 })
 
+it('says 已是最新 in a step’s panel in the quiet colour, not the warning one', async () => {
+  const page = await timeline([{ id: 's', costs: [] }], [], 's', {}, true)
+  const status = page.tagged('span').find((a) => a.class?.startsWith('bar-status'))
+  expect({ text: page.text().includes('已是最新'), class: status?.class }).toEqual({ text: true, class: 'bar-status settled' })
+})
+
+it.each<[string, Partial<StepCheck>, boolean]>([
+  ['shows the size it makes', {}, true],
+  [
+    'refused as it is set, leaves out the size it would make, so the reason’s size is the only one',
+    { blocker: '显存不足：2192×1904 超过 4 MP', cause: 'refused' },
+    false,
+  ],
+])('a step’s panel %s', async (_, check, shown) => {
+  const page = await timeline([{ id: 's', costs: [], output: { width: 2944, height: 2552 }, ...check }], [], 's')
+  expect(page.text().includes('2944×2552')).toBe(shown)
+})
+
 it('a crop ratio chosen before the step before it has run is cut from the size that step plans', async () => {
   // At revision 0, which every store has reached, so no later test waits for this one's write to come back.
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 0, result: null })
@@ -509,6 +546,18 @@ it('a border’s readout dragged out under the step’s settings moves left of t
   const readout = { left: 1300, top: 400, right: 1370, bottom: 420 }
   const { x, y } = pullInside(readout, { left: 0, top: 0, right: panel.left, bottom: 850 })
   expect({ right: readout.right + x <= panel.left, y }).toEqual({ right: true, y: 0 })
+})
+
+it('a step chosen on the timeline is scrolled into its view, as a long timeline in a small window hides its end', async () => {
+  const page = await timeline(
+    [
+      { id: 'a', costs: [] },
+      { id: 's', costs: [] },
+    ],
+    [],
+    's',
+  )
+  expect(page.scrolled().map((s) => s.attrs.class)).toEqual(['step-card on'])
 })
 
 it('a step that never ran says 未运行 in its panel, as on its card', async () => {

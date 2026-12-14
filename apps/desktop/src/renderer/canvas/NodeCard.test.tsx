@@ -813,9 +813,12 @@ it.each([
   expect(page.said().filter((b) => b.startsWith('第 ')).length).toBe(shown)
 })
 
-it('the one 32:9 picture selected whose run failed keeps the reason on its media, its strip giving way to a count', async () => {
+it.each([
+  ['32:9', 90],
+  ['16:9', 180],
+])('the one %s picture selected whose run failed keeps the reason on its media, its strip giving way to a count', async (_, h) => {
   const page = mount(
-    soloCard(storeWith(picture({ results: [result, result, result] }), failedAs('generate')), { rect: { x: 0, y: 0, w: 320, h: 90 } }),
+    soloCard(storeWith(picture({ results: [result, result, result] }), failedAs('generate')), { rect: { x: 0, y: 0, w: 320, h } }),
   )
   await page.settle()
   expect({
