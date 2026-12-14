@@ -436,6 +436,14 @@ export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe): R
  */
 export type Freshness = 'empty' | 'fresh' | 'stale-recipe' | 'stale-inputs' | 'stale-both'
 
+/**
+ * Whether making picture `node` again makes the picture it shows, as far as the page can tell: its recipe fixes the
+ * seed, and the picture was made from the recipe and the inputs as they are now. The kernel then lists the picture once
+ * and runs none of the edit steps current on it again (`Session`), so an estimate leaves them out.
+ */
+export const remakesSame = (doc: ProjectDocument, node: string): boolean =>
+  typeof readImage(doc.nodes[node])?.recipe?.seed === 'number' && freshness(doc, node) === 'fresh'
+
 export const isStale = (f: Freshness): boolean => f === 'stale-recipe' || f === 'stale-inputs' || f === 'stale-both'
 
 /**

@@ -74,7 +74,9 @@ import {
   othersOf,
   OutputItems,
   outputsOf,
+  LATE,
   madeCount,
+  overdue,
   phaseOf,
   type QueuePlace,
   SeedItems,
@@ -241,7 +243,8 @@ function RunBadge({
   if (run?.state !== 'running') return null
   const left = (step ?? run).etaSeconds
   const eta = left !== undefined && left >= 1 ? Math.ceil(left) : null
-  const made = madeCount(run, step, count)
+  const late = overdue(run, left)
+  const made = madeCount(run, count)
   return (
     <span className="card2d-state running">
       {phaseOf(run, step)}
@@ -252,6 +255,7 @@ function RunBadge({
       )}
       <b>{Math.round(run.progress * 100)}%</b>
       {eta !== null && <span className="card2d-eta">约 {eta} 秒</span>}
+      {late && <span className="card2d-eta">{LATE}</span>}
     </span>
   )
 }

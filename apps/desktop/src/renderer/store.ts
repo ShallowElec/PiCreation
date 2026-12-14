@@ -139,6 +139,8 @@ export interface State {
   agentLine: boolean
   /** A node to select and glide to, as a row of the queue asks; null once done. */
   showNode: string | null
+  /** A picture to open in the edit view at an edit step, as a failed row of the queue asks; null once done. */
+  editNode: { node: string; step: string } | null
   /**
    * Nodes to bring into sight, as the agent's prompt line asks for what a turn made, clear of `clear`, a box on the page
    * such as the receipt's; null once done.
@@ -340,6 +342,7 @@ export class Store {
       openAgent: false,
       agentLine: false,
       showNode: null,
+      editNode: null,
       bringIntoSight: null,
       openAdd: false,
       writeText: null,

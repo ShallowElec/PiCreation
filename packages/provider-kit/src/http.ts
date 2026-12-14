@@ -14,6 +14,29 @@ export interface Transport {
 }
 
 /**
+ * How long a request may go without the first byte of its answer before it is given up, in ms: as long as the kernel
+ * waits for a key check. A stalled proxy or captive portal takes the request and never answers, and Node's fetch would
+ * wait five minutes for the headers; polling a long job is many requests, each with this limit of its own.
+ */
+export const ANSWER_MS = 60_000
+
+/**
+ * How fast a request's body is taken to go out while its answer is waited for, in bytes per ms: 64 KB/s, a slow uplink.
+ * The answer comes only once the body has been sent, so a large input picture or a submit carrying pictures inline is
+ * given that long on top of `ANSWER_MS`, and only silence after it fails the request.
+ */
+const SENDING_BYTES_PER_MS = 64
+
+/** About how many bytes body `body` sends: a string by its length, which is its size in bytes for the base64 it mostly is. */
+function bodyBytes(body: RequestInit['body']): number {
+  if (typeof body === 'string') return body.length
+  if (body instanceof Blob) return body.size
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return body.byteLength
+  if (body instanceof FormData) return [...body.values()].reduce((sum, v) => sum + (typeof v === 'string' ? v.length : v.size), 0)
+  return 0
+}
+
+/**
  * The messages for the failures every provider has. A refused key says no more than that: where the key is fixed
  * depends on where the message shows, so the caller adds the way there, as the kernel does to a run's failure.
  */
@@ -24,6 +47,9 @@ export const MESSAGES = {
   busy: '平台请求过多，稍后重试',
   // Whatever the system said, which is no reader's language.
   unreachable: '无法连接平台：检查网络或代理后重试',
+  // No number of seconds, as the call that makes a picture of a slow model is given longer; the kernel names the platform
+  // in place of 平台 where it shows a run's failure.
+  stalled: '平台长时间没有回应：检查网络或代理后重试',
 }
 
 /**
@@ -31,12 +57,44 @@ export const MESSAGES = {
  * than of the definition: no change to it fixes a refusal, an empty balance, too many requests or no connection.
  */
 export function outsideDefinition(message: string): boolean {
-  return [MESSAGES.refused, MESSAGES.quota, MESSAGES.busy, MESSAGES.unreachable].includes(message)
+  return [MESSAGES.refused, MESSAGES.quota, MESSAGES.busy, MESSAGES.unreachable, MESSAGES.stalled].includes(message)
 }
 
 /** Whether `message`, the error of a request a provider made, says the request never reached the platform. */
 export function unreachable(message: string): boolean {
-  return message === MESSAGES.unreachable
+  return message === MESSAGES.unreachable || message === MESSAGES.stalled
+}
+
+/** Whether `message`, the error of a request a provider made, says the platform did not answer in time (`ANSWER_MS`). */
+export function stalled(message: string): boolean {
+  return message === MESSAGES.stalled
+}
+
+/**
+ * `transport.fetch`, given up as `MESSAGES.stalled` when no answer comes within `answerMs` of its body being sent
+ * (`SENDING_BYTES_PER_MS`), and as `MESSAGES.unreachable` when it cannot be sent; once the answer has come, only
+ * `signal` stops reading its body.
+ */
+export async function answered(
+  transport: Pick<Transport, 'fetch'>,
+  url: URL | string,
+  init: RequestInit,
+  signal: CancelSignal,
+  answerMs = ANSWER_MS,
+): Promise<Response> {
+  const late = new AbortController()
+  const timer = setTimeout(() => late.abort(), answerMs + bodyBytes(init.body) / SENDING_BYTES_PER_MS)
+  try {
+    // The app hands every backend the platform's AbortSignal; plugin-api only names its shape.
+    return await transport.fetch(url, { ...init, signal: AbortSignal.any([signal as AbortSignal, late.signal]) })
+  } catch (error) {
+    if (signal.aborted) throw signal.reason
+    if (late.signal.aborted) throw new Error(MESSAGES.stalled, { cause: error })
+    // What the system said, such as `connect ECONNREFUSED 127.0.0.1:9`, stays in the cause, which the plugin host logs.
+    throw new Error(MESSAGES.unreachable, { cause: error })
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** Whether `message`, the error of a request a provider made, says the platform refused the key it was sent. */
@@ -148,18 +206,10 @@ export async function send(
   transport: Transport,
   request: { url: URL; init: RequestInit },
   signal: CancelSignal,
-  { progress, aboutKey = false }: { progress?: (progress: Progress) => void; aboutKey?: boolean } = {},
+  { progress, aboutKey = false, answerMs }: { progress?: (progress: Progress) => void; aboutKey?: boolean; answerMs?: number } = {},
 ): Promise<Json> {
   for (let attempt = 1; ; attempt++) {
-    let response: Response
-    try {
-      // The app hands every backend the platform's AbortSignal; plugin-api only names its shape.
-      response = await transport.fetch(request.url, { ...request.init, signal: signal as AbortSignal })
-    } catch (error) {
-      if (signal.aborted) throw signal.reason
-      // What the system said, such as `connect ECONNREFUSED 127.0.0.1:9`, stays in the cause, which the plugin host logs.
-      throw new Error(MESSAGES.unreachable, { cause: error })
-    }
+    const response = await answered(transport, request.url, request.init, signal, answerMs)
     const answer = await answerOf(response)
     if (response.ok) return answer
     const { codes, message } = said(definition, answer)

@@ -7,7 +7,17 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution, type RunState } from '@picreation/kernel/shared/api'
-import { currentResult, freshness, inputEdges, readImage, roleName, shownResult, stepChain, stillOf } from '@picreation/kernel/shared/image'
+import {
+  currentResult,
+  freshness,
+  inputEdges,
+  readImage,
+  remakesSame,
+  roleName,
+  shownResult,
+  stepChain,
+  stillOf,
+} from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { readText } from '@picreation/kernel/shared/text'
@@ -344,7 +354,7 @@ export const FocusScene = memo(function FocusScene({
   const thumb = (asset: string, w: number) => thumbUrl(asset, steppedWidth(w * zoom, window.devicePixelRatio) ?? 1024)
   const links = stepChain(p)
   const running = runningStep(links, run)
-  const queued = queuedSteps(links, run)
+  const queued = queuedSteps(links, run, remakesSame(doc, id))
   const failed = failedStep(links, run)
   const ring = (key: string) => still && <span key={key} className="focus-ring" aria-hidden="true" />
 

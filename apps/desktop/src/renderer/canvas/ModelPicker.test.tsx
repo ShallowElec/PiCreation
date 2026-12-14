@@ -50,7 +50,8 @@ const storeOf = (backend: BackendInfo, nodes: object = {}, envs: EnvInfo[] = [])
 it.each<[string, string, Partial<BackendSummary>]>([
   ['an engine whose build is not installed', '未安装', { ready: false, library: build('available') } as Partial<BackendSummary>],
   ['an engine installed but not running', '未启动', { ready: false, library: build('installed') } as Partial<BackendSummary>],
-  ['a platform that refused its key', '需密钥', { cloud: true, key: { state: 'invalid', reason: '401' } }],
+  ['a platform with no key', '需密钥', { cloud: true, missing: 'API 密钥' }],
+  ['a platform that refused its key', '密钥无效', { cloud: true, key: { state: 'invalid', reason: '401' } }],
 ])('a model on %s cannot run, and says %s', (_, label, backend) => {
   const blocked = runBlocker(offeredBy(backend), 'm')
   expect({ label: blocked?.label, said: blocked?.reason.startsWith(`${label}：`) }).toEqual({ label, said: true })
@@ -165,6 +166,11 @@ it.each<[string, string, Partial<BackendSummary>]>([
 ])('a model whose other platform refused its key and whose one left is %s says %s, never 2 个位置', (_, says, c) => {
   const text = modelMenu(onTwo({ state: 'invalid', reason: '401' }, c), '').text()
   expect({ says: text.includes(says), counted: text.includes('2 个位置') }).toEqual({ says: true, counted: false })
+})
+
+it('a model whose platform refused its key reads 密钥无效 in the picker, as the platform’s card does, not 需密钥', () => {
+  const text = modelMenu(offeredBy({ cloud: true, key: { state: 'invalid', reason: '401' } }), 'm').text()
+  expect({ refused: text.includes('密钥无效'), none: text.includes('需密钥') }).toEqual({ refused: true, none: false })
 })
 
 it.each<[string, () => ReturnType<typeof mount>]>([

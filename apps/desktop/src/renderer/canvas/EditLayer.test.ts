@@ -314,20 +314,27 @@ it.each([
   expect(railBlocker(p, 'brush', offered, offering('text-to-image'))).toBe(reason)
 })
 
+/** Step `id` of the kind the timeline's tests name 指令编辑. */
+const xStep = (id: string): Step => ({ id, on: true, kind: 'test.steps:x', version: 1, settings: {} })
+
 /**
  * The edit timeline of a picture with a step out of date for each of `checks`, which say what its check does, of a kind
  * with no tool and with fields `fields`, and with the picture's run `runs`; with step `chosen` chosen.
  */
-/** Picture `p`'s timeline, a step for each of `checks`; with `made`, its first step has made its output from the picture. */
+/**
+ * Picture `p`'s timeline, a step for each of `checks`; with `made`, its first step has made its output from the picture;
+ * `over` replaces the picture's params it names.
+ */
 async function timeline(
   checks: StepCheck[],
   runs: RunState[],
   chosen: string | null = null,
   fields: Record<string, unknown> = {},
   made = false,
+  over: Partial<ImageParams> = {},
 ) {
   vi.useFakeTimers()
-  const steps = checks.map((c) => ({ id: c.id, on: true, kind: 'test.steps:x', version: 1, settings: {} }) as Step)
+  const steps = checks.map((c) => xStep(c.id))
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }]
   const first = checks[0]?.id
   const outputs =
@@ -341,7 +348,7 @@ async function timeline(
           },
         }
       : {}
-  const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps, outputs }
+  const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps, outputs, ...over }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
   const session = { document, rev: 0, runs, backend: { models: [], backends: [] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
@@ -423,6 +430,40 @@ it.each([
     'b',
   )
   expect(page.text().match(/排队中|未运行/g)).toEqual(words)
+})
+
+it('a step the run comes to after making the picture reads 排队中 on its card and in its panel while it makes it', async () => {
+  const run: RunState = { node: 'p', state: 'running', kind: 'generate', progress: 0.4 }
+  const page = await timeline(
+    [
+      { id: 'a', costs: [] },
+      { id: 'b', costs: [] },
+    ],
+    [run],
+    'b',
+  )
+  expect(page.text().match(/排队中|未运行/g)).toEqual(['排队中', '排队中', '排队中'])
+})
+
+it('a step current on the picture reads no 排队中 while a run with a fixed seed makes that same picture again', async () => {
+  const recipe = { ...picture('m').recipe!, seed: 314 }
+  const asset = `${'a'.repeat(64)}.png`
+  const results = [{ asset, width: 4, height: 4, made: { recipe, inputs: [], seed: 314 } }]
+  const outputs = { a: { asset: `${'b'.repeat(64)}.png`, width: 4, height: 4, made: { input: asset, step: callOf(xStep('a')) } } }
+  const run: RunState = { node: 'p', state: 'running', kind: 'generate', progress: 0.4 }
+  const page = await timeline(
+    [
+      { id: 'a', costs: [] },
+      { id: 'b', costs: [] },
+    ],
+    [run],
+    'b',
+    {},
+    false,
+    { recipe, results, outputs } as unknown as Partial<ImageParams>,
+  )
+  // Step b's card and its panel; a, current, says nothing.
+  expect(page.text().match(/排队中/g)).toEqual(['排队中', '排队中'])
 })
 
 it.each([

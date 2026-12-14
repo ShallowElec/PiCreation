@@ -227,10 +227,14 @@ it('a picture’s step cards in its focus view show the step its run is on, and 
   })
 })
 
-it.each<[string, Partial<Session['runs'][number]>]>([
-  ['waits in the queue', { state: 'queued' }],
-  ['still makes the picture', { state: 'running', progress: 0.2 }],
-])('a picture’s step cards in its focus view light no step while its run %s', async (_, run) => {
+it.each<[string, Partial<Session['runs'][number]>, string]>([
+  ['lights no step while its run waits in the queue', { state: 'queued' }, 'focus-state neutral'],
+  [
+    'shows the step its run comes to next as queued while the run makes the picture',
+    { state: 'running', progress: 0.2 },
+    'focus-state queued',
+  ],
+])('a picture’s step card in its focus view %s', async (_, run, dot) => {
   vi.useFakeTimers()
   vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [] }])
   const page = scene(docOf(1, 0, ['s1']), {
@@ -239,5 +243,5 @@ it.each<[string, Partial<Session['runs'][number]>]>([
   } as unknown as Partial<Session>)
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
-  expect(page.tagged('span').flatMap((s) => (s.class?.startsWith('focus-state') ? [s.class] : []))).toEqual(['focus-state neutral'])
+  expect(page.tagged('span').flatMap((s) => (s.class?.startsWith('focus-state') ? [s.class] : []))).toEqual([dot])
 })

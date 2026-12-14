@@ -66,9 +66,10 @@ function placeBlocker(info: BackendInfo, envs: readonly EnvInfo[], model: string
   const b = standing(info, envs, model, backend)
   if (!b) return null
   if (b.state === 'elsewhere') return { reason: b.why, label: CHOOSE, fix: 'choose' }
+  const state = b.refused ? 'invalidKey' : b.state
   return {
-    reason: blockedTip(b.state, b.why),
-    label: BLOCKED[b.state],
+    reason: blockedTip(state, b.why),
+    label: BLOCKED[state],
     fix: FIX[b.state],
     ...(b.plugin === undefined ? {} : { plugin: b.plugin }),
   }
@@ -123,7 +124,7 @@ interface Row {
 
 /** Why a row's model cannot run now, as a state of the app's set and why, with the plugin whose engine or key it is. */
 interface RowBlocker {
-  state: 'unsupported' | 'uninstalled' | 'stopped' | 'key'
+  state: 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'invalidKey'
   why: string
   plugin?: string
 }
@@ -136,7 +137,8 @@ interface RowBlocker {
 function rowBlocker(info: BackendInfo, envs: readonly EnvInfo[], row: Row): RowBlocker | null {
   if (row.refused) return { state: 'unsupported', why: row.refused }
   const b = placesBlocker(info, envs, row.model.id)
-  return b && { ...b, state: b.state === 'elsewhere' ? 'unsupported' : b.state }
+  // A key the platform refused reads as its card says it, 密钥无效, not as one never given.
+  return b && { ...b, state: b.state === 'elsewhere' ? 'unsupported' : b.refused ? 'invalidKey' : b.state }
 }
 
 /** The models that can make what `recipe` makes, each once, as `info` lists them: its entry where it runs first. */
@@ -307,6 +309,7 @@ const BLOCKED_ICON: Record<RowBlocker['state'], ReactNode> = {
   uninstalled: <Download />,
   stopped: <Engine />,
   key: <Key />,
+  invalidKey: <Key />,
 }
 
 /**
@@ -389,7 +392,7 @@ function ModelRow({
     <div className="picker-fix">
       {button}
       <button className="link" onClick={() => onKeys(plugin)}>
-        {blocker.state !== 'key' ? '去引擎与平台' : platform ? keyAction(platform) : '填写密钥'}
+        {blocker.state !== 'key' && blocker.state !== 'invalidKey' ? '去引擎与平台' : platform ? keyAction(platform) : '填写密钥'}
       </button>
     </div>
   )

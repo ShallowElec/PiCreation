@@ -1,7 +1,7 @@
 /**
  * The runs of a project that make something, kept on disk while they last so that a restart picks them up: each with
  * its job as it was queued, the results of the requests already finished (stored in the project), the request it is
- * on, and the state the backend handed over for it once a provider took it. Kept in the data folder, one file per
+ * on, whether it started, and the state the backend handed over for it once a provider took it. Kept in the data folder, one file per
  * project: it is the app's state, not part of the project.
  */
 import { readFile } from 'node:fs/promises'
@@ -19,6 +19,8 @@ export interface KeptRun {
   index: number
   state?: JobState
   origin?: RunOrigin
+  /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
+  sent?: true
 }
 
 const keptSchema = z.object({
@@ -27,6 +29,7 @@ const keptSchema = z.object({
   index: z.int().min(0),
   state: z.json().optional(),
   origin: originSchema.optional(),
+  sent: z.literal(true).optional(),
 })
 
 export class KeptRuns {
