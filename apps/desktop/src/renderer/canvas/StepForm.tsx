@@ -11,7 +11,7 @@ import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { Models } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
 import { useStore, type Store } from '../store'
-import { Chip as Badge } from '../ui/labels'
+import { Chip as Badge, Unavailable } from '../ui/labels'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
 import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
 import { CropRatios, type Crop } from './CropTool'
@@ -397,14 +397,15 @@ function PadField({
         >
           四周各扩展 1/4
         </button>
-        <button
-          className="chip"
-          disabled={wide <= 0}
-          {...(wide <= 0 ? { 'data-tip': '图片已是 16:9 或更宽' } : {})}
-          onClick={() => set({ left: wide, right: wide, top: 0, bottom: 0 })}
-        >
-          扩展为 16:9
-        </button>
+        {wide > 0 ? (
+          <button className="chip" onClick={() => set({ left: wide, right: wide, top: 0, bottom: 0 })}>
+            扩展为 16:9
+          </button>
+        ) : (
+          <Unavailable look="chip" reason="unsupported" why="图片已是 16:9 或更宽">
+            扩展为 16:9
+          </Unavailable>
+        )}
         <Reset
           disabled={[pad.left, pad.top, pad.right, pad.bottom].every((v) => v === 0)}
           onClick={() => set({ left: 0, right: 0, top: 0, bottom: 0 })}

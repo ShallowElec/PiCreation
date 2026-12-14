@@ -173,10 +173,13 @@ const stripRoom = (w: number): number => Math.max(1, Math.min(STRIP, Math.floor(
 const OVER = { inset: 8, video: 40, strip: 38, failed: 66, gap: 6 }
 /**
  * Whether the strip fits on media `h` tall above a failed run's band, if `failed`, which must show whole: on short
- * media, such as a panorama's or a video's, the strip gives way and the count says how many results there are.
+ * media, such as a panorama's or a video's, the strip gives way and the count says how many results there are. With
+ * the band, the two may cover no more than half the media, so the picture still shows: on a landscape card they
+ * covered nearly all of it.
  */
 export const stripFits = (h: number, video: boolean, failed: boolean): boolean =>
-  h - OVER.inset - (video ? OVER.video : OVER.inset) >= OVER.strip + (failed ? OVER.gap + OVER.failed : 0)
+  h - OVER.inset - (video ? OVER.video : OVER.inset) >= OVER.strip + (failed ? OVER.gap + OVER.failed : 0) &&
+  (!failed || OVER.strip + OVER.gap + OVER.failed <= h / 2)
 /** How many pictures or clips one run may make. */
 const MOST = 4
 

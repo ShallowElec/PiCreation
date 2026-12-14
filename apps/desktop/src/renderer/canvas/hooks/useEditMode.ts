@@ -72,6 +72,9 @@ function restingRoom(root: HTMLElement, view: View, coming = false): { room: Rec
  */
 const editArea = ({ w, h }: Viewport): Rect => ({ x: EDIT_SIDE, y: 40, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 72 })
 
+/** What the edited picture `node` is framed for: the border kept around it, in its pixels, and its height on the canvas. */
+const framing = (node: string, border: object | null, h: number | null): string => JSON.stringify([node, border, h])
+
 /**
  * How the camera swings into a focus view: it flies and tilts, or, with the 3D view off or motion reduced (which keep
  * the view flat, FocusScene.tsx), only flies.
@@ -162,6 +165,11 @@ export function useEditMode(m: EditMode) {
     [store, view, setSelection],
   )
   /**
+   * What the camera last framed the edited picture for (`framing`): its node, the border kept around it and its height.
+   * Entering the editor frames the picture as it is about to show, so only a later change of these moves the camera.
+   */
+  const framed = useRef<string | null>(null)
+  /**
    * Pushes the camera into picture `id` until it fills the window above the timeline, and opens its timeline at `step`;
    * nothing for one no step can edit, which it returns false for. From the picture's focus view the camera untilts on
    * its way there, as the focus view flattens into the editor.
@@ -173,6 +181,9 @@ export function useEditMode(m: EditMode) {
       // The picture as the editor shows it at `step`, whose shape its steps may have changed.
       const shown = editShown(item.p, { step, held: false, inHand: false }, steps, item.rect)?.rect ?? item.rect
       const target = fitInto(shown, editArea(view.viewport))
+      // A step chosen along with this, as the add panel's new step is, reshapes the picture before the framing below
+      // first looks: it sees the change and frames the picture again, where it had taken that shape for the one framed.
+      framed.current = framing(id, null, shown.h)
       const focused = view.open?.node === id
       setSelection(new Set([id]))
       // The camera behind the focus view is the canvas's as it was before; that is where leaving both goes back to.
@@ -296,20 +307,23 @@ export function useEditMode(m: EditMode) {
   // (enterEdit), so only a later change moves the camera; held up to compare, the picture flicks to its other side in
   // place, so the camera stays.
   const inHand = useStore(store, (s) => s.tool === 'edit')
-  const framed = useRef<string | null>(null)
   useEffect(() => {
     if (editing?.held) return
     const item = editing ? byId.get(editing.node) : undefined
     const pad = editing && item && inHand ? padOf(item.p, editing.step, steps) : null
     const border = pad && Object.values(pad).some((v) => v > 0) ? pad : null
-    const key = editing ? JSON.stringify([editing.node, border, item?.rect.h ?? null]) : null
+    const key = editing ? framing(editing.node, border, item?.rect.h ?? null) : null
     const last = framed.current
     framed.current = key
     if (key === null || last === null || last === key || !item?.frame) return
     // The border is in the picture's pixels, the camera fits world units.
     const k = item.rect.w / item.frame.width
     const around = border && { left: border.left * k, top: border.top * k, right: border.right * k, bottom: border.bottom * k }
-    view.glide(fitInto(item.rect, editArea(view.viewport), around ?? undefined), 420)
+    const target = fitInto(item.rect, editArea(view.viewport), around ?? undefined)
+    // Still flattening out of the focus view, the camera goes on flattening onto the new framing: a glide would end
+    // that flatten half way, leaving the focus view open over the editor.
+    if (view.open) view.closeDepth(FLATTEN_MS, target)
+    else view.glide(target, 420)
   }, [editing, byId, steps, view, inHand])
 
   /**

@@ -5829,15 +5829,24 @@ input.frame-name {
   align-self: flex-start;
 }
 
-/* A crop's ratios, with 对调横竖 after them; the ratios wrap before it is pushed out of the panel. */
+/* A crop's ratios, with 对调横竖 under them, as wide as its icon and name. */
 .crop-ratios {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
 }
 
-.crop-ratios > .icon-button {
-  flex: none;
+.crop-turn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Its own icon; the badge's, when it cannot be used, keeps the badge's size. */
+.crop-turn > svg {
+  width: 14px;
+  height: 14px;
 }
 
 .pad-grid {
@@ -5899,9 +5908,16 @@ input.frame-name {
   cursor: default;
 }
 
-/* A reason that wraps keeps its last words with the rest, never a lone unit such as 「MP」 on a line of its own. */
+/*
+ * A reason that wraps keeps its last words with the rest, never a lone unit such as 「MP」 on a line of its own; filled
+ * line by line, not balanced, which broke 「显存不足：」 off on a line of its own.
+ */
 .step-foot .bar-status {
-  text-wrap: balance;
+  text-wrap: pretty;
+}
+
+.step-foot .bar-status.settled {
+  color: var(--sr-t2);
 }
 
 /* A run on the step, in its status's place: how far it has got, before its stop button. */
@@ -6689,17 +6705,25 @@ p.offline button {
   min-height: 26px;
 }
 
-/* A long name or model name is cut to the caption's width; the model's tip has it whole. */
-.compare-name,
-.compare-label .ui-chip {
-  flex-shrink: 1;
-  min-width: 0;
-  max-width: 100%;
-}
-
+/*
+ * A long model name is cut to the caption's width first, its tip has it whole; the picture's name is cut only past half
+ * the caption. Shrunk alike, a four-character name was cut to two while the model's took the room, and the place's
+ * icon was squeezed to a dot.
+ */
 .compare-name {
+  flex: none;
+  max-width: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.compare-label .ui-chip:has(.compare-model) {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.compare-label .ui-chip svg {
+  flex: none;
 }
 
 .compare-model {

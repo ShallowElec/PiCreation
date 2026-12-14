@@ -2207,6 +2207,11 @@ body,
   .canvas:has(> .inspector) > .inspector {
     max-height: calc(100% - 128px);
   }
+
+  /* Editing hides the zoom pill, and the inspector reaches the window's foot beside the timeline, its 输出 in view. */
+  .canvas.editing > .inspector {
+    max-height: calc(100% - 76px);
+  }
 }
 
 /*
@@ -2696,7 +2701,8 @@ body,
 
 /*
  * The chosen older result's top right corner: the chips for what it was made with differently, each with its icon and
- * name, then its number.
+ * name, then its number. As wide as they are, past a narrow card's left edge: held to a portrait card's width, the
+ * chips were squeezed to a character a line.
  */
 .focus-corner {
   position: absolute;
@@ -2705,6 +2711,8 @@ body,
   display: flex;
   align-items: flex-end;
   gap: 4px;
+  width: max-content;
+  white-space: nowrap;
 }
 
 .focus-corner .focus-tab {
@@ -2973,13 +2981,6 @@ body,
 
 .inspector .step-panel h3 {
   display: none;
-}
-
-/* While a picture is edited, the inspector beside the canvas stops above the timeline along the bottom. */
-@media (min-width: 900px) {
-  .canvas.editing > .inspector {
-    max-height: calc(100% - 60px - 156px);
-  }
 }
 
 /* The groups of the focus view along the bottom: a key, a name and a count each. */
