@@ -521,6 +521,35 @@ body,
   box-shadow: none;
 }
 
+/*
+ * Not written in, the card's prompt is one line ending in an ellipsis where it is cut, with no scroll bar: the field
+ * under it keeps its place and takes the click, its own words hidden until it has the keys.
+ */
+.prompt-field.one-line {
+  position: relative;
+}
+
+.prompt-field.one-line .prompt-rest {
+  position: absolute;
+  inset: 6px 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--sr-t1);
+  pointer-events: none;
+}
+
+.prompt-field.one-line:not(:focus-within) .card2d-field {
+  overflow: hidden;
+  color: transparent;
+}
+
+.prompt-field.one-line:focus-within .prompt-rest {
+  display: none;
+}
+
 /* The controls: chips 26 tall and 6 apart that cut their value short rather than wrap; never more than two rows. */
 .card2d-controls {
   display: flex;
@@ -1624,6 +1653,11 @@ body,
   color: var(--sr-star-ink);
 }
 
+/* The tips of a card's second row of controls go under it: above, they would cover the model and its place in the first. */
+.card2d-row + .card2d-row {
+  --tip-side: below;
+}
+
 /* The tool rail, centred down the left edge; its tips go beside it, where they cover none of its other buttons. */
 .rail {
   --tip-side: right;
@@ -2217,9 +2251,10 @@ body,
 /*
  * The edit timeline keeps clear of the inspector, which would otherwise cover its end and its add chip (shell.css
  * `.edit-bar`). In the editor it keeps that room while the inspector comes and goes with the step chosen, so choosing
- * 原图 never moves it.
+ * 原图 never moves it; with the inspector folded to its tab it is centred under the picture again, as a timeline too
+ * long for the middle of a narrow window would else stay off to the picture's left, with nothing at its right.
  */
-.canvas:is(.editing, :has(> .inspector)) .edit-bar {
+.canvas:is(.editing, :has(> .inspector)):not(:has(> .inspector-tab)) .edit-bar {
   --edit-room: 352px;
 }
 
@@ -2569,12 +2604,11 @@ body,
 }
 
 /*
- * The picture's run button, under it as on its card, with a failed run's reason beside it in the same row. Stacked,
- * the reason pushed the button down onto the step cards: these controls keep their size on screen, so the smaller the
- * view, the more room a second line takes in the world. The row's 10 px offset and 30 px height are focus.ts RUN_ROW,
- * which the step cards stand clear of. It is no wider than the room under the picture (--run-room, focus.ts runRoom),
- * so it stays clear of the inputs at its left, however low the lowest reaches; the reason gives way, the button
- * (.card2d-go) never.
+ * The picture's run button, under it as on its card; a failed run's reason is over the picture's foot (.focus-reason),
+ * as a second line here would push the button onto the step cards: these controls keep their size on screen, so the
+ * smaller the view, the more room a line takes in the world. The row's 10 px offset and 30 px height are focus.ts
+ * RUN_ROW, which the step cards stand clear of. It is no wider than the room under the picture (--run-room, focus.ts
+ * runRoom), so it stays clear of the inputs at its left, however low the lowest reaches.
  */
 .focus-run {
   position: absolute;
@@ -2592,47 +2626,38 @@ body,
 }
 
 /*
- * One line, as tall as the run button beside it (.card2d-go), so a failure takes no more room under the picture than
- * the button does. Its tip says the whole of it, and the inspector's 状态 says it at length. In a row too narrow even for
- * its 重试 alone, it is cut at its end rather than drawn over the button.
+ * Over the foot of the picture, as wide as it and on two lines at most, its chips at the end of the last: the whole of it
+ * shows in its tip, and the inspector's 状态 says it at length. It keeps its size on screen, as the run button does.
  */
 .focus-reason {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
   display: flex;
   align-items: center;
-  min-width: 0;
-  overflow: hidden;
-  height: 30px;
-  padding: 0 4px;
-  border-radius: 999px;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border-radius: 12px;
   background: var(--sr-err-soft);
   color: var(--sr-t1);
   font-size: 13px;
   line-height: 18px;
+  cursor: default;
+  zoom: var(--control, 1);
 }
 
-/*
- * The 失败 and the words, which give way together, the words first, down to nothing: one box, its space around them
- * margins inside it, so that none of it is left to push the 重试 (.chip) out of a narrow row. The soft red still says
- * the run failed.
- */
 .focus-reason-why {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  flex: 1;
   min-width: 0;
-  overflow: hidden;
-}
-
-.focus-reason-why > :first-child {
-  margin-left: 6px;
 }
 
 .focus-reason-text {
-  margin-right: 8px;
-  min-width: 0;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 .focus-reason .chip {

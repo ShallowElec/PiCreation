@@ -405,7 +405,8 @@ export const modelNameOf = (state: State, id: string): string | undefined => {
 
 /**
  * The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field.
- * With `asked`, the inspector's, it takes the keys as a run with no prompt asks (`writePrompt`).
+ * With `asked`, the inspector's, it takes the keys as a run with no prompt asks (`writePrompt`). With `line`, the card's,
+ * it shows one line cut short with an ellipsis until it is written in.
  */
 export function PromptField({
   store,
@@ -413,30 +414,42 @@ export function PromptField({
   recipe,
   run,
   asked,
+  line,
 }: {
   store: Store
   id: string
   recipe: Recipe
   run?: () => void
   asked?: boolean
+  line?: boolean
 }) {
   const asking = useStore(store, (s) => !!asked && s.writePrompt === id)
   useEffect(() => {
     if (asking) store.set({ writePrompt: null })
   }, [asking, store])
+  // What was typed last, so the line shows it in the moment between leaving the field and the document having it.
+  const [typed, setTyped] = useState(recipe.prompt)
+  useEffect(() => setTyped(recipe.prompt), [recipe.prompt])
   // A textarea scrolls its own padding, so a field that shows a set number of lines takes its padding from this wrapper
   // instead, which leaves no part of the next line showing under the last.
   return (
-    <div className="prompt-field">
+    <div className={`prompt-field${line ? ' one-line' : ''}`}>
       <Text
         className="card2d-field"
         value={recipe.prompt}
         focus={asking}
         placeholder="描述你想要的画面，回车生成"
         onCommit={(prompt) => void act.setRecipe(store, id, { prompt })}
+        onDraft={line ? setTyped : undefined}
         onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
         onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
       />
+      {/* A textarea cannot end a line with an ellipsis, so the line at rest is drawn over it; a click goes through. */}
+      {line && (
+        <span className="prompt-rest" aria-hidden>
+          {typed}
+        </span>
+      )}
     </div>
   )
 }
@@ -1300,9 +1313,10 @@ export function draftText(info: BackendInfo, doc: ProjectDocument, recipe: Recip
 export function DraftGo({ store, recipe, blocked, go }: { store: Store; recipe: Recipe; blocked: PlaceBlocker | null; go(): void }) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
+  const key = useKeyOf(store)
   const estimated = blocked ? null : declared(backend, doc, recipe)
   const estimate = estimateText(estimated)
-  const tip = blocked?.reason ?? `生成${estimateTip(estimated)}`
+  const tip = blocked?.reason ?? `生成${estimateTip(estimated)} ${key('run')}`
   return (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
       <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} aria-description={tip} data-tip={tip} onClick={go}>

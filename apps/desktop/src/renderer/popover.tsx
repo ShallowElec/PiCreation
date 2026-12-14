@@ -207,8 +207,14 @@ export function Popover({
 /** How long the pointer rests on a control before its tip shows. */
 const REST_MS = 350
 
-/** The side a control's tip goes on: beside it where its styles' `--tip-side` says `right`, as the rail's do, else above. */
-const sideOf = (element: Element): Side => (getComputedStyle(element).getPropertyValue('--tip-side').trim() === 'right' ? 'right' : 'above')
+/**
+ * The side a control's tip goes on: where its styles' `--tip-side` says, beside it (`right`), as the rail's do, or
+ * `below`, as a card's last control row's do, which above would cover the row over it; else above.
+ */
+const sideOf = (element: Element): Side => {
+  const side = getComputedStyle(element).getPropertyValue('--tip-side').trim()
+  return side === 'right' || side === 'below' ? side : 'above'
+}
 
 /**
  * What a tip of control `element` on `side` keeps clear of. Beside it, that is also the rest of the box that puts its

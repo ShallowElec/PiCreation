@@ -655,7 +655,7 @@ export function ReadinessChip({
   }
   return (
     <span className="readiness">
-      <Chip label={`缺 ${state.needs.length} 项`} title="缺少的模型和插件" ofRun {...(shown ? { shown } : {})}>
+      <Chip label={`缺 ${state.needs.length} 项`} title="缺少的模型和插件" ofRun menuClass="lacks" {...(shown ? { shown } : {})}>
         {(close) =>
           state.needs.map((need, i) => (
             <NeedRow key={needKey(need, i)} store={store} need={need} pictures={pictures(need)} onUse={onUse} close={close} />

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { Draft, ModelPick } from '../../actions'
 import type { Store } from '../../store'
 import type { Rect } from '../camera'
@@ -16,6 +16,8 @@ export function BarsLayer({
   changeDraft,
   finishDraft,
   cancelDraft,
+  leaveDraft,
+  draftRun,
   editing,
   byId,
   gestures,
@@ -26,6 +28,10 @@ export function BarsLayer({
   changeDraft(update: (d: Draft) => Draft): void
   finishDraft(start: boolean, others: ModelPick[]): void
   cancelDraft(): void
+  /** Escape in its description: the draft is left as a press away from it leaves it. */
+  leaveDraft(): void
+  /** Where the draft's card puts what its 生成 button does, for Ctrl+Enter. */
+  draftRun?: RefObject<(() => void) | null>
   editing: (EditLook & { node: string }) | null
   byId: ReadonlyMap<string, Picture>
   /** The press going on, whose drag shows what the dragged pictures line up with. */
@@ -35,7 +41,16 @@ export function BarsLayer({
   return (
     <>
       {draft && ghost && (
-        <DraftCard store={store} draft={draft} rect={ghost} change={changeDraft} create={finishDraft} cancel={cancelDraft} />
+        <DraftCard
+          store={store}
+          draft={draft}
+          rect={ghost}
+          change={changeDraft}
+          create={finishDraft}
+          cancel={cancelDraft}
+          leave={leaveDraft}
+          runKey={draftRun}
+        />
       )}
       {/* Held up to compare, the picture shows without it. */}
       {editing && edited && !editing.held && (

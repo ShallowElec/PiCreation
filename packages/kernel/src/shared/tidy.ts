@@ -6,7 +6,7 @@
 import type { NodeRecord, Position as Point, ProjectDocument } from '@picreation/core'
 import { frameAround, membersOf, readFrame, type Box as Rect } from './frame'
 import { nodeRect, readImage } from './image'
-import { bounds, CARD_CHROME, cardFootprint, cardRect, cardRoom, orderGroups, pictureFootprint } from './layout'
+import { bounds, CARD_CHROME, CARD_GAP, cardFootprint, cardRect, cardRoom, intersects, orderGroups, pictureFootprint } from './layout'
 import { VIEW } from './savedView'
 
 /** The space between tidied pieces, in world units: between cards, past their titles and ports (`cardFootprint`). */
@@ -192,14 +192,10 @@ function keepsGroups(doc: ProjectDocument, moves: readonly Move[]): boolean {
 
 /**
  * Lays `ids` out with `tidy`, in the room `within` gives the blocks, if any. A frame among them is one block, by its
- * full area, and carries what is in it along, as dragging it does, so every group stays whole; a frame inside a larger
- * one goes with the larger.
+ * full area, and carries what is in it along, as dragging it does; a frame inside a larger one goes with the larger.
+ * Whether every group stays whole is the caller's to check (`keepsGroups`).
  */
-function arrange(
-  doc: ProjectDocument,
-  ids: readonly string[],
-  within?: (pieces: readonly { rect: Rect }[]) => Rect | undefined,
-): Move[] | null {
+function arrange(doc: ProjectDocument, ids: readonly string[], within?: (pieces: readonly { rect: Rect }[]) => Rect | undefined): Move[] {
   // The outermost frame first, so it claims what is in the frames inside it too.
   const frames = ids
     .flatMap((id) => {
@@ -244,17 +240,87 @@ function arrange(
       const at = doc.nodes[m.id]!.position
       return at.x !== m.position.x || at.y !== m.position.y
     })
-  return keepsGroups(doc, moves) ? moves : null
+  return moves
+}
+
+/** Where node `id` is drawn once `at` has moved it there, all its card draws included, or a frame's full area. */
+function boxAt(doc: ProjectDocument, id: string, at: Point | undefined): Rect | null {
+  const node = doc.nodes[id]
+  if (!node) return null
+  const moved = at ? { ...node, position: at } : node
+  return readFrame(moved) ? areaOf({ ...doc, nodes: { ...doc.nodes, [id]: moved } }, id) : footprintOf(moved)
+}
+
+/**
+ * `moves`, which tidy selected `ids` among themselves, shifted as one block the least it takes for none of the selected
+ * cards to come within a gap of anything else, while every frame keeps its members. Laid out among themselves only, they
+ * could be left lying over the cards round them, which a tidy is there to end. As they are when nothing overlaps, or
+ * when no place within a hundred gaps is free.
+ */
+function clearOfOthers(doc: ProjectDocument, ids: readonly string[], moves: readonly Move[]): Move[] {
+  const at = new Map(moves.map((m) => [m.id, m.position]))
+  // A selected frame carries what lies in it, as it does when tidied.
+  const moving = new Set([
+    ...ids,
+    ...ids.flatMap((id) => {
+      const area = areaOf(doc, id)
+      return area ? lyingIn(doc, id, area) : []
+    }),
+  ])
+  const pieces = [...moving].flatMap((id) => boxAt(doc, id, at.get(id)) ?? [])
+  // A frame the selection lies in holds it, so its area is where the selection may be, not something in its way.
+  const others = Object.keys(doc.nodes).flatMap((id) => {
+    if (moving.has(id)) return []
+    const area = areaOf(doc, id)
+    if (area && lyingIn(doc, id, area).some((m) => moving.has(m))) return []
+    return boxAt(doc, id, undefined) ?? []
+  })
+  if (pieces.every((p) => others.every((o) => !intersects(p, o)))) return [...moves]
+  const shifted = (d: Point): Move[] =>
+    [...moving].flatMap((id) => {
+      const from = at.get(id) ?? doc.nodes[id]?.position
+      if (!from) return []
+      const position = { x: from.x + d.x, y: from.y + d.y }
+      const now = doc.nodes[id]!.position
+      return position.x === now.x && position.y === now.y ? [] : [{ id, position }]
+    })
+  const free = (d: Point) =>
+    pieces.every((p) => {
+      const near = { x: p.x + d.x - GAP, y: p.y + d.y - GAP, w: p.w + 2 * GAP, h: p.h + 2 * GAP }
+      return others.every((o) => !intersects(near, o))
+    })
+  // Rings of places a gap apart, further out each time, the nearest of each ring first, as new cards are placed.
+  for (let ring = 1; ring <= 100; ring++) {
+    const steps: Point[] = []
+    for (let i = -ring; i <= ring; i++) steps.push({ x: i, y: -ring }, { x: i, y: ring }, { x: -ring, y: i }, { x: ring, y: i })
+    steps.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
+    for (const step of steps) {
+      const d = { x: step.x * CARD_GAP, y: step.y * CARD_GAP }
+      if (!free(d)) continue
+      const tried = shifted(d)
+      if (keepsGroups(doc, tried)) return tried
+    }
+  }
+  return [...moves]
 }
 
 /**
  * The moves that tidy `target` in `doc`, leaving out what stays where it is. A frame's pictures, or selected ones that
- * share a frame, wrap at its width. Null when the moves would take a picture out of a frame or put one in, as when a
- * frame's pictures, tidied, would not fit in it.
+ * share a frame, wrap at its width; a selection then moves clear of the cards round it (`clearOfOthers`), so an empty
+ * list means it neither moved nor lies over anything. Null when the moves would take a picture out of a frame or put
+ * one in, as when a frame's pictures, tidied, would not fit in it.
  */
 export function tidyMoves(doc: ProjectDocument, target: TidyTarget): Move[] | null {
-  if (target === 'canvas') return arrange(doc, Object.keys(doc.nodes))
-  if ('ids' in target) return arrange(doc, target.ids, (pieces) => roomFor(doc, target.ids, pieces))
+  const kept = (moves: Move[]) => (keepsGroups(doc, moves) ? moves : null)
+  if (target === 'canvas') return kept(arrange(doc, Object.keys(doc.nodes)))
+  if ('ids' in target)
+    return kept(
+      clearOfOthers(
+        doc,
+        target.ids,
+        arrange(doc, target.ids, (pieces) => roomFor(doc, target.ids, pieces)),
+      ),
+    )
   const area = areaOf(doc, target.frame)
-  return area ? arrange(doc, lyingIn(doc, target.frame, area), () => area) : []
+  return area ? kept(arrange(doc, lyingIn(doc, target.frame, area), () => area)) : []
 }

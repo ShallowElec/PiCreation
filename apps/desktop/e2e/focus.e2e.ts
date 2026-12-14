@@ -433,7 +433,7 @@ test('a step card chosen in a focus view has the step’s settings in the inspec
 type Box = { x: number; y: number; width: number; height: number }
 const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
 
-test('in a 1024×640 window a failed 抠图’s reason in focus stays clear of 重新生成 and of the cards, keeps its 重试 whole, and goes once its 背景 changes', async () => {
+test('in a 1024×640 window a failed 抠图’s reason in focus lies over the picture’s foot as wide as it, keeps its 重试 whole, and goes once its 背景 changes', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -460,19 +460,33 @@ test('in a 1024×640 window a failed 抠图’s reason in focus stays clear of �
     const reason = scene.locator('.focus-reason')
     await expect(reason).toContainText(why)
     const box = async (locator: Locator) => (await locator.boundingBox())!
-    const [strip, run] = await Promise.all([box(reason), box(scene.locator('.focus-run .card2d-run'))])
+    const [strip, run, picture] = await Promise.all([
+      box(reason),
+      box(scene.locator('.focus-run .card2d-run')),
+      box(scene.locator('.focus-card.main .card2d-media')),
+    ])
     const cards = await Promise.all((await scene.locator('.focus-card.step').all()).map(box))
     // The picture as made, the sample's 局部重绘 and the 抠图.
     expect(cards).toHaveLength(3)
-    // Beside the button and no taller, so the failure takes no room under the picture that the button does not.
+    // Over the picture's foot and nearly as wide, so the failure takes no room under the picture that the button does
+    // not, and its words have the picture's width: on two lines at most.
+    const within = strip.x >= picture.x - 1 && strip.x + strip.width <= picture.x + picture.width + 1
+    expect({ within, low: strip.y + strip.height <= picture.y + picture.height + 1, wide: strip.width >= 0.8 * picture.width }).toEqual({
+      within: true,
+      low: true,
+      wide: true,
+    })
+    const lines = await reason
+      .locator('.focus-reason-text')
+      .evaluate((e) => Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)))
+    expect(lines).toBeLessThanOrEqual(2)
     expect(apart(strip, run)).toBe(true)
-    expect(strip.y >= run.y - 1 && strip.y + strip.height <= run.y + run.height + 1).toBe(true)
     expect(cards.filter((card) => !apart(card, strip) || !apart(card, run))).toEqual([])
     // The whole row reaches neither the inputs at its left nor the steps below.
     const row = await box(scene.locator('.focus-run'))
     const inputs = await Promise.all((await scene.locator('.focus-card.input, .focus-card.text').all()).map(box))
     expect([...inputs, ...cards].filter((card) => !apart(card, row))).toEqual([])
-    // Under that narrow picture the words and the 失败 give way, the steps' own 重试 never.
+    // Under that narrow picture the words give way, the steps' own 重试 never.
     const retry = await box(reason.getByRole('button', { name: '重试' }))
     expect(retry.x >= strip.x - 1 && retry.x + retry.width <= strip.x + strip.width + 1).toBe(true)
     // The step card chosen puts the step's settings in the inspector.

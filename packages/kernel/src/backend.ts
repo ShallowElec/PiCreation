@@ -340,6 +340,17 @@ function editRequest(recipe: Recipe, o: EngineAsk, size: Size, mask: boolean, di
   }
 }
 
+/**
+ * An engine's refusal `reason` of a redraw's pass of `pass`, a region or a tile scaled to the model rather than the
+ * picture of `size` the person set: the size it gives is named for what it is, 「显存不足：重绘区域 2400×1728 超过 4 MP」,
+ * as beside the picture's own size it reads as a mistake.
+ */
+function ofPass(reason: string, pass: Size, size: Size): string {
+  if (pass.width === size.width && pass.height === size.height) return reason
+  const named = `${pass.width}×${pass.height}`
+  return reason.includes(named) ? reason.replace(named, `重绘区域 ${named}`) : `重绘区域 ${named}：${reason}`
+}
+
 /** Why `model` cannot redraw a picture, all of it or only where a mask lets through, or null when it can. */
 function redrawBlocker(catalog: BackendCatalog, model: string, masked: boolean): string | null {
   const capability = masked ? 'inpaint' : 'image-to-image'
@@ -1241,11 +1252,15 @@ export class Backends {
       [...sizes.values()].map(async ({ size: s, calls: n }) => ({
         result: await calls.check(backend, editRequest(recipe, ask, s, masked, dir), credentials),
         n,
+        pass: s,
       })),
     )
     const runs = this.#runs(backend, catalog.models.find((m) => m.id === model)?.name ?? model)
     const refused = results.find(({ result }) => !result.ok)
-    if (refused) return { ...refused.result, runs }
+    if (refused) {
+      const { reason } = refused.result
+      return { ...refused.result, ...(reason === undefined ? {} : { reason: ofPass(reason, refused.pass, size) }), runs }
+    }
     // One redraw's calls all go to one model, which charges in one currency.
     const [cost] = sumCosts(results.flatMap(({ result, n }) => (result.cost ? [{ ...result.cost, amount: result.cost.amount * n }] : [])))
     // Its passes run one after another, so it takes as long as all of them.

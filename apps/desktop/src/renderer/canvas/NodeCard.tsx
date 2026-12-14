@@ -3,7 +3,7 @@
  * its own node and run from the store, so a change to one node draws that card again and no other; how much of it is
  * drawn, its `tier`, comes from NodesLayer, which changes it only once a zoom settles.
  */
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import {
@@ -539,7 +539,7 @@ function PictureCardView(props: CardProps) {
                   <PromptFrom store={store} from={fromText} {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})} />
                 ) : controls && solo && recipe ? (
                   <fieldset disabled={!mayEdit}>
-                    <PromptField store={store} id={id} recipe={recipe} {...(mayRun ? { run: go } : {})} />
+                    <PromptField store={store} id={id} recipe={recipe} line {...(mayRun ? { run: go } : {})} />
                   </fieldset>
                 ) : (
                   prompt
@@ -714,8 +714,8 @@ export const PictureCard = memo(PictureCardView, sameProps)
 /**
  * The card of a new picture not made yet, where it will be: its picture empty, its description to write, focused, and
  * the control row and run button of the card it becomes, the settings the inspector would hold in ⚙'s menu. 生成 or
- * Enter makes it, Esc or 放弃 drops it. It is the page's own until made, so a picture nobody went on to write
- * never reaches the project, its undo or the others on it.
+ * Enter makes it, 放弃 drops it, and Esc leaves it as a press away from it does, which keeps what was typed. It is the
+ * page's own until made, so a picture nobody went on to write never reaches the project, its undo or the others on it.
  */
 export function DraftCard({
   store,
@@ -724,6 +724,8 @@ export function DraftCard({
   change,
   create,
   cancel,
+  leave,
+  runKey,
 }: {
   store: Store
   draft: Draft
@@ -733,6 +735,9 @@ export function DraftCard({
   /** Makes it, with `start` running it with its own model and each of `others`. */
   create(start: boolean, others: ModelPick[]): void
   cancel(): void
+  leave(): void
+  /** Takes what its 生成 button does while it shows, so Ctrl+Enter does it too with the keys elsewhere. */
+  runKey?: RefObject<(() => void) | null> | undefined
 }) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
@@ -765,6 +770,11 @@ export function DraftCard({
     else if (blocked.fix === 'choose') choosing[1](true)
     else store.set({ place: placeAt('engine', blocked.plugin) })
   }
+  useEffect(() => {
+    if (!runKey) return
+    runKey.current = go
+    return () => void (runKey.current = null)
+  })
   const video = recipe.output === 'video'
   const model = backend.models.find((m) => m.id === recipe.model)
   const setPrompt = (prompt: string) => edit.set({ prompt })
@@ -869,7 +879,7 @@ export function DraftCard({
   return (
     <div className="card2d selected draft-card" data-node={DRAFT} data-tier="full" style={placed(rect, 'full')}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={video ? '新建视频' : '新建图片'}>
-        <button className="card2d-icon card2d-drop" aria-label="放弃 Esc" data-tip="放弃 Esc" onClick={cancel}>
+        <button className="card2d-icon card2d-drop" aria-label="放弃" data-tip="放弃" onClick={cancel}>
           <Close />
         </button>
       </TitleRow>
@@ -894,7 +904,7 @@ export function DraftCard({
                   autoFocus
                   onCommit={setPrompt}
                   onSubmit={go}
-                  onEscape={cancel}
+                  onEscape={leave}
                 />
               )}
             </div>

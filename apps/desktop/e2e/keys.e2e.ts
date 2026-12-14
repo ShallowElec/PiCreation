@@ -203,7 +203,7 @@ test('Escape closes the focus view first, and only the next Escape lets go of th
   }
 })
 
-test('Escape throws away a new picture that has not been made yet', async () => {
+test('Escape on a new picture keeps what was typed as a picture not made yet, unselected, which undo takes away', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -213,6 +213,10 @@ test('Escape throws away a new picture that has not been made yet', async () => 
     await expect(window.locator('.draft-card')).toHaveCount(1)
     await window.keyboard.press('Escape')
     await expect(window.locator('.draft-card')).toHaveCount(0)
+    await expect(window.locator('.node')).toHaveCount(1)
+    await expect(window.locator('.node .card2d-prompt')).toHaveText('还没生成')
+    await expect(window.locator('.inspector')).toHaveCount(0)
+    await window.keyboard.press('Control+z')
     await expect(window.locator('.node')).toHaveCount(0)
   } finally {
     await app.close()
