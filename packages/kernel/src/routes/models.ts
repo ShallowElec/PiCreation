@@ -95,7 +95,8 @@ export function modelsRoutes({
     })
   /**
    * The 模型库 as `account` sees it: a person a server's gateway names with their own stars, kept with their preferences;
-   * the owner of a single-user kernel, everyone there, with the library's.
+   * the owner of a single-user kernel, everyone there, with the library's. A server's owner keeps their own too: a
+   * project's kernel there never reads the library's marks back, so they would last only until it stops.
    */
   const models = (account: string) => {
     if (account === OWNER) return listed()

@@ -811,7 +811,7 @@ describe('the 模型库 query', () => {
     await expect(k.favouriteModels(['sha256:none'], true)).rejects.toMatchObject({ code: 'not-found' })
   })
 
-  it('keeps each person’s stars on a server to themselves, and the owner’s in the library', async () => {
+  it('keeps the stars of each person a gateway names to themselves, apart from the library’s', async () => {
     await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
     const k = await start()
     const [film] = (await k.queryModels({})).models
