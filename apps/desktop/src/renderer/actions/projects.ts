@@ -13,7 +13,7 @@ import { pickPath, serverPath, serverShell, shell } from '../shell'
 import { reloadAfter, type Store } from '../store'
 import { toast } from '../toast'
 import { failed } from './commands'
-import { download } from './files'
+import { chooseFile, download } from './files'
 
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
 
@@ -167,9 +167,15 @@ export const projects = {
 
   /**
    * Asks for a project file on the kernel's machine and imports it; a desktop window on a server asks for one on this
-   * computer and uploads it, as the server cannot read this computer's files.
+   * computer and uploads it, as the server cannot read this computer's files, and so does a browser, whose person's
+   * files are on the computer it runs on and not the kernel's.
    */
   async importPicked(): Promise<void> {
+    if (!shell && !serverShell) {
+      const file = await chooseFile(`.${BUNDLE_EXTENSION}`)
+      if (file) await importFrom({ file })
+      return
+    }
     if (serverShell) {
       const [sent] = (await serverShell.pickAndUpload(serverPath('projects/import'), '导入项目', [BUNDLE_EXTENSION])) as {
         upload: string
