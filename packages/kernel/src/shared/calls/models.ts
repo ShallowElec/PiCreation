@@ -22,7 +22,11 @@ export const modelsCalls = {
   moveModels: call('admin', ids, absolutePath('目标文件夹')).returns(),
   /** Reads models' files again for what they are, and asks their sites for newer versions. */
   refreshModels: call('admin', ids).returns(),
-  favouriteModels: call('admin', ids, z.boolean()).returns(),
+  /**
+   * Stars models, or takes the stars off. A person of a server stars for themselves, as their preferences are theirs;
+   * on a single-user kernel the stars are the library's, which only `admin` changes.
+   */
+  favouriteModels: call('own', ids, z.boolean()).returns(),
   /** Sets what a model is, which wins over what was worked out; an empty type clears it. */
   setModelType: call('admin', z.string(), modelTypeSchema).returns(),
   /** Adds to a model's card; an empty value clears that field. A field the card does not have is refused. */

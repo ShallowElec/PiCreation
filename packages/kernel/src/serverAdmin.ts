@@ -125,13 +125,14 @@ export class ServerAdmin {
   async approve(id: unknown, ctx: CallContext): Promise<void> {
     const requested = (await this.call('downloadsRequested', [], ctx.principal)) as RequestedDownload[]
     const found = requested.find((r) => r.id === id)
-    const format = found && pickleFormat(found.file)
-    if (!found || format === undefined) {
+    const file = found?.file
+    const format = file === undefined ? undefined : pickleFormat(file)
+    if (!found || file === undefined || format === undefined) {
       await this.call('downloadsApprove', [id], ctx.principal)
       return
     }
     const answer = await this.#d.ask({
-      title: `「${basename(found.file)}」是 ${format} 格式，可能含有可执行代码`,
+      title: `「${basename(file)}」是 ${format} 格式，可能含有可执行代码`,
       message: `${found.account.name} 请求下载「${found.name}」。服务器加载这个文件时可能运行其中的代码，只批准来自可信来源的文件。`,
       accept: '批准',
       danger: true,

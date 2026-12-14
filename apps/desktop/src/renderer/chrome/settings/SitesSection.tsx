@@ -12,10 +12,10 @@ import { placeAt } from '../../places/places'
 import { useSiteRules } from '../../registry'
 import { shell } from '../../shell'
 import { holds, useStore, type Store } from '../../store'
-import { Empty, Unavailable } from '../../ui/labels'
+import { Empty } from '../../ui/labels'
 import { CredentialRow } from './pluginFields'
 import { Group, Row } from './primitives'
-import { ExtensionPairing, OpenSite, SiteFinder } from './SiteFinder'
+import { ExtensionPairing, OpenSite, ServerExtensionPairing, SiteFinder } from './SiteFinder'
 
 /** One site: 打开网站, its token when its rule signs in with one, and 清除登录. */
 export function SiteLogin({ site, token }: { site: SiteShellRule; token: CredentialInfo | undefined }) {
@@ -77,7 +77,7 @@ export function SiteLogin({ site, token }: { site: SiteShellRule; token: Credent
 export function SitesSection({ store }: { store: Store }) {
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const page = useStore(store, (s) => s.place.page)
-  const manages = useStore(store, (s) => holds(s, 'admin'))
+  const onServer = useStore(store, (s) => s.server !== undefined)
   // A member's download on a server waits for its owner, unless the owner lets anyone download at once.
   const asks = useStore(store, (s) => !holds(s, 'admin') && s.serverState !== undefined && s.serverState.view?.anyone !== true)
   const { rules: sites, problem } = useSiteRules(store)
@@ -102,14 +102,8 @@ export function SitesSection({ store }: { store: Store }) {
     <>
       <SiteFinder sites={sites} page={page} asks={asks} />
       <Group title="浏览器扩展">
-        {manages ? (
-          <ExtensionPairing security={shell?.security} />
-        ) : (
-          // The extension sends models to the library, which on a server is its owner's.
-          <Unavailable look="link" reason="owner" why="浏览器扩展由服务器所有者连接">
-            生成配对码
-          </Unavailable>
-        )}
+        {/* On a server everyone pairs their own, with their account there, as the gateway keeps the extension's device. */}
+        {onServer ? <ServerExtensionPairing store={store} /> : <ExtensionPairing security={shell?.security} />}
       </Group>
       {sites.map((site) => (
         <SiteLogin key={site.id} site={site} token={tokenOf(site)} />

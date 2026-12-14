@@ -12,7 +12,7 @@ import { copyFile, link, mkdir, open, readFile, rm, stat, statfs, writeFile } fr
 import { uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import type { Choice, GenerateRequest, ModelEntry } from '@picreation/plugin-api'
+import type { Choice, GenerateRequest, LibraryKind, ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { requireScope } from './auth'
 import type { Backends } from './backend'
@@ -120,6 +120,9 @@ export const MACHINE_KINDS = ['components', 'pythonEnvs', 'starterPlans', 'mirro
  * and tells the paths of its folders and reads model sites for it.
  */
 const OWNER_ONLY: ReadonlySet<string> = new Set(['firstRun', 'starterSize'])
+
+/** The kinds of a backend's library a kernel client may download: model files, never code such as an engine or a node pack. */
+const MODEL_ITEMS: ReadonlySet<LibraryKind> = new Set(['model', 'text-encoder', 'vae', 'lora', 'control'])
 
 /** The calls on a download (`downloadsCalls`) the account that asked for it may make, as well as the admin. */
 const REQUESTER_CALLS: ReadonlySet<string> = new Set(['pauseDownload', 'resumeDownload', 'cancelDownload', 'downloadFirst'])
@@ -547,7 +550,7 @@ export function workerRoutes({
   gpu: Pick<Gpu, 'devices'>
   files: Pick<FileStore, 'has' | 'path'>
   jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
-  backends: Pick<Backends, 'checkOn' | 'describeOn'>
+  backends: Pick<Backends, 'checkOn' | 'describeOn' | 'libraryCall'>
   /** A folder no request is made in, which a request only asked about names as its own. */
   checks: string
   state: () => WorkerState
@@ -665,14 +668,30 @@ export function workerRoutes({
       within(library.dir, wanted.file)
       return requests.add(account, wanted)
     },
+    async libraryRequest(backend, item, given, ctx) {
+      const account = accountFor(given, ctx)
+      const admin = callerOf(ctx.principal).admin
+      const engine = state().backend.backends.find((b) => b.id === backend)
+      const offered = engine?.library?.items.find((i) => i.id === item)
+      if (!engine || !offered) throw new KernelError('not-found', '这个引擎没有这一项可下载')
+      if (!admin && !MODEL_ITEMS.has(offered.kind)) throw new KernelError('forbidden', '引擎和节点包由服务器所有者安装')
+      if (!admin) await roomLeft()
+      if (admin || requests.anyone) {
+        await backends.libraryCall('download', [item], backend)
+        return null
+      }
+      return requests.addItem(account, { backend, item }, { name: offered.name, size: offered.size, engine: engine.name })
+    },
     downloadsRequested: (ctx) => requests.list((account) => mayName(clients, ctx, account)),
     async downloadsApprove(id, given) {
       const found = requests.find(id)
       if (!found) throw new KernelError('not-found', '没有这个下载请求')
-      if (found.pickle && !given?.pickle)
-        throw new KernelError('refused', `「${basename(found.file)}」是 ${pickleFormat(found.file)} 格式，可能含有可执行代码，批准时要确认`)
+      const { file, asked, item } = found
+      if (found.pickle && file !== undefined && !given?.pickle)
+        throw new KernelError('refused', `「${basename(file)}」是 ${pickleFormat(file)} 格式，可能含有可执行代码，批准时要确认`)
       // Removed once queued, so a request refused here, as for a file there meanwhile, still waits.
-      await download(found.account, found.asked, id)
+      if (item) await backends.libraryCall('download', [item.item], item.backend)
+      else if (asked) await download(found.account, asked, id)
       await requests.remove(id)
     },
     async downloadsDecline(id) {

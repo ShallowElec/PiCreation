@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path'
-import { accountOf, OWNER } from '../auth'
+import { accountOf, OWNER, requireScope } from '../auth'
 import { jailed } from '../jail'
 import { libraryModels, queryModels } from '../modelQuery'
 import type { KernelParts } from '../parts'
@@ -73,8 +73,17 @@ const inHidden = (dir: string, home: string) =>
     }),
   )
 
-export function modelsRoutes({ library, backends, queue, updates, plugins, envs, dataDir }: KernelParts): Handlers<typeof modelsCalls> {
-  const models = () =>
+export function modelsRoutes({
+  library,
+  backends,
+  queue,
+  updates,
+  plugins,
+  envs,
+  dataDir,
+  persons,
+}: KernelParts): Handlers<typeof modelsCalls> {
+  const listed = () =>
     libraryModels({
       entries: library.state().models,
       about: (id) => library.about(id),
@@ -84,10 +93,22 @@ export function modelsRoutes({ library, backends, queue, updates, plugins, envs,
       incoming: queue.incoming(library.dir),
       updates: updates.current(),
     })
+  /**
+   * The 模型库 as `account` sees it: a person a server's gateway names with their own stars, kept with their preferences;
+   * the owner of a single-user kernel, everyone there, with the library's. A server's owner keeps their own too: a
+   * project's kernel there never reads the library's marks back, so they would last only until it stops.
+   */
+  const models = (account: string) => {
+    if (account === OWNER) return listed()
+    const stars = new Set(persons.get(account).favourites)
+    return listed().map((m) => ({ ...m, favourite: stars.has(m.id) }))
+  }
   return {
     // A model stands as the person's own keys do, as on the cards their page draws.
-    queryModels: (query, ctx) =>
-      queryModels(models(), query, library.state().folders, backends.info(accountOf(ctx.principal)), envs.list()),
+    queryModels: (query, ctx) => {
+      const account = accountOf(ctx.principal)
+      return queryModels(models(account), query, library.state().folders, backends.info(account), envs.list())
+    },
     importModels: async (paths, ctx) => library.import(await Promise.all(paths.map((path) => jailed(ctx.principal, path)))),
     forgetModels: (path) => library.forget(path),
     removeModels: (ids, options) => library.remove(ids, options?.files === true),
@@ -96,12 +117,20 @@ export function modelsRoutes({ library, backends, queue, updates, plugins, envs,
       await library.refresh(ids)
       await updates.check()
     },
-    favouriteModels: (ids, on) => {
+    favouriteModels: async (ids, on, ctx) => {
       // A platform's model is not in the library, which keeps the mark of any id it is given.
-      const listed = new Set(models().map((m) => m.id))
-      const unknown = ids.find((id) => !listed.has(id))
+      const known = new Set(listed().map((m) => m.id))
+      const unknown = ids.find((id) => !known.has(id))
       if (unknown !== undefined) throw new KernelError('not-found', '模型库中没有这个模型')
-      return library.favourite(ids, on)
+      const account = accountOf(ctx.principal)
+      if (account === OWNER) {
+        // The library's stars are everyone's at a single-user kernel, as its library is.
+        requireScope(ctx.principal, 'admin')
+        return library.favourite(ids, on)
+      }
+      const before = persons.get(account).favourites ?? []
+      const favourites = on ? [...new Set([...before, ...ids])] : before.filter((id) => !ids.includes(id))
+      await persons.patch(account, { favourites })
     },
     setModelType: (id, type) => library.setType(id, type),
     setModelCard: (id, card) => library.setCard(id, card),
