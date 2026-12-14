@@ -24,7 +24,9 @@ import {
 } from './shared/delivery'
 import { loadSharp } from './loadSharp'
 import { ASSET_TYPES, currentResult, kindOf, readImage, shownResult, stepChain, type Provenance, type Recipe } from './shared/image'
-import { callOf, withoutFiles, type StepCallRecord } from './shared/steps'
+import { exportedMade, exportedStep, type StepFields } from './shared/exported'
+import { pathFree } from './shared/models'
+import { callOf, type StepCallRecord } from './shared/steps'
 import { ZipWriter } from './zip'
 
 /** One picture to write, resolved from the document. */
@@ -39,14 +41,14 @@ export interface Picture {
   duration?: number
   width: number
   height: number
-  /** How it was made; null for an imported picture. */
+  /** How it was made, with no path in it (`exportedMade`); null for an imported picture. */
   recipe: Recipe | null
   seed?: number
-  /** The model's name as people read it (`modelTitle`); none for an imported picture. */
+  /** The model's name as people read it (`modelTitle`), with no path; none for an imported picture. */
   modelName?: string
-  /** The edit steps it went through, without the files their settings name. */
+  /** The edit steps it went through, without the files their settings name, and with no path. */
   edits: StepCallRecord[]
-  /** What made it, when the app recorded that. */
+  /** What made it, when the app recorded that, with no path in it. */
   provenance?: Provenance
 }
 
@@ -55,15 +57,15 @@ export type Embed = (bytes: Uint8Array, mime: string, meta: ExportMeta) => Promi
 
 /**
  * The pictures picked, as files of the project. A pick whose picture is gone or shows nothing is skipped; a picture's
- * file that is missing from the project is an error, since the export would silently lack it. `files` names the
- * settings of a step kind that name a project's file, such as a painted mask, which a picture's recipe leaves out.
+ * file that is missing from the project is an error, since the export would silently lack it. `fields` gives the
+ * settings of each step kind: those that name a project's file, such as a painted mask, a picture's recipe leaves out.
  */
 export async function resolvePictures(
   doc: ProjectDocument,
   picks: PicturePick[],
   assetPath: (asset: string) => string | null,
   modelName: (recipe: Recipe) => string,
-  files: (kind: string) => readonly string[],
+  fields: StepFields,
 ): Promise<Picture[]> {
   const found: Picture[] = []
   for (const pick of picks) {
@@ -86,7 +88,7 @@ export async function resolvePictures(
     for (const link of shows ? stepChain(p) : []) {
       if (!link.step.on) continue
       if (!link.fresh) break
-      edits.push(callOf(withoutFiles(link.step, files(link.step.kind))))
+      edits.push(callOf(exportedStep(link.step, fields, p)))
     }
     found.push({
       name: p.name,
@@ -97,11 +99,11 @@ export async function resolvePictures(
       ...('duration' in file && file.duration ? { duration: file.duration } : {}),
       width: file.width,
       height: file.height,
-      recipe,
+      ...exportedMade(recipe, result?.made?.provenance, p),
       ...(result?.made ? { seed: result.made.seed } : {}),
-      ...(recipe ? { modelName: modelName(recipe) } : {}),
+      // A model nothing names but its id goes by that, which may hold a path.
+      ...(recipe ? { modelName: pathFree('model', modelName(recipe), p) } : {}),
       edits,
-      ...(result?.made?.provenance ? { provenance: result.made.provenance } : {}),
     })
   }
   return found

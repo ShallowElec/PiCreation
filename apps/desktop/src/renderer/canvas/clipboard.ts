@@ -2,39 +2,52 @@
  * Pictures on the clipboard: what ⌘C puts there and ⌘V reads back, as JSON text, so a copy survives switching
  * projects. The connections among the copied pictures go with them; connections to pictures left behind do not, so a
  * picture copied without the text that gives it its description carries that description in its own recipe instead.
+ * The text can be pasted anywhere, so it names no path: its models by hash or name (`pathFreeChanges`), and not the
+ * project it was copied from, whose files a paste finds by their hashes among the person's projects.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { ASSET_ID, promptSource, readImage, runRecipe } from '@picreation/kernel/shared/image'
+import { choicesNamed, pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
+import { ASSET_ID, promptSource, readImage, runRecipe, type Offering } from '@picreation/kernel/shared/image'
 import type { Point, Rect } from './camera'
 import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
 
 export interface Copied {
   kind: 'picreation/pictures'
-  /** The project folder the pictures' files are in. */
-  project: string
   nodes: { key: string; type: string; position: Point; params: Record<string, unknown> }[]
   edges: { from: string; to: string; port: string; fromPort: string }[]
 }
 
-export function copy(doc: ProjectDocument, ids: Iterable<string>, project: string): Copied | null {
+/** The cards of `ids` as copied, `fields` giving each edit step kind's settings. */
+export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFields): Copied | null {
   const chosen = new Set([...ids].filter((id) => doc.nodes[id]))
   if (chosen.size === 0) return null
   return {
     kind: 'picreation/pictures',
-    project,
     nodes: [...chosen].flatMap((id) => {
       const node = doc.nodes[id]
       if (!node) return []
-      const recipe = readImage(node)?.recipe
+      const p = readImage(node)
+      if (!p) return [{ key: id, type: node.type, position: node.position, params: node.params }]
       const source = promptSource(doc, id)
-      const params =
-        recipe && source && !chosen.has(source.edge.from.node) ? { ...node.params, recipe: runRecipe(doc, id, recipe) } : node.params
+      const drawn = p.recipe && source && !chosen.has(source.edge.from.node) ? { ...p, recipe: runRecipe(doc, id, p.recipe) } : p
+      const params = { ...node.params, ...(drawn === p ? {} : { recipe: drawn.recipe }), ...pathFreeChanges(drawn, fields) }
       return [{ key: id, type: node.type, position: node.position, params }]
     }),
     edges: Object.values(doc.edges)
       .filter((e) => chosen.has(e.from.node) && chosen.has(e.to.node))
       .map((e) => ({ from: e.from.node, to: e.to.node, port: e.to.port, fromPort: e.from.port })),
   }
+}
+
+/**
+ * The copied pictures with each edit step model and ControlNet that the copy named by its file's name alone named again
+ * as the choice of `info` of that name (`choicesNamed`), so a paste on the machine of the copy keeps them.
+ */
+export function namedHere(nodes: Copied['nodes'], info: Offering, fields: StepFields): Copied['nodes'] {
+  return nodes.map((n) => {
+    const p = readImage({ id: n.key, type: n.type, position: n.position, params: n.params as never })
+    return p ? { ...n, params: { ...n.params, ...choicesNamed(p, info, fields) } } : n
+  })
 }
 
 /** The clipboard's text as copied pictures, or null when it is anything else. */
@@ -69,7 +82,8 @@ export function assetsOf(copied: Copied): string[] {
   const found = new Set<string>()
   // A video's poster is a file of its own beside the video.
   const add = (m: { asset?: unknown; poster?: unknown }) => {
-    for (const v of [m.asset, m.poster]) if (typeof v === 'string') found.add(v)
+    // A plugin's node type keeps params nothing checks, and the kernel refuses a paste naming anything but asset ids.
+    for (const v of [m.asset, m.poster]) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   for (const n of copied.nodes) {
     const results = (n.params as { results?: { asset?: unknown; poster?: unknown }[] }).results ?? []

@@ -52,7 +52,7 @@ export async function unpackProject(
 }
 
 export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof bundleCalls> {
-  const { version, dataDir, current, projects, backends, library, contributions } = parts
+  const { version, dataDir, current, projects, backends, library, contributions, steps } = parts
 
   /** The project in `dir`, the open one without it, and its document as its file has it: a bundle is read from the file. */
   async function saved(dir: string | undefined): Promise<{ project: Project; document: ProjectDocument }> {
@@ -82,6 +82,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
           nodeTypes: contributions.list('nodeTypes'),
           backends: contributions.list('backends', { enabled: true }),
         }),
+        fields: (kind) => steps.contribution(kind),
       })
       const base = `${project.name} ${day(new Date())}`
       if (folder !== undefined) {

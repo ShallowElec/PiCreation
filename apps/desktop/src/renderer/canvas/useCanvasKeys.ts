@@ -9,6 +9,7 @@ import { openDelivery } from '../chrome/ExportCard'
 import { isPressable, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
+import { stepFieldsOf } from '../registry'
 import type { Store } from '../store'
 import { toWorld, zoomAt, type Point } from './camera'
 import { askNeeds, runAll } from './CardControls'
@@ -343,7 +344,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     // Pictures go to the clipboard as text, so a copy can be pasted into another project.
     copy: (e, cut) => {
       if (view.open || projects.shown) return
-      const copied = copy(doc, selected, store.state.project.dir)
+      const copied = copy(doc, selected, stepFieldsOf(store.state.contributions.entries))
       if (!copied || !e.clipboardData) return
       e.preventDefault()
       const text = JSON.stringify(copied)

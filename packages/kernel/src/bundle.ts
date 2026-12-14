@@ -1,9 +1,10 @@
 /**
- * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved, its ledger when there
- * is one, and the assets the document uses, stored. Nothing else of the project goes in, neither its shares, kept runs,
- * trash nor older project files, and nothing of the app's (preferences, plugin settings, credentials), so opening a
- * bundle can never set a path, a program to run or a secret. Unpacking checks every entry against the manifest and
- * every asset against its hash before the project appears, and never lands on a folder that is there.
+ * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved with its models named as
+ * anything given to others names them (`pathFreeChanges`), its ledger when there is one, and the assets the document
+ * uses, stored. Nothing else of the project goes in, neither its shares, kept runs, trash nor older project files, and
+ * nothing of the app's (preferences, plugin settings, credentials), so opening a bundle can never set a path, a program
+ * to run or a secret. Unpacking checks every entry against the manifest and every asset against its hash before the
+ * project appears, and never lands on a folder that is there.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
@@ -21,8 +22,9 @@ import { FORMAT, type RawProject } from './formats'
 import { parseProjectFile } from './project'
 import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
 import { cleanName } from './shared/delivery'
+import { pathFreeChanges, type StepFields } from './shared/exported'
 import { ASSET_ID, offersFor, readImage } from './shared/image'
-import { autoV2, entryOf } from './shared/models'
+import { autoV2, entryFor, entryOf, pathFree, pathIn, refHash, type FileFacts } from './shared/models'
 import { BUNDLE_EXTENSION } from './shared/calls/bundle'
 import { APP, pluginOf } from './shared/nodeTypes'
 import { KernelError } from './shared/rpc'
@@ -78,6 +80,8 @@ interface Ref {
   kind: RefKind
   /** The model of the recipe that names it, whose backend offers its LoRAs and VAEs. */
   model: string
+  /** The pictures that name it, which may know its file's hash. */
+  pictures: FileFacts[]
 }
 
 /** The models, LoRAs and VAEs named by the pictures' recipes and the recipes their results were made from, once each. */
@@ -89,7 +93,10 @@ function refsOf(document: ProjectDocument): Ref[] {
       if (!recipe) continue
       const add = (ref: string, kind: RefKind) => {
         // '' is the model's own VAE.
-        if (ref && !refs.has(ref)) refs.set(ref, { ref, kind, model: recipe.model })
+        if (!ref) return
+        const known = refs.get(ref) ?? { ref, kind, model: recipe.model, pictures: [] }
+        if (p && !known.pictures.includes(p)) known.pictures.push(p)
+        refs.set(ref, known)
       }
       add(recipe.model, 'model')
       for (const lora of recipe.loras) add(lora.id, 'lora')
@@ -114,23 +121,37 @@ export function hasModel(model: Pick<NeededModel, 'ref' | 'sha256' | 'alternates
   )
 }
 
-/** What the document's recipes need, told from the backends' choices and the model library's entries for their files. */
+/**
+ * What the document's recipes need, told from the backends' choices, the model library's entries for their files and
+ * what the pictures that name them know. The manifest goes to whoever the bundle is given to, so it names each by its
+ * hash, else by its file's name, never by a path (`pathFree`); whether this machine has it is told from the id itself.
+ */
 export function neededModels(document: ProjectDocument, info: BackendInfo, library: ModelEntry[]): NeededModel[] {
-  return refsOf(document).map(({ ref, kind, model }) => {
+  return refsOf(document).map(({ ref: id, kind, model, pictures }) => {
     const offers = offersFor(info, model)
     const choice =
-      kind === 'model' ? info.models.find((m) => m.id === ref) : (kind === 'lora' ? offers.loras : offers.vaes).find((c) => c.id === ref)
-    // A server's choices name their file by its hash alone, as its members get no paths.
-    const entry = choice && entryOf(choice, library)
+      kind === 'model' ? info.models.find((m) => m.id === id) : (kind === 'lora' ? offers.loras : offers.vaes).find((c) => c.id === id)
+    const held = pathIn(id)
+    // A server's choices name their file by its hash alone, as its members get no paths. A file no backend offers now
+    // may still be in the library.
+    const entry = (choice && entryOf(choice, library)) ?? (held && entryFor(library, held.path))
     const sources = [entry?.source.url, entry?.source.page].filter((u): u is string => u !== undefined && /^https?:\/\//.test(u))
+    const facts: FileFacts = {
+      recipe: null,
+      results: pictures.flatMap((p) => [...(p.recipe ? [{ made: { recipe: p.recipe } }] : []), ...p.results]),
+    }
+    const ref = held && entry?.sha256 ? `sha256:${entry.sha256}` : pathFree(kind, id, facts)
+    const sha256 = entry?.sha256 ?? refHash(ref)
     const needed = {
       ref,
-      name: entry?.card.name ?? choice?.name ?? ref,
-      ...(entry?.sha256 ? { sha256: entry.sha256, autov2: autoV2(entry.sha256) } : {}),
+      name: entry?.card.name ?? choice?.name ?? (sha256 && held ? pathFree(kind, id, { recipe: null, results: [] }) : ref),
+      ...(sha256 ? { sha256, autov2: autoV2(sha256) } : {}),
       kind: entry?.kind ?? kind,
       sources: [...new Set(sources)],
     }
-    return { ...needed, present: hasModel(needed, info, library) }
+    // Whether this machine has it is told as before the picture's hash was known: a backend here offering the id is enough.
+    const here = { ref: id, ...(entry?.sha256 ? { sha256: entry.sha256 } : {}) }
+    return { ...needed, present: hasModel(here, info, library) }
   })
 }
 
@@ -184,7 +205,8 @@ async function readLedger(dir: string): Promise<Uint8Array | null> {
 
 /**
  * What a bundle of the project in `dir` holds, read now from its saved project.json, so that must be saved first.
- * `assetPath` finds each asset, as every reader of an asset does.
+ * `assetPath` finds each asset, as every reader of an asset does. The bundle goes to whoever it is given to, so no
+ * picture in it names a model by a path; `fields` gives the settings of each step kind, to tell which name a model.
  */
 export async function bundleOf(o: {
   dir: string
@@ -192,9 +214,15 @@ export async function bundleOf(o: {
   assetPath(id: string): string | null
   models: NeededModel[]
   plugins: { id: string; version: string }[]
+  fields: StepFields
 }): Promise<Bundle> {
-  const project = await readFile(join(o.dir, PROJECT))
-  const file = JSON.parse(project.toString('utf8')) as { name: string; document: unknown }
+  // Opening a project brings its file up to the current format and saves it, so what is saved is one.
+  const file = JSON.parse(await readFile(join(o.dir, PROJECT), 'utf8')) as { name: string; document: ProjectDocument }
+  const nodes = Object.entries(file.document.nodes).map(([id, node]) => {
+    const p = readImage(node)
+    return [id, p ? { ...node, params: { ...node.params, ...pathFreeChanges(p, o.fields) } } : node] as const
+  })
+  const project = Buffer.from(JSON.stringify({ ...file, document: { ...file.document, nodes: Object.fromEntries(nodes) } }, null, 2))
   const assets: { id: string; path: string; bytes: number }[] = []
   for (const id of [...referencedAssets([file.document])].sort()) {
     const path = o.assetPath(id)

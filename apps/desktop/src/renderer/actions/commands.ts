@@ -18,8 +18,9 @@ import type { Step } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
-import { assetsOf, placed, type Copied } from '../canvas/clipboard'
+import { assetsOf, namedHere, placed, type Copied } from '../canvas/clipboard'
 import { gridNames } from '../labels'
+import { stepFieldsOf } from '../registry'
 import { noteSending, type Store } from '../store'
 import { toast } from '../toast'
 
@@ -268,15 +269,18 @@ export async function setRecipes(store: Store, changes: { id: string; recipe: Re
  * over first. Returns the new pictures' ids.
  */
 export async function paste(store: Store, copied: Copied, at: { x: number; y: number }): Promise<string[]> {
-  if (copied.project !== store.state.project.dir) {
-    const missing = await api.adoptAssets(copied.project, assetsOf(copied)).catch((error: unknown) => {
-      failed(error)
-      return null
-    })
-    if (missing === null) return []
-    if (missing.length) toast(`有 ${missing.length} 张图在原来的项目里找不到了，粘贴过来会是空的`)
-  }
-  const outcome = await send('canvas.paste', { nodes: placed(copied, at, cardRects(store.state.doc)), edges: copied.edges })
+  const missing = await api.adoptAssets(assetsOf(copied)).catch((error: unknown) => {
+    failed(error)
+    return null
+  })
+  if (missing === null) return []
+  if (missing.length) toast(`有 ${missing.length} 张图在原来的项目里找不到了，粘贴过来会是空的`)
+  const nodes = namedHere(
+    placed(copied, at, cardRects(store.state.doc)),
+    store.state.backend,
+    stepFieldsOf(store.state.contributions.entries),
+  )
+  const outcome = await send('canvas.paste', { nodes, edges: copied.edges })
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []
 }
 

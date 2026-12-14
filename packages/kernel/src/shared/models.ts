@@ -2,7 +2,7 @@
 import type { Capability, Choice, DownloadState, ModelEntry, ModelFormat, ModelKind, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendInfo, BackendModel } from './api'
-import type { ImageParams, Recipe } from './image'
+import type { Provenance, Recipe, RecipeRef } from './image'
 
 /** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
 export const MODEL_FORMATS: Record<string, Exclude<ModelFormat, 'folder'>> = {
@@ -125,13 +125,19 @@ export function pathIn(value: string): { prefix: string; path: string } | undefi
   return ABSOLUTE.test(rest) ? { prefix, path: rest } : undefined
 }
 
+/** What a picture knows of its models' files: the refs of its recipes and what its results were made with. */
+export interface FileFacts {
+  recipe: Pick<Recipe, 'refs'> | null
+  results: readonly { made?: { recipe: Pick<Recipe, 'refs'>; provenance?: Pick<Provenance, 'models'> } }[]
+}
+
 /**
  * What picture `p` can name a model, LoRA, VAE or ControlNet of id `id` by without the path the id holds: the library's
  * id of its file when the picture knows the file's hash, from a ref of the file's name or from a result whose provenance
  * lists that id; else the file's name without a model file's or a workflow's extension, as an import names a model it
  * cannot find. An id that holds no path is `id` itself.
  */
-export function pathFree(kind: ChoiceKind, id: string, p: Pick<ImageParams, 'recipe' | 'results'>): string {
+export function pathFree(kind: ChoiceKind, id: string, p: FileFacts): string {
   const held = pathIn(id)
   if (!held) return id
   const file = held.path.split(/[\\/]/).findLast((part) => part !== '') ?? ''
@@ -144,6 +150,36 @@ export function pathFree(kind: ChoiceKind, id: string, p: Pick<ImageParams, 'rec
     recipes.flatMap((r) => r.refs).find((r) => r.kind === kind && (r.name === name || r.name === file) && r.sha256)?.sha256 ??
     p.results.flatMap((r) => r.made?.provenance?.models ?? []).find((m) => m.kind === kind && m.id === id && m.sha256)?.sha256
   return sha256 ? `sha256:${sha256}` : name
+}
+
+/**
+ * `r` of picture `p` with each model, LoRA, VAE and ControlNet whose id holds a path named without it (`pathFree`),
+ * except those `kept` keeps; `r` itself when none is. One the picture knows no hash of comes to a name alone, and reads
+ * as an import names a file it cannot find: the model by that name with a ref of it, a LoRA or VAE as a ref alone,
+ * which `applyRefs` puts in place once a backend offers it. A ControlNet has no ref and keeps the name.
+ */
+export function pathFreeRecipe(r: Recipe, p: FileFacts, kept: (kind: ChoiceKind, id: string) => boolean = () => false): Recipe {
+  const free = (kind: ChoiceKind, id: string) => (id && !kept(kind, id) ? pathFree(kind, id, p) : id)
+  const refs = [...r.refs]
+  /** Whether `id`, which `was` is now named, is a name alone, which a ref of `kind` then stands for. */
+  const toRef = (kind: RecipeRef['kind'], was: string, id: string, strength?: number) => {
+    if (id === was || refHash(id) !== undefined) return false
+    if (!refs.some((ref) => ref.kind === kind && ref.name === id))
+      refs.push({ kind, name: id, ...(strength === undefined ? {} : { strength }) })
+    return true
+  }
+  const model = free('model', r.model)
+  const loras = r.loras.flatMap((l) => {
+    const id = free('lora', l.id)
+    return toRef('lora', l.id, id, l.strength) ? [] : [id === l.id ? l : { ...l, id }]
+  })
+  const vae = free('vae', r.vae)
+  const adapter = free('control', r.control.adapter)
+  const same = loras.length === r.loras.length && loras.every((l, i) => l === r.loras[i])
+  if (same && model === r.model && vae === r.vae && adapter === r.control.adapter) return r
+  toRef('model', r.model, model)
+  const control = adapter === r.control.adapter ? r.control : { ...r.control, adapter }
+  return { ...r, model, loras, vae: toRef('vae', r.vae, vae) ? '' : vae, control, refs }
 }
 
 /** The SHA-256 a model id names, when it is a library entry's id of a hashed file. */
