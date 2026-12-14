@@ -70,8 +70,8 @@ import { KernelError } from './shared/rpc'
 
 /** Sound has no picture; it shows as a strip of this size. */
 const SOUND_STRIP = { width: 1024, height: 256 }
-/** Why a run the app closed on in the middle of a request shows as failed after the next start (`Session.resume`). */
-const INTERRUPTED = '已中断：关闭应用时还没有生成完，重试即可再生成'
+/** What a run the app closed on in the middle of a request says after the next start (`Session.resume`). */
+const INTERRUPTED = '已中断：应用关闭时还在生成'
 
 /** What each command does to the project, by id; the field types only name undo steps, so none are needed here. */
 const EFFECTS = new Map<string, Effect>([...builtinCommands, ...appCommands(() => undefined)].map((c) => [c.id, c.effect]))
@@ -266,6 +266,7 @@ export class Session {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
         this.#kept.forget((node) => live.has(node)).catch(events.error)
+        this.#kept.fail(this.runs.failures()).catch(events.error)
         for (const node of this.#charged.keys()) if (!live.has(node)) this.#charged.delete(node)
         report(runs)
       }),
@@ -673,18 +674,21 @@ export class Session {
   }
 
   /**
-   * Queues the runs kept from before, to finish what they started. One that had sent a request nothing can find again,
-   * as the backend handed over no state for it, is not sent again, which a platform may charge for twice: it keeps the
-   * pictures it made, which were charged as they came, and shows as interrupted, for the person to run again.
+   * Queues the runs kept from before, to finish what they started, and lists the failures kept from before again. A run
+   * that had sent a request nothing can find again, as the backend handed over no state for it, is not sent again, which
+   * a platform may charge for twice: it keeps the pictures it made, which were charged as they came, and shows as
+   * interrupted, for the person to run again.
    */
   resume(): void {
+    // Read first: each change to the runs below keeps the failures the queue has, which are none yet.
+    const failures = this.#kept.failures()
     for (const kept of this.#kept.list()) {
       if (kept.sent && kept.state === undefined) {
         const { node } = kept.job
         if (kept.results.length) this.#done(kept, new AbortController().signal)
         this.#kept.forget((n) => n !== node).catch(this.#keepError)
         // Listed until the picture runs again, whatever changed since: it tells what became of the run that was sent.
-        if (this.bus.document.nodes[node]) this.runs.interrupted(node, INTERRUPTED)
+        if (this.bus.document.nodes[node]) this.runs.restore({ node, kind: 'generate', message: INTERRUPTED, interrupted: true })
         continue
       }
       // What it made before the restart was charged as it was stored.
@@ -698,6 +702,7 @@ export class Session {
       this.runs.add(node, run, this.#generationLane(node, recipe.model, kept.origin), kept.origin, madeFrom(recipe, inputs))
       this.#price(kept, run)
     }
+    for (const failed of failures) if (this.bus.document.nodes[failed.node]) this.runs.restore(failed)
   }
 
   /**

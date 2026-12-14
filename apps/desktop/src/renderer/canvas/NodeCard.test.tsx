@@ -716,6 +716,24 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParam
   expect(page.said().filter((b) => b === '重试').length).toBe(retries)
 })
 
+it('a card whose run the app was closed on says 已中断 rather than 失败, and offers 重新生成 rather than 重试', async () => {
+  const run: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '已中断：应用关闭时还在生成', interrupted: true }
+  const page = mount(card(storeWith(picture(), [run]), { selected: true, solo: true }))
+  await page.settle()
+  const said = page.said()
+  expect({
+    badge: page.text().includes('已中断'),
+    failed: page.text().includes('失败'),
+    again: said.includes('重新生成'),
+    retry: said.includes('重试'),
+  }).toEqual({
+    badge: true,
+    failed: false,
+    again: true,
+    retry: false,
+  })
+})
+
 it('详情 of a failed run selects its card and opens the inspector at 状态', async () => {
   actions.select.mockClear()
   const store = storeWith(picture(), failedAs('generate'))

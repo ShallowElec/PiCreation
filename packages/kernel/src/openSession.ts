@@ -96,7 +96,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       update: (update) => emit('update', update),
       runs: (runs) => {
         for (const r of runs) {
-          if (r.state !== 'failed' || failed.has(r.node)) continue
+          // A run the app was closed on did not fail.
+          if (r.state !== 'failed' || r.interrupted || failed.has(r.node)) continue
           const picture = readImage(session.bus.document.nodes[r.node])?.name || r.node
           // The panel shows it, in the words the card uses.
           logs.add('kernel', 'error', `「${picture}」生成失败：${r.message}`)
