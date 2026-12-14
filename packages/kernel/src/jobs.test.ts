@@ -113,9 +113,8 @@ describe('long jobs', () => {
 })
 
 describe('failures', () => {
-  it('logs a failed run in the words its card uses, naming the picture', { timeout: 20_000 }, async () => {
-    const { kernel, backend } = await start()
-    // Past the fake's memory, which it refuses as an engine out of memory does.
+  /** Adds a picture past the fake's memory, which it refuses as an engine out of memory does, and returns its id. */
+  async function tooBig(kernel: Kernel, backend: BackendInfo): Promise<string> {
     const recipe = {
       ...fitRecipe(defaultRecipe({ model: '', tier: '', width: 512, height: 512, count: 1 }, backend, '海浪'), backend),
       width: 2560,
@@ -124,11 +123,31 @@ describe('failures', () => {
     const params: ImageParams = { name: '海浪', recipe, results: [], current: 0, size: 260, steps: [], outputs: {} }
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     if (!outcome.ok) throw new Error(outcome.message)
+    return (outcome.result as { id: string }).id
+  }
+
+  it('logs a failed run in the words its card uses, naming the picture', { timeout: 20_000 }, async () => {
+    const { kernel, backend } = await start()
     const failed = runs(kernel, (r) => r.some((s) => s.state === 'failed'))
-    await kernel.run([(outcome.result as { id: string }).id])
+    await kernel.run([await tooBig(kernel, backend)])
     await failed
     const lines = (await kernel.logs()).entries.filter((e) => e.source === 'kernel' && e.level === 'error')
     expect(lines.map((e) => e.message.split('：')[0])).toEqual(['「海浪」生成失败'])
+  })
+
+  it('does not log a failure kept from before a restart again', { timeout: 20_000 }, async () => {
+    const first = await start()
+    const id = await tooBig(first.kernel, first.backend)
+    const failed = runs(first.kernel, (r) => r.some((s) => s.state === 'failed'))
+    await first.kernel.run([id])
+    await failed
+    await stop(first.kernel)
+
+    const { kernel } = await start()
+    expect((await kernel.session()).runs).toMatchObject([{ node: id, state: 'failed' }])
+    const logs = await kernel.logs()
+    expect(logs.entries.filter((e) => e.level === 'error')).toEqual([])
+    expect(logs.unseen).toBe(0)
   })
 })
 

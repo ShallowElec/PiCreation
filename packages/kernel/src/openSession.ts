@@ -32,8 +32,11 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
 
 function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger): Session {
   const { backends, formats, logs, emit, version } = parts
-  /** The pictures whose failure is in the log already, so each failure is logged once. */
-  let failed = new Set<string>()
+  /**
+   * The pictures whose failure is in the log already, so each failure is logged once: those kept from before were
+   * logged when they failed, and `resume` only lists them again.
+   */
+  let failed = new Set(kept.failures().map((f) => f.node))
   /**
    * Model `id` as `account` sees it, with the backend it runs on first; a run kept from before its model's id changed
    * names it by the id it had.
