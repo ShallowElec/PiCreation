@@ -55,13 +55,15 @@ const connecting = (g: DownloadGroup) => g.state === 'running' && !g.source && !
 const kindName = (kind: ModelKind | undefined) => (kind ? KINDS[kind] : undefined)
 
 /**
- * Bytes so far out of the whole, both in the whole's unit, so they read as one figure: 15.1 / 22.4 GB. Under 10 GB it
- * takes two decimals, so the first tens of megabytes of a few gigabytes count up rather than stay at 0.0.
+ * Bytes so far out of the whole, the whole as every other place gives a size (`bytes`), so one file has one size
+ * everywhere: 15.1 / 22.4 GB in one unit, as one figure, or 30 MB / 1.8 GB while the part done is in a smaller unit,
+ * so the first tens of megabytes of a few gigabytes count up rather than stay at 0.0.
  */
 function amount(done: number, size: number | undefined): string {
   if (size === undefined) return bytes(done)
-  const [unit, scale, digits] = size >= 10e9 ? ['GB', 1e9, 1] : size >= 1e9 ? ['GB', 1e9, 2] : size >= 1e6 ? ['MB', 1e6, 0] : ['KB', 1e3, 0]
-  return `${(done / scale).toFixed(digits)} / ${(size / scale).toFixed(digits)} ${unit}`
+  const [doneText, whole] = [bytes(done), bytes(size)]
+  const unit = (text: string) => text.slice(text.lastIndexOf(' '))
+  return unit(doneText) === unit(whole) ? `${doneText.slice(0, doneText.lastIndexOf(' '))} / ${whole}` : `${doneText} / ${whole}`
 }
 
 /** A download's picture: its kind's icon, as a download has no picture of its own, and colours alone read as one failed to load. */
@@ -357,7 +359,7 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
               <div className="download-main">
                 <div className="download-name">
                   <span>{r.name}</span>
-                  {r.declinedAt === undefined ? <Status tone="warn">待批准</Status> : <Status tone="danger">已拒绝</Status>}
+                  {r.declinedAt === undefined ? <Status tone="warn">等待批准</Status> : <Status tone="danger">已拒绝</Status>}
                 </div>
               </div>
               <div className="download-facts">

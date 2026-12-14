@@ -325,7 +325,7 @@ function envTip(e: EnvInfo): string {
 function componentTip(c: ComponentInfo): string {
   switch (c.state) {
     case 'system':
-      return '已就绪：本机已安装'
+      return '已就绪：系统已安装'
     case 'installed':
       return c.disk ? `已就绪：占用 ${bytes(c.disk)}` : '已就绪'
     case 'update':
@@ -418,7 +418,7 @@ function EngineCard({
           )}
           {/* Only a running engine runs anything, whatever it lists. */}
           {state === 'ready' && b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
-          {builds.some((i) => i.active) ? <Stat label="来源">PiCreation 安装</Stat> : b.ready && <Stat label="来源">本机已有</Stat>}
+          {builds.some((i) => i.active) ? <Stat label="来源">PiCreation 安装</Stat> : b.ready && <Stat label="来源">自行安装</Stat>}
         </span>
       )}
       {told && b.problem && (

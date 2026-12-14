@@ -16,6 +16,8 @@ const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
 }
 /** A node pack is code the engine loads: it is installed, and its install is one step that cannot be called off. */
 const PACK_STATE: Record<LibraryItem['state'], string> = { ...LIBRARY_STATE, downloading: '安装中', failed: '安装失败' }
+/** What is done next to an item in each state that has one, as its link says it. */
+const NEXT: Partial<Record<LibraryItem['state'], string>> = { available: '下载', failed: '重试', update: '更新' }
 const STATE_TONE: Record<LibraryItem['state'], Tone> = {
   available: 'neutral',
   downloading: 'info',
@@ -29,7 +31,8 @@ const STATE_TONE: Record<LibraryItem['state'], Tone> = {
  * it stands, and the one thing to do next. A downloaded model is deleted from the model library's list, which holds it.
  * With `downloadTo`, 下载 opens the menu it draws, of the places to download to, rather than starting at once. Without
  * it, `short` is how much room this machine's disk lacks for the download: 下载 is greyed with 空间不足, as it would only
- * fill the disk and fail. `recommended` tags it 推荐, by default where its backend recommends it.
+ * fill the disk and fail. `recommended` tags it 推荐, by default where its backend recommends it. With `ownerOnly`, why
+ * the page may not change the library, nothing is done to it: what it would do next is greyed, 仅所有者.
  */
 export function LibraryRow({
   item,
@@ -37,12 +40,14 @@ export function LibraryRow({
   downloadTo,
   short,
   recommended = item.recommended,
+  ownerOnly,
 }: {
   item: LibraryItem
   backend: string
   downloadTo?: (close: () => void) => ReactNode
   short?: number | undefined
   recommended?: boolean | undefined
+  ownerOnly?: string
 }) {
   const lib = act.library
   const progress = item.progress
@@ -99,45 +104,55 @@ export function LibraryRow({
           </span>
         )}
       </div>
-      <span className="links">
-        {item.state === 'available' &&
-          (downloadTo ? (
-            <IconMenu label="下载">{downloadTo}</IconMenu>
-          ) : short !== undefined ? (
-            <Unavailable look="link" reason="room" why={`还差 ${bytes(short)}`}>
-              {pack ? '安装' : '下载'}
+      {ownerOnly !== undefined ? (
+        <span className="links">
+          {item.state in NEXT && (
+            <Unavailable look="link" reason="owner" why={ownerOnly}>
+              {item.state === 'available' && pack ? '安装' : NEXT[item.state]}
             </Unavailable>
-          ) : (
+          )}
+        </span>
+      ) : (
+        <span className="links">
+          {item.state === 'available' &&
+            (downloadTo ? (
+              <IconMenu label="下载">{downloadTo}</IconMenu>
+            ) : short !== undefined ? (
+              <Unavailable look="link" reason="room" why={`还差 ${bytes(short)}`}>
+                {pack ? '安装' : '下载'}
+              </Unavailable>
+            ) : (
+              <button className="link" onClick={() => void lib.download(item.id, backend)}>
+                {pack ? '安装' : '下载'}
+              </button>
+            ))}
+          {item.state === 'failed' && (
             <button className="link" onClick={() => void lib.download(item.id, backend)}>
-              {pack ? '安装' : '下载'}
+              重试
             </button>
-          ))}
-        {item.state === 'failed' && (
-          <button className="link" onClick={() => void lib.download(item.id, backend)}>
-            重试
-          </button>
-        )}
-        {item.state === 'update' && (
-          <button className="link" onClick={() => void lib.download(item.id, backend)}>
-            更新
-          </button>
-        )}
-        {item.state === 'downloading' && !pack && (
-          <button className="link" onClick={() => void lib.cancel(item.id, backend)}>
-            取消
-          </button>
-        )}
-        {item.kind === 'engine' && (item.state === 'installed' || item.state === 'update') && !item.active && (
-          <button className="link" onClick={() => void lib.use(item.id, backend)}>
-            使用
-          </button>
-        )}
-        {removable && (
-          <button className="link quiet-link" onClick={() => void lib.remove(item.id, backend)}>
-            删除
-          </button>
-        )}
-      </span>
+          )}
+          {item.state === 'update' && (
+            <button className="link" onClick={() => void lib.download(item.id, backend)}>
+              更新
+            </button>
+          )}
+          {item.state === 'downloading' && !pack && (
+            <button className="link" onClick={() => void lib.cancel(item.id, backend)}>
+              取消
+            </button>
+          )}
+          {item.kind === 'engine' && (item.state === 'installed' || item.state === 'update') && !item.active && (
+            <button className="link" onClick={() => void lib.use(item.id, backend)}>
+              使用
+            </button>
+          )}
+          {removable && (
+            <button className="link quiet-link" onClick={() => void lib.remove(item.id, backend)}>
+              删除
+            </button>
+          )}
+        </span>
+      )}
     </li>
   )
 }

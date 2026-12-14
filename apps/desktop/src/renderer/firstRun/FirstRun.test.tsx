@@ -297,12 +297,13 @@ it.each([
   expect(page.links().filter((l) => l.name === '获取密钥')).toEqual(links)
 })
 
-it('a key the platform refused says why and asks for another, and the map waits for a way that works', async () => {
-  const platform = { missing: undefined, key: { state: 'invalid' as const, reason: '平台说：密钥不存在' } }
+it('a key the platform refused says so once, why on hover, and asks for another, and the map waits for a way that works', async () => {
+  const platform = { missing: undefined, key: { state: 'invalid' as const, reason: 'API 密钥无效或无权限' } }
   const page = mount(<FirstRun store={firstRun({ platform })} onFirstPicture={none} onDone={none} />)
   await page.settle()
-  expect(page.text()).toContain('密钥无效')
-  expect(page.text()).toContain('平台说：密钥不存在')
+  expect(page.text().match(/密钥无效/g)).toHaveLength(1)
+  expect(page.tagged('span').filter((s) => s['data-tip'] === 'API 密钥无效或无权限')).toHaveLength(1)
+  expect(page.tagged('input').find((i) => i['aria-label'] === '云的API 密钥')?.placeholder).toBe('粘贴新的密钥')
   expect(page.text()).not.toContain('双击新建图片')
 })
 
@@ -509,7 +510,7 @@ it('says under a platform’s key field where to get a key, in the line its reas
   const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
   await page.settle()
   const lines = () => page.tagged('p').filter((p) => p.class?.includes('first-run-reason')).length
-  expect([page.text().includes('平台说：密钥不存在'), lines()]).toEqual([true, 1])
+  expect([page.text().includes(description), lines()]).toEqual([true, 1])
   // The field opened by itself offers 取消 once something is typed in it.
   await page.type('云的API 密钥', 'sk-typo')
   await page.click('取消')
@@ -590,6 +591,14 @@ it('offers the plans beside the recommended start under 换一个方案, and one
   expect(plan.mock.calls).toEqual([['diffusers/sdxl-turbo']])
 })
 
+it('each way under 换一个方案 names its engine and says whether its model may be used commercially', async () => {
+  const page = mount(<FirstRun store={firstRun({ engines: [startOf(true)] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('换一个方案')
+  const ways = ['MOSS-Image INT8', 'SDXL Turbo'].map((name) => page.said().find((s) => s.startsWith(name)))
+  expect(ways).toEqual([expect.stringMatching(/MOSS.*可商用/), expect.stringMatching(/Diffusers.*非商用/)])
+})
+
 it('without an NVIDIA GPU offers to install an engine that runs here all the same', async () => {
   const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
   const engines = [engineOf('cpu', '只用 CPU，很慢')]
@@ -633,6 +642,22 @@ it('使用选中的 shares only the finds left checked', async () => {
   await page.fire('click', '使用 /comfy/models')
   await page.click('使用选中的')
   expect(share).toHaveBeenCalledWith(['/hf/hub'])
+})
+
+it('使用选中的 leaves out an empty folder, which starts unchecked, unless it is checked', async () => {
+  const share = vi.spyOn(api, 'importModels').mockClear().mockResolvedValue(undefined)
+  const store = firstRun()
+  const found = [
+    { ...FOUND[0]!, count: 0 },
+    { ...FOUND[1]!, count: 19 },
+  ]
+  vi.spyOn(api, 'firstRun').mockResolvedValue({ ...INFO, found })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('使用选中的')
+  await page.fire('click', '使用 /comfy/models')
+  await page.click('使用选中的')
+  expect(share.mock.calls).toEqual([[['/hf/hub']], [['/comfy/models', '/hf/hub']]])
 })
 
 it('a find already shared stays on the map as used', async () => {
@@ -706,6 +731,16 @@ it('the owner of a server is asked about the server, never about this computer o
   expect(page.text()).toContain('服务器上没有找到 NVIDIA 显卡')
   expect(page.text()).not.toContain('这台电脑')
   expect(page.text()).not.toContain('people/')
+})
+
+it.each<[string, Partial<BackendSummary>, boolean]>([
+  ['its recommended start', startOf(false), false],
+  ['an engine that runs without the GPU the plans need', engineOf('cpu', '只用 CPU，很慢'), true],
+])('the server’s map names %s by the engine’s own name, as 服务器引擎 does', async (_, engine, noGpu) => {
+  const engines = [{ ...engine, name: 'MOSS（服务器）', ownName: 'MOSS', machine: 'server' }]
+  const page = mount(<FirstRun store={firstRun({ role: 'owner', noGpu, engines })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect([page.text().includes('MOSS'), page.text().includes('（服务器）')]).toEqual([true, false])
 })
 
 it('on a server the owner is offered an engine of the server’s that runs without the GPU the plans need', async () => {

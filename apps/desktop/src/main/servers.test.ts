@@ -19,6 +19,8 @@ const net = vi.hoisted(() => ({
     | undefined,
   /** The headers of the last request main made through the session. */
   sent: {} as Record<string, string>,
+  /** The body of the last request main made through the session. */
+  body: undefined as unknown,
 }))
 vi.mock('electron', () => ({
   session: {
@@ -38,6 +40,7 @@ vi.mock('electron', () => ({
       },
       fetch: (url: string, init?: RequestInit) => {
         net.sent = { ...(init?.headers as Record<string, string>) }
+        net.body = init?.body
         const body = net.served?.[new URL(url).pathname]
         if (body === undefined) return Promise.reject(new Error('net::ERR_CERT_AUTHORITY_INVALID'))
         return Promise.resolve(typeof body === 'number' ? new Response('{}', { status: body }) : new Response(body))
@@ -282,4 +285,11 @@ it.each([
   })
   expect(Object.keys(sent).some((name) => name.toLowerCase() === 'x-picreation-shell')).toBe(kept)
   expect(sent.Authorization).toBe(`Bearer ${TOKEN}`)
+})
+
+it('asks to join a server as 桌面版 and its system, not under the computer’s name, which is often its user’s', async () => {
+  const servers = await serversIn()
+  net.served = { '/hello': JSON.stringify({ server: true, name: 'GPU' }), '/pair': JSON.stringify({ token: TOKEN, account }) }
+  await servers.add('http://127.0.0.1:5000 123456')
+  expect(JSON.parse(net.body as string)).toMatchObject({ code: '123456', name: expect.stringMatching(/^桌面版（(Linux|Windows|Mac)）$/) })
 })

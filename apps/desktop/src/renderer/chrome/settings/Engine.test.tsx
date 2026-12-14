@@ -241,13 +241,15 @@ it('a server’s engine under 服务器引擎 is titled by its own name and list
         },
       ],
     },
-    components: [{ id: 'shared-lib', owner: 'picreation.app', name: '共用库', purpose: '用途', state: 'installed' }],
+    components: [{ id: 'shared-lib', owner: 'picreation.app', name: '共用库', purpose: '用途', state: 'system' }],
   })
   const shown = mount(<Engines store={store} />)
   expect(shown.headings()).toContain('MOSS')
   expect([shown.text().includes('MOSS（服务器）'), shown.text().includes('其他运行环境')]).toEqual([false, false])
   await shown.click('运行环境')
   expect(shown.text().split('共用库').length - 1).toBe(1)
+  // The runtimes are the server's: nothing in them speaks of this machine.
+  expect(shown.text()).not.toContain('本机')
 })
 
 it('a member’s page shows the cloud platforms only, with a key field for those that are theirs to key', () => {

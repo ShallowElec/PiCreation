@@ -4,7 +4,18 @@
  * selected, and the folders the library reads. A card dragged onto the canvas drafts a picture with its model. With
  * remote machines on, a model a machine holds says where its copies are, and the bar gets selected models onto one.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import type { BackendInfo, Contribution, EnvInfo } from '@picreation/kernel/shared/api'
 import { RESERVE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
@@ -32,7 +43,7 @@ import { capabilityName, tierName } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
 import { CANVAS, placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
 import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, Unavailable, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
@@ -55,6 +66,22 @@ export const KINDS: Record<ModelKind, string> = {
 
 /** The models the backends recommend, at the foot of the 模型 tab, which the place scrolls to when it opens there. */
 export const OFFERED: Where = { ...placeAt('models'), setting: 'offered' }
+
+/**
+ * Whether the page may change the library: its machine's owner may. A member of a server sees the server's models,
+ * which its owner manages, with what changes them greyed in place (`OwnerOnly`).
+ */
+const Manages = createContext(true)
+
+/** Why a member of a server cannot change the library. */
+const OWNERS_LIBRARY = '模型库由服务器所有者管理'
+
+/** A control that changes the library, as a page that may not change it shows it: greyed in place, 仅所有者. */
+const OwnerOnly = ({ look, label, children }: { look: string; label?: string; children: ReactNode }) => (
+  <Unavailable look={look} reason="owner" {...(label === undefined ? {} : { label })} why={OWNERS_LIBRARY}>
+    {children}
+  </Unavailable>
+)
 
 const VIDEO_CAPABILITIES = new Set(['text-to-video', 'image-to-video', 'last-frame'])
 
@@ -338,10 +365,12 @@ const filling = (model: LibraryModel, standing: ModelStanding) => model.missing?
 
 /** For a model that lacks a part: the one download that fetches it, or, where none is known, what it lacks. */
 function Fill({ model }: { model: LibraryModel }) {
+  const manages = useContext(Manages)
   const part = model.missing?.[0]
   if (!part) return null
   const offer = part.offers[0]
   if (!offer) return <Chip tone="warn">缺 {PARTS[part.kind]}</Chip>
+  if (!manages) return <OwnerOnly look="model-fill">{`补全 ${PARTS[part.kind]}`}</OwnerOnly>
   return (
     <button type="button" className="model-fill" onClick={() => void act.library.download(offer.item, offer.backend)}>
       <span>补全 {PARTS[part.kind]}</span>
@@ -602,8 +631,17 @@ function useNames(store: Store): Names {
   )
 }
 
-/** The 模型 tab. */
+/** The 模型 tab, whose controls that change the library a page that may not change it shows greyed (`Manages`). */
 export function Models({ store }: { store: Store }) {
+  return (
+    <Manages.Provider value={useStore(store, (s) => holds(s, 'admin'))}>
+      <ModelsTab store={store} />
+    </Manages.Provider>
+  )
+}
+
+function ModelsTab({ store }: { store: Store }) {
+  const manages = useContext(Manages)
   const library = useStore(store, (s) => s.models)
   const backend = useStore(store, (s) => s.backend)
   const downloads = useStore(store, (s) => s.downloads)
@@ -746,7 +784,7 @@ export function Models({ store }: { store: Store }) {
   const at = (i: number) => (page && i >= page.offset ? page.page.models[i - page.offset] : undefined)
 
   const cell = (i: number): ReactNode => {
-    if (i === total) return <ImportCell key="import" view={view} />
+    if (i === total) return manages ? <ImportCell key="import" view={view} /> : null
     const m = at(i)
     if (!m) return <div key={i} className={view === 'grid' ? 'model-cell waiting' : 'model-line waiting'} />
     const props = { model: m, names, selected: selected.has(m.id), onSelect: () => toggle(m), onDragStart: startDrag(m), onEngines }
@@ -784,13 +822,26 @@ export function Models({ store }: { store: Store }) {
         <IconButton label="全选" disabled={total === 0} onClick={() => void selectAll()}>
           <Check />
         </IconButton>
-        <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
-          <Import />
-        </IconButton>
-        <IconButton label="重新扫描模型文件夹" disabled={library.busy} onClick={() => void act.models.rescan(true)}>
-          <Again />
-        </IconButton>
-        {library.models.some((m) => m.source.siteId) && (
+        {manages ? (
+          <>
+            <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
+              <Import />
+            </IconButton>
+            <IconButton label="重新扫描模型文件夹" disabled={library.busy} onClick={() => void act.models.rescan(true)}>
+              <Again />
+            </IconButton>
+          </>
+        ) : (
+          <>
+            <OwnerOnly look="icon-button" label="导入模型文件">
+              <Import />
+            </OwnerOnly>
+            <OwnerOnly look="icon-button" label="重新扫描模型文件夹">
+              <Again />
+            </OwnerOnly>
+          </>
+        )}
+        {manages && library.models.some((m) => m.source.siteId) && (
           <IconButton
             label={checking ? '检查更新中' : '检查更新'}
             disabled={checking}
@@ -803,7 +854,7 @@ export function Models({ store }: { store: Store }) {
           </IconButton>
         )}
         {library.busy && <Status tone="info">扫描中</Status>}
-        {page && <Disk page={page.page} />}
+        {page && manages && <Disk page={page.page} />}
       </div>
       {/* An empty library has nothing to narrow: its ways in take the whole width. */}
       <div className={empty ? 'models-main no-facets' : 'models-main'}>
@@ -877,7 +928,7 @@ export function Models({ store }: { store: Store }) {
               onToggle={() => setUnrecognised(!unrecognised)}
             />
           )}
-          <Folders store={store} disk={page?.page.disk.folders} withFound={!empty} />
+          {manages && <Folders store={store} disk={page?.page.disk.folders} withFound={!empty} />}
           {/* The recommended models, which 浏览推荐模型 brings to the top of the window. */}
           <div ref={offeredRef} className="models-offered" data-setting={OFFERED.setting}>
             <Offered store={store} />
@@ -931,6 +982,13 @@ const offeredItems = (b: BackendInfo['backends'][number]) =>
 function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void }) {
   const found = useStore(store, (s) => s.models.found)
   const offers = useStore(store, (s) => s.backend.backends.some((b) => offeredItems(b).length > 0))
+  const manages = useContext(Manages)
+  if (!manages)
+    return (
+      <Empty title="服务器上还没有模型" text="在「发现」中找到模型后请求下载，所有者批准后加入模型库。">
+        <OwnerOnly look="pill">导入文件夹</OwnerOnly>
+      </Empty>
+    )
   return (
     <Empty title="模型库还是空的" text="下载推荐模型，或导入本机已有的模型文件夹。">
       {offers && (
@@ -998,6 +1056,7 @@ function SelectionBar({
 }) {
   const [confirming, setConfirming] = useState(false)
   const [deleteFiles, setDeleteFiles] = useState(false)
+  const manages = useContext(Manages)
   const { folders } = useStore(store, (s) => s.models)
   const ids = models.map((m) => m.id)
   const one = models.length === 1 ? models[0] : undefined
@@ -1047,6 +1106,28 @@ function SelectionBar({
             <button className="link quiet-link" onClick={() => setConfirming(false)}>
               取消
             </button>
+          </>
+        ) : !manages ? (
+          <>
+            <span className="models-selection-text">
+              已选
+              <CountBadge count={ids.length} />
+            </span>
+            <OwnerOnly look="icon-button" label="收藏">
+              <Heart />
+            </OwnerOnly>
+            <OwnerOnly look="icon-button" label="重新读取资料">
+              <Again />
+            </OwnerOnly>
+            <OwnerOnly look="icon-button" label="移动到文件夹">
+              <FolderOpen />
+            </OwnerOnly>
+            <OwnerOnly look="icon-button" label="删除">
+              <Trash />
+            </OwnerOnly>
+            <IconButton label="取消选择" onClick={onClear}>
+              <Close />
+            </IconButton>
           </>
         ) : (
           <>
@@ -1193,15 +1274,17 @@ function OfferedTo({
 }
 
 /** The disk this machine's library downloads to, read once on mount; null until it is read, or when it cannot be. */
-function useDisk() {
+function useDisk(asked = true) {
   const [disk, setDisk] = useState<{ free: number; total: number } | null>(null)
   useEffect(() => {
+    // The library's disk is its machine's, which only its owner is told of.
+    if (!asked) return
     let gone = false
     void act.downloads.disk().then((d) => !gone && setDisk(d))
     return () => {
       gone = true
     }
-  }, [])
+  }, [asked])
   return disk
 }
 
@@ -1321,6 +1404,7 @@ function Unrecognised({
 
 /** One unrecognised file and the form that says what kind and family it is. */
 function TypeForm({ model, families }: { model: LibraryModel; families: Names['families'] }) {
+  const manages = useContext(Manages)
   const [kind, setKind] = useState<ModelKind>('model')
   const [base, setBase] = useState('')
   return (
@@ -1345,9 +1429,13 @@ function TypeForm({ model, families }: { model: LibraryModel; families: Names['f
           </option>
         ))}
       </select>
-      <button className="link" onClick={() => void act.models.setType(model.id, { kind, ...(base ? { architecture: base } : {}) })}>
-        保存
-      </button>
+      {manages ? (
+        <button className="link" onClick={() => void act.models.setType(model.id, { kind, ...(base ? { architecture: base } : {}) })}>
+          保存
+        </button>
+      ) : (
+        <OwnerOnly look="link">保存</OwnerOnly>
+      )}
     </div>
   )
 }
@@ -1427,7 +1515,8 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
 export function Offered({ store }: { store: Store }) {
   const backends = useStore(store, (s) => s.backend.backends)
   const envs = useStore(store, (s) => s.envs)
-  const disk = useDisk()
+  const manages = useContext(Manages)
+  const disk = useDisk(manages)
   // With remote machines off, nothing offers one.
   const on = useStore(store, (s) => s.preferences.remoteMachines)
   const { machines } = useMachines(store, on)
@@ -1457,6 +1546,7 @@ export function Offered({ store }: { store: Store }) {
             item={item}
             backend={b.id}
             recommended={item.id === startOf(b)}
+            {...(manages ? {} : { ownerOnly: OWNERS_LIBRARY })}
             short={disk && item.size !== undefined && item.size > disk.free ? item.size - disk.free : undefined}
             {...(remote.some((m) => takes(m, b.id)) && {
               downloadTo: (close: () => void) => (
@@ -1593,14 +1683,20 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
       {model.entry && <ModelSiteInfo model={model.entry} update={updates?.[model.id]} />}
       <span className="models-about-actions">
         <NewPicture store={store} model={model} standing={standing} />
-        {model.entry && (
-          <button className="pill" aria-expanded={editing} onClick={() => setEditing(!editing)}>
-            编辑
-          </button>
-        )}
+        {model.entry && <EditCard editing={editing} onToggle={() => setEditing(!editing)} />}
       </span>
       {editing && model.entry && <CardFields id={model.id} card={model.entry.card} />}
     </div>
+  )
+}
+
+/** 编辑, which opens a model's card to change it, for a page that may change the library. */
+function EditCard({ editing, onToggle }: { editing: boolean; onToggle(): void }) {
+  if (!useContext(Manages)) return <OwnerOnly look="pill">编辑</OwnerOnly>
+  return (
+    <button className="pill" aria-expanded={editing} onClick={onToggle}>
+      编辑
+    </button>
   )
 }
 

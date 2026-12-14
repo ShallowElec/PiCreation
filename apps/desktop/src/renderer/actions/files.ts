@@ -78,7 +78,7 @@ export function copyRecipes(store: Store, ids: string[]): void {
 }
 
 /** Lets the user choose one file; null when they cancel. In the desktop app the chooser is the system's own. */
-function chooseFile(accept: string): Promise<File | null> {
+export function chooseFile(accept: string): Promise<File | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'

@@ -9,11 +9,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent } from 'react'
 import type { Folder, FolderEntry, Place } from '@picreation/kernel/shared/api'
 import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { api } from '../bridge'
 import { IconButton, Pencil } from '../icons'
 import { shownPath } from '../labels'
 import { holdModal, ownsKeys } from '../modal'
 import { Switch } from '../ui/inputs'
+
+/** A whole path on the kernel's machine: from the root, a drive or a network share. */
+const WHOLE = /^(\/|[A-Za-z]:[\\/]|\\\\)/
 
 interface Request {
   id: number
@@ -115,7 +119,8 @@ function Browser({ request, root }: { request: Request; root: string | undefined
       (error: unknown) => {
         if (!current) return
         setAnswered(at)
-        setProblem(`无法打开文件夹：${error instanceof Error ? error.message : String(error)}`)
+        // The kernel says why in a sentence of its own; anything else is why the call failed.
+        setProblem(error instanceof KernelError ? error.message : `无法打开文件夹：${String(error)}`)
       },
     )
     return () => {
@@ -187,13 +192,22 @@ function Browser({ request, root }: { request: Request; root: string | undefined
 
   // The kernel answers the folder kept to with its links followed, as the trail it starts, which may differ from `root`.
   const top = root && (folder?.trail[0]?.path ?? root)
-  /** A path typed from 我的文件夹 as the kernel takes it, whole; any other as it is. */
-  const whole = (typed: string) =>
-    top && (typed === OWN_FOLDER || typed.startsWith(`${OWN_FOLDER}/`)) ? top + typed.slice(OWN_FOLDER.length) : typed
+  /**
+   * A path typed as the kernel takes it, whole: for a person kept to 我的文件夹, one that names it or that is not whole
+   * is from there, as the trail shows paths; any other as it is. Null for one not whole with no such folder to start
+   * from, which the kernel would refuse in its schema's words.
+   */
+  const whole = (typed: string): string | null => {
+    if (top && (typed === OWN_FOLDER || typed.startsWith(`${OWN_FOLDER}/`))) return top + typed.slice(OWN_FOLDER.length)
+    if (WHOLE.test(typed)) return typed
+    return top ? `${top}/${typed}` : null
+  }
   const pathKey = (event: KeyEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') setTyping(null)
     if (event.key !== 'Enter' || !typing?.trim()) return
-    setAt(whole(typing.trim()))
+    const path = whole(typing.trim())
+    if (path === null) setProblem('请输入完整的文件夹路径')
+    else setAt(path)
     setTyping(null)
   }
 

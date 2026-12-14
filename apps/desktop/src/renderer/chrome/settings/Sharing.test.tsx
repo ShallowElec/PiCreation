@@ -47,6 +47,13 @@ it('asks no one to be added from below when there is no one else on the server',
   expect(page.text()).not.toContain('从下面添加')
 })
 
+it('does not repeat the section’s title 共享给成员 over who has the project', async () => {
+  vi.spyOn(gateway, 'projects.members').mockResolvedValue({ members: [], people: [{ id: 'c', name: '小刚' }] })
+  const page = mount(<Sharing />)
+  await page.settle()
+  expect(page.text()).not.toContain('共享给成员')
+})
+
 it('says why the list could not be read and reads it again on 重试', async () => {
   const members = vi.spyOn(gateway, 'projects.members').mockClear().mockRejectedValueOnce(new Error('网关无响应'))
   members.mockResolvedValue({ members: [], people: [] })

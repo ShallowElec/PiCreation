@@ -46,7 +46,7 @@ export function Sharing() {
   if (sharing === null) return <p className="settings-text">正在读取共享…</p>
   if ('forbidden' in sharing)
     return (
-      <Group title="共享给成员">
+      <Group>
         <Row label="他人共享的项目" note={sharing.forbidden} />
       </Group>
     )
@@ -65,7 +65,8 @@ export function Sharing() {
   }
   return (
     <>
-      <Group title="共享给成员">
+      {/* The section is 共享给成员 already; its first group lists who has the project. */}
+      <Group title="已共享">
         {sharing.members.length === 0 ? (
           <Row
             label="尚未共享"

@@ -12,7 +12,7 @@ import type { LocalPort, Shell } from '../../../shared/shell'
 import * as act from '../../actions'
 import type { Choice, Found } from '../../actions/sites'
 import { api } from '../../bridge'
-import { ArrowForward, Check, Copy, Folder, IconButton, PluginImage } from '../../icons'
+import { ArrowForward, Check, Copy, Download, Folder, IconButton, PluginImage } from '../../icons'
 import { Chip, Unavailable } from '../../ui/labels'
 import { shell } from '../../shell'
 import { toast } from '../../toast'
@@ -22,9 +22,10 @@ import { PairCode, usePairingCode } from './Remote'
 
 /**
  * The sites to open, and the field a model page's address is pasted into with the files the page offers; opened at
- * `page`, as a missing model's source leads here, the field holds it and its files are read at once.
+ * `page`, as a missing model's source leads here, the field holds it and its files are read at once. With `asks`, a
+ * file picked is asked for, as a member of a server asks its owner (`OfferFiles`).
  */
-export function SiteFinder({ sites, page }: { sites: readonly SiteShellRule[]; page?: string | undefined }) {
+export function SiteFinder({ sites, page, asks = false }: { sites: readonly SiteShellRule[]; page?: string | undefined; asks?: boolean }) {
   const [found, setFound] = useState<Found | 'looking' | null>(null)
   const [refused, setRefused] = useState<string>()
   // An answer for an address pasted before the last one would show files of a page the field no longer names.
@@ -65,7 +66,7 @@ export function SiteFinder({ sites, page }: { sites: readonly SiteShellRule[]; p
         {found === 'looking' && <p className="quiet">正在读取模型信息…</p>}
         {found && found !== 'looking' && 'problem' in found && <p className="bad">{found.problem}</p>}
         {found && found !== 'looking' && 'offer' in found && (
-          <OfferFiles offer={found.offer} onPick={(choice) => void act.sites.download(found.offer, choice).then(setRefused)} />
+          <OfferFiles offer={found.offer} asks={asks} onPick={(choice) => void act.sites.download(found.offer, choice).then(setRefused)} />
         )}
         {refused && <p className="bad">{refused}</p>}
       </div>
@@ -246,28 +247,39 @@ const SiteGlyph = ({ site }: { site: SiteShellRule }) =>
     </span>
   )
 
+/** What picking a file of an offer does when it is asked for, as its tip says. */
+const ASKED = '请求下载：服务器所有者批准后开始下载'
+
 /**
  * The files of an offer to pick one from: its groups first, each a whole folder or set of parts downloaded as one
- * model, then its files.
+ * model, then its files. With `asks`, picking one asks for its download, which each file says, and a group, which a
+ * server takes no request for, cannot be picked.
  */
-export function OfferFiles({ offer, onPick }: { offer: SiteOffer; onPick: (choice: Choice) => void }) {
+export function OfferFiles({ offer, onPick, asks = false }: { offer: SiteOffer; onPick: (choice: Choice) => void; asks?: boolean }) {
   return (
     <div className="offer">
       <p className="offer-name">{offer.card.name}</p>
-      {offer.groups.map((group) => (
-        <button key={group.id} className="item group" onClick={() => onPick({ group: group.id })}>
-          <span className="offer-file">{group.name}</span>
-          <span className="offer-facts">
-            <Chip icon={<Folder />}>整个文件夹</Chip>
-            <Chip>{group.files.length} 个文件</Chip>
-            {group.size !== undefined && <kbd>{bytes(group.size)}</kbd>}
-          </span>
-        </button>
-      ))}
+      {!asks &&
+        offer.groups.map((group) => (
+          <button key={group.id} className="item group" onClick={() => onPick({ group: group.id })}>
+            <span className="offer-file">{group.name}</span>
+            <span className="offer-facts">
+              <Chip icon={<Folder />}>整个文件夹</Chip>
+              <Chip>{group.files.length} 个文件</Chip>
+              {group.size !== undefined && <kbd>{bytes(group.size)}</kbd>}
+            </span>
+          </button>
+        ))}
       {offer.files.map((file) => (
-        <button key={file.id} className="item" onClick={() => onPick({ file: file.id })}>
+        <button
+          key={file.id}
+          className="item"
+          {...(asks && !file.have ? { 'data-tip': ASKED, 'aria-description': ASKED } : {})}
+          onClick={() => onPick({ file: file.id })}
+        >
           <span className="offer-file">{file.name}</span>
           <span className="offer-facts">
+            {asks && !file.have && <Chip icon={<Download />}>请求下载</Chip>}
             {file.have && (
               <Chip tone="ok" icon={<Check />}>
                 已入库

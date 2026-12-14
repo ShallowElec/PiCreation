@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { FORMAT } from '../formats'
 import { takeLock } from '../lock'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
@@ -586,6 +587,39 @@ describe("a server's people and their projects", () => {
     expect(error).toEqual({ code: 'refused', message })
   })
 
+  it.each([
+    ['deletes it and takes it off the index and the list', [], 'as made', false],
+    ['keeps one with a card', [{ id: 'n', type: 'note', position: { x: 0, y: 0 }, params: {} }], 'as made', true],
+    ['keeps one renamed since', [], 'renamed', true],
+    ['keeps one shared with a member, who may open it', [], 'shared', true],
+    ['keeps one outside their projects folder', [], 'elsewhere', true],
+  ] as const)('asked to delete an empty project left for the sample %s', async (_, nodes, since, kept) => {
+    const { url, cookie, ids } = await serverWith(1)
+    const [a] = ids as [string]
+    await opened(url, a, cookie)
+    const owner = await ownerId()
+    const home = join(root, 'people', owner)
+    const dir = join(home, ...(since === 'elsewhere' ? [] : ['projects']), '未命名项目')
+    const { value } = await ask(
+      url,
+      a,
+      cookie,
+      since === 'elsewhere' ? { op: 'open', account: owner, dir } : { op: 'create', account: owner },
+    )
+    const id = (value as { navigate: string }).navigate.split('/')[2]!
+    const document = { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} }
+    await writeFile(join(dir, 'project.json'), JSON.stringify({ version: FORMAT, app: '1.2.3', name: '未命名项目', document }))
+    if (since === 'renamed') await ask(url, a, cookie, { op: 'rename', account: owner, dir, name: '海报' })
+    if (since === 'shared') {
+      await member(url, cookie, '小红')
+      const red = ((await accounts()) as { id: string; name: string }[]).find((p) => p.name === '小红')!.id
+      await callGateway(url, cookie, 'projects.share', id, red, 'edit')
+    }
+    expect(await ask(url, a, cookie, { op: 'removeEmpty', account: owner, dir })).toEqual({ value: null })
+    const listed = ((await ask(url, a, cookie, { op: 'list', account: owner })).value as { dir: string }[]).map((p) => p.dir)
+    expect([existsSync(dir), listed.includes(dir), (await get(url, `/p/${id}/`, cookie, PAGE)).status !== 404]).toEqual([kept, kept, kept])
+  })
+
   it('takes a project removed from the list off the index, leaving its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
@@ -930,8 +964,9 @@ describe("a server's members and their devices", () => {
     // Which the member's kernel on the server keeps as a request for the owner to approve.
     ['a member', 'downloadModel', 200],
     ['a member', 'captureDownload', 403],
-    ['a member', 'siteStep', 403],
-    ['a member', 'siteOffer', 403],
+    // A model page read, as their page reads one in 发现, whose download is then such a request.
+    ['a member', 'siteStep', 200],
+    ['a member', 'siteOffer', 200],
     ['a member', 'siteRules', 200],
   ])("answers %s's extension calling %s with %i, as a member downloads only with the owner's approval", async (who, call, status) => {
     const { url, cookie: owner } = await signedInOwner()
@@ -1336,16 +1371,19 @@ describe('sharing a project', () => {
     expect((await workerCalls()).filter((c) => c.name === 'clientAccounts').at(-1)?.args[1]).toEqual([ownerId, memberId])
   })
 
-  it("lists a project shared with someone in their library with its owner's name, whose folder they may read", async () => {
-    const { url, owner, cookie, project, memberId } = await ownerAndMember()
-    await callGateway(url, owner, 'projects.share', project, memberId, 'view')
-    const own = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', cookie)).headers.get('location')!)![1]!
-    const { heard: echo } = await opened(url, own, cookie)
-    const folder = await folderOf(project)
-    expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ granted: [folder] })
-    const { value } = await ask(url, own, cookie, { op: 'list', account: memberId })
-    expect(value).toContainEqual({ dir: folder, owner: '阿明' })
-  })
+  it.each(['view', 'edit'] as const)(
+    "lists a project shared with someone to %s in their library with its owner's name and their role, whose folder they may read",
+    async (role) => {
+      const { url, owner, cookie, project, memberId } = await ownerAndMember()
+      await callGateway(url, owner, 'projects.share', project, memberId, role)
+      const own = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', cookie)).headers.get('location')!)![1]!
+      const { heard: echo } = await opened(url, own, cookie)
+      const folder = await folderOf(project)
+      expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ granted: [folder] })
+      const { value } = await ask(url, own, cookie, { op: 'list', account: memberId })
+      expect(value).toContainEqual({ dir: folder, owner: '阿明', role })
+    },
+  )
 
   it('refuses an upload of someone the project stopped being shared with while the disk was looked at', async () => {
     const { url, owner, cookie, project, memberId } = await ownerAndMember()

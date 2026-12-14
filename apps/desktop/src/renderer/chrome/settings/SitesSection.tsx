@@ -11,8 +11,8 @@ import { PluginImage } from '../../icons'
 import { placeAt } from '../../places/places'
 import { useSiteRules } from '../../registry'
 import { shell } from '../../shell'
-import { useStore, type Store } from '../../store'
-import { Empty } from '../../ui/labels'
+import { holds, useStore, type Store } from '../../store'
+import { Empty, Unavailable } from '../../ui/labels'
 import { CredentialRow } from './pluginFields'
 import { Group, Row } from './primitives'
 import { ExtensionPairing, OpenSite, SiteFinder } from './SiteFinder'
@@ -77,6 +77,9 @@ export function SiteLogin({ site, token }: { site: SiteShellRule; token: Credent
 export function SitesSection({ store }: { store: Store }) {
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const page = useStore(store, (s) => s.place.page)
+  const manages = useStore(store, (s) => holds(s, 'admin'))
+  // A member's download on a server waits for its owner, unless the owner lets anyone download at once.
+  const asks = useStore(store, (s) => !holds(s, 'admin') && s.serverState !== undefined && s.serverState.view?.anyone !== true)
   const { rules: sites, problem } = useSiteRules(store)
   if (problem)
     return (
@@ -97,9 +100,16 @@ export function SitesSection({ store }: { store: Store }) {
     )
   return (
     <>
-      <SiteFinder sites={sites} page={page} />
+      <SiteFinder sites={sites} page={page} asks={asks} />
       <Group title="浏览器扩展">
-        <ExtensionPairing security={shell?.security} />
+        {manages ? (
+          <ExtensionPairing security={shell?.security} />
+        ) : (
+          // The extension sends models to the library, which on a server is its owner's.
+          <Unavailable look="link" reason="owner" why="浏览器扩展由服务器所有者连接">
+            生成配对码
+          </Unavailable>
+        )}
       </Group>
       {sites.map((site) => (
         <SiteLogin key={site.id} site={site} token={tokenOf(site)} />

@@ -108,6 +108,17 @@ it('shows the files of a pasted model page and queues the one clicked', async ()
   expect(downloadModel).toHaveBeenCalledWith({ offer: 'offer-1', files: ['f1'] })
 })
 
+it('for a member of a server asks for the file clicked, as each file it lacks says, and offers no folder, which a server takes no request for', async () => {
+  vi.spyOn(api, 'downloadModel').mockResolvedValue({ queued: [], already: [], requested: ['r1'] })
+  const onPick = (choice: Choice) => void act.sites.download(OFFER, choice)
+  const html = renderToStaticMarkup(<OfferFiles offer={OFFER} onPick={onPick} asks />)
+  expect([html.match(/请求下载<\/span>/g)?.length, html.includes('整个文件夹')]).toEqual([1, false])
+  clickable(OfferFiles({ offer: OFFER, onPick, asks: true }))
+    .find((row) => row.text.includes('realisticVision_v60.safetensors'))
+    ?.click()
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('已请求，等待所有者批准'))
+})
+
 it('opened at a model page, as a missing model’s source leads here, lists that page’s files at once', async () => {
   const siteOffer = vi.spyOn(api, 'siteOffer').mockResolvedValue({ offer: OFFER })
   const page = mount(<SiteFinder sites={SITES} page="https://civitai.com/models/4201" />)
