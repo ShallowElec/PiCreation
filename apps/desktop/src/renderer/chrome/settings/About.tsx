@@ -13,17 +13,22 @@ import { Group, Row, Setting, usePreferences } from './primitives'
 /**
  * Why a page without the desktop app's own shell checks for no update. A browser updates nothing: the desktop app updates
  * itself, and a kernel run from the command line is updated with its source. A desktop window on a server shows the
- * server's page, which the server updates; this computer's app checks once the window is back on 本机. The row stays
- * either way, so that updating is seen to be the desktop app's.
+ * server's page, which the server updates; this computer's app checks once the window is back on 本机. A browser on a
+ * server says the same, as the desktop app would not check there either. The row stays either way, so that updating is
+ * seen to be the desktop app's.
  */
-const UPDATES_MARKED: { reason: UnavailableReason; why: string } = serverShell
-  ? { reason: 'server', why: '连着服务器时不检查更新，回到本机再检查' }
-  : { reason: 'desktop', why: '网页版随 PiCreation 一起更新' }
+const updatesMarked = (server: boolean): { reason: UnavailableReason; why: string } =>
+  serverShell
+    ? { reason: 'server', why: '连着服务器时不检查更新，回到本机再检查' }
+    : server
+      ? { reason: 'server', why: '连着服务器时不检查更新' }
+      : { reason: 'desktop', why: '网页版随 PiCreation 一起更新' }
 
 export function About({ store }: { store: Store }) {
   const app = useStore(store, (s) => s.app)
   const updates = useStore(store, (s) => s.updates)
   const [preferences, save] = usePreferences(store)
+  const server = useStore(store, (s) => s.server !== undefined)
   return (
     <>
       <Group title="应用">
@@ -83,7 +88,7 @@ export function About({ store }: { store: Store }) {
       ) : (
         <Group title="软件更新">
           <Row label="更新状态">
-            <Unavailable look="link" {...UPDATES_MARKED}>
+            <Unavailable look="link" {...updatesMarked(server)}>
               检查更新
             </Unavailable>
           </Row>

@@ -8,7 +8,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { lstat, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { ProjectDocument } from '@picreation/core'
@@ -340,7 +340,7 @@ async function unpackChecked(archive: string, into: string, only: (path: string,
 
 /**
  * Unpacks the bundle `archive` into a new folder of `projects`, named by `freeName` after the project, and returns it
- * with the project's name, document and the bundle's manifest. Everything is checked in a hidden folder beside it,
+ * with the project's name, which is the folder's where the project's own was taken, document and the bundle's manifest. Everything is checked in a hidden folder beside it,
  * which is removed when anything fails, so a refused bundle leaves nothing behind.
  */
 export async function unpackBundle(
@@ -377,9 +377,14 @@ export async function unpackBundle(
       throw refused(error instanceof Error ? error.message : String(error))
     }
     await rm(join(temp, MANIFEST))
-    const dir = join(projects, await freeName(cleanName(manifest.name)))
+    const asked = cleanName(manifest.name)
+    const free = await freeName(asked)
+    // A name taken already is taken by the project too, as its folder's: two of one name would not tell apart.
+    const name = free === asked ? file.name : free
+    if (name !== file.name) await writeFile(join(temp, PROJECT), JSON.stringify({ ...(JSON.parse(text) as RawProject), name }, null, 2))
+    const dir = join(projects, free)
     await rename(temp, dir)
-    return { dir, name: file.name, document: file.document, manifest }
+    return { dir, name, document: file.document, manifest }
   } catch (error) {
     await rm(temp, { recursive: true, force: true })
     throw error

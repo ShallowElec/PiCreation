@@ -782,6 +782,9 @@ describe('tokens and their scopes', () => {
     ['editor', 'revokeDevice', ['nobody'], 403, 'forbidden'],
     ['member', 'installPlugin', ['/nowhere'], 403, 'forbidden'],
     ['member', 'probeMirrors', [], 403, 'forbidden'],
+    // Not on a server's worker, what a site's page offers is for this machine's library, its owner's.
+    ['member', 'siteStep', ['acme', 'https://acme.invalid/m/1', {}], 403, 'forbidden'],
+    ['member', 'siteOffer', ['https://acme.invalid/m/1'], 403, 'forbidden'],
   ] as const)('refuses a call outside the principal’s scopes with 403: a %s calling %s', async (role, name, args, status, code) => {
     const { token } = await makeToken([...ROLES[role]])
     const { status: got, body } = await callAs(token, name, ...args)
@@ -1080,10 +1083,11 @@ describe('a gateway naming the person a request is for', () => {
 
   it('names a path of a member’s own folder from it in the words of a failure', async () => {
     await mkdir(join(dir, '小明'), { recursive: true })
-    await writeFile(join(dir, '小明', 'note.txt'), '')
-    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', 'note.txt')
+    // A link to itself, which the system refuses in words that quote it.
+    await symlink('loop', join(dir, '小明', 'loop'))
+    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', 'loop')
     const { error } = body as { error: string }
-    expect([error.includes('./note.txt'), error.includes(dir)]).toEqual([true, false])
+    expect([error.includes('./loop'), error.includes(dir)]).toEqual([true, false])
   })
 
   it.each([

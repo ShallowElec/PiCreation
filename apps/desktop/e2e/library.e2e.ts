@@ -241,9 +241,10 @@ test('exporting a project and dropping the file back makes a second project with
     await dropFile(window, join(folder, bundle ?? ''), await skyPoint(window))
     await expect(window.locator('.import-notice')).toContainText('1 张图')
     await expect(node(window, '雾中灯塔')).toBeVisible()
-    // A copy under the same name, in a folder of its own.
+    // A copy in a folder of its own, named as that folder, as the project's name was taken.
     await window.keyboard.press('Shift+P')
-    await expect(island(window, '未命名项目')).toHaveCount(2)
+    await expect(island(window, '未命名项目')).toHaveCount(1)
+    await expect(island(window, '未命名项目 2')).toHaveCount(1)
   } finally {
     await app.close()
   }

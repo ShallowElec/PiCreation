@@ -372,6 +372,17 @@ it('starts a kernel client’s download at once while the admin lets anyone down
   }
 })
 
+it('tells a kernel client in the server’s view whether a download of theirs starts at once, as its pages say 下载 or 请求下载', async () => {
+  const a = await kernelClient(['alice'])
+  expect((await call<ServerState>(a, 'serverState')).view.anyone).toBe(false)
+  await call(TOKEN, 'downloadsAnyone', true)
+  try {
+    expect((await call<ServerState>(a, 'serverState')).view.anyone).toBe(true)
+  } finally {
+    await call(TOKEN, 'downloadsAnyone', false)
+  }
+})
+
 it('shows a kernel client the server’s downloads and whose they are, never where from or with which login', async () => {
   const a = await kernelClient(['alice'])
   const urls = ['http://user:secret@127.0.0.1:1/asked.safetensors?token=secret']
@@ -1177,7 +1188,7 @@ it('asks the owner’s page before approving a member’s download of a file tha
   await worker.dispatch('cancelDownload', [id], {})
 })
 
-it('sends a member’s download of a site’s model to the server’s worker as a request, with no download started', async () => {
+it('reads a site’s model page for a member’s page, and sends their download of it to the server’s worker as a request, with no download started', async () => {
   const site = {
     schemaVersion: 1,
     id: 'hub',
@@ -1203,7 +1214,9 @@ it('sends a member’s download of a site’s model to the server’s worker as 
       await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
       const answers = { model: { status: 200, body: { name: '像素', files: ['pixel.safetensors'] } } }
       const step = await vi.waitFor(async () => {
-        const next = (await kernel.dispatch('siteStep', ['hub', 'https://hub.example/m/1', answers], {})) as SiteStep
+        const next = (await kernel.dispatch('siteStep', ['hub', 'https://hub.example/m/1', answers], {
+          principal: MEMBER_PAGE,
+        })) as SiteStep
         if (!('offer' in next)) throw new Error('no offer yet')
         return next
       })

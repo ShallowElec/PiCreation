@@ -4,6 +4,7 @@
  * project has a kernel and an address of its own: the kernel asks it (`ask`) and hears what it pushes (`on`).
  */
 import type { KernelReport, ShellMessage } from './cli'
+import type { ProjectRole } from './shared/gateway'
 import { KernelError, type ErrorCode } from './shared/rpc'
 import type { Person } from './workspace'
 
@@ -21,7 +22,7 @@ export interface GatewayAsks {
    * The folders of the projects the person may open, each `elsewhere` when it is not in their projects folder, so it
    * cannot be trashed, only forgotten, and with `owner`'s name when it is another's shared with them.
    */
-  list: { ask: { account: string }; answer: { dir: string; elsewhere?: true; owner?: string }[] }
+  list: { ask: { account: string }; answer: { dir: string; elsewhere?: true; owner?: string; role?: ProjectRole }[] }
   /** Renames the project in `dir`, another kernel's or none's. */
   rename: { ask: { account: string; dir: string; name: string }; answer: null }
   /** The kernel's own project was renamed `name`. */
@@ -32,6 +33,11 @@ export interface GatewayAsks {
   restore: { ask: { account: string; batch: string }; answer: null }
   /** Takes the person's project in `dir` off their list, leaving its folder as it is. */
   forget: { ask: { account: string; dir: string }; answer: null }
+  /**
+   * Deletes the person's own project in `dir`, its kernel stopped first, while it holds nothing, still has the name it
+   * was made with and is shared with no one: one left behind empty as they opened the sample from it.
+   */
+  removeEmpty: { ask: { account: string; dir: string }; answer: null }
 }
 
 export type GatewayOp = keyof GatewayAsks

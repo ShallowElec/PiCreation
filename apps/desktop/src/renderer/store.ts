@@ -567,10 +567,12 @@ export async function connect(): Promise<Store> {
   ready.set(earlySlices)
   if (earlyUpdates) ready.set({ updates: earlyUpdates })
   // Files come and go in other tools' folders while the app is in the background; coming back is when to look.
-  window.addEventListener(
-    'focus',
-    () => void api.rescanModels().catch((error: unknown) => console.error('[models] could not rescan:', error)),
-  )
+  // The library's folders are its machine's owner's to scan.
+  if (holds(ready.state, 'admin'))
+    window.addEventListener(
+      'focus',
+      () => void api.rescanModels().catch((error: unknown) => console.error('[models] could not rescan:', error)),
+    )
   store = ready
   if (session.server) followGateway(ready)
   void ready.takeAgent().catch((error: unknown) => console.error('[agent] could not read its state:', error))

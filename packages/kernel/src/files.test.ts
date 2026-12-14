@@ -23,6 +23,15 @@ describe('listFolder', () => {
     ])
   })
 
+  it.each([
+    ['no folder there', 'nothere', '没有这个文件夹，请检查路径'],
+    ['a file', 'a.txt', '这是文件，不是文件夹，请输入文件夹的路径'],
+  ])('says in one sentence what to do, never naming the path, for %s', async (_, name, message) => {
+    await writeFile(join(dir, 'a.txt'), '')
+    const refused = await listFolder(join(dir, name)).catch((error: unknown) => error)
+    expect(refused).toMatchObject({ message })
+  })
+
   it('gives the trail of folders from the top of the drive down to the one listed', async () => {
     await mkdir(join(dir, 'a', 'b'), { recursive: true })
     const { trail } = await listFolder(join(dir, 'a', 'b'))
@@ -53,10 +62,6 @@ describe('listFolder', () => {
 
   it('lists any folder the user can read, also outside the projects', async () => {
     expect((await listFolder('/')).trail).toEqual([{ name: '根目录', path: '/' }])
-  })
-
-  it('refuses a folder that is not there', async () => {
-    await expect(listFolder(join(dir, 'missing'))).rejects.toThrow(/ENOENT/)
   })
 })
 

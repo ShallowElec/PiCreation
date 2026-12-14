@@ -96,7 +96,7 @@ it.each([
   ['the owner', OWNER, ['undo', 'models', 'settings', 'members']],
   ['an editor', { ...OWNER, scopes: ROLES.editor }, ['undo', 'settings']],
   ['a viewer', { ...OWNER, scopes: ROLES.viewer }, ['settings']],
-  ['a member of a server', { ...OWNER, scopes: ROLES.member }, ['undo', 'settings']],
+  ['a member of a server', { ...OWNER, scopes: ROLES.member }, ['undo', 'models', 'settings']],
   ['the owner while someone else is there', { ...OWNER, others: true }, ['undo', 'models', 'settings', 'members', 'presence']],
 ])('shows in the star row only what the page’s token may do, and who else is there: %s', (_, page, shown) => {
   const row = menuOf(APP_ENTRIES, 'star.row', whenContext(NOWHERE, page)).map((c) => c.id)

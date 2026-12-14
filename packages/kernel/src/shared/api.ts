@@ -41,6 +41,7 @@ import type { IdleState, ServerView } from './calls/worker'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
+import type { ProjectRole } from './gateway'
 import type { Input, Provenance, Recipe } from './image'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
@@ -540,6 +541,8 @@ export interface ProjectSummary {
   elsewhere?: true
   /** On a server, the name of the person who shared it with this one; only they rename, trash or share it. */
   owner?: string
+  /** On a server, with `owner`: whether the person may change the project shared with them, or only look at it. */
+  role?: ProjectRole
   /** A project opened before whose folder is gone; it has nothing else to show. */
   missing?: boolean
   /**

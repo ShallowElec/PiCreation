@@ -170,6 +170,8 @@ export function sitesRoutes({
       }),
 
     async siteStep(site, url, answers, ctx) {
+      // Elsewhere what a page offers is for this machine's library, which is its owner's (`downloadModel`).
+      if (!serverDownload) requireScope(ctx.principal, ['admin', 'sites'])
       const entry = await siteOf(site)
       const match = matchPage([entry.rule], url)
       if (!match) return NONE
@@ -178,7 +180,10 @@ export function sitesRoutes({
       return shown(token ? await drive(entry.rule, next, token) : await next(answers))
     },
 
-    siteOffer: (url, ctx) => offerAt(url, accountOf(ctx.principal)),
+    siteOffer: async (url, ctx) => {
+      if (!serverDownload) requireScope(ctx.principal, ['admin', 'sites'])
+      return offerAt(url, accountOf(ctx.principal))
+    },
 
     reproduceExample(offer, index, cookie, ctx) {
       requireScope(ctx.principal, 'edit')

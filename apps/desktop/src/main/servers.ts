@@ -13,7 +13,6 @@
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { hostname } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { session, type Session } from 'electron'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
@@ -64,6 +63,13 @@ async function answer<T>(res: Response): Promise<T> {
 }
 
 /**
+ * This desktop as the person's list of devices names it, as a browser is named after itself and its system: the
+ * computer's own name is often its user's, which on an approval card reads as another person asking to join.
+ */
+const SYSTEMS: Partial<Record<NodeJS.Platform, string>> = { linux: 'Linux', win32: 'Windows', darwin: 'Mac' }
+const DEVICE = `桌面版（${SYSTEMS[process.platform] ?? process.platform}）`
+
+/**
  * Signs this desktop in at `origin` through session `probe`: by redeeming `invite`, or for a pairing, by asking to join
  * with its code, which waits until a signed-in device of the person's lets this one in.
  */
@@ -72,7 +78,7 @@ async function signIn(probe: Session, origin: string, invite: Invite) {
     probe.fetch(`${origin}${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [CLIENT_HEADER]: 'desktop' },
-      body: JSON.stringify({ code: invite.code, name: hostname(), ...body }),
+      body: JSON.stringify({ code: invite.code, name: DEVICE, ...body }),
     })
   return answer<{ token: string; account: ServerEntry['account'] }>(
     await (invite.id === undefined ? ask('/pair', {}) : ask(`/i/${invite.id}`, { kind: 'desktop' })),

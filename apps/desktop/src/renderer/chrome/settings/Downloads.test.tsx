@@ -54,7 +54,7 @@ it.each<[string, DownloadGroup, string | undefined, string[], string[]]>([
     download('running', { bytesPerSecond: 5.6e7, etaSeconds: 130, source: 'hf-mirror' }),
     undefined,
     ['暂停', '取消'],
-    ['1.00 / 4.00 GB', '2 分 10 秒', '56 MB/s', 'hf-mirror'],
+    ['1.0 / 4.0 GB', '2 分 10 秒', '56 MB/s', 'hf-mirror'],
   ],
   ['started, before a source delivers: connecting', download('running', { bytes: 0 }), '连接中', ['暂停', '取消'], []],
   ['first in line: no moving it up', download('queued', { position: 1 }), '排队中', ['暂停', '取消'], []],
@@ -83,8 +83,8 @@ it.each<[string, DownloadGroup, string | undefined, string[], string[]]>([
   for (const word of words) expect(row.text).toContain(word)
 })
 
-it('counts the first tens of megabytes of a download of a few gigabytes up from nothing', () => {
-  expect(said(download('running', { bytes: 30e6, size: 1.8e9 })).text).toContain('0.03 / 1.80 GB')
+it('counts the first tens of megabytes of a download of a few gigabytes up from nothing, its size as 模型库 gives it', () => {
+  expect(said(download('running', { bytes: 30e6, size: 1.76e9 })).text).toContain('30 MB / 1.8 GB')
 })
 
 it.each([
@@ -172,7 +172,7 @@ it('on a server, shows a member the server’s downloads with how far each is an
   }
   const session = { runs: [], downloads: { downloads: [] }, principal: { scopes: ['view', 'own'] }, serverState: server }
   const page = mount(<DownloadList store={new Store(session as unknown as Session, { state: 'idle' })} />)
-  for (const word of ['flux.safetensors', '1.00 / 4.00 GB', '甲']) expect(page.text()).toContain(word)
+  for (const word of ['flux.safetensors', '1.0 / 4.0 GB', '甲']) expect(page.text()).toContain(word)
   expect(page.said()).toEqual([])
 })
 

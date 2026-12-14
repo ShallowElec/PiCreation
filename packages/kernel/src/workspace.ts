@@ -57,6 +57,9 @@ function machineMoved(prefs: Prefs): Prefs {
 
 export const NEW_PROJECT = '未命名项目'
 
+/** A name a new project is given, `未命名项目` or `未命名项目 2`…, which renaming the project replaces. */
+export const UNTITLED = new RegExp(`^${NEW_PROJECT}( \\d+)?$`)
+
 /** How many app versions `installs` remembers. */
 const INSTALLS_KEPT = 10
 

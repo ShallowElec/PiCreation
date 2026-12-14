@@ -1268,7 +1268,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...componentsRoutes(parts),
     ...filesRoutes(parts),
     ...firstRunRoutes(
-      { ...parts, sampleBoard: options.sampleBoard },
+      { ...parts, clients, sampleBoard: options.sampleBoard },
       { ...siteHandlers, unpack: (archive, by) => unpackProject(parts, archive, by) },
     ),
     ...deliveryRoutes(parts, prepared),

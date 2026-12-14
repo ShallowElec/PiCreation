@@ -5,6 +5,7 @@
  * sharing it are theirs; the open project of one's own is shared from here.
  */
 import { useCallback, useContext, useEffect, useState } from 'react'
+import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { bytes } from '../../chrome/settings/primitives'
@@ -30,6 +31,22 @@ export function projectBarSpot(island: Rect, size: { w: number; h: number }, roo
   }
 }
 
+/**
+ * A project another person shared, as its island and its bar mark it: whose it is, and whether the person may change
+ * it or only look, so two projects of one name tell apart at rest.
+ */
+export function Shared({ project: { owner, role } }: { project: Pick<ProjectSummary, 'owner' | 'role'> }) {
+  if (!owner) return null
+  return (
+    <>
+      <Chip icon={<icon.People size={12} />} tip={`由 ${owner} 共享`}>
+        {owner}
+      </Chip>
+      {role && <Chip>{role === 'edit' ? '可编辑' : '仅查看'}</Chip>}
+    </>
+  )
+}
+
 /** Why a page that may only look at the open project cannot clean its files up. */
 export const VIEW_ONLY = '不能清理这个项目的文件'
 
@@ -51,7 +68,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
   return (
     <div className="bar selection-bar project-bar">
       <span className="bar-status">
-        {p.owner && <Chip icon={<icon.People size={12} />}>{p.owner}</Chip>}
+        <Shared project={p} />
         <Chip>{p.pictures} 张</Chip>
         <Chip>{bytes(p.bytes)}</Chip>
       </span>

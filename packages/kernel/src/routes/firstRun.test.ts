@@ -3,9 +3,12 @@ import { tmpdir } from 'node:os'
 import { readManifest, type GpuDevice, type Manifest } from '@picreation/plugin-api'
 import { expect, it, vi } from 'vitest'
 import { APP_MANIFEST } from '../appManifest'
+import { Clients } from '../clients'
 import { Contributions } from '../contributions'
+import type { GatewayLink } from '../gatewayLink'
 import type { ModelLibrary } from '../modelLibrary'
 import type { EnvInfo } from '../shared/api'
+import type { Principal } from '../shared/auth'
 import type { SiteFileGroup, SiteStep } from '../shared/sites'
 import { firstRunRoutes } from './firstRun'
 
@@ -54,6 +57,12 @@ function serve({
   manifest = MANIFEST,
   sampleBoard,
   projects,
+  gateway,
+  clients = new Clients(
+    () => {},
+    () => {},
+  ),
+  project = { name: '未命名项目', dir: '/srv/people/a/projects/未命名项目' },
 }: {
   env?: EnvInfo['state']
   groups?: SiteFileGroup[]
@@ -63,6 +72,12 @@ function serve({
   sampleBoard?: string
   /** The person's projects folder, else the workspace's. */
   projects?: string
+  /** The server's gateway that started the kernel. */
+  gateway?: Pick<GatewayLink, 'ask'>
+  /** The pages open on the project. */
+  clients?: Clients
+  /** The open project, which holds nothing. */
+  project?: { name: string; dir: string }
 } = {}) {
   const contributions = new Contributions(APP_MANIFEST, () => {})
   contributions.rebuild([{ manifest, builtIn: true, enabled: true }])
@@ -92,8 +107,10 @@ function serve({
       queue,
       persons: { get: () => ({ projects }) },
       workspace: { projects: '/no/such/workspace' },
-      projects: { isOpen: () => false, removeEmpty: vi.fn() },
-      current: vi.fn(),
+      projects: { isOpen: () => gateway !== undefined, removeEmpty: vi.fn() },
+      current: vi.fn(() => ({ project, bus: { document: { nodes: {}, edges: {} } } })) as never,
+      gateway: gateway as GatewayLink | undefined,
+      clients,
       sampleBoard,
     },
     sites,
@@ -184,4 +201,36 @@ it.each<[number, string[]]>([
   const { routes } = serve({ manifest: diffusers(), devices })
   const offered = (await routes.firstRun({})).plans.map((p) => p.id)
   expect(offered).toEqual(plans.map((id) => `picreation.backend-diffusers/${id}`))
+})
+
+/** A member's page on a server, and the gateway that started the kernel, which records what it is asked. */
+const MEMBER: Principal = {
+  id: 'a',
+  name: '小林',
+  kind: 'person',
+  scopes: ['view', 'edit', 'run', 'own'],
+  account: 'a',
+  createdAt: 0,
+  expiresAt: null,
+}
+const askedGateway = () => ({ ask: vi.fn(() => new Promise<never>(() => {})) })
+
+it.each<[string, Principal, (clients: Clients) => void, boolean]>([
+  ['deletes the person’s own empty project once the page that asked has left and no other page is open', MEMBER, () => {}, true],
+  ['keeps the empty project while another page has it open', MEMBER, (c) => void c.connect('other-tab', MEMBER), false],
+  ['keeps an empty project shared with the person, which is its owner’s', { ...MEMBER, projectOwner: '阿明' }, () => {}, false],
+])('on a server, opening the sample from an empty 未命名项目 %s', async (_, principal, before, deleted) => {
+  const gateway = askedGateway()
+  const clients = new Clients(
+    () => {},
+    () => {},
+  )
+  const leave = clients.connect('tab', principal)
+  before(clients)
+  const { routes } = serve({ gateway, clients, sampleBoard: '/app/sample.picreation' })
+  await routes.openSampleBoard({ principal, client: 'tab' })
+  // Not while the page that asked is still there, waiting for the answer to go to the sample.
+  expect(gateway.ask).not.toHaveBeenCalled()
+  leave()
+  expect(gateway.ask.mock.calls).toEqual(deleted ? [['removeEmpty', { account: 'a', dir: '/srv/people/a/projects/未命名项目' }]] : [])
 })

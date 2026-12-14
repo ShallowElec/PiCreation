@@ -5,7 +5,7 @@ import { mount } from '../../fakeDom'
 import { OnServer } from '../../ui/labels'
 import type { Island } from './layout'
 import type { LibraryState } from './Library'
-import { ProjectBar, projectBarSpot } from './ProjectBar'
+import { ProjectBar, projectBarSpot, Shared } from './ProjectBar'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -49,6 +49,14 @@ it('marks a project another person shared with their name, and leaves renaming a
       .filter((b) => b['aria-disabled'] === 'true')
       .map((b) => b['aria-label']),
   ).toEqual(expect.arrayContaining(['重命名', '共享', '删除']))
+})
+
+it.each([
+  ['edit', '可编辑'],
+  ['view', '仅查看'],
+] as const)('marks a project shared to %s with its owner and the person’s role, so two of one name tell apart', (role, said) => {
+  const marked = mount(<Shared project={{ owner: '阿明', role }} />)
+  expect([marked.text().includes('阿明'), marked.text().includes(said)]).toEqual([true, true])
 })
 
 it.each([

@@ -82,6 +82,8 @@ export interface ServerView {
    * among them, with nothing of where from: none in what the worker tells every client.
    */
   requests: ServerRequest[]
+  /** The owner lets anyone download a model at once (`downloadsAnyone`), so a person's 下载 is no request. */
+  anyone: boolean
 }
 
 /**
