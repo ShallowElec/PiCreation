@@ -116,6 +116,17 @@ it.each<[string, boolean, { inspector?: boolean }, Camera]>([
   expect(view.camera).toEqual(camera)
 })
 
+it('a fit of a card in a narrow window, whose inspector is a sheet over the bottom, fills half the room above the sheet', () => {
+  const { view, nav } = setup()
+  view.viewport = { w: 860, h: 600 }
+  view.insets.inspector = true
+  const card = { x: 0, y: 0, w: 320, h: 420 }
+  nav.goTo(card, { maxZoom: 2 })
+  // The sheet covers the bottom 45%, from y 330 (inspectorRest): padding takes at most half of the 330 px above it.
+  const { y, z } = view.camera
+  expect({ z: Number(z.toFixed(3)), clear: y + card.h * z <= 330 }).toEqual({ z: Number((165 / 420).toFixed(3)), clear: true })
+})
+
 it('a fit shows what it goes to right of a panel open at the left edge', () => {
   const { view, nav } = setup()
   view.insets.left = 460

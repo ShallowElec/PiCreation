@@ -14,7 +14,7 @@ import * as icon from '../icons'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
-import { cardActions, lined, type CardAction, type PictureVerbs } from './cardActions'
+import { cardActions, isVideo, lined, type CardAction, type PictureVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
 import { toolbarSpot } from './geometry'
 import type { View } from './view'
@@ -23,10 +23,18 @@ import type { View } from './view'
 const GAP = 12
 
 /**
- * How many `nodes` there are, every kind counted: by 张 when all are pictures, else by 项, as a text is not one. The
- * selection's label and a folded frame both say it.
+ * How many `nodes` there are, every kind counted: by 张 when all are pictures, by 段 when all are videos, else by 项, as
+ * a text, or a picture beside a video, is not one of the other. The selection's label and a folded frame both say it.
  */
-export const howMany = (nodes: readonly NodeRecord[]): string => `${nodes.length} ${nodes.every((n) => readImage(n)) ? '张' : '项'}`
+export function howMany(nodes: readonly NodeRecord[]): string {
+  const units = new Set(
+    nodes.map((n) => {
+      const p = readImage(n)
+      return p ? (isVideo(p) ? '段' : '张') : '项'
+    }),
+  )
+  return `${nodes.length} ${units.size === 1 ? [...units][0] : '项'}`
+}
 
 /**
  * Holds `children` centred above `box()`, the world box of what is selected as drawn, at their size on screen at any

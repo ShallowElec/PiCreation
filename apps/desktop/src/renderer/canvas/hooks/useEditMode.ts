@@ -338,20 +338,33 @@ export function useEditMode(m: EditMode) {
 
   // A card selected or drafted partly off screen, or under the inspector, brings the camera along the least way until all of it, its run
   // button and the ports hanging outside its edges too, is in sight and clear of the inspector (`clearOf`). A drafted card also comes to a zoom it can be written at (`writable`).
-  // Only once per selection: later pans are the user's. With motion reduced the camera cuts there (`glide`).
+  // Only once per selection, and again once the card takes another shape, as a 9:16 picked for it makes it taller: later
+  // pans are the user's, but a card that grew past the window's edge did so at their pick. With motion reduced the
+  // camera cuts there (`glide`).
   const cardChecked = useRef<string | null>(null)
   // The draft's rect is a new object on every render: keyed on it, each render would cancel the frame the card is
-  // measured in, and a canvas rendering every frame would never bring the card into sight.
+  // measured in, and a canvas rendering every frame would never bring the card into sight. Its size is what is kept,
+  // as last seen on the canvas: the editor and a focus view frame the picture themselves, whatever shape it takes there.
   const drafting = ghost !== null
+  const shaped = drafting ? ghost : solo ? byId.get(solo)?.rect : undefined
+  const seenShape = useRef('')
+  if (!editing && !view.open) seenShape.current = shaped ? `${shaped.w}×${shaped.h}` : ''
+  const shape = seenShape.current
   useLayoutEffect(() => {
-    const key = drafting ? 'draft' : solo
+    const key = drafting ? `draft ${shape}` : solo && `${solo} ${shape}`
     if (key === null) cardChecked.current = null
     if (cardChecked.current === key) return
     // The camera waits for the press that selected the card to end, so a card being dragged is not moved.
     if (!still) return
-    // Measured a frame later, once the inspector the selection opens has laid out. A card not drawn yet, as a picture
-    // just made, is looked for again as the pictures change.
-    const frame = requestAnimationFrame(() => {
+    // Measured a frame later, once the inspector the selection opens has laid out, and once a glide of the camera, as
+    // back out of the editor, has arrived: measured on the way, the card would be brought from where it passes. A card
+    // not drawn yet, as a picture just made, is looked for again as the pictures change.
+    let frame = 0
+    const measure = () => {
+      if (view.heading !== view.camera) {
+        frame = requestAnimationFrame(measure)
+        return
+      }
       const root = rootRef.current
       const card = root?.querySelector(drafting ? '.draft-card' : `[data-node="${CSS.escape(solo ?? '')}"]`)
       const parts = [...(card?.querySelectorAll('.card2d-title, .card2d-stack, .port2d, .card2d-out') ?? [])].map((e) =>
@@ -378,9 +391,10 @@ export function useEditMode(m: EditMode) {
           ? writable(shown, cam, room, cover, INSPECTOR_GAP, drafting ? 1 : 0)
           : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
       if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 240)
-    })
+    }
+    frame = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(frame)
-  }, [solo, drafting, byId, still, view, rootRef, store])
+  }, [solo, drafting, shape, byId, still, view, rootRef, store])
 
   // What a turn of the agent made, which its prompt line asks to see as the turn ends: all of it, titles, prompts, control
   // rows and ports included, as the kernel placed it, comes where a selected card is brought, clear of the inspector

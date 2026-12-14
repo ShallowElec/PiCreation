@@ -1,6 +1,6 @@
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { act } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import type { Store } from '../../store'
@@ -69,11 +69,30 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     return null
   }
   mount(<Probe />)
-  /** Sends a press, move or release at `x`, `y` over `on`, the selector what is under the pointer matches, if any. */
-  const send = (type: 'onPointerDown' | 'onPointerMove' | 'onPointerUp', x: number, y: number, button = 0, t = 0, on?: [string, string]) =>
+  /**
+   * Sends a press, move or release at `x`, `y` over `on`: the selector what is under the pointer matches, if any; or the
+   * elements it is in, by selector, with what each `getAttribute` gives, which a list of selectors finds by any of them.
+   */
+  const send = (
+    type: 'onPointerDown' | 'onPointerMove' | 'onPointerUp',
+    x: number,
+    y: number,
+    button = 0,
+    t = 0,
+    on?: [string, string] | Record<string, string>,
+  ) =>
     act(() =>
       handlers?.[type]({
-        target: { closest: (selector: string) => (on?.[0] === selector ? { getAttribute: () => on[1] } : null) },
+        target: {
+          closest: (selector: string) => {
+            if (Array.isArray(on)) return on[0] === selector ? { getAttribute: () => on[1] } : null
+            const hit = selector
+              .split(',')
+              .map((one) => one.trim())
+              .find((one) => on && one in on)
+            return hit === undefined ? null : { getAttribute: () => on?.[hit] }
+          },
+        },
         button,
         pointerType: 'mouse',
         pointerId: 1,
@@ -235,6 +254,27 @@ it.each([
   send('onPointerUp', x, 0)
   await act(async () => undefined)
   expect({ clicked: ports, sent: execute.mock.calls.map(([r]) => [r.command, r.args]) }).toEqual({ clicked, sent })
+})
+
+describe('a frame’s name, its handle', () => {
+  const frame = { frameById: new Map([['f', {}]]), membersOfFrame: () => [] }
+  const scene = { items: [], cards: [], frames: [], hidden: new Map(), index: { query: () => [] }, selected: NOTHING, ...frame }
+  const named = { '.frame-name': '', '[data-frame]': 'f' }
+
+  it('selects the frame when pressed', () => {
+    const { said, send } = canvas(() => [], 'select', { scene: scene as unknown as Scene })
+    send('onPointerDown', 40, 10, 0, 0, named)
+    expect(said.selections.map((ids) => [...ids])).toEqual([['f']])
+  })
+
+  it('asks to rename the frame when double-clicked', () => {
+    const set = vi.fn()
+    const { doubleClick } = canvas(() => [], 'select', {
+      store: { state: { principal: { scopes: ['view', 'edit'] }, preferences: {}, tool: 'select' }, set } as unknown as Store,
+    })
+    doubleClick(40, 10, named)
+    expect(set.mock.calls).toEqual([[{ renameNode: 'f' }]])
+  })
 })
 
 it.each([

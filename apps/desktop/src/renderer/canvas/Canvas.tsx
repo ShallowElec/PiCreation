@@ -815,6 +815,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 nodes={doc.nodes}
                 pulsed={pulsed}
                 mayEdit={mayEdit}
+                store={store}
               />
             </Mount>
             <Mount id="canvas.world.nodes" store={store} tray={markTray}>

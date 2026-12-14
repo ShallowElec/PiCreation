@@ -23,6 +23,7 @@ import {
   replacedLine,
   resultSchema,
   runBlocker,
+  takes,
   type ImageParams,
   type Recipe,
   type RecipeRef,
@@ -291,6 +292,41 @@ describe('fitChange', () => {
     ['keeps every ref while the model stays', { model: 'xl', width: 768 }, [model, xlLora, anyLora]],
   ])('%s', (_, patch, refs) => {
     expect(fitChange(imported, patch, two).refs).toEqual(refs)
+  })
+})
+
+describe('fitChange keeps the 质量 level across models', () => {
+  // A platform names its levels its own way (`levels`); the engines use the known ids.
+  const levels: Parameters<typeof fitRecipe>[1] = {
+    ...nothingOffered,
+    capabilities: ['text-to-image'],
+    models: [
+      { id: 'cloud', name: 'cloud', tiers: ['standard', 'fast'], levels: { fast: 'turbo', standard: 'standard' } },
+      { id: 'sft', name: 'sft', tiers: ['reference', 'high', 'turbo'] },
+      { id: 'base', name: 'base', tiers: ['reference', 'high'] },
+      { id: 'mid', name: 'mid', tiers: ['high', 'turbo'] },
+    ],
+  }
+  it.each<[string, Pick<Recipe, 'model' | 'tier'>, string, string]>([
+    ['a platform’s 极速 stays 极速 on an engine that has it', { model: 'cloud', tier: 'fast' }, 'sft', 'turbo'],
+    ['an engine’s 极速 stays 极速 on a platform that has it', { model: 'sft', tier: 'turbo' }, 'cloud', 'fast'],
+    ['a level the new model lacks gives way to its nearest', { model: 'cloud', tier: 'fast' }, 'base', 'high'],
+    ['of two levels as near, the lower is taken', { model: 'cloud', tier: 'standard' }, 'mid', 'turbo'],
+  ])('%s', (_, from, model, tier) => {
+    expect(fitChange({ ...recipe, ...from }, { model }, levels).tier).toBe(tier)
+  })
+})
+
+describe('takes', () => {
+  const info = {
+    ...two,
+    models: [...two.models, { id: 'clip', name: 'clip', tiers: ['high'], capabilities: ['text-to-video' as const], backend: 'local' }],
+  }
+  it.each<[string, Pick<Recipe, 'model' | 'output' | 'vae'>, boolean]>([
+    ['a picture on a backend that lists VAEs takes one', { model: 'xl', output: 'image', vae: '' }, true],
+    ['a video on that backend takes none, as it decodes with its own', { model: 'clip', output: 'video', vae: '' }, false],
+  ])('%s', (_, r, vae) => {
+    expect(takes(info, r).vae).toBe(vae)
   })
 })
 

@@ -5,7 +5,11 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import { runAll } from './CardControls'
 import { keyHandlers, useCanvasKeys, type CanvasKeys } from './useCanvasKeys'
+
+// What runs is the run button's business (CardControls.test); here, only which pictures the key hands it.
+vi.mock(import('./CardControls'), async (original) => ({ ...(await original()), runAll: vi.fn() }))
 
 // The page's modules read the window and location at import. The window hears the keys the canvas listens for. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -32,6 +36,19 @@ it.each([
   ['A asks for a new picture, keeping its letter', 'add', 'select', { tool: 'select', adding: true, kept: true }],
 ] as const)('%s', (_, command, from, after) => {
   expect(press(command, from)).toEqual(after)
+})
+
+it('Ctrl+Enter on a selected frame runs the pictures it holds, as its 生成 button does', () => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const scene = {
+    selected: new Set(['f', 'b']),
+    solo: null,
+    frameById: new Map([['f', {}]]),
+    membersOfFrame: (id: string) => (id === 'f' ? ['a', 'b'] : []),
+  }
+  const { handlers } = keyHandlers({ store, scene } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.run({} as KeyboardEvent)
+  expect(vi.mocked(runAll).mock.calls.map(([, ids]) => ids)).toEqual([['a', 'b']])
 })
 
 it('I folds the inspector, and opens it again', () => {

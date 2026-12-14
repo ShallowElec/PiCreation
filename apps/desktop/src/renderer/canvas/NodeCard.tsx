@@ -257,11 +257,37 @@ function RunBadge({
 }
 
 /**
- * The state of picture `id`'s run over its media, on its card and in its focus view alike, as design §3 keeps it always
- * visible: the live preview, the badge and the progress along the bottom. Without `words`, as on a card too narrow on
- * screen for its title to read (`Drawn`), the badge's words would not read either, so the bar alone says it.
+ * The badge of a run at `compact`, where its words, drawn at the world's scale, would be a few px tall: a dot in the
+ * state's colour, which says the words in its tip, as a warning in the title row does there.
  */
-export function RunOverlay({ store, id, run, words = true }: { store: Store; id: string; run: RunState | undefined; words?: boolean }) {
+function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep | undefined; queue: QueuePlace | null }) {
+  if (!run || (run.state !== 'queued' && run.state !== 'running' && run.state !== 'failed')) return null
+  const state = waiting(run) ? 'queued' : run.state
+  const said =
+    run.state === 'failed'
+      ? `失败：${run.message}`
+      : run.state === 'running' && state !== 'queued'
+        ? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`
+        : `排队中${queue ? `：第 ${queue.position} 位` : ''}`
+  return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
+}
+
+/**
+ * The state of picture `id`'s run over its media, on its card and in its focus view alike, as design §3 keeps it always
+ * visible: the live preview, the badge and the progress along the bottom. The badge is in words; a `dot` on a card at
+ * `compact`; and none on a card too narrow on screen for its title to read (`Drawn`), where the bar alone says it.
+ */
+export function RunOverlay({
+  store,
+  id,
+  run,
+  badge = 'words',
+}: {
+  store: Store
+  id: string
+  run: RunState | undefined
+  badge?: 'words' | 'dot' | null
+}) {
   const queue = useQueuePlace(store, id)
   const count = useStore(store, (s) => readImage(s.doc.nodes[id])?.recipe?.count ?? 1)
   const step = useRunStep(store, id, run)
@@ -270,7 +296,8 @@ export function RunOverlay({ store, id, run, words = true }: { store: Store; id:
       {run?.state === 'running' && run.preview && (
         <img className="card2d-preview" src={previewUrl(id, run.preview)} alt="" draggable={false} />
       )}
-      {words && <RunBadge run={run} step={step} queue={queue} count={count} />}
+      {badge === 'words' && <RunBadge run={run} step={step} queue={queue} count={count} />}
+      {badge === 'dot' && <RunDot run={run} step={step} queue={queue} />}
       {(run?.state === 'running' || run?.state === 'queued') && (
         <span className="card2d-progress">
           <i style={{ width: `${run.state === 'running' && !waiting(run) ? Math.round(run.progress * 100) : 0}%` }} />
@@ -467,7 +494,7 @@ function PictureCardView(props: CardProps) {
               // A run's state takes the empty picture's place, and the prompt field below asks for a description.
               !busy && <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>
             )}
-            <RunOverlay store={store} id={id} run={run} words={titled} />
+            <RunOverlay store={store} id={id} run={run} badge={!titled ? null : tier === 'full' ? 'words' : 'dot'} />
             {!failed && count}
             {hovered && mayEdit && tier === 'full' && result && <LikeButton store={store} id={id} liked={liked} />}
             {/* Over the media's foot, not under it: placing and tidying keep room below a card for its control row

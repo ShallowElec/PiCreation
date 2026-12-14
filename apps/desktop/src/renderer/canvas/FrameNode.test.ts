@@ -1,10 +1,12 @@
 import type { NodeRecord } from '@picreation/core'
+import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { FRAME } from '@picreation/kernel/shared/frame'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { Store } from '../store'
 import { FrameNode, foldedSummary } from './FrameNode'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
@@ -47,14 +49,16 @@ it('a folded frame counts and shows every node it holds, a text and a picture no
 })
 
 it.each([
-  ['a page that may edit renames it from its name and resizes it by its handle', true, ['frame-name rename'], 1],
+  ['a page that may edit renames it in a field as asked and resizes it by its handle', true, ['frame-name rename'], 1],
   ['a page that may only look does neither', false, [], 0],
-])('a selected frame: %s', async (_, mayEdit, fields, handles) => {
+])('a selected frame: %s', (_, mayEdit, fields, handles) => {
   const f = { name: '画框 1', w: 400, h: 300, collapsed: false }
   const node: NodeRecord = { id: 'f', type: FRAME, position: { x: 0, y: 0 }, params: f }
   const box = { x: 0, y: 0, w: 400, h: 300 }
-  const page = mount(createElement(FrameNode, { node, f, box, selected: true, members: [], pulse: null, mayEdit }))
-  await page.fire('dblclick', 'frame-name')
+  // As a double-click on its name asks (usePointerGestures).
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  store.set({ renameNode: 'f' })
+  const page = mount(createElement(FrameNode, { node, f, box, selected: true, members: [], pulse: null, mayEdit, store }))
   expect({
     fields: page.tagged('input').map((a) => a.class),
     handles: page.tagged('span').filter((a) => a.class === 'frame-resize').length,

@@ -231,6 +231,24 @@ it.each([
   expect(view.camera.x - before).toBe(dx)
 })
 
+it('a selected card made taller, as a 9:16 picked for it makes it, brings the camera along until its foot shows again', () => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  let bottom = 300
+  const card = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 100, right: 420, top: 200, bottom }) }] }
+  const root = {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    querySelector: (selector: string) => (selector.startsWith('[data-node') ? card : null),
+  } as unknown as HTMLDivElement
+  const { view, reshape, item } = canvas(new Map(), { root })
+  frames(21)
+  const before = view.camera.y
+  bottom = 1000
+  reshape(item.rect.h * 2)
+  frames(21)
+  // The room ends 64 px above the window's foot (CARD_ROOM): the card's foot at 1000 comes up to 936.
+  expect(view.camera.y - before).toBe(-64)
+})
+
 it('a picture the editor shows at another shape, as a crop makes it, is framed again in the middle of the window', () => {
   const { view, modes, reshape, item } = canvas()
   act(() => void modes().enterEdit('p'))
