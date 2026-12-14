@@ -284,9 +284,9 @@ it('a crop’s 对调横竖 shows its name beside its icon, not only in its tip'
 })
 
 it.each([
-  ['has no known size', null, '对调横竖：尺寸未知'],
-  ['is square', { width: 1024, height: 1024, kind: 'image' as const }, '对调横竖：正方形不分横竖'],
-])('a crop’s 对调横竖 is greyed, and says why, while the picture %s', (_, input, tip) => {
+  ['has no known size', null, '不支持：尺寸未知'],
+  ['is square', { width: 1024, height: 1024, kind: 'image' as const }, '不支持：正方形不分横竖'],
+])('a crop’s 对调横竖 is greyed with its state, and says why, while the picture %s', (_, input, tip) => {
   const adjust = {
     plugin: 'p',
     kind: 'editSteps',
@@ -305,8 +305,8 @@ it.each([
       onChange={() => undefined}
     />,
   )
-  const swap = page.tagged('button').find((b) => b['aria-label']?.startsWith('对调横竖'))
-  expect([swap?.['data-tip'], 'disabled' in (swap ?? {})]).toEqual([tip, true])
+  const swap = page.tagged('button').find((b) => b.class?.includes('crop-turn'))
+  expect({ disabled: swap?.['aria-disabled'], tip: swap?.['data-tip'] }).toEqual({ disabled: 'true', tip })
 })
 
 it.each([

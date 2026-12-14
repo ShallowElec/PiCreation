@@ -5843,7 +5843,8 @@ input.frame-name {
   gap: 6px;
 }
 
-.crop-turn svg {
+/* Its own icon; the badge's, when it cannot be used, keeps the badge's size. */
+.crop-turn > svg {
   width: 14px;
   height: 14px;
 }

@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { Orientation } from '../icons'
+import { Unavailable } from '../ui/labels'
 import { Choice } from './controls'
 
 export type Crop = { x: number; y: number; w: number; h: number }
@@ -294,16 +295,17 @@ export function CropRatios({
           if (input && ratio !== null) cut(ratio)
         }}
       />
-      <button
-        className="chip crop-turn"
-        aria-label={why ? `对调横竖：${why}` : '对调横竖'}
-        {...(why ? { 'data-tip': `对调横竖：${why}` } : {})}
-        disabled={why !== undefined}
-        onClick={() => cut(1 / shape)}
-      >
-        <Orientation />
-        对调横竖
-      </button>
+      {why ? (
+        <Unavailable look="chip crop-turn" reason="unsupported" why={why}>
+          <Orientation />
+          对调横竖
+        </Unavailable>
+      ) : (
+        <button className="chip crop-turn" onClick={() => cut(1 / shape)}>
+          <Orientation />
+          对调横竖
+        </button>
+      )}
     </div>
   )
 }
