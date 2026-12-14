@@ -90,6 +90,15 @@ const named: Partial<Record<Capability, string>> = CAPABILITY_NAMES
 export const capabilityName = (c: Capability): string | undefined => named[c]
 
 /** A moment as people in China write it: 2026/12/2 19:37:10. */
+/**
+ * The machine whose engines 引擎与平台 lists and whose GPU a run without another place runs on, and that GPU: on a
+ * server's page, the server.
+ */
+export const OWN_MACHINE = {
+  here: { name: '本机', gpu: '这台电脑的显卡' },
+  server: { name: '服务器', gpu: '服务器的显卡' },
+} as const
+
 export const dateTime = (time: number | string): string => new Date(time).toLocaleString('zh-CN', { hour12: false })
 
 /**

@@ -9,7 +9,16 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
-import { currentResult, kindOf, money, readImage, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
+import {
+  currentResult,
+  kindOf,
+  money,
+  readImage,
+  remakesSame,
+  shownResult,
+  stillOf,
+  type ImageParams,
+} from '@picreation/kernel/shared/image'
 import {
   chain,
   failedStep,
@@ -453,6 +462,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
   const kinds = useEditSteps(store)
   const backend = useStore(store, (s) => s.backend)
   const run = useStore(store, (s) => s.runs.get(id))
+  const same = useStore(store, (s) => remakesSame(s.doc, id))
   const { checks, problem } = useStepChecks(store, id, p, kinds)
   const { links } = frames(p)
   const link = links.find((l) => l.step.id === step)
@@ -467,7 +477,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       input={inputSize(links, checks, step)}
       runTo={runTo(links, checks, step, run)}
       running={runningStep(links, run) === step ? run : undefined}
-      queued={queuedSteps(links, run).has(step)}
+      queued={queuedSteps(links, run, same).has(step)}
       unmade={!link.in && toolOf(kinds, link.step.kind) !== null}
       media={mediaOf(p)}
       check={checks.get(step)}
@@ -550,11 +560,12 @@ export function StepList({ store, id, open }: { store: Store; id: string; open: 
 function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImageParams; open: ((step: string) => void) | undefined }) {
   const backend = useStore(store, (s) => s.backend)
   const run = useStore(store, (s) => s.runs.get(id))
+  const same = useStore(store, (s) => remakesSame(s.doc, id))
   const kinds = useEditSteps(store)
   const { checks } = useStepChecks(store, id, p, kinds)
   const { links } = frames(p)
   const running = runningStep(links, run)
-  const queued = queuedSteps(links, run)
+  const queued = queuedSteps(links, run, same)
   const failed = failedStep(links, run)
   const { offered, unable } = addable(p, kinds, backend)
   const change = (steps: Step[] | null) => steps && setSteps(store, id, steps)
@@ -742,12 +753,13 @@ function Timeline({
   const kinds = useEditSteps(store)
   const backend = useStore(store, (s) => s.backend)
   const inHand = useStore(store, (s) => s.tool === 'edit')
+  const same = useStore(store, (s) => remakesSame(s.doc, id))
   const { checks, problem } = useStepChecks(store, id, p, kinds)
   const { base, links } = frames(p)
   const stale = staleSteps(links)
   const busy = isBusy(run)
   const running = runningStep(links, run)
-  const queued = queuedSteps(links, run)
+  const queued = queuedSteps(links, run, same)
   const failed = failedStep(links, run)
   const runnable = runnableSteps(stale, checks)
   const runLabel = `运行 ${runnable.count} 个步骤`

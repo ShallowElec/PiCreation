@@ -168,6 +168,8 @@ export interface FailedStep {
   call: StepCallRecord
 }
 
+export const failedStepSchema = z.object({ id: z.string(), input: z.string(), call: callSchema }) satisfies z.ZodType<FailedStep>
+
 /**
  * The step of `links` that a run of them stopped on (`failed`), while nothing it depends on has changed: it is the first
  * out of date, as the steps before it were stored as they were made, and still reads the picture it read with the call

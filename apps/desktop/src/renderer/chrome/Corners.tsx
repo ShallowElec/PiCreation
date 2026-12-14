@@ -26,8 +26,8 @@ import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
-import { madeCount, phaseOf, waiting } from '../canvas/RecipeBar'
-import { useRunStep } from '../canvas/hooks/useCheck'
+import { madeCount, phaseOf, useQueuePlace, waiting } from '../canvas/RecipeBar'
+import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { stayed } from '../modal'
@@ -41,7 +41,7 @@ import { dismiss, hold, keep, useToasts } from '../toast'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
-import { comingText, queueText } from './queue'
+import { comingText, laneName, queueText } from './queue'
 import { ServerStatus } from './ServerStatus'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
@@ -116,7 +116,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const shown = [...runs.values()].filter((r) => doc.nodes[r.node])
   const active = shown.filter((r) => r.state !== 'failed').length
   const running = shown.filter((r) => r.state === 'running').length
-  const failed = shown.filter((r) => r.state === 'failed').length
+  // A run the app was closed on did not fail, so it does not turn the star red.
+  const failed = shown.filter((r) => r.state === 'failed' && !r.interrupted).length
   const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair))
   const starName = '页面'
@@ -575,34 +576,55 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
 
 /**
  * One run in the queue: its picture, what it does, as its card says it (`phaseOf`), how many pictures it makes, what it
- * costs, and the action that ends it.
+ * costs, where it runs and its place in that place's queue, and the action that ends it. A failure says it as the card
+ * does, naming the edit step it stopped on (`useFailure`); one on a step that still cannot run offers 编辑 on that step
+ * in place of 重试, which would stop on it again.
  */
 function QueueRow({ store, run: r, mayRun, show }: { store: Store; run: RunState; mayRun: boolean; show(id: string): void }) {
   const p = readImage(useStore(store, (s) => s.doc.nodes[r.node]))
   const step = useRunStep(store, r.node, r)
-  const count = madeCount(r, step, p?.recipe?.count ?? 1)
+  const failure = useFailure(store, r.node, r)
+  const queue = useQueuePlace(store, r.node)
+  const place = laneName(
+    r,
+    useStore(store, (s) => s.backend),
+    useStore(store, (s) => s.machines?.machines),
+    useStore(store, (s) => s.server !== undefined),
+  )
+  const count = madeCount(r, p?.recipe?.count ?? 1)
   const text =
     r.state === 'failed'
-      ? r.message
+      ? (failure?.line ?? r.message)
       : r.state === 'running' && !waiting(r)
         ? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`
         : '排队中'
+  const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
+  const retry = r.state === 'failed' && !(stopped !== undefined && (failure?.stuck || failure?.checking))
+  // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
+  const bad = r.state === 'failed' && !r.interrupted
   return (
     <div className="run">
       <button className="link" onClick={() => show(r.node)}>
         {p?.name ?? '?'}
       </button>
-      <span className={r.state === 'failed' ? 'run-state bad' : 'run-state quiet'}>
+      <span className={bad ? 'run-state bad' : 'run-state quiet'}>
         {count !== undefined && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
-        {r.state === 'failed' && <Status tone="danger">失败</Status>}
+        {bad && <Status tone="danger">失败</Status>}
         {text}
+        {r.state === 'queued' && queue && <Chip tip={`排队位置：${queue.position}`}>第 {queue.position} 位</Chip>}
+        {place && <Chip tip={`运行于：${place}`}>{place}</Chip>}
         {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
       </span>
       {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}
       {mayRun && (
         <span className="run-actions">
-          {r.state === 'failed' && (
-            <icon.IconButton label="重试" small onClick={() => void act.run(store, [r.node])}>
+          {stopped !== undefined && (
+            <icon.IconButton label="编辑" small onClick={() => store.set({ editNode: { node: r.node, step: stopped } })}>
+              <icon.Pencil />
+            </icon.IconButton>
+          )}
+          {retry && (
+            <icon.IconButton label={bad ? '重试' : '重新生成'} small onClick={() => void act.run(store, [r.node])}>
               <icon.Again />
             </icon.IconButton>
           )}

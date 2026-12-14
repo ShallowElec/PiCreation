@@ -1,16 +1,18 @@
 /**
  * The runs of a project that make something, kept on disk while they last so that a restart picks them up: each with
  * its job as it was queued, the results of the requests already finished (stored in the project), the request it is
- * on, and the state the backend handed over for it once a provider took it. Kept in the data folder, one file per
- * project: it is the app's state, not part of the project.
+ * on, whether it started, and the state the backend handed over for it once a provider took it. With them, the
+ * project's failed runs (`RunQueue.failures`), so a picture whose run failed still says why after a restart. Kept in
+ * the data folder, one file per project: it is the app's state, not part of the project.
  */
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import type { JobState } from '@picreation/plugin-api'
 import type { Job } from './backend'
 import { writeAtomic } from './project'
-import { originSchema, type RunOrigin } from './runs'
+import { originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
+import { failedStepSchema } from './shared/steps'
 
 export interface KeptRun {
   job: Job
@@ -19,6 +21,8 @@ export interface KeptRun {
   index: number
   state?: JobState
   origin?: RunOrigin
+  /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
+  sent?: true
 }
 
 const keptSchema = z.object({
@@ -27,17 +31,32 @@ const keptSchema = z.object({
   index: z.int().min(0),
   state: z.json().optional(),
   origin: originSchema.optional(),
+  sent: z.literal(true).optional(),
 })
+
+const failedSchema = z.object({
+  node: z.string(),
+  kind: z.enum(['generate', 'steps']),
+  message: z.string(),
+  step: failedStepSchema.optional(),
+  from: z.json().optional(),
+  interrupted: z.literal(true).optional(),
+}) satisfies z.ZodType<FailedRun>
+
+/** An entry of the file: a run, or a failure, which is told by its one key. */
+const entrySchema = z.union([keptSchema, z.object({ failed: failedSchema })])
 
 export class KeptRuns {
   readonly #file: string
   /** By node: a node runs one thing at a time. */
   readonly #runs: Map<string, KeptRun>
+  #failures: FailedRun[]
   #saving: Promise<void> = Promise.resolve()
 
-  private constructor(file: string, runs: KeptRun[]) {
+  private constructor(file: string, runs: KeptRun[], failures: FailedRun[]) {
     this.#file = file
     this.#runs = new Map(runs.map((r) => [r.job.node, r]))
+    this.#failures = failures
   }
 
   /**
@@ -55,23 +74,37 @@ export class KeptRuns {
       entries = JSON.parse(text)
     } catch (error) {
       damaged(error)
-      return new KeptRuns(file, [])
+      return new KeptRuns(file, [], [])
     }
     if (!Array.isArray(entries)) {
       damaged(new Error(`${file} holds no list of runs`))
-      return new KeptRuns(file, [])
+      return new KeptRuns(file, [], [])
     }
     const runs: KeptRun[] = []
+    const failures: FailedRun[] = []
     for (const entry of entries) {
-      const run = keptSchema.safeParse(entry)
-      if (run.success) runs.push(run.data)
-      else damaged(run.error)
+      const read = entrySchema.safeParse(entry)
+      if (!read.success) damaged(read.error)
+      else if ('failed' in read.data) failures.push(read.data.failed)
+      else runs.push(read.data)
     }
-    return new KeptRuns(file, runs)
+    return new KeptRuns(file, runs, failures)
   }
 
   list(): KeptRun[] {
     return [...this.#runs.values()]
+  }
+
+  /** The failed runs, as `fail` was last given them. */
+  failures(): FailedRun[] {
+    return this.#failures
+  }
+
+  /** Keeps `failures` in place of the failed runs kept; the file is written only when they changed. */
+  fail(failures: FailedRun[]): Promise<void> {
+    if (JSON.stringify(failures) === JSON.stringify(this.#failures)) return this.#saving
+    this.#failures = failures
+    return this.#save()
   }
 
   /** Keeps a node's run as it is now. */
@@ -94,7 +127,7 @@ export class KeptRuns {
 
   /** Saves one after another, so an older list never lands after a newer one. */
   #save(): Promise<void> {
-    const data = JSON.stringify(this.list())
+    const data = JSON.stringify([...this.list(), ...this.#failures.map((failed) => ({ failed }))])
     const saved = this.#saving.then(() => writeAtomic(this.#file, data))
     this.#saving = saved.catch(() => undefined)
     return saved

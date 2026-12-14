@@ -26,7 +26,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { QUALITY_LEVEL_IDS, unmappedTier } from '@picreation/plugin-api/quality'
-import { outsideDefinition, refusedKey, unreachable } from '@picreation/provider-kit'
+import { outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
@@ -111,7 +111,10 @@ export type RunProgress = Omit<Progress, 'fraction'> & {
   fraction: number
   vram?: Vram
   machine?: string
-  step?: { index: number; count: number }
+  /** `base`: the run made the picture before it came to its edit steps, which counts as the first of its passes. */
+  step?: { index: number; count: number; base?: true }
+  /** It has taken longer than the model usually does, so no time left is known (`estimated`). */
+  overdue?: true
 }
 
 /** The memory in use on the GPU a run uses, and all it has. */
@@ -399,6 +402,8 @@ function redacted(value: unknown, secrets: string[], keep: ReadonlySet<string>):
 const START_WAIT_MS = 20_000
 /** An estimate stops short of done: a run that takes longer than usual should not sit at 100 %. */
 const ESTIMATE_CAP = 0.95
+/** How often, in ms, the estimated progress of a run whose backend tells none moves on. */
+const TICK_MS = 1000
 
 /**
  * Progress for a request that reports none of its own share: estimated from the time since it started against how
@@ -407,11 +412,11 @@ const ESTIMATE_CAP = 0.95
 export function estimated(p: Progress, elapsedSeconds: number, typicalSeconds: number | undefined, last: number): RunProgress {
   if (p.fraction !== undefined) return { ...p, fraction: p.fraction }
   if (!typicalSeconds) return { ...p, fraction: last }
-  return {
-    ...p,
-    fraction: Math.max(last, Math.min(ESTIMATE_CAP, elapsedSeconds / typicalSeconds)),
-    ...(p.etaSeconds === undefined ? { etaSeconds: Math.max(0, typicalSeconds - elapsedSeconds) } : {}),
-  }
+  const fraction = Math.max(last, Math.min(ESTIMATE_CAP, elapsedSeconds / typicalSeconds))
+  if (p.etaSeconds !== undefined) return { ...p, fraction }
+  // Past the usual time, the time left would read as nearly done for as long as the run takes; it says it is late.
+  if (elapsedSeconds >= typicalSeconds) return { ...p, fraction, overdue: true }
+  return { ...p, fraction, etaSeconds: typicalSeconds - elapsedSeconds }
 }
 
 /**
@@ -1679,29 +1684,42 @@ export class Backends {
         let last = 0
         const state = i === hooks.from?.index ? hooks.from.state : undefined
         let kept = state
-        const made = await this.#request(backend, calls, request, {
-          credentials,
-          signal,
-          ...(state === undefined ? {} : { state }),
-          resumes: true,
-          ...(hooks.account ? { account: hooks.account } : {}),
-          submitted: (s) => {
-            kept = s
-            hooks.submitted(i, s)
-          },
-          progress: ({ preview: rewritten, ...p }) => {
-            const elapsed = (Date.now() - started) / 1000
-            const now = estimated(p, elapsed, typical, last)
-            last = Math.max(0, Math.min(1, now.fraction))
-            hooks.progress(wholeRun(now, elapsed, i, count))
-            // Read at once, before the next preview replaces the file. A preview that cannot be read is only a missed
-            // look at the picture so far; the run goes on.
-            if (rewritten)
-              readFile(request.preview).then(hooks.preview, (error: unknown) =>
-                console.warn(`[runs] could not read a preview: ${String(error)}`),
-              )
-          },
-        })
+        let said: Progress = {}
+        const show = (p: Progress) => {
+          const elapsed = (Date.now() - started) / 1000
+          const now = estimated(p, elapsed, typical, last)
+          last = Math.max(0, Math.min(1, now.fraction))
+          hooks.progress(wholeRun(now, elapsed, i, count))
+        }
+        // A backend that tells nothing while it works, as a platform's one call that answers with the picture, would
+        // leave the share and the time left as its last word put them; the time since then moves them on.
+        const ticking = typical === undefined ? undefined : setInterval(() => said.fraction === undefined && show(said), TICK_MS).unref()
+        let made: Made
+        try {
+          made = await this.#request(backend, calls, request, {
+            credentials,
+            signal,
+            ...(state === undefined ? {} : { state }),
+            resumes: true,
+            ...(hooks.account ? { account: hooks.account } : {}),
+            submitted: (s) => {
+              kept = s
+              hooks.submitted(i, s)
+            },
+            progress: ({ preview: rewritten, ...p }) => {
+              said = p
+              show(p)
+              // Read at once, before the next preview replaces the file. A preview that cannot be read is only a missed
+              // look at the picture so far; the run goes on.
+              if (rewritten)
+                readFile(request.preview).then(hooks.preview, (error: unknown) =>
+                  console.warn(`[runs] could not read a preview: ${String(error)}`),
+                )
+            },
+          })
+        } finally {
+          clearInterval(ticking)
+        }
         const seed = made.seed ?? request.seed ?? undefined
         await hooks.made(i, { ...validOutputs(made, dir), ...(seed === undefined ? {} : { seed }) })
         // Only once the project has it: a store that fails leaves the request to be picked up again.
@@ -1775,6 +1793,8 @@ export class Backends {
       if (record && !call.signal.aborted && !outsideDefinition(message)) record(masked(message, Object.values(call.credentials)))
       // The run's failure shows on the canvas, away from where the key is: the page links the place it names.
       if (refusedKey(message)) throw new Error(`${message}：在「引擎与平台」中检查`, { cause: error })
+      // Which platform did not answer, as a run on one of several platforms may be on any of them.
+      if (stalled(message) && declared) throw new Error(message.replace(/^平台/, `「${declared.name}」`), { cause: error })
       throw error
     }
   }

@@ -70,6 +70,8 @@ import { KernelError } from './shared/rpc'
 
 /** Sound has no picture; it shows as a strip of this size. */
 const SOUND_STRIP = { width: 1024, height: 256 }
+/** What a run the app closed on in the middle of a request says after the next start (`Session.resume`). */
+const INTERRUPTED = '已中断：应用关闭时还在生成'
 
 /** What each command does to the project, by id; the field types only name undo steps, so none are needed here. */
 const EFFECTS = new Map<string, Effect>([...builtinCommands, ...appCommands(() => undefined)].map((c) => [c.id, c.effect]))
@@ -264,6 +266,7 @@ export class Session {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
         this.#kept.forget((node) => live.has(node)).catch(events.error)
+        this.#kept.fail(this.runs.failures()).catch(events.error)
         for (const node of this.#charged.keys()) if (!live.has(node)) this.#charged.delete(node)
         report(runs)
       }),
@@ -670,9 +673,27 @@ export class Session {
     for (const { node } of this.runs.states()) if (this.runs.origin(node)?.account === account) this.runs.cancel(node)
   }
 
-  /** Queues the runs kept from before, to finish what they started. */
+  /**
+   * Queues the runs kept from before, to finish what they started, and lists the failures kept from before again. A run
+   * that had sent a request nothing can find again, as the backend handed over no state for it, is not sent again, which
+   * a platform may charge for twice: it keeps the pictures it made, which were charged as they came, and shows as
+   * interrupted, for the person to run again, unless it had made them all.
+   */
   resume(): void {
+    // Read first: each change to the runs below keeps the failures the queue has, which are none yet.
+    const failures = this.#kept.failures()
     for (const kept of this.#kept.list()) {
+      if (kept.sent && kept.state === undefined) {
+        const { node } = kept.job
+        if (kept.results.length) this.#done(kept, new AbortController().signal)
+        this.#kept.forget((n) => n !== node).catch(this.#keepError)
+        // Every request was made, so its picture is whole: what was cut off came after, its edit steps, which stay out of
+        // date for the card's generate button to run. Making the picture again would spend its time and money twice.
+        if (kept.index >= kept.job.recipe.count) continue
+        // Listed until the picture runs again, whatever changed since: it tells what became of the run that was sent.
+        if (this.bus.document.nodes[node]) this.runs.restore({ node, kind: 'generate', message: INTERRUPTED, interrupted: true })
+        continue
+      }
       // What it made before the restart was charged as it was stored.
       this.#charged.set(
         kept.job.node,
@@ -684,6 +705,7 @@ export class Session {
       this.runs.add(node, run, this.#generationLane(node, recipe.model, kept.origin), kept.origin, madeFrom(recipe, inputs))
       this.#price(kept, run)
     }
+    for (const failed of failures) if (this.bus.document.nodes[failed.node]) this.runs.restore(failed)
   }
 
   /**
@@ -794,6 +816,8 @@ export class Session {
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
       let since = performance.now()
+      kept = { ...kept, sent: true }
+      this.#keep(kept)
       const account = originAccount(kept.origin)
       await this.#runner.generate(forRun(kept), {
         signal,
@@ -809,7 +833,7 @@ export class Session {
           const results = await this.#store(forRun(kept), made, Date.now(), Math.round(performance.now() - since))
           since = performance.now()
           const { job, origin } = kept
-          kept = { job, results: [...kept.results, ...results], index: index + 1, ...(origin ? { origin } : {}) }
+          kept = { job, results: [...kept.results, ...results], index: index + 1, ...(origin ? { origin } : {}), sent: true }
           this.#keep(kept)
           // Charged as it is kept, so a restart that picks the run up neither charges these results again nor misses them.
           this.#charge(origin, '生成', job.node, made.cost ? [made.cost] : [])
@@ -822,7 +846,9 @@ export class Session {
       // Sound has no edit steps, and a picture with none on has nothing more to run.
       if (typeof chain === 'string' || !chain.steps.length) return
       const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
-      await this.#runChain(kept.job.node, kept.origin, chain, unpaid(weighed, paid), signal, progress)
+      // The picture it made was the run's first pass, which its progress through the steps counts.
+      const counted: typeof progress = (p) => progress(p.step ? { ...p, step: { ...p.step, base: true } } : p)
+      await this.#runChain(kept.job.node, kept.origin, chain, unpaid(weighed, paid), signal, counted)
     }
     return run
   }
@@ -1100,7 +1126,15 @@ export class Session {
   #done({ job, results, origin }: KeptRun, signal: AbortSignal): boolean {
     const p = readImage(this.bus.document.nodes[job.node])
     if (signal.aborted || this.#closed || !p) return false
-    this.#system(job.node, { results: [...p.results, ...results], current: p.results.length })
+    // A picture the same as one the node has, as a fixed seed makes again, is that one: shown, but not listed twice.
+    const listed = [...p.results]
+    let current: number | undefined
+    for (const result of results) {
+      let at = listed.findIndex((r) => r.asset === result.asset)
+      if (at < 0) at = listed.push(result) - 1
+      current ??= at
+    }
+    this.#system(job.node, { results: listed, current: current ?? p.current })
     // The node has the results now, and the run may go on to its edit steps: a restart meanwhile must not add them again.
     this.#kept.forget((node) => node !== job.node).catch(this.#keepError)
     if (origin?.turn !== undefined) this.#generated.set(origin.turn, this.generated(origin.turn) + results.length)

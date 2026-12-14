@@ -196,7 +196,8 @@ export type RunState =
   | { node: string; state: 'queued'; kind: RunKind; cost?: Cost; lane?: RunLane; held?: true }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `step` is, for a run of edit steps, the one under way,
-   * counting from 0, of the `count` the run goes through. `preview` counts the previews so far; the newest is at
+   * counting from 0, of the `count` the run goes through, with `base` when the run made the picture before them, which is
+   * its first pass. `overdue` says it has taken longer than its model usually does, so it tells no time left. `preview` counts the previews so far; the newest is at
    * `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
    * `machine` the remote machine a run is on, by id, which pages tell from its state while the connection is lost.
    * `lane` is as for a queued run.
@@ -207,8 +208,9 @@ export type RunState =
       kind: RunKind
       progress: number
       phase?: string
-      step?: { index: number; count: number }
+      step?: { index: number; count: number; base?: true }
       etaSeconds?: number
+      overdue?: true
       preview?: number
       cost?: Cost
       vram?: { usedBytes: number; totalBytes: number }
@@ -220,6 +222,8 @@ export type RunState =
    * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
    * `machine` is the person's to do on that machine's card, which the page opens instead. `step` is the edit step a
    * run of steps stopped on; none when it stopped before reaching one, such as on a picture with nothing to edit.
+   * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
+   * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry.
    */
   | {
       node: string
@@ -228,6 +232,7 @@ export type RunState =
       message: string
       fixes?: { label: string; machine?: string }[]
       step?: FailedStep
+      interrupted?: true
     }
 
 /**
