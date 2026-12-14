@@ -954,7 +954,11 @@ describe("a server's members and their devices", () => {
     const answer = await sitesCall(url, token, 'siteRules')
     const heard = (await answer.json()) as { url: string; headers: Record<string, string> }
     expect([answer.headers.get('access-control-allow-origin'), heard.url]).toEqual([EXTENSION, `${home}rpc/siteRules`])
-    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ account: { id: await ownerId() }, scopes: ['sites'] })
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({
+      account: { id: await ownerId() },
+      scopes: ['sites'],
+      serverOwner: true,
+    })
     expect((await get(url, '/', `picreation=${token}`)).status).toBe(401)
   })
 
@@ -1261,7 +1265,10 @@ describe('disabling and deleting a member', () => {
     const { url, owner, cookie, id } = await withMember()
     const { token } = await extension(url, cookie)
     const heard = (await (await sitesCall(url, token, 'downloadModel')).json()) as { headers: Record<string, string> }
-    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ account: { id, name: '小红' }, scopes: ['sites'] })
+    const person: unknown = JSON.parse(heard.headers['x-picreation-principal']!)
+    expect(person).toMatchObject({ account: { id, name: '小红' }, scopes: ['sites'] })
+    // Which the owner's alone is, whose download starts at once.
+    expect(person).not.toHaveProperty('serverOwner')
     await callGateway(url, owner, 'members.disable', id)
     expect((await sitesCall(url, token, 'downloadModel')).status).toBe(401)
   })

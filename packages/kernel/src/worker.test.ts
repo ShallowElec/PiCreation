@@ -1190,42 +1190,52 @@ it('asks the owner’s page before approving a member’s download of a file tha
   await worker.dispatch('cancelDownload', [id], {})
 })
 
-it('reads a site’s model page for a member’s page, and sends their download of it to the server’s worker as a request, with no download started', async () => {
-  const site = {
-    schemaVersion: 1,
-    id: 'hub',
-    name: 'Hub',
-    home: 'https://hub.example/',
-    hosts: ['hub.example'],
-    pages: [
-      {
-        id: 'model',
-        match: { hostname: 'hub.example', pathname: '/m/:id' },
-        requests: { model: { url: 'https://hub.example/api/{{params.id}}' } },
-        offer: {
-          card: { name: '{{model.name}}' },
-          files: { each: 'model.files[]', as: 'f', name: '{{f}}', path: '{{params.id}}/{{f}}', url: 'https://hub.example/files/{{f}}' },
-        },
+/**
+ * Site `hub` of plugin `test.hub`, whose page `https://hub.example/m/<id>` offers the model 像素 with its file
+ * `pixel.safetensors`, served from a port nothing listens on, so a download started fails at once, on this machine.
+ */
+const HUB = {
+  schemaVersion: 1,
+  id: 'hub',
+  name: 'Hub',
+  home: 'https://hub.example/',
+  hosts: ['hub.example', '127.0.0.1'],
+  pages: [
+    {
+      id: 'model',
+      match: { hostname: 'hub.example', pathname: '/m/:id' },
+      requests: { model: { url: 'https://hub.example/api/{{params.id}}' } },
+      offer: {
+        card: { name: '{{model.name}}' },
+        files: { each: 'model.files[]', as: 'f', name: '{{f}}', path: '{{params.id}}/{{f}}', url: 'https://127.0.0.1:1/files/{{f}}' },
       },
-    ],
+    },
+  ],
+}
+
+/** Installs `HUB` on the server as the owner, reads its model page and downloads the file as `as`, then removes it. */
+async function hubDownload(kernel: Kernel, as: Principal): Promise<ModelDownloadResult> {
+  const archive = await pluginArchive('test.hub', '1.0.0', { sites: ['sites/hub.json'] }, { 'sites/hub.json': JSON.stringify(HUB) })
+  const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+  await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+  try {
+    const answers = { model: { status: 200, body: { name: '像素', files: ['pixel.safetensors'] } } }
+    const { offer } = await vi.waitFor(async () => {
+      const next = (await kernel.dispatch('siteStep', ['hub', 'https://hub.example/m/1', answers], { principal: as })) as SiteStep
+      if (!('offer' in next)) throw new Error('no offer yet')
+      return next
+    })
+    const files = [offer.files[0]!.id]
+    return (await kernel.dispatch('downloadModel', [{ offer: offer.id, files }], { principal: as })) as ModelDownloadResult
+  } finally {
+    await kernel.dispatch('removePlugin', ['test.hub'], { principal: OWNER_PAGE })
   }
-  const archive = await pluginArchive('test.hub', '1.0.0', { sites: ['sites/hub.json'] }, { 'sites/hub.json': JSON.stringify(site) })
+}
+
+it('reads a site’s model page for a member’s page, and sends their download of it to the server’s worker as a request, with no download started', async () => {
   await onServer(
     async (kernel) => {
-      const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
-      await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
-      const answers = { model: { status: 200, body: { name: '像素', files: ['pixel.safetensors'] } } }
-      const step = await vi.waitFor(async () => {
-        const next = (await kernel.dispatch('siteStep', ['hub', 'https://hub.example/m/1', answers], {
-          principal: MEMBER_PAGE,
-        })) as SiteStep
-        if (!('offer' in next)) throw new Error('no offer yet')
-        return next
-      })
-      const { offer } = step
-      const result = (await kernel.dispatch('downloadModel', [{ offer: offer.id, files: [offer.files[0]!.id] }], {
-        principal: MEMBER_PAGE,
-      })) as ModelDownloadResult
+      const result = await hubDownload(kernel, MEMBER_PAGE)
       expect(result).toMatchObject({ queued: [], requested: [expect.any(String)] })
       const [id] = result.requested ?? []
       expect(await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).toEqual([
@@ -1233,6 +1243,36 @@ it('reads a site’s model page for a member’s page, and sends their download 
       ])
       expect(await queued()).not.toContain(id)
       await call(TOKEN, 'cancelAccount', 'm')
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
+})
+
+/** A browser extension paired to `page`'s person, as the gateway names it: `sites` alone, and whether it is the owner's. */
+const extensionOf = (page: Principal, serverOwner: boolean): Principal => ({
+  ...page,
+  scopes: ['sites'],
+  device: { id: `${page.id}-ext`, name: '扩展', kind: 'extension' },
+  ...(serverOwner ? { serverOwner: true } : {}),
+})
+
+it.each([
+  // The owner's own, which they would otherwise have to approve themselves.
+  ['the owner’s', extensionOf(OWNER_PAGE, true), { started: true, requests: 0 }],
+  ['a member’s', extensionOf(MEMBER_PAGE, false), { started: false, requests: 1 }],
+])('starts a download from %s browser extension at once only when it is the owner’s', async (_, as, expected) => {
+  await onServer(
+    async (kernel) => {
+      const result = await hubDownload(kernel, as)
+      try {
+        const [id] = result.queued
+        const started = id !== undefined && (await queued()).includes(id)
+        const requests = (await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).length
+        expect({ started, requests }).toEqual(expected)
+      } finally {
+        for (const id of result.queued) await worker.dispatch('cancelDownload', [id], {})
+        await call(TOKEN, 'cancelAccount', as.account)
+      }
     },
     [join(dir, 'data', 'installed-plugins')],
   )

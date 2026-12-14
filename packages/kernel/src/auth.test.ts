@@ -129,6 +129,21 @@ it.each([
   expect(principalFor(header, caller, dir).scopes).toEqual(given)
 })
 
+it.each([
+  ['with admin', ['view', 'admin'], true],
+  ['without admin', ['view', 'edit', 'run'], undefined],
+] as const)('takes a gateway’s word that its person is the server’s owner only from a caller %s', (_, holds, kept) => {
+  const caller = { id: 'c', name: 'c', kind: 'owner' as const, scopes: [...holds], createdAt: 0, expiresAt: null }
+  const header = JSON.stringify({
+    device: { id: 'd', name: 'd', kind: 'extension' },
+    account: { id: 'a', name: 'a' },
+    scopes: ['sites'],
+    root: join(dir, 'a'),
+    serverOwner: true,
+  })
+  expect(principalFor(header, caller, dir).serverOwner).toBe(kept)
+})
+
 it("names an agent a gateway names by its token, and what it does by its person's name", () => {
   const caller = {
     id: 'c',

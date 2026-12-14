@@ -25,6 +25,8 @@ export interface Person {
   granted?: string[]
   /** The name of the project's owner, when the project is not theirs but shared with them. */
   projectOwner?: string
+  /** That the account is the server owner's, said for their browser extension, which holds `sites` alone. */
+  serverOwner?: true
 }
 
 /**

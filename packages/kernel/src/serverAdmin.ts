@@ -11,6 +11,7 @@ import { basename, join } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
+import type { DownloadRequest } from '@picreation/plugin-api'
 import { accountOf, requireScope } from './auth'
 import { Unreachable, WorkerClient } from './machines/client'
 import { CALLS, type CredentialInfo, type Events, type Session } from './shared/api'
@@ -100,6 +101,20 @@ export class ServerAdmin {
   async call(name: string, args: unknown[], principal: Principal | undefined): Promise<unknown> {
     // Never the admin's token for anyone else, whatever a caller of this got wrong.
     requireScope(principal, 'admin')
+    return this.#call(name, args)
+  }
+
+  /**
+   * Starts `request` on the worker as the owner's own download, answering its id, null when the worker holds the file:
+   * for an owner's page, and for their browser extension, which holds `sites` alone, never `admin`, but downloads as
+   * them (`serverOwner`). This is the one call of the admin's that extension makes.
+   */
+  async ownersDownload(request: DownloadRequest, principal: Principal | undefined): Promise<string | null> {
+    if (!principal?.serverOwner) requireScope(principal, 'admin')
+    return (await this.#call('downloadsStart', [request])) as string | null
+  }
+
+  async #call(name: string, args: unknown[]): Promise<unknown> {
     try {
       return await this.#client().call(name, args)
     } catch (error) {

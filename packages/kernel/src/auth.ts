@@ -108,7 +108,7 @@ export const originOf = (principal: Principal | undefined): RunOrigin => ({
 
 /**
  * The header a gateway in front of the kernel names the person a request is for in, as JSON
- * `{ device: { id, name, kind }, account: { id, name }, scopes, root, granted?, projectOwner? }` in ASCII, any other character written as a `\u` escape: a
+ * `{ device: { id, name, kind }, account: { id, name }, scopes, root, granted?, projectOwner?, serverOwner? }` in ASCII, any other character written as a `\u` escape: a
  * header carries bytes, which Node reads as Latin-1, so a name sent as UTF-8 would arrive garbled. An external agent
  * acting for a person with a token of theirs is `{ agent: { id, name }, account, scopes, root, limits?, expiresAt }`
  * instead. `serve` heeds it only when told to, and only from the launch token's holder, which the gateway calls as.
@@ -125,6 +125,7 @@ const personSchema = z.object({
   root: folder,
   granted: z.array(folder).optional(),
   projectOwner: z.string().optional(),
+  serverOwner: z.literal(true).optional(),
 })
 const agentSchema = z.object({
   agent: z.object({ id: z.string().min(1), name: z.string() }),
@@ -140,9 +141,9 @@ const gatewaySchema = z.union([personSchema, agentSchema])
 /**
  * The person `header` names, acting with what both they and `caller`, the launch token's holder, may do: a gateway
  * cannot hand out more than it holds. `sites`, the browser extension's, is in no role, but each call it opens is open to
- * `admin` or `view` as well, so a caller with `admin` may hand it out. Their steps are `user:<account id>`, the same from each of their devices. Their
- * folder must be `<people>/<account id>`, beside which their vault is kept (`peopleVaults`): a header naming any other
- * would let one person's page reach another's keys. The account `owner` is the kernel's own, so it is refused too.
+ * `admin` or `view` as well, so a caller with `admin` may hand it out, as it may `serverOwner`. Their steps are
+ * `user:<account id>`, the same from each of their devices. Their folder must be `<people>/<account id>`, beside which
+ * their vault is kept (`peopleVaults`): a header naming any other would let one person's page reach another's keys. The account `owner` is the kernel's own, so it is refused too.
  *
  * An agent the header names is held as the token it acts with, so its allowance and questions are that token's, and as
  * its person's account, so what it spends is theirs, put down to their name (`accountName`), not the token's.
@@ -179,7 +180,7 @@ export function principalFor(header: string, caller: Principal, people: string):
       createdAt: Date.now(),
       expiresAt: named.expiresAt,
     }
-  const { device, scopes, granted, projectOwner } = named
+  const { device, scopes, granted, projectOwner, serverOwner } = named
   return {
     id: account.id,
     name: account.name,
@@ -189,6 +190,8 @@ export function principalFor(header: string, caller: Principal, people: string):
     root,
     ...(granted ? { granted } : {}),
     ...(projectOwner === undefined ? {} : { projectOwner }),
+    // Downloading as the server's owner is the machine's to grant, as `admin` is.
+    ...(serverOwner && caller.scopes.includes('admin') ? { serverOwner } : {}),
     device,
     createdAt: Date.now(),
     expiresAt: null,
