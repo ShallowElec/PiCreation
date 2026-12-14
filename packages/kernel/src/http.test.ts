@@ -1083,10 +1083,11 @@ describe('a gateway naming the person a request is for', () => {
 
   it('names a path of a member’s own folder from it in the words of a failure', async () => {
     await mkdir(join(dir, '小明'), { recursive: true })
-    await writeFile(join(dir, '小明', 'note.txt'), '')
-    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', 'note.txt')
+    // A link to itself, which the system refuses in words that quote it.
+    await symlink('loop', join(dir, '小明', 'loop'))
+    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', 'loop')
     const { error } = body as { error: string }
-    expect([error.includes('./note.txt'), error.includes(dir)]).toEqual([true, false])
+    expect([error.includes('./loop'), error.includes(dir)]).toEqual([true, false])
   })
 
   it.each([

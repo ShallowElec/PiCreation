@@ -10,13 +10,26 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { PERSON_FILES } from './secrets'
 import type { Folder, FolderEntry, Place } from './shared/api'
 import { OWN_FOLDER } from './shared/calls/files'
+import { KernelError } from './shared/rpc'
+
+/**
+ * Why a folder cannot be listed, in one sentence that says what to do, for the system's errors a typed path meets: its
+ * own words name the path and the call, which tell the person nothing.
+ */
+function unreadable(error: unknown): never {
+  const code = (error as NodeJS.ErrnoException).code
+  if (code === 'ENOENT') throw new KernelError('not-found', '没有这个文件夹，请检查路径')
+  if (code === 'ENOTDIR') throw new KernelError('invalid', '这是文件，不是文件夹，请输入文件夹的路径')
+  if (code === 'EACCES' || code === 'EPERM') throw new KernelError('forbidden', '没有打开这个文件夹的权限，请换一个文件夹')
+  throw error
+}
 
 /** The folder at `path`; with `root`, a folder `path` is inside of, its trail starts there. */
 export async function listFolder(path: string, root?: string): Promise<Folder> {
   const dir = resolve(path)
   // What the server keeps at the top of a person's folder is no file of theirs, and `jailed` would refuse it.
   const kept: readonly string[] = dir === root ? Object.values(PERSON_FILES) : []
-  const names = (await readdir(dir)).filter((name) => !kept.includes(name))
+  const names = (await readdir(dir).catch(unreadable)).filter((name) => !kept.includes(name))
   // Links count as what they point to; what cannot be looked at (a dangling link, no permission) cannot be picked either.
   const entries = await Promise.all(
     names.map((name) => {
