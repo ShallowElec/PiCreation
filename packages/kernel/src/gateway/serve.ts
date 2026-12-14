@@ -596,7 +596,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 
     /**
      * A call of the browser extension (`SITES_CALLS`), with its token: made as its person, holding `sites` only, at the
-     * kernel of the project they opened last, which is started for it.
+     * kernel of the project they opened last, which is started for it. The owner's is said to be theirs (`serverOwner`),
+     * so a model it downloads starts at once as one from the owner's page does, rather than waiting for their own approval.
      */
     async function sitesCall(req: IncomingMessage, res: ServerResponse, call: string) {
       const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
@@ -625,6 +626,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           account: { id: account.id, name: account.name },
           scopes: ['sites'],
           root: join(root, 'people', account.id),
+          ...(account.role === 'owner' ? { serverOwner: true } : {}),
         },
       })
     }
