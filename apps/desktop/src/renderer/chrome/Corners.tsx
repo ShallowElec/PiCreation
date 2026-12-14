@@ -41,7 +41,7 @@ import { dismiss, hold, keep, useToasts } from '../toast'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
-import { comingText, laneName, queueText } from './queue'
+import { comingText, isPaused, laneName, queueText } from './queue'
 import { ServerStatus } from './ServerStatus'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
@@ -116,6 +116,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const shown = [...runs.values()].filter((r) => doc.nodes[r.node])
   const active = shown.filter((r) => r.state !== 'failed').length
   const running = shown.filter((r) => r.state === 'running').length
+  // Held after a restart: in the queue, but nothing is being made for them until the person lets them go.
+  const paused = shown.filter(isPaused).length
   // A run the app was closed on did not fail, so it does not turn the star red.
   const failed = shown.filter((r) => r.state === 'failed' && !r.interrupted).length
   const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
@@ -251,7 +253,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       on: onlyLiked,
     },
     queue: {
-      label: active ? `队列：${queueText(running, active - running)}` : failed ? `队列：${failed} 项失败` : '队列',
+      label: active ? `队列：${queueText(running, active - running - paused, paused)}` : failed ? `队列：${failed} 项失败` : '队列',
       icon: <icon.Queue />,
       onClick: () => toggle('queue'),
       on: panel === 'queue',
@@ -461,7 +463,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     <>
       <div ref={setCorner} className="corner">
         <button
-          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble ? ' marked' : ''}`}
+          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active > paused || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble ? ' marked' : ''}`}
           aria-expanded={unfolded}
           aria-label={starTip}
           data-tip={unfolded ? undefined : starTip}
@@ -540,6 +542,11 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
   // The canvas selects the picture once the camera is there.
   const show = (id: string) => store.set({ showNode: id })
   const going = list.filter((r) => r.state !== 'failed')
+  // The held runs this page may let go: on a server, only the person's own, as one spends its starter's money.
+  const server = useStore(store, (s) => s.server !== undefined)
+  const me = useStore(store, (s) => s.principal.account)
+  const mine = (id: string) => !server || readImage(doc.nodes[id])?.startedBy?.account === me
+  const held = going.filter((r) => isPaused(r) && mine(r.node))
   // A queue that empties while it shows has nothing left to show, so it closes; one opened empty says it is.
   const had = useRef(list.length > 0)
   useEffect(() => {
@@ -550,7 +557,12 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
     <Flyout close={close} size="wide">
       <div className="queue-head">
         <h3>队列</h3>
-        {mayRun && going.length > 1 && (
+        {mayRun && held.length > 0 && (
+          <button className="link" onClick={() => void api.continueRuns(held.map((r) => r.node)).catch(act.failed)}>
+            继续全部
+          </button>
+        )}
+        {mayRun && (going.length > 1 || held.length > 0) && (
           <button className="link" onClick={() => void act.cancelRuns(going)}>
             全部取消
           </button>
@@ -558,7 +570,7 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
       </div>
       {list.length === 0 && <p className="quiet">队列为空</p>}
       {list.map((r) => (
-        <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} show={show} />
+        <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} mayContinue={held.some((h) => h.node === r.node)} show={show} />
       ))}
       {list.length > 0 && (
         <p className="library-facts spent">
@@ -580,7 +592,20 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
  * does, naming the edit step it stopped on (`useFailure`); one on a step that still cannot run offers 编辑 on that step
  * in place of 重试, which would stop on it again.
  */
-function QueueRow({ store, run: r, mayRun, show }: { store: Store; run: RunState; mayRun: boolean; show(id: string): void }) {
+function QueueRow({
+  store,
+  run: r,
+  mayRun,
+  mayContinue,
+  show,
+}: {
+  store: Store
+  run: RunState
+  mayRun: boolean
+  /** It was held after a restart, and this page may let it go. */
+  mayContinue: boolean
+  show(id: string): void
+}) {
   const p = readImage(useStore(store, (s) => s.doc.nodes[r.node]))
   const step = useRunStep(store, r.node, r)
   const failure = useFailure(store, r.node, r)
@@ -597,7 +622,9 @@ function QueueRow({ store, run: r, mayRun, show }: { store: Store; run: RunState
       ? (failure?.line ?? r.message)
       : r.state === 'running' && !waiting(r)
         ? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`
-        : '排队中'
+        : isPaused(r)
+          ? '已暂停'
+          : '排队中'
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
   const retry = r.state === 'failed' && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
@@ -626,6 +653,11 @@ function QueueRow({ store, run: r, mayRun, show }: { store: Store; run: RunState
           {retry && (
             <icon.IconButton label={bad ? '重试' : '重新生成'} small onClick={() => void act.run(store, [r.node])}>
               <icon.Again />
+            </icon.IconButton>
+          )}
+          {mayContinue && (
+            <icon.IconButton label="继续" small onClick={() => void api.continueRuns([r.node]).catch(act.failed)}>
+              <icon.Play playing={false} />
             </icon.IconButton>
           )}
           {/* Cancelling a failed run forgets its failure, which takes it off the queue and its mark off the rail. */}

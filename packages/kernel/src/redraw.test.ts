@@ -139,6 +139,19 @@ describe('redraw', () => {
     expect(calls.map((c) => c.ask.seed)).toEqual([null, 42, 42])
   })
 
+  it('tells as the time left the variants still to draw after the one under way, not that one alone', async () => {
+    const left: number[] = []
+    const engine: Engine = async (init, _m, _ask, progress) => {
+      progress({ fraction: 0.5, etaSeconds: 4 })
+      return { bitmap: init }
+    }
+    await redraw(
+      { input: picture(512, 384), mask: null, prompt: '灯塔', strength: 0.3, seed: 7, count: 3 },
+      { codec, engine, limits: engineLimits(), progress: (p) => left.push(Math.round(p.etaSeconds ?? -1)) },
+    )
+    expect(left).toEqual([12, 8, 4])
+  })
+
   it('takes the limits a model declares, and defaults that draw 4.2 MP in one call', () => {
     expect(engineLimits({ pixels: { native: 512 * 512, max: 1e6 }, side: 1536 })).toEqual({
       native: 512 * 512,

@@ -6,7 +6,8 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
 import { useState } from 'react'
-import type { BackendInfo, BackendModel, RunState } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendModel, Contribution, RunState } from '@picreation/kernel/shared/api'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import {
   canMake,
   type Freshness,
@@ -17,6 +18,8 @@ import {
   placeOf,
   QUALITY_LEVELS,
   readImage,
+  remakesSame,
+  stepChain,
   sumCosts,
   type Recipe,
   type Result,
@@ -39,7 +42,7 @@ import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
 import { placeName, runBlocker } from './ModelPicker'
-import type { RunStep } from './stepState'
+import { knownStepChecks, runStepOf, stepCheckAnswers, stepChecksKey, stepsSeconds, type RunStep } from './stepState'
 
 /** The sizes offered for a model that does not say which it takes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
 const SIZES = [
@@ -691,6 +694,9 @@ export interface StatusLine {
 export const waiting = (run: RunState | undefined): boolean =>
   run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
 
+/** What a run held after a restart (`RunState.paused`) says: why it waits, and where it goes on. */
+export const PAUSED = '已暂停：上次关闭时还在排队，在队列里继续或取消'
+
 /** Whether running `run`, with `left` of the time its status says, has run past its estimate with none left to tell. */
 export const overdue = (run: RunState & { state: 'running' }, left: number | undefined): boolean => left === undefined && !!run.overdue
 
@@ -729,6 +735,7 @@ export function statusOf(
     const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : overdue(run, left) ? { late: true as const } : {}
     return { text: phaseOf(run, step), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
+  if (run?.state === 'queued' && run.paused) return { text: PAUSED, bad: false }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
   // A run the app was closed on did not fail, so it says so in words alone, without the failure's colour and badge.
   if (run?.state === 'failed')
@@ -747,16 +754,17 @@ export interface QueuePlace {
 /**
  * Where each waiting run is in `runs`, which list the runs under way first and then those waiting in the order they
  * start. A run waits only for those of its own lane (`RunState.lane`), whose `slots` go at once, and starts once the
- * first of them frees up: the one under way in the time it says is left, each waiting one in the time `seconds` says its
- * run takes. Without a time for any of them, only its place is known, as for a run held by a picture it reads and
- * those behind it in its lane, which wait for a run maybe of another lane.
+ * first of them frees up: the one under way in the time `took` says it has left, each waiting one in the time `took`
+ * says its whole run takes. Without a time for any of them, only its place is known, as for a run held by a picture it
+ * reads and those behind it in its lane, which wait for a run maybe of another lane.
  */
-function queuePlaces(runs: ReadonlyMap<string, RunState>, seconds: (node: string) => number | undefined): Map<string, QueuePlace> {
+function queuePlaces(runs: ReadonlyMap<string, RunState>, took: (run: RunState) => number | undefined): Map<string, QueuePlace> {
   const places = new Map<string, QueuePlace>()
   /** Per lane, how many runs came so far, and when each of its slots frees up, while that is known. */
   const lanes = new Map<string | undefined, { position: number; ends: number[] | undefined }>()
   for (const r of runs.values()) {
-    if (r.state !== 'running' && r.state !== 'queued') continue
+    // A held run waits for the person, not for its turn, and no run waits for it (`RunState.paused`).
+    if (r.state !== 'running' && (r.state !== 'queued' || r.paused)) continue
     const lane = lanes.get(r.lane?.id) ?? { position: 0, ends: [] }
     lanes.set(r.lane?.id, lane)
     const position = ++lane.position
@@ -764,7 +772,7 @@ function queuePlaces(runs: ReadonlyMap<string, RunState>, seconds: (node: string
     if (r.state === 'queued' && r.held) lane.ends = undefined
     const { ends } = lane
     if (r.state === 'running') {
-      const left = r.etaSeconds ?? times(seconds(r.node), 1 - r.progress)
+      const left = took(r)
       if (left === undefined) lane.ends = undefined
       else ends?.push(left)
       continue
@@ -777,7 +785,7 @@ function queuePlaces(runs: ReadonlyMap<string, RunState>, seconds: (node: string
     const free = ends.length < slots ? ends.length : ends.indexOf(Math.min(...ends))
     const startsIn = ends[free] ?? 0
     places.set(r.node, { position, startsIn })
-    const time = seconds(r.node)
+    const time = took(r)
     if (time === undefined) lane.ends = undefined
     else ends[free] = startsIn + time
   }
@@ -786,21 +794,48 @@ function queuePlaces(runs: ReadonlyMap<string, RunState>, seconds: (node: string
 
 const times = (n: number | undefined, by: number) => (n === undefined ? undefined : n * by)
 
+/** No edit step's name, for working out times alone. */
+const UNNAMED: ReadonlyMap<string, Contribution<'editSteps'>> = new Map()
+
 /**
  * The waiting runs' places in the store's last state. Every card and the inspector look on each change of the store,
- * progress broadcasts several times a second among them, so the queue is worked out once per runs, document and
- * backends rather than once per card.
+ * progress broadcasts several times a second among them, so the queue is worked out once per runs, document, backends
+ * and step checks answered rather than once per card.
  */
-let placed: { runs: State['runs']; doc: State['doc']; backend: State['backend']; places: Map<string, QueuePlace> } | null = null
+let placed: {
+  runs: State['runs']
+  doc: State['doc']
+  backend: State['backend']
+  plugins: object
+  answers: number
+  places: Map<string, QueuePlace>
+} | null = null
 
-function placesIn({ runs, doc, backend }: State): Map<string, QueuePlace> {
-  if (placed?.runs !== runs || placed.doc !== doc || placed.backend !== backend) {
+function placesIn({ runs, doc, backend, contributions }: State): Map<string, QueuePlace> {
+  const plugins = contributions.entries
+  const answers = stepCheckAnswers()
+  if (
+    placed?.runs !== runs ||
+    placed.doc !== doc ||
+    placed.backend !== backend ||
+    placed.plugins !== plugins ||
+    placed.answers !== answers
+  ) {
     const time = timer(backend, doc)
-    const seconds = (node: string) => {
-      const recipe = readImage(doc.nodes[node])?.recipe
-      return recipe ? time(recipe) : undefined
+    // A whole run: its pictures, all of them, and the edit steps it comes to after, as their last check times them.
+    const took = (r: RunState) => {
+      const p = readImage(doc.nodes[r.node])
+      const picture = p?.recipe ? time(p.recipe) : undefined
+      const links = p ? stepChain(p) : []
+      const checks = (p && links.length && knownStepChecks(plugins, r.node, stepChecksKey(p, backend))) || new Map<string, StepCheck>()
+      const same = !!p && remakesSame(doc, r.node)
+      if (r.state === 'running')
+        return runStepOf(links, r, UNNAMED, checks, same)?.etaSeconds ?? r.etaSeconds ?? times(picture, 1 - r.progress)
+      if (r.state !== 'queued') return undefined
+      const made = r.kind === 'steps' ? 0 : picture
+      return made === undefined ? undefined : made + stepsSeconds(links, r.kind, same, checks)
     }
-    placed = { runs, doc, backend, places: queuePlaces(runs, seconds) }
+    placed = { runs, doc, backend, plugins, answers, places: queuePlaces(runs, took) }
   }
   return placed.places
 }
@@ -849,14 +884,13 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
 }
 
 /**
- * What a run takes and costs, in the inspector's foot: the time and the cost, or 免费 when the run is `free`, each a
- * label over its value and only when known. The time has no bar: no length of run is full, so a bar would have no
- * scale to read it by.
+ * What a run takes and costs, in the inspector's foot: the time, when known, and the cost, 免费 when the run is `free`,
+ * or 未标价 when it is neither priced nor free, as at a platform that names no price, each a label over its value. The
+ * time has no bar: no length of run is full, so a bar would have no scale to read it by.
  */
 export function Estimate({ estimate, free }: { estimate: Estimated | null; free: boolean }) {
   if (!estimate) return null
   const { seconds, costs } = estimate
-  if (seconds === undefined && !costs.length && !free) return null
   return (
     <span className="run-estimate">
       {seconds !== undefined && (
@@ -869,7 +903,7 @@ export function Estimate({ estimate, free }: { estimate: Estimated | null; free:
           {costs.map(money).join(' + ')}
         </Stat>
       ) : (
-        free && <Stat label="预计花费">免费</Stat>
+        <Stat label="预计花费">{free ? '免费' : '未标价'}</Stat>
       )}
     </span>
   )

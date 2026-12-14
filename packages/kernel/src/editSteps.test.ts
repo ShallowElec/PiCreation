@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Cost, EditStepContribution, Made, StepCall, StepMade } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
+import { ModelMissing } from './backend'
 import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type ContributedStep, type EditStepsDeps, type StepInput, type StepInvoke } from './editSteps'
@@ -235,9 +236,20 @@ describe('EditSteps.check', () => {
       {},
       'fault',
     ],
+    [
+      'the model it draws on is one nothing offers, as the picture lacks it: neither',
+      step('s'),
+      planned,
+      {
+        checkRedraw: async () => {
+          throw new ModelMissing('还没有能生成的模型')
+        },
+      },
+      'missing',
+    ],
     ['its plan says what it lacks', step('s'), () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }), {}, undefined],
     ['a setting is not valid', step('s', { strength: 2 }), planned, {}, undefined],
-  ])('a step is blocked as a refusal or a fault only when %s', async (_, s, plan, backends, cause) => {
+  ])('a step is blocked as a refusal, a fault or a missing model only when %s', async (_, s, plan, backends, cause) => {
     const [check] = await editSteps({ 'cut.plan': plan }, backends).check(job([s]))
     expect({ blocked: !!check?.blocker, cause: check?.cause }).toEqual({ blocked: true, cause })
   })

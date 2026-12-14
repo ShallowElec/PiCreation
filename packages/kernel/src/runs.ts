@@ -134,6 +134,11 @@ interface Job {
   from?: unknown
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
   cost?: { cost: Cost; spent: boolean }
+  /**
+   * Held: it was queued when the app or kernel stopped, and starts only once the person lets it go (`unpause`), as it
+   * would spend their time and money on a run they may have closed the app to stop.
+   */
+  paused?: true
 }
 
 /**
@@ -209,6 +214,18 @@ export class RunQueue {
     // unless that run is ahead of it in its own one-at-a-time lane, where the two are the same.
     const ahead = new Map(this.#running.map(({ job }) => [job.node, job.lane.id]))
     for (const job of this.#waiting) {
+      // A held run waits for the person, not for its lane, and no run waits for it.
+      if (job.paused) {
+        states.push({
+          node: job.node,
+          state: 'queued',
+          kind: job.kind,
+          ...(job.cost ? { cost: job.cost.cost } : {}),
+          ...shownLane(job),
+          paused: true,
+        })
+        continue
+      }
       const held = job.reads.some((node) => {
         const lane = ahead.get(node)
         return lane !== undefined && (lane !== job.lane.id || job.lane.slots > 1)
@@ -292,13 +309,32 @@ export class RunQueue {
   /**
    * Queues a generation made elsewhere, such as one picked up after a restart, in `lane`, unless the node already has a
    * run; `from` is what it is made from (`RunHooks.madeFrom`). The caller names the lane, as the run may be of a recipe
-   * its node no longer has.
+   * its node no longer has. A `paused` one is held until `unpause` lets it go.
    */
-  add(node: string, run: Run, lane: Lane, origin?: RunOrigin, from?: unknown): void {
+  add(node: string, run: Run, lane: Lane, origin?: RunOrigin, from?: unknown, paused = false): void {
     if (this.#has(node)) return
     const made = from === undefined ? {} : { from }
     // It runs with the inputs it was made with, which it reads from no picture as it starts.
-    this.#waiting.push({ node, run, kind: 'generate', seq: this.#next(node), lane, reads: [], ...(origin ? { origin } : {}), ...made })
+    this.#waiting.push({
+      node,
+      run,
+      kind: 'generate',
+      seq: this.#next(node),
+      lane,
+      reads: [],
+      ...(origin ? { origin } : {}),
+      ...made,
+      ...(paused ? { paused: true as const } : {}),
+    })
+    this.#changed()
+    this.#pump()
+  }
+
+  /** Lets the held runs of `nodes` go (`add`), each in its place in its lane. */
+  unpause(nodes: readonly string[]): void {
+    const held = this.#waiting.filter((j) => j.paused && nodes.includes(j.node))
+    if (!held.length) return
+    for (const job of held) delete job.paused
     this.#changed()
     this.#pump()
   }
@@ -430,13 +466,15 @@ export class RunQueue {
 
   /**
    * Starts each waiting run whose lane has a slot free, in the order asked, unless a run ahead of it is making a picture
-   * it reads; one that waits keeps its place in its lane, and the runs after it there wait too.
+   * it reads; one that waits keeps its place in its lane, and the runs after it there wait too. A held run neither
+   * starts nor keeps the runs after it waiting.
    */
   #pump(): void {
     const busy = new Map<string, number>()
     for (const { job } of this.#running) busy.set(job.lane.id, (busy.get(job.lane.id) ?? 0) + 1)
     const ahead = new Set(this.#running.map((r) => r.job.node))
     for (const job of [...this.#waiting]) {
+      if (job.paused) continue
       const taken = busy.get(job.lane.id) ?? 0
       const reading = job.reads.some((node) => ahead.has(node))
       ahead.add(job.node)

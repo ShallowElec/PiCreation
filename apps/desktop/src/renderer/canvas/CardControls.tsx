@@ -890,7 +890,10 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const refusal = why === undefined ? undefined : `无法生成：${why}`
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
-  const making = blocked || needs || silent || refusal || !check ? null : checked(check, recipe.count)
+  const answered = blocked || needs || silent || refusal || !check ? null : checked(check, recipe.count)
+  // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
+  const usual = useStore(store, (s) => declared(s.backend, s.doc, recipe)?.seconds)
+  const making = answered && (answered.seconds === undefined && usual !== undefined ? { ...answered, seconds: usual } : answered)
   // A run makes the picture and then runs its edit steps that are on, up to the first that cannot run, so it takes and
   // costs both.
   const estimated = making && {
@@ -1125,15 +1128,20 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
   const pictures = [...runnable, ...blocked]
   const unit = unitOf(doc, pictures)
   const mixed = runnable.length > 0 && blocked.length > 0
-  // As the one picture's button says 重新生成 once it has a result (`runLabel`), so does this one once each of them has.
+  // As the one picture's button says 重新生成 once it has a result (`runLabel`), so does this one once each of them it
+  // runs has, as a finished grid's cells have, whose cells that cannot run never had one.
+  const runs = mixed ? runnable : pictures
   const again =
-    !mixed &&
-    pictures.length > 0 &&
-    pictures.every((id) => {
+    runs.length > 0 &&
+    runs.every((id) => {
       const p = readImage(doc.nodes[id])
       return p?.results[p.current] !== undefined
     })
-  const label = mixed ? `生成 ${runnable.length}/${runnable.length + blocked.length} ${unit}` : again ? '全部重新生成' : '全部生成'
+  const label = mixed
+    ? `${again ? '全部重新生成' : '生成'} ${runnable.length}/${runnable.length + blocked.length} ${unit}`
+    : again
+      ? '全部重新生成'
+      : '全部生成'
   // With none that can run, the tip says what keeps the first from running, which a click goes to fix.
   const first = runnable.length ? undefined : blocked[0]
   const stop = first === undefined ? null : stopOf(store, first)

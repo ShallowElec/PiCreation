@@ -1,7 +1,7 @@
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
-import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, readImage } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { chain } from '@picreation/kernel/shared/steps'
 import { useState } from 'react'
@@ -13,7 +13,7 @@ import { Store } from '../store'
 import { placeAt } from '../places/places'
 import { DraftCard, PictureCard } from './NodeCard'
 import { declared, RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
-import { runStepOf } from './stepState'
+import { noteStepChecks, runStepOf, stepChecksKey } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
@@ -744,7 +744,12 @@ const machine = { id: 'machine:m-1', slots: 1 }
 
 /** Where `id`'s run waits, as its card says, of `runs`, which list the runs under way first. */
 function placeOf(runs: RunState[], id: string): string {
-  const session = { document: { nodes: {}, edges: {} }, runs, backend: { models: [], backends: [], runsOn: {} } }
+  const session = {
+    document: { nodes: {}, edges: {} },
+    runs,
+    backend: { models: [], backends: [], runsOn: {} },
+    contributions: { entries: [] },
+  }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const Place = () => <span>{JSON.stringify(useQueuePlace(store, id))}</span>
   return mount(<Place />).text()
@@ -780,4 +785,51 @@ it.each<[string, RunState[], { position: number; startsIn?: number }]>([
   ],
 ])('a waiting run’s place and wait %s', (_, runs, place) => {
   expect(placeOf(runs, 'd')).toBe(JSON.stringify(place))
+})
+
+it.each<[string, RunState[]]>([
+  [
+    'the edit steps the run under way comes to after its picture',
+    [
+      { node: 'a', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 10 },
+      { node: 'd', state: 'queued', kind: 'generate' },
+    ],
+  ],
+  [
+    'a whole run of edit steps ahead of it, not a picture’s time',
+    [
+      { node: 'c', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 10 },
+      { node: 'a', state: 'queued', kind: 'steps' },
+      { node: 'd', state: 'queued', kind: 'generate' },
+    ],
+  ],
+])('a waiting run’s wait counts %s, as their checks time them', (_, runs) => {
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, { ...offered, models: [] } as never, '灯塔')
+  const crop = { id: 's1', on: true, kind: 'test.edit:crop', version: 1, settings: {} }
+  const picture = (id: string, steps: object[]) => ({
+    id,
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: {
+      name: id,
+      recipe,
+      results: [{ asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }],
+      current: 0,
+      size: 320,
+      steps,
+      outputs: {},
+    },
+  })
+  const nodes = { a: picture('a', [crop]), c: picture('c', []), d: picture('d', []) }
+  const session = {
+    document: { nodes, edges: {} },
+    runs,
+    backend: { models: [], backends: [], runsOn: {} },
+    contributions: { entries: [] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const p = readImage(store.state.doc.nodes.a)!
+  noteStepChecks(store.state.contributions.entries, 'a', stepChecksKey(p, store.state.backend), [{ id: 's1', costs: [], seconds: 20 }])
+  const Place = () => <span>{JSON.stringify(useQueuePlace(store, 'd'))}</span>
+  expect(JSON.parse(mount(<Place />).text())).toEqual({ position: runs.length, startsIn: 30 })
 })

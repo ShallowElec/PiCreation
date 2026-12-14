@@ -260,7 +260,7 @@ function FocusFailed({
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const why = failure?.line ?? run.message
   return (
-    <span className="focus-reason">
+    <span className={run.interrupted ? 'focus-reason interrupted' : 'focus-reason'}>
       <span className="focus-reason-why" data-tip={why} aria-description={why}>
         {/* A run the app was closed on did not fail: its words say so alone. */}
         {!run.interrupted && <Status tone="danger">失败</Status>}

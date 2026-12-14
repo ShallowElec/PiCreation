@@ -2,7 +2,8 @@
  * How a picture's edit steps stand, in the words and tones every place that shows them uses: the timeline's cards and
  * panel, the inspector's list, the focus view's step cards, and a run's progress on the card and in the inspector.
  */
-import type { Contribution, RunState } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
+import { currentResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { staleSteps, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
 import { BLOCKED, stateTip } from '../ui/labels'
 
@@ -28,14 +29,16 @@ export function stepBadge(
   // A step current now that the run comes to is out of date by then, as the run makes the picture it reads anew.
   if (link.fresh && !queued) return null
   const blocked = blockerWords(check)
-  if (blocked) return { text: blocked.word, tone: check?.cause || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
+  // A missing model is the picture's to mend, not the step's fault.
+  const danger = (check?.cause !== undefined && check.cause !== 'missing') || failed !== undefined
+  if (blocked) return { text: blocked.word, tone: danger ? 'danger' : 'neutral', tip: blocked.tip }
   if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
   if (queued) return { text: '排队中', tone: 'neutral', busy: 'queued' }
   return { text: stepWord(link), tone: link.output ? 'warn' : 'neutral' }
 }
 
 /** A step blocker's state word by its cause (`StepCheck.cause`); one it lacks, with no cause, is 待设置. */
-const CAUSE_WORDS: Record<StepCause, string> = { refused: BLOCKED.unsupported, fault: '异常' }
+const CAUSE_WORDS: Record<StepCause, string> = { refused: BLOCKED.unsupported, fault: '异常', missing: BLOCKED.uninstalled }
 
 /** Step check `check`'s blocker as a state word and its 「状态：原因」 tip. */
 export function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undefined): { word: string; tip: string } | undefined {
@@ -119,4 +122,68 @@ export function runStepOf(
   const text = passes > 1 ? `${name} ${pass}/${passes}` : name
   if (run.etaSeconds === undefined) return { text }
   return { text, etaSeconds: run.etaSeconds + time(queuedSteps(links, run, same)) }
+}
+
+/**
+ * What a check of picture `p`'s steps reads besides the plugins, as one string that changes when any of it does: the
+ * steps, the picture they start from, its recipe (the model that redraws, the description), which backends can run
+ * what and where each model runs, which say who runs a step, what it costs and whether it can run yet. Not the
+ * backend's downloads, which change often and none of that.
+ */
+export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
+  const backends = backend.backends.map((b) => [b.id, b.ready, b.missing ?? null])
+  return JSON.stringify([
+    p.steps,
+    currentResult(p)?.asset ?? null,
+    p.recipe ?? null,
+    backends,
+    backend.models.map((m) => m.id),
+    backend.runsOn,
+  ])
+}
+
+/** The last answer of each picture's step check, by the plugins' contributions it was made with, with its `stepChecksKey`. */
+const answered = new WeakMap<object, Map<string, { key: string; checks: ReadonlyMap<string, StepCheck> }>>()
+/** How many step checks have answered, so what is worked out from them at once knows to work it out again. */
+let answers = 0
+
+/** Keeps what the check of picture `id`'s steps as `key` says it is answered, with `plugins`, for `knownStepChecks`. */
+export function noteStepChecks(plugins: object, id: string, key: string, checks: readonly StepCheck[]): void {
+  const last = answered.get(plugins) ?? new Map<string, { key: string; checks: ReadonlyMap<string, StepCheck> }>()
+  answered.set(plugins, last.set(id, { key, checks: new Map(checks.map((c) => [c.id, c])) }))
+  answers++
+}
+
+/**
+ * What the last check of picture `id`'s steps with `plugins` said, by step id, while it was of the picture as `key` says
+ * it is now; undefined until one answers. For what is worked out at once, such as a wait in the queue.
+ */
+export function knownStepChecks(plugins: object, id: string, key: string): ReadonlyMap<string, StepCheck> | undefined {
+  const last = answered.get(plugins)?.get(id)
+  return last?.key === key ? last.checks : undefined
+}
+
+/** How many step checks have answered so far, which changes whenever `knownStepChecks` may say more. */
+export const stepCheckAnswers = (): number => answers
+
+/**
+ * About how long the edit steps a run of `kind` that has not started comes to would take, as `checks` time them: after
+ * making the picture, every step that is on, or those out of date now when it makes the same picture again (`same`), as
+ * `queuedSteps` counts them; a run of steps alone, those out of date. Up to the first that cannot run, where the run
+ * stops; a step they do not time adds nothing.
+ */
+export function stepsSeconds(
+  links: Link[],
+  kind: RunKind,
+  same: boolean,
+  checks: ReadonlyMap<string, Pick<StepCheck, 'seconds' | 'blocker'>>,
+): number {
+  const ahead = kind === 'steps' ? staleSteps(links) : links.filter((l) => l.step.on && !(same && l.fresh))
+  let seconds = 0
+  for (const { step } of ahead) {
+    const check = checks.get(step.id)
+    if (check?.blocker !== undefined) break
+    seconds += check?.seconds ?? 0
+  }
+  return seconds
 }

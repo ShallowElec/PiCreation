@@ -2610,6 +2610,11 @@ body,
   line-height: 18px;
 }
 
+/* A run the app was closed on did not fail: the row says so on a neutral fill. */
+.focus-reason.interrupted {
+  background: var(--sr-s3);
+}
+
 /*
  * The 失败 and the words, which give way together, the words first, down to nothing: one box, its space around them
  * margins inside it, so that none of it is left to push the 重试 (.chip) out of a narrow row. The soft red still says

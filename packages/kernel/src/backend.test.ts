@@ -23,7 +23,6 @@ import {
   Backends,
   estimated,
   requestFor,
-  wholeRun,
   type BackendCalls,
   type Call,
   type Job,
@@ -32,6 +31,7 @@ import {
   type TaskCall,
 } from './backend'
 import { libraryModels } from './modelQuery'
+import { wholeRun } from './redraw'
 import { ProviderHealth } from './providerHealth'
 import { RequestFolders } from './requestFolders'
 import { workerNaming } from './worker'
@@ -892,7 +892,8 @@ describe('Backends', () => {
       ['the backend chosen for it, though that one is not ready', [{ a: ['m'], b: ['m'], bReady: false }, { m: 'b' }], '引擎没有安装'],
       ['the backend chosen for it, though that one has not reported yet', [{ a: ['m'], b: null }, { m: 'b' }], '引擎启动中'],
       ['nowhere while several offer it and none is chosen', [{ a: ['m'], b: ['m'] }], '「M」可以在A、B运行：先在「运行于」中选择'],
-      ['nowhere when none offers it', [{ a: [], b: [] }], '没有能运行「m」的引擎或平台：在「模型库」中查找'],
+      ['nowhere when none offers it, naming it while another model can run', [{ a: ['n'], b: [] }], '没有能运行「m」的引擎或平台'],
+      ['nowhere when none offers it and no model can run', [{ a: [], b: [] }], '还没有能生成的模型'],
     ])('a run goes to %s', async (_, [offers, choices], where) => {
       const { backends, check } = places(offers, choices)
       const sent = backends.check(job([], { model: 'm' }), files).then(

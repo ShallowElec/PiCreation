@@ -31,7 +31,16 @@ import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import type { Account } from './shared/calls/worker'
-import { capabilitiesOf, fitBlocker, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
+import {
+  capabilitiesOf,
+  fitBlocker,
+  resolvePlace,
+  runnableModels,
+  sumCosts,
+  type Input,
+  type Provenance,
+  type Recipe,
+} from './shared/image'
 import {
   autoV2,
   entryOf,
@@ -66,6 +75,7 @@ import {
   type InstructSpec,
   type Redrawn,
   type RedrawSpec,
+  wholeRun,
 } from './redraw'
 
 /** One run: a node's recipe and inputs as they were when the run was asked for. */
@@ -419,20 +429,6 @@ export function estimated(p: Progress, elapsedSeconds: number, typicalSeconds: n
   return { ...p, fraction, etaSeconds: typicalSeconds - elapsedSeconds }
 }
 
-/**
- * Progress of request `index` of a run of `count`, each request one picture, as progress of the whole run: its share,
- * and the time left in it, the rest of this request and each request after it taking as long as this one looks to.
- */
-export function wholeRun(now: RunProgress, elapsedSeconds: number, index: number, count: number): RunProgress {
-  const fraction = Math.max(0, Math.min(1, now.fraction))
-  const after = count - index - 1
-  return {
-    ...now,
-    fraction: (index + fraction) / count,
-    ...(now.etaSeconds === undefined ? {} : { etaSeconds: now.etaSeconds + after * (elapsedSeconds + now.etaSeconds) }),
-  }
-}
-
 /** What a request made, refused when it made nothing or wrote outside its folder, which the app would then read. */
 function validOutputs(made: Made, dir: string): Made {
   if (!made.outputs.length) throw new Error('引擎没有返回结果')
@@ -472,6 +468,14 @@ interface Names {
   own: Map<string, string>
   /** The id recipes name each by, for that id and every id a recipe made before may name it by (`formerRefs`). */
   current: Map<string, string>
+}
+
+/**
+ * A model no engine or platform offers, thrown where a request of it is made ready (`#ready`): its picture lacks the
+ * model, which is not a fault of the step or backend that asked (`StepCheck.cause`).
+ */
+export class ModelMissing extends Error {
+  override name = 'ModelMissing'
 }
 
 export class Backends {
@@ -1547,7 +1551,14 @@ export class Backends {
   #ready(recipe: Named, account: string | undefined, handed = false): Ready {
     const { model } = recipe
     const place = this.#placeOf(model, account)
-    if (place === undefined) throw new Error(this.#unplaced(recipe))
+    if (place === undefined) {
+      if (this.#offering(model).length || this.starting()) throw new Error(this.#unplaced(recipe))
+      // Said as the picture's state, with no way to look for the model: a picture that lacks its model is changed to the
+      // default model, or with none that can run, the way on is an engine or a platform.
+      throw new ModelMissing(
+        runnableModels(this.info(account)).length ? `没有能运行「${this.#nameOf(recipe)}」的引擎或平台` : '还没有能生成的模型',
+      )
+    }
     const now = this.#now('model', model)
     const lacks = () => !this.#catalogOf(place).models.some((m) => m.id === now)
     // Before whether the place is ready, and only where something would get the model there: that connects a machine

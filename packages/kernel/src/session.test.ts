@@ -447,6 +447,7 @@ describe('Session', () => {
     await kept.set({ job: { node: id, recipe: params({ count: 1 }).recipe!, inputs: [] }, results: [], index: 0 })
     const { session, idle } = await open(APP_NODE_TYPES, lanes)
     session.resume()
+    session.continueRuns([id], undefined)
     session.runs.start([other])
     expect(session.runs.states().map((r) => [r.node, r.state])).toEqual([
       [id, 'running'],
@@ -965,6 +966,7 @@ describe('Session', () => {
     await kept.set({ job: { node: 'gone', recipe, inputs: [] }, results: Array<typeof result>(made).fill(result), index: made })
     const { session, idle, reported } = await open()
     session.resume()
+    session.continueRuns(['gone'], undefined)
     await idle()
     const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
     expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual(expected)
@@ -977,6 +979,7 @@ describe('Session', () => {
     await kept.set({ job: { node: 'gone', recipe, inputs: [] }, results: [result], index: 1, origin: { actor: 'agent:a', turn: 't' } })
     const { session, idle } = await open()
     session.resume()
+    session.continueRuns(['gone'], undefined)
     await idle()
     expect(session.ledger.turn('t').total).toEqual([yuan(0.2)])
   })
@@ -1012,6 +1015,54 @@ describe('Session', () => {
     expect(session.ledger.turn('t').total).toEqual([yuan(0.2)])
     expect(readImage(session.bus.document.nodes[id])?.results).toHaveLength(1)
     expect(runs()).toEqual([expect.objectContaining({ node: id, state: 'failed', interrupted: true })])
+  })
+
+  /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, as `origin`'s. */
+  async function heldAfterRestart(accountNeeded = false, origin?: { actor: 'user:b'; account: 'b' }) {
+    const opened = await open()
+    const id = opened.create(params({ model: 'cloud', count: 1 }))
+    await opened.session.close(true)
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    await kept.set({
+      job: { node: id, recipe: params({ model: 'cloud', count: 1 }).recipe!, inputs: [] },
+      results: [],
+      index: 0,
+      ...(origin ? { origin } : {}),
+    })
+    const sent: string[] = []
+    const runner = backends.runner(() => null)
+    const counting: SessionBackends = {
+      ...backends,
+      runner: () => ({ ...runner, generate: (job, hooks) => (sent.push(job.node), runner.generate(job, hooks)) }),
+    }
+    const next = await open(APP_NODE_TYPES, counting, accountNeeded)
+    next.session.resume()
+    return { ...next, id, sent }
+  }
+
+  it('holds a run that was still queued when the app closed, sending and spending nothing until the person lets it go', async () => {
+    const { session, id, sent, idle, runs } = await heldAfterRestart()
+    const before = {
+      sent: [...sent],
+      runs: runs().map((r) => [r.node, r.state, r.state === 'queued' && !!r.paused]),
+      spent: session.ledger.total(),
+    }
+    session.continueRuns([id], undefined)
+    await idle()
+    expect({ before, sent, made: readImage(session.bus.document.nodes[id])?.results.length }).toEqual({
+      before: { sent: [], runs: [[id, 'queued', true]], spent: [] },
+      sent: [id],
+      made: 1,
+    })
+  })
+
+  it('on a server, lets a held run go only for the person who started it, as it spends their money', async () => {
+    const { session, id, sent, idle } = await heldAfterRestart(true, { actor: 'user:b', account: 'b' })
+    session.continueRuns([id], 'a')
+    const other = [...sent]
+    session.continueRuns([id], 'b')
+    await idle()
+    expect({ other, own: sent }).toEqual({ other: [], own: [id] })
   })
 
   it('shows a run the app was closed on as interrupted, not failed, and still after the next restart', async () => {

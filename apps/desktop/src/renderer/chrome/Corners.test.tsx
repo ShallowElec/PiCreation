@@ -215,6 +215,18 @@ it('a queued run’s row says its place in the queue of where it runs', async ()
   expect(page.text()).toContain('第 1 位')
 })
 
+it.each([
+  ['its row’s 继续', '继续'],
+  ['the queue’s 继续全部', '继续全部'],
+])('a run held after a restart says 已暂停 in the queue, with no place in it, and %s lets it go', async (_, button) => {
+  const continued = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
+  const page = queued(1, { node: 'n1', state: 'queued', kind: 'generate', paused: true })
+  await page.click('队列：1 项已暂停')
+  const said = { paused: page.text().includes('已暂停'), place: page.text().includes('第 1 位'), cancel: page.said().includes('全部取消') }
+  await page.click(button)
+  expect({ said, continued: continued.mock.calls }).toEqual({ said: { paused: true, place: false, cancel: true }, continued: [[['n1']]] })
+})
+
 it('a run stopped on an edit step that still cannot run names the step and offers 编辑 on it, not 重试', async () => {
   vi.useFakeTimers()
   const asset = `${'a'.repeat(64)}.png`
