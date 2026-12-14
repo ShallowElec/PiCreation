@@ -92,6 +92,33 @@ export interface ProjectsOptions {
   warn(message: string): void
 }
 
+/**
+ * Deletes the project in `at` outright, not to the trash, while it holds nothing: no cards, and in its folder only its
+ * project.json and empty `assets/` and `trash/` folders; answers whether it did. A project in use by a kernel, and any
+ * file nobody can say is worth nothing, are kept as they are. Only the entries just looked at are removed, one by one
+ * and never recursively, so a file that turns up meanwhile, or a link to a folder elsewhere, stops it rather than going
+ * too.
+ */
+export async function deleteEmpty(at: string): Promise<boolean> {
+  if (!(await lstat(at)).isDirectory()) return false
+  await refuseInUse(at)
+  const entries = await readdir(at, { withFileTypes: true })
+  const empty = async (name: string) => (await readdir(join(at, name))).length === 0
+  for (const e of entries) {
+    const plain = e.name === FILE ? e.isFile() : EMPTY_FOLDERS.includes(e.name) && e.isDirectory() && (await empty(e.name))
+    if (!plain) return false
+  }
+  if (!entries.some((e) => e.name === FILE)) return false
+  const { document } = parseProjectFile(JSON.parse(await readFile(join(at, FILE), 'utf8')) as RawProject)
+  if (Object.keys(document.nodes).length > 0) return false
+  // project.json goes last and no delete is recursive: a file that lands in a folder meanwhile stops the delete with
+  // the project still whole, rather than leaving a folder that has dropped out of the listing.
+  for (const e of entries) if (e.name !== FILE) await rmdir(join(at, e.name))
+  await rm(join(at, FILE))
+  await rmdir(at)
+  return true
+}
+
 export class Projects {
   readonly #o: ProjectsOptions
   /** By folder: project.json's mtime when it was read, and what it said. */
@@ -327,31 +354,13 @@ export class Projects {
   }
 
   /**
-   * Deletes the project in `dir` outright, not to the trash, while it holds nothing: no cards, and in its folder only
-   * its project.json and empty `assets/` and `trash/` folders. Anything else is kept as it is: the open project, one
-   * outside the projects folder, one a server's gateway indexes, and any file nobody can say is worth nothing. Only the
-   * entries just looked at are removed, one by one and never recursively, so a file that turns up meanwhile, or a link
-   * to a folder elsewhere, stops it rather than going too.
+   * Deletes the project in `dir` outright while it holds nothing (`deleteEmpty`). The open project is kept, and so are
+   * one outside the projects folder and one a server's gateway indexes, which the gateway deletes (`Lifecycle`).
    */
   async removeEmpty(dir: string, account: string): Promise<void> {
     const at = resolve(dir)
     if (this.isOpen(at) || this.#o.gateway || !this.#inProjectsFolder(at)) return
-    if (!(await lstat(at)).isDirectory()) return
-    await refuseInUse(at)
-    const entries = await readdir(at, { withFileTypes: true })
-    const empty = async (name: string) => (await readdir(join(at, name))).length === 0
-    for (const e of entries) {
-      const plain = e.name === FILE ? e.isFile() : EMPTY_FOLDERS.includes(e.name) && e.isDirectory() && (await empty(e.name))
-      if (!plain) return
-    }
-    if (!entries.some((e) => e.name === FILE)) return
-    const { document } = parseProjectFile(JSON.parse(await readFile(join(at, FILE), 'utf8')) as RawProject)
-    if (Object.keys(document.nodes).length > 0) return
-    // project.json goes last and no delete is recursive: a file that lands in a folder meanwhile stops the delete with
-    // the project still whole, rather than leaving a folder that has dropped out of the listing.
-    for (const e of entries) if (e.name !== FILE) await rmdir(join(at, e.name))
-    await rm(join(at, FILE))
-    await rmdir(at)
+    if (!(await deleteEmpty(at))) return
     const recent = this.#recent(account)
     if (recent.includes(at))
       await this.#saveRecent(

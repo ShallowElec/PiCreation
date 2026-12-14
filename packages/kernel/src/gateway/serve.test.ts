@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { FORMAT } from '../formats'
 import { takeLock } from '../lock'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
@@ -584,6 +585,26 @@ describe("a server's people and their projects", () => {
     const owner = await ownerId()
     const { error } = await ask(url, ids[0]!, cookie, { op: 'open', account: owner, dir: join(root, 'people', owner, folder) })
     expect(error).toEqual({ code: 'refused', message })
+  })
+
+  it.each([
+    ['deletes it and takes it off the index and the list', [], undefined, false],
+    ['keeps one with a card', [{ id: 'n', type: 'note', position: { x: 0, y: 0 }, params: {} }], undefined, true],
+    ['keeps one renamed since', [], '海报', true],
+  ])('asked to delete an empty project left for the sample %s', async (_, nodes, renamed, kept) => {
+    const { url, cookie, ids } = await serverWith(1)
+    const [a] = ids as [string]
+    await opened(url, a, cookie)
+    const owner = await ownerId()
+    const { value } = await ask(url, a, cookie, { op: 'create', account: owner })
+    const id = (value as { navigate: string }).navigate.split('/')[2]!
+    const dir = join(root, 'people', owner, 'projects', '未命名项目')
+    const document = { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} }
+    await writeFile(join(dir, 'project.json'), JSON.stringify({ version: FORMAT, app: '1.2.3', name: '未命名项目', document }))
+    if (renamed) await ask(url, a, cookie, { op: 'rename', account: owner, dir, name: renamed })
+    expect(await ask(url, a, cookie, { op: 'removeEmpty', account: owner, dir })).toEqual({ value: null })
+    const listed = ((await ask(url, a, cookie, { op: 'list', account: owner })).value as { dir: string }[]).map((p) => p.dir)
+    expect([existsSync(dir), listed.includes(dir), (await get(url, `/p/${id}/`, cookie, PAGE)).status !== 404]).toEqual([kept, kept, kept])
   })
 
   it('takes a project removed from the list off the index, leaving its folder', async () => {

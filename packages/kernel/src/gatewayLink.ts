@@ -32,6 +32,11 @@ export interface GatewayAsks {
   restore: { ask: { account: string; batch: string }; answer: null }
   /** Takes the person's project in `dir` off their list, leaving its folder as it is. */
   forget: { ask: { account: string; dir: string }; answer: null }
+  /**
+   * Deletes the person's own project in `dir`, its kernel stopped first, while it holds nothing, still has the name it
+   * was made with and is shared with no one: one left behind empty as they opened the sample from it.
+   */
+  removeEmpty: { ask: { account: string; dir: string }; answer: null }
 }
 
 export type GatewayOp = keyof GatewayAsks

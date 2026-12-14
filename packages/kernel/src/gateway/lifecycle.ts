@@ -14,11 +14,11 @@ import type { GatewayAnswer, GatewayAsk } from '../gatewayLink'
 import { jailedTo } from '../jail'
 import { lockProject } from '../lock'
 import { Project } from '../project'
-import { ONLY_IN_FOLDER, openedLast } from '../projects'
+import { deleteEmpty, ONLY_IN_FOLDER, openedLast } from '../projects'
 import { TRASH_BATCH } from '../shared/calls/project'
 import { KernelError } from '../shared/rpc'
 import { newBatch } from '../trash'
-import { NEW_PROJECT, type Person } from '../workspace'
+import { NEW_PROJECT, UNTITLED, type Person } from '../workspace'
 import type { Accounts } from './accounts'
 import type { Kernels } from './kernels'
 import type { People } from './people'
@@ -99,6 +99,11 @@ export class Lifecycle {
       case 'forget': {
         const project = await this.#owned(account, ask.dir)
         await this.#inTurn(project, () => this.#forget(account, project))
+        return null
+      }
+      case 'removeEmpty': {
+        const project = await this.#owned(account, ask.dir)
+        await this.#inTurn(project, () => this.#removeEmpty(account, project))
         return null
       }
     }
@@ -330,6 +335,27 @@ export class Lifecycle {
       await projects.trash(project, join(into, free))
       this.#o.log(`restored the project ${project.id} of ${account}`)
     })
+  }
+
+  /**
+   * Deletes `project` and takes it off the index, as a single-user library deletes the empty project a person leaves
+   * for the sample (`Projects.removeEmpty`): only while it is in their projects folder, shared with no one, still named
+   * as it was made and, once its kernel has stopped, holds nothing (`deleteEmpty`). Anything else keeps it as it is.
+   */
+  async #removeEmpty(account: string, project: ProjectEntry): Promise<void> {
+    const { root, projects, kernels } = this.#o
+    if (projects.get(project.id) !== project || project.members.length > 0 || !UNTITLED.test(project.name)) return
+    if (!directlyIn(await this.#folder(await this.#projectsFolder(account)), project.folder)) return
+    const at = join(root, project.folder)
+    // Off the index before its kernel may start again, which it would do on a folder no longer there.
+    const removed = await kernels.alone(project.id, async () => {
+      if (!(await deleteEmpty(at))) return false
+      await projects.remove(project)
+      return true
+    })
+    if (!removed) return
+    this.#o.log(`deleted the empty project ${project.id} of ${account}`)
+    await this.#unlist(account, at)
   }
 
   /** Takes `project` off the index, its folder left as it is; its kernel stops first, its pages told why. */
