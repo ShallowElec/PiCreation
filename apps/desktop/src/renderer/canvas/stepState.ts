@@ -25,7 +25,8 @@ export function stepBadge(
   if (link.step.on && running)
     return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral', busy: 'running' }
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
-  if (link.fresh) return null
+  // A step current now that the run comes to is out of date by then, as the run makes the picture it reads anew.
+  if (link.fresh && !queued) return null
   const blocked = blockerWords(check)
   if (blocked) return { text: blocked.word, tone: check?.cause || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
   if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
@@ -55,11 +56,16 @@ export const isBusy = (run: RunState | undefined): boolean => run?.state === 'ru
 export const runningStep = (links: Link[], run: RunState | undefined): string | undefined =>
   run?.state === 'running' && run.step ? staleSteps(links)[0]?.step.id : undefined
 
+/** Whether `run` is making its picture, which the picture's edit steps that are on come after (`Session.generate`). */
+const makingFirst = (run: RunState | undefined): boolean => run?.state === 'running' && run.kind === 'generate' && !run.step
+
 /**
  * The steps picture's run `run` comes to after the one it is on (`runningStep`), by id: the next out of date, as many
- * as are left of those it counts (`RunState.step`). None while it has not said how many, as before it starts.
+ * as are left of those it counts (`RunState.step`); while it makes the picture, every step that is on, as the new
+ * picture puts them all out of date. None while it has not started.
  */
 export function queuedSteps(links: Link[], run: RunState | undefined): ReadonlySet<string> {
+  if (makingFirst(run)) return new Set(links.filter((l) => l.step.on).map((l) => l.step.id))
   if (run?.state !== 'running' || !run.step) return new Set()
   const left = run.step.count - run.step.index - 1
   return new Set(
@@ -76,26 +82,38 @@ export interface RunStep {
 }
 
 /**
- * What run `run` of a picture whose steps are `links` is on: the step's name, as `kinds` name it, with its place among
- * those the run goes through when there are several, 「局部重绘 1/3」, and as the time left, the engine's for this step
- * and what `checks` say the steps it comes to after take, a step they do not time adding nothing. Without the engine's
- * time it says none, as the rest is not the whole. Undefined while the run is on no step it counted (`RunState.step`),
- * as while it makes the picture.
+ * What run `run` of a picture whose steps are `links` is on: the step's name, as `kinds` name it, with its pass among
+ * those the run goes through when there are several, the picture it made first counted as the first, 「局部重绘 2/3」,
+ * and as the time left, the engine's for this step and what `checks` say the steps it comes to after take, a step they
+ * do not time adding nothing. Without the engine's time it says none, as the rest is not the whole. While it makes the
+ * picture and steps come after, the engine's phase with its pass, 「采样 1/3」, and the time of all of them, the steps up
+ * to the first that cannot run, where the run stops. Undefined otherwise, as for a picture with no step on.
  */
 export function runStepOf(
   links: Link[],
   run: RunState | undefined,
   kinds: ReadonlyMap<string, Contribution<'editSteps'>>,
-  checks: ReadonlyMap<string, Pick<StepCheck, 'seconds'>>,
+  checks: ReadonlyMap<string, Pick<StepCheck, 'seconds' | 'blocker'>>,
 ): RunStep | undefined {
+  const time = (ids: Iterable<string>) => [...ids].reduce((sum, id) => sum + (checks.get(id)?.seconds ?? 0), 0)
+  if (run?.state === 'running' && makingFirst(run)) {
+    const on = [...queuedSteps(links, run)]
+    const stop = on.findIndex((id) => checks.get(id)?.blocker !== undefined)
+    const after = stop < 0 ? on : on.slice(0, stop)
+    if (!after.length) return undefined
+    const text = `${run.phase ?? '生成中'} 1/${after.length + 1}`
+    // Past the model's usual time the picture has none left of its own that is known, but the steps still have theirs.
+    const left = run.etaSeconds ?? (run.overdue ? 0 : undefined)
+    return left === undefined ? { text } : { text, etaSeconds: left + time(after) }
+  }
   if (run?.state !== 'running' || !run.step) return undefined
   const on = runningStep(links, run)
   const link = links.find((l) => l.step.id === on)
   if (!link) return undefined
   const name = kinds.get(link.step.kind)?.data.name ?? BLOCKED.uninstalled
-  const { index, count } = run.step
-  const text = count > 1 ? `${name} ${index + 1}/${count}` : name
+  const { index, count, base } = run.step
+  const [pass, passes] = base ? [index + 2, count + 1] : [index + 1, count]
+  const text = passes > 1 ? `${name} ${pass}/${passes}` : name
   if (run.etaSeconds === undefined) return { text }
-  const after = [...queuedSteps(links, run)].reduce((sum, id) => sum + (checks.get(id)?.seconds ?? 0), 0)
-  return { text, etaSeconds: run.etaSeconds + after }
+  return { text, etaSeconds: run.etaSeconds + time(queuedSteps(links, run)) }
 }

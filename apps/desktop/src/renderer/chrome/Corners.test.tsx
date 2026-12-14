@@ -6,6 +6,7 @@ import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { afterEach, expect, it, vi } from 'vitest'
 import { importedReport } from '../actions'
+import { api } from '../bridge'
 import { Navigation } from '../canvas/navigation'
 import { View, type Open } from '../canvas/view'
 import { mount } from '../fakeDom'
@@ -173,6 +174,52 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
     ['移除', '移除'],
   ])
   expect(page.text()).not.toMatch(/重试|移除/)
+})
+
+it.each<[string, RunState, string]>([
+  ['on this machine’s GPU', { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }, '本机显卡'],
+  ['at a platform, by its name', { node: 'n1', state: 'queued', kind: 'generate', lane: { id: 'cloud:g', slots: 2 } }, 'Google Gemini'],
+])('a queue row says where its run waits its turn: %s', async (_, run, place) => {
+  const gemini = { id: 'gemini', name: 'Google Gemini', plugin: 'g', cloud: true, ready: true }
+  const page = queued(1, run, (store) => store.set({ backend: { ...store.state.backend, backends: [gemini] } as never }))
+  await page.click(run.state === 'queued' ? '队列：1 项排队中' : '队列：1 项生成中')
+  expect(page.text()).toContain(place)
+})
+
+it('a queued run’s row says its place in the queue of where it runs', async () => {
+  const page = queued(1, { node: 'n1', state: 'queued', kind: 'generate', lane: { id: 'cloud:g', slots: 2 } })
+  await page.click('队列：1 项排队中')
+  expect(page.text()).toContain('第 1 位')
+})
+
+it('a run stopped on an edit step that still cannot run names the step and offers 编辑 on it, not 重试', async () => {
+  vi.useFakeTimers()
+  const asset = `${'a'.repeat(64)}.png`
+  const upscale = { id: 's2', on: true, kind: 'test.steps:upscale', version: 1, settings: {} }
+  const call = { kind: upscale.kind, version: 1, settings: {} }
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's2', costs: [], blocker: '显存不足', cause: 'refused' }])
+  let store: Store | undefined
+  const run: RunState = { node: 'n1', state: 'failed', kind: 'steps', message: '显存不足', step: { id: 's2', input: asset, call } }
+  const page = queued(1, run, (s) => {
+    store = s
+    const node = s.state.doc.nodes.n1!
+    const result = { asset, width: 512, height: 512 }
+    const named = { kind: 'editSteps', plugin: 'test.steps', id: 'upscale', enabled: true, data: { name: '放大' } }
+    s.set({
+      doc: { ...s.state.doc, nodes: { n1: { ...node, params: { ...node.params, results: [result], steps: [upscale] } } } },
+      contributions: { entries: [...s.state.contributions.entries, named] } as unknown as Store['state']['contributions'],
+    })
+  })
+  await page.click('队列：1 项失败')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const said = page.said()
+  await page.click('编辑')
+  expect({ line: page.text().includes('「放大」不支持：显存不足'), retry: said.includes('重试'), asked: store?.state.editNode }).toEqual({
+    line: true,
+    retry: false,
+    asked: { node: 'n1', step: 's2' },
+  })
 })
 
 it('with a failed run, the red ✦ says on its tip how many runs failed', () => {

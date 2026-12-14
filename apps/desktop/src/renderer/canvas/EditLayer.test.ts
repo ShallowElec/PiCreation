@@ -406,6 +406,19 @@ it.each([
   expect(page.text().match(/排队中|未运行/g)).toEqual(words)
 })
 
+it('a step the run comes to after making the picture reads 排队中 on its card and in its panel while it makes it', async () => {
+  const run: RunState = { node: 'p', state: 'running', kind: 'generate', progress: 0.4 }
+  const page = await timeline(
+    [
+      { id: 'a', costs: [] },
+      { id: 'b', costs: [] },
+    ],
+    [run],
+    'b',
+  )
+  expect(page.text().match(/排队中|未运行/g)).toEqual(['排队中', '排队中', '排队中'])
+})
+
 it.each([
   ['after a step that has not run says to run that one first', 's', true],
   ['that reads the picture as made does not', 'pad', false],

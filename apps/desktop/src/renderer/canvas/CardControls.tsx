@@ -1057,10 +1057,12 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
   const doc = useStore(store, (s) => s.doc)
   const runs = useStore(store, (s) => s.runs)
   // Those a run can go through: made from a recipe, or an imported one with edit steps, and any with a run listed, so
-  // every run cancelled here is counted; an imported one stays counted once its steps' run ends.
+  // every run cancelled here is counted; an imported one stays counted once its steps' run ends. One that cannot run
+  // here, such as a grid's cell its model does not take, was skipped, so it is not counted until a run of it is.
+  const { blocked } = runnableOf(store, ids)
   const counted = ids.filter((id) => {
     const p = readImage(doc.nodes[id])
-    return p && (p.recipe || p.steps.length > 0 || runs.has(id))
+    return p && (runs.has(id) || ((p.recipe || p.steps.length > 0) && !blocked.includes(id)))
   })
   // Done once it has a result and no run of it waits, goes or has failed.
   const done = counted.filter((id) => {

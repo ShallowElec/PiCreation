@@ -910,6 +910,28 @@ describe('Session', () => {
     })
   })
 
+  it('lists a picture made again byte for byte, as a fixed seed makes it, once, and shows the one it has', async () => {
+    // Each run makes the same bytes, as an engine does with the same seed.
+    const same: SessionBackends = {
+      ...backends,
+      runner: () => ({
+        generate: async (job, hooks) => {
+          const file = join(dir, 'same.png')
+          await writeFile(file, Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 1, 2))
+          await hooks.made(0, { outputs: [{ kind: 'image', file, mime: 'image/png', width: 96, height: 64 }], seed: 7 })
+        },
+      }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, same)
+    const id = create(params({ count: 1 }))
+    for (let i = 0; i < 2; i++) {
+      session.generate([id])
+      await idle()
+    }
+    const p = readImage(session.bus.document.nodes[id])
+    expect([p?.results.length, p?.current]).toEqual([1, 0])
+  })
+
   it('shows about what a priced run will cost once it is queued, then what it has spent as each picture comes', async () => {
     const { session, create, idle, reported } = await open()
     session.runs.start([create(params({ model: 'cloud' }))])
@@ -944,7 +966,7 @@ describe('Session', () => {
     expect(session.ledger.turn('t').total).toEqual([yuan(0.2)])
   })
 
-  it('charges an agent once for each picture of a run the app quit in the middle of', async () => {
+  it('does not send again a request the app quit in the middle of: the run keeps and charges what it made, and shows as interrupted', async () => {
     let quitting = true
     const runner = backends.runner(() => null)
     // A run that stops after its first picture until it is cancelled, as when the app quits, but not after the restart.
@@ -969,10 +991,12 @@ describe('Session', () => {
     expect(first.session.charged(id)).toEqual([yuan(0.2)])
     await first.session.close(true)
     quitting = false
-    const { session, idle } = await open()
+    const { session, idle, runs } = await open()
     session.resume()
     await idle()
-    expect(session.ledger.turn('t').total).toEqual([yuan(0.4)])
+    expect(session.ledger.turn('t').total).toEqual([yuan(0.2)])
+    expect(readImage(session.bus.document.nodes[id])?.results).toHaveLength(1)
+    expect(runs()).toEqual([expect.objectContaining({ node: id, state: 'failed', message: expect.stringMatching(/^已中断：/) })])
   })
 
   it('tells the pages what was spent outside runs each time a call to a model or a tool records a cost', async () => {
@@ -1668,7 +1692,7 @@ describe('Session', () => {
         ])
       })
 
-      it('counts only the steps before the first that cannot run, runs them, and fails on that one with its reason', async () => {
+      it('counts only the steps before the first that cannot run, after the picture as its first pass, runs them, and fails on that one with its reason', async () => {
         const blocked = step('d', BLOCKED)
         let shown: RunState[] = []
         const steps = stepsOf()
@@ -1679,7 +1703,7 @@ describe('Session', () => {
         const { session, id, idle, runs, image } = await edited([step('a'), step('b'), step('c'), blocked], {}, watched)
         session.generate([id])
         await idle()
-        expect(shown).toEqual([expect.objectContaining({ state: 'running', kind: 'steps', step: { index: 0, count: 3 } })])
+        expect(shown).toEqual([expect.objectContaining({ state: 'running', kind: 'steps', step: { index: 0, count: 3, base: true } })])
         expect(Object.keys(image()?.outputs ?? {})).toEqual(['a', 'b', 'c'])
         const read = image()?.outputs['c']?.asset
         expect(runs()).toEqual([

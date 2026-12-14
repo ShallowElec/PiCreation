@@ -12,7 +12,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { placeAt } from '../places/places'
 import { DraftCard, PictureCard } from './NodeCard'
-import { RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
+import { declared, RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
 import { runStepOf } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -614,6 +614,17 @@ it.each([
   expect(statusOf({ node: 'n1', state: 'running', kind, progress: 0.5 }, 'fresh')?.text).toBe(text)
 })
 
+it.each([
+  ['a run', 'run', 'image', 0.5],
+  ['a second of a video, for each second it lasts', 'second', 'video', 0.5 * 5],
+  ['a megapixel, for those of its size', 'megapixel', 'image', 0.5 * 2],
+] as const)('a new picture’s run button tells the price of %s', (_, per, output, amount) => {
+  const priced = { ...model('m', 'local'), prices: [{ tier: 'high', per, amount: 0.5, currency: 'CNY' }] }
+  const info = { ...reported(true), models: [priced] } as unknown as BackendInfo
+  const recipe = { ...defaultRecipe({ model: 'm', tier: 'high', width: 1024, height: 2048, count: 1 }, info, '猫'), output, duration: 5 }
+  expect(declared(info, { nodes: {}, edges: {} }, recipe)?.costs).toEqual([{ amount, currency: 'CNY' }])
+})
+
 /** A picture's edit steps `ids`, none run yet, each a 局部重绘, and how they are named. */
 const inpaints = (ids: string[]) => ({
   links: chain(
@@ -635,6 +646,29 @@ it('a run of edit steps under way names its place and has the time left of this 
   const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, etaSeconds: 10, step: { index: 0, count: 2 } } as const
   const line = statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map([['s2', { seconds: 20 }]])))
   expect({ text: line?.text, eta: line?.eta }).toEqual({ text: '局部重绘 1/2', eta: 30 })
+})
+
+it('a run of edit steps after the picture it made counts that picture as its first pass', () => {
+  const { links, kinds } = inpaints(['s1', 's2'])
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, step: { index: 0, count: 2, base: true } } as const
+  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map()))?.text).toBe('局部重绘 2/3')
+})
+
+it('a run making a picture its edit steps come after names its pass and has the time left of the whole chain', () => {
+  const { links, kinds } = inpaints(['s1', 's2'])
+  const run = { node: 'n1', state: 'running', kind: 'generate', progress: 0.5, phase: '采样', etaSeconds: 10 } as const
+  const checks = new Map([
+    ['s1', { seconds: 20 }],
+    ['s2', { seconds: 20 }],
+  ])
+  const line = statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, checks))
+  expect({ text: line?.text, eta: line?.eta }).toEqual({ text: '采样 1/3', eta: 50 })
+})
+
+it('a run past its model’s usual time says it is taking longer than estimated, not how long is left', () => {
+  const run = { node: 'n1', state: 'running', kind: 'generate', progress: 0.95, overdue: true } as const
+  const line = statusOf(run, 'fresh')
+  expect({ late: line?.late, eta: line?.eta }).toEqual({ late: true, eta: undefined })
 })
 
 it('a new picture whose row has no room for 比例 keeps ⚙, its only menu, and sets 比例 there', async () => {

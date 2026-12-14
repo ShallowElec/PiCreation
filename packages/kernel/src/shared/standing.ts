@@ -65,6 +65,8 @@ export interface Blocker {
   state: 'uninstalled' | 'stopped' | 'key' | 'elsewhere'
   why: string
   plugin?: string
+  /** For `key`, the platform refused the key it has, as its card's 密钥无效 says, rather than having none. */
+  refused?: true
 }
 
 /** Why platform `b` wants a key before it runs anything: it has none, or the platform refused it; undefined otherwise. */
@@ -93,7 +95,7 @@ export function placeBlocker(
   if (!b) return { state: 'elsewhere', why: `找不到「${backend}」：在「运行于」中换一个` }
   const { plugin } = b
   const key = keyReason(b)
-  if (key) return { state: 'key', why: key, plugin }
+  if (key) return { state: 'key', why: key, plugin, ...(platformState(b) === 'invalid' ? { refused: true as const } : {}) }
   if (!b.ready) {
     const state =
       b.machine === undefined

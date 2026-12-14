@@ -1,5 +1,5 @@
 import { truncate } from 'node:fs/promises'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createProvider } from './provider'
 import { fakeProvider, inputPicture, mp4, png, runOn, type FakeProvider, type Routes } from '../test/fake'
 
@@ -167,6 +167,30 @@ describe('a provider definition', () => {
     const backend = createProvider(definition, {}, transport)
     const failure = runOn(backend, { model: 'pic' })
     await expect(failure).rejects.toThrow(/^无法连接平台：检查网络或代理后重试$/)
+  })
+
+  it('a request that gets no answer within a minute is given up, as a stalled proxy never answers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      // As a proxy that takes the connection and never answers: the request ends only when it is called off.
+      let sent = () => {}
+      const asked = new Promise<void>((resolve) => (sent = resolve))
+      const silent = (_: unknown, init?: RequestInit) => {
+        sent()
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new TypeError('fetch failed'))))
+      }
+      const backend = createProvider(definition, {}, { fetch: silent as typeof fetch, wait: async () => {} })
+      const failure = runOn(backend, { model: 'pic' })
+      await asked
+      const settled = vi.fn()
+      failure.catch(settled)
+      await vi.advanceTimersByTimeAsync(59_000)
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1_000)
+      await expect(failure).rejects.toThrow(/^平台长时间没有回应：检查网络或代理后重试$/)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a key check resolves once the platform answers', async () => {

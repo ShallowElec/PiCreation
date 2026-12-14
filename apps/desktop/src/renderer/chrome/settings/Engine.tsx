@@ -54,7 +54,7 @@ const ENGINE_LOOK: Record<EngineState, Look> = {
 
 export const PLATFORM_LOOK: Record<PlatformState, Look> = {
   valid: { tone: 'ok', label: '密钥有效' },
-  invalid: { tone: 'danger', label: '密钥无效' },
+  invalid: { tone: 'danger', label: BLOCKED.invalidKey },
   none: { tone: 'neutral', label: BLOCKED.key },
   unchecked: { tone: 'info', label: '未验证' },
   offline: { tone: 'warn', label: BLOCKED.disconnected },

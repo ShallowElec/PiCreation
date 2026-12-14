@@ -1,6 +1,6 @@
 import type { CheckResult, Cost } from '@picreation/plugin-api'
 import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
-import { currentResult, fitChange, inputEdges, placeOf, readImage, stepChain, sumCosts } from '@picreation/kernel/shared/image'
+import { currentResult, fitChange, inputEdges, placeOf, readImage, remakesSame, stepChain, sumCosts } from '@picreation/kernel/shared/image'
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
@@ -81,35 +81,46 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
 
 /**
  * What running each of pictures `ids` once, as it is, would take and cost all together, as their 全部生成 does: the
- * backends' checks summed, a picture's time and cost times how many it makes. Null until they have answered; a picture without a
+ * backends' checks summed, a picture's time and cost times how many it makes, with what its edit steps that the run
+ * comes to after take and cost (`stepsCost`). Null until they have answered; a picture without a
  * recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it from running.
  */
 export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[] } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const kinds = useEditSteps(store)
   const recipes = ids.flatMap((id) => {
     const recipe = readImage(doc.nodes[id])?.recipe
     return recipe ? [{ id, recipe }] : []
   })
-  const key = JSON.stringify(
+  const stepsKeys = useStore(store, (s) => JSON.stringify(recipes.map(({ id }) => stepsCostKey(s, id))))
+  const key = JSON.stringify([
     recipes.map(({ id, recipe }) => [
       id,
       recipe,
       inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
       placesKey(backend, [recipe.model]),
     ]),
-  )
+    stepsKeys,
+  ])
   const [result, setResult] = useState<{ seconds?: number; costs: Cost[] } | null>(null)
   useEffect(() => {
     if (!recipes.length) return
     let live = true
     const timer = setTimeout(() => {
-      void Promise.allSettled(recipes.map(({ id }) => api.check(id))).then((settled) => {
+      // Each run makes its picture and then runs its edit steps that are on, as one picture's run button says.
+      const steps = recipes.map(({ id }) => {
+        const at = stepsCostKey(store.state, id)
+        return at === null ? Promise.resolve(NO_STEPS) : stepsCost(store, id, at, kinds).catch(() => NO_STEPS)
+      })
+      void Promise.all([Promise.allSettled(recipes.map(({ id }) => api.check(id))), Promise.all(steps)]).then(([settled, after]) => {
         const fine = settled.flatMap((s, i) =>
-          s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: recipes[i]?.recipe.count ?? 1 }] : [],
+          s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: recipes[i]?.recipe.count ?? 1, steps: after[i] ?? NO_STEPS }] : [],
         )
-        const timed = fine.flatMap(({ seconds, count }) => (seconds === undefined ? [] : [seconds * count]))
-        const costs = sumCosts(fine.flatMap(({ cost, count }) => (cost ? [{ ...cost, amount: cost.amount * count }] : [])))
+        const timed = fine.flatMap(({ seconds, count, steps }) => (seconds === undefined ? [] : [seconds * count + (steps.seconds ?? 0)]))
+        const costs = sumCosts(
+          fine.flatMap(({ cost, count, steps }) => [...(cost ? [{ ...cost, amount: cost.amount * count }] : []), ...steps.costs]),
+        )
         if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs })
       })
     }, CHECK_AFTER_MS)
@@ -141,32 +152,14 @@ const NO_STEPS: StepsEstimate = { costs: [] }
  */
 export function useStepsCost(store: Store, id: string): StepsEstimate {
   const kinds = useEditSteps(store)
-  const key = useStore(store, (s) => {
-    const p = readImage(s.doc.nodes[id])
-    return p?.steps.some((step) => step.on) ? stepChecksKey(p, s.backend) : null
-  })
+  const key = useStore(store, (s) => stepsCostKey(s, id))
   const [estimate, setEstimate] = useState<StepsEstimate>(NO_STEPS)
   useEffect(() => {
     if (key === null) return
     let live = true
     const timer = setTimeout(() => {
-      const on = readImage(store.state.doc.nodes[id])?.steps.filter((step) => step.on) ?? []
-      void checkStepsOnce(store, id, key).then(
-        (checks) => {
-          const run = checks.filter((c) => on.some((step) => step.id === c.id))
-          const until = run.findIndex((c) => c.blocker !== undefined)
-          const ran = until < 0 ? run : run.slice(0, until)
-          const timed = ran.flatMap((c) => c.seconds ?? [])
-          const blocked = run[until]
-          const words = blockerWords(blocked)
-          const kind = on.find((step) => step.id === blocked?.id)?.kind ?? ''
-          if (live)
-            setEstimate({
-              costs: sumCosts(ran.flatMap((c) => c.costs)),
-              ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
-              ...(words ? { stop: { name: kinds.get(kind)?.data.name ?? BLOCKED.uninstalled, tip: words.tip } } : {}),
-            })
-        },
+      void stepsCost(store, id, key, kinds).then(
+        (cost) => live && setEstimate(cost),
         () => live && setEstimate(NO_STEPS),
       )
     }, CHECK_AFTER_MS)
@@ -176,6 +169,42 @@ export function useStepsCost(store: Store, id: string): StepsEstimate {
     }
   }, [store, id, key, kinds])
   return key === null ? NO_STEPS : estimate
+}
+
+/**
+ * What `stepsCost` of picture `id` is worked out from, which changes as it does; null while no step is on. Whether the
+ * run makes the picture it has again counts too (`remakesSame`).
+ */
+function stepsCostKey(s: Store['state'], id: string): string | null {
+  const p = readImage(s.doc.nodes[id])
+  return p?.steps.some((step) => step.on) ? `${remakesSame(s.doc, id)}\n${stepChecksKey(p, s.backend)}` : null
+}
+
+/**
+ * What picture `id`'s edit steps that a run making it again comes to would take and cost (`useStepsCost`), by the
+ * checks `key` names (`stepChecksKey`): every step that is on, as the new picture puts each out of date, or, when the run
+ * makes the same picture again (`remakesSame`), only those out of date now, as the kernel runs no step on a picture it
+ * has run it on.
+ */
+async function stepsCost(store: Store, id: string, key: string, kinds: ReturnType<typeof useEditSteps>): Promise<StepsEstimate> {
+  const { doc } = store.state
+  const p = readImage(doc.nodes[id])
+  const same = remakesSame(doc, id)
+  const fresh = new Set(p ? stepChain(p).flatMap((l) => (l.fresh ? [l.step.id] : [])) : [])
+  const on = p?.steps.filter((step) => step.on && !(same && fresh.has(step.id))) ?? []
+  const checks = await checkStepsOnce(store, id, key.slice(key.indexOf('\n') + 1))
+  const run = checks.filter((c) => on.some((step) => step.id === c.id))
+  const until = run.findIndex((c) => c.blocker !== undefined)
+  const ran = until < 0 ? run : run.slice(0, until)
+  const timed = ran.flatMap((c) => c.seconds ?? [])
+  const blocked = run[until]
+  const words = blockerWords(blocked)
+  const kind = on.find((step) => step.id === blocked?.id)?.kind ?? ''
+  return {
+    costs: sumCosts(ran.flatMap((c) => c.costs)),
+    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+    ...(words ? { stop: { name: kinds.get(kind)?.data.name ?? BLOCKED.uninstalled, tip: words.tip } } : {}),
+  }
 }
 
 /** What a failed run of a picture says where it shows: on its card, in its focus view and in the inspector's 状态. */
@@ -219,15 +248,17 @@ export function useFailure(store: Store, id: string, run: RunState | undefined):
 }
 
 /**
- * The edit step picture `id`'s run `run` is on, by name and place, and the time it has left (`runStepOf`), as its card,
+ * The edit step picture `id`'s run `run` is on, by name and pass, and the time it has left (`runStepOf`), as its card,
  * its focus view and the inspector say it in place of the engine's phase. Its steps are checked, for the time the ones
- * after it take, only while it runs them.
+ * after it take, only while it runs them or makes the picture they come after.
  */
 export function useRunStep(store: Store, id: string, run: RunState | undefined): RunStep | undefined {
   const kinds = useEditSteps(store)
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = useMemo(() => readImage(node), [node])
-  const on = run?.state === 'running' && run.step !== undefined ? p : null
+  // While it makes the picture too, as the steps that come after count in its passes and its time.
+  const chained = run?.state === 'running' && (run.step !== undefined || (run.kind === 'generate' && !!p?.steps.some((s) => s.on)))
+  const on = chained ? p : null
   const { checks } = useStepChecks(store, id, on, kinds)
   return on ? runStepOf(stepChain(on), run, kinds, checks) : undefined
 }
