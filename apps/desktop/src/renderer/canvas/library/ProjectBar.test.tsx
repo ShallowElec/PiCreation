@@ -99,3 +99,11 @@ it.each([
   const room = { x: 64, y: 56, w: 1528, h: 788 }
   expect(projectBarSpot({ ...at, w: 100, h: 100 }, { w: 312, h: 100 }, room)).toEqual(spot)
 })
+
+it.each([
+  [3, 0, '3 张'],
+  [2, 2, '2 段'],
+  [2, 1, '2 项'],
+])('counts a project of %i pictures, %i of them videos, as %s', (pictures, videos, said) => {
+  expect(mount(<ProjectBar island={island({ pictures, videos })} library={library() as unknown as LibraryState} />).text()).toContain(said)
+})

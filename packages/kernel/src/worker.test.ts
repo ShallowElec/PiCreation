@@ -346,6 +346,18 @@ it('keeps both of two downloads kernel clients ask for at once', async () => {
   for (const id of ids) await call(TOKEN, 'downloadsDecline', id)
 })
 
+it('keeps one request of a person who asks for the same file twice, and a new one once the admin declined it', async () => {
+  const a = await kernelClient(['alice'])
+  const first = await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)
+  expect(await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)).toBe(first)
+  expect((await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).map((r) => r.id)).toEqual([first])
+  // How many wait is what the owner's page counts on 成员.
+  expect((await call<ServerState>(a, 'serverState')).view.waiting).toBe(1)
+  await call(TOKEN, 'downloadsDecline', first)
+  expect(await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)).not.toBe(first)
+  await call(TOKEN, 'cancelAccount', 'alice')
+})
+
 it('shows the admin where a requested download comes from, with no login', async () => {
   const a = await kernelClient(['alice'])
   const urls = ['http://user:secret@127.0.0.1:1/asked.safetensors?token=secret#part']
@@ -1326,9 +1338,20 @@ it('keeps a member’s download of a model of the server engine’s library as a
     await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
     try {
       await vi.waitFor(async () => expect(await shelf()).not.toEqual([]))
+      // Asked twice, as by a second click before the owner decides: one request.
       await kernel.dispatch('libraryCall', ['download', ['model:a'], 'shelf@server'], { principal: MEMBER_PAGE })
-      const [asked] = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
-      expect(asked).toMatchObject({ account: { id: 'm', name: '成员' }, name: '甲模型', size: 7, engine: '书架', sources: [] })
+      await kernel.dispatch('libraryCall', ['download', ['model:a'], 'shelf@server'], { principal: MEMBER_PAGE })
+      const requested = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
+      const [asked] = requested
+      expect(requested).toHaveLength(1)
+      expect(asked).toMatchObject({
+        account: { id: 'm', name: '成员' },
+        name: '甲模型',
+        size: 7,
+        engine: '书架',
+        sources: [],
+        offered: 'model:a',
+      })
       expect((await shelf()).find((i) => i.id === 'model:a')?.state).toBe('available')
       await kernel.dispatch('serverWorker', ['downloadsApprove', [asked!.id]], { principal: OWNER_PAGE })
       await vi.waitFor(async () => expect((await shelf()).find((i) => i.id === 'model:a')?.state).toBe('downloading'))

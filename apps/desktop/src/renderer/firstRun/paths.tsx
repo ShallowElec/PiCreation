@@ -564,6 +564,13 @@ function StartPlan({
 /** What 换一个方案 picks for the recommended start, beside the plans' own ids. */
 const START = 'start'
 
+/** The most of the models ready that the card names; the rest are in the 模型库. */
+const READY_SHOWN = 3
+
+/** Whether `b`'s engine is one the app installed, which its library lists as installed: no other tool's server found. */
+const installedEngine = (b: BackendSummary) =>
+  b.library?.items.some((i) => i.kind === 'engine' && (i.state === 'installed' || i.state === 'update')) ?? false
+
 /** Whether a way's model may be used commercially, each way alike so they compare; its licence's name on hover. */
 const Use = ({ licence }: { licence: { name: string; commercial: boolean } }) => (
   <Chip tone={licence.commercial ? 'neutral' : 'warn'} tip={licence.name}>
@@ -597,7 +604,8 @@ export function LocalPath({
   const [chosen, setChosen] = useState<string | null>(null)
   const [others, setOthers] = useState(false)
   const [starting, setStarting] = useState(false)
-  const ready = runnableBy(info, 'local').length
+  const runnable = runnableBy(info, 'local')
+  const ready = runnable.length
   const known = lookup instanceof Error ? undefined : lookup
   const gpu = known?.gpu
   const sizes = useSizes(known?.plans)
@@ -686,7 +694,24 @@ export function LocalPath({
   )
 
   let body: ReactNode
-  if (ready > 0) body = <Status tone="ok">{ready} 个模型可用</Status>
+  // The models ready, each with the engine that runs it, as the other cards list their platforms and folders.
+  if (ready > 0)
+    body = (
+      <>
+        <Status tone="ok">{ready} 个模型可用</Status>
+        <ul className="first-run-rows">
+          {runnable.slice(0, READY_SHOWN).map((m) => {
+            const b = info.backends.find((x) => x.id === m.backend)
+            return (
+              <li key={`${m.backend}:${m.id}`} className="first-run-row">
+                <span className="first-run-name">{m.name}</span>
+                {b && <Chip>{b.ownName ?? b.name}</Chip>}
+              </li>
+            )
+          })}
+        </ul>
+      </>
+    )
   else if (lookup === undefined) body = <p className="first-run-note">正在检测硬件…</p>
   else if (lookup instanceof Error) body = <p className="first-run-note error">{lookup.message}</p>
   else if (!plan) {
@@ -806,8 +831,9 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set())
   const [using, setUsing] = useState(false)
   if (!lookup || lookup instanceof Error) return null
-  // A local tool's server that its backend reaches is in use already; the backend says what it offers.
-  const servers = info.backends.filter((b) => !b.cloud && b.ready)
+  // A local tool's server that its backend reaches is in use already; the backend says what it offers. An engine the
+  // app installed, as on a server its owner's, is the other card's, not a tool found.
+  const servers = info.backends.filter((b) => !b.cloud && b.ready && !installedEngine(b))
   if (lookup.found.length === 0 && servers.length === 0) return null
   // A folder shared leaves the library's list of finds, and stays here as used, so the star lights where it was chosen.
   const shared = (path: string) => !left.some((l) => l.path === path)

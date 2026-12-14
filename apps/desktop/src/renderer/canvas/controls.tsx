@@ -213,14 +213,17 @@ const EDGE = 16
 const GAP = 8
 /** The least room a menu below or above its bar is still used in: a few rows and its search field. */
 const USABLE = 160
-/** The least room under its chip a tall menu beside its bar opens level with it in: two of the model picker's rows. */
-const TWO_ROWS = 96
+/**
+ * The least room under its chip a tall menu beside its bar opens level with it in: the model picker's search field and
+ * two of its rows. With less, as near the window's foot, it would show the field and part of one row.
+ */
+const LEVEL_ROOM = 200
 
 /**
  * Where on screen a menu goes that must leave every row of its bar in sight, as the model picker and the chooser of
  * where a model runs must, the run button's reason among them: beside the bar where the window has room for the menu,
  * right before left, level with its chip. One too low to show whole there is lifted, as far as it must; but one taller
- * than half the window stays level, scrolling in the room under the chip while that holds two rows, as lifted it would
+ * than half the window stays level, scrolling in the room under the chip while that holds its search field and two rows, as lifted it would
  * open far above what opened it. Otherwise below the bar, or above it when that has more room. A menu above is placed
  * by its `bottom` edge, so that rows it gains later, as a list unfolds, push it up, away from the bar; one placed by
  * its `top` grows down. `height` is the room from that edge to the window's far edge, which it scrolls within, so it
@@ -232,7 +235,7 @@ export function besideBar(chip: Box, bar: Box, menu: Size, screen: Size): Placem
   const right = screen.width - EDGE - (bar.right + GAP) >= menu.width
   if (right || bar.left - GAP - EDGE >= menu.width) {
     const tall = 2 * menu.height > screen.height - 2 * EDGE
-    const level = tall && screen.height - EDGE - chip.top >= TWO_ROWS
+    const level = tall && screen.height - EDGE - chip.top >= LEVEL_ROOM
     const top = Math.max(EDGE, level ? chip.top : Math.min(chip.top, screen.height - EDGE - menu.height))
     return { x: right ? bar.right + GAP : bar.left - GAP - menu.width, top, height: screen.height - EDGE - top }
   }

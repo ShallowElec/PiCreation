@@ -779,6 +779,18 @@ describe("a server's members and their devices", () => {
     await stream.cancel()
   })
 
+  it('lists what a person’s folder holds a minute after it last did, as their pictures add to it', async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    await member(url, owner, '小红')
+    const id = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === '小红')!.id
+    const disk = async () =>
+      ((await callGateway(url, owner, 'members.list')).body as { id: string; disk: number }[]).find((m) => m.id === id)?.disk
+    await disk()
+    await writeFile(join(root, 'people', id, 'picture.png'), Buffer.alloc(1234))
+    ahead += MINUTE
+    expect(await disk()).toBe(1234)
+  })
+
   it.each([
     ['a file', (at: string) => writeFile(at, Buffer.alloc(99))],
     [

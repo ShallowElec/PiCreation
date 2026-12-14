@@ -9,7 +9,7 @@ import { pickleFormat, type RequestedDownload } from '@picreation/kernel/shared/
 import * as act from '../../actions'
 import { reason } from '../../actions/commands'
 import { Alert } from '../../icons'
-import { Chip, Stat } from '../../ui/labels'
+import { Chip, CountBadge, Stat } from '../../ui/labels'
 import { bytes, Foot, Group } from '../settings/primitives'
 import { onWorker } from './worker'
 
@@ -56,7 +56,14 @@ export function Requests() {
     )
   const after = (done: Promise<unknown>) => void done.then(read, act.failed)
   return (
-    <Group title="下载请求">
+    <Group
+      title={
+        <>
+          下载请求
+          <CountBadge count={list.length} />
+        </>
+      }
+    >
       <ul className="library">
         {list.map((r) => {
           const host = hostOf(r)

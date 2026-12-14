@@ -197,6 +197,15 @@ it('puts a restored project back where it was among the recent ones', async () =
   ])
 })
 
+it('counts the videos among a project’s pictures, which the library counts apart', async () => {
+  const video: NodeRecord = {
+    ...picture(2, 1),
+    params: { ...picture(2, 1).params, results: [{ kind: 'video', asset: asset(2).replace('png', 'mp4'), width: 100, height: 50 }] },
+  }
+  await library.opened(await project(join(folder, 'Mixed'), 'Mixed', [picture(1, 1), video]), OWNER)
+  expect(await library.list(OWNER)).toEqual([expect.objectContaining({ pictures: 2, videos: 1 })])
+})
+
 it('empties trash older than 30 days', async () => {
   await mkdir(join(folder, '.trash', 'Old-20200101000000'), { recursive: true })
   const { batch } = await library.trash(await project(join(folder, 'B')), OWNER)

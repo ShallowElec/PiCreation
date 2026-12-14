@@ -168,3 +168,13 @@ export interface ModelDownloadResult {
   /** On a server, the downloads asked of its owner, which start once they approve them (`downloadsApprove`). */
   requested?: string[]
 }
+
+/** What a download a member of a server asked for says, which waits for its owner. */
+export const REQUESTED = '已请求，等待所有者批准'
+
+/**
+ * What came of a `downloadModel`, in the one line every place that sends one shows: the page, the desktop's site
+ * window and the browser extension. A request is said first, as nothing was queued for it.
+ */
+export const downloadSaid = ({ queued, requested = [] }: ModelDownloadResult): string =>
+  requested.length ? REQUESTED : queued.length ? '已加入下载队列' : '模型库中已有'

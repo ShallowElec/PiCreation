@@ -531,6 +531,8 @@ export interface ProjectSummary {
   /** Its place among the projects opened last, 0 being the one opened most recently; absent when not among them. */
   opened?: number
   pictures: number
+  /** How many of `pictures` are videos, which the library counts apart. */
+  videos: number
   /** What its assets/ folder holds, in bytes. */
   bytes: number
   /** The format of its project.json, and the app version that wrote it. */

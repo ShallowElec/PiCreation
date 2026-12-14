@@ -159,11 +159,24 @@ export const StateBadge = ({ state, why, icon }: { state: Blocked; why: string; 
  * acts on is on the server and not on this computer; `owner`, it is another person's project shared with this one;
  * `viewer`, that project is shared to be looked at only; `off`, a setting it hangs on is turned off, which `why` names;
  * `unsupported`, this machine cannot run it, `uninstalled`, what it needs is not installed, `stopped`, that is not
- * running, `key`, a platform it needs has no key it takes, and `disconnected`, that platform was not reached, each
- * saying why in `why`, and `room`, the disk it would go on has too little room left, `why` saying how much is missing.
+ * running, `key`, a platform it needs has no key, `invalidKey`, it refused the key, and `disconnected`, that platform
+ * was not reached, each saying why in `why`, and `room`, the disk it would go on has too little room left, `why` saying
+ * how much is missing.
  */
 export type UnavailableReason =
-  'desktop' | 'admin' | 'server' | 'owner' | 'viewer' | 'off' | 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'disconnected' | 'room'
+  | 'desktop'
+  | 'admin'
+  | 'server'
+  | 'owner'
+  | 'viewer'
+  | 'off'
+  | 'unsupported'
+  | 'uninstalled'
+  | 'stopped'
+  | 'key'
+  | 'invalidKey'
+  | 'disconnected'
+  | 'room'
 
 /**
  * Whether the page is on a server (`session().server`), whose machine its administrator manages; elsewhere the machine
@@ -186,6 +199,7 @@ const UNAVAILABLE: Record<
   uninstalled: { marked: () => ({ state: 'uninstalled' }), Badge: Download },
   stopped: { marked: () => ({ state: 'stopped' }), Badge: Engine },
   key: { marked: () => ({ state: 'key' }), Badge: Key },
+  invalidKey: { marked: () => ({ state: 'invalidKey' }), Badge: Key },
   disconnected: { marked: () => ({ state: 'disconnected' }), Badge: Unlink },
   room: { marked: () => ({ state: 'room' }), Badge: Download },
 }

@@ -367,11 +367,13 @@ const serverViewSchema = z.object({
       account: z.object({ id: z.string().max(100), name: z.string().max(200) }),
       name: z.string().max(500),
       size: count.optional(),
+      offered: z.string().max(500).optional(),
       at: instant,
       pickle: z.boolean(),
       declinedAt: instant.optional(),
     }),
   ),
+  waiting: count,
   anyone: z.boolean(),
 }) satisfies z.ZodType<ServerView>
 /** What a server's worker says an hour of its GPU costs its people (`ServerState.rate`). */

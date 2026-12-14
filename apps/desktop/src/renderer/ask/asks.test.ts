@@ -133,6 +133,13 @@ describe('a device asking to join', () => {
   })
 
   it.each([
+    ['browser', '允许后，它能打开你的全部项目。'],
+    ['extension', '允许后，它能查找模型，并把模型发送到你的下载。'],
+  ] as const)('says what letting a %s in gives it, no more', (kind, gives) => {
+    expect(joinAsk({ ...join, kind }).message).toContain(gives)
+  })
+
+  it.each([
     ['允许 lets it in', 'accept', 'devices.approve'],
     ['拒绝 turns it away', 'decline', 'devices.reject'],
   ] as const)('%s at the gateway, not at the kernel', async (_, action, call) => {

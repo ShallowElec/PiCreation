@@ -107,7 +107,18 @@ export class DownloadRequests {
     return this.#kept.waiting.find((w): w is Waiting => w.id === id && w.declinedAt === undefined)
   }
 
-  /** Keeps `asked` for `account` until the admin decides; answers its id, which its download has once started. */
+  /**
+   * Keeps `waiting` until the admin decides and answers its id; or, while one of the same person's asking for the same
+   * `same` waits, answers that one's id: asking twice would have the admin decide one download twice.
+   */
+  #keep(waiting: Waiting, same: (w: Waiting) => boolean): Promise<string> {
+    return this.#change((kept) => {
+      const asked = kept.waiting.find((w): w is Waiting => w.declinedAt === undefined && w.account.id === waiting.account.id && same(w))
+      return asked ? [kept, asked.id] : [{ ...kept, waiting: [...kept.waiting, waiting] }, waiting.id]
+    })
+  }
+
+  /** Keeps `asked` for `account` until the admin decides (`#keep`); answers its id, which its download has once started. */
   add(account: Account, asked: Asked): Promise<string> {
     const id = randomUUID()
     const { name, file, size, sha256, urls, model } = asked
@@ -128,12 +139,12 @@ export class DownloadRequests {
       pickle: pickleFormat(file) !== undefined,
       asked,
     }
-    return this.#change((kept) => [{ ...kept, waiting: [...kept.waiting, waiting] }, id])
+    return this.#keep(waiting, (w) => w.file === file)
   }
 
   /**
    * Keeps the item `item` of a backend's library, named `name` and of `size` bytes in the library of engine `engine`, for
-   * `account` until the admin decides; answers its id. Its plugin downloads it from where it knows, so it has no
+   * `account` until the admin decides (`#keep`); answers its id. Its plugin downloads it from where it knows, so it has no
    * address to show, and its file, which the plugin names, is none a person chose.
    */
   addItem(
@@ -149,11 +160,12 @@ export class DownloadRequests {
       ...(size === undefined ? {} : { size }),
       sources: [],
       engine,
+      offered: item.item,
       at: this.#now(),
       pickle: false,
       item,
     }
-    return this.#change((kept) => [{ ...kept, waiting: [...kept.waiting, waiting] }, id])
+    return this.#keep(waiting, (w) => w.item?.backend === item.backend && w.item.item === item.item)
   }
 
   /** Marks request `id` declined, keeping only what its person's page shows; false when there is no such request waiting. */
@@ -181,12 +193,13 @@ export class DownloadRequests {
 }
 
 /** What a request's person's page shows of it (`asked`): no addresses, file or login. */
-function asShown({ id, account, name, size, at, pickle, declinedAt }: Waiting | Declined): ServerRequest {
+function asShown({ id, account, name, size, offered, at, pickle, declinedAt }: Waiting | Declined): ServerRequest {
   return {
     id,
     account,
     name,
     ...(size === undefined ? {} : { size }),
+    ...(offered === undefined ? {} : { offered }),
     at,
     pickle,
     ...(declinedAt === undefined ? {} : { declinedAt }),

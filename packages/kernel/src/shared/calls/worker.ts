@@ -82,6 +82,8 @@ export interface ServerView {
    * among them, with nothing of where from: none in what the worker tells every client.
    */
   requests: ServerRequest[]
+  /** How many downloads wait for the owner to decide, everyone's, as the owner's page counts them on 成员. */
+  waiting: number
   /** The owner lets anyone download a model at once (`downloadsAnyone`), so a person's 下载 is no request. */
   anyone: boolean
 }
@@ -309,6 +311,8 @@ export interface RequestedDownload {
    * offers, which the plugin downloads from where it knows once the admin approves.
    */
   engine?: string
+  /** For an item of an engine's library, the item's id, by which its person's page tells its row is asked for. */
+  offered?: string
   /** When it was asked for. */
   at: number
   /**
@@ -321,7 +325,7 @@ export interface RequestedDownload {
 }
 
 /** A download asked for as its person's page shows it (`ServerView.requests`). */
-export type ServerRequest = Pick<RequestedDownload, 'id' | 'account' | 'name' | 'size' | 'at' | 'pickle' | 'declinedAt'>
+export type ServerRequest = Pick<RequestedDownload, 'id' | 'account' | 'name' | 'size' | 'offered' | 'at' | 'pickle' | 'declinedAt'>
 
 /** The file extensions of the model formats that load by unpickling, which can run code: every other is SafeTensors or GGUF. */
 const PICKLE_FORMATS: ReadonlySet<string> = new Set(['.ckpt', '.pt', '.pth', '.bin', '.pkl'])

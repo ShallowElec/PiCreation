@@ -1,4 +1,4 @@
-import { fitChange, readImage, videoModel } from '@picreation/kernel/shared/image'
+import { fitChange, isVideo, readImage, videoModel } from '@picreation/kernel/shared/image'
 import {
   useCallback,
   useEffect,
@@ -16,7 +16,6 @@ import { motionOff } from '../../motion'
 import { isNarrow, isSheet } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
-import { isVideo } from '../cardActions'
 import {
   editable,
   editShown,

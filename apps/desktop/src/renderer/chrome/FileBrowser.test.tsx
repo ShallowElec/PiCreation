@@ -1,6 +1,7 @@
 import type { Folder } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { mount } from '../fakeDom'
 import { browse, FileBrowser } from './FileBrowser'
 
@@ -31,6 +32,22 @@ async function browser() {
   await page.click('主目录')
   return { page, listed, picked }
 }
+
+it('opens first at home when the projects folder it starts at is not there, as on a fresh server, not at an error', async () => {
+  vi.spyOn(api, 'folderRoots').mockResolvedValue([
+    { name: '主文件夹', path: '/home/a' },
+    { name: '项目', path: '/home/a/projects' },
+  ])
+  vi.spyOn(api, 'listFolder').mockImplementation((path) =>
+    path === '/home/a'
+      ? Promise.resolve(folder(path, ['models']))
+      : Promise.reject(new KernelError('not-found', '没有这个文件夹，请检查路径')),
+  )
+  const page = mount(<FileBrowser />)
+  await page.settle(() => void browse({ kind: 'folder', title: '导入模型文件夹', many: true, machine: true }))
+  await page.settle()
+  expect({ home: page.text().includes('models'), error: page.text().includes('没有这个文件夹') }).toEqual({ home: true, error: false })
+})
 
 it('lists hidden folders, such as a model cache, only once 显示隐藏项 is on', async () => {
   const { page } = await browser()

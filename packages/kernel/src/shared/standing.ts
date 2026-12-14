@@ -69,10 +69,13 @@ export interface Blocker {
   refused?: true
 }
 
-/** Why platform `b` wants a key before it runs anything: it has none, or the platform refused it; undefined otherwise. */
+/**
+ * Why platform `b` wants a key before it runs anything: it has none, or the platform refused it; undefined otherwise.
+ * A refused key's state is 密钥无效 already, so its why says who refused it rather than saying so again.
+ */
 export function keyReason(b: Pick<BackendSummary, 'name' | 'missing' | 'key'>): string | undefined {
   const key = platformState(b)
-  return key === 'none' ? `「${b.name}」未填写密钥` : key === 'invalid' ? `「${b.name}」的密钥无效` : undefined
+  return key === 'none' ? `「${b.name}」未填写密钥` : key === 'invalid' ? `「${b.name}」拒绝了这个密钥` : undefined
 }
 
 /** What gives platform `b` the key it wants, as the place that offers it says: 更换密钥 for one it refused, else 填写密钥. */
@@ -179,9 +182,9 @@ export function videoBlocker(info: BackendInfo, envs: readonly Pick<EnvInfo, 'pl
 
 /**
  * What the 模型库's 状态 filter counts a model under, as its card says it: why it cannot run here, a state of the app's
- * set, or else the library's own state.
+ * set, or else the library's own state. A key its platform refused is `invalidKey`, 密钥无效, as the model picker says it.
  */
-export type Standing = ModelState | 'uninstalled' | 'stopped' | 'key' | 'disconnected'
+export type Standing = ModelState | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'disconnected'
 
 /**
  * How a model of the 模型库 stands with the backends: its state, why where it cannot run, the backends that run it, and
@@ -259,7 +262,7 @@ function platformStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>):
   if (away) return { ...own, state: 'disconnected', why: unreached(info, away.id), at: away }
   // Each platform lacks a key or refused it: the first one's is the key to give.
   const [first] = platforms as [BackendSummary]
-  return { ...own, state: 'key', why: keyReason(first), at: first }
+  return { ...own, state: platformState(first) === 'invalid' ? 'invalidKey' : 'key', why: keyReason(first), at: first }
 }
 
 /**

@@ -34,7 +34,8 @@ const STATE_TONE: Record<LibraryItem['state'], Tone> = {
  * it, `short` is how much room this machine's disk lacks for the download: 下载 is greyed with 空间不足, as it would only
  * fill the disk and fail. `recommended` tags it 推荐, by default where its backend recommends it. On the page of a
  * `member` of a server, whose owner manages the library, what it would do next downloads it, as a request to the owner
- * when `asks` (请求下载), and nothing else is done to it.
+ * when `asks` (请求下载), and nothing else is done to it; one `asked` already reads 等待批准 with nothing to do until the
+ * owner decides, or 已拒绝, which may be asked again.
  */
 export function LibraryRow({
   item,
@@ -49,7 +50,7 @@ export function LibraryRow({
   downloadTo?: (close: () => void) => ReactNode
   short?: number | undefined
   recommended?: boolean | undefined
-  member?: { asks: boolean } | undefined
+  member?: { asks: boolean; asked?: 'waiting' | 'declined' | undefined } | undefined
 }) {
   const lib = act.library
   const progress = item.progress
@@ -73,12 +74,18 @@ export function LibraryRow({
           <Meter value={fraction} progress label={states.downloading} valueText={`${Math.round(fraction * 100)}%`} />
         ) : (
           <span className="library-state">
-            <Status
-              tone={STATE_TONE[item.state]}
-              tip={item.state === 'failed' && item.problem ? `${states.failed}：${item.problem}` : undefined}
-            >
-              {states[item.state]}
-            </Status>
+            {member?.asked === 'waiting' ? (
+              <Status tone="warn">等待批准</Status>
+            ) : member?.asked === 'declined' ? (
+              <Status tone="danger">已拒绝</Status>
+            ) : (
+              <Status
+                tone={STATE_TONE[item.state]}
+                tip={item.state === 'failed' && item.problem ? `${states.failed}：${item.problem}` : undefined}
+              >
+                {states[item.state]}
+              </Status>
+            )}
           </span>
         )}
         {item.note && (
@@ -108,7 +115,7 @@ export function LibraryRow({
       </div>
       {member ? (
         <span className="links">
-          {item.state in NEXT && (
+          {item.state in NEXT && member.asked !== 'waiting' && (
             <button
               className="link"
               {...(member.asks && { 'data-tip': ASKED, 'aria-description': ASKED })}
