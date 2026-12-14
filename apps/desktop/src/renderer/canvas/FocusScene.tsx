@@ -262,7 +262,8 @@ function FocusFailed({
   return (
     <span className="focus-reason">
       <span className="focus-reason-why" data-tip={why} aria-description={why}>
-        <Status tone="danger">失败</Status>
+        {/* A run the app was closed on did not fail: its words say so alone. */}
+        {!run.interrupted && <Status tone="danger">失败</Status>}
         <span className="focus-reason-text">{why}</span>
       </span>
       {run.kind === 'steps' && mayRun && !failure?.stuck && !failure?.checking && (

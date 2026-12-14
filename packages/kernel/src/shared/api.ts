@@ -222,6 +222,8 @@ export type RunState =
    * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
    * `machine` is the person's to do on that machine's card, which the page opens instead. `step` is the edit step a
    * run of steps stopped on; none when it stopped before reaching one, such as on a picture with nothing to edit.
+   * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
+   * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry.
    */
   | {
       node: string
@@ -230,6 +232,7 @@ export type RunState =
       message: string
       fixes?: { label: string; machine?: string }[]
       step?: FailedStep
+      interrupted?: true
     }
 
 /**

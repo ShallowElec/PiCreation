@@ -136,15 +136,24 @@ interface Job {
   cost?: { cost: Cost; spent: boolean }
 }
 
-/** A run that failed: what it did, why, its place in the queue's order, what fixes it, and the step it stopped on. */
-interface Failure {
+/**
+ * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, and for a
+ * generation, what its node was made from (`RunHooks.madeFrom`). `interrupted` marks a run the app stopped rather than
+ * one that failed, as one it was closed on.
+ */
+export interface FailedRun {
+  node: string
   kind: RunKind
   message: string
+  step?: FailedStep
+  from?: unknown
+  interrupted?: true
+}
+
+/** A run that failed (`FailedRun`), with its place in the queue's order and what fixes it. */
+interface Failure extends Omit<FailedRun, 'node'> {
   seq: number
   fixes: Fix[]
-  step?: FailedStep
-  /** For a generation, what its node was made from (`RunHooks.madeFrom`). */
-  from?: unknown
 }
 
 /** Where one run is: waiting, under way, ended with an error, or over, having made what it made or been cancelled. */
@@ -214,7 +223,7 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, fixes, step }] of this.#holding())
+    for (const [node, { kind, message, fixes, step, interrupted }] of this.#holding())
       states.push({
         node,
         state: 'failed',
@@ -222,6 +231,7 @@ export class RunQueue {
         message,
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
+        ...(interrupted ? { interrupted } : {}),
       })
     return states
   }
@@ -294,12 +304,28 @@ export class RunQueue {
   }
 
   /**
-   * Lists a generation of `node` that ended without running here, such as one the app was closed on, as failed with
-   * `message`, unless the node has a run; `from` is what it was made from (`RunHooks.madeFrom`).
+   * The failures, for `KeptRuns` to keep, also those a change has put out of date, which an undo brings back. Without
+   * their fixes, which are made for the GPU and the settings of the time, so after a restart they may free a program
+   * long gone.
    */
-  interrupted(node: string, message: string, from?: unknown): void {
-    if (this.#has(node)) return
-    this.#failed.set(node, { kind: 'generate', message, seq: this.#next(node), fixes: [], ...(from === undefined ? {} : { from }) })
+  failures(): FailedRun[] {
+    return [...this.#failed].map(([node, { kind, message, step, from, interrupted }]) => ({
+      node,
+      kind,
+      message,
+      ...(step ? { step } : {}),
+      ...(from === undefined ? {} : { from }),
+      ...(interrupted ? { interrupted } : {}),
+    }))
+  }
+
+  /**
+   * Lists a failure from before a restart, as `failures` gave it or for a run the app was closed on, unless its node has
+   * a run or a failure by now. It holds as any failure does (`#holding`).
+   */
+  restore({ node, ...failed }: FailedRun): void {
+    if (this.#has(node) || this.#failed.has(node)) return
+    this.#failed.set(node, { ...failed, seq: this.#next(node), fixes: [] })
     this.#changed()
   }
 
