@@ -63,6 +63,11 @@ export interface Principal {
    * for every token of a single-user kernel, the kernel owner's (`accountOf`).
    */
   account?: string
+  /**
+   * On a server, that `account` is the server owner's, as the gateway records its browser extension's pairing: the
+   * extension holds `sites` alone, never `admin`, yet a model it downloads is the owner's, which starts at once.
+   */
+  serverOwner?: true
   /** For kind `agent` on a server: the name of the person `account` is, as `name` is its token's (`namedAccount`). */
   accountName?: string
   /** In ms since the epoch. */
