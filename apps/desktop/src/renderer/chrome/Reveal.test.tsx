@@ -112,6 +112,28 @@ it('检查更新 in a desktop window on a server is marked as not checked there,
   expect(marked.map((b) => [b['aria-label'], b['data-tip']])).toEqual([['检查更新', '不支持：连着服务器时不检查更新，回到本机再检查']])
 })
 
+it('a browser on a server marks 检查更新 and 在文件夹中显示 as the desktop window there does, not as needing the desktop app', async () => {
+  vi.resetModules()
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  const [{ mount }, { OnServer }, { Store }, { About }, { Reveal }] = await Promise.all([
+    import('../fakeDom'),
+    import('../ui/labels'),
+    import('../store'),
+    import('./settings/About'),
+    import('./Reveal'),
+  ])
+  const session = { runs: [], principal: { scopes: ['view', 'own'] }, preferences: {}, app: { name: 'PiCreation', version: '1.0.0' } }
+  const store = new Store({ ...session, server: { name: '机房', role: 'member' } } as unknown as Session, { state: 'idle' })
+  const shown = mount(
+    <OnServer value>
+      <About store={store} />
+      <Reveal path="./projects/灯塔" />
+    </OnServer>,
+  )
+  const marked = shown.tagged('button').filter((b) => b['aria-disabled'] === 'true')
+  expect(marked.map((b) => b['data-tip'])).toEqual(['不支持：连着服务器时不检查更新', '不支持：文件在服务器上'])
+})
+
 it.each([
   ['in a browser', {}],
   ['in a desktop window', { picreationShell: { kernel: 'server' } }],

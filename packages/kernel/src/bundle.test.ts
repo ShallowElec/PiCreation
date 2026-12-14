@@ -214,6 +214,14 @@ describe('a project bundle', () => {
     expect([one.dir, two.dir]).toEqual([join(projects(), '带来的'), join(projects(), '带来的 2')])
   })
 
+  it('names a bundle imported where its name is taken as its folder, so the two tell apart', async () => {
+    const path = await bundleOf(entries())
+    await kernel.importProject({ path })
+    const two = await kernel.importProject({ path })
+    const saved = JSON.parse(await readFile(join(two.dir, 'project.json'), 'utf8')) as { name: string }
+    expect([two.name, (await kernel.session()).project.name, saved.name]).toEqual(['带来的 2', '带来的 2', '带来的 2'])
+  })
+
   it('reports models the library lacks with their sources', async () => {
     const missing = { ref: 'flux-dev', name: 'Flux', sha256: 'a'.repeat(64), sources: ['https://huggingface.co/acme/flux'], present: true }
     const report = await kernel.importProject({ path: await bundleOf(entries({ manifest: { models: [missing] } })) })

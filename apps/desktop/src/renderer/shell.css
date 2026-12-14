@@ -5056,6 +5056,21 @@ input.number {
   transform-origin: 0 0;
   font-size: 13px;
   white-space: nowrap;
+  /* Drawn at one size on screen, the label is no wider than its card is there: zoomed out, its name ellipsizes rather
+     than running into the next island's. */
+  max-width: calc((100% + 24px * var(--inv)) / var(--inv));
+  overflow: hidden;
+}
+
+.island-label > * {
+  flex: none;
+}
+
+.island-label > .island-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .island-name {
@@ -7139,10 +7154,11 @@ body:has(.deliver-card) .first-run {
 
 /*
  * A refused key's field that opened by itself has only the state and 获取密钥 beside it: it gives up room before they
- * would go to a second line, and grows back into what is left.
+ * would go to a second line, though never so much that its grey hint 粘贴新的密钥 is cut, and grows back into what
+ * is left.
  */
 .first-run-platform.self-opened .first-run-key {
-  min-width: 3em;
+  min-width: 7.5em;
 }
 
 /*
@@ -7165,6 +7181,13 @@ button.first-run-row {
   width: 100%;
   font: inherit;
   text-align: left;
+}
+
+/* A way's size ends its row on one line, so the rows' sizes line up, 15.5 GB never broken over two. */
+.first-run-plan > .ui-mono {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
 }
 
 .first-run-plan[aria-checked='true'] {

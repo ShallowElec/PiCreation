@@ -1358,16 +1358,19 @@ describe('sharing a project', () => {
     expect((await workerCalls()).filter((c) => c.name === 'clientAccounts').at(-1)?.args[1]).toEqual([ownerId, memberId])
   })
 
-  it("lists a project shared with someone in their library with its owner's name, whose folder they may read", async () => {
-    const { url, owner, cookie, project, memberId } = await ownerAndMember()
-    await callGateway(url, owner, 'projects.share', project, memberId, 'view')
-    const own = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', cookie)).headers.get('location')!)![1]!
-    const { heard: echo } = await opened(url, own, cookie)
-    const folder = await folderOf(project)
-    expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ granted: [folder] })
-    const { value } = await ask(url, own, cookie, { op: 'list', account: memberId })
-    expect(value).toContainEqual({ dir: folder, owner: '阿明' })
-  })
+  it.each(['view', 'edit'] as const)(
+    "lists a project shared with someone to %s in their library with its owner's name and their role, whose folder they may read",
+    async (role) => {
+      const { url, owner, cookie, project, memberId } = await ownerAndMember()
+      await callGateway(url, owner, 'projects.share', project, memberId, role)
+      const own = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', cookie)).headers.get('location')!)![1]!
+      const { heard: echo } = await opened(url, own, cookie)
+      const folder = await folderOf(project)
+      expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ granted: [folder] })
+      const { value } = await ask(url, own, cookie, { op: 'list', account: memberId })
+      expect(value).toContainEqual({ dir: folder, owner: '阿明', role })
+    },
+  )
 
   it('refuses an upload of someone the project stopped being shared with while the disk was looked at', async () => {
     const { url, owner, cookie, project, memberId } = await ownerAndMember()

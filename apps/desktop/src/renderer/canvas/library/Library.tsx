@@ -19,7 +19,7 @@ import { Chip } from '../../ui/labels'
 import { framing, toScreen, toWorld, type Camera, type Point, type Rect } from '../camera'
 import type { View } from '../view'
 import { islandsOf, newIsland, onIsland, overview, spareIsland, toLibraryCamera, toProjectCamera, type Island, type Placed } from './layout'
-import { ProjectBar, projectBarSpot } from './ProjectBar'
+import { ProjectBar, projectBarSpot, Shared } from './ProjectBar'
 
 const NOWHERE: Rect = { x: 0, y: 0, w: 0, h: 0 }
 /** How long the flights out of a project and into an island take, before the motion preferences. */
@@ -403,11 +403,7 @@ function IslandCard({
         <span className={p.missing || p.problem ? 'bad' : 'quiet'}>{note}</span>
         {/* Selected, the bar under it says how many. */}
         {!p.missing && !p.problem && !selected && <Chip>{p.pictures} 张</Chip>}
-        {p.owner && (
-          <span data-tip={`由 ${p.owner} 共享`}>
-            <Chip icon={<icon.People size={12} />}>共享</Chip>
-          </span>
-        )}
+        <Shared project={p} />
         {p.missing && (
           <icon.IconButton label="从列表移除" small onClick={() => library.forget(p)}>
             <icon.Close size={14} />

@@ -147,7 +147,8 @@ function KeyField({
  * 更换密钥, so the row still hears Escape; a field that opened by itself for a refused key offers 取消 once something is
  * typed in it.
  *
- * Under the row one line says what the platform said of the key, else, while the row asks for one, where to get it.
+ * Under the row one line says what the platform said of the key, else, while the row asks for one, where to get it; a
+ * refused key's reason is on its 密钥无效 instead, which says as much.
  * The line is there however the key stands, so a reason that comes or goes moves nothing: the map stands in the middle
  * of the window, and a line more would shift all of it.
  */
@@ -204,8 +205,10 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
     } else toggle.current?.focus()
   }
   const reason = b.key && 'reason' in b.key ? b.key.reason : undefined
-  // While a key is typed in again, the line says where to get one rather than what was wrong with the last.
-  const said = !!reason && !replacing
+  // A refused key's state, 密钥无效, says it already, so why is on its hover and the line says where to get another;
+  // while a key is typed in again, the line says that too rather than what was wrong with the last.
+  const refused = b.key?.state === 'invalid'
+  const said = !!reason && !replacing && !refused
   return (
     <li
       className={`first-run-platform${selfOpened ? ' self-opened' : ''}`}
@@ -229,7 +232,11 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
             setDraft={setDraft}
           />
         )}
-        {!replacing && (stored || asked) && <Status tone={look.tone}>{look.label}</Status>}
+        {!replacing && (stored || asked) && (
+          <Status tone={look.tone} tip={refused && !asked ? reason : undefined}>
+            {look.label}
+          </Status>
+        )}
         {state === 'offline' && !asked && !replacing && (
           <button className="link" onClick={() => void check().catch(act.failed)}>
             重试
@@ -282,9 +289,7 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
           )}
         </span>
       </span>
-      <p className={`first-run-note first-run-reason${said && b.key?.state === 'invalid' ? ' error' : ''}`}>
-        {said ? reason : open && credential?.description}
-      </p>
+      <p className="first-run-note first-run-reason">{said ? reason : open && credential?.description}</p>
     </li>
   )
 }
@@ -380,7 +385,8 @@ function startParts({ backend, engine, model }: LocalStart): Part[] {
   )
   return left.map((i) =>
     i === engine
-      ? { key: i.id, name: backend.name, note: i.note ?? '引擎', bytes: i.size ?? null }
+      ? // The map names the machine it runs on above, so an engine of another machine goes by its own name.
+        { key: i.id, name: backend.ownName ?? backend.name, note: i.note ?? '引擎', bytes: i.size ?? null }
       : { key: i.id, name: i.name, note: '模型', bytes: i.size ?? null },
   )
 }
@@ -437,7 +443,7 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
   if (b.ready || item.active || item.state === 'installed' || item.state === 'update')
     return (
       <span className="first-run-actions">
-        <Status tone="ok">{b.name} 已装好，还需要一个模型</Status>
+        <Status tone="ok">{b.ownName ?? b.name} 已装好，还需要一个模型</Status>
         <button className="pill first-run-go" onClick={() => store.set({ place: OFFERED })}>
           去模型库挑选
         </button>
@@ -456,7 +462,7 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
     <>
       <ul className="first-run-parts">
         <li>
-          <span className="first-run-name">{b.name}</span>
+          <span className="first-run-name">{b.ownName ?? b.name}</span>
           {item.note && <Chip tip={item.tip}>{item.note}</Chip>}
           {item.size !== undefined && <span className="ui-mono">{bytes(item.size)}</span>}
         </li>
@@ -558,6 +564,13 @@ function StartPlan({
 /** What 换一个方案 picks for the recommended start, beside the plans' own ids. */
 const START = 'start'
 
+/** Whether a way's model may be used commercially, each way alike so they compare; its licence's name on hover. */
+const Use = ({ licence }: { licence: { name: string; commercial: boolean } }) => (
+  <Chip tone={licence.commercial ? 'neutral' : 'warn'} tip={licence.name}>
+    {licence.commercial ? '可商用' : '非商用'}
+  </Chip>
+)
+
 /**
  * The recommended start (`localStart`) leads when its plugin recommends a model with it, as 引擎与平台 and the 模型库
  * name the same; the plans are the other ways, under 换一个方案. `recheck` reads the free space again, so a way that did
@@ -640,8 +653,8 @@ export function LocalPath({
                 onClick={() => setChosen(START)}
               >
                 <span className="first-run-name">{lead.model?.name}</span>
-                <Chip>{lead.backend.name}</Chip>
-                {lead.model?.licence?.commercial === false && <Chip tone="warn">非商用</Chip>}
+                <Chip>{lead.backend.ownName ?? lead.backend.name}</Chip>
+                {lead.model?.licence && <Use licence={lead.model.licence} />}
                 {leadRoom ? <Status tone="warn">{leadRoom}</Status> : <span className="ui-mono">{sizeText(leadNeeds)}</span>}
               </button>
             </li>
@@ -659,8 +672,9 @@ export function LocalPath({
                   onClick={() => setChosen(p.id)}
                 >
                   <span className="first-run-name">{p.model.name}</span>
+                  <Chip>{p.engine.name}</Chip>
                   <Chip>{p.vramGb} GB 显存起</Chip>
-                  {!p.licence.commercial && <Chip tone="warn">非商用</Chip>}
+                  <Use licence={p.licence} />
                   {reason ? <Status tone="warn">{reason}</Status> : <span className="ui-mono">{sizeText(need)}</span>}
                 </button>
               </li>
@@ -787,7 +801,9 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   const left = useStore(store, (s) => s.models.found)
   const info = useStore(store, (s) => s.backend)
   const machine = useMachine(store)
-  const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set())
+  // The folders whose box the person changed: each starts checked only when it holds models, so 使用选中的 adds no
+  // empty one unless asked to.
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set())
   const [using, setUsing] = useState(false)
   if (!lookup || lookup instanceof Error) return null
   // A local tool's server that its backend reaches is in use already; the backend says what it offers.
@@ -796,11 +812,12 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   // A folder shared leaves the library's list of finds, and stays here as used, so the star lights where it was chosen.
   const shared = (path: string) => !left.some((l) => l.path === path)
   const open = lookup.found.filter((f) => !shared(f.path))
-  const picked = open.filter((f) => !unchecked.has(f.path)).map((f) => f.path)
+  const checked = (f: { path: string; count: number }) => f.count > 0 !== toggled.has(f.path)
+  const picked = open.filter(checked).map((f) => f.path)
   const toggle = (path: string) => {
-    const next = new Set(unchecked)
+    const next = new Set(toggled)
     if (!next.delete(path)) next.add(path)
-    setUnchecked(next)
+    setToggled(next)
   }
   const use = () => {
     setUsing(true)
@@ -821,7 +838,7 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
               {shared(f.path) ? (
                 <Status tone="ok">已使用</Status>
               ) : (
-                <input type="checkbox" aria-label={`使用 ${f.path}`} checked={!unchecked.has(f.path)} onChange={() => toggle(f.path)} />
+                <input type="checkbox" aria-label={`使用 ${f.path}`} checked={checked(f)} onChange={() => toggle(f.path)} />
               )}
               <span className="first-run-find">
                 <span className="first-run-name">{f.tool}</span>
