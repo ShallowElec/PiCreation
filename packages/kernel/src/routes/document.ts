@@ -77,7 +77,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         ...(parts.serverName === undefined
           ? {}
           : { server: { name: parts.serverName, role: scopes.includes('admin') ? 'owner' : 'member' } }),
-        ...(server && hears('server') ? { serverState: server } : {}),
+        ...(server && hears('server') ? { serverState: personal('server', server, hearer) } : {}),
       }
     },
     async execute(request, ctx) {

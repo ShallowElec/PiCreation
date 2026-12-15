@@ -1130,6 +1130,33 @@ it('lets a member withdraw their own download request from their page, and no on
   }
 })
 
+it('gives each page of a shared project’s kernel only its own person’s download speeds and sources', async () => {
+  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const token = await kernelClient(['m', 'n'])
+  const kernel = await createKernel({
+    dataDir: join(other, 'data'),
+    projectsDir: join(other, 'projects'),
+    version: '1.2.3',
+    principalHeader: true,
+    clientOf: { url: base, token },
+  })
+  const sharedWith: Principal = { ...MEMBER_PAGE, id: 'n', name: '乙', account: 'n' }
+  const wanted = { ...DOWNLOAD, urls: ['http://127.0.0.1:1/shared.safetensors'], file: 'shared.safetensors', name: 'shared' }
+  const downloadOf = async (principal: Principal, id: string) =>
+    ((await kernel.dispatch('session', [], { principal })) as Session).serverState?.view?.downloads.find((d) => d.id === id)
+  await call(TOKEN, 'downloadsAnyone', true)
+  try {
+    const id = await call<string>(token, 'downloadsStart', wanted, { id: 'm', name: '成员' })
+    await vi.waitFor(async () => expect((await downloadOf(MEMBER_PAGE, id))?.mine).toMatchObject({ account: 'm' }))
+    expect(await downloadOf(sharedWith, id)).not.toHaveProperty('mine')
+    await call(TOKEN, 'cancelDownload', id)
+  } finally {
+    await call(TOKEN, 'downloadsAnyone', false)
+    await kernel.close()
+    await rm(other, { recursive: true, force: true })
+  }
+})
+
 /**
  * Plugin `id` at `version` packed as an archive, with a choice setting `quality` of `low` or `high`, what `more`
  * declares, `files` by their paths in it and the manifest's fields `top`; answers its file.

@@ -316,9 +316,10 @@ function Finished({ done, machines, askers }: { done: DownloadGroup[]; machines:
  * One of the server's downloads: what it is, how far, and whose. One of the page's person's own says, as the owner's
  * rows do, how long it has left and where from, or that the owner cancelled it, and may be cancelled.
  */
-function ServerDownloadRow({ d }: { d: ServerDownload }) {
+function ServerDownloadRow({ d, account }: { d: ServerDownload; account: string | undefined }) {
   const [cancelling, setCancelling] = useState(false)
-  const mine = d.mine
+  // Only the page's person's own, as the project's kernel may be shared with others whose the worker tells it too.
+  const mine = d.mine?.account === account ? d.mine : undefined
   const byOwner = d.state === 'cancelled' && mine?.cancelledByOwner === true
   const { tone, label } = byOwner ? { tone: 'neutral' as const, label: '已被所有者取消' } : STATES[d.state]
   const ended = d.state === 'done' || d.state === 'cancelled'
@@ -442,9 +443,9 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
  * The server's downloads, as a member sees them: everyone's under way or done, and of their own, one the owner cancelled
  * too, which would otherwise vanish with no word why. One they cancelled themselves is gone, as on the owner's page.
  */
-function ServerDownloads({ server }: { server: ServerInfo }) {
+function ServerDownloads({ server, account }: { server: ServerInfo; account: string | undefined }) {
   const listed = (server.view?.downloads ?? [])
-    .filter((d) => d.state !== 'cancelled' || d.mine?.cancelledByOwner)
+    .filter((d) => d.state !== 'cancelled' || (d.mine?.account === account && d.mine?.cancelledByOwner === true))
     .sort((a, b) => RANK[a.state] - RANK[b.state])
   return (
     <section className="downloads-queue" aria-label="服务器的下载">
@@ -453,7 +454,7 @@ function ServerDownloads({ server }: { server: ServerInfo }) {
       ) : (
         <ul className="downloads">
           {listed.map((d) => (
-            <ServerDownloadRow key={d.id} d={d} />
+            <ServerDownloadRow key={d.id} d={d} account={account} />
           ))}
         </ul>
       )}
@@ -484,7 +485,7 @@ export function DownloadList({ store }: { store: Store }) {
     return (
       <>
         <Requested server={server} account={account} />
-        <ServerDownloads server={server} />
+        <ServerDownloads server={server} account={account} />
       </>
     )
   // The owner's page lists the server's downloads as its own, being the worker's (`serverAdmin.ts`): only whose they are

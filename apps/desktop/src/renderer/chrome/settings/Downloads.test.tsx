@@ -216,6 +216,27 @@ it('tells a member the owner cancelled their download, rather than dropping its 
   expect(page.text()).toContain('已被所有者取消')
 })
 
+it('shows another person’s download on a shared project’s page as theirs: whose, with no source and nothing to cancel', () => {
+  const mine = { account: 'm', bytesPerSecond: 5.6e7, etaSeconds: 130, source: 'hf-mirror' }
+  const page = onServer({
+    account: 'n',
+    downloads: [
+      { id: 'r1', name: 'flux', size: 4e9, received: 1e9, state: 'running', account: '小林', mine },
+      {
+        id: 'r2',
+        name: 'sdxl',
+        size: 4e9,
+        received: 1e9,
+        state: 'cancelled',
+        account: '小林',
+        mine: { account: 'm', cancelledByOwner: true },
+      },
+    ],
+  })
+  expect(['小林', 'hf-mirror', '56 MB/s', 'sdxl'].map((word) => page.text().includes(word))).toEqual([true, false, false, false])
+  expect(page.said()).toEqual([])
+})
+
 it.each([
   ['withdraws a request still waiting', undefined, '撤回请求'],
   ['clears a declined request', 1, '清除'],
