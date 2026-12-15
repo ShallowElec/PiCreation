@@ -123,8 +123,10 @@ async function send(view: OfferView, choice: Choice, login?: () => Promise<strin
         ...chosen,
         ...(cookie ? { cookie } : {}),
       })
-      // A server member's download waits for the owner: their page says so in the same words.
-      return { ...view, note: downloadSaid(result) }
+      // A server member's download waits for the owner: their page says so in the same words, and the file's row too.
+      const requested = 'file' in choice && result.requested?.length
+      const files = view.offer.files.map((f) => (requested && f.id === choice.file ? { ...f, asked: 'waiting' as const } : f))
+      return { ...view, offer: { ...view.offer, files }, note: downloadSaid(result) }
     },
     view,
   )
@@ -228,7 +230,9 @@ export async function takeOver(view: CaptureView, give: boolean): Promise<View> 
 const bytes = (n: number | undefined) =>
   n === undefined ? '' : n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 2 ** 20))} MB`
 const groupDetail = ({ files, size }: SiteFileGroup) => [`${files.length} 个文件`, bytes(size)].filter(Boolean).join(' · ')
-const fileDetail = ({ size, have }: SiteFileOffer) => [bytes(size), have ? '已在模型库中' : ''].filter(Boolean).join(' · ')
+const ASKED_SAYS = { waiting: '等待批准', declined: '已拒绝' } as const
+const fileDetail = ({ size, have, asked }: SiteFileOffer) =>
+  [bytes(size), have ? '已在模型库中' : asked ? ASKED_SAYS[asked] : ''].filter(Boolean).join(' · ')
 
 /** An element with its text; text only, as names come from the site. */
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = ''): HTMLElementTagNameMap[K] {

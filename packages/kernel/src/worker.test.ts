@@ -22,11 +22,12 @@ import { CHANNELS, EVENTS, type BackendInfo, type ServerInfo, type Session } fro
 import { defaultRecipe, IMAGE, readImage } from './shared/image'
 import type { PendingAsk } from './shared/ask'
 import type { FirstRunInfo } from './shared/firstRun'
-import type { ModelDownloadResult, SiteStep } from './shared/sites'
+import type { ModelDownloadResult, SiteOffer, SiteStep } from './shared/sites'
 import type { ModelsPage, ModelsState } from './shared/models'
 import { ROLES, type Principal } from './shared/auth'
 import {
   ACCOUNT_HEADER,
+  itemOffered,
   type Account,
   type JobEvent,
   type JobList,
@@ -1225,20 +1226,30 @@ const HUB = {
   ],
 }
 
-/** Installs `HUB` on the server as the owner, reads its model page and downloads the file as `as`, then removes it. */
-async function hubDownload(kernel: Kernel, as: Principal): Promise<ModelDownloadResult> {
+/**
+ * Installs `HUB` on the server as the owner, reads its model page and downloads the file as `as`, then has `after` read
+ * the page again as they do, if given, and removes it.
+ */
+async function hubDownload(
+  kernel: Kernel,
+  as: Principal,
+  after?: (read: () => Promise<SiteOffer>) => Promise<void>,
+): Promise<ModelDownloadResult> {
   const archive = await pluginArchive('test.hub', '1.0.0', { sites: ['sites/hub.json'] }, { 'sites/hub.json': JSON.stringify(HUB) })
   const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
   await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
   try {
     const answers = { model: { status: 200, body: { name: '像素', files: ['pixel.safetensors'] } } }
-    const { offer } = await vi.waitFor(async () => {
+    const read = async () => {
       const next = (await kernel.dispatch('siteStep', ['hub', 'https://hub.example/m/1', answers], { principal: as })) as SiteStep
       if (!('offer' in next)) throw new Error('no offer yet')
-      return next
-    })
+      return next.offer
+    }
+    const offer = await vi.waitFor(read)
     const files = [offer.files[0]!.id]
-    return (await kernel.dispatch('downloadModel', [{ offer: offer.id, files }], { principal: as })) as ModelDownloadResult
+    const result = (await kernel.dispatch('downloadModel', [{ offer: offer.id, files }], { principal: as })) as ModelDownloadResult
+    await after?.(read)
+    return result
   } finally {
     await kernel.dispatch('removePlugin', ['test.hub'], { principal: OWNER_PAGE })
   }
@@ -1254,6 +1265,19 @@ it('reads a site’s model page for a member’s page, and sends their download 
         expect.objectContaining({ id, account: { id: 'm', name: '成员' }, file: 'hub/1/pixel.safetensors' }),
       ])
       expect(await queued()).not.toContain(id)
+      await call(TOKEN, 'cancelAccount', 'm')
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
+})
+
+it('marks the file of a model page a member asked for 等待批准 when they read the page again, by what their request is of', async () => {
+  await onServer(
+    async (kernel) => {
+      await hubDownload(kernel, MEMBER_PAGE, async (read) => {
+        const [request] = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
+        await vi.waitFor(async () => expect((await read()).files[0]).toMatchObject({ request: request!.offered, asked: 'waiting' }))
+      })
       await call(TOKEN, 'cancelAccount', 'm')
     },
     [join(dir, 'data', 'installed-plugins')],
@@ -1350,7 +1374,7 @@ it('keeps a member’s download of a model of the server engine’s library as a
         size: 7,
         engine: '书架',
         sources: [],
-        offered: 'model:a',
+        offered: itemOffered('shelf', 'model:a'),
       })
       expect((await shelf()).find((i) => i.id === 'model:a')?.state).toBe('available')
       await kernel.dispatch('serverWorker', ['downloadsApprove', [asked!.id]], { principal: OWNER_PAGE })

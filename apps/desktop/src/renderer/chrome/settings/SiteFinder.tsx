@@ -15,9 +15,9 @@ import type { Choice, Found } from '../../actions/sites'
 import { api } from '../../bridge'
 import { gateway, onGateway, onGatewayOpen } from '../../gateway'
 import { ArrowForward, Check, Copy, Download, Folder, IconButton, PluginImage } from '../../icons'
-import { Chip, Unavailable } from '../../ui/labels'
+import { Chip, Status, Unavailable } from '../../ui/labels'
 import { shell } from '../../shell'
-import type { Store } from '../../store'
+import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { PortTaken, useLocalPort } from './LocalConnection'
 import { Join } from './Devices'
@@ -27,9 +27,20 @@ import { PairCode, usePairingCode } from './Remote'
 /**
  * The sites to open, and the field a model page's address is pasted into with the files the page offers; opened at
  * `page`, as a missing model's source leads here, the field holds it and its files are read at once. With `asks`, a
- * file picked is asked for, as a member of a server asks its owner (`OfferFiles`).
+ * file picked is asked for, as a member of a server asks its owner, and `askedOf` says how their request of it stands
+ * (`OfferFiles`).
  */
-export function SiteFinder({ sites, page, asks = false }: { sites: readonly SiteShellRule[]; page?: string | undefined; asks?: boolean }) {
+export function SiteFinder({
+  sites,
+  page,
+  asks = false,
+  askedOf,
+}: {
+  sites: readonly SiteShellRule[]
+  page?: string | undefined
+  asks?: boolean
+  askedOf?: (offered: string | undefined) => Asked
+}) {
   const [found, setFound] = useState<Found | 'looking' | null>(null)
   const [refused, setRefused] = useState<string>()
   // An answer for an address pasted before the last one would show files of a page the field no longer names.
@@ -70,7 +81,12 @@ export function SiteFinder({ sites, page, asks = false }: { sites: readonly Site
         {found === 'looking' && <p className="quiet">正在读取模型信息…</p>}
         {found && found !== 'looking' && 'problem' in found && <p className="bad">{found.problem}</p>}
         {found && found !== 'looking' && 'offer' in found && (
-          <OfferFiles offer={found.offer} asks={asks} onPick={(choice) => void act.sites.download(found.offer, choice).then(setRefused)} />
+          <OfferFiles
+            offer={found.offer}
+            asks={asks}
+            {...(askedOf && { askedOf })}
+            onPick={(choice) => void act.sites.download(found.offer, choice).then(setRefused)}
+          />
         )}
         {refused && <p className="bad">{refused}</p>}
       </div>
@@ -320,12 +336,40 @@ const SiteGlyph = ({ site }: { site: SiteShellRule }) =>
 /** What picking a file of an offer does when it is asked for, as its tip says. */
 export const ASKED = '请求下载：服务器所有者批准后开始下载'
 
+/** How a person's newest request stands: waiting for the owner, or declined, which may be asked again. */
+export type Asked = 'waiting' | 'declined' | undefined
+
+/**
+ * How the person's newest request of what `offered` names stands, from their server's requests as they change
+ * (`ServerRequest.offered`); undefined for none, and anywhere but a server.
+ */
+export function useAsked(store: Store): (offered: string | undefined) => Asked {
+  const account = useStore(store, (s) => s.principal.account)
+  const requests = useStore(store, (s) => s.serverState?.view?.requests)
+  return (offered) => {
+    if (offered === undefined) return undefined
+    const mine = (requests ?? []).filter((r) => r.account.id === account && r.offered === offered).sort((a, b) => b.at - a.at)[0]
+    return mine && (mine.declinedAt === undefined ? 'waiting' : 'declined')
+  }
+}
+
 /**
  * The files of an offer to pick one from: its groups first, each a whole folder or set of parts downloaded as one
  * model, then its files. With `asks`, picking one asks for its download, which each file says, and a group, which a
- * server takes no request for, cannot be picked.
+ * server takes no request for, cannot be picked. A file the person asked for reads 等待批准, with nothing to do until
+ * the owner decides, or 已拒绝, which may be asked again: by `askedOf` as their requests change, else as the offer said.
  */
-export function OfferFiles({ offer, onPick, asks = false }: { offer: SiteOffer; onPick: (choice: Choice) => void; asks?: boolean }) {
+export function OfferFiles({
+  offer,
+  onPick,
+  asks = false,
+  askedOf,
+}: {
+  offer: SiteOffer
+  onPick: (choice: Choice) => void
+  asks?: boolean
+  askedOf?: (offered: string | undefined) => Asked
+}) {
   return (
     <div className="offer">
       <p className="offer-name">{offer.card.name}</p>
@@ -340,25 +384,31 @@ export function OfferFiles({ offer, onPick, asks = false }: { offer: SiteOffer; 
             </span>
           </button>
         ))}
-      {offer.files.map((file) => (
-        <button
-          key={file.id}
-          className="item"
-          {...(asks && !file.have ? { 'data-tip': ASKED, 'aria-description': ASKED } : {})}
-          onClick={() => onPick({ file: file.id })}
-        >
-          <span className="offer-file">{file.name}</span>
-          <span className="offer-facts">
-            {asks && !file.have && <Chip icon={<Download />}>请求下载</Chip>}
-            {file.have && (
-              <Chip tone="ok" icon={<Check />}>
-                已入库
-              </Chip>
-            )}
-            {file.size !== undefined && <kbd>{bytes(file.size)}</kbd>}
-          </span>
-        </button>
-      ))}
+      {offer.files.map((file) => {
+        const state = file.have ? undefined : askedOf ? askedOf(file.request) : file.asked
+        return (
+          <button
+            key={file.id}
+            className="item"
+            disabled={state === 'waiting'}
+            {...(asks && !file.have && state !== 'waiting' ? { 'data-tip': ASKED, 'aria-description': ASKED } : {})}
+            onClick={() => onPick({ file: file.id })}
+          >
+            <span className="offer-file">{file.name}</span>
+            <span className="offer-facts">
+              {state === 'waiting' && <Status tone="warn">等待批准</Status>}
+              {state === 'declined' && <Status tone="danger">已拒绝</Status>}
+              {asks && !file.have && state !== 'waiting' && <Chip icon={<Download />}>请求下载</Chip>}
+              {file.have && (
+                <Chip tone="ok" icon={<Check />}>
+                  已入库
+                </Chip>
+              )}
+              {file.size !== undefined && <kbd>{bytes(file.size)}</kbd>}
+            </span>
+          </button>
+        )
+      })}
       {offer.groups.length === 0 && offer.files.length === 0 && <p className="quiet">这个模型页没有可下载的文件</p>}
     </div>
   )

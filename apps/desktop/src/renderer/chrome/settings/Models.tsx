@@ -18,6 +18,7 @@ import {
 } from 'react'
 import type { BackendInfo, Contribution, EnvInfo } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { money } from '@picreation/kernel/shared/image'
 import {
   LIBRARY_FAMILIES,
@@ -48,7 +49,7 @@ import { SearchField, Switch } from '../../ui/inputs'
 import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, Unavailable, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { LibraryRow } from './libraryRow'
-import { ASKED } from './SiteFinder'
+import { ASKED, useAsked } from './SiteFinder'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Group, Row } from './primitives'
@@ -1545,13 +1546,10 @@ export function Offered({ store }: { store: Store }) {
   const manages = useContext(Manages)
   const asks = useContext(Asks)
   const server = useStore(store, (s) => s.server !== undefined)
-  const account = useStore(store, (s) => s.principal.account)
-  const requests = useStore(store, (s) => s.serverState?.view?.requests)
-  // The person's own request of an item, the newest first, as one declined may have been asked again.
-  const askedOf = (item: string) => {
-    const mine = (requests ?? []).filter((r) => r.account.id === account && r.offered === item).sort((a, b) => b.at - a.at)[0]
-    return mine && (mine.declinedAt === undefined ? 'waiting' : 'declined')
-  }
+  const asked = useAsked(store)
+  // The person's own request of an item of the server's engine `b`, which the worker knows by its own id for `b`.
+  const askedOf = (b: (typeof backends)[number], item: string) =>
+    b.machine === SERVER_MACHINE ? asked(itemOffered(b.id.slice(0, -`@${SERVER_MACHINE}`.length), item)) : undefined
   const disk = useDisk(manages)
   // With remote machines off, nothing offers one.
   const on = useStore(store, (s) => s.preferences.remoteMachines)
@@ -1584,7 +1582,7 @@ export function Offered({ store }: { store: Store }) {
             item={item}
             backend={b.id}
             recommended={item.id === startOf(b)}
-            member={manages ? undefined : { asks, asked: askedOf(item.id) }}
+            member={manages ? undefined : { asks, asked: askedOf(b, item.id) }}
             short={disk && item.size !== undefined && item.size > disk.free ? item.size - disk.free : undefined}
             {...(remote.some((m) => takes(m, b.id)) && {
               downloadTo: (close: () => void) => (

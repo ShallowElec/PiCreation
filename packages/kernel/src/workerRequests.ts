@@ -5,11 +5,17 @@
  * and addresses go when it is declined. Kept in `<data>/download-requests.json`, readable by the worker's user only, as a
  * request waiting may carry a site's login.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { DownloadRequest } from '@picreation/plugin-api'
 import { writeAtomic } from './project'
-import { DECLINED_MS, pickleFormat, type Account, type RequestedDownload, type ServerRequest } from './shared/calls/worker'
+import { DECLINED_MS, itemOffered, pickleFormat, type Account, type RequestedDownload, type ServerRequest } from './shared/calls/worker'
+
+/**
+ * What a request of the file `file`, relative to the models folder, carries as `offered`: a hash of it, so its
+ * person's page tells the site's file it asked for without learning where the file goes.
+ */
+export const fileOffered = (file: string): string => JSON.stringify(['file', createHash('sha256').update(file).digest('hex')])
 
 /** A request as it waits: what the client asked to download, its file relative to the models folder. */
 export type Asked = Omit<DownloadRequest, 'into'>
@@ -135,6 +141,7 @@ export class DownloadRequests {
         return `${origin}${pathname}`
       }),
       ...(model?.site === undefined ? {} : { site: model.site }),
+      offered: fileOffered(file),
       at: this.#now(),
       pickle: pickleFormat(file) !== undefined,
       asked,
@@ -160,7 +167,7 @@ export class DownloadRequests {
       ...(size === undefined ? {} : { size }),
       sources: [],
       engine,
-      offered: item.item,
+      offered: itemOffered(item.backend, item.item),
       at: this.#now(),
       pickle: false,
       item,

@@ -15,6 +15,7 @@ import { within, type Wanted } from '../downloads'
 import { folderIdentity } from '../modelLibrary'
 import type { KernelParts } from '../parts'
 import { pluginIconUrl } from '../shared/api'
+import { SERVER_MACHINE } from '../shared/calls/machines'
 import { defaultRecipe, IMAGE } from '../shared/image'
 import type { sitesCalls } from '../shared/calls/sites'
 import type { Principal } from '../shared/auth'
@@ -24,6 +25,7 @@ import { inLibrary, reproduceExample, type ExampleParts } from '../sites/example
 import { captured, matchPage, mayDownload, shellRule, step, type KitOffer, type PageMatch } from '../sites/kit'
 import { siteHook, type SiteEntry } from '../sites/registry'
 import { siteReader } from '../sites/reader'
+import { fileOffered } from '../workerRequests'
 
 const NONE = { none: true } as const
 
@@ -50,6 +52,7 @@ export function sitesRoutes({
   logs,
   base,
   serverDownload,
+  machines,
 }: Pick<
   KernelParts,
   | 'sites'
@@ -64,6 +67,7 @@ export function sitesRoutes({
   | 'logs'
   | 'base'
   | 'serverDownload'
+  | 'machines'
 >): Handlers<typeof sitesCalls> {
   const { signIn, drive } = siteReader(network, plugins)
 
@@ -77,15 +81,39 @@ export function sitesRoutes({
     return (answers: Record<string, SiteAnswer>) => step(entry.rule, match, answers, hook)
   }
 
-  /** The step as callers get it: an offer is kept to download from, its files without the URLs and paths it keeps. */
-  function shown(next: SiteStep<KitOffer>): SiteStep {
+  /**
+   * How `account`'s newest request of each file stands, by what it is a request of (`offered`), on a server, where
+   * their downloads wait for its owner; none elsewhere.
+   */
+  function askedBy(account: string | undefined): Map<string, 'waiting' | 'declined'> {
+    const asked = new Map<string, 'waiting' | 'declined'>()
+    if (!serverDownload || account === undefined) return asked
+    const requests = machines.machine(SERVER_MACHINE).serverInfo().view?.requests ?? []
+    for (const r of requests.filter((r) => r.account.id === account).sort((a, b) => a.at - b.at))
+      if (r.offered !== undefined) asked.set(r.offered, r.declinedAt === undefined ? 'waiting' : 'declined')
+    return asked
+  }
+
+  /**
+   * The step as `account` gets it: an offer is kept to download from, its files without the URLs and paths it keeps;
+   * on a server each file says what a request of it is, and how theirs stands.
+   */
+  function shown(next: SiteStep<KitOffer>, account: string | undefined): SiteStep {
     if (!('offer' in next)) return next
     sites.keep(next.offer)
     const models = library.list()
+    const asked = askedBy(account)
     const { ref: _ref, groups, examples, ...offer } = next.offer
-    const files = offer.files.map(({ url: _url, path: _path, ref: _ref, ...file }) => {
+    const files = offer.files.map(({ url: _url, path, ref: _ref, ...file }) => {
       const have = file.sha256 && models.find((m) => m.sha256 === file.sha256)
-      return have ? { ...file, have: have.id } : file
+      const request = serverDownload ? fileOffered(path) : undefined
+      const state = request === undefined ? undefined : asked.get(request)
+      return {
+        ...file,
+        ...(have ? { have: have.id } : {}),
+        ...(request === undefined ? {} : { request }),
+        ...(state === undefined ? {} : { asked: state }),
+      }
     })
     // A model folder's group carries the identity the folder will have in the library, which a recipe may name.
     const shownGroups = groups.map(({ folder, files: members, ...group }) => {
@@ -112,7 +140,7 @@ export function sitesRoutes({
     )
     const entry = match && all.find((s) => s.rule.id === match.site)
     if (!match || !entry) return NONE
-    return shown(await drive(entry.rule, stepOf(entry, match), (await signIn(entry, account)) ?? {}))
+    return shown(await drive(entry.rule, stepOf(entry, match), (await signIn(entry, account)) ?? {}), account)
   }
 
   /**
@@ -175,9 +203,10 @@ export function sitesRoutes({
       const entry = await siteOf(site)
       const match = matchPage([entry.rule], url)
       if (!match) return NONE
-      const token = await signIn(entry, accountOf(ctx.principal))
+      const account = accountOf(ctx.principal)
+      const token = await signIn(entry, account)
       const next = stepOf(entry, match)
-      return shown(token ? await drive(entry.rule, next, token) : await next(answers))
+      return shown(token ? await drive(entry.rule, next, token) : await next(answers), account)
     },
 
     siteOffer: async (url, ctx) => {

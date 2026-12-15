@@ -311,7 +311,10 @@ export interface RequestedDownload {
    * offers, which the plugin downloads from where it knows once the admin approves.
    */
   engine?: string
-  /** For an item of an engine's library, the item's id, by which its person's page tells its row is asked for. */
+  /**
+   * What it is a request of, by which its person's page tells the row it asked from: an item of an engine's library
+   * (`itemOffered`), or a site's file, by its place in the models folder (`fileOffered`, `SiteFileOffer.request`).
+   */
   offered?: string
   /** When it was asked for. */
   at: number
@@ -335,6 +338,12 @@ export function pickleFormat(file: string): string | undefined {
   const extension = /\.[^./\\]+$/.exec(file)?.[0].toLowerCase()
   return extension !== undefined && PICKLE_FORMATS.has(extension) ? extension.slice(1).toUpperCase() : undefined
 }
+
+/**
+ * What a request of item `item` of the worker's backend `backend` carries as `offered`: an item's id is its plugin's,
+ * so two engines may offer one id, and a request of one is not one of the other.
+ */
+export const itemOffered = (backend: string, item: string): string => JSON.stringify(['item', backend, item])
 
 /** How long a declined download stays in its person's list before the worker drops it. */
 export const DECLINED_MS = 7 * 24 * 60 * 60 * 1000

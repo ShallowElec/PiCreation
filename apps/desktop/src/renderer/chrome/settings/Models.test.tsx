@@ -1,5 +1,6 @@
 import type { BackendInfo, BackendSummary, Contribution, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
 import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -798,18 +799,26 @@ it.each([
 })
 
 it.each([
-  ['waits for its owner reads 等待批准 and asks nothing more', undefined, '等待批准', false],
-  ['its owner declined reads 已拒绝 and may be asked again', 1, '已拒绝', true],
-])('a member’s model they asked for that %s', async (_, declinedAt, says, again) => {
-  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
-  const store = holding([model({})], [backend('comfyui@server', 'Wan 2.2')])
-  store.set({ principal: { ...store.state.principal, account: 'm', scopes: ['view', 'edit', 'run', 'own'] } })
-  const request = { id: 'r', account: { id: 'm', name: '成员' }, name: 'Wan 2.2', offered: 'Wan 2.2', at: 1, pickle: false, declinedAt }
-  store.set({ serverState: { view: { anyone: false, requests: [request] } } as never })
-  const shown = mount(<Models store={store} />)
-  await shown.settle()
-  expect({ says: shown.text().includes(says), again: shown.said().includes('请求下载') }).toEqual({ says: true, again })
-})
+  ['waits for its owner reads 等待批准 and asks nothing more', undefined, '等待批准', 1],
+  ['its owner declined reads 已拒绝 and may be asked again', 1, '已拒绝', 2],
+])(
+  'a member’s model they asked for of one server engine that %s, while another engine’s item of the same id may be asked for',
+  async (_, declinedAt, says, asking) => {
+    vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+    const engines = ['comfyui', 'swarm'].map((id) => ({ ...backend(`${id}@server`, 'Wan 2.2'), machine: 'server' }))
+    const store = holding([model({})], engines)
+    store.set({ principal: { ...store.state.principal, account: 'm', scopes: ['view', 'edit', 'run', 'own'] } })
+    const offered = itemOffered('comfyui', 'Wan 2.2')
+    const request = { id: 'r', account: { id: 'm', name: '成员' }, name: 'Wan 2.2', offered, at: 1, pickle: false, declinedAt }
+    store.set({ serverState: { view: { anyone: false, requests: [request] } } as never })
+    const shown = mount(<Models store={store} />)
+    await shown.settle()
+    expect({
+      says: shown.text().split(says).length - 1,
+      asking: shown.said().filter((label) => label === '请求下载').length,
+    }).toEqual({ says: 1, asking })
+  },
+)
 
 it('a selection of platforms’ models alone greys what the bar does to files in place, saying why', async () => {
   const flux = model({ id: 'cloud:flux', source: 'cloud', locations: [], size: 0, runsOn: [] })

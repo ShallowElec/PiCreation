@@ -113,6 +113,13 @@ export interface SiteFileOffer {
   kind?: ModelKind
   /** The library entry's id when the library already has these bytes. */
   have?: string
+  /**
+   * On a server, what a request of the file carries (`ServerRequest.offered`), by which a page tells its row from the
+   * person's requests as they change; and how the person's newest request of it stood when the offer was made, for
+   * the browser extension, which hears of no change.
+   */
+  request?: string
+  asked?: 'waiting' | 'declined'
 }
 
 /** Files that are one model together, downloaded as one: a diffusers folder, or weights split in parts with their index. */
