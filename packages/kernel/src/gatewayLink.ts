@@ -38,6 +38,14 @@ export interface GatewayAsks {
    * was made with and is shared with no one: one left behind empty as they opened the sample from it.
    */
   removeEmpty: { ask: { account: string; dir: string }; answer: null }
+  /**
+   * Keeps a site's offer `id` the kernel made for the person, so a download of it reaches it from any kernel of theirs:
+   * the browser extension's calls go to the project they opened last, whose kernel may have stopped or be another by
+   * then. The offer is the kernel's JSON, which the gateway keeps as it is.
+   */
+  keepOffer: { ask: { account: string; id: string; offer: string }; answer: null }
+  /** The offer `id` kept for the person, as it was given; null once it is stale or was dropped for newer ones. */
+  offer: { ask: { account: string; id: string }; answer: string | null }
 }
 
 export type GatewayOp = keyof GatewayAsks

@@ -4,7 +4,10 @@
 // that send one event at once and never end, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
 // runs and agent turns under way, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
 // `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
-// asks it sends at once, as a kernel serving two pages may, and answers an array. A share link's requests,
+// asks it sends at once, as a kernel serving two pages may, and answers an array. As a kernel keeps a site's offers,
+// `POST <base>rpc/siteStep` answers a new offer `{ offer: { id } }`, kept here and with the gateway for the person
+// the request names (`keepOffer`), and `POST <base>rpc/downloadModel` with `[{ offer }]` finds it here or with the
+// gateway, answering `{ queued: ['download-<id>'], already: [] }`, or 404 as an offer gone stale. A share link's requests,
 // `<base>s/…`, it echoes without the launch token too, as a kernel serves them to anyone with the share's key.
 // Each message the gateway pushes it adds as a line to `heard` in its data folder, and it
 // answers a rename at once. With FAKE_KERNEL_FAIL set, or while its data folder has a lock as a kernel's before it would
@@ -132,6 +135,16 @@ function fakeKernel() {
   const stuck = Boolean(process.env['FAKE_KERNEL_STUCK'])
   const waiting = new Map()
   let next = 0
+  /** The offers this kernel made, by id. */
+  const offers = new Map()
+  /** Asks the gateway `ask`, resolving with `{ value }` or `{ error }`. */
+  const askGateway = (ask) =>
+    new Promise((resolve) => {
+      const id = next++
+      waiting.set(id, resolve)
+      process.send({ type: 'ask', id, ask })
+    })
+  const json = (res, status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
 
   const server = createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${token}` && !req.url.startsWith(`${values.base}s/`)) return res.writeHead(401).end()
@@ -152,17 +165,29 @@ function fakeKernel() {
         process.send({ type: 'shares', ids: JSON.parse(body) })
         return res.writeHead(204).end()
       }
+      const account = req.headers['x-picreation-principal'] && JSON.parse(req.headers['x-picreation-principal']).account?.id
+      if (req.method === 'POST' && req.url === `${values.base}rpc/siteStep`) {
+        const offer = { id: randomBytes(8).toString('hex') }
+        offers.set(offer.id, offer)
+        void askGateway({ op: 'keepOffer', account, id: offer.id, offer: JSON.stringify(offer) }).then(({ error }) =>
+          error ? json(res, 500, error) : json(res, 200, { offer }),
+        )
+        return
+      }
+      const wanted = req.method === 'POST' && req.url === `${values.base}rpc/downloadModel` && JSON.parse(body || '[]')[0]?.offer
+      if (typeof wanted === 'string') {
+        const found = offers.has(wanted) ? Promise.resolve({ value: wanted }) : askGateway({ op: 'offer', account, id: wanted })
+        void found.then(({ value }) =>
+          value
+            ? json(res, 200, { queued: [`download-${wanted}`], already: [] })
+            : json(res, 404, { error: '这个模型信息已过期，请重新打开页面', code: 'not-found' }),
+        )
+        return
+      }
       if (req.method === 'POST' && req.url === `${values.base}ask`) {
         const asked = JSON.parse(body)
         const asks = Array.isArray(asked) ? asked : [asked]
-        const answers = asks.map(
-          (ask) =>
-            new Promise((resolve) => {
-              const id = next++
-              waiting.set(id, resolve)
-              process.send({ type: 'ask', id, ask })
-            }),
-        )
+        const answers = asks.map(askGateway)
         void Promise.all(answers).then((all) =>
           res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(Array.isArray(asked) ? all : all[0])),
         )

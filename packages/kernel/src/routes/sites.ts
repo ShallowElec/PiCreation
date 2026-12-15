@@ -53,6 +53,7 @@ export function sitesRoutes({
   base,
   serverDownload,
   machines,
+  gateway,
 }: Pick<
   KernelParts,
   | 'sites'
@@ -68,6 +69,7 @@ export function sitesRoutes({
   | 'base'
   | 'serverDownload'
   | 'machines'
+  | 'gateway'
 >): Handlers<typeof sitesCalls> {
   const { signIn, drive } = siteReader(network, plugins)
 
@@ -96,11 +98,13 @@ export function sitesRoutes({
 
   /**
    * The step as `account` gets it: an offer is kept to download from, its files without the URLs and paths it keeps;
-   * on a server each file says what a request of it is, and how theirs stands.
+   * on a server each file says what a request of it is, and how theirs stands. A server's gateway keeps the offer for
+   * them too, as their next call may reach another kernel of theirs, or this one started again (`offerWithSite`).
    */
-  function shown(next: SiteStep<KitOffer>, account: string | undefined): SiteStep {
+  async function shown(next: SiteStep<KitOffer>, account: string | undefined): Promise<SiteStep> {
     if (!('offer' in next)) return next
     sites.keep(next.offer)
+    if (gateway && account !== undefined) await gateway.ask('keepOffer', { account, id: next.offer.id, offer: JSON.stringify(next.offer) })
     const models = library.list()
     const asked = askedBy(account)
     const { ref: _ref, groups, examples, ...offer } = next.offer
@@ -165,9 +169,13 @@ export function sitesRoutes({
     return entry
   }
 
-  /** The offer `id` the kernel made and keeps, with its site; refused once it expired or its site was turned off. */
-  async function offerWithSite(id: string): Promise<{ offer: KitOffer; entry: SiteEntry }> {
-    const offer = sites.offer(id)
+  /**
+   * The offer `id` the kernel made and keeps, or on a server the one any kernel of `account`'s made, with its site;
+   * refused once it expired or its site was turned off.
+   */
+  async function offerWithSite(id: string, account: string): Promise<{ offer: KitOffer; entry: SiteEntry }> {
+    const kept = sites.offer(id) ?? (gateway && (await gateway.ask('offer', { account, id })))
+    const offer = typeof kept === 'string' ? (JSON.parse(kept) as KitOffer) : (kept ?? undefined)
     const entry = offer && (await sites.sites()).find((s) => s.rule.id === offer.site)
     if (!offer || !entry) throw new KernelError('not-found', '这个模型信息已过期，请重新打开页面')
     return { offer, entry }
@@ -227,8 +235,8 @@ export function sitesRoutes({
 
     identifyModel: async (id, ctx) => foundOffer(await updates.identify(id), accountOf(ctx.principal)),
 
-    async adoptSiteSource(id, offerId) {
-      const { offer, entry } = await offerWithSite(offerId)
+    async adoptSiteSource(id, offerId, ctx) {
+      const { offer, entry } = await offerWithSite(offerId, accountOf(ctx.principal))
       const model = library.list().find((m) => m.id === id)
       if (!model) throw new KernelError('not-found', '模型库中没有这个模型')
       // The offer's file with the model's bytes names it on the site as a download of that file would have.
@@ -252,7 +260,7 @@ export function sitesRoutes({
     async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }, ctx) {
       // Elsewhere a download fills this machine's queue and library, which are its owner's.
       if (!serverDownload) requireScope(ctx.principal, ['admin', 'sites'])
-      const { offer, entry } = await offerWithSite(id)
+      const { offer, entry } = await offerWithSite(id, accountOf(ctx.principal))
       const { rule } = entry
       const group = groupId === undefined ? undefined : offer.groups.find((g) => g.id === groupId)
       if (groupId !== undefined && !group) throw new KernelError('refused', '这个模型没有这组文件，请重新打开页面')
