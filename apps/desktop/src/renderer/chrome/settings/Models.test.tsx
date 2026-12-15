@@ -272,7 +272,7 @@ it.each([
 })
 
 it.each([
-  ['on a server’s page names the server once, for its own copy and its worker’s alike', true, ['服务器']],
+  ['on a server’s page leaves to the engine’s chip, its own copy and its worker’s being in one place', true, []],
   ['elsewhere names this machine and the server', false, ['本机', '服务器']],
 ])('a card of a model the server holds %s, never 远程机器', (_, server, places) => {
   const machines = [
@@ -631,6 +631,28 @@ it('Escape on the 模型库 lets go of the selected models first, and leaves the
   } finally {
     place()
   }
+})
+
+it.each([
+  ['a figure alone while the library is too small a part of its disk for a bar to show', 4e3, false, '4 KB'],
+  ['used of all on a bar once its part of the disk shows', 100e9, true, '100.0 GB / 500.0 GB'],
+])('the 模型库’s 占用 is %s', async (_, used, bar, said) => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1, disk: { kinds: { model: used }, folders: {} } })
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 300e9, total: 500e9 })
+  const session = {
+    runs: [],
+    backend: { models: [], backends: [] },
+    models: { models: [model({})], folders: [], found: [] },
+    downloads: { downloads: [] },
+    envs: [],
+    contributions: { entries: [] },
+    preferences: { remoteMachines: false },
+    principal: { scopes: ['view', 'own', 'admin'] },
+  }
+  const shown = mount(<Models store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  await shown.settle()
+  const meter = shown.tagged('span').some((s) => s.role === 'meter' && s['aria-label'] === '占用')
+  expect([meter, shown.text().includes(said)]).toEqual([bar, true])
 })
 
 it('a platform’s model with no price shows no size, as it has no file', () => {

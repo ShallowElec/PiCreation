@@ -2461,6 +2461,10 @@ input.number {
   margin-left: auto;
 }
 
+.models-disk.alone {
+  flex-basis: auto;
+}
+
 .models-main {
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr);
@@ -3962,10 +3966,25 @@ input.number {
   overflow-wrap: anywhere;
 }
 
+/*
+ * Each fact on one line, as a version or a source broken mid-word reads as two: one that does not fit beside the others
+ * moves to a line of its own, and one longer than the card ends in an ellipsis, its whole on its tip.
+ */
 .engine-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.engine-stats .ui-stat {
+  max-width: 100%;
+}
+
+.engine-stats .ui-stat-value {
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .engine-chips {

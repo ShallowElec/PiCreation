@@ -211,6 +211,14 @@ it('a pasted key is saved, and the card shows the check the kernel then makes, a
   expect(checked).not.toHaveBeenCalled()
 })
 
+it('an engine being installed says how much of its build has come, and offers no update choice until it is there', () => {
+  const library: LibraryState = {
+    items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'downloading', size: 44e6, progress: { fraction: 0.5 } }],
+  }
+  const shown = place({ library }, [])
+  expect([shown.text().includes('22 MB / 44 MB'), shown.text().includes('固定版本')]).toEqual([true, false])
+})
+
 it('the owner’s page on a server lists the server’s engines under 服务器引擎, as its own', () => {
   const store = placeStore({ id: 'moss@server', name: 'MOSS', machine: 'server', ready: true }, [])
   store.set({ server: { name: '书房', role: 'owner' }, serverState: { online: true, view: null } })

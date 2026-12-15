@@ -462,7 +462,9 @@ function EngineCard({
         <span className="engine-stats">
           {b.engine && (
             <Stat label="版本" mono>
-              {b.engine.version}
+              <span data-tip={b.engine.version} aria-description={b.engine.version}>
+                {b.engine.version}
+              </span>
             </Stat>
           )}
           {/* Only a running engine runs anything, whatever it lists. */}
@@ -565,7 +567,8 @@ function EngineCard({
             <Settings />
           </IconButton>
         )}
-        {builds.some((i) => i.state !== 'available') && (
+        {/* How it takes newer builds is a choice of an engine that is there: not while its first build comes in. */}
+        {state !== 'installing' && builds.some((i) => i.state !== 'available') && (
           <label className="engine-update">
             更新
             <Choice
@@ -591,18 +594,20 @@ function EngineCard({
   )
 }
 
-/** An install under way: the engine build's download and each Python environment being built, as one bar in parts. */
+/**
+ * An install under way: the engine build's download and each Python environment being built, as one bar in parts, and
+ * how much of the build has come, which a bar of one part, with no legend, would not say.
+ */
 function Installing({ item, envs }: { item: LibraryItem | undefined; envs: EnvInfo[] }) {
   const progress = item?.progress
   // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
   const speed = progress?.bytesPerSecond || undefined
   const percent = (fraction: number) => `${Math.round(fraction * 100)}%`
+  const fraction = progress?.fraction ?? 0
   const building = envs.filter((e) => e.state === 'installing')
   // An environment's size is not known before it is built, so every part takes an equal share of the bar.
   const parts = [
-    ...(item
-      ? [{ key: item.id, size: 1, progress: progress?.fraction ?? 0, legend: `${item.name} ${percent(progress?.fraction ?? 0)}` }]
-      : []),
+    ...(item ? [{ key: item.id, size: 1, progress: fraction, legend: `${item.name} ${percent(fraction)}` }] : []),
     ...building.map((e) => ({
       key: e.id,
       size: 1,
@@ -614,8 +619,11 @@ function Installing({ item, envs }: { item: LibraryItem | undefined; envs: EnvIn
   return (
     <>
       <SegmentedProgress parts={parts} label="安装进度" />
-      {(speed !== undefined || progress?.etaSeconds !== undefined) && (
+      {item && (
         <span className="engine-stats">
+          <Stat label="已下载" mono>
+            {item.size ? `${bytes(fraction * item.size)} / ${bytes(item.size)}` : percent(fraction)}
+          </Stat>
           {speed !== undefined && (
             <Stat label="速度" mono>
               {bytes(speed)}/s

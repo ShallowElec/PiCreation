@@ -14,7 +14,7 @@ import { useStore, type Store } from '../../store'
 import { Switch } from '../../ui/inputs'
 import { Meter } from '../../ui/meters'
 import { AmountField } from '../settings/MachineBilling'
-import { bytes, Foot, Group, Setting } from '../settings/primitives'
+import { bytes, Foot, Group, ruleBytes, Setting } from '../settings/primitives'
 import { onWorker } from './worker'
 
 /** The rate's currency: the server's people are charged in yuan, and budgets in another are not weighed. */
@@ -56,7 +56,7 @@ export function ServerSection({ store }: { store: Store }) {
               segments={[{ value: disk.total - disk.free, tone: disk.low ? 'danger' : 'accent' }]}
             />
           </div>
-          <Foot text={`可用空间少于 ${bytes(disk.floor)} 时，服务器不再接收上传的图片和项目。`} bad={disk.low}>
+          <Foot text={`可用空间少于 ${ruleBytes(disk.floor)} 时，服务器不再接收上传的图片和项目。`} bad={disk.low}>
             {null}
           </Foot>
         </Group>

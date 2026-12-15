@@ -351,7 +351,8 @@ function RunsOn({
 
 /**
  * Where its copies are once a remote machine holds one: 本机 and each machine, with how its connection stands. On a
- * server's page, the kernel's own copy and its worker's are both on the server, one place named 服务器.
+ * server's page, the kernel's own copy and its worker's are both on the server, one place named 服务器, which the chip of
+ * the engine it runs on names already: it shows only beside a copy elsewhere.
  */
 function Places({ model, machines, server }: { model: LibraryModel; machines: Names['machines']; server: boolean }) {
   const held = model.machines.filter((p) => p.present)
@@ -363,6 +364,7 @@ function Places({ model, machines, server }: { model: LibraryModel; machines: Na
         ? OWN_MACHINE.here.name
         : '远程机器'
   const shown = [...new Map(held.map(({ machine }) => [machines.get(machine ?? '')?.id ?? named(machine), machine])).entries()]
+  if (server && shown.length === 1) return null
   return (
     <>
       {shown.map(([key, machine]) => {
@@ -964,21 +966,33 @@ function ModelsTab({ store }: { store: Store }) {
   )
 }
 
+/** The share of its disk below which the library's part of the bar is too thin to see. */
+const SEEN_SHARE = 0.01
+
 /**
  * How much the library takes, in all and by kind, out of the disk its downloads go to: against its own total the bar
- * would always be full.
+ * would always be full. A part too thin to see would read as a bar at nothing, so the figure stands alone then.
  */
 function Disk({ page }: { page: ModelsPage }) {
   const disk = useDisk()
   const kinds = Object.entries(page.disk.kinds) as [ModelKind, number][]
   const total = kinds.reduce((sum, [, n]) => sum + n, 0)
   if (!total || !disk) return null
+  const tip = `下载位置所在磁盘共 ${bytes(disk.total)}`
+  if (total < disk.total * SEEN_SHARE)
+    return (
+      <span className="models-disk alone" data-tip={tip}>
+        <Stat label="占用" mono>
+          {bytes(total)}
+        </Stat>
+      </span>
+    )
   const tone = (k: ModelKind): Tone => (k === 'model' ? 'accent' : k === 'video' ? 'video' : k === 'lora' ? 'info' : 'neutral')
   return (
-    <span className="models-disk" data-tip={`下载位置所在磁盘共 ${bytes(disk.total)}`}>
+    <span className="models-disk" data-tip={tip}>
       <Meter
         label="占用"
-        valueText={bytes(total)}
+        valueText={`${bytes(total)} / ${bytes(disk.total)}`}
         max={disk.total}
         segments={kinds.sort(([, a], [, b]) => b - a).map(([k, n]) => ({ value: n, tone: tone(k) }))}
       />

@@ -694,24 +694,7 @@ export function LocalPath({
   )
 
   let body: ReactNode
-  // The models ready, each with the engine that runs it, as the other cards list their platforms and folders.
-  if (ready > 0)
-    body = (
-      <>
-        <Status tone="ok">{ready} 个模型可用</Status>
-        <ul className="first-run-rows">
-          {runnable.slice(0, READY_SHOWN).map((m) => {
-            const b = info.backends.find((x) => x.id === m.backend)
-            return (
-              <li key={`${m.backend}:${m.id}`} className="first-run-row">
-                <span className="first-run-name">{m.name}</span>
-                {b && <Chip>{b.ownName ?? b.name}</Chip>}
-              </li>
-            )
-          })}
-        </ul>
-      </>
-    )
+  if (ready > 0) body = <ReadyModels info={info} />
   else if (lookup === undefined) body = <p className="first-run-note">正在检测硬件…</p>
   else if (lookup instanceof Error) body = <p className="first-run-note error">{lookup.message}</p>
   else if (!plan) {
@@ -818,6 +801,41 @@ export function LocalPath({
         </span>
       )}
       {body}
+    </Path>
+  )
+}
+
+/** The models ready on the machine, each with the engine that runs it, as the other cards list their platforms and folders. */
+function ReadyModels({ info }: { info: BackendInfo }) {
+  const runnable = runnableBy(info, 'local')
+  return (
+    <>
+      <Status tone="ok">{runnable.length} 个模型可用</Status>
+      <ul className="first-run-rows">
+        {runnable.slice(0, READY_SHOWN).map((m) => {
+          const b = info.backends.find((x) => x.id === m.backend)
+          return (
+            <li key={`${m.backend}:${m.id}`} className="first-run-row">
+              <span className="first-run-name">{m.name}</span>
+              {b && <Chip>{b.ownName ?? b.name}</Chip>}
+            </li>
+          )
+        })}
+      </ul>
+    </>
+  )
+}
+
+/**
+ * For a member of a server, the models its owner made ready there, which a new picture of theirs can use, once there
+ * are any: what 服务器已就绪 points at. The server's engines, plans and folders are its owner's to choose.
+ */
+export function ServerModels({ store }: { store: Store }) {
+  const info = useStore(store, (s) => s.backend)
+  if (runnableBy(info, 'local').length === 0) return null
+  return (
+    <Path name={MACHINE.server.name} recommended={false} lit line="服务器所有者准备好的模型，在服务器上运行。">
+      <ReadyModels info={info} />
     </Path>
   )
 }
