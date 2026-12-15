@@ -15,7 +15,7 @@ import { holds, useStore, type Store } from '../../store'
 import { Empty } from '../../ui/labels'
 import { CredentialRow } from './pluginFields'
 import { Group, Row } from './primitives'
-import { ExtensionPairing, OpenSite, ServerExtensionPairing, SiteFinder } from './SiteFinder'
+import { ExtensionPairing, OpenSite, ServerExtensionPairing, SiteFinder, useAsked } from './SiteFinder'
 
 /** One site: 打开网站, its token when its rule signs in with one, and 清除登录. */
 export function SiteLogin({ site, token }: { site: SiteShellRule; token: CredentialInfo | undefined }) {
@@ -80,6 +80,7 @@ export function SitesSection({ store }: { store: Store }) {
   const onServer = useStore(store, (s) => s.server !== undefined)
   // A member's download on a server waits for its owner, unless the owner lets anyone download at once.
   const asks = useStore(store, (s) => !holds(s, 'admin') && s.serverState !== undefined && s.serverState.view?.anyone !== true)
+  const askedOf = useAsked(store)
   const { rules: sites, problem } = useSiteRules(store)
   if (problem)
     return (
@@ -100,7 +101,7 @@ export function SitesSection({ store }: { store: Store }) {
     )
   return (
     <>
-      <SiteFinder sites={sites} page={page} asks={asks} />
+      <SiteFinder sites={sites} page={page} asks={asks} askedOf={askedOf} />
       <Group title="浏览器扩展">
         {/* On a server everyone pairs their own, with their account there, as the gateway keeps the extension's device. */}
         {onServer ? <ServerExtensionPairing store={store} /> : <ExtensionPairing security={shell?.security} />}

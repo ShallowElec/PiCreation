@@ -126,7 +126,9 @@ it('says a download on a server was requested of its owner', async () => {
   answers['/rpc/downloadModel'] = () => json({ queued: [], already: [], requested: ['d1'] })
   const shown = { kind: 'offer', offer: OFFER, site: RULE, kernel: KERNEL, login: false } as const
 
-  expect(await pick(shown, { file: 'f1' })).toEqual({ ...shown, note: '已请求，等待所有者批准' })
+  // Its row reads 等待批准 from then on, as a second click asks for nothing new.
+  const files = [{ ...OFFER.files[0]!, asked: 'waiting' }]
+  expect(await pick(shown, { file: 'f1' })).toEqual({ ...shown, offer: { ...OFFER, files }, note: '已请求，等待所有者批准' })
 })
 
 it('asks to pair again after a 401', async () => {

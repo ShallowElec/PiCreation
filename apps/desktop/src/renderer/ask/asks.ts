@@ -28,13 +28,23 @@ export const isJoin = (ask: PendingAsk): boolean => ask.id.startsWith(JOIN)
 const KIND_NAMES: Record<DeviceKind, string> = { browser: '浏览器', desktop: '桌面应用', extension: '浏览器扩展' }
 
 /**
+ * What letting each kind of device in gives it: a browser or the desktop app signs in as the person, while an extension's
+ * token reaches the sites calls alone, finding models and sending their downloads, and never a project.
+ */
+const KIND_GETS: Record<DeviceKind, string> = {
+  browser: '它能打开你的全部项目',
+  desktop: '它能打开你的全部项目',
+  extension: '它能查找模型，并把模型发送到你的下载',
+}
+
+/**
  * A device asking to join the person's account, as a question: letting it in gives it the account, so 拒绝 comes first
  * and is what a key press without reading gives.
  */
 export const joinAsk = (join: JoinInfo): PendingAsk => ({
   id: `${JOIN}${join.id}`,
   title: `${join.name} 想加入`,
-  message: `一个${KIND_NAMES[join.kind]}用配对码请求登录你的账号。允许后，它能打开你的全部项目。`,
+  message: `一个${KIND_NAMES[join.kind]}用配对码请求登录你的账号。允许后，${KIND_GETS[join.kind]}。`,
   details: [{ type: 'fact', label: '地址', value: join.address }],
   accept: '允许',
   decline: '拒绝',

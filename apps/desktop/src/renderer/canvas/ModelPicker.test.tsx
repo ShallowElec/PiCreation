@@ -57,6 +57,14 @@ it.each<[string, string, Partial<BackendSummary>]>([
   expect({ label: blocked?.label, said: blocked?.reason.startsWith(`${label}：`) }).toEqual({ label, said: true })
 })
 
+it('a model on a platform that refused its key says 密钥无效 once, with who refused it', () => {
+  const blocked = runBlocker(offeredBy({ cloud: true, key: { state: 'invalid', reason: '401' } }), 'm')
+  expect({ times: blocked?.reason.match(/密钥无效/g)?.length, who: blocked?.reason.includes('拒绝了这个密钥') }).toEqual({
+    times: 1,
+    who: true,
+  })
+})
+
 it('a model on a platform the last check did not reach still runs, and its place says 未连接 where it is chosen', () => {
   const info = offeredBy({ cloud: true, key: { state: 'unknown', offline: true } })
   const page = mount(
@@ -141,6 +149,27 @@ it('a model that cannot run shows its state as a badge, and why only in its tip'
   ])
   const badge = page.tagged('span').find((a) => a.class === 'unavailable-badge')
   expect({ tip: badge?.['data-tip'], said: page.text().includes('需要「引擎」') }).toEqual({ tip: '未安装：需要「引擎」', said: false })
+})
+
+it('a search finds a model that cannot run, greyed with its state, not 没有找到', async () => {
+  const info = offeredBy({ cloud: true, missing: 'API 密钥' })
+  const second = { id: 'n', name: 'Nimbus', backend: 'c', tiers: [''], capabilities: ['text-to-image'] }
+  const page = modelMenu(
+    {
+      ...info,
+      models: [...info.models, second],
+      backends: [...info.backends, { ...info.backends[0]!, id: 'c', missing: undefined }],
+    } as BackendInfo,
+    'n',
+  )
+  await page.type('搜索模型', 'M')
+  const text = page.text()
+  expect({ found: text.includes('需密钥'), none: text.includes('没有找到') }).toEqual({ found: true, none: false })
+})
+
+it('a model on a server’s engine says it runs on 服务器, not 本机', () => {
+  const text = modelMenu(offeredBy({ machine: 'server' }), 'm').text()
+  expect({ server: text.includes('服务器'), here: text.includes('本机') }).toEqual({ server: true, here: false })
 })
 
 it('the model picked, and it alone, carries ✓', () => {

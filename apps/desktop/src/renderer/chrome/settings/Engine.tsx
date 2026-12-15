@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState, type ClipboardEvent } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import type { StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
@@ -102,8 +103,9 @@ export function monthSpent(doc: ProjectDocument, backend: string, now: Date): Co
 export const ENGINE_LOGS: Where = { ...placeAt('engine'), setting: 'logs' }
 
 /**
- * 引擎与平台. A page without `admin` is a person on someone else's machine: it shows only the cloud platforms, with that
- * person's own keys, checks, balances and spend; the machine's engines, remote machines and runtimes are the owner's.
+ * 引擎与平台. A page without `admin` is a person on someone else's machine: it shows the cloud platforms, with that
+ * person's own keys, checks, balances and spend; the machine's engines, remote machines and runtimes are the owner's,
+ * of which a member of a server sees, read-only, the server's engines their models run on and the server itself.
  */
 export function Engines({ store }: { store: Store }) {
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
@@ -191,6 +193,7 @@ export function Engines({ store }: { store: Store }) {
           {remote && <RemoteMachines store={store} onAdd={() => setAdding(true)} />}
         </>
       )}
+      {!mayAdmin && <ServerEngines store={store} />}
       <section className="engines-part" aria-label="云端平台">
         <h3>云端平台</h3>
         {finding && <p className="quiet">正在查找云端平台…</p>}
@@ -214,6 +217,49 @@ export function Engines({ store }: { store: Store }) {
           </div>
         </section>
       )}
+    </>
+  )
+}
+
+/**
+ * For a member of a server: the server's engines, each with whether it runs, and the server with its GPUs and queue,
+ * read-only, as its owner installs and runs them; none elsewhere.
+ */
+function ServerEngines({ store }: { store: Store }) {
+  const server = useStore(store, (s) => s.serverState !== undefined)
+  const engines = useStore(store, (s) => s.backend.backends).filter((b) => !b.cloud && b.machine === SERVER_MACHINE)
+  if (!server) return null
+  return (
+    <>
+      {engines.length > 0 && (
+        <section className="engines-part" aria-label={`${OWN_MACHINE.server.name}引擎`}>
+          <h3>{OWN_MACHINE.server.name}引擎</h3>
+          <div className="engine-grid">
+            {engines.map((b) => {
+              // The server's runtimes are its owner's, which this page is not told of.
+              const look = ENGINE_LOOK[engineState(b)]
+              return (
+                <Card key={b.id} className="engine-card">
+                  <header className="engine-card-head">
+                    <h4>{b.ownName ?? b.name}</h4>
+                    <Status tone={look.tone} tip={look.tip}>
+                      {look.label}
+                    </Status>
+                  </header>
+                  {b.modelCount !== undefined && (
+                    <span className="engine-stats">
+                      <Stat label="模型" mono>
+                        {b.modelCount}
+                      </Stat>
+                    </span>
+                  )}
+                </Card>
+              )
+            })}
+          </div>
+        </section>
+      )}
+      <RemoteMachines store={store} onAdd={() => undefined} />
     </>
   )
 }
@@ -773,8 +819,8 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
                 <Trash />
               </IconButton>
             )}
-            {/* A refused key is replaced by a new one, which the platform's page gives, as the empty field links it. */}
-            {state === 'invalid' && secret.getKeyUrl && <GetKey href={secret.getKeyUrl} />}
+            {/* A key not known to be taken may need a new one, which the platform's page gives, as the empty field links it. */}
+            {state !== 'valid' && secret.getKeyUrl && <GetKey href={secret.getKeyUrl} />}
           </div>
         ) : (
           <KeyField

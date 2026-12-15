@@ -329,6 +329,22 @@ it('a member’s ✦ row opens 引擎与平台, for their own cloud keys, and th
   expect(['引擎与平台', '模型库', '插件'].map((place) => said.some((name) => name.startsWith(place)))).toEqual([true, true, false])
 })
 
+it('a server owner’s ✦ 成员 icon counts the downloads members asked for that wait for them', () => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const said = rail('canvas', {
+    contributions: {
+      entries: [
+        ...APP_COMMANDS.map((c) => ({ ...app, kind: 'commands', id: c.id, data: c })),
+        ...APP_MENUS.map((m, i) => ({ ...app, kind: 'menus', id: String(i), data: m })),
+      ],
+    },
+    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+    server: { name: '书房', role: 'owner' },
+    serverState: { online: true, view: { waiting: 2 } },
+  }).said()
+  expect(said).toContain('成员：2 个下载请求等待批准')
+})
+
 it('a page started after the 模型库 was left at 发现 opens it at 发现 again', async () => {
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
   let started: Store | undefined

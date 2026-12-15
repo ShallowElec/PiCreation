@@ -31,7 +31,7 @@ export const ONLY_IN_FOLDER = '只能删除项目文件夹里的项目；其他�
 export const openedLast = (recent: string[], dir: string): string[] => [dir, ...recent.filter((d) => d !== dir)].slice(0, RECENT_LIMIT)
 
 /** What a project's files say, kept until its project.json changes. */
-type Contents = Pick<ProjectSummary, 'name' | 'format' | 'app' | 'problem' | 'pictures' | 'bytes' | 'bounds' | 'layout'>
+type Contents = Pick<ProjectSummary, 'name' | 'format' | 'app' | 'problem' | 'pictures' | 'videos' | 'bytes' | 'bounds' | 'layout'>
 
 const NOWHERE = { x: 0, y: 0, w: 0, h: 0 }
 
@@ -71,7 +71,7 @@ async function holdsProject(dir: string): Promise<void> {
 }
 
 /** The pictures of a project file in the current format: how many, the box around them and the miniature. */
-function miniature(file: RawProject): Pick<Contents, 'pictures' | 'bounds' | 'layout'> {
+function miniature(file: RawProject): Pick<Contents, 'pictures' | 'videos' | 'bounds' | 'layout'> {
   const document = file['document']
   return miniatureOf(isObject(document) && isObject(document['nodes']) ? Object.values(document['nodes']) : [])
 }
@@ -212,7 +212,17 @@ export class Projects {
           ...(elsewhere(dir) ? { elsewhere: true as const } : {}),
           ...shared.get(dir),
         }
-        const blank = { ...about, name: basename(dir), modified: 0, format: 0, pictures: 0, bytes: 0, bounds: NOWHERE, layout: [] }
+        const blank = {
+          ...about,
+          name: basename(dir),
+          modified: 0,
+          format: 0,
+          pictures: 0,
+          videos: 0,
+          bytes: 0,
+          bounds: NOWHERE,
+          layout: [],
+        }
         try {
           const mtime = await stat(join(dir, FILE)).then(
             (s) => s.mtimeMs,
@@ -274,12 +284,12 @@ export class Projects {
   async #contents(dir: string): Promise<Contents> {
     const text = await readFile(join(dir, FILE), 'utf8')
     let file: RawProject | undefined
-    let pictures: Pick<Contents, 'pictures' | 'bounds' | 'layout'>
+    let pictures: Pick<Contents, 'pictures' | 'videos' | 'bounds' | 'layout'>
     try {
       file = JSON.parse(text) as RawProject
       pictures = miniature(migrate(file))
     } catch (error) {
-      return { ...this.#about(dir, file), pictures: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
+      return { ...this.#about(dir, file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
     }
     return { ...this.#about(dir, file), ...pictures, bytes: await assetBytes(dir) }
   }

@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
-import { kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { isVideo, readImage, shownResult } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
 import * as icon from '../icons'
@@ -22,12 +22,6 @@ import { openSweep } from './Inspector'
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
-
-/** Whether picture `p` is a video: what it shows moves, or, with nothing made yet, its recipe makes one. */
-export function isVideo(p: ImageParams): boolean {
-  const shown = shownResult(p)
-  return shown ? kindOf(shown) === 'video' : p.recipe?.output === 'video'
-}
 
 /** What the one picture selected can be made to do that the canvas knows how. */
 export interface PictureVerbs {

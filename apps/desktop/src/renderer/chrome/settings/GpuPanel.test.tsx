@@ -47,16 +47,25 @@ it.each([
   expect(found.reduce((a, b) => a + b, 0)).toBeCloseTo(100)
 })
 
-it('the other programs show once each by name, with how many and what they hold when it is worth a number', () => {
-  const others = [...[1, 2, 3].map((pid) => ({ pid, name: 'electron', bytes: 20 * 2 ** 20 })), { pid: 4, name: 'blender', bytes: 3 * GiB }]
+it('the other programs show once each by name, with how many and what they hold, or a dash when it is not known', () => {
+  const others = [
+    ...[1, 2, 3].map((pid) => ({ pid, name: 'electron', bytes: 20 * 2 ** 20 })),
+    { pid: 4, name: 'blender', bytes: 3 * GiB },
+    { pid: 5, name: 'krita.exe' },
+  ]
   const html = renderToStaticMarkup(<GpuPanel gpu={{ ...GPU, others }} machine="本机" />)
-  const chips = [...html.matchAll(/<span class="ui-chip ui-neutral"[^>]*>(.*?)<\/span><\/?(?:span|li)/g)].map((m) =>
-    m[1]?.split(/<[^>]+>/).filter(Boolean),
+  // Each chip ends with its figure.
+  const chips = [...html.matchAll(/<span class="ui-chip ui-neutral"[^>]*>(.*?<span class="ui-mono">.*?<\/span>)<\/span>/g)].map((m) =>
+    m[1]
+      ?.split(/<[^>]+>/)
+      .filter(Boolean)
+      .map((text) => text.replaceAll('&lt;', '<')),
   )
   expect({ chips, joined: html.includes('、') }).toEqual({
     chips: [
-      ['electron', '3'],
+      ['electron', '3', '<0.1 GB'],
       ['blender', '3.0 GB'],
+      ['krita.exe', '—'],
     ],
     joined: false,
   })

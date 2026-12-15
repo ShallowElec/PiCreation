@@ -22,11 +22,12 @@ import { CHANNELS, EVENTS, type BackendInfo, type ServerInfo, type Session } fro
 import { defaultRecipe, IMAGE, readImage } from './shared/image'
 import type { PendingAsk } from './shared/ask'
 import type { FirstRunInfo } from './shared/firstRun'
-import type { ModelDownloadResult, SiteStep } from './shared/sites'
+import type { ModelDownloadResult, SiteOffer, SiteStep } from './shared/sites'
 import type { ModelsPage, ModelsState } from './shared/models'
 import { ROLES, type Principal } from './shared/auth'
 import {
   ACCOUNT_HEADER,
+  itemOffered,
   type Account,
   type JobEvent,
   type JobList,
@@ -344,6 +345,18 @@ it('keeps both of two downloads kernel clients ask for at once', async () => {
   ])) as string[]
   expect((await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).map((r) => r.id).sort()).toEqual([...ids].sort())
   for (const id of ids) await call(TOKEN, 'downloadsDecline', id)
+})
+
+it('keeps one request of a person who asks for the same file twice, and a new one once the admin declined it', async () => {
+  const a = await kernelClient(['alice'])
+  const first = await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)
+  expect(await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)).toBe(first)
+  expect((await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).map((r) => r.id)).toEqual([first])
+  // How many wait is what the owner's page counts on 成员.
+  expect((await call<ServerState>(a, 'serverState')).view.waiting).toBe(1)
+  await call(TOKEN, 'downloadsDecline', first)
+  expect(await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)).not.toBe(first)
+  await call(TOKEN, 'cancelAccount', 'alice')
 })
 
 it('shows the admin where a requested download comes from, with no login', async () => {
@@ -1213,20 +1226,30 @@ const HUB = {
   ],
 }
 
-/** Installs `HUB` on the server as the owner, reads its model page and downloads the file as `as`, then removes it. */
-async function hubDownload(kernel: Kernel, as: Principal): Promise<ModelDownloadResult> {
+/**
+ * Installs `HUB` on the server as the owner, reads its model page and downloads the file as `as`, then has `after` read
+ * the page again as they do, if given, and removes it.
+ */
+async function hubDownload(
+  kernel: Kernel,
+  as: Principal,
+  after?: (read: () => Promise<SiteOffer>) => Promise<void>,
+): Promise<ModelDownloadResult> {
   const archive = await pluginArchive('test.hub', '1.0.0', { sites: ['sites/hub.json'] }, { 'sites/hub.json': JSON.stringify(HUB) })
   const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
   await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
   try {
     const answers = { model: { status: 200, body: { name: '像素', files: ['pixel.safetensors'] } } }
-    const { offer } = await vi.waitFor(async () => {
+    const read = async () => {
       const next = (await kernel.dispatch('siteStep', ['hub', 'https://hub.example/m/1', answers], { principal: as })) as SiteStep
       if (!('offer' in next)) throw new Error('no offer yet')
-      return next
-    })
+      return next.offer
+    }
+    const offer = await vi.waitFor(read)
     const files = [offer.files[0]!.id]
-    return (await kernel.dispatch('downloadModel', [{ offer: offer.id, files }], { principal: as })) as ModelDownloadResult
+    const result = (await kernel.dispatch('downloadModel', [{ offer: offer.id, files }], { principal: as })) as ModelDownloadResult
+    await after?.(read)
+    return result
   } finally {
     await kernel.dispatch('removePlugin', ['test.hub'], { principal: OWNER_PAGE })
   }
@@ -1242,6 +1265,19 @@ it('reads a site’s model page for a member’s page, and sends their download 
         expect.objectContaining({ id, account: { id: 'm', name: '成员' }, file: 'hub/1/pixel.safetensors' }),
       ])
       expect(await queued()).not.toContain(id)
+      await call(TOKEN, 'cancelAccount', 'm')
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
+})
+
+it('marks the file of a model page a member asked for 等待批准 when they read the page again, by what their request is of', async () => {
+  await onServer(
+    async (kernel) => {
+      await hubDownload(kernel, MEMBER_PAGE, async (read) => {
+        const [request] = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
+        await vi.waitFor(async () => expect((await read()).files[0]).toMatchObject({ request: request!.offered, asked: 'waiting' }))
+      })
       await call(TOKEN, 'cancelAccount', 'm')
     },
     [join(dir, 'data', 'installed-plugins')],
@@ -1326,9 +1362,20 @@ it('keeps a member’s download of a model of the server engine’s library as a
     await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
     try {
       await vi.waitFor(async () => expect(await shelf()).not.toEqual([]))
+      // Asked twice, as by a second click before the owner decides: one request.
       await kernel.dispatch('libraryCall', ['download', ['model:a'], 'shelf@server'], { principal: MEMBER_PAGE })
-      const [asked] = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
-      expect(asked).toMatchObject({ account: { id: 'm', name: '成员' }, name: '甲模型', size: 7, engine: '书架', sources: [] })
+      await kernel.dispatch('libraryCall', ['download', ['model:a'], 'shelf@server'], { principal: MEMBER_PAGE })
+      const requested = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
+      const [asked] = requested
+      expect(requested).toHaveLength(1)
+      expect(asked).toMatchObject({
+        account: { id: 'm', name: '成员' },
+        name: '甲模型',
+        size: 7,
+        engine: '书架',
+        sources: [],
+        offered: itemOffered('shelf', 'model:a'),
+      })
       expect((await shelf()).find((i) => i.id === 'model:a')?.state).toBe('available')
       await kernel.dispatch('serverWorker', ['downloadsApprove', [asked!.id]], { principal: OWNER_PAGE })
       await vi.waitFor(async () => expect((await shelf()).find((i) => i.id === 'model:a')?.state).toBe('downloading'))
@@ -1406,6 +1453,53 @@ it('tells an owner’s page of the worker’s models as they change, and a membe
     await kernel.dispatch('importModels', [[join(elsewhere, 'told.safetensors')]], { principal: OWNER_PAGE })
     await vi.waitFor(() => expect(owner).toContain(join(elsewhere, 'told.safetensors')))
     expect(member).not.toContain(join(elsewhere, 'told.safetensors'))
+  })
+})
+
+it('names the engines an owner’s page finds the worker’s models by as the page lists them, and finds a model by one of them', async () => {
+  const elsewhere = await mkdtemp(join(dir, 'models-'))
+  const file = join(elsewhere, 'named.safetensors')
+  await writeFile(file, 'weights run on the server')
+  // Backend `runner` of plugin `test.runner`, which runs that file.
+  const runner = `export function activate(context) {
+    context.backends.register({
+      id: 'runner',
+      catalog: () => ({ ready: true, models: [{ id: 'named', name: 'named', fileName: 'named.safetensors', tiers: ['high'] }], capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+      onCatalog: () => () => {},
+      check: async () => ({ ok: true }),
+      generate: async () => ({}),
+    })
+  }`
+  const archive = await pluginArchive(
+    'test.runner',
+    '1.0.0',
+    { backends: [{ id: 'runner', name: '跑步机' }] },
+    { 'host.mjs': runner },
+    { host: 'host.mjs' },
+  )
+  await onServer(async (kernel) => {
+    const as = { principal: OWNER_PAGE }
+    const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+    await kernel.dispatch('installPlugin', [source], as)
+    try {
+      await kernel.dispatch('importModels', [[file]], as)
+      const named = (page: ModelsPage) => page.models.find((m) => m.entry?.path === file)
+      const model = await vi.waitFor(async () => {
+        const found = named((await kernel.dispatch('queryModels', [{}], as)) as ModelsPage)
+        expect(found?.runsOn).toHaveLength(1)
+        return found!
+      })
+      const listed = ((await kernel.dispatch('session', [], as)) as Session).backend.backends.map((b) => b.id)
+      const page = (await kernel.dispatch('queryModels', [{ facets: { runsOn: model.runsOn } }], as)) as ModelsPage
+      expect({ runsOn: model.runsOn, facets: Object.keys(page.facets.runsOn), found: named(page) !== undefined }).toEqual({
+        runsOn: ['runner@server'],
+        facets: ['runner@server'],
+        found: true,
+      })
+      expect(listed).toContain('runner@server')
+    } finally {
+      await kernel.dispatch('removePlugin', ['test.runner'], as)
+    }
   })
 })
 

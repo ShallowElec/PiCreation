@@ -17,7 +17,8 @@ import {
   type RefObject,
 } from 'react'
 import type { BackendInfo, Contribution, EnvInfo } from '@picreation/kernel/shared/api'
-import { RESERVE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { money } from '@picreation/kernel/shared/image'
 import {
   LIBRARY_FAMILIES,
@@ -39,7 +40,7 @@ import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../
 import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
 import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, Trash, Updates } from '../../icons'
 import { isEnter } from '../../keys'
-import { capabilityName, tierName } from '../../labels'
+import { capabilityName, OWN_MACHINE, tierName } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
 import { CANVAS, placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
@@ -48,7 +49,7 @@ import { SearchField, Switch } from '../../ui/inputs'
 import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, Unavailable, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { LibraryRow } from './libraryRow'
-import { ASKED } from './SiteFinder'
+import { ASKED, useAsked } from './SiteFinder'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Group, Row } from './primitives'
@@ -106,6 +107,7 @@ const BLOCKED_TONES: Record<Extract<Standing, keyof typeof BLOCKED>, Tone> = {
   uninstalled: 'neutral',
   stopped: 'neutral',
   key: 'neutral',
+  invalidKey: 'neutral',
   disconnected: 'warn',
 }
 type Blocked = keyof typeof BLOCKED_TONES
@@ -162,6 +164,7 @@ const SHOWN_STATES: Standing[] = [
   'uninstalled',
   'stopped',
   'key',
+  'invalidKey',
   'disconnected',
 ]
 
@@ -193,6 +196,8 @@ interface Names {
   machines: ReadonlyMap<string, MachineInfo>
   info: Pick<BackendInfo, 'backends'>
   envs: readonly EnvInfo[]
+  /** The page is a server's, where this kernel's own machine is the server. */
+  server?: boolean
 }
 type Facets = ModelSearch['facets']
 
@@ -298,7 +303,7 @@ function PlatformFix({
       </button>
     )
   }
-  if (state !== 'key' || !at) return null
+  if ((state !== 'key' && state !== 'invalidKey') || !at) return null
   return (
     <button type="button" className="link" onClick={() => onEngines(at.plugin)}>
       {keyAction(at)}
@@ -344,15 +349,25 @@ function RunsOn({
   ))
 }
 
-/** Where its copies are once a remote machine holds one: 本机 and each machine, with how its connection stands. */
-function Places({ model, machines }: { model: LibraryModel; machines: Names['machines'] }) {
+/**
+ * Where its copies are once a remote machine holds one: 本机 and each machine, with how its connection stands. On a
+ * server's page, the kernel's own copy and its worker's are both on the server, one place named 服务器.
+ */
+function Places({ model, machines, server }: { model: LibraryModel; machines: Names['machines']; server: boolean }) {
   const held = model.machines.filter((p) => p.present)
   if (!held.some((p) => p.machine !== null)) return null
+  const named = (machine: string | null) =>
+    machine === SERVER_MACHINE || (machine === null && server)
+      ? OWN_MACHINE.server.name
+      : machine === null
+        ? OWN_MACHINE.here.name
+        : '远程机器'
+  const shown = [...new Map(held.map(({ machine }) => [machines.get(machine ?? '')?.id ?? named(machine), machine])).entries()]
   return (
     <>
-      {held.map(({ machine }) => {
+      {shown.map(([key, machine]) => {
         const m = machine === null ? undefined : machines.get(machine)
-        return m ? <MachineChip key={m.id} m={m} /> : <Chip key={machine ?? ''}>{machine === null ? '本机' : '远程机器'}</Chip>
+        return m ? <MachineChip key={key} m={m} /> : <Chip key={key}>{key}</Chip>
       })}
     </>
   )
@@ -457,7 +472,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
             {!(fill && fetchable(model)) && (
               <>
                 <RunsOn model={model} standing={standing} names={names} onEngines={onEngines} />
-                <Places model={model} machines={names.machines} />
+                <Places model={model} machines={names.machines} server={!!names.server} />
                 <Location model={model} />
               </>
             )}
@@ -491,7 +506,7 @@ export function ModelLine({ model, names, selected, onSelect, onDragStart, onEng
         ) : (
           <RunsOn model={model} standing={standing} names={names} onEngines={onEngines} />
         )}
-        <Places model={model} machines={names.machines} />
+        <Places model={model} machines={names.machines} server={!!names.server} />
       </span>
       <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
       <Location model={model} />
@@ -621,6 +636,7 @@ function useNames(store: Store): Names {
   const backends = useStore(store, (s) => s.backend.backends)
   const envs = useStore(store, (s) => s.envs)
   const { entries } = useStore(store, (s) => s.contributions)
+  const server = useStore(store, (s) => s.server !== undefined)
   const { machines } = useMachines(
     store,
     useStore(store, (s) => s.preferences.remoteMachines),
@@ -632,8 +648,9 @@ function useNames(store: Store): Names {
       machines: new Map((machines?.machines ?? []).map((m) => [m.id, m])),
       info: { backends },
       envs,
+      server,
     }),
-    [backends, envs, entries, machines],
+    [backends, envs, entries, machines, server],
   )
 }
 
@@ -990,6 +1007,7 @@ const offeredItems = (b: BackendInfo['backends'][number]) =>
 function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void }) {
   const found = useStore(store, (s) => s.models.found)
   const offers = useStore(store, (s) => s.backend.backends.some((b) => offeredItems(b).length > 0))
+  const server = useStore(store, (s) => s.server !== undefined)
   const manages = useContext(Manages)
   if (!manages)
     return (
@@ -998,7 +1016,7 @@ function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void })
       </Empty>
     )
   return (
-    <Empty title="模型库还是空的" text="下载推荐模型，或导入本机已有的模型文件夹。">
+    <Empty title="模型库还是空的" text={`下载推荐模型，或导入${server ? '服务器上' : '本机'}已有的模型文件夹。`}>
       {offers && (
         <button className="pill primary" onClick={onOffered}>
           下载推荐模型
@@ -1526,7 +1544,12 @@ export function Offered({ store }: { store: Store }) {
   const backends = useStore(store, (s) => s.backend.backends)
   const envs = useStore(store, (s) => s.envs)
   const manages = useContext(Manages)
-  const member = { asks: useContext(Asks) }
+  const asks = useContext(Asks)
+  const server = useStore(store, (s) => s.server !== undefined)
+  const asked = useAsked(store)
+  // The person's own request of an item of the server's engine `b`, which the worker knows by its own id for `b`.
+  const askedOf = (b: (typeof backends)[number], item: string) =>
+    b.machine === SERVER_MACHINE ? asked(itemOffered(b.id.slice(0, -`@${SERVER_MACHINE}`.length), item)) : undefined
   const disk = useDisk(manages)
   // With remote machines off, nothing offers one.
   const on = useStore(store, (s) => s.preferences.remoteMachines)
@@ -1539,16 +1562,18 @@ export function Offered({ store }: { store: Store }) {
     const start = localStart(backends, envs, b.machine)
     return start?.backend.id === b.id ? start.model?.id : undefined
   }
+  // On a server's page every engine is the server's, so its own name says which, without （服务器）.
+  const nameOf = (b: (typeof backends)[number]) => (server && b.machine === SERVER_MACHINE ? (b.ownName ?? b.name) : b.name)
   return offers.map(({ b, items }) => (
     <Group
       key={b.id}
       title={
         <>
           可下载
-          <Chip>{b.name}</Chip>
+          <Chip>{nameOf(b)}</Chip>
         </>
       }
-      note={`「${b.name}」推荐的模型，下载后加入模型库。`}
+      note={`「${nameOf(b)}」推荐的模型，下载后加入模型库。`}
     >
       <ul className="library">
         {items.map((item) => (
@@ -1557,7 +1582,7 @@ export function Offered({ store }: { store: Store }) {
             item={item}
             backend={b.id}
             recommended={item.id === startOf(b)}
-            member={manages ? undefined : member}
+            member={manages ? undefined : { asks, asked: askedOf(b, item.id) }}
             short={disk && item.size !== undefined && item.size > disk.free ? item.size - disk.free : undefined}
             {...(remote.some((m) => takes(m, b.id)) && {
               downloadTo: (close: () => void) => (

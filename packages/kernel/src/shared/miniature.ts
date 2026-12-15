@@ -4,14 +4,17 @@
  */
 import type { NodeRecord } from '@picreation/core'
 import { LAYOUT_LIMIT, type ProjectSummary } from './api'
-import { IMAGE, nodeRect, readImage, shownResult, stillOf } from './image'
+import { IMAGE, isVideo, nodeRect, readImage, shownResult, stillOf } from './image'
 
 const NOWHERE = { x: 0, y: 0, w: 0, h: 0 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** How many pictures `nodes` hold, the box around them, and the largest of them, the newest first among equals. */
-export function miniatureOf(nodes: readonly unknown[]): Pick<ProjectSummary, 'pictures' | 'bounds' | 'layout'> {
+/**
+ * How many pictures `nodes` hold and how many of them are videos, the box around them, and the largest of them, the
+ * newest first among equals.
+ */
+export function miniatureOf(nodes: readonly unknown[]): Pick<ProjectSummary, 'pictures' | 'videos' | 'bounds' | 'layout'> {
   const images = nodes.filter((n): n is NodeRecord => isObject(n) && n['type'] === IMAGE)
   // Nodes keep the order they were added in, so a later one is a newer one.
   const boxes = images.flatMap((node, order) => {
@@ -29,5 +32,9 @@ export function miniatureOf(nodes: readonly unknown[]): Pick<ProjectSummary, 'pi
     .sort((a, b) => b.w * b.h - a.w * a.h || b.order - a.order)
     .slice(0, LAYOUT_LIMIT)
     .map(({ x, y, w, h, thumb }) => ({ x, y, w, h, thumb }))
-  return { pictures: images.length, bounds, layout }
+  const videos = images.filter((node) => {
+    const p = readImage(node)
+    return p !== null && isVideo(p)
+  }).length
+  return { pictures: images.length, videos, bounds, layout }
 }

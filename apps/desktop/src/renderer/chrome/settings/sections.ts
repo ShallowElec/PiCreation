@@ -170,6 +170,8 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     group: '生成',
     name: '模型',
     intro: '本机与云端平台的全部模型。导入只记录位置，不复制文件。',
+    // On a server, the models are on it, not on the computer the page runs on.
+    serverIntro: '服务器与云端平台的全部模型。导入只记录位置，不复制文件。',
     Component: Models,
     count: listedModels,
     needs: 'admin',

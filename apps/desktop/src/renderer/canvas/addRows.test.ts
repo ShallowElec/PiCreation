@@ -129,7 +129,7 @@ it('a page that cannot read the clipboard shows 粘贴 as unavailable and says w
 })
 
 it.each([
-  ['its platform refused the key', { cloud: true, key: { state: 'invalid', reason: '401' } }, '需密钥：「火山方舟」的密钥无效'],
+  ['its platform refused the key', { cloud: true, key: { state: 'invalid', reason: '401' } }, '需密钥：「火山方舟」拒绝了这个密钥'],
   ['no model makes videos', null, '未安装：没有能生成视频的模型'],
 ] as const)('新建视频 says why it cannot be added when the only model that makes videos cannot run as %s', (_, ark, why) => {
   const seedance = { id: 'seedance', name: 'Seedance', backend: 'ark', tiers: [], capabilities: ['text-to-video'] }

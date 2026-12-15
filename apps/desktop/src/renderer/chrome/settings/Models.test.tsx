@@ -1,5 +1,6 @@
 import type { BackendInfo, BackendSummary, Contribution, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
 import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -221,7 +222,7 @@ const platform = (id: string, state: PlatformState): BackendSummary => ({
   ...(state === 'offline' ? { key: { state: 'unknown', offline: true } } : {}),
 })
 it.each([
-  ['its key was refused', { bfl: 'invalid' }, '需密钥', '需密钥：「Black Forest Labs」的密钥无效', '更换密钥'],
+  ['its key was refused', { bfl: 'invalid' }, '密钥无效', '密钥无效：「Black Forest Labs」拒绝了这个密钥', '更换密钥'],
   ['no key was given', { bfl: 'none' }, '需密钥', '需密钥：「Black Forest Labs」未填写密钥', '填写密钥'],
   ['the last check reached no platform', { bfl: 'offline' }, '未连接', '未连接：上次检查连不上「Black Forest Labs」', '重试'],
   [
@@ -268,6 +269,29 @@ it.each([
     <ModelTile model={model({ machines })} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />,
   )
   for (const place of ['本机', '机房']) expect(html.includes(place)).toBe(places.includes(place))
+})
+
+it.each([
+  ['on a server’s page names the server once, for its own copy and its worker’s alike', true, ['服务器']],
+  ['elsewhere names this machine and the server', false, ['本机', '服务器']],
+])('a card of a model the server holds %s, never 远程机器', (_, server, places) => {
+  const machines = [
+    { machine: null, present: true },
+    { machine: 'server', present: true },
+  ]
+  const html = renderToStaticMarkup(
+    <ModelTile
+      model={model({ machines })}
+      names={{ ...NAMES, server }}
+      selected={false}
+      onSelect={() => undefined}
+      onEngines={() => undefined}
+    />,
+  )
+  const chips = [...html.matchAll(/class="ui-chip[^"]*"[^>]*>([^<]+)</g)]
+    .map((m) => m[1])
+    .filter((t) => ['本机', '服务器', '远程机器'].includes(t!))
+  expect(chips).toEqual(places)
 })
 
 /** A model of the library with an entry, which came from `url` when one is given. */
@@ -773,6 +797,28 @@ it.each([
   await shown.click(label)
   expect(call).toHaveBeenCalledExactlyOnceWith('download', ['Wan 2.2'], 'comfyui@server')
 })
+
+it.each([
+  ['waits for its owner reads 等待批准 and asks nothing more', undefined, '等待批准', 1],
+  ['its owner declined reads 已拒绝 and may be asked again', 1, '已拒绝', 2],
+])(
+  'a member’s model they asked for of one server engine that %s, while another engine’s item of the same id may be asked for',
+  async (_, declinedAt, says, asking) => {
+    vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+    const engines = ['comfyui', 'swarm'].map((id) => ({ ...backend(`${id}@server`, 'Wan 2.2'), machine: 'server' }))
+    const store = holding([model({})], engines)
+    store.set({ principal: { ...store.state.principal, account: 'm', scopes: ['view', 'edit', 'run', 'own'] } })
+    const offered = itemOffered('comfyui', 'Wan 2.2')
+    const request = { id: 'r', account: { id: 'm', name: '成员' }, name: 'Wan 2.2', offered, at: 1, pickle: false, declinedAt }
+    store.set({ serverState: { view: { anyone: false, requests: [request] } } as never })
+    const shown = mount(<Models store={store} />)
+    await shown.settle()
+    expect({
+      says: shown.text().split(says).length - 1,
+      asking: shown.said().filter((label) => label === '请求下载').length,
+    }).toEqual({ says: 1, asking })
+  },
+)
 
 it('a selection of platforms’ models alone greys what the bar does to files in place, saying why', async () => {
   const flux = model({ id: 'cloud:flux', source: 'cloud', locations: [], size: 0, runsOn: [] })

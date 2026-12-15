@@ -76,6 +76,12 @@ const MAX_TOPIC_LENGTH = 128
 
 /** A local backend's check may first start its engine, which has READY_TIMEOUT_MS to come up, then check as usual. */
 const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
+/**
+ * A platform's plugin waits as long as a call does for the platform to answer (provider-kit's ANSWER_MS), so a key
+ * check's call waits longer: a platform that does not answer then reads as not reached, 平台长时间没有回应, rather than
+ * as a plugin that did not answer, which says nothing of the network.
+ */
+const KEY_CHECK_TIMEOUT_MS = 2 * INVOKE_TIMEOUT_MS
 /** Where in the vault the built-in agent's namespaces are. */
 const AGENT_SECRETS = 'picreation.agent.'
 /** Where in the vault the kernel's SSH secrets are (`sshVault`). */
@@ -348,9 +354,13 @@ export class PluginManager {
       describe: async (backend, request) =>
         (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'describe', [request]))) as RequestDescription | null,
       balance: async (backend, credentials) =>
-        (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'balance', [credentials]))) as Cost | null,
+        (await onHost(backend, (host) =>
+          host.invoke(`backend:${backend}`, 'balance', [credentials], { timeoutMs: KEY_CHECK_TIMEOUT_MS }),
+        )) as Cost | null,
       checkKey: async (backend, credentials) =>
-        (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'checkKey', [credentials]))) as boolean,
+        (await onHost(backend, (host) =>
+          host.invoke(`backend:${backend}`, 'checkKey', [credentials], { timeoutMs: KEY_CHECK_TIMEOUT_MS }),
+        )) as boolean,
       libraryCall: async (backend, method, args) => {
         await onHost(backend, (host) =>
           host.invoke(`library:${backend}`, method, args, RESTARTS_ENGINE.has(method) ? { timeoutMs: null } : {}),

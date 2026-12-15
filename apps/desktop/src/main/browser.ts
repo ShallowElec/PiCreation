@@ -16,7 +16,7 @@
 import { join } from 'node:path'
 import { BaseWindow, dialog, ipcMain, session, shell, WebContentsView, type Session, type WebContents } from 'electron'
 import type { Calls } from '@picreation/kernel/shared/api'
-import { onHosts, type SiteAnswer, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
+import { downloadSaid, onHosts, type SiteAnswer, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
 import { siteChannels, type SiteNote } from '../shared/site'
 import { siteBarChannels, type SiteBarState, type SiteNavigation } from '../shared/siteBar'
 import { menuOf, navKey, pickOf, typedAddress, windowTitle } from './siteControls'
@@ -110,8 +110,8 @@ export function siteBrowser(kernel: SiteKernel) {
   async function hand(rule: SiteShellRule, ses: Session, offer: SiteOffer, pick: { file: string } | { group: string }): Promise<string> {
     const cookie = cookieHeader(rule, await ses.cookies.get({}))
     const chosen = 'group' in pick ? { group: pick.group } : { files: [pick.file] }
-    const { queued } = await kernel.downloadModel({ offer: offer.id, ...chosen, ...(cookie ? { cookie } : {}) })
-    return queued.length ? '已加入下载队列' : '模型库中已有'
+    // In a window connected to a server, a member's download is a request, which their page says in the same words.
+    return downloadSaid(await kernel.downloadModel({ offer: offer.id, ...chosen, ...(cookie ? { cookie } : {}) }))
   }
 
   /**

@@ -32,6 +32,13 @@ export function projectBarSpot(island: Rect, size: { w: number; h: number }, roo
 }
 
 /**
+ * How many pictures project `p` holds: by 张, by 段 when all are videos, by 项 when it holds some of each, as the canvas
+ * counts a selection.
+ */
+export const howManyIn = ({ pictures, videos }: Pick<ProjectSummary, 'pictures' | 'videos'>): string =>
+  `${pictures} ${!videos ? '张' : videos === pictures ? '段' : '项'}`
+
+/**
  * A project another person shared, as its island and its bar mark it: whose it is, and whether the person may change
  * it or only look, so two projects of one name tell apart at rest.
  */
@@ -69,7 +76,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
     <div className="bar selection-bar project-bar">
       <span className="bar-status">
         <Shared project={p} />
-        <Chip>{p.pictures} 张</Chip>
+        <Chip>{howManyIn(p)}</Chip>
         <Chip>{bytes(p.bytes)}</Chip>
       </span>
       <div className="bar-actions">

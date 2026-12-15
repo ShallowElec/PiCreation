@@ -118,6 +118,9 @@ function Browser({ request, root }: { request: Request; root: string | undefined
       },
       (error: unknown) => {
         if (!current) return
+        // Opened first at the projects folder, which a fresh server's worker has not made yet: home is where to start.
+        const home = roots[0]?.path
+        if (last[where] === null && home !== undefined && at !== home) return setAt(home)
         setAnswered(at)
         // The kernel says why in a sentence of its own; anything else is why the call failed.
         setProblem(error instanceof KernelError ? error.message : `无法打开文件夹：${String(error)}`)
@@ -126,7 +129,7 @@ function Browser({ request, root }: { request: Request; root: string | undefined
     return () => {
       current = false
     }
-  }, [at, where, request.machine])
+  }, [at, where, request.machine, roots])
 
   useLayoutEffect(() => {
     const el = trail.current

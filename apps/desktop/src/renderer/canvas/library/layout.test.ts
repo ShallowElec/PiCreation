@@ -9,6 +9,7 @@ const project = (dir: string, extra: Partial<ProjectSummary> = {}): ProjectSumma
   name: dir,
   modified: 0,
   pictures: 1,
+  videos: 0,
   bytes: 0,
   format: 3,
   open: false,

@@ -125,6 +125,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const starName = '页面'
   const serverTrouble = useServerTrouble(store)
   const onServer = useStore(store, (s) => s.server !== undefined)
+  // Downloads members asked for, which wait for the owner, who alone may decide them, in 成员.
+  const waiting = useStore(store, (s) => (holds(s, 'admin') ? (s.serverState?.view?.waiting ?? 0) : 0))
   // The star turns red for failed runs (`bad`), and its tip says why, after a question that waits for an answer.
   const starTip = asking
     ? `${starName}：有询问等待回答`
@@ -309,7 +311,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     settings: { label: PLACE_NAMES.settings, icon: <icon.Settings />, onClick: () => again('settings'), on: place === 'settings' },
     // A server's owner's alone, whose people, queue and machine are its gateway's and its worker's.
     ...(onServer && {
-      members: { label: PLACE_NAMES.members, icon: <icon.People />, onClick: () => again('members'), on: place === 'members' },
+      members: {
+        label: waiting ? `${PLACE_NAMES.members}：${waiting} 个下载请求等待批准` : PLACE_NAMES.members,
+        icon: <icon.People />,
+        onClick: () => again('members'),
+        on: place === 'members',
+        ...(waiting ? { mark: String(waiting) } : {}),
+      },
     }),
     // The desktop app's alone, where a window can move between this machine and servers.
     ...((servers || backToLocal) && {

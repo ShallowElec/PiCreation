@@ -14,6 +14,7 @@ import type { GatewayAnswer, GatewayAsk, GatewayAsks } from '../gatewayLink'
 import { jailedTo } from '../jail'
 import { lockProject } from '../lock'
 import { Project } from '../project'
+import { Offers } from '../sites/registry'
 import { deleteEmpty, ONLY_IN_FOLDER, openedLast } from '../projects'
 import { TRASH_BATCH } from '../shared/calls/project'
 import { KernelError } from '../shared/rpc'
@@ -62,6 +63,8 @@ export class Lifecycle {
   readonly #adding = new Map<string, Promise<ProjectEntry>>()
   /** By project id, the end of the trashes, restores and forgets of it under way, each of which waits for the one before. */
   readonly #moving = new Map<string, Promise<void>>()
+  /** The sites' offers kept for each person by account, which any of their kernels downloads from (`keepOffer`). */
+  readonly #offers = new Map<string, Offers<string>>()
 
   constructor(options: LifecycleOptions) {
     this.#o = options
@@ -106,6 +109,14 @@ export class Lifecycle {
         await this.#inTurn(project, () => this.#removeEmpty(account, project))
         return null
       }
+      case 'keepOffer': {
+        const kept = this.#offers.get(account) ?? new Offers<string>()
+        this.#offers.set(account, kept)
+        kept.keep(ask.id, ask.offer)
+        return null
+      }
+      case 'offer':
+        return this.#offers.get(account)?.get(ask.id) ?? null
     }
   }
 
