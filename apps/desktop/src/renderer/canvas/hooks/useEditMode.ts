@@ -30,13 +30,27 @@ import {
   taskBlocker,
   type StepKinds,
 } from '../EditLayer'
-import { besides, bounds, cardFootprint, cardRoom, clearOf, freeOf, inspectorRest, pictureFootprint, writable } from '../geometry'
+import {
+  besides,
+  bounds,
+  cardFootprint,
+  cardRoom,
+  clearOf,
+  freeOf,
+  inspectorRest,
+  pictureFootprint,
+  TOOLBAR_EDGE,
+  writable,
+} from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
 import { FOCUS_SWING, swingOver, type Swing } from '../flight'
 import type { View } from '../view'
 import type { DraftState } from './useDraft'
+
+/** What of a card is brought into sight when it is selected: all it draws, its ports hanging out of its edges too. */
+const CARD_PARTS = '.card2d-title, .card2d-stack, .card2d-box, .port2d, .card2d-out'
 
 /** Room, in px, the editing layer keeps for its timeline below the picture and the step's settings beside it. */
 const EDIT_BOTTOM = 150
@@ -72,8 +86,21 @@ function restingRoom(root: HTMLElement, view: View, coming = false): { room: Rec
  */
 const editArea = ({ w, h }: Viewport): Rect => ({ x: EDIT_SIDE, y: 40, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 72 })
 
-/** What the edited picture `node` is framed for: the border kept around it, in its pixels, and its height on the canvas. */
-const framing = (node: string, border: object | null, h: number | null): string => JSON.stringify([node, border, h])
+/**
+ * Where the edited picture fits with a border being added round it while the inspector is open beside it: the middle of
+ * the room between the tool rail and the inspector, as the border may reach where the picture alone would not, and
+ * would come up against the inspector while the room on the left stood empty.
+ */
+const besideArea = (viewport: Viewport): Rect => {
+  const { y, h } = editArea(viewport)
+  return { x: TOOLBAR_EDGE.left, y, w: viewport.w - EDIT_SIDE - TOOLBAR_EDGE.left, h }
+}
+
+/**
+ * What the edited picture `node` is framed for: the border kept around it, in its pixels, its height on the canvas, and
+ * whether it is framed beside the open inspector (`besideArea`).
+ */
+const framing = (node: string, border: object | null, h: number | null, beside = false): string => JSON.stringify([node, border, h, beside])
 
 /**
  * How the camera swings into a focus view: it flies and tilts, or, with the 3D view off or motion reduced (which keep
@@ -126,6 +153,10 @@ interface EditMode {
   restOf(id: string): Rect | null
   /** The one selected picture, if what is selected is one picture. */
   solo: string | null
+  /** The one selected frame, if what is selected is one frame. */
+  frame: string | null
+  /** The one selected card that is no picture, as a text, if what is selected is one such card. */
+  card: string | null
   /** Where the new picture being written will be, while one is. */
   ghost: Rect | null
   /** No press is going on. */
@@ -138,7 +169,24 @@ interface EditMode {
 
 /** What a picture can be asked to do from its card and its bar: run, vary, open its depth, be edited or drawn from. */
 export function useEditMode(m: EditMode) {
-  const { store, view, state, rootRef, itemsRef, items, byId, restOf, solo, ghost, still, setSelection, startDraft, steps } = m
+  const {
+    store,
+    view,
+    state,
+    rootRef,
+    itemsRef,
+    items,
+    byId,
+    restOf,
+    solo,
+    frame: soloFrame,
+    card,
+    ghost,
+    still,
+    setSelection,
+    startDraft,
+    steps,
+  } = m
   const { editing, editingRef, setEditing } = state
 
   const actions: NodeActions = useMemo(
@@ -311,24 +359,26 @@ export function useEditMode(m: EditMode) {
   // (enterEdit), so only a later change moves the camera; held up to compare, the picture flicks to its other side in
   // place, so the camera stays.
   const inHand = useStore(store, (s) => s.tool === 'edit')
+  const unfolded = useStore(store, (s) => !s.inspectorFolded)
   useEffect(() => {
     if (editing?.held) return
     const item = editing ? byId.get(editing.node) : undefined
     const pad = editing && item && inHand ? padOf(item.p, editing.step, steps) : null
     const border = pad && Object.values(pad).some((v) => v > 0) ? pad : null
-    const key = editing ? framing(editing.node, border, item?.rect.h ?? null) : null
+    const beside = border !== null && unfolded
+    const key = editing ? framing(editing.node, border, item?.rect.h ?? null, beside) : null
     const last = framed.current
     framed.current = key
     if (key === null || last === null || last === key || !item?.frame) return
     // The border is in the picture's pixels, the camera fits world units.
     const k = item.rect.w / item.frame.width
     const around = border && { left: border.left * k, top: border.top * k, right: border.right * k, bottom: border.bottom * k }
-    const target = fitInto(item.rect, editArea(view.viewport), around ?? undefined)
+    const target = fitInto(item.rect, (beside ? besideArea : editArea)(view.viewport), around ?? undefined)
     // Still flattening out of the focus view, the camera goes on flattening onto the new framing: a glide would end
     // that flatten half way, leaving the focus view open over the editor.
     if (view.open) view.closeDepth(FLATTEN_MS, target)
     else view.glide(target, 420)
-  }, [editing, byId, steps, view, inHand])
+  }, [editing, byId, steps, view, inHand, unfolded])
 
   /**
    * A new picture beside `id`, with `id` as its reference; where `id` is a video, as its menu says, a video with the
@@ -356,9 +406,11 @@ export function useEditMode(m: EditMode) {
 
   // A card selected or drafted partly off screen, or under the inspector, brings the camera along the least way until all of it, its run
   // button and the ports hanging outside its edges too, is in sight and clear of the inspector (`clearOf`). A drafted card also comes to a zoom it can be written at (`writable`).
+  // A frame selected comes the same way, its name too, out from under the inspector and the minimap that steps left of
+  // it, as long as it fits in the room: a larger one is the person's to pan round, and is left where it is.
   // Only once per selection, and again once the card takes another shape, as a 9:16 picked for it makes it taller: later
-  // pans are the user's, but a card that grew past the window's edge did so at their pick. With motion reduced the
-  // camera cuts there (`glide`).
+  // pans are the user's, but a card that grew past the window's edge did so at their pick; and again once the inspector
+  // is unfolded over it, which is the person's pick too. With motion reduced the camera cuts there (`glide`).
   const cardChecked = useRef<string | null>(null)
   // The draft's rect is a new object on every render: keyed on it, each render would cancel the frame the card is
   // measured in, and a canvas rendering every frame would never bring the card into sight. Its size is what is kept,
@@ -366,16 +418,22 @@ export function useEditMode(m: EditMode) {
   const drafting = ghost !== null
   // A text just added to write in is written in as a new picture's card is, so it comes near enough to read too. Kept
   // while it is selected: the card lets go of `writeText` as its field takes the keys, before the camera has measured it.
+  // A text is a card, not a picture: one selected alone is brought as a selected picture is.
+  const one = solo ?? card
   const writeText = useStore(store, (s) => s.writeText)
   const newText = useRef<string | null>(null)
-  if (solo !== null && writeText === solo) newText.current = solo
-  else if (solo !== newText.current) newText.current = null
-  const shaped = drafting ? ghost : solo ? byId.get(solo)?.rect : undefined
+  if (one !== null && writeText === one) newText.current = one
+  else if (one !== newText.current) newText.current = null
+  const shaped = drafting ? ghost : solo ? byId.get(solo)?.rect : card ? restOf(card) : undefined
+  // Where the camera was before it came to the draft, and where it took it: Escape on the draft goes back there, as
+  // leaving a focus view does, unless the person has zoomed since, which makes the view theirs.
+  const draftMove = useRef<{ back: Camera; to: Camera } | null>(null)
+  if (!drafting) draftMove.current = null
   const seenShape = useRef('')
   if (!editing && !view.open) seenShape.current = shaped ? `${shaped.w}×${shaped.h}` : ''
   const shape = seenShape.current
   useLayoutEffect(() => {
-    const key = drafting ? `draft ${shape}` : solo && `${solo} ${shape}`
+    const key = drafting ? `draft ${shape}` : one ? `${one} ${shape} ${unfolded}` : soloFrame && `frame ${soloFrame} ${unfolded}`
     if (key === null) cardChecked.current = null
     if (cardChecked.current === key) return
     // The camera waits for the press that selected the card to end, so a card being dragged is not moved.
@@ -390,10 +448,12 @@ export function useEditMode(m: EditMode) {
         return
       }
       const root = rootRef.current
-      const card = root?.querySelector(drafting ? '.draft-card' : `[data-node="${CSS.escape(solo ?? '')}"]`)
-      const parts = [...(card?.querySelectorAll('.card2d-title, .card2d-stack, .card2d-box, .port2d, .card2d-out') ?? [])].map((e) =>
-        e.getBoundingClientRect(),
+      const framed = !drafting && !one && soloFrame !== null
+      const el = root?.querySelector(
+        drafting ? '.draft-card' : framed ? `[data-frame="${CSS.escape(soloFrame ?? '')}"]` : `[data-node="${CSS.escape(one ?? '')}"]`,
       )
+      const drawn = framed && el ? [el, ...el.querySelectorAll('.frame-name')] : [...(el?.querySelectorAll(CARD_PARTS) ?? [])]
+      const parts = drawn.map((e) => e.getBoundingClientRect())
       if (!root || !parts.length) return
       cardChecked.current = key
       const at = root.getBoundingClientRect()
@@ -409,17 +469,25 @@ export function useEditMode(m: EditMode) {
       const cam = view.camera
       // A new picture's card, or a new text, is written in, so it also comes near enough to read; a selected one keeps
       // the zoom it has, except in a narrow window, where one too big for the room above the sheet shrinks to fit it.
-      const writing = drafting || (solo !== null && newText.current === solo)
+      const writing = drafting || (one !== null && newText.current === one)
+      if (framed && (shown.w > room.w || shown.h > room.h)) return
       const move = clearOf(shown, room, cover, INSPECTOR_GAP)
       const next =
         writing || sheet
           ? writable(shown, cam, room, cover, INSPECTOR_GAP, writing ? 1 : 0)
           : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
-      if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 240)
+      if (next.x === cam.x && next.y === cam.y && next.z === cam.z) return
+      if (drafting) draftMove.current = { back: draftMove.current?.back ?? cam, to: next }
+      view.glide(next, 240)
     }
     frame = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(frame)
-  }, [solo, drafting, shape, byId, still, view, rootRef, store])
+  }, [one, soloFrame, drafting, shape, unfolded, byId, still, view, rootRef, store])
+  /** Where Escape on the draft takes the camera back to; null when the draft did not move it, or the person zoomed since. */
+  const beforeDraft = (): Camera | null => {
+    const moved = draftMove.current
+    return moved && Math.abs(view.heading.z - moved.to.z) < 1e-6 ? moved.back : null
+  }
 
   // What a turn of the agent made, which its prompt line asks to see as the turn ends: all of it, titles, prompts, control
   // rows and ports included, as the kernel placed it, comes where a selected card is brought, clear of the inspector
@@ -454,5 +522,18 @@ export function useEditMode(m: EditMode) {
     if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 360)
   }, [sightAsked, store, rootRef, byId, restOf, view])
 
-  return { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, chooseStepBy, holdCompare, moveChosen, drawFrom }
+  return {
+    actions,
+    variant,
+    openDepth,
+    enterEdit,
+    canEdit,
+    exitEdit,
+    chooseStep,
+    chooseStepBy,
+    holdCompare,
+    moveChosen,
+    drawFrom,
+    beforeDraft,
+  }
 }

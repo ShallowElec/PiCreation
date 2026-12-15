@@ -1,7 +1,7 @@
 /** Where pictures sit on the canvas and how edges run between them. */
 import { socketsFor, type Role, type Socket } from '@picreation/kernel/shared/image'
 import { CONTROL_ROW, intersects, pictureFootprint, placeAround } from '@picreation/kernel/shared/layout'
-import type { Camera, Point, Rect } from './camera'
+import { fitInto, type Camera, type Point, type Rect } from './camera'
 
 // The kernel lays out a project's miniature in the library by the same boxes, and agents' pictures by the same rules.
 export { nodeRect } from '@picreation/kernel/shared/image'
@@ -49,6 +49,20 @@ export const asDrawn = (rest: Rect, drawn: number | null, row: boolean): Rect =>
 /** How far a span from `at`, `size` long, moves to lie within `from`–`to`; one longer than that keeps its start in. */
 const into = (at: number, size: number, from: number, to: number): number =>
   size > to - from || at < from ? from - at : Math.min(0, to - (at + size))
+
+/**
+ * The camera that brings `box` into `room`, both in the world as camera `cam` sees it: the least move that does, or for
+ * a box larger than the room the zoom that fits it there; null when it is in the room already.
+ */
+export function bringInto(box: Rect, room: Rect, cam: Camera): Camera | null {
+  if (box.x >= room.x && box.y >= room.y && box.x + box.w <= room.x + room.w && box.y + box.h <= room.y + room.h) return null
+  if (box.w > room.w || box.h > room.h) {
+    return fitInto(box, { x: room.x * cam.z + cam.x, y: room.y * cam.z + cam.y, w: room.w * cam.z, h: room.h * cam.z })
+  }
+  const dx = Math.min(0, room.x + room.w - box.x - box.w) || Math.max(0, room.x - box.x)
+  const dy = Math.min(0, room.y + room.h - box.y - box.h) || Math.max(0, room.y - box.y)
+  return { ...cam, x: cam.x + dx * cam.z, y: cam.y + dy * cam.z }
+}
 
 /**
  * How far, in screen px, the camera moves a selected `card` so all of it is in `room` and at least `gap` clear of

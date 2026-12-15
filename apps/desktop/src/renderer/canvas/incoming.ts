@@ -77,9 +77,9 @@ function readModel(json: string): DraggedModel | null {
 export function incoming(files: readonly File[], get: (type: string) => string): Incoming | null {
   const model = readModel(get(MODEL_TYPE))
   if (model) return { kind: 'model', model }
-  const text = get('text/plain').trim()
-  const copied = readCopied(text)
+  const copied = readCopied(get('text/html'))
   if (copied) return { kind: 'copied', copied }
+  const text = get('text/plain').trim()
   // A system gives the file no type it knows, so its name says what it is.
   const project = files.find((f) => f.name.toLowerCase().endsWith(`.${BUNDLE_EXTENSION}`))
   if (project) return { kind: 'project', file: project }

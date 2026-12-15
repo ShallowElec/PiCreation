@@ -17,7 +17,7 @@ import { holds, type Store } from '../store'
 import { toast } from '../toast'
 import { videoBlocked } from './addRows'
 import { stepFieldsOf } from '../registry'
-import { copy } from './clipboard'
+import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
@@ -67,9 +67,14 @@ export interface CardAction {
 
 /** Puts what `copied` holds on the clipboard, as ⌘C does: one picture also as an image, for other apps. */
 function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>) {
-  const text = JSON.stringify(copied)
+  const words = transfer(copied)
   const [only] = copied.nodes
-  const written = only && copied.nodes.length === 1 ? act.copyImage(store, only.key, text) : navigator.clipboard.writeText(text)
+  const item = () =>
+    new ClipboardItem({
+      'text/plain': new Blob([words.text], { type: 'text/plain' }),
+      'text/html': new Blob([words.html], { type: 'text/html' }),
+    })
+  const written = only && copied.nodes.length === 1 ? act.copyImage(store, only.key, words) : navigator.clipboard.write([item()])
   void written.catch(act.failed)
 }
 

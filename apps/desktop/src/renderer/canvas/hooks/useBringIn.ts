@@ -6,8 +6,8 @@ import { duration } from '../../motion'
 import { canDragOut, dragOut, prepareDragOut } from '../../shell'
 import { sparkleOutline } from '../../sparkle'
 import type { Store } from '../../store'
-import { fit, toWorld, type Point, type Rect } from '../camera'
-import { bounds, TOOLBAR_EDGE } from '../geometry'
+import { toWorld, type Point, type Rect } from '../camera'
+import { bounds, bringInto, pictureFootprint, TOOLBAR_EDGE } from '../geometry'
 import { incoming, MODEL_TYPE, type Incoming } from '../incoming'
 import type { Dropping, Picture } from '../layers/NodesLayer'
 import type { LibraryState } from '../library/Library'
@@ -15,10 +15,11 @@ import type { View } from '../view'
 import type { Sockets } from './useLinking'
 
 /**
- * Room, in screen pixels, kept at the window's edges for pictures brought in; below them their bar opens. At the left
- * it is the tool rail's (TOOLBAR_EDGE), which would hide a card's ports.
+ * Room, in screen pixels, kept at the window's edges for pictures brought in, which are measured with their bar
+ * (`pictureFootprint`). At the left and the top it is the tool rail's (TOOLBAR_EDGE), which would hide a card's ports,
+ * and below the project's pill, which would hide its title.
  */
-const IN_VIEW = { left: TOOLBAR_EDGE.left, side: 40, top: 40, bottom: 120 }
+const IN_VIEW = { left: TOOLBAR_EDGE.left, top: TOOLBAR_EDGE.top, side: 40 }
 
 interface Bring {
   store: Store
@@ -52,7 +53,7 @@ export interface BringIn {
    * The part of the world in the window, short of its edges and, unless `placing`, of the room a bar takes under a
    * picture: where what is brought in or added goes, its card measured with that bar, when there is room.
    */
-  inView(placing?: boolean): Rect
+  inView(): Rect
   /**
    * Pasting or dropping does nothing while a picture is open, edited or compared, a new one is being written, or the
    * library shows.
@@ -94,16 +95,11 @@ export function useBringIn(b: Bring): BringIn {
     local,
   } = b
 
-  // Where new pictures go (`placing`), their cards are measured with their bar (`pictureFootprint`), so only the edge is kept.
-  const inView = useCallback(
-    (placing = false): Rect => {
-      const { camera: c, viewport: v } = view
-      const top = toWorld(c, { x: IN_VIEW.left, y: IN_VIEW.top })
-      const bottom = placing ? IN_VIEW.side : IN_VIEW.bottom
-      return { ...top, w: (v.w - IN_VIEW.left - IN_VIEW.side) / c.z, h: (v.h - IN_VIEW.top - bottom) / c.z }
-    },
-    [view],
-  )
+  const inView = useCallback((): Rect => {
+    const { camera: c, viewport: v } = view
+    const top = toWorld(c, { x: IN_VIEW.left, y: IN_VIEW.top })
+    return { ...top, w: (v.w - IN_VIEW.left - IN_VIEW.side) / c.z, h: (v.h - IN_VIEW.top - IN_VIEW.side) / c.z }
+  }, [view])
 
   const busyElsewhere = () => !!(view.open || editingRef.current || comparingRef.current || draftRef.current || projectsRef.current.shown)
 
@@ -120,20 +116,11 @@ export function useBringIn(b: Bring): BringIn {
     known.current = ids
     if (!before) return
     const arrived = [...ids].filter((id) => !before.has(id) && (bringing.current > 0 || awaited.current.has(id)))
-    // Pictures that found no room in sight bring the camera along, so they are never brought in unseen.
-    const box = bounds(arrived.flatMap((id) => byId.get(id)?.rect ?? []))
-    const seen = inView()
-    if (
-      box &&
-      !projectsRef.current.shown &&
-      (box.x < seen.x || box.y < seen.y || box.x + box.w > seen.x + seen.w || box.y + box.h > seen.y + seen.h)
-    ) {
-      const z = view.camera.z
-      const dx = box.w > seen.w ? null : Math.min(0, seen.x + seen.w - box.x - box.w) || Math.max(0, seen.x - box.x)
-      const dy = box.h > seen.h ? null : Math.min(0, seen.y + seen.h - box.y - box.h) || Math.max(0, seen.y - box.y)
-      if (dx === null || dy === null) view.glide(fit(box, view.viewport, 120))
-      else view.glide({ ...view.camera, x: view.camera.x + dx * z, y: view.camera.y + dy * z }, 360)
-    }
+    // Pictures that found no room in sight bring the camera along, so they are never brought in unseen, measured as they
+    // were placed: titles and bars too, in the same room.
+    const box = bounds(arrived.flatMap((id) => byId.get(id)?.rect ?? []).map(pictureFootprint))
+    const moved = box && !projectsRef.current.shown && bringInto(box, inView(), view.camera)
+    if (moved) view.glide(moved, 360)
     const ms = duration('develop', 560)
     arrived.forEach((id, i) => {
       awaited.current.delete(id)
@@ -174,11 +161,11 @@ export function useBringIn(b: Bring): BringIn {
   )
 
   const bringIn = (what: Incoming, at: Point, into = socketUnder(at)) => {
-    if (what.kind === 'copied') void arrive(act.paste(store, what.copied, at, inView(true)))
+    if (what.kind === 'copied') void arrive(act.paste(store, what.copied, at, inView()))
     else if (what.kind === 'project') void act.projects.importFile(what.file).catch(act.failed)
     else if (what.kind === 'recipes') void arrive(act.pasteRecipes(store, what.text, at))
     else if (what.kind === 'pictures') {
-      void arrive(act.importPictures(store, what.sources, into ? { into: into.node, role: into.zone } : { at }, inView(true)))
+      void arrive(act.importPictures(store, what.sources, into ? { into: into.node, role: into.zone } : { at }, inView()))
     } else if (what.kind === 'model') draft(at, act.modelRecipe(store, what.model))
     else draft(at, act.newRecipe(store, what.text))
   }
@@ -214,7 +201,7 @@ export function useBringIn(b: Bring): BringIn {
     // The sizes are not known until the pictures are read; most pictures are wider than tall.
     const size = { w: act.NODE_SIZE, h: act.NODE_SIZE * 0.75 }
     const sizes = Array.from({ length: Math.min(count, 24) }, () => size)
-    const places = act.placeIncoming(store, sizes, into ? { into: into.node, role: into.zone } : { at: world }, inView(true))
+    const places = act.placeIncoming(store, sizes, into ? { into: into.node, role: into.zone } : { at: world }, inView())
     const next = { rects: places.map((p) => ({ ...p, ...size })), into }
     if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
   }

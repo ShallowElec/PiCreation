@@ -236,6 +236,15 @@ it('a picture’s step cards in its focus view show the step its run is on, and 
   })
 })
 
+it('a picture’s step card in its focus view with nothing made yet says in it that the step is still to be set up', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], blocker: '还没有填写指令' }])
+  const page = scene(docOf(1, 0, ['s1']), { backend: { models: [], backends: [], runsOn: {} } } as unknown as Partial<Session>)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.text()).toContain('待设置')
+})
+
 it.each<[string, Partial<Session['runs'][number]>, string]>([
   ['lights no step while its run waits in the queue', { state: 'queued' }, 'focus-state neutral'],
   [

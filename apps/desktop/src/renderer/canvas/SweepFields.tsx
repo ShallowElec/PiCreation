@@ -31,7 +31,7 @@ import type * as act from '../actions'
 import { Key, Off } from '../icons'
 import { gridNames, loraName, modelName, pickTier } from '../labels'
 import { useStore, type Store } from '../store'
-import { type BLOCKED, blockedTip, Chip as Tag, StateBadge, stateTip } from '../ui/labels'
+import { type BLOCKED, blockedTip, Chip as Tag, StateBadge } from '../ui/labels'
 import { recipeStop } from './CardControls'
 import { Chip, MenuItem, NameChip } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
@@ -91,7 +91,7 @@ const empty = (kind: AxisKind | null): Draft => ({ kind, text: '', search: '', l
  */
 const untouched = ({ kind, picks }: Draft) => (kind === 'model' || kind === 'sampler' || kind === 'quality') && !picks?.length
 
-const WAITING = stateTip('待设置', '每条轴至少两个值')
+const WAITING = blockedTip('unset', '每条轴至少两个值')
 
 /** The 质量 a model axis makes model `model`'s cells at: the recipe's own where the model has it, as fitting keeps it. */
 const tierFor = (recipe: Recipe, model: string, backend: BackendInfo) => fitChange(recipe, { model }, backend).tier

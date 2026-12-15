@@ -2576,11 +2576,17 @@ body,
 
 .focus-card > img,
 .focus-card > .focus-empty {
-  display: block;
+  display: grid;
+  place-items: center;
   width: 100%;
   height: 100%;
   border-radius: 11px;
   object-fit: cover;
+}
+
+.focus-empty-word {
+  color: var(--sr-t2);
+  font-size: 13px;
 }
 
 /* The picture's media, with its run's state over it as on its card, and a clip's scrubber showing. */

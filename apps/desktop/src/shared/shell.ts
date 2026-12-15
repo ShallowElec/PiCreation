@@ -145,7 +145,7 @@ export interface ServerShell {
   version: number
   kernel: 'server'
   versions: { electron: string; chromium: string }
-  copyImage(png: Uint8Array, text: string): Promise<void>
+  copyImage(png: Uint8Array, text: string, html: string): Promise<void>
   /** Opens an `https:` address in the user's browser. */
   openExternal(url: string): Promise<void>
   /**
@@ -192,8 +192,8 @@ export interface Shell {
   pickPaths(kind: 'file' | 'folder', title: string): Promise<string[]>
   /** Opens a folder in the file manager; a file is shown selected in its folder, never opened. */
   reveal(path: string): Promise<void>
-  /** Puts a PNG on the system clipboard as a picture, with `text` beside it for what pastes text. */
-  copyImage(png: Uint8Array, text: string): Promise<void>
+  /** Puts a PNG on the system clipboard as a picture, with `text` and `html` beside it for what pastes words. */
+  copyImage(png: Uint8Array, text: string, html: string): Promise<void>
   /**
    * Drags picture `asset` of the project in folder `project` out of the window as a file named `name`. Called from a
    * `dragstart` the page has cancelled; the system's drag takes over from there.

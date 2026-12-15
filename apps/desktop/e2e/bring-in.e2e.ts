@@ -166,7 +166,7 @@ test('the run button of a picture that lacks its model opens what it lacks, and 
   }
 })
 
-test('copying a picture puts its image on the system clipboard beside the pictures for pasting back', async () => {
+test('copying a picture puts its image and its prompt on the system clipboard beside the pictures for pasting back', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -175,10 +175,33 @@ test('copying a picture puts its image on the system clipboard beside the pictur
     await window.keyboard.press('Control+c')
     const types = () => app.evaluate(async ({ clipboard }) => (await clipboard.read()).flatMap((item) => item.types))
     await expect.poll(types).toContain('image/png')
-    expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain('picreation/pictures')
+    expect(await types()).toContain('text/html')
+    // Other apps' text fields get the words, not the cards' data.
+    expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe('灯塔')
     await window.mouse.move(200, 200)
     await window.keyboard.press('Control+v')
     await expect(node(window, '灯塔')).toHaveCount(2)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a picture pasted at the window’s top left lands with its title clear of the project’s pill', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.5], '灯塔')
+    await node(window, '灯塔').click()
+    await window.keyboard.press('Control+c')
+    await window.keyboard.press('Escape')
+    await window.mouse.move(120, 30)
+    await window.keyboard.press('Control+v')
+    await expect(node(window, '灯塔')).toHaveCount(2)
+    const pill = await window.locator('.project-cluster').boundingBox()
+    if (!pill) throw new Error('no project pill')
+    for (const title of await node(window, '灯塔').locator('.card2d-title').all()) {
+      await expect.poll(async () => (await title.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(pill.y + pill.height)
+    }
   } finally {
     await app.close()
   }

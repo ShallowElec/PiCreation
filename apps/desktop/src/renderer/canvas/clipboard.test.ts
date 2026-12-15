@@ -3,7 +3,8 @@ import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
-import { assetsOf, copy, namedHere, placed, type Copied } from './clipboard'
+import { assetsOf, copy, namedHere, placed, transfer, type Copied } from './clipboard'
+import { incoming } from './incoming'
 import { intersects } from './geometry'
 
 const file = (c: string, ext = 'png') => `${c.repeat(64)}.${ext}`
@@ -87,6 +88,28 @@ it.each([
   ['with the text that describes it', ['p', 't']],
 ])('a picture copied %s keeps the values of plugins’ recipe fields', (_, ids) => {
   expect(copiedRecipe(ids)?.plugins).toEqual(PLUGINS)
+})
+
+describe('copied cards on the system clipboard', () => {
+  const copied = () => copy(described(), ['p', 't'], () => undefined)!
+
+  it.each([
+    ['a picture alone', ['p']],
+    ['a picture with the text that describes it', ['p', 't']],
+  ])('give other apps the prompt of %s as words, never the cards’ data', (_, ids) => {
+    expect(transfer(copy(described(), ids, () => undefined)!).text).toBe('雾中灯塔')
+  })
+
+  it.each([
+    ['as copied', (html: string) => html],
+    ['wrapped in a document of the system’s', (html: string) => `<html><body><!--StartFragment-->${html}<!--EndFragment--></body></html>`],
+  ])('paste back as the same cards from the HTML %s', (_, wrap) => {
+    const words = transfer(copied())
+    expect(incoming([], (type) => ({ 'text/plain': words.text, 'text/html': wrap(words.html) })[type] ?? '')).toEqual({
+      kind: 'copied',
+      copied: copied(),
+    })
+  })
 })
 
 describe('a copied picture’s models', () => {

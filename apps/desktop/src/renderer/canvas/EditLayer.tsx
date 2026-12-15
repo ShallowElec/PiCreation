@@ -44,6 +44,7 @@ import type { Rect } from './camera'
 import { cancelLabel } from './CardControls'
 import { Chip, MenuItem } from './controls'
 import { CropFrame, type Crop } from './CropTool'
+import { underWay } from './gesture'
 import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
 import { phaseOf, SwapModel } from './RecipeBar'
@@ -1203,7 +1204,7 @@ function StepPanel({
         )}
         {check?.note && <p className="quiet">{check.note}</p>}
       </div>
-      <div className="step-foot">
+      <div className={`step-foot${missing && !running ? ' mending' : ''}`}>
         {running ? (
           <>
             <Meter
@@ -1479,15 +1480,24 @@ function PadHandles({
       const grow = { left: -dx, right: dx, top: -dy, bottom: dy }[side]
       setPad({ ...start.pad, [side]: Math.max(0, Math.round(start.pad[side] + grow)) })
     }
-    const up = () => {
+    const stop = () => {
+      done()
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
       setDragged(null)
+    }
+    const up = () => {
+      stop()
       setPad((now) => {
         onPad(now)
         return now
       })
     }
+    const done = underWay(() => {
+      stop()
+      setPad(start.pad)
+    })
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
   }

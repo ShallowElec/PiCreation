@@ -6,6 +6,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { runAll } from './CardControls'
+import { underWay } from './gesture'
 import { keyHandlers, useCanvasKeys, type CanvasKeys } from './useCanvasKeys'
 
 // What runs is the run button's business (CardControls.test); here, only which pictures the key hands it.
@@ -129,10 +130,15 @@ it('a paste the shell makes for a menu’s 粘贴 lands where the menu was, and 
   ])
 })
 
-it('Escape in the editor puts the edit tool in hand down first, and only the next one leaves the editor', () => {
+it.each([
+  ['with the step’s tool only in hand leaves the editor at once', false, { cancelled: 0, left: 1 }],
+  ['with the tool’s drag under way cancels the drag first, and only the next one leaves the editor', true, { cancelled: 1, left: 0 }],
+])('Escape in the editor %s', (_, dragging, first) => {
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   store.set({ tool: 'edit' })
   const exitEdit = vi.fn()
+  const cancel = vi.fn()
+  if (dragging) underWay(cancel)
   const keys = {
     ...keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0]),
     keymap: [{ command: 'escape', plugin: APP, keys: ['Escape'], when: 'canvas', label: '退出或取消选择' }],
@@ -144,14 +150,12 @@ it('Escape in the editor puts the edit tool in hand down first, and only the nex
     useCanvasKeys(keys, { current: null })
     return null
   }
-  mount(createElement(Keys))
+  const page = mount(createElement(Keys))
   const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false }
   const escape = () => window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape', code: 'Escape', ...modifiers }))
   escape()
-  const first = { tool: store.state.tool, left: exitEdit.mock.calls.length }
+  expect({ cancelled: cancel.mock.calls.length, left: exitEdit.mock.calls.length }).toEqual(first)
   escape()
-  expect({ first, second: { tool: store.state.tool, left: exitEdit.mock.calls.length } }).toEqual({
-    first: { tool: 'select', left: 0 },
-    second: { tool: 'select', left: 1 },
-  })
+  expect({ cancelled: cancel.mock.calls.length, left: exitEdit.mock.calls.length }).toEqual({ ...first, left: first.left + 1 })
+  page.show(null)
 })

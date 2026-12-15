@@ -3,6 +3,7 @@ import { rolesFor } from '@picreation/kernel/shared/image'
 import { toScreen, toWorld } from './camera'
 import type { Rect } from './camera'
 import {
+  bringInto,
   aligned,
   asDrawn,
   besides,
@@ -42,6 +43,30 @@ describe('clearOf', () => {
     ['its top-left corner into sight when it is larger than the room', { x: -50, y: -50, w: 2400, h: 1200 }, null, { x: 122, y: 110 }],
   ])('moves a card %s', (_, card, cover, moved) => {
     expect(clearOf(card, room, cover, 16)).toEqual(moved)
+  })
+})
+
+describe('bringInto', () => {
+  // A 1600 × 970 window at 100%, its room right of the tool rail and below the project's pill.
+  const room = { x: 64, y: 56, w: 1496, h: 874 }
+  const cam = { x: 0, y: 0, z: 1 }
+
+  it.each([
+    ['pasted up under the pill comes down until its title is clear of it', { x: 80, y: 10, w: 1400, h: 700 }, { x: 0, y: 46, z: 1 }],
+    ['already in the room stays put', { x: 80, y: 60, w: 1400, h: 700 }, null],
+    ['past the right edge comes left until all of it shows', { x: 300, y: 100, w: 1400, h: 300 }, { x: -140, y: 0, z: 1 }],
+  ])('a box of cards %s', (_, box, expected) => {
+    expect(bringInto(box, room, cam)).toEqual(expected)
+  })
+
+  it('a box of cards larger than the room is zoomed out until it fits in it', () => {
+    const moved = bringInto({ x: 0, y: 0, w: 3000, h: 600 }, room, cam)
+    const corner = moved && toScreen(moved, { x: 0, y: 0 })
+    const far = moved && toScreen(moved, { x: 3000, y: 600 })
+    expect(corner!.x).toBeGreaterThanOrEqual(room.x - 1e-9)
+    expect(corner!.y).toBeGreaterThanOrEqual(room.y)
+    expect(far!.x).toBeLessThanOrEqual(room.x + room.w + 1e-9)
+    expect(far!.y).toBeLessThanOrEqual(room.y + room.h)
   })
 })
 
