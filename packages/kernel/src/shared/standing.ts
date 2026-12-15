@@ -171,13 +171,16 @@ export function newPictureRecipe(settings: Parameters<typeof defaultRecipe>[0], 
 type Stated = Blocker & { state: Exclude<Blocker['state'], 'elsewhere'> }
 
 /**
- * Why no model that makes videos can run now, as a key its platform refused: the first such model's blocker; null while
- * one can, or where none blocks with a state of the app's set, as where no model makes videos at all.
+ * Why no model that makes videos can run now, as a key its platform refused: of those models' blockers, a key a
+ * platform refused first, else the first; null while one can, or where none blocks with a state of the app's set, as
+ * where no model makes videos at all.
  */
 export function videoBlocker(info: BackendInfo, envs: readonly Pick<EnvInfo, 'plugin' | 'state'>[]): Stated | null {
   if (runnableModels(info).some((m) => canMake(info, m.id, 'video'))) return null
   const makers = new Set(info.models.filter((m) => canMake(info, m.id, 'video')).map((m) => m.id))
-  return [...makers].map((id) => placesBlocker(info, envs, id)).find((b): b is Stated => b !== null && b.state !== 'elsewhere') ?? null
+  const blockers = [...makers].map((id) => placesBlocker(info, envs, id)).filter((b): b is Stated => b !== null && b.state !== 'elsewhere')
+  // The person gave the key that was refused, and may only have mistyped it; a platform never set up they did not choose.
+  return blockers.find((b) => b.refused) ?? blockers[0] ?? null
 }
 
 /**

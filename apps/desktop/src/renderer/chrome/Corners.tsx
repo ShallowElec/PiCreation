@@ -41,7 +41,7 @@ import { dismiss, hold, keep, useToasts } from '../toast'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
-import { comingText, isPaused, laneName, queueText } from './queue'
+import { comingText, isPaused, laneName, mayContinue, queueText } from './queue'
 import { ServerStatus } from './ServerStatus'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
@@ -550,11 +550,11 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
   // The canvas selects the picture once the camera is there.
   const show = (id: string) => store.set({ showNode: id })
   const going = list.filter((r) => r.state !== 'failed')
-  // The held runs this page may let go: on a server, only the person's own, as one spends its starter's money.
-  const server = useStore(store, (s) => s.server !== undefined)
-  const me = useStore(store, (s) => s.principal.account)
-  const mine = (id: string) => !server || readImage(doc.nodes[id])?.startedBy?.account === me
-  const held = going.filter((r) => isPaused(r) && mine(r.node))
+  const server = useStore(store, (s) => s.server)
+  const principal = useStore(store, (s) => s.principal)
+  const held = going.filter((r) => mayContinue({ doc, server, principal }, r))
+  // Rows that tell what became of a run the app was closed on, each cleared by its ×, all of them at once here.
+  const interrupted = list.filter((r) => r.state === 'failed' && r.interrupted)
   // A queue that empties while it shows has nothing left to show, so it closes; one opened empty says it is.
   const had = useRef(list.length > 0)
   useEffect(() => {
@@ -562,18 +562,29 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
     else if (had.current) close()
   }, [list.length, close])
   return (
-    <Flyout close={close} size="wide">
+    // Its top stays where it opened: grown or shrunk from the foot it opens level with, the head would move under the
+    // pointer as rows come, go or gain a meter.
+    <Flyout close={close} size="wide" pinned>
       <div className="queue-head">
         <h3>队列</h3>
-        {mayRun && held.length > 0 && (
-          <button className="link" onClick={() => void api.continueRuns(held.map((r) => r.node)).catch(act.failed)}>
-            继续全部
-          </button>
-        )}
-        {mayRun && (going.length > 1 || held.length > 0) && (
-          <button className="link" onClick={() => void act.cancelRuns(going)}>
-            全部取消
-          </button>
+        {mayRun && (
+          <span className="queue-actions">
+            {held.length > 0 && (
+              <button className="link" onClick={() => void api.continueRuns(held.map((r) => r.node)).catch(act.failed)}>
+                继续全部
+              </button>
+            )}
+            {interrupted.length > 1 && (
+              <button className="link" onClick={() => void act.cancelRuns(interrupted)}>
+                清除已中断
+              </button>
+            )}
+            {(going.length > 1 || held.length > 0) && (
+              <button className="link" onClick={() => void act.cancelRuns(going)}>
+                全部取消
+              </button>
+            )}
+          </span>
         )}
       </div>
       {list.length === 0 && <p className="quiet">队列为空</p>}

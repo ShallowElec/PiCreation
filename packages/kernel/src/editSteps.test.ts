@@ -254,6 +254,26 @@ describe('EditSteps.check', () => {
     expect({ blocked: !!check?.blocker, cause: check?.cause }).toEqual({ blocked: true, cause })
   })
 
+  it.each([
+    ['a setting it lacks', step('one', { mask: null }), { 'cut.plan': planned }, '先设置「抠图」'],
+    [
+      'a fault of its plugin',
+      step('one'),
+      {
+        'cut.plan': () => {
+          throw new Error('boom')
+        },
+      },
+      '先解决「抠图」的问题',
+    ],
+  ])('the steps after one held up by %s say they wait on it, by name', async (_, first, handlers, blocker) => {
+    const checks = await editSteps(handlers).check(job([first, step('two'), step('three')]))
+    expect(checks.slice(1).map((c) => [c.id, c.blocker, c.cause])).toEqual([
+      ['two', blocker, undefined],
+      ['three', blocker, undefined],
+    ])
+  })
+
   it('checks each step with the output the step before it plans', async () => {
     const plan = vi.fn(([call]: unknown[]) => {
       const { width, height } = (call as StepCall).input

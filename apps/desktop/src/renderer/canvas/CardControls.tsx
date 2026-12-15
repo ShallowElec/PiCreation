@@ -39,12 +39,14 @@ import {
   Minus,
   Models,
   Monitor,
+  Play,
   Plus,
   Settings,
   Stop,
   Text as TextGlyph,
   Unlink,
 } from '../icons'
+import { mayContinue } from '../chrome/queue'
 import { modelTitle, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
@@ -1446,25 +1448,59 @@ export function Failed({
   )
 }
 
-/** What cancelling `run` does, as its button says: one that waits leaves the queue, one under way stops. */
-export const cancelLabel = (run: RunState | undefined): string => (run?.state === 'queued' ? '取消排队' : '停止生成')
+/**
+ * What cancelling `run` does, as its button says: one that waits leaves the queue, one under way stops, and one held
+ * after a restart, which waits for no turn, is cancelled.
+ */
+export const cancelLabel = (run: RunState | undefined): string =>
+  run?.state === 'queued' ? (run.paused ? '取消' : '取消排队') : '停止生成'
 
 /**
- * Cancels `run`, which waits or is under way, with a stop sign that cannot be read as clearing the description; `worded`
- * where there is room for its word too, in the run button's place, as under a picture in its focus view.
+ * The controls of `run`, which waits or is under way: a stop sign that cancels it and cannot be read as clearing the
+ * description, and for one held after a restart that the page may let go (`mayContinue`), 继续 before it, as its run
+ * button is then. `worded` where there is room for the main one's word too, in the run button's place, as under a
+ * picture in its focus view.
  */
-export const CancelRun = ({
+export function BusyRun({
+  store,
   id,
   run,
   actions,
   worded,
 }: {
+  store: Store
   id: string
   run: RunState | undefined
   actions: CardActions
   worded?: boolean
-}) =>
-  worded ? (
+}) {
+  const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
+  const go = () => void api.continueRuns([id]).catch(act.failed)
+  const cancel = (
+    <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
+      <Stop />
+    </button>
+  )
+  if (held && worded)
+    return (
+      <span className="card2d-go">
+        <button className="card2d-run" onClick={go}>
+          <Play playing={false} />
+          <span className="card2d-value">继续</span>
+        </button>
+        {cancel}
+      </span>
+    )
+  if (held)
+    return (
+      <>
+        <button className="card2d-icon" aria-label="继续" data-tip="继续" onClick={go}>
+          <Play playing={false} />
+        </button>
+        {cancel}
+      </>
+    )
+  return worded ? (
     <span className="card2d-go">
       <button className="card2d-run" onClick={() => actions.cancel(id)}>
         <Stop />
@@ -1472,7 +1508,6 @@ export const CancelRun = ({
       </button>
     </span>
   ) : (
-    <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
-      <Stop />
-    </button>
+    cancel
   )
+}

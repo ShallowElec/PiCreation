@@ -5,6 +5,7 @@ import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { runsFree } from '../canvas/RecipeBar'
 import { OWN_MACHINE } from '../labels'
+import type { State } from '../store'
 
 /**
  * What the queue holds, counted by runs, as its panel lists them: a run of several pictures is one, one waiting is not
@@ -15,6 +16,13 @@ export const queueText = (running: number, queued: number, paused = 0): string =
 
 /** Whether `run` was held after a restart, to go only once the person lets it (`RunState.paused`). */
 export const isPaused = (run: RunState): boolean => run.state === 'queued' && !!run.paused
+
+/**
+ * Whether the page `s` may let `run` go, which was held after a restart (`isPaused`): on a server, only the person's
+ * own, as it spends its starter's money.
+ */
+export const mayContinue = (s: Pick<State, 'doc' | 'server' | 'principal'>, run: RunState): boolean =>
+  isPaused(run) && (s.server === undefined || readImage(s.doc.nodes[run.node])?.startedBy?.account === s.principal.account)
 
 /**
  * What the runs still to end of `runs` will cost: the sum of those priced, and 未标价 for any that is not and is not known

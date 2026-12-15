@@ -39,7 +39,7 @@ import { BLOCKED, Unavailable } from '../ui/labels'
 import type { Rect } from './camera'
 import type { Draft, ModelPick } from '../actions'
 import {
-  CancelRun,
+  BusyRun,
   ControlRow,
   DraftGo,
   draftBlocker,
@@ -558,7 +558,7 @@ function PictureCardView(props: CardProps) {
                 ) : (
                   prompt
                 )}
-                {busy && mayRun && <CancelRun id={id} run={run} actions={actions} />}
+                {busy && mayRun && <BusyRun store={store} id={id} run={run} actions={actions} />}
               </div>
               {controls && recipe && (
                 <div className="card2d-controls">

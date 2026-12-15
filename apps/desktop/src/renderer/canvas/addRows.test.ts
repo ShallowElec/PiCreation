@@ -129,7 +129,7 @@ it('a page that cannot read the clipboard shows 粘贴 as unavailable and says w
 })
 
 it.each([
-  ['its platform refused the key', { cloud: true, key: { state: 'invalid', reason: '401' } }, '需密钥：「火山方舟」拒绝了这个密钥'],
+  ['its platform refused the key', { cloud: true, key: { state: 'invalid', reason: '401' } }, '密钥无效：「火山方舟」拒绝了这个密钥'],
   ['no model makes videos', null, '未安装：没有能生成视频的模型'],
 ] as const)('新建视频 says why it cannot be added when the only model that makes videos cannot run as %s', (_, ark, why) => {
   const seedance = { id: 'seedance', name: 'Seedance', backend: 'ark', tiers: [], capabilities: ['text-to-video'] }
@@ -139,6 +139,25 @@ it.each([
     runsOn: {},
   } as unknown as BackendInfo
   expect(rows({ from: 'canvas' }, { backend: info }).find((r) => r.name === '新建视频')?.disabled).toBe(why)
+})
+
+it('新建视频 names the platform that refused its key before one never set up', () => {
+  const offers = [
+    { id: 'seedance', backend: 'ark' },
+    { id: 'kling', backend: 'fal' },
+  ]
+  const models = offers.map((m) => ({ ...m, name: m.id, tiers: [], capabilities: ['text-to-video'] }))
+  const info = {
+    models,
+    backends: [
+      { id: 'ark', name: '火山方舟', plugin: 'ark', ready: true, offers: offered, cloud: true, missing: 'key' },
+      { id: 'fal', name: 'fal.ai', plugin: 'fal', ready: true, offers: offered, cloud: true, key: { state: 'invalid', reason: '401' } },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  expect(rows({ from: 'canvas' }, { backend: info }).find((r) => r.name === '新建视频')?.disabled).toBe(
+    '密钥无效：「fal.ai」拒绝了这个密钥',
+  )
 })
 
 it('lists no model that makes neither pictures nor videos, such as one that only segments for an edit step', () => {

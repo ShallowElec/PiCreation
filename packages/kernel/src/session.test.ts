@@ -1081,6 +1081,28 @@ describe('Session', () => {
     expect(runs()).toEqual([interrupted])
   })
 
+  it('keeps every run held after a restart on disk, beside one it shows as interrupted, so the next start holds them too', async () => {
+    const opened = await open()
+    const [sent, first, second] = [opened.create(params()), opened.create(params()), opened.create(params())]
+    await opened.session.close(true)
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    const job = (node: string) => ({ node, recipe: params().recipe!, inputs: [] })
+    await kept.set({ job: job(sent), results: [], index: 0, sent: true })
+    await kept.set({ job: job(first), results: [], index: 0 })
+    await kept.set({ job: job(second), results: [], index: 0 })
+    const restarted = await open()
+    restarted.session.resume()
+    // The kernel stops without closing the session, as when the shell dies, so what is on disk is all the next start has.
+    await restarted.session.flush()
+    const { session, runs } = await open()
+    session.resume()
+    expect(runs().map((r) => [r.node, r.state, r.state === 'queued' ? !!r.paused : r.state === 'failed' && !!r.interrupted])).toEqual([
+      [first, 'queued', true],
+      [second, 'queued', true],
+      [sent, 'failed', true],
+    ])
+  })
+
   it('tells the pages what was spent outside runs each time a call to a model or a tool records a cost', async () => {
     const { session, llm } = await open()
     await session.ledger.add(llmCall(0.01))

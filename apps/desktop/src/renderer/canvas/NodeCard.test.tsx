@@ -713,6 +713,18 @@ it.each<[string, RunState, string]>([
   })
 })
 
+it.each([
+  ['继续 lets it go', '继续', [[['n1']]], []],
+  ['取消 cancels it', '取消', [], [['n1']]],
+])('a card whose run was held after a restart offers 继续 and 取消: %s', async (_, label, continued, cancelled) => {
+  actions.cancel.mockClear()
+  const going = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
+  const page = mount(soloCard(storeWith(picture(), [paused])))
+  await page.settle()
+  await page.click(label)
+  expect({ continued: going.mock.calls, cancelled: actions.cancel.mock.calls }).toEqual({ continued, cancelled })
+})
+
 it('a failed card, selected or not, says why with 重试 and the kernel’s fixes, each of which it hands to the canvas', async () => {
   actions.run.mockClear()
   actions.fix.mockClear()

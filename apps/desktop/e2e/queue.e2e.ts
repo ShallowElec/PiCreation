@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, test } from './app'
+import { draftAt, launch, makePicture, newHome, test } from './app'
 
 /** A minute a sampling step: no run in these tests ends by itself, so whatever leaves the queue was cancelled. */
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
@@ -141,6 +141,42 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
     await failed.getByRole('button', { name: '移除' }).click()
     await expect(failed).toHaveCount(0)
     await expect(queue.locator('.mark')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('after a restart the queue’s head keeps 继续全部 and 全部取消 together at its end, and stays put as a held run goes on', async () => {
+  const home = newHome()
+  const first = await launch(home, SLOW)
+  try {
+    const window = await first.firstWindow()
+    await makePicture(window, [0.3, 0.3], '雾中灯塔')
+    await makePicture(window, [0.7, 0.3], '海边的小屋')
+    await expect(window.locator('[data-node]', { hasText: '海边的小屋' }).locator('.card2d-state')).toContainText('排队中')
+  } finally {
+    await first.close()
+  }
+  const app = await launch(home, SLOW)
+  try {
+    const window = await app.firstWindow()
+    await openQueue(window)
+    const head = window.locator('.queue-head')
+    const resume = head.getByRole('button', { name: '继续全部' })
+    const cancel = head.getByRole('button', { name: '全部取消' })
+    await expect(line(window, '海边的小屋')).toContainText('已暂停')
+    const [title, r, c, h] = await Promise.all([head.locator('h3'), resume, cancel, head].map((l) => l.boundingBox()))
+    if (!title || !r || !c || !h) throw new Error('the queue’s head is not laid out')
+    expect({
+      titleAtStart: Math.abs(title.x - h.x) < 1,
+      cancelAtEnd: Math.abs(h.x + h.width - (c.x + c.width)) < 1,
+      together: c.x - (r.x + r.width) < 24,
+    }).toEqual({ titleAtStart: true, cancelAtEnd: true, together: true })
+
+    await line(window, '海边的小屋').getByRole('button', { name: '继续' }).click()
+    await expect(line(window, '海边的小屋').getByRole('progressbar')).toBeVisible()
+    const after = await head.boundingBox()
+    expect(Math.abs((after?.y ?? 0) - h.y)).toBeLessThan(1)
   } finally {
     await app.close()
   }
