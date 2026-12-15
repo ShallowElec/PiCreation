@@ -19,6 +19,7 @@ import type { Principal } from './shared/auth'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import type { FirstRunInfo } from './shared/firstRun'
+import type { ModelsPage } from './shared/models'
 import { pickleFormat, type RequestedDownload, type WorkerState } from './shared/calls/worker'
 import { KernelError, parseArgs, type CallContext } from './shared/rpc'
 import { servedByWorker } from './worker'
@@ -46,6 +47,8 @@ export interface ServerAdminDeps {
   staging: string
   /** Whether plugin `plugin`'s credentials are the machine's, not each person's (`personalCredentials`). */
   machineCredentials(plugin: string): boolean
+  /** The worker's backends the kernel lists, as `<backend>@server`, by their ids on the worker. */
+  workerBackends(): ReadonlySet<string>
   /** Asks the owner's page a question (`Ask`). */
   ask(request: AskRequest): Promise<AskAnswer>
   log(message: string): void
@@ -89,6 +92,7 @@ export class ServerAdmin {
     if (call === 'saveCredential' || call === 'credentialHint')
       return typeof args[0] === 'string' && this.#d.machineCredentials(args[0]) ? { name, args } : null
     if (PERSONS.has(call) || !servedByWorker(call)) return null
+    if (call === 'queryModels') return { name, args: [this.#queryThere(args[0]), ...args.slice(1)] }
     const at = BACKEND_ARG[call]
     if (at === undefined) return { name, args }
     // A backend of this kernel's own, such as a cloud provider's, is not the worker's to act on.
@@ -101,7 +105,38 @@ export class ServerAdmin {
   async call(name: string, args: unknown[], principal: Principal | undefined): Promise<unknown> {
     // Never the admin's token for anyone else, whatever a caller of this got wrong.
     requireScope(principal, 'admin')
-    return this.#call(name, args)
+    const answer = await this.#call(name, args)
+    return name === 'queryModels' ? this.#pageHere(answer as ModelsPage) : answer
+  }
+
+  /**
+   * The owner's search of the models as the worker takes it: the page knows the worker's backends as the kernel lists
+   * them, `<backend>@server`, and asks for models by those. One that is not such a query the worker refuses as it is.
+   */
+  #queryThere(query: unknown): unknown {
+    const runsOn = (query as { facets?: { runsOn?: unknown } } | undefined)?.facets?.runsOn
+    if (!Array.isArray(runsOn)) return query
+    const there = runsOn.map((id: unknown) => (typeof id === 'string' && id.endsWith(ON_SERVER) ? id.slice(0, -ON_SERVER.length) : id))
+    const q = query as { facets: object }
+    return { ...q, facets: { ...q.facets, runsOn: there } }
+  }
+
+  /**
+   * The worker's page of models as the owner's page names its backends, `<backend>@server` for each the kernel lists,
+   * so a model says where it runs by the names the page has, not the worker's ids, which it would show as they are.
+   */
+  #pageHere(page: ModelsPage): ModelsPage {
+    const listed = this.#d.workerBackends()
+    const here = (id: string) => (listed.has(id) ? `${id}${ON_SERVER}` : id)
+    const models = page.models.map((m) => ({
+      ...m,
+      runsOn: m.runsOn.map(here),
+      ...(m.missing
+        ? { missing: m.missing.map((part) => ({ ...part, offers: part.offers.map((o) => ({ ...o, backend: here(o.backend) })) })) }
+        : {}),
+    }))
+    const runsOn = Object.fromEntries(Object.entries(page.facets.runsOn).map(([id, count]) => [here(id), count]))
+    return { ...page, models, facets: { ...page.facets, runsOn } }
   }
 
   /**

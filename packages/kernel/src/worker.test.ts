@@ -1456,6 +1456,53 @@ it('tells an owner’s page of the worker’s models as they change, and a membe
   })
 })
 
+it('names the engines an owner’s page finds the worker’s models by as the page lists them, and finds a model by one of them', async () => {
+  const elsewhere = await mkdtemp(join(dir, 'models-'))
+  const file = join(elsewhere, 'named.safetensors')
+  await writeFile(file, 'weights run on the server')
+  // Backend `runner` of plugin `test.runner`, which runs that file.
+  const runner = `export function activate(context) {
+    context.backends.register({
+      id: 'runner',
+      catalog: () => ({ ready: true, models: [{ id: 'named', name: 'named', fileName: 'named.safetensors', tiers: ['high'] }], capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+      onCatalog: () => () => {},
+      check: async () => ({ ok: true }),
+      generate: async () => ({}),
+    })
+  }`
+  const archive = await pluginArchive(
+    'test.runner',
+    '1.0.0',
+    { backends: [{ id: 'runner', name: '跑步机' }] },
+    { 'host.mjs': runner },
+    { host: 'host.mjs' },
+  )
+  await onServer(async (kernel) => {
+    const as = { principal: OWNER_PAGE }
+    const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+    await kernel.dispatch('installPlugin', [source], as)
+    try {
+      await kernel.dispatch('importModels', [[file]], as)
+      const named = (page: ModelsPage) => page.models.find((m) => m.entry?.path === file)
+      const model = await vi.waitFor(async () => {
+        const found = named((await kernel.dispatch('queryModels', [{}], as)) as ModelsPage)
+        expect(found?.runsOn).toHaveLength(1)
+        return found!
+      })
+      const listed = ((await kernel.dispatch('session', [], as)) as Session).backend.backends.map((b) => b.id)
+      const page = (await kernel.dispatch('queryModels', [{ facets: { runsOn: model.runsOn } }], as)) as ModelsPage
+      expect({ runsOn: model.runsOn, facets: Object.keys(page.facets.runsOn), found: named(page) !== undefined }).toEqual({
+        runsOn: ['runner@server'],
+        facets: ['runner@server'],
+        found: true,
+      })
+      expect(listed).toContain('runner@server')
+    } finally {
+      await kernel.dispatch('removePlugin', ['test.runner'], as)
+    }
+  })
+})
+
 it('tells a member’s page of no model folder, though the kernel has a data folder on the server, and an owner’s page of the worker’s', async () => {
   const elsewhere = await mkdtemp(join(dir, 'models-'))
   await writeFile(join(elsewhere, 'foldered.safetensors'), 'weights of a folder')
