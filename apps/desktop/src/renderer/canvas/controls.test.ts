@@ -82,12 +82,20 @@ it.each([
     { x: 928, top: 500, height: 455 },
   ],
   [
-    'beside its bar lifted to fit the window when its chip is near the window’s foot, not one row tall under it',
+    'above its chip, at the chip, when the chip is near the window’s foot: not one row tall under it, nor lifted across the bar away from it',
     box(500, 835, 560, 859),
     box(400, 520, 920, 910),
     { width: 380, height: 680 },
     { width: 1600, height: 971 },
-    { x: 928, top: 275, height: 680 },
+    { x: 500, bottom: 827, height: 811 },
+  ],
+  [
+    'beside its bar lifted as far as it must when it is not tall and its chip is near the window’s foot',
+    box(500, 835, 560, 859),
+    box(400, 520, 920, 910),
+    { width: 380, height: 300 },
+    { width: 1600, height: 971 },
+    { x: 928, top: 655, height: 300 },
   ],
   [
     'below a bar with no room beside it',

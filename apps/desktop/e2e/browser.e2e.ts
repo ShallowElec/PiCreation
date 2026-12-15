@@ -146,6 +146,34 @@ test('in a browser, a long chosen folder path ellipsizes in the file browser and
   }
 })
 
+test('a shared project’s island keeps whose it is and 仅查看 whole inside its card, however long its name', async ({ page }) => {
+  const { close } = await open(page)
+  try {
+    // The projects as a server lists them to a member, another person's shared to view only: this kernel has no
+    // accounts, so the page is told so on the way, its project given a name far wider than its card.
+    await page.route('**/rpc/listProjects', async (route) => {
+      const listed = (await (await route.fetch()).json()) as Record<string, unknown>[]
+      const shared = listed.map((p) => ({ ...p, name: '一个名字长得远远超过卡片宽度的共享项目'.repeat(2), owner: 'xycloud', role: 'view' }))
+      await route.fulfill({ json: shared })
+    })
+    await page.locator('.canvas').waitFor()
+    await page.getByRole('button', { name: '所有项目 Shift+P' }).click()
+    const island = page.locator('.island').filter({ hasText: 'xycloud' })
+    await expect(island).toBeVisible()
+    // The island's own box is its card: its label hangs below it.
+    const card = await island.boundingBox()
+    const chips = island.locator('.island-label .ui-chip').filter({ hasText: /^(xycloud|仅查看)$/ })
+    await expect(chips).toHaveCount(2)
+    for (const chip of await chips.all()) {
+      const cut = await chip.evaluate((e) => e.scrollWidth > e.clientWidth)
+      const box = await chip.boundingBox()
+      expect({ cut, inside: box!.x + box!.width <= card!.x + card!.width }).toEqual({ cut: false, inside: true })
+    }
+  } finally {
+    await close()
+  }
+})
+
 test('in a browser, a share link opens the shared pictures, and a viewer’s like stays with the share', async ({ page, browser }) => {
   const { close } = await open(page)
   try {

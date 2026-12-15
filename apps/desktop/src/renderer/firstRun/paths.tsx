@@ -205,7 +205,8 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
     } else toggle.current?.focus()
   }
   const reason = b.key && 'reason' in b.key ? b.key.reason : undefined
-  // A refused key's state, 密钥无效, says it already, so why is on its hover and the line says where to get another;
+  // A refused key's state, 密钥无效, says it already, so why is on its hover and the line says where to get another,
+  // with 获取密钥;
   // while a key is typed in again, the line says that too rather than what was wrong with the last.
   const refused = b.key?.state === 'invalid'
   const said = !!reason && !replacing && !refused
@@ -284,12 +285,21 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
                   <Trash />
                 </IconButton>
               )}
-              {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
+              {credential?.getKeyUrl && !selfOpened && <GetKey href={credential.getKeyUrl} />}
             </>
           )}
         </span>
       </span>
-      <p className="first-run-note first-run-reason">{said ? reason : open && credential?.description}</p>
+      <p className="first-run-note first-run-reason">
+        {said ? reason : open && credential?.description}
+        {/* Off the row, which it would take the name's room on, and beside the sentence on where a key comes from. */}
+        {selfOpened && credential?.getKeyUrl && (
+          <>
+            {' '}
+            <GetKey href={credential.getKeyUrl} />
+          </>
+        )}
+      </p>
     </li>
   )
 }
@@ -660,10 +670,15 @@ export function LocalPath({
                 disabled={leadRoom !== undefined}
                 onClick={() => setChosen(START)}
               >
-                <span className="first-run-name">{lead.model?.name}</span>
-                <Chip>{lead.backend.ownName ?? lead.backend.name}</Chip>
-                {lead.model?.licence && <Use licence={lead.model.licence} />}
-                {leadRoom ? <Status tone="warn">{leadRoom}</Status> : <span className="ui-mono">{sizeText(leadNeeds)}</span>}
+                <span className="first-run-plan-head">
+                  <span className="first-run-name">{lead.model?.name}</span>
+                  {!leadRoom && <span className="ui-mono">{sizeText(leadNeeds)}</span>}
+                </span>
+                <span className="first-run-plan-chips">
+                  <Chip>{lead.backend.ownName ?? lead.backend.name}</Chip>
+                  {lead.model?.licence && <Use licence={lead.model.licence} />}
+                  {leadRoom && <Status tone="warn">{leadRoom}</Status>}
+                </span>
               </button>
             </li>
           )}
@@ -679,11 +694,16 @@ export function LocalPath({
                   disabled={reason !== undefined}
                   onClick={() => setChosen(p.id)}
                 >
-                  <span className="first-run-name">{p.model.name}</span>
-                  <Chip>{p.engine.name}</Chip>
-                  <Chip>{p.vramGb} GB 显存起</Chip>
-                  <Use licence={p.licence} />
-                  {reason ? <Status tone="warn">{reason}</Status> : <span className="ui-mono">{sizeText(need)}</span>}
+                  <span className="first-run-plan-head">
+                    <span className="first-run-name">{p.model.name}</span>
+                    {!reason && <span className="ui-mono">{sizeText(need)}</span>}
+                  </span>
+                  <span className="first-run-plan-chips">
+                    <Chip>{p.engine.name}</Chip>
+                    <Chip>{p.vramGb} GB 显存起</Chip>
+                    <Use licence={p.licence} />
+                    {reason && <Status tone="warn">{reason}</Status>}
+                  </span>
                 </button>
               </li>
             )

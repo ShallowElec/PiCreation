@@ -262,7 +262,7 @@ it('a member reads each server engine as its owner does, ready ones first, witho
     plugin: id,
     machine: 'server',
     ready,
-    offers: {},
+    offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] },
   })
   store.set({
     backend: { ...store.state.backend, backends: [engine('diffusers', false), engine('moss', false), engine('sdcpp', true)] },
