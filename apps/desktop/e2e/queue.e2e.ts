@@ -181,3 +181,41 @@ test('after a restart the queue’s head keeps 继续全部 and 全部取消 tog
     await app.close()
   }
 })
+
+test('a queue that fills while it is open grows upwards from above ✦, never over it', async () => {
+  const app = await launch(undefined, SLOW)
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '雾中灯塔')
+    await window.keyboard.press('Control+c')
+    const cards = window.locator('[data-node]', { hasText: '雾中灯塔' })
+    for (const count of [2, 3, 4]) {
+      await window.mouse.move(900, 300)
+      await window.keyboard.press('Control+v')
+      await expect(cards).toHaveCount(count)
+    }
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Control+a')
+    // Short, so the rows added below fill the room between the rail's foot, where the queue opens, and ✦.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
+    await openQueue(window)
+    const rows = window.locator('.flyout .run')
+    await expect(rows).toHaveCount(1)
+    // Off the rail's button, which would take Ctrl+Enter as a press, so the keys reach the canvas.
+    await window.locator('.queue-head h3').click()
+    await window.keyboard.press('Control+Enter')
+    await expect(rows).toHaveCount(4)
+    const panel = window.locator('.flyout', { has: window.locator('.queue-head') })
+    const star = await window.locator('.corner .star').boundingBox()
+    if (!star) throw new Error('✦ is not laid out')
+    await expect
+      .poll(async () => {
+        const box = await panel.boundingBox()
+        return box && { inWindow: box.y >= 0, clearOfStar: box.y + box.height <= star.y }
+      })
+      .toEqual({ inWindow: true, clearOfStar: true })
+  } finally {
+    await app.close()
+  }
+})

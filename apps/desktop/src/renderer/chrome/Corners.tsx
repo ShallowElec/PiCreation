@@ -388,7 +388,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   const panels = (
     <>
-      {panel === 'queue' && <QueuePanel store={store} close={close} />}
+      {panel === 'queue' && <QueuePanel store={store} close={close} corner={corner} />}
       {panel === 'more' && (
         <Flyout close={close}>
           {more.map((item) => (
@@ -540,7 +540,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 /** The row's items that open a place, or a section of one; every other acts on the canvas. */
 const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings', 'members', 'servers'])
 
-function QueuePanel({ store, close }: { store: Store; close: () => void }) {
+/** `corner`: the ✦ row, which the queue keeps clear of as it grows. */
+function QueuePanel({ store, close, corner }: { store: Store; close: () => void; corner: Element | null }) {
   const runs = useStore(store, (s) => s.runs)
   const doc = useStore(store, (s) => s.doc)
   const mayRun = useStore(store, (s) => holds(s, 'run'))
@@ -564,7 +565,7 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
   return (
     // Its top stays where it opened: grown or shrunk from the foot it opens level with, the head would move under the
     // pointer as rows come, go or gain a meter.
-    <Flyout close={close} size="wide" pinned>
+    <Flyout close={close} size="wide" pinned={corner}>
       <div className="queue-head">
         <h3>队列</h3>
         {mayRun && (
