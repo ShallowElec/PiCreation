@@ -787,23 +787,30 @@ it.each<[string, RunState[], { position: number; startsIn?: number }]>([
   expect(placeOf(runs, 'd')).toBe(JSON.stringify(place))
 })
 
-it.each<[string, RunState[]]>([
+const stepsAhead: RunState[] = [
+  { node: 'c', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 10 },
+  { node: 'a', state: 'queued', kind: 'steps' },
+  { node: 'd', state: 'queued', kind: 'generate' },
+]
+
+it.each<[string, RunState[], boolean, { position: number; startsIn?: number }]>([
   [
-    'the edit steps the run under way comes to after its picture',
+    'counts the edit steps the run under way comes to after its picture, as their check times them',
     [
       { node: 'a', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 10 },
       { node: 'd', state: 'queued', kind: 'generate' },
     ],
+    true,
+    { position: 2, startsIn: 30 },
   ],
   [
-    'a whole run of edit steps ahead of it, not a picture’s time',
-    [
-      { node: 'c', state: 'running', kind: 'generate', progress: 0.5, etaSeconds: 10 },
-      { node: 'a', state: 'queued', kind: 'steps' },
-      { node: 'd', state: 'queued', kind: 'generate' },
-    ],
+    'counts a whole run of edit steps ahead of it, as their check times them, not a picture’s time',
+    stepsAhead,
+    true,
+    { position: 3, startsIn: 30 },
   ],
-])('a waiting run’s wait counts %s, as their checks time them', (_, runs) => {
+  ['behind a run of edit steps whose check has not answered is not known, only its place', stepsAhead, false, { position: 3 }],
+])('a waiting run’s wait %s', (_, runs, checked, place) => {
   const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, { ...offered, models: [] } as never, '灯塔')
   const crop = { id: 's1', on: true, kind: 'test.edit:crop', version: 1, settings: {} }
   const picture = (id: string, steps: object[]) => ({
@@ -829,7 +836,8 @@ it.each<[string, RunState[]]>([
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const p = readImage(store.state.doc.nodes.a)!
-  noteStepChecks(store.state.contributions.entries, 'a', stepChecksKey(p, store.state.backend), [{ id: 's1', costs: [], seconds: 20 }])
+  if (checked)
+    noteStepChecks(store.state.contributions.entries, 'a', stepChecksKey(p, store.state.backend), [{ id: 's1', costs: [], seconds: 20 }])
   const Place = () => <span>{JSON.stringify(useQueuePlace(store, 'd'))}</span>
-  expect(JSON.parse(mount(<Place />).text())).toEqual({ position: runs.length, startsIn: 30 })
+  expect(JSON.parse(mount(<Place />).text())).toEqual(place)
 })

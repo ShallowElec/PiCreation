@@ -170,15 +170,18 @@ export const stepCheckAnswers = (): number => answers
  * About how long the edit steps a run of `kind` that has not started comes to would take, as `checks` time them: after
  * making the picture, every step that is on, or those out of date now when it makes the same picture again (`same`), as
  * `queuedSteps` counts them; a run of steps alone, those out of date. Up to the first that cannot run, where the run
- * stops; a step they do not time adds nothing.
+ * stops; a step they do not time adds nothing. Undefined when it comes to steps and no check of them has answered
+ * (`knownStepChecks`), as their time is not known then rather than none.
  */
 export function stepsSeconds(
   links: Link[],
   kind: RunKind,
   same: boolean,
-  checks: ReadonlyMap<string, Pick<StepCheck, 'seconds' | 'blocker'>>,
-): number {
+  checks: ReadonlyMap<string, Pick<StepCheck, 'seconds' | 'blocker'>> | undefined,
+): number | undefined {
   const ahead = kind === 'steps' ? staleSteps(links) : links.filter((l) => l.step.on && !(same && l.fresh))
+  if (!ahead.length) return 0
+  if (checks === undefined) return undefined
   let seconds = 0
   for (const { step } of ahead) {
     const check = checks.get(step.id)

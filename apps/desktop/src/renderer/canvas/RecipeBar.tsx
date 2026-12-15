@@ -827,13 +827,18 @@ function placesIn({ runs, doc, backend, contributions }: State): Map<string, Que
       const p = readImage(doc.nodes[r.node])
       const picture = p?.recipe ? time(p.recipe) : undefined
       const links = p ? stepChain(p) : []
-      const checks = (p && links.length && knownStepChecks(plugins, r.node, stepChecksKey(p, backend))) || new Map<string, StepCheck>()
+      const checks = p && links.length ? knownStepChecks(plugins, r.node, stepChecksKey(p, backend)) : undefined
       const same = !!p && remakesSame(doc, r.node)
       if (r.state === 'running')
-        return runStepOf(links, r, UNNAMED, checks, same)?.etaSeconds ?? r.etaSeconds ?? times(picture, 1 - r.progress)
+        return (
+          runStepOf(links, r, UNNAMED, checks ?? new Map<string, StepCheck>(), same)?.etaSeconds ??
+          r.etaSeconds ??
+          times(picture, 1 - r.progress)
+        )
       if (r.state !== 'queued') return undefined
       const made = r.kind === 'steps' ? 0 : picture
-      return made === undefined ? undefined : made + stepsSeconds(links, r.kind, same, checks)
+      const steps = stepsSeconds(links, r.kind, same, checks)
+      return made === undefined || steps === undefined ? undefined : made + steps
     }
     placed = { runs, doc, backend, plugins, answers, places: queuePlaces(runs, took) }
   }
