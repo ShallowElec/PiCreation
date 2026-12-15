@@ -199,6 +199,25 @@ export interface RedrawSpec extends Omit<EngineAsk, 'control'> {
  */
 const TILE_CONTROL = 0.5
 
+/**
+ * Progress of call `index` of `count` made one after another, as progress of them all: its share, and the time left in
+ * them, the rest of this call and each call after it taking as long as this one looks to.
+ */
+export function wholeRun<P extends { fraction: number; etaSeconds?: number }>(
+  now: P,
+  elapsedSeconds: number,
+  index: number,
+  count: number,
+): P {
+  const fraction = Math.max(0, Math.min(1, now.fraction))
+  const after = count - index - 1
+  return {
+    ...now,
+    fraction: (index + fraction) / count,
+    ...(now.etaSeconds === undefined ? {} : { etaSeconds: now.etaSeconds + after * (elapsedSeconds + now.etaSeconds) }),
+  }
+}
+
 /** `spec.input` drawn again, as many times as `spec.count` asks. */
 export async function redraw(
   spec: RedrawSpec,
@@ -219,10 +238,12 @@ export async function redraw(
     const costs: Cost[] = []
     for (const [k, pass] of plan.entries()) {
       const done = i * plan.length + k
+      const started = performance.now()
       let last = 0
+      // The engine's time left is of this call alone; the variants and tiles after it take about as long each.
       const progress = (p: Progress) => {
         last = p.fraction ?? last
-        tools.progress({ ...p, fraction: (done + Math.max(0, Math.min(1, last))) / total })
+        tools.progress(wholeRun({ ...p, fraction: last }, (performance.now() - started) / 1000, done, total))
       }
       const ask: EngineAsk = {
         prompt: spec.prompt,
@@ -385,7 +406,9 @@ export async function instruct(
   const variants: Redrawn[] = []
   for (let i = 0; i < count; i++) {
     const seed = spec.seed === null ? null : (spec.seed + i) % 2 ** 32
-    const progress = (p: Progress) => tools.progress({ ...p, fraction: (i + Math.max(0, Math.min(1, p.fraction ?? 0))) / count })
+    const started = performance.now()
+    const progress = (p: Progress) =>
+      tools.progress(wholeRun({ ...p, fraction: p.fraction ?? 0 }, (performance.now() - started) / 1000, i, count))
     const drawn = await tools.engine(reference, size, { prompt: spec.prompt, seed }, progress)
     const back = await resize(drawn.bitmap, box)
     let bitmap = back

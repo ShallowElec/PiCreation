@@ -156,6 +156,35 @@ it.each<[string, RunState, string]>([
   expect({ tip: badge?.['data-tip'], words: page.text().includes(says) }).toEqual({ tip: says, words: false })
 })
 
+const interrupted: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '已中断：应用关闭时还在生成', interrupted: true }
+const paused: RunState = { node: 'n1', state: 'queued', kind: 'generate', paused: true }
+
+it.each<[string, RunState, ComponentProps<typeof PictureCard>['tier'], string]>([
+  ['the app was closed on, in full', interrupted, 'full', 'interrupted'],
+  ['the app was closed on, as a dot at compact', interrupted, 'compact', 'interrupted'],
+  ['was held after a restart, in full', paused, 'full', 'paused'],
+  ['was held after a restart, as a dot at compact', paused, 'compact', 'paused'],
+])('a card whose run %s wears the neutral look, not a failure’s or a run’s', async (_, run, tier, look) => {
+  const page = mount(card(storeWith(picture(), [run]), { tier }))
+  await page.settle()
+  const cardClasses =
+    page
+      .tagged('div')
+      .find((a) => a['data-node'] === 'n1')
+      ?.class?.split(' ') ?? []
+  const dot = page.tagged('span').find((a) => a.class?.startsWith('card2d-state dot'))?.class
+  expect({
+    card: cardClasses.filter((c) => ['failed', 'queued', 'running', look].includes(c)),
+    dot: tier === 'compact' ? dot : undefined,
+  }).toEqual({ card: [look], dot: tier === 'compact' ? `card2d-state dot ${look}` : undefined })
+})
+
+it('a card whose run was held after a restart says 已暂停 and has no place in the queue', async () => {
+  const page = mount(card(storeWith(picture(), [paused])))
+  await page.settle()
+  expect({ paused: page.text().includes('已暂停'), place: page.text().includes('第 1 位') }).toEqual({ paused: true, place: false })
+})
+
 it('a card shows a change to its own node from the store, without the canvas drawing it again', async () => {
   const store = storeWith()
   const page = mount(card(store))

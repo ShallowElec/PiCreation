@@ -17,11 +17,11 @@ import {
   letGo,
   pullInside,
   railBlocker,
-  stepChecksKey,
   stepForTool,
   type Drag,
   type StepKinds,
 } from './EditLayer'
+import { stepChecksKey } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -484,6 +484,26 @@ it.each<[string, Partial<StepCheck>, string]>([
 ])('says why %s in its panel’s foot', async (_, check, status) => {
   const page = await timeline([{ id: 's', costs: [], ...check }], [], 's')
   expect(page.tagged('span').find((a) => a.class?.startsWith('bar-status'))?.class).toBe(status)
+})
+
+it('a step whose model nothing offers, with nothing that can generate, says 未安装 on its card and panel, not in the error colour, and leads to 引擎与平台', async () => {
+  const page = await timeline([{ id: 's', costs: [], blocker: '还没有能生成的模型', cause: 'missing' }], [], 's')
+  const status = page.tagged('span').find((a) => a.class?.startsWith('bar-status'))
+  expect({
+    card: page.tagged('span').find((a) => a.class?.startsWith('step-state'))?.class,
+    words: page.text().match(/未安装|异常/g),
+    status: status?.class,
+    tip: page.text().includes('未安装：还没有能生成的模型'),
+    ways: page.said().filter((n) => n === '去引擎与平台' || n.startsWith('换成默认模型')),
+  }).toEqual({
+    card: 'step-state',
+    // The card, the panel's status, 换成默认模型's badge and the greyed 运行到这一步's badge.
+    words: ['未安装', '未安装', '未安装', '未安装'],
+    status: 'bar-status',
+    tip: true,
+    // Greyed with its 未安装 badge, as nothing could take the model's place, beside the way to set one up.
+    ways: ['换成默认模型未安装', '去引擎与平台'],
+  })
 })
 
 it('says 已是最新 in a step’s panel in the quiet colour, not the warning one', async () => {

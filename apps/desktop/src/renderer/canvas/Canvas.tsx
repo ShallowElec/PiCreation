@@ -43,6 +43,7 @@ import { SelectionBar } from './SelectionBar'
 import { CardTools, howMany, MoreMenu, SelectionToolbar } from './SelectionToolbar'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
+import { useQueuedStepChecks } from './hooks/useCheck'
 import { useCameraBinding } from './hooks/useCameraBinding'
 import { DRAFT, useDraft, withDraft } from './hooks/useDraft'
 import { useEditing, useEditMode } from './hooks/useEditMode'
@@ -89,6 +90,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const runs = useStore(store, (s) => s.runs)
   const backend = useStore(store, (s) => s.backend)
   const openNode = useView(view, (v) => v.open?.node ?? null)
+  useQueuedStepChecks(store)
   // Set only through the `setSelection` that useDraft hands back, which counts each selection, so that a picture the
   // kernel makes late does not undo it.
   const [selection, setSelectionState] = useState<ReadonlySet<string>>(NOTHING)

@@ -177,6 +177,22 @@ it.each([
   }).toEqual({ time: true, bar: false, free })
 })
 
+it('the foot of a picture at a platform whose check tells no time says the time its model usually takes, and 未标价 for no price', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const info = {
+    ...offered,
+    models: [{ ...offered.models[0], seconds: 6 }],
+    backends: [{ ...offered.backends[0], cloud: true }],
+  } as BackendInfo
+  const { page } = selectedCard(info)
+  await page.settle()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect({ time: page.text().includes('预计用时约 6 秒'), cost: page.text().includes('预计花费未标价') }).toEqual({
+    time: true,
+    cost: true,
+  })
+})
+
 it('the foot shows no part of an estimate until the run’s check answers, then its time and its cost together', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 15 })
   const { page } = selectedCard(offered)
@@ -558,19 +574,19 @@ it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: st
   [
     'the ones that can run, counted on the button',
     () => storeWith([picture('a'), picture('b', made({ model: 'old', refs: [{ kind: 'model', name: 'SDXL' }] }))], [], offered),
-    '生成 1/2 张',
+    '全部重新生成 1/2 张',
     { ran: ['a'], menu: false, chosen: null, selected: [] },
   ],
   [
     'the ones with a prompt, counted on the button',
     () => storeWith([picture('a'), picture('b', made({ prompt: '' }))], [], offered),
-    '生成 1/2 张',
+    '全部重新生成 1/2 张',
     { ran: ['a'], menu: false, chosen: null, selected: [] },
   ],
   [
     'the ones their model can make as they stand, counted on the button',
     () => storeWith([picture('a'), picture('b', made({ tier: 'turbo' }))], [], offered),
-    '生成 1/2 张',
+    '全部重新生成 1/2 张',
     { ran: ['a'], menu: false, chosen: null, selected: [] },
   ],
   ['none while each lacks a model, opening what they lack', lacking, '全部重新生成', { ran: [], menu: true, chosen: null, selected: [] }],
@@ -605,8 +621,8 @@ it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: st
 })
 
 it.each([
-  ['videos in 段', 'video', '生成 1/7 段'],
-  ['pictures and videos together in 项', 'image', '生成 1/7 项'],
+  ['videos in 段', 'video', '全部重新生成 1/7 段'],
+  ['pictures and videos together in 项', 'image', '全部重新生成 1/7 项'],
 ] as const)('全部生成 counts %s', async (_, others, label) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   // One video that can run, and six that lack their model.
@@ -621,6 +637,11 @@ it.each([
 it.each([
   ['全部重新生成 once each has a result', picture('b'), '全部重新生成'],
   ['全部生成 while one has none yet', { ...picture('b'), params: { ...picture('b').params, results: [] } }, '全部生成'],
+  [
+    '全部重新生成 with those it runs counted once each of them has a result, as a finished grid’s cells, one that cannot run having none',
+    { ...picture('b', made({ tier: 'turbo' })), params: { ...picture('b', made({ tier: 'turbo' })).params, results: [] } },
+    '全部重新生成 1/2 张',
+  ],
 ])('the run button of several pictures reads %s', async (_, b, label) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const page = mount(inspector(storeWith([picture('a'), b], [], offered), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))

@@ -677,7 +677,10 @@ export class Session {
    * Queues the runs kept from before, to finish what they started, and lists the failures kept from before again. A run
    * that had sent a request nothing can find again, as the backend handed over no state for it, is not sent again, which
    * a platform may charge for twice: it keeps the pictures it made, which were charged as they came, and shows as
-   * interrupted, for the person to run again, unless it had made them all.
+   * interrupted, for the person to run again, unless it had made them all. A run that had not started is held
+   * (`RunState.paused`) until the person lets it go (`continueRuns`): the app may have been closed to stop it, and on a
+   * platform it would spend as the project opens. One whose request the backend handed over state for is collected, as
+   * that request was paid for already.
    */
   resume(): void {
     // Read first: each change to the runs below keeps the failures the queue has, which are none yet.
@@ -702,10 +705,19 @@ export class Session {
       const run = this.#generate(kept)
       const { node, recipe, inputs } = kept.job
       // It runs the recipe it was queued with, whose model may not be its picture's now.
-      this.runs.add(node, run, this.#generationLane(node, recipe.model, kept.origin), kept.origin, madeFrom(recipe, inputs))
+      const lane = this.#generationLane(node, recipe.model, kept.origin)
+      this.runs.add(node, run, lane, kept.origin, madeFrom(recipe, inputs), !kept.sent)
       this.#price(kept, run)
     }
     for (const failed of failures) if (this.bus.document.nodes[failed.node]) this.runs.restore(failed)
+  }
+
+  /**
+   * Lets the held runs of `nodes` go (`resume`), those `account` started: on a server, a held run of someone else's would
+   * spend their money, so it stays held for them.
+   */
+  continueRuns(nodes: readonly string[], account: string | undefined): void {
+    this.runs.unpause(nodes.filter((node) => !this.#accountNeeded || this.runs.origin(node)?.account === account))
   }
 
   /**

@@ -46,9 +46,9 @@ import { Chip, MenuItem } from './controls'
 import { CropFrame, type Crop } from './CropTool'
 import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
-import { phaseOf } from './RecipeBar'
+import { phaseOf, SwapModel } from './RecipeBar'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
-import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepWord } from './stepState'
+import { blockerWords, isBusy, noteStepChecks, queuedSteps, runningStep, stepBadge, stepChecksKey, stepWord } from './stepState'
 import { TrimBar, type Trim } from './TrimBar'
 
 /** The edit steps plugins contribute, by kind; see `useEditSteps`. */
@@ -321,24 +321,6 @@ const setSteps = (store: Store, id: string, steps: Step[]) => void act.setSteps(
 /** A slider or a brush stroke sends one change after another; the steps are checked once they settle. */
 const CHECK_AFTER_MS = 150
 
-/**
- * What a check of picture `p`'s steps reads besides the plugins, as one string that changes when any of it does: the
- * steps, the picture they start from, its recipe (the model that redraws, the description), which backends can run
- * what and where each model runs, which say who runs a step, what it costs and whether it can run yet. Not the
- * backend's downloads, which change often and none of that.
- */
-export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
-  const backends = backend.backends.map((b) => [b.id, b.ready, b.missing ?? null])
-  return JSON.stringify([
-    p.steps,
-    currentResult(p)?.asset ?? null,
-    p.recipe ?? null,
-    backends,
-    backend.models.map((m) => m.id),
-    backend.runsOn,
-  ])
-}
-
 /** What `useStepChecks` gives. */
 export interface StepChecks {
   checks: ReadonlyMap<string, StepCheck>
@@ -358,14 +340,23 @@ const checking = new WeakMap<object, Map<string, Promise<StepCheck[]>>>()
 /**
  * `checkSteps` of picture `id` as `key` (`stepChecksKey`) says it is, shared while under way: the card, the timeline,
  * the focus view and the run button of one picture each check its steps, and as their timers end together, the first
- * one's call answers them all. Once plugins change, the check is made anew.
+ * one's call answers them all. Once plugins change, the check is made anew. Its answer is kept for what is worked out at
+ * once (`knownStepChecks`).
  */
 export function checkStepsOnce(store: Store, id: string, key: string): Promise<StepCheck[]> {
   const plugins = store.state.contributions.entries
   const open = checking.get(plugins) ?? new Map<string, Promise<StepCheck[]>>()
   checking.set(plugins, open)
   const at = `${id}\n${key}`
-  const asked = open.get(at) ?? api.checkSteps(id).finally(() => open.delete(at))
+  const asked =
+    open.get(at) ??
+    api
+      .checkSteps(id)
+      .then((checks) => {
+        noteStepChecks(plugins, id, key, checks)
+        return checks
+      })
+      .finally(() => open.delete(at))
   open.set(at, asked)
   return asked
 }
@@ -1131,8 +1122,10 @@ function StepPanel({
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
   const selecting = useMaskTool().status
   const tool = kind && Object.values(kind.data.settings).some((f) => f.type === 'mask') ? selecting : null
-  // A setting still to fill in is no error until a run stops on it (`failed`); a refusal or a fault (`cause`) is.
-  const bad = tool ? tool.bad : failed !== undefined || !!check?.cause || (!check?.blocker && !!problem)
+  // A setting still to fill in is no error until a run stops on it (`failed`); a refusal or a fault (`cause`) is. A
+  // model nothing offers is not the step's: the picture's model is changed for one that runs (SwapModel).
+  const missing = check?.cause === 'missing'
+  const bad = tool ? tool.bad : failed !== undefined || (!!check?.cause && !missing) || (!check?.blocker && !!problem)
   // Up to date or turned off, the step asks nothing of the person: its word is no warning.
   const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && (link.fresh || !step.on)
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
@@ -1231,9 +1224,10 @@ function StepPanel({
           </>
         ) : (
           <span className={`bar-status${bad ? ' bad' : settled ? ' settled' : ''}`}>
-            {keepEnd(tool?.text ?? failed ?? blocker ?? (queued ? '排队中' : stepWord(link)))}
+            {keepEnd(tool?.text ?? failed ?? (missing ? blockerWords(check)?.tip : blocker) ?? (queued ? '排队中' : stepWord(link)))}
           </span>
         )}
+        {missing && !running && <SwapModel store={store} ids={[id]} />}
         {/*
          * The timeline's run button runs every step that waits; this one stops after this step, as a cloud step costs.
          * Greyed with aria-disabled and its state's badge, as an unavailable control is drawn (`Unavailable`), as

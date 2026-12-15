@@ -14,6 +14,7 @@ import { duration } from '../motion'
 import type { Rect } from './camera'
 import type { Frame } from './EditLayer'
 import type { Lod } from './lod'
+import { runLook } from './runLook'
 import type { Pulse } from './view'
 
 export interface NodeActions {
@@ -201,9 +202,10 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
   // What the picture's <img> shows: its result, unless a video plays it in Clip instead.
   const still = clip ? undefined : result?.asset
   const stillSrc = useDecodedSrc(still, still && src(still))
-  const busy = run?.state === 'running' || run?.state === 'queued'
+  const look = run && runLook(run)
+  const busy = look === 'running' || look === 'queued'
   // What the picture shows while its steps run is what the next step reads: those done so far are stored as they end.
-  const stepping = busy && run.kind === 'steps'
+  const stepping = busy && run?.kind === 'steps'
   const preview = run?.state === 'running' ? run.preview : undefined
   const [hovered, setHovered] = useState(false)
   const imgRef = useRef<HTMLImageElement>(null)
@@ -259,7 +261,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
 
   // Out of date or not, the picture edited shows at full strength: its timeline says which steps are not made yet.
   const shell = {
-    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${run?.state === 'failed' && !run.interrupted ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
+    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${look === 'failed' ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
     'data-node': node.id,
     style,
     onPointerEnter: () => setHovered(true),

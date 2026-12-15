@@ -18,7 +18,7 @@ import type { SpendGate } from '../spend'
 import type { Plans } from './dispatcher'
 import { handle } from './handles'
 import { downscale } from './picture'
-import { costText, excerpt, plural } from './read'
+import { costText, excerpt, PAUSED, plural } from './read'
 import type { ToolContext, ToolRegistry, ToolResult } from './registry'
 
 export interface RunToolsOptions {
@@ -64,7 +64,8 @@ interface Made {
   cost?: Cost
 }
 
-const going = (place: RunPlace) => place.state === 'queued' || place.state === 'running'
+/** Whether a run will end without anyone doing anything: a held one waits for the person, however long a wait lasts. */
+const going = (place: RunPlace) => (place.state === 'queued' && !place.paused) || place.state === 'running'
 
 /** What `kind` of run of `p` made at or after `since`: its new results, or the outputs of its edit steps. */
 function madeSince(p: ImageParams, kind: RunKind, since: number): Made[] {
@@ -106,7 +107,7 @@ function placeText(place: RunPlace, made: number, runs: RunQueue, node: string):
     return state?.state === 'running' ? `running ${Math.round(state.progress * 100)}%` : 'running'
   }
   if (place.state === 'failed') return `failed: ${excerpt(place.message, 200)}`
-  if (place.state === 'queued') return 'queued'
+  if (place.state === 'queued') return place.paused ? PAUSED : 'queued'
   return made ? `done, ${plural(made, 'new result')}` : 'stopped without a result: it was cancelled, or its picture was deleted'
 }
 
@@ -174,7 +175,7 @@ export async function startRuns(ctx: ToolContext, nodes: string[], what: RunKind
     const place = session.runs.where(node, seq)
     lines.push(
       `${handles.of('r', id)} for ${picture}: ${placeText(place, 0, session.runs, node)}` +
-        `${under.has(node) ? ', already under way, so not started again' : ''}.`,
+        `${under.has(node) && !(place.state === 'queued' && place.paused) ? ', already under way, so not started again' : ''}.`,
     )
   }
   return lines

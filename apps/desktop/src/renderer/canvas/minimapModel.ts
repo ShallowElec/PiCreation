@@ -6,6 +6,7 @@
 import type { Preferences, RunState } from '@picreation/kernel/shared/api'
 import { toWorld, type Camera, type Point, type Rect, type Viewport } from './camera'
 import { bounds as boundsOf, intersects } from './geometry'
+import { runLook } from './runLook'
 import { createIndex, type SpatialIndex } from './spatial'
 
 /** What a block's colour says; liked is apart, since a liked picture can also be running or selected. */
@@ -13,12 +14,12 @@ export type BlockState = 'idle' | 'selected' | 'running' | 'failed'
 
 /**
  * A picture's state on the map: failing and being made (or waiting to be) say more than being selected. A run the app
- * was closed on did not fail, and is not being made.
+ * was closed on did not fail, and one held after a restart is not being made (`runLook`).
  */
 export function blockState(run: RunState | undefined, selected: boolean): BlockState {
-  if (run?.state === 'failed') {
-    if (!run.interrupted) return 'failed'
-  } else if (run) return 'running'
+  const look = run && runLook(run)
+  if (look === 'failed') return 'failed'
+  if (look === 'queued' || look === 'running') return 'running'
   return selected ? 'selected' : 'idle'
 }
 
