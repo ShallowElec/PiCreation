@@ -247,12 +247,15 @@ export function besideBar(chip: Box, bar: Box, menu: Size, screen: Size): Placem
 /**
  * Where the menu of what a card lacks to run goes, its 缺 N 项, which the card's run button opens too: off that button,
  * which it would cover, and inside `room`, the window less the inspector, which says the same. Above the chip's row
- * where it fits there, over only the card's own picture and prompt; otherwise beside the card, as `besideBar` places one.
+ * where it fits there, over only the card's own picture and prompt, inside the card's sides, as from the chip it would
+ * run over the next card; one wider than the card is centred on it. Otherwise beside the card, as `besideBar` places one.
  */
 export function offRun(chip: Box, card: Box, menu: Size, room: Size): Placement {
   const above = chip.top - GAP - EDGE
   if (menu.height > above) return besideBar(chip, card, menu, room)
-  return { x: Math.max(EDGE, Math.min(chip.left, room.width - EDGE - menu.width)), bottom: chip.top - GAP, height: above }
+  const wide = card.right - card.left
+  const x = menu.width > wide ? card.left + (wide - menu.width) / 2 : Math.min(Math.max(chip.left, card.left), card.right - menu.width)
+  return { x: Math.max(EDGE, Math.min(x, room.width - EDGE - menu.width)), bottom: chip.top - GAP, height: above }
 }
 
 /** The window less the canvas's inspector, beside it or, in a narrow window, above it, for a menu that keeps off it. */

@@ -1,4 +1,5 @@
-import { fitChange, readImage, videoModel } from '@picreation/kernel/shared/image'
+import { currentResult, fitChange, readImage, videoModel } from '@picreation/kernel/shared/image'
+import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import {
   useCallback,
   useEffect,
@@ -175,9 +176,13 @@ export function useEditMode(m: EditMode) {
    * its way there, as the focus view flattens into the editor.
    */
   const enterEdit = useCallback(
-    (id: string, step: string | null = null) => {
+    (id: string, asked: string | null = null) => {
       const item = itemsRef.current.get(id)
       if (!item || !editable(item.p, steps)) return false
+      // Asked for no step, as by E or 编辑, it opens on the step the picture's last run failed on, as that failure's
+      // own 编辑 does: that step is what there is to fix.
+      const links = chain(currentResult(item.p)?.asset ?? null, item.p.steps, item.p.outputs)
+      const step = asked ?? failedStep(links, store.state.runs.get(id))?.step ?? null
       // The picture as the editor shows it at `step`, whose shape its steps may have changed.
       const shown = editShown(item.p, { step, held: false, inHand: false }, steps, item.rect)?.rect ?? item.rect
       const target = fitInto(shown, editArea(view.viewport))
@@ -196,7 +201,7 @@ export function useEditMode(m: EditMode) {
       } else view.glide(target, FLATTEN_MS)
       return true
     },
-    [view, itemsRef, setSelection, setEditing, steps],
+    [view, itemsRef, setSelection, setEditing, steps, store],
   )
   /** Whether a step can edit picture `id`, so the bar offers what a double-click on it does. */
   const canEdit = useCallback(
@@ -360,6 +365,12 @@ export function useEditMode(m: EditMode) {
   // measured in, and a canvas rendering every frame would never bring the card into sight. Its size is what is kept,
   // as last seen on the canvas: the editor and a focus view frame the picture themselves, whatever shape it takes there.
   const drafting = ghost !== null
+  // A text just added to write in is written in as a new picture's card is, so it comes near enough to read too. Kept
+  // while it is selected: the card lets go of `writeText` as its field takes the keys, before the camera has measured it.
+  const writeText = useStore(store, (s) => s.writeText)
+  const newText = useRef<string | null>(null)
+  if (solo !== null && writeText === solo) newText.current = solo
+  else if (solo !== newText.current) newText.current = null
   const shaped = drafting ? ghost : solo ? byId.get(solo)?.rect : undefined
   const seenShape = useRef('')
   if (!editing && !view.open) seenShape.current = shaped ? `${shaped.w}×${shaped.h}` : ''
@@ -381,7 +392,7 @@ export function useEditMode(m: EditMode) {
       }
       const root = rootRef.current
       const card = root?.querySelector(drafting ? '.draft-card' : `[data-node="${CSS.escape(solo ?? '')}"]`)
-      const parts = [...(card?.querySelectorAll('.card2d-title, .card2d-stack, .port2d, .card2d-out') ?? [])].map((e) =>
+      const parts = [...(card?.querySelectorAll('.card2d-title, .card2d-stack, .card2d-box, .port2d, .card2d-out') ?? [])].map((e) =>
         e.getBoundingClientRect(),
       )
       if (!root || !parts.length) return
@@ -397,12 +408,13 @@ export function useEditMode(m: EditMode) {
       }
       const { room, cover, sheet } = restingRoom(root, view, drafting && !store.state.inspectorFolded)
       const cam = view.camera
-      // A new picture's card is written in, so it also comes near enough to read; a selected one keeps the zoom it has,
-      // except in a narrow window, where one too big for the room above the sheet shrinks to fit it.
+      // A new picture's card, or a new text, is written in, so it also comes near enough to read; a selected one keeps
+      // the zoom it has, except in a narrow window, where one too big for the room above the sheet shrinks to fit it.
+      const writing = drafting || (solo !== null && newText.current === solo)
       const move = clearOf(shown, room, cover, INSPECTOR_GAP)
       const next =
-        drafting || sheet
-          ? writable(shown, cam, room, cover, INSPECTOR_GAP, drafting ? 1 : 0)
+        writing || sheet
+          ? writable(shown, cam, room, cover, INSPECTOR_GAP, writing ? 1 : 0)
           : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
       if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 240)
     }

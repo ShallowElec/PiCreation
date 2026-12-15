@@ -504,6 +504,11 @@ it.each<[string, Partial<StepCheck>, boolean]>([
   expect(page.text().includes('2944×2552')).toBe(shown)
 })
 
+it('a step’s panel keeps the last words of a reason that wraps with the word before them, never 「4 MP」 alone', async () => {
+  const page = await timeline([{ id: 's', costs: [], blocker: '显存不足：重绘区域 2400×1728 超过 4 MP', cause: 'refused' }], [], 's')
+  expect(page.text()).toContain('显存不足：重绘区域 2400×1728 超过\u00a04\u00a0MP')
+})
+
 it('a crop ratio chosen before the step before it has run is cut from the size that step plans', async () => {
   // At revision 0, which every store has reached, so no later test waits for this one's write to come back.
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 0, result: null })
@@ -544,8 +549,14 @@ it('运行到这一步 is greyed, saying what to set, while a step up to it cann
     's',
   )
   await page.click('运行到这一步')
-  const button = page.tagged('button').find((b) => b.class === 'chip' && b['aria-disabled'] === 'true')
-  expect({ tip: button?.['data-tip'], ran: runSteps.mock.calls.length }).toEqual({ tip: '待设置：还没有填写指令', ran: 0 })
+  const button = page.tagged('button').find((b) => b['aria-disabled'] === 'true' && b.class?.startsWith('chip'))
+  const badge = page.tagged('span').some((s) => s.class === 'unavailable-word')
+  expect({ look: button?.class, badge, tip: button?.['data-tip'], ran: runSteps.mock.calls.length }).toEqual({
+    look: 'chip unavailable',
+    badge: true,
+    tip: '待设置：还没有填写指令',
+    ran: 0,
+  })
 })
 
 it('a click on a greyed 运行到这一步 runs the steps once they are checked again and the change the click sent was what they lacked', async () => {

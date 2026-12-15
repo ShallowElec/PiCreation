@@ -55,7 +55,7 @@ const picture = {
 }
 
 /** Picture `p`, with edit steps `edits`, on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
-function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement } | null = null, edits: Step[] = []) {
+function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement } | null = null, edits: Step[] = [], writing = false) {
   const node = { ...picture, params: { ...picture.params, steps: edits } }
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
@@ -71,6 +71,7 @@ function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement }
     } as unknown as Session,
     { state: 'idle' },
   )
+  if (writing) store.set({ writeText: 'p' })
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
   view.setCamera({ x: -100, y: 50, z: 0.7 })
@@ -202,6 +203,24 @@ it.each([
   })
 })
 
+it.each([
+  ['its last run failed on a step, on that step', 'failed', 'up'],
+  ['its last run made it, on the picture', 'done', null],
+] as const)('a picture opened to edit with no step named, as by E, opens: %s', (_, state, step) => {
+  const upscale = {
+    plugin: 'test.steps',
+    id: 'upscale',
+    enabled: true,
+    data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: {} },
+  }
+  const { store, modes, editing } = canvas(new Map([['test.steps:upscale', upscale as unknown as Contribution<'editSteps'>]]), null, [
+    { id: 'up', on: true, kind: 'test.steps:upscale', version: 1, settings: {} },
+  ])
+  act(() => store.set({ runs: new Map([['p', { node: 'p', state, kind: 'steps', message: '显存不足' }]]) } as never))
+  act(() => void modes().enterEdit('p'))
+  expect(editing()?.step).toBe(step)
+})
+
 it('an edit tool in hand is put down as the edited picture starts running, so what the run makes shows', () => {
   const { store, modes } = canvas()
   act(() => void modes().enterEdit('p'))
@@ -254,6 +273,23 @@ it('a selected card made taller, as a 9:16 picked for it makes it, brings the ca
   frames(21)
   // The room ends 64 px above the window's foot (CARD_ROOM): the card's foot at 1000 comes up to 936.
   expect(view.camera.y - before).toBe(-64)
+})
+
+it.each([
+  ['just added to write in comes near enough to read, as a new picture’s card does', true, 1],
+  ['selected to look at keeps the zoom it has', false, 0.7],
+])('a card %s', (_, writing, zoom) => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  const box = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 600, right: 824, top: 300, bottom: 380 }) }] }
+  const root = {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    querySelector: (selector: string) => (selector.startsWith('[data-node') ? box : null),
+  } as unknown as HTMLDivElement
+  const { view, store } = canvas(new Map(), { root }, [], writing)
+  // The card lets go of the ask as its field takes the keys, before the camera has measured it.
+  act(() => store.set({ writeText: null }))
+  frames(21)
+  expect(view.camera.z).toBeCloseTo(zoom)
 })
 
 it('a picture the editor shows at another shape, as a crop makes it, is framed again in the middle of the window', () => {

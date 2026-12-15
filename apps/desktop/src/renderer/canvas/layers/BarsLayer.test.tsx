@@ -64,6 +64,7 @@ function scene(drafting: boolean, gestures: { state?: GestureState } = {}) {
       changeDraft={none}
       finishDraft={none}
       cancelDraft={none}
+      leaveDraft={none}
       editing={null}
       byId={new Map([['n1', picture]])}
       gestures={(gestures.state = useGesture())}

@@ -326,6 +326,7 @@ it('the run key on several pictures that each lack a model opens what they lack 
     scene: { selected: new Set(['a', 'b']), solo: null, frameById: new Map() },
     setSelection: none,
     askPrompt: none,
+    draftRun: { current: null },
   } as unknown as Parameters<typeof keyHandlers>[0])
   await page.settle(() => handlers.run({ preventDefault: none } as unknown as KeyboardEvent))
   const menu = page.tagged('button').some((b) => String(b['aria-expanded']) === 'true' && b['data-tip'] === '缺少的模型和插件')

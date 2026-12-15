@@ -1593,6 +1593,22 @@ describe('Backends', () => {
       expect(result.seconds).toBe(18)
     })
 
+    it.each([
+      // A small region is drawn scaled up toward the model's native size, a size the person never set.
+      [
+        'names the size a refusal gives as the region drawn, not the picture',
+        { x: 8, y: 8, width: 16, height: 16 },
+        /^显存不足：重绘区域 \d+×\d+ 超过 4 MP$/,
+      ],
+      ['leaves a refusal of the whole picture, drawn at its own size, as it is', null, /^显存不足：128×64 超过 4 MP$/],
+    ])('a redraw’s check %s', async (_, mask, reason) => {
+      const check = async (_backend: string, r: GenerateRequest) => ({ ok: false, reason: `显存不足：${r.width}×${r.height} 超过 4 MP` })
+      const limits = { pixels: { native: 128 * 64, max: 128 * 64 }, side: 128 }
+      const size = { width: 128, height: 64 }
+      const result = await editing({ check }, undefined, { limits }).checkRedraw({ ...recipe, model: 'm' }, OWNER, size, mask)
+      expect(result.reason).toMatch(reason)
+    })
+
     it('costs a redraw through the box of a mask not written yet as one through that mask', async () => {
       const check = vi.fn(async () => ({ ok: true, cost: { amount: 0.1, currency: 'USD' } }))
       const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }

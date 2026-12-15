@@ -29,7 +29,7 @@ import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import * as icon from '../icons'
-import { CountBadge, Status } from '../ui/labels'
+import { CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
 import { CancelRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
@@ -191,7 +191,7 @@ export function focusKeysOf(focus: FocusView, { mayEdit, edit }: { mayEdit: bool
  * inspector's foot says only what a run takes. In its place, a run that waits or is under way is cancelled by a button
  * that says so, as the view has the room. A run that waits on where it runs opens the inspector's 运行于 chooser, as the
  * inspector's own button did; one that lacks a file or plugin opens its 缺 N 项 menu, as the run key does while the view
- * is `open`. A failed run says why beside it (FocusFailed).
+ * is `open`. A failed run says why over the picture's foot (FocusFailed).
  */
 function FocusRun({
   store,
@@ -213,13 +213,11 @@ function FocusRun({
   const backend = useStore(store, (s) => s.backend)
   const needing = useNeeding(store, [id], open)
   const p = readImage(doc.nodes[id])
-  const failed = run?.state === 'failed' && <FocusFailed store={store} id={id} run={run} mayRun={mayRun} actions={actions} />
-  if (!p?.recipe || !mayRun) return failed || null
+  if (!p?.recipe || !mayRun) return null
   if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} run={run} actions={actions} worded />
   const roles = inputEdges(doc, id).map((e) => e.role)
   return (
     <>
-      {failed}
       <RunGo
         store={store}
         id={id}
@@ -236,34 +234,34 @@ function FocusRun({
 }
 
 /**
- * Why picture `id`'s run failed, in one line under its picture in the focus view, the whole of it in the tip; the
- * inspector's 状态 says it at length. A failed generation's 重试 is the run button beside it (runLabel); a failure of
- * the edit steps is retried here, by running the steps alone, on a page that may run. In a narrow row the why gives way
- * whole, its words and then its 失败, so the 重试 stays. The why names the step it stopped on, as the card does
- * (`useFailure`), and a step that still cannot run as it is gets 编辑 in place of 重试, opening the editor on that
- * step, on a page that may edit.
+ * Why picture `id`'s run failed, over the foot of its picture in the focus view as on its card, as wide as the picture
+ * and on two lines at most, the whole of it in the tip; the inspector's 状态 says it at length. Beside the run button it
+ * had a third of the picture's width, which cut a step's reason to its name. A failed generation's 重试 is the run
+ * button under the picture (runLabel); a failure of the edit steps is retried here, by running the steps alone, on a page
+ * that may run. The why names the step it stopped on, as the card does (`useFailure`), and a step that still cannot run
+ * as it is gets 编辑 in place of 重试, opening the editor on that step, on a page that may edit. Over a clip it stands
+ * above the clip's play button, length and scrubber (canvas2d.css), as a card's band does.
  */
 function FocusFailed({
   store,
   id,
   run,
-  mayRun,
   actions,
 }: {
   store: Store
   id: string
   run: Extract<RunState, { state: 'failed' }>
-  mayRun: boolean
   actions: CardActions
 }) {
   const failure = useFailure(store, id, run)
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const why = failure?.line ?? run.message
   return (
-    <span className="focus-reason">
+    // On the picture's card, whose click chooses the picture: a click on its words or buttons keeps a step chosen.
+    <span className="focus-reason" onClick={(e) => e.stopPropagation()}>
+      {/* The picture's badge above says 失败, or 已中断 for a run the app was closed on. */}
       <span className="focus-reason-why" data-tip={why} aria-description={why}>
-        {/* A run the app was closed on did not fail: its words say so alone. */}
-        {!run.interrupted && <Status tone="danger">失败</Status>}
         <span className="focus-reason-text">{why}</span>
       </span>
       {run.kind === 'steps' && mayRun && !failure?.stuck && !failure?.checking && (
@@ -492,6 +490,7 @@ export const FocusScene = memo(function FocusScene({
         <div className="card2d-media">
           {main}
           <RunOverlay store={store} id={id} run={run} />
+          {run?.state === 'failed' && <FocusFailed store={store} id={id} run={run} actions={actions} />}
           {shown?.kind === 'video' && (
             <span className="focus-play">
               <icon.IconButton small label={stopped ? '播放' : '暂停'} onClick={() => setPaused(stopped ? null : shown.asset)}>

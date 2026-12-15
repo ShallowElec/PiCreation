@@ -46,7 +46,7 @@ export interface CanvasKeys {
   handlers: Record<Exclude<KeyCommand, 'escape'>, (e: KeyboardEvent) => void>
   /** Runs a plugin's command by its global id. */
   runCommand(id: string): void
-  cancelDraft(): void
+  leaveDraft(): void
   /** Puts the edit tool in hand down, as a step's tool is a level of its own inside the editor; false when none was. */
   dropTool(): boolean
   exitEdit(): void
@@ -82,7 +82,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       if (app && binding.command === 'escape') {
         // Leaves the innermost thing the canvas is in.
         if (k.reviewing) k.closeReview()
-        else if (k.drafting) k.cancelDraft()
+        else if (k.drafting) k.leaveDraft()
         else if (k.editing) {
           if (!k.dropTool()) k.exitEdit()
         } else if (k.depth) k.closeDepth()
@@ -160,6 +160,8 @@ interface KeyTargets {
    */
   focus: { group(i: number): void; step(by: -1 | 1, start: number): void; use(): void } | null
   runPicture(id: string): void
+  /** What runs the new picture being written, as its 生成 button does; null without one. */
+  draftRun: RefObject<(() => void) | null>
   /** Asks for the words picture `id`, which has none, is made from (`CardActions.askPrompt`). */
   askPrompt(id: string): void
   openDepth(id: string): void
@@ -239,7 +241,9 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         else if (selected.size) void act.remove([...selected])
       },
       run: () => {
-        if (solo) t.runPicture(solo)
+        // The new picture being written is the one in hand, whatever was selected before it.
+        if (t.draftRun.current) t.draftRun.current()
+        else if (solo) t.runPicture(solo)
         // As a click on 全部生成 does: what the first lacks opens in its menu, and its words are asked for. A frame runs
         // the pictures it holds, as its own 生成 button does.
         else

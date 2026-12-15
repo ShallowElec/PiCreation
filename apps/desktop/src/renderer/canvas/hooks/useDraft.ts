@@ -64,6 +64,8 @@ export interface DraftState {
   draft: act.Draft | null
   /** The same, for handlers that run right after a field's blur has changed it, before React renders again. */
   draftRef: RefObject<act.Draft | null>
+  /** What its 生成 button does, which Ctrl+Enter does too; its card sets it while it shows, as only the card knows. */
+  draftRun: RefObject<(() => void) | null>
   /**
    * Selects `ids`. Everything on the canvas selects through this, so that a picture made a moment later does not take
    * the selection back from what was selected meanwhile.
@@ -77,7 +79,14 @@ export interface DraftState {
    * A text gives it its words.
    */
   feedDraft(from: string, role: Socket): void
+  /** Drops the draft, what was typed into it included. */
   cancelDraft(): void
+  /**
+   * Leaves the draft by Escape: one with words typed into it stays as a picture not run, as a press away keeps it, so
+   * Escape loses nothing typed, which undo takes away, and nothing is selected after. One without, whose words if any
+   * are a text's, goes with its lines, as Escape always took a draft back.
+   */
+  leaveDraft(): Promise<void>
   /**
    * Starts a new picture at `at`, or the nearest place there clear of the cards on the canvas, with `inputs`, from a
    * fresh recipe unless given one, feeding the picture `feeds` names once made, and selects nothing.
@@ -116,6 +125,7 @@ export interface DraftState {
 export function useDraft({ store, runs, byId, selection, setSelection, elsewhere, compare, pulse }: Drafting): DraftState {
   const [draft, setDraftState] = useState<act.Draft | null>(null)
   const draftRef = useRef<act.Draft | null>(null)
+  const draftRun = useRef<(() => void) | null>(null)
   const setDraft = useCallback((next: act.Draft | null) => {
     draftRef.current = next
     setDraftState(next)
@@ -278,11 +288,21 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   return {
     draft,
     draftRef,
+    draftRun,
     setSelection: select,
     ghost: draft ? draftRect(draft) : null,
     changeDraft,
     feedDraft,
     cancelDraft: () => setDraft(null),
+    leaveDraft: async () => {
+      // Sends what is still being typed into the draft, which is what decides whether it stays.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      const d = draftRef.current
+      const typed = !!d?.recipe.prompt.trim() && !d.inputs.some((i) => i.role === PROMPT)
+      if (!typed) return setDraft(null)
+      await finishDraft(false)
+      select(NOTHING)
+    },
     startDraft,
     finishDraft,
     picks,

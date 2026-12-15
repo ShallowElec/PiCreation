@@ -81,12 +81,16 @@ function drafting(
     also,
     create = () => undefined,
     cancel = () => undefined,
+    leave = () => undefined,
+    runKey,
   }: {
     recipe?: act.Draft['recipe']
     inputs?: act.Draft['inputs']
     also?: act.ModelPick[]
     create?: () => void
     cancel?: () => void
+    leave?: () => void
+    runKey?: { current: (() => void) | null }
   } = {},
 ) {
   const seen = { draft: null as act.Draft | null, change: (_: (d: act.Draft) => act.Draft) => undefined as void }
@@ -99,7 +103,18 @@ function drafting(
     }))
     seen.draft = draft
     seen.change = setDraft
-    return <DraftCard store={store} draft={draft} rect={{ x: 0, y: 0, w: 320, h: 320 }} change={setDraft} create={create} cancel={cancel} />
+    return (
+      <DraftCard
+        store={store}
+        draft={draft}
+        rect={{ x: 0, y: 0, w: 320, h: 320 }}
+        change={setDraft}
+        create={create}
+        cancel={cancel}
+        leave={leave}
+        runKey={runKey}
+      />
+    )
   }
   return { page: mount(<Drafting />), seen }
 }
@@ -107,15 +122,31 @@ function drafting(
 const NO_MODEL = '未安装：没有能运行的模型'
 
 it.each([
-  ['放弃', (page: ReturnType<typeof mount>) => page.click('放弃 Esc')],
-  ['Esc in its description', (page: ReturnType<typeof mount>) => page.press('描述你想要的画面，回车生成', 'Escape')],
-])('a new picture is dropped by %s', async (_, drop) => {
+  ['放弃 drops it', (page: ReturnType<typeof mount>) => page.click('放弃'), { cancel: 1, leave: 0 }],
+  [
+    'Esc in its description leaves it, as a press away does',
+    (page: ReturnType<typeof mount>) => page.press('描述你想要的画面，回车生成', 'Escape'),
+    { cancel: 0, leave: 1 },
+  ],
+])('on a new picture, %s', async (_, press, called) => {
   const store = firstRun()
   store.set({ backend: reported(true) })
   const cancel = vi.fn()
-  const { page } = drafting(store, { cancel })
-  await drop(page)
-  expect(cancel).toHaveBeenCalledOnce()
+  const leave = vi.fn()
+  const { page } = drafting(store, { cancel, leave })
+  await press(page)
+  expect({ cancel: cancel.mock.calls.length, leave: leave.mock.calls.length }).toEqual(called)
+})
+
+it('a new picture hands the run key what its 生成 button does', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(true) })
+  const create = vi.fn()
+  const runKey = { current: null as (() => void) | null }
+  const { page } = drafting(store, { create, runKey })
+  await page.type('描述你想要的画面，回车生成', '雾中灯塔')
+  runKey.current?.()
+  expect(create).toHaveBeenCalledOnce()
 })
 
 it('Enter in a new picture’s description makes it with what was typed', async () => {
