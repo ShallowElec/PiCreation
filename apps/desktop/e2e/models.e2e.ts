@@ -208,7 +208,7 @@ test('新建图片 in a platform’s model’s details drafts a picture with tha
   }
 })
 
-test('a platform that refused its key keeps its models in the 模型库, which say 需密钥 and lead back to the key', async () => {
+test('a platform that refused its key keeps its models in the 模型库, which say 密钥无效 and lead back to the key', async () => {
   const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
   try {
     const window = await app.firstWindow()
@@ -229,7 +229,7 @@ test('a platform that refused its key keeps its models in the 模型库, which s
     await unfoldPlaces(window, 'click')
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const card = window.getByRole('region', { name: '模型库' }).locator('.model-cell', { hasText: '云端图片' })
-    await expect(card.locator('.ui-status')).toHaveText('需密钥')
+    await expect(card.locator('.ui-status')).toHaveText('密钥无效')
     await card.getByRole('button', { name: '更换密钥' }).click()
     await expect(engines).toBeVisible()
   } finally {

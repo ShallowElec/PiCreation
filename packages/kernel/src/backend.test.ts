@@ -736,22 +736,15 @@ describe('Backends', () => {
       expect(calls.checkKey).toHaveBeenCalledTimes(2)
     })
 
-    it('shows a refused key as not reached once a check of it cannot reach the platform, not as refused still', async () => {
+    it('answers a check that cannot reach the platform as offline, naming it, and still shows a refusal of the key until it is replaced', async () => {
       let answer = () => Promise.reject(new Error(AUTH))
-      const { backends } = setup(() => answer())
+      const { backends, replaceKey } = setup(() => answer())
       await backends.checkKey('cloud', OWNER)
       answer = () => Promise.reject(new Error(OFFLINE))
       expect(await backends.checkKey('cloud', OWNER)).toEqual({ state: 'unknown', reason: UNREACHED, offline: true })
-      expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'unknown', reason: UNREACHED, offline: true })
-    })
-
-    it('still shows a refusal of the key while a check of it says nothing of the key, as an empty account', async () => {
-      let answer = () => Promise.reject(new Error(AUTH))
-      const { backends } = setup(() => answer())
-      await backends.checkKey('cloud', OWNER)
-      answer = () => Promise.reject(new Error('账户余额不足，请充值后重试'))
-      await backends.checkKey('cloud', OWNER)
       expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'invalid', reason: AUTH })
+      replaceKey('sk-second-0123456789')
+      expect(await backends.checkKey('cloud', OWNER)).toEqual({ state: 'unknown', reason: UNREACHED, offline: true })
     })
 
     it('is forgotten once the key is replaced', async () => {
