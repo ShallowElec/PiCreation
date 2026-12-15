@@ -56,6 +56,11 @@ export const documentCalls = {
   }>(),
   cancel: call('run', nodeId).returns(),
   /**
+   * Lets the runs of these pictures go that were held after a restart (`RunState.paused`), those the caller started; on
+   * a server, someone else's stays held, as it spends their money.
+   */
+  continueRuns: call('run', nodeIds).returns(),
+  /**
    * Runs a picture's edit steps that are out of date, in order, up to the step id given or all of them, as one run of
    * that picture; `cancel` stops it. It asks past the budget as `run` does.
    */

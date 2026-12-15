@@ -1,5 +1,5 @@
 import type { Cost } from '@picreation/plugin-api'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { RunState } from './shared/api'
 import type { Fix } from './gpu/fixes'
 import { CLOUD_SLOTS, laneAt, LOCAL_LANE, RunFailure, RunQueue, type Lane, type Run } from './runs'
@@ -59,6 +59,22 @@ describe('RunQueue', () => {
     await settle()
     expect(done).toEqual(['a'])
     expect(ctl.started).toEqual(['a', 'b'])
+  })
+
+  it('starts the runs behind a held run in its lane, and the held run only once it is let go', () => {
+    const { runs, ctl, states } = queue()
+    runs.add('a', ctl.run('a'), LOCAL_LANE, undefined, undefined, true)
+    runs.start(['b'])
+    expect([ctl.started, states().map((s) => [s.node, s.state, s.state === 'queued' && !!s.paused])]).toEqual([
+      ['b'],
+      [
+        ['b', 'running', false],
+        ['a', 'queued', true],
+      ],
+    ])
+    runs.unpause(['a'])
+    ctl.finish('b')
+    return vi.waitUntil(() => ctl.started.includes('a'))
   })
 
   it('starts a cloud run queued behind local runs before the first local run ends', () => {

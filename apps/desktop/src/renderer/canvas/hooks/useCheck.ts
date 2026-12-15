@@ -9,8 +9,8 @@ import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
 import { useStore, type Store } from '../../store'
 import { BLOCKED, stateTip } from '../../ui/labels'
-import { checkStepsOnce, stepChecksKey, useStepChecks } from '../EditLayer'
-import { blockerWords, runStepOf, type RunStep } from '../stepState'
+import { checkStepsOnce, useStepChecks } from '../EditLayer'
+import { blockerWords, runStepOf, stepChecksKey, type RunStep } from '../stepState'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
 export interface ModelCheck {
@@ -131,6 +131,28 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key])
   return result
+}
+
+/**
+ * Checks the edit steps of each picture whose run is in the queue, whether its card is drawn or not, so that the wait
+ * of the runs behind it counts them (`useQueuePlace`). A check that fails adds nothing to a wait: the picture's own
+ * run reports what goes wrong.
+ */
+export function useQueuedStepChecks(store: Store): void {
+  const asked = useStore(store, (s) =>
+    JSON.stringify(
+      [...s.runs.values()].flatMap((r) => {
+        const p = r.state === 'queued' || r.state === 'running' ? readImage(s.doc.nodes[r.node]) : undefined
+        return p?.steps.some((step) => step.on) ? [[r.node, stepChecksKey(p, s.backend)]] : []
+      }),
+    ),
+  )
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      for (const [id, key] of JSON.parse(asked) as [string, string][]) void checkStepsOnce(store, id, key).catch(() => undefined)
+    }, CHECK_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [store, asked])
 }
 
 /** What a picture's run button runs of its edit steps after making it: what they take and cost, and where they stop. */

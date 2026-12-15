@@ -2647,6 +2647,11 @@ body,
   zoom: var(--control, 1);
 }
 
+/* A run the app was closed on did not fail: the row says so on a neutral fill. */
+.focus-reason.interrupted {
+  background: var(--sr-s3);
+}
+
 /*
  * Over a clip, above its play button (14 + 26 px on screen, .focus-play) and its length and scrubber (34 px of world, the
  * length 22 px tall 12 px up), as a card's band is (.card2d-over): this row's px are screen px (--control), so world px

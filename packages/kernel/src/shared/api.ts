@@ -192,9 +192,10 @@ export type RunState =
    * the place it waits its turn at, a remote machine or a cloud platform (`runs.ts`), with how many of its runs go at
    * once; absent for the kernel's machine, which runs one: a run waits only for those of its own lane. `held` says it
    * waits for a run ahead of it, maybe in another lane, to make a picture it reads, so when it starts is not its lane's
-   * to say; the runs behind it in its lane wait with it.
+   * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped and
+   * starts only once the person lets it go (`continueRuns`): it has no place in its lane and holds up no run.
    */
-  | { node: string; state: 'queued'; kind: RunKind; cost?: Cost; lane?: RunLane; held?: true }
+  | { node: string; state: 'queued'; kind: RunKind; cost?: Cost; lane?: RunLane; held?: true; paused?: true }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `step` is, for a run of edit steps, the one under way,
    * counting from 0, of the `count` the run goes through, with `base` when the run made the picture before them, which is

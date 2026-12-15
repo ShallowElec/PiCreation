@@ -30,6 +30,7 @@ const contains = (outer: Rect, inner: Rect) =>
 it.each([
   ['a failed run is', { node: 'n', state: 'failed', kind: 'generate', message: '显存不足' }, 'failed'],
   ['a run the app was closed on is not', { node: 'n', state: 'failed', kind: 'generate', message: '已中断', interrupted: true }, 'idle'],
+  ['a run held after a restart is not', { node: 'n', state: 'queued', kind: 'generate', paused: true }, 'idle'],
 ] as const)('%s marked failed on the map', (_, run, state) => {
   expect(blockState(run, false)).toBe(state)
 })

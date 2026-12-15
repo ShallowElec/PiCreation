@@ -29,7 +29,7 @@ import {
   type TaskRequest,
 } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
-import type { Backends, RunProgress } from './backend'
+import { ModelMissing, type Backends, type RunProgress } from './backend'
 import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
@@ -515,7 +515,10 @@ export class EditSteps implements StepRuns {
         output,
       }
     } catch (error) {
-      return { check: { ...base, blocker: messageOf(error), cause: 'fault', costs: [] }, output }
+      return {
+        check: { ...base, blocker: messageOf(error), cause: error instanceof ModelMissing ? 'missing' : 'fault', costs: [] },
+        output,
+      }
     }
   }
 

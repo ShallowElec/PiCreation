@@ -77,6 +77,7 @@ import {
   LATE,
   madeCount,
   overdue,
+  PAUSED,
   phaseOf,
   type QueuePlace,
   SeedItems,
@@ -90,6 +91,7 @@ import {
 } from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
+import { runLook } from './runLook'
 import { blockerWords, type RunStep } from './stepState'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT } from './hooks/useDraft'
@@ -221,6 +223,13 @@ function RunBadge({
   queue: QueuePlace | null
   count: number
 }) {
+  // Held after a restart, it waits for the person, not for its turn: it has no place in the queue.
+  if (run?.state === 'queued' && run.paused)
+    return (
+      <span className="card2d-state" data-tip={PAUSED}>
+        已暂停
+      </span>
+    )
   // One a platform queues is under way in the app's queue, so it has no place in it.
   if (waiting(run))
     return (
@@ -270,13 +279,18 @@ function RunBadge({
  */
 function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep | undefined; queue: QueuePlace | null }) {
   if (!run || (run.state !== 'queued' && run.state !== 'running' && run.state !== 'failed')) return null
-  const state = waiting(run) ? 'queued' : run.state
+  const look = runLook(run)
+  const state = look === 'running' && waiting(run) ? 'queued' : look
   const said =
     run.state === 'failed'
-      ? `失败：${run.message}`
-      : run.state === 'running' && state !== 'queued'
-        ? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`
-        : `排队中${queue ? `：第 ${queue.position} 位` : ''}`
+      ? run.interrupted
+        ? run.message
+        : `失败：${run.message}`
+      : look === 'paused'
+        ? PAUSED
+        : run.state === 'running' && state !== 'queued'
+          ? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`
+          : `排队中${queue ? `：第 ${queue.position} 位` : ''}`
   return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
 }
 
@@ -352,8 +366,8 @@ interface CardProps {
   also?: ModelPick[] | undefined
 }
 
-/** The state a card's run is in, as a class: a block's bar and a dot's ring take its colour. */
-const runClass = (run: RunState | undefined): string => (run ? ` ${run.state}` : '')
+/** The look of a card's run (`runLook`), as a class: a block's bar and a dot's ring take its colour. */
+const runClass = (run: RunState | undefined): string => (run ? ` ${runLook(run)}` : '')
 
 function PictureCardView(props: CardProps) {
   const {

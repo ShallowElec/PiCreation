@@ -7,11 +7,14 @@ import { runsFree } from '../canvas/RecipeBar'
 import { OWN_MACHINE } from '../labels'
 
 /**
- * What the queue holds, counted by runs, as its panel lists them: a run of several pictures is one, and one waiting is
- * not one being made.
+ * What the queue holds, counted by runs, as its panel lists them: a run of several pictures is one, one waiting is not
+ * one being made, and one held after a restart (`RunState.paused`) waits for the person, not for its turn.
  */
-export const queueText = (running: number, queued: number): string =>
-  [running && `${running} 项生成中`, queued && `${queued} 项排队中`].filter(Boolean).join('，')
+export const queueText = (running: number, queued: number, paused = 0): string =>
+  [running && `${running} 项生成中`, queued && `${queued} 项排队中`, paused && `${paused} 项已暂停`].filter(Boolean).join('，')
+
+/** Whether `run` was held after a restart, to go only once the person lets it (`RunState.paused`). */
+export const isPaused = (run: RunState): boolean => run.state === 'queued' && !!run.paused
 
 /**
  * What the runs still to end of `runs` will cost: the sum of those priced, and 未标价 for any that is not and is not known
@@ -19,7 +22,8 @@ export const queueText = (running: number, queued: number): string =>
  * is known to be, and 无 with none.
  */
 export function comingText(runs: readonly RunState[], nodes: ProjectDocument['nodes'], backend: BackendInfo): string {
-  const going = runs.filter((r) => r.state !== 'failed')
+  // A held run spends nothing until the person lets it go.
+  const going = runs.filter((r) => r.state !== 'failed').filter((r) => !isPaused(r))
   if (!going.length) return '无'
   const costs = sumCosts(going.flatMap((r) => (r.cost ? [r.cost] : [])))
   const unpriced = going.some((r) => !r.cost && !runsFree(backend, [readImage(nodes[r.node])?.recipe?.model ?? '']))
