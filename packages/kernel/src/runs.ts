@@ -161,8 +161,11 @@ interface Failure extends Omit<FailedRun, 'node'> {
   fixes: Fix[]
 }
 
-/** Where one run is: waiting, under way, ended with an error, or over, having made what it made or been cancelled. */
-export type RunPlace = { state: 'queued' | 'running' | 'over' } | { state: 'failed'; message: string }
+/**
+ * Where one run is: waiting, held for the person (`paused`), under way, ended with an error, or over, having made what
+ * it made or been cancelled.
+ */
+export type RunPlace = { state: 'queued'; paused?: true } | { state: 'running' | 'over' } | { state: 'failed'; message: string }
 
 interface Running {
   job: Job
@@ -407,7 +410,8 @@ export class RunQueue {
   /** Where run `seq` of `node`, as `latest` numbered it, is now. */
   where(node: string, seq: number): RunPlace {
     if (this.#runningOf(node)?.job.seq === seq) return { state: 'running' }
-    if (this.#waiting.some((j) => j.node === node && j.seq === seq)) return { state: 'queued' }
+    const waiting = this.#waiting.find((j) => j.node === node && j.seq === seq)
+    if (waiting) return waiting.paused ? { state: 'queued', paused: true } : { state: 'queued' }
     const failed = this.#failed.get(node)
     return failed?.seq === seq ? { state: 'failed', message: failed.message } : { state: 'over' }
   }

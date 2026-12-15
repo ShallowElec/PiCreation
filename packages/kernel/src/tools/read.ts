@@ -114,8 +114,11 @@ function handleOf(doc: ProjectDocument, id: string, handles: Handles): string | 
   return undefined
 }
 
+/** A run held after a restart (`RunState.paused`), for the model, which cannot let it go. */
+export const PAUSED = 'paused after a restart: the person continues or cancels it in the queue'
+
 function state(doc: ProjectDocument, id: string, run: RunState | undefined): string {
-  if (run?.state === 'queued') return 'queued'
+  if (run?.state === 'queued') return run.paused ? PAUSED : 'queued'
   if (run?.state === 'running') return `running ${round(run.progress * 100)}%`
   if (run?.state === 'failed') return `failed: ${excerpt(run.message, 80)}`
   const fresh = freshness(doc, id)
