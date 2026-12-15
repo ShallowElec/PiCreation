@@ -245,6 +245,46 @@ it('a member of a server sees the server’s engines, each with whether it runs,
   }).toEqual({ engine: true, runs: true, server: true, install: false })
 })
 
+it('a member reads each server engine as its owner does, ready ones first, without those the owner has not installed', () => {
+  const store = placeStore({}, [])
+  const engine = (id: string, ready: boolean) => ({
+    id: `${id}@server`,
+    name: id,
+    ownName: id,
+    plugin: id,
+    machine: 'server',
+    ready,
+    offers: {},
+  })
+  store.set({
+    backend: { ...store.state.backend, backends: [engine('diffusers', false), engine('moss', false), engine('sdcpp', true)] },
+    principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'own'] },
+    server: { name: '书房', role: 'member' },
+    serverState: {
+      online: true,
+      view: {
+        gpus: [],
+        busy: false,
+        queued: 0,
+        positions: [],
+        disk: { free: 1, size: 2 },
+        downloads: [],
+        requests: [],
+        waiting: 0,
+        anyone: false,
+        engines: [
+          { id: 'diffusers', state: 'absent' },
+          { id: 'moss', state: 'failed' },
+          { id: 'sdcpp', state: 'ready' },
+        ],
+      },
+    },
+  })
+  const shown = mount(<Engines store={store} />)
+  expect(shown.headings().filter((h) => ['diffusers', 'moss', 'sdcpp'].includes(h))).toEqual(['sdcpp', 'moss'])
+  expect(shown.text()).toContain('未启动')
+})
+
 it('a server’s engine under 服务器引擎 is titled by its own name and lists the runtimes its manifest names', async () => {
   const store = placeStore({ id: 'moss@server', name: 'MOSS（服务器）', ownName: 'MOSS', machine: 'server', ready: true }, [])
   store.set({

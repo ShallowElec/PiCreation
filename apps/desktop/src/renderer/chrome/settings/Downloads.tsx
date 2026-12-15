@@ -3,8 +3,9 @@
  * is, how long it still takes, where it comes from and, for a remote machine's, which machine it goes to, and pauses,
  * resumes, cancels or retries from another source.
  * Above the rows are the speed of all of them and the disk they fill; how downloads reach the network is 网络's, in
- * settings, which a link at the foot opens. A page of a kernel on a server shows the server's downloads, read-only: its
- * owner runs them, and a member's own requests above them, waiting for the owner's approval or declined.
+ * settings, which a link at the foot opens. On a server, its owner's page lists the server's downloads as its own, each
+ * a member asked for naming them; a member's lists their own requests, waiting for the owner's approval or declined,
+ * then the server's downloads, their own with how far, how long and from where, which they may cancel.
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ServerInfo } from '@picreation/kernel/shared/api'
@@ -89,9 +90,9 @@ const partTone = (part: DownloadPart): Tone =>
 
 /**
  * One download: what it is, how far each file is, its figures, and what can be done to it now. `machine` is the remote
- * machine it goes to, as far as the page has heard of it.
+ * machine it goes to, as far as the page has heard of it; `asker` the member of the server it is for, on its owner's page.
  */
-export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: MachineInfo | undefined }) {
+export function DownloadRow({ g, machine, asker }: { g: DownloadGroup; machine?: MachineInfo | undefined; asker?: string | undefined }) {
   const [cancelling, setCancelling] = useState(false)
   const { tone, label } = connecting(g) ? { tone: 'info' as const, label: '连接中' } : STATES[g.state]
   const kind = kindName(g.kind)
@@ -181,6 +182,11 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
             </Stat>
           )}
           {g.machine !== undefined && <Stat label="下载到">{machine ? <MachineChip m={machine} /> : <Chip>远程机器</Chip>}</Stat>}
+          {asker !== undefined && (
+            <Stat label="请求者">
+              <Chip>{asker}</Chip>
+            </Stat>
+          )}
         </div>
         <div className="download-actions">{confirm || actions}</div>
       </Card>
@@ -281,13 +287,16 @@ function doneLabel(done: DownloadGroup[], now: Date): string {
   return done.every((g) => today(g.ended)) ? `今天完成 ${done.length} 个` : `已完成 ${done.length} 个`
 }
 
-/** A download's row, with the remote machine it goes to among `machines`. */
-const rowOf = (g: DownloadGroup, machines: readonly MachineInfo[]) => (
-  <DownloadRow key={g.id} g={g} machine={machines.find((m) => m.id === g.machine)} />
+/** Who each of the server's downloads is for, by its id, as the owner's page names a member's (`ServerDownload.account`). */
+type Askers = ReadonlyMap<string, string>
+
+/** A download's row, with the remote machine it goes to among `machines`, and the member it is for among `askers`. */
+const rowOf = (g: DownloadGroup, machines: readonly MachineInfo[], askers: Askers) => (
+  <DownloadRow key={g.id} g={g} machine={machines.find((m) => m.id === g.machine)} asker={askers.get(g.id)} />
 )
 
 /** The finished downloads, folded into one line until asked for. */
-function Finished({ done, machines }: { done: DownloadGroup[]; machines: readonly MachineInfo[] }) {
+function Finished({ done, machines, askers }: { done: DownloadGroup[]; machines: readonly MachineInfo[]; askers: Askers }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="downloads-done">
@@ -298,15 +307,22 @@ function Finished({ done, machines }: { done: DownloadGroup[]; machines: readonl
           {open ? '收起' : '展开'}
         </button>
       </div>
-      {open && <ul className="downloads">{done.map((g) => rowOf(g, machines))}</ul>}
+      {open && <ul className="downloads">{done.map((g) => rowOf(g, machines, askers))}</ul>}
     </div>
   )
 }
 
-/** One of the server's downloads: what it is, how far, and whose; nothing to do to it here. */
+/**
+ * One of the server's downloads: what it is, how far, and whose. One of the page's person's own says, as the owner's
+ * rows do, how long it has left and where from, or that the owner cancelled it, and may be cancelled.
+ */
 function ServerDownloadRow({ d }: { d: ServerDownload }) {
-  const { tone, label } = STATES[d.state]
+  const [cancelling, setCancelling] = useState(false)
+  const mine = d.mine
+  const byOwner = d.state === 'cancelled' && mine?.cancelledByOwner === true
+  const { tone, label } = byOwner ? { tone: 'neutral' as const, label: '已被所有者取消' } : STATES[d.state]
   const ended = d.state === 'done' || d.state === 'cancelled'
+  const under = d.state === 'running' || d.state === 'verifying'
   return (
     <li>
       <Card className={`download ${d.state}`}>
@@ -331,20 +347,54 @@ function ServerDownloadRow({ d }: { d: ServerDownload }) {
               {bytes(d.received)}
             </Stat>
           )}
-          {d.account && (
+          {mine && !ended && (
+            <Stat label="剩余" mono>
+              {under && mine.etaSeconds !== undefined ? `约 ${timeLeft(mine.etaSeconds)}` : '—'}
+            </Stat>
+          )}
+          {mine && !ended && (
+            <Stat label="速度" mono>
+              {under && mine.bytesPerSecond !== undefined ? `${bytes(mine.bytesPerSecond)}/s` : '—'}
+            </Stat>
+          )}
+          {mine?.source !== undefined && (
+            <Stat label="来源">
+              <Chip icon={<Globe />}>{mine.source}</Chip>
+            </Stat>
+          )}
+          {/* A person's own row names no one: it would be their own name. */}
+          {!mine && d.account && (
             <Stat label="请求者">
               <Chip>{d.account}</Chip>
             </Stat>
           )}
         </div>
+        {mine && !ended && (
+          <div className="download-actions">
+            {cancelling ? (
+              <>
+                <button className="pill danger" onClick={() => void act.downloads.cancel(d.id).then(() => setCancelling(false))}>
+                  取消下载
+                </button>
+                <button className="pill" onClick={() => setCancelling(false)}>
+                  继续下载
+                </button>
+              </>
+            ) : (
+              <IconButton label="取消" onClick={() => setCancelling(true)}>
+                <Close size={16} />
+              </IconButton>
+            )}
+          </div>
+        )}
       </Card>
     </li>
   )
 }
 
 /**
- * The downloads the page's person asked the server's owner for: waiting for approval, or declined, which the server
- * keeps showing for a week. One approved is among the server's downloads.
+ * The downloads the page's person asked the server's owner for: waiting for approval, which they may withdraw, or
+ * declined, which the server keeps showing for a week unless they clear it. One approved is among the server's downloads.
  */
 function Requested({ server, account }: { server: ServerInfo; account: string | undefined }) {
   const mine = (server.view?.requests ?? []).filter((r) => r.account.id === account)
@@ -369,6 +419,17 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
                   </Stat>
                 )}
               </div>
+              <div className="download-actions">
+                {r.declinedAt === undefined ? (
+                  <button className="pill" onClick={() => void act.downloads.cancel(r.id)}>
+                    撤回请求
+                  </button>
+                ) : (
+                  <IconButton label="清除" onClick={() => void act.downloads.cancel(r.id)}>
+                    <Close size={16} />
+                  </IconButton>
+                )}
+              </div>
             </Card>
           </li>
         ))}
@@ -377,17 +438,22 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
   )
 }
 
-/** The server's downloads, as everyone using it sees them. */
+/**
+ * The server's downloads, as a member sees them: everyone's under way or done, and of their own, one the owner cancelled
+ * too, which would otherwise vanish with no word why. One they cancelled themselves is gone, as on the owner's page.
+ */
 function ServerDownloads({ server }: { server: ServerInfo }) {
-  const listed = (server.view?.downloads ?? []).filter((d) => d.state !== 'cancelled').sort((a, b) => RANK[a.state] - RANK[b.state])
+  const listed = (server.view?.downloads ?? [])
+    .filter((d) => d.state !== 'cancelled' || d.mine?.cancelledByOwner)
+    .sort((a, b) => RANK[a.state] - RANK[b.state])
   return (
     <section className="downloads-queue" aria-label="服务器的下载">
       {listed.length === 0 ? (
         <p className="quiet">服务器上没有下载任务</p>
       ) : (
         <ul className="downloads">
-          {listed.map((d, i) => (
-            <ServerDownloadRow key={i} d={d} />
+          {listed.map((d) => (
+            <ServerDownloadRow key={d.id} d={d} />
           ))}
         </ul>
       )}
@@ -421,9 +487,13 @@ export function DownloadList({ store }: { store: Store }) {
         <ServerDownloads server={server} />
       </>
     )
+  // The owner's page lists the server's downloads as its own, being the worker's (`serverAdmin.ts`): only whose they are
+  // comes from the server's view, which lists the same downloads again.
+  const askers: Askers = new Map(
+    (server?.view?.downloads ?? []).flatMap((d) => (d.account === undefined ? [] : [[d.id, d.account] as const])),
+  )
   return (
     <>
-      {server && <ServerDownloads server={server} />}
       {/* Each download is a card of its own, so the queue sits on the page rather than in a group's card. */}
       <section className="downloads-queue" aria-label="下载队列">
         {listed.length > 0 && (
@@ -439,8 +509,8 @@ export function DownloadList({ store }: { store: Store }) {
           </Empty>
         ) : (
           <>
-            <ul className="downloads">{rows.map((g) => rowOf(g, machines))}</ul>
-            {done.length > 0 && <Finished done={done} machines={machines} />}
+            <ul className="downloads">{rows.map((g) => rowOf(g, machines, askers))}</ul>
+            {done.length > 0 && <Finished done={done} machines={machines} askers={askers} />}
           </>
         )}
       </section>

@@ -396,17 +396,49 @@ it('tells a kernel client in the server’s view whether a download of theirs st
   }
 })
 
-it('shows a kernel client the server’s downloads and whose they are, never where from or with which login', async () => {
-  const a = await kernelClient(['alice'])
+it('shows a kernel client the server’s downloads and whose they are, where from only to the asker, and never with which login', async () => {
+  const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
   const urls = ['http://user:secret@127.0.0.1:1/asked.safetensors?token=secret']
   const headers = { 'http://127.0.0.1:1': { authorization: 'Bearer secret' } }
   await call(TOKEN, 'downloadsAnyone', true)
   try {
     const id = await call<string>(a, 'downloadsStart', { ...DOWNLOAD, urls, headers }, ALICE)
-    const { view } = await call<ServerState>(a, 'serverState')
-    expect(view.downloads).toContainEqual(expect.objectContaining({ name: 'asked', account: '甲' }))
-    expect(JSON.stringify(view)).not.toMatch(/secret|127\.0\.0\.1/)
+    const [mine, theirs] = await Promise.all([call<ServerState>(a, 'serverState'), call<ServerState>(b, 'serverState')])
+    expect(theirs.view.downloads).toContainEqual(expect.objectContaining({ id, name: 'asked', account: '甲' }))
+    expect(JSON.stringify(theirs.view)).not.toMatch(/secret|127\.0\.0\.1|"mine"/)
+    expect(mine.view.downloads.find((d) => d.id === id)?.mine).toMatchObject({ account: 'alice' })
+    expect(JSON.stringify(mine.view)).not.toContain('secret')
     await call(a, 'cancelDownload', id)
+  } finally {
+    await call(TOKEN, 'downloadsAnyone', false)
+  }
+})
+
+it('tells the asker that the admin cancelled their download, and names no one on the owner’s own', async () => {
+  const a = await kernelClient(['alice'])
+  await call(TOKEN, 'downloadsAnyone', true)
+  try {
+    // A file of its own: one another test left queued would go on for that test's asker once this one is cancelled.
+    const wanted = { ...DOWNLOAD, urls: ['http://127.0.0.1:1/stopped.safetensors'], file: 'stopped.safetensors', name: 'stopped' }
+    const id = await call<string>(a, 'downloadsStart', wanted, ALICE)
+    await call(TOKEN, 'cancelDownload', id)
+    // One under way ends once its transfer stops.
+    await vi.waitFor(async () =>
+      expect((await call<ServerState>(a, 'serverState')).view.downloads.find((d) => d.id === id)).toMatchObject({
+        state: 'cancelled',
+        mine: { cancelledByOwner: true },
+      }),
+    )
+    const owners = await call<string>(TOKEN, 'downloadsStart', {
+      ...DOWNLOAD,
+      urls: ['http://127.0.0.1:1/owners.safetensors'],
+      file: 'owners.safetensors',
+      name: 'owners',
+    })
+    const { view } = await call<ServerState>(a, 'serverState')
+    expect(view.downloads.find((d) => d.id === owners)).toMatchObject({ name: 'owners' })
+    expect(view.downloads.find((d) => d.id === owners)?.account).toBeUndefined()
+    await call(TOKEN, 'cancelDownload', owners)
   } finally {
     await call(TOKEN, 'downloadsAnyone', false)
   }
@@ -455,6 +487,15 @@ it('lets only the account that asked for a download cancel its request', async (
   await expect(call(b, 'cancelDownload', id)).rejects.toMatchObject({ code: 'not-found' })
   await call(a, 'cancelDownload', id)
   expect(await call(TOKEN, 'downloadsRequested')).toEqual([])
+})
+
+it('lets only the account that asked for a download clear its request once the admin declined it', async () => {
+  const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
+  const id = await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)
+  await call(TOKEN, 'downloadsDecline', id)
+  await expect(call(b, 'cancelDownload', id)).rejects.toMatchObject({ code: 'not-found' })
+  await call(a, 'cancelDownload', id)
+  expect((await call<ServerState>(a, 'serverState')).view.requests.map((r) => r.id)).not.toContain(id)
 })
 
 it('starts a requested file that may run code only when the admin approves it knowing so', async () => {
@@ -1065,6 +1106,29 @@ it('gives a page that may only look the server’s state and not the downloads o
 /** A page of the server's owner, and one of a member, as the gateway names them to a kernel on the server. */
 const OWNER_PAGE: Principal = { id: 'o', name: '主', kind: 'person', scopes: [...ROLES.owner], account: 'o', createdAt: 0, expiresAt: null }
 const MEMBER_PAGE: Principal = { ...OWNER_PAGE, id: 'm', name: '成员', scopes: [...ROLES.member], account: 'm' }
+
+it('lets a member withdraw their own download request from their page, and no one else on the same project’s kernel', async () => {
+  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const token = await kernelClient(['m', 'n'])
+  const kernel = await createKernel({
+    dataDir: join(other, 'data'),
+    projectsDir: join(other, 'projects'),
+    version: '1.2.3',
+    principalHeader: true,
+    clientOf: { url: base, token },
+  })
+  const sharedWith: Principal = { ...MEMBER_PAGE, id: 'n', name: '乙', account: 'n' }
+  try {
+    const id = await call<string>(token, 'downloadsStart', DOWNLOAD, { id: 'm', name: '成员' })
+    await vi.waitFor(async () => expect((await kernel.session()).serverState?.view?.requests.map((r) => r.id)).toEqual([id]))
+    await expect(kernel.dispatch('cancelDownload', [id], { principal: sharedWith })).rejects.toMatchObject({ code: 'not-found' })
+    await kernel.dispatch('cancelDownload', [id], { principal: MEMBER_PAGE })
+    expect(await call(TOKEN, 'downloadsRequested')).toEqual([])
+  } finally {
+    await kernel.close()
+    await rm(other, { recursive: true, force: true })
+  }
+})
 
 /**
  * Plugin `id` at `version` packed as an archive, with a choice setting `quality` of `low` or `high`, what `more`

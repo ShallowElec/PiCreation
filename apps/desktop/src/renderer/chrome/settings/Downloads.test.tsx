@@ -1,5 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import type { ServerDownload, ServerRequest } from '@picreation/kernel/shared/calls/worker'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
@@ -158,22 +159,86 @@ it('with nothing downloading, says what the tab is for and leads to the recommen
   expect(store.state.place).toEqual(OFFERED)
 })
 
-it('on a server, shows a member the server’s downloads with how far each is and whose, and nothing to do to them', () => {
-  const server = {
-    online: true,
-    view: {
-      gpus: [],
-      busy: false,
-      queued: 0,
-      positions: [],
-      disk: { free: 1, size: 2 },
-      downloads: [{ name: 'flux.safetensors', size: 4e9, received: 1e9, state: 'running', account: '甲' }],
-    },
+/** The 下载 tab on a server whose view lists `downloads` and `requests`, for a page of `account`, its owner's with `admin`. */
+function onServer({
+  downloads = [],
+  requests = [],
+  account = 'm',
+  admin = false,
+  own = [],
+}: {
+  downloads?: ServerDownload[]
+  requests?: ServerRequest[]
+  account?: string
+  admin?: boolean
+  own?: DownloadGroup[]
+}) {
+  const view = {
+    gpus: [],
+    busy: false,
+    queued: 0,
+    positions: [],
+    disk: { free: 1, size: 2 },
+    downloads,
+    requests,
+    waiting: 0,
+    anyone: false,
   }
-  const session = { runs: [], downloads: { downloads: [] }, principal: { scopes: ['view', 'own'] }, serverState: server }
-  const page = mount(<DownloadList store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const session = {
+    runs: [],
+    downloads: { downloads: own },
+    principal: { scopes: admin ? ['view', 'own', 'admin'] : ['view', 'own'], account },
+    serverState: { online: true, view },
+  }
+  return mount(<DownloadList store={new Store(session as unknown as Session, { state: 'idle' })} />)
+}
+
+it('on a server, shows a member the server’s downloads with how far each is and whose, and nothing to do to another’s', () => {
+  const page = onServer({ downloads: [{ id: 'd', name: 'flux.safetensors', size: 4e9, received: 1e9, state: 'running', account: '甲' }] })
   for (const word of ['flux.safetensors', '1.0 / 4.0 GB', '甲']) expect(page.text()).toContain(word)
   expect(page.said()).toEqual([])
+})
+
+it('shows a member their own approved download as the owner sees it, with no 请求者, and cancels it', async () => {
+  const cancel = vi.spyOn(act.downloads, 'cancel').mockResolvedValue(undefined)
+  const mine = { account: 'm', bytesPerSecond: 5.6e7, etaSeconds: 130, source: 'hf-mirror' }
+  const page = onServer({ downloads: [{ id: 'r1', name: 'flux', size: 4e9, received: 1e9, state: 'running', account: '小林', mine }] })
+  expect(['2 分 10 秒', '56 MB/s', 'hf-mirror'].map((word) => page.text().includes(word))).toEqual([true, true, true])
+  expect(page.text()).not.toContain('请求者')
+  await page.click('取消')
+  await page.click('取消下载')
+  expect(cancel).toHaveBeenCalledWith('r1')
+})
+
+it('tells a member the owner cancelled their download, rather than dropping its row', () => {
+  const mine = { account: 'm', cancelledByOwner: true as const }
+  const page = onServer({ downloads: [{ id: 'r1', name: 'flux', size: 4e9, received: 1e9, state: 'cancelled', mine }] })
+  expect(page.text()).toContain('已被所有者取消')
+})
+
+it.each([
+  ['withdraws a request still waiting', undefined, '撤回请求'],
+  ['clears a declined request', 1, '清除'],
+])('on a server, a member %s of theirs', async (_, declinedAt, button) => {
+  const cancel = vi.spyOn(act.downloads, 'cancel').mockResolvedValue(undefined)
+  const request = { id: 'q1', account: { id: 'm', name: '小林' }, name: 'flux', at: 0, pickle: false }
+  const page = onServer({ requests: [{ ...request, ...(declinedAt === undefined ? {} : { declinedAt }) }] })
+  await page.click(button)
+  expect(cancel).toHaveBeenCalledWith('q1')
+})
+
+it('lists each of the server’s downloads once on its owner’s page, naming the member a download is for and not the owner', () => {
+  const page = onServer({
+    admin: true,
+    account: 'o',
+    own: [download('running', { id: 'a', name: '小林的' }), download('running', { id: 'b', name: '我的' })],
+    downloads: [
+      { id: 'a', name: '小林的', size: 4e9, received: 1e9, state: 'running', account: '小林' },
+      { id: 'b', name: '我的', size: 4e9, received: 1e9, state: 'running' },
+    ],
+  })
+  expect([page.text().split('小林的').length - 1, page.text().split('我的').length - 1]).toEqual([1, 1])
+  expect(page.text().split('请求者').length - 1).toBe(1)
 })
 
 it('the disk bar says what each part fills and how big the disk is', async () => {

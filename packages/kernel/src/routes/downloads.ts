@@ -1,6 +1,7 @@
 import type { StatsFs } from 'node:fs'
 import { statfs } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { refusal, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import type { downloadsCalls } from '../shared/calls/downloads'
 import type { NetSettings } from '../shared/models'
@@ -27,17 +28,23 @@ async function diskOf(path: string): Promise<StatsFs> {
 }
 
 export function downloadsRoutes(parts: KernelParts): Handlers<typeof downloadsCalls> {
-  const { queue, library, prefs, emit, net, network, machines } = parts
+  const { queue, library, prefs, emit, net, network, machines, serverCancel } = parts
   /** Call `call` on download `id`: by the worker of the remote machine that has it, else by `here`, on this machine's queue. */
   const on =
     (call: Parameters<typeof machines.forward>[0], here: (id: string) => void | Promise<void>) =>
     async (id: string): Promise<void> => {
       if (!(await machines.forward(call, id))) await here(id)
     }
+  const cancel = on('cancelDownload', (id) => queue.cancel(id))
   return {
     pauseDownload: on('pauseDownload', (id) => queue.pause(id)),
     resumeDownload: on('resumeDownload', (id) => queue.resume(id)),
-    cancelDownload: on('cancelDownload', (id) => queue.cancel(id)),
+    async cancelDownload(id, ctx) {
+      // On a server, a person who does not manage it cancels only their own, which is on the worker; the rest is the owner's.
+      if (serverCancel && refusal(ctx.principal, 'admin')) return serverCancel(id, ctx.principal)
+      requireScope(ctx.principal, 'admin')
+      return cancel(id)
+    },
     downloadFirst: on('downloadFirst', (id) => queue.first(id)),
     async libraryDisk() {
       const { bavail, blocks, bsize } = await diskOf(library.dir)

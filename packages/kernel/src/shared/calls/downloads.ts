@@ -8,8 +8,11 @@ export const downloadsCalls = {
   pauseDownload: call('admin', z.string()).returns(),
   /** Queues a paused or failed download again; a failed file is tried from another source when there is one. */
   resumeDownload: call('admin', z.string()).returns(),
-  /** Stops a download and deletes what it had. */
-  cancelDownload: call('admin', z.string()).returns(),
+  /**
+   * Stops a download and deletes what it had. `admin`; on a kernel that runs on a server's worker, `own` may cancel the
+   * person's own download there, or drop their request of one, waiting or declined (`serverCancel`).
+   */
+  cancelDownload: call(['admin', 'own'], z.string()).returns(),
   /** Moves a queued download to the front of the line. */
   downloadFirst: call('admin', z.string()).returns(),
   /** The bytes free and in all on the disk of the model library's folder. */
