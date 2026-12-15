@@ -120,7 +120,7 @@ const high = { x: 0, y: 0, w: 320, h: 240 }
 /** A wire running back from `from` into `b`'s reference port, routed round the cards at its ends and `others`. */
 const backFrom = (from: Rect, below = 40, others: Rect[] = []) => {
   const ends = [drawnOf(from), drawnOf(b.rect, below)] as const
-  return { ends, wire: wireBetween(from, b.rect, 'reference', { ends: () => ends, cardsIn: () => others }) }
+  return { ends, wire: wireBetween(from, b.rect, 'reference', { ends: () => ends, cardsIn: () => others, framesIn: () => [] }) }
 }
 
 const backward: [string, Rect, number][] = [
@@ -149,6 +149,30 @@ it('a wire running back goes round a card that stands between its ends', () => {
   expect(pointsOf(wire).filter((p) => inside(p, between))).toEqual([])
 })
 
+it('a wire running back past a frame it does not go into goes round the frame, not between its cards', () => {
+  // A text below and right of a grid feeds a picture left of the grid's top: the gap between them is the grid's.
+  const grid = { x: 800, y: -40, w: 900, h: 600 }
+  const cell = drawnOf({ x: 1100, y: 300, w: 240, h: 160 })
+  const from = { x: 1300, y: 700, w: 320, h: 80 }
+  const ends = [drawnOf(from), drawnOf(b.rect)] as const
+  const wire = wireBetween(from, b.rect, 'prompt', { ends: () => ends, cardsIn: () => [...ends, cell], framesIn: () => [grid] })
+  expect(pointsOf(wire).filter((p) => inside(p, grid) || inside(p, cell))).toEqual([])
+})
+
+it('two wires running back into different ports of one card, from cards that stand level, turn on lines of their own', () => {
+  const legs = (['init', 'prompt'] as const).map((role, i) => {
+    const from = { x: 900 + i * 400, y: 600, w: 320, h: 240 }
+    const ends = [drawnOf(from), drawnOf(b.rect)] as const
+    const wire = wireBetween(from, b.rect, role, { ends: () => ends, cardsIn: () => ends, framesIn: () => [] })
+    // Where it crosses, its longest level stretch, and where it comes down to its port, its leftmost upright one.
+    const level = wire.filter((c) => c[0].y === c[3].y).sort((p, q) => Math.abs(q[3].x - q[0].x) - Math.abs(p[3].x - p[0].x))
+    const upright = wire.filter((c) => c[0].x === c[3].x && c[0].y !== c[3].y)
+    return { across: level[0]![0].y, down: Math.min(...upright.map((c) => c[0].x)) }
+  })
+  expect(legs[0]!.across).not.toBe(legs[1]!.across)
+  expect(legs[0]!.down).not.toBe(legs[1]!.down)
+})
+
 it('a wire running back from a card that reaches left past the port it feeds keeps off that card’s own ports', () => {
   const from = { x: 340, y: 400, w: 320, h: 240 }
   const ports = (['reference', 'init', 'control', 'prompt'] as const).map((role) => {
@@ -163,14 +187,18 @@ it('a wire running forward goes round a card on the straight way between its end
   const from = { x: -800, y: 0, w: 320, h: 240 }
   const between = drawnOf({ x: -200, y: 0, w: 320, h: 240 })
   const ends = [drawnOf(from), drawnOf(b.rect)]
-  const wire = wireBetween(from, b.rect, 'reference', { ends: () => [ends[0]!, ends[1]!], cardsIn: () => [...ends, between] })
+  const wire = wireBetween(from, b.rect, 'reference', {
+    ends: () => [ends[0]!, ends[1]!],
+    cardsIn: () => [...ends, between],
+    framesIn: () => [],
+  })
   expect(pointsOf(wire).filter((p) => [between, ...ends].some((r) => inside(p, r)))).toEqual([])
 })
 
 it('a wire running forward runs as an S, without measuring the cards', () => {
   const from = { x: -500, y: 40, w: 320, h: 240 }
   const ends = vi.fn(() => [from, b.rect] as const)
-  expect([wireBetween(from, b.rect, 'reference', { ends, cardsIn: () => [] }), ends.mock.calls.length]).toEqual([
+  expect([wireBetween(from, b.rect, 'reference', { ends, cardsIn: () => [], framesIn: () => [] }), ends.mock.calls.length]).toEqual([
     [wireCurve(outputPort(from), inputPort(b.rect, 'reference'))],
     0,
   ])
@@ -197,6 +225,7 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
     rectOf: (id) => rects[id] ?? null,
     boxOf: (id) => rects[id] ?? null,
     cardsIn: () => Object.values(rects),
+    framesIn: () => [],
     grids: new Map(),
     selected: new Set(),
     wire: null,

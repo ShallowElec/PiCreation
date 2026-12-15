@@ -256,6 +256,21 @@ it.each([
   expect({ clicked: ports, sent: execute.mock.calls.map(([r]) => [r.command, r.args]) }).toEqual({ clicked, sent })
 })
 
+it.each([
+  ['let go without moving leaves it alone selected', 0, [['a']]],
+  ['dragged keeps the whole selection, which it moves', 40, []],
+])('a press on one card of a wider selection %s', (_, to, after) => {
+  const two = new Set(['a', 'b'])
+  const scene = { items: [], cards: [], frames: [], hidden: new Map(), index: { query: () => [] }, selected: two }
+  const { said, send } = canvas(() => [], 'select', {
+    scene: { ...scene, byId: new Map(), cardById: new Map(), frameById: new Map(), membersOfFrame: () => [] } as unknown as Scene,
+  })
+  send('onPointerDown', 40, 10, 0, 0, { '[data-node]': 'a' })
+  send('onPointerMove', 40 + to, 10, 0, 10)
+  send('onPointerUp', 40 + to, 10, 0, 20)
+  expect(said.selections.slice(1).map((ids) => [...ids])).toEqual(after)
+})
+
 describe('a frame’s name, its handle', () => {
   const frame = { frameById: new Map([['f', {}]]), membersOfFrame: () => [] }
   const scene = { items: [], cards: [], frames: [], hidden: new Map(), index: { query: () => [] }, selected: NOTHING, ...frame }

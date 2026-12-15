@@ -131,6 +131,15 @@ it('the menu of what a card lacks, opened by its run button near the inspector, 
   expect({ run: meets(drawn, run), inspector: meets(drawn, inspector) }).toEqual({ run: false, inspector: false })
 })
 
+it('the menu of what a card lacks, opened from its 缺 1 项 at the card’s right, stays over that card, off the next one', () => {
+  // A card 95–380 wide with its 缺 1 项 at its right, the next card from x 482, and the menu of one model's two ways.
+  const chip = box(322, 668, 365, 686)
+  const next = box(482, 570, 710, 830)
+  const menu = { width: 280, height: 64 }
+  const at = offRun(chip, box(95, 340, 380, 730), menu, { width: 1260, height: 971 })
+  expect({ x: at.x, clear: at.x + menu.width <= next.left }).toEqual({ x: 100, clear: true })
+})
+
 it('a wide chip on a card opens its menu clear of the inspector beside the card', async () => {
   // A card selected in a window 1600 × 900 whose inspector starts at x 1260, with its 运行于 chip in its control row.
   const rect = (left: number, top: number, right: number, bottom: number) => ({

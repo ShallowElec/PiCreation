@@ -14,8 +14,11 @@ const { onWindow } = vi.hoisted(() => {
   })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('Element', class {})
-  // An element says its tips go beside it where it is marked `beside`, as the rail and all in it do.
-  vi.stubGlobal('getComputedStyle', (element: { beside?: boolean }) => ({ getPropertyValue: () => (element.beside ? 'right' : '') }))
+  // An element says its tips go beside it where it is marked `beside`, as the rail and all in it do, and below it where
+  // it is marked `under`.
+  vi.stubGlobal('getComputedStyle', (element: { beside?: boolean; under?: boolean }) => ({
+    getPropertyValue: () => (element.beside ? 'right' : element.under ? 'below' : ''),
+  }))
   return { onWindow }
 })
 
@@ -79,6 +82,17 @@ it.each([
   const page = mount(<Tips />)
   await page.tell('focusin', { target: control('需桌面版：在桌面应用里打开', visible) })
   expect(page.text().includes('需桌面版：在桌面应用里打开')).toBe(shown)
+})
+
+it.each([
+  ['above it', false, 'auto'],
+  ['below it where its styles say so, as on a card’s last row of controls', true, '432px'],
+])('a control’s tip goes %s', async (_, under, top) => {
+  const page = mount(<Tips />)
+  const count = Object.assign(control('数量', true), { under })
+  Object.assign(count, { closest: () => count })
+  await page.tell('focusin', { target: count })
+  expect(page.styleOf('tip')?.top).toBe(top)
 })
 
 it('Escape takes away the tip the keyboard brought up', async () => {

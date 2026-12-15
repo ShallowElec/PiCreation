@@ -653,9 +653,12 @@ function inputSize(
   return checks.get(before.at(-1)?.step.id ?? '')?.output ?? null
 }
 
-/** Why the first of steps `links` that cannot run yet (`checks`) cannot, as a run's button says it; undefined when all can. */
-function blockedBy(links: readonly Link[], checks: ReadonlyMap<string, StepCheck>): string | undefined {
-  return links.map((l) => blockerWords(checks.get(l.step.id))?.tip).find((b) => b !== undefined)
+/**
+ * Why the first of steps `links` that cannot run yet (`checks`) cannot, as a run's button says it, its state's word and
+ * its tip; undefined when all can.
+ */
+function blockedBy(links: readonly Link[], checks: ReadonlyMap<string, StepCheck>): { word: string; tip: string } | undefined {
+  return links.map((l) => blockerWords(checks.get(l.step.id))).find((b) => b !== undefined)
 }
 
 /**
@@ -1100,7 +1103,7 @@ function StepPanel({
   /** The size of the picture the step reads (`inputSize`). */
   input: StepInputSize | null
   /** Why 运行到这一步 cannot run, when it is offered (`runTo`). */
-  runTo: { blocked?: string } | undefined
+  runTo: { blocked?: { word: string; tip: string } } | undefined
   /** The picture's run, while it is on this step. */
   running: RunState | undefined
   /** The picture's run comes to this step after the one it is on (`queuedSteps`). */
@@ -1228,28 +1231,41 @@ function StepPanel({
           </>
         ) : (
           <span className={`bar-status${bad ? ' bad' : settled ? ' settled' : ''}`}>
-            {tool?.text ?? failed ?? blocker ?? (queued ? '排队中' : stepWord(link))}
+            {keepEnd(tool?.text ?? failed ?? blocker ?? (queued ? '排队中' : stepWord(link)))}
           </span>
         )}
         {/*
          * The timeline's run button runs every step that waits; this one stops after this step, as a cloud step costs.
-         * Greyed with aria-disabled, as disabled would keep its tip, which says what to set, from the pointer; and as a
-         * click on it may itself send what it lacked (runUpTo).
+         * Greyed with aria-disabled and its state's badge, as an unavailable control is drawn (`Unavailable`), as
+         * disabled would keep its tip, which says what to set, from the pointer; and as a click on it may itself send
+         * what it lacked (runUpTo).
          */}
         {runTo && (
           <button
-            className="chip"
+            className={`chip${runTo.blocked ? ' unavailable' : ''}`}
+            aria-label="运行到这一步"
             aria-disabled={runTo.blocked === undefined ? undefined : 'true'}
-            {...(runTo.blocked === undefined ? {} : { 'data-tip': runTo.blocked })}
+            {...(runTo.blocked === undefined ? {} : { 'data-tip': runTo.blocked.tip, 'aria-description': runTo.blocked.tip })}
             onClick={() => void runUpTo(store, id, step.id, runTo.blocked !== undefined, sending.current).catch(act.failed)}
           >
             运行到这一步
+            {runTo.blocked && (
+              <span className="unavailable-badge" aria-hidden="true">
+                <span className="unavailable-word">{runTo.blocked.word}</span>
+              </span>
+            )}
           </button>
         )}
       </div>
     </div>
   )
 }
+
+/**
+ * Text whose last two words stay on one line with the word before them: a reason that wraps, 「显存不足：重绘区域
+ * 2400×1728 超过 4 MP」, never leaves 「4 MP」 alone on its last line, as `text-wrap: pretty` alone still did.
+ */
+const keepEnd = (text: string): string => text.replace(/ (\S+) (\S+)$/, '\u00a0$1\u00a0$2')
 
 /** The variants the step's last run made, to choose the one it shows: click one, or ←/→ while the strip or the panel itself has the focus. */
 function VariantStrip({

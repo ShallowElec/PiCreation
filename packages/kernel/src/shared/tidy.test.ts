@@ -165,8 +165,27 @@ describe('tidyMoves', () => {
     expect(intersects(grown, cardFootprint(cardRect(after.b!)))).toBe(false)
   })
 
-  it('refuses to tidy a selection into a frame it is not in', () => {
+  it('tidies a selection that would land in a frame it is not in clear of that frame instead', () => {
     const doc = docOf({ a: [0, 0], b: [0, 400], c: [0, 800] }, { f: [300, 0, 400, 300] })
-    expect(tidyMoves(doc, { ids: ['a', 'b', 'c'] })).toBeNull()
+    const moves = tidyMoves(doc, { ids: ['a', 'b', 'c'] })
+    const after = applied(doc, moves!)
+    const frame = { x: 300, y: 0, w: 400, h: 300 }
+    expect(['a', 'b', 'c'].filter((id) => intersects(cardFootprint(cardRect(after.nodes[id]!)), frame))).toEqual([])
+    expect(groups(after, ['f'])).toEqual([[]])
+  })
+
+  it.each([
+    ['lying over a frame’s corner moves clear of it, keeping out of it', [-150, 350], 'moved'],
+    ['clear of everything stays, as already tidy', [-600, 0], 'stays'],
+  ] as const)('one selected card %s', (_, [x, y], outcome) => {
+    const doc = docOf({ teapot: [x, y], cell: [40, 40] }, { grid: [0, 0, 600, 400] })
+    const moves = tidyMoves(doc, { ids: ['teapot'] })!
+    const after = applied(doc, moves)
+    const others = [{ x: 0, y: 0, w: 600, h: 400 }, cardFootprint(cardRect(doc.nodes.cell!))]
+    expect({
+      outcome: moves.length ? 'moved' : 'stays',
+      over: others.some((o) => intersects(cardFootprint(cardRect(after.nodes.teapot!)), o)),
+      groups: groups(after, ['grid']),
+    }).toEqual({ outcome, over: false, groups: [['cell']] })
   })
 })

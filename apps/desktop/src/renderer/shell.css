@@ -1000,6 +1000,25 @@ a.link {
   text-decoration: underline;
 }
 
+/*
+ * The menu of what a recipe lacks keeps to about a card's width, so above a card's controls it covers that card alone
+ * (controls.tsx offRun): each thing it lacks over the ways that get it, and a long model name wraps.
+ */
+.menu.lacks {
+  max-width: min(300px, calc(100vw - 28px));
+}
+
+.menu.lacks .need-row {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  white-space: normal;
+}
+
+.menu.lacks .need-row > span:first-child {
+  overflow-wrap: anywhere;
+}
+
 /* Several ways side by side: the remote machines a model runs on, or a way greyed out beside the one that makes it work.
    Where they do not fit on one line, a way goes whole to the next: a way broken in two reads as two. */
 .need-ways {
@@ -5839,6 +5858,11 @@ input.frame-name {
   gap: 8px;
 }
 
+/* An extension's presets put their tips under them: above, a greyed preset's why would cover the 下 field. */
+.pad-presets {
+  --tip-side: below;
+}
+
 /* A field's name with a chip at its end, such as a crop's 比例 and 重置. */
 .step-field-head {
   display: flex;
@@ -5932,8 +5956,9 @@ input.frame-name {
 }
 
 /*
- * A reason that wraps keeps its last words with the rest, never a lone unit such as 「MP」 on a line of its own; filled
- * line by line, not balanced, which broke 「显存不足：」 off on a line of its own.
+ * A reason that wraps keeps its last words with the rest, never a lone unit such as 「MP」 on a line of its own, which
+ * its last three words joined by no-break spaces also keep (EditLayer.tsx keepEnd); filled line by line, not balanced,
+ * which broke 「显存不足：」 off on a line of its own.
  */
 .step-foot .bar-status {
   text-wrap: pretty;
@@ -7435,6 +7460,13 @@ button.first-run-row {
 .pill.primary:hover:not(:disabled, .unavailable) {
   background: var(--sr-star);
   box-shadow: 0 0 34px oklch(0.975 0.014 85 / 0.55);
+}
+
+/* One that cannot be pressed does not call for the click: faded, its star fill and glow would still read as lit. */
+.pill.primary:disabled {
+  background: var(--sr-s2);
+  color: var(--sr-t3);
+  box-shadow: none;
 }
 
 /* ---- getting pictures out: the export, contact sheet and share card ---- */

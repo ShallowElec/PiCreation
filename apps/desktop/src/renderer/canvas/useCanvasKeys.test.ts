@@ -46,9 +46,20 @@ it('Ctrl+Enter on a selected frame runs the pictures it holds, as its 生成 but
     frameById: new Map([['f', {}]]),
     membersOfFrame: (id: string) => (id === 'f' ? ['a', 'b'] : []),
   }
-  const { handlers } = keyHandlers({ store, scene } as unknown as Parameters<typeof keyHandlers>[0])
+  const { handlers } = keyHandlers({ store, scene, draftRun: { current: null } } as unknown as Parameters<typeof keyHandlers>[0])
   handlers.run({} as KeyboardEvent)
   expect(vi.mocked(runAll).mock.calls.map(([, ids]) => ids)).toEqual([['a', 'b']])
+})
+
+it('Ctrl+Enter while a new picture is written runs it, as its 生成 button does', () => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const ran: string[] = []
+  const draftRun = { current: () => void ran.push('draft') }
+  const scene = { selected: new Set(), solo: null }
+  const runPicture = (id: string) => ran.push(id)
+  const { handlers } = keyHandlers({ store, scene, draftRun, runPicture } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.run({} as KeyboardEvent)
+  expect(ran).toEqual(['draft'])
 })
 
 it('I folds the inspector, and opens it again', () => {

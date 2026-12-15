@@ -146,6 +146,32 @@ it.each<[string, act.Draft['inputs'], string[]]>([
   expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft }).toEqual({ sent, draft: null })
 })
 
+it('a draft with words left by Escape stays as a picture not run, with nothing selected', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '雾中灯塔')))
+  await react(() => seen.drafting.leaveDraft())
+  expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft, selected: [...seen.selection] }).toEqual({
+    sent: ['node.create'],
+    draft: null,
+    selected: [],
+  })
+})
+
+it('a draft with nothing typed, its words a text’s, left by Escape goes with its line', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: '雾中灯塔' } } })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 't', role: PROMPT }], act.newRecipe(store, '雾中灯塔')))
+  await react(() => seen.drafting.leaveDraft())
+  expect({ sent: execute.mock.calls.length, draft: seen.drafting.draft }).toEqual({ sent: 0, draft: null })
+})
+
 it('a draft run while the text it takes its words from is empty says to write there, flashes the text and stays', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
   execute.mockClear()

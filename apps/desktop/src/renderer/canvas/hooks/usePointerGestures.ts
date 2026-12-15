@@ -17,7 +17,8 @@ import { NOTHING, type Scene } from './useScene'
 
 type Gesture =
   | { kind: 'pan'; last: Point; trail: { t: number; at: Point }[] }
-  | { kind: 'move'; ids: string[]; start: Point; delta: Point; moved: boolean; guides: Guide[] }
+  /** With `narrow`, the press was on that card of a wider selection: let go without moving, it alone stays selected. */
+  | { kind: 'move'; ids: string[]; start: Point; delta: Point; moved: boolean; guides: Guide[]; narrow?: string }
   | { kind: 'resize'; id: string; start: Point; from: { w: number; h: number }; size: { w: number; h: number } }
   | { kind: 'marquee'; start: Point; now: Point; base: ReadonlySet<string> }
   /** A line being drawn from picture or text `from`; with `rewire`, an existing line whose end was picked up. */
@@ -278,12 +279,14 @@ export function usePointerGestures(input: Gestures) {
         if (toggled.has(id)) toggled.delete(id)
         else toggled.add(id)
         ids = toggled
-      } else if (!selected.has(id)) ids = new Set([id])
+      } else if (!selected.has(id) || !editable) ids = new Set([id])
       setSelection(ids)
       // A frame carries the pictures and cards in it.
       const moving = new Set([...ids].flatMap((i) => (frameById.has(i) ? [i, ...membersOfFrame(i)] : [i])))
       if (editable && ids.has(id)) {
-        track({ kind: 'move', ids: [...moving], start: at, delta: { x: 0, y: 0 }, moved: false, guides: [] })
+        // The whole selection stays while the press may still become a drag of all of it, as in Figma or Finder.
+        const narrow = !e.shiftKey && ids.size > 1 ? id : undefined
+        track({ kind: 'move', ids: [...moving], start: at, delta: { x: 0, y: 0 }, moved: false, guides: [], narrow })
         placed.lift(moving)
       }
       return
@@ -434,6 +437,7 @@ export function usePointerGestures(input: Gestures) {
       const dt = first ? e.timeStamp - first.t : 0
       if (first && dt > 8) view.coast({ x: (g.last.x - first.at.x) / dt, y: (g.last.y - first.at.y) / dt })
     }
+    if (g.kind === 'move' && !g.moved && g.narrow) setSelection(new Set([g.narrow]))
     if (g.kind === 'move' && g.moved) {
       const moves = g.ids.flatMap((id) => {
         const node = doc.nodes[id]

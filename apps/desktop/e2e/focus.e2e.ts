@@ -1,5 +1,7 @@
+import { readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, node, stillCamera, test, TWO_RUNS } from './app'
+import { draftAt, launch, makePicture, newHome, node, stillCamera, test, TWO_RUNS } from './app'
 
 /** The panel of the selection's settings along the right edge. */
 const inspectorOf = (window: Page) => window.getByRole('complementary', { name: '参数面板' })
@@ -433,7 +435,7 @@ test('a step card chosen in a focus view has the step’s settings in the inspec
 type Box = { x: number; y: number; width: number; height: number }
 const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
 
-test('in a 1024×640 window a failed 抠图’s reason in focus stays clear of 重新生成 and of the cards, keeps its 重试 whole, and goes once its 背景 changes', async () => {
+test('in a 1024×640 window a failed 抠图’s reason in focus lies over the picture’s foot as wide as it, keeps its 重试 whole, and goes once its 背景 changes', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -460,19 +462,33 @@ test('in a 1024×640 window a failed 抠图’s reason in focus stays clear of �
     const reason = scene.locator('.focus-reason')
     await expect(reason).toContainText(why)
     const box = async (locator: Locator) => (await locator.boundingBox())!
-    const [strip, run] = await Promise.all([box(reason), box(scene.locator('.focus-run .card2d-run'))])
+    const [strip, run, picture] = await Promise.all([
+      box(reason),
+      box(scene.locator('.focus-run .card2d-run')),
+      box(scene.locator('.focus-card.main .card2d-media')),
+    ])
     const cards = await Promise.all((await scene.locator('.focus-card.step').all()).map(box))
     // The picture as made, the sample's 局部重绘 and the 抠图.
     expect(cards).toHaveLength(3)
-    // Beside the button and no taller, so the failure takes no room under the picture that the button does not.
+    // Over the picture's foot and nearly as wide, so the failure takes no room under the picture that the button does
+    // not, and its words have the picture's width: on two lines at most.
+    const within = strip.x >= picture.x - 1 && strip.x + strip.width <= picture.x + picture.width + 1
+    expect({ within, low: strip.y + strip.height <= picture.y + picture.height + 1, wide: strip.width >= 0.8 * picture.width }).toEqual({
+      within: true,
+      low: true,
+      wide: true,
+    })
+    const lines = await reason
+      .locator('.focus-reason-text')
+      .evaluate((e) => Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)))
+    expect(lines).toBeLessThanOrEqual(2)
     expect(apart(strip, run)).toBe(true)
-    expect(strip.y >= run.y - 1 && strip.y + strip.height <= run.y + run.height + 1).toBe(true)
     expect(cards.filter((card) => !apart(card, strip) || !apart(card, run))).toEqual([])
     // The whole row reaches neither the inputs at its left nor the steps below.
     const row = await box(scene.locator('.focus-run'))
     const inputs = await Promise.all((await scene.locator('.focus-card.input, .focus-card.text').all()).map(box))
     expect([...inputs, ...cards].filter((card) => !apart(card, row))).toEqual([])
-    // Under that narrow picture the words and the 失败 give way, the steps' own 重试 never.
+    // Under that narrow picture the words give way, the steps' own 重试 never.
     const retry = await box(reason.getByRole('button', { name: '重试' }))
     expect(retry.x >= strip.x - 1 && retry.x + retry.width <= strip.x + strip.width + 1).toBe(true)
     // The step card chosen puts the step's settings in the inspector.
@@ -484,6 +500,53 @@ test('in a 1024×640 window a failed 抠图’s reason in focus stays clear of �
     const inspector = inspectorOf(window)
     await expect(inspector.locator('.inspector-name')).toHaveText('白瓷花瓶')
     await expect(inspector.getByText('失败')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a failed 补帧’s reason in focus lies above the clip’s play button, length and scrubber', async () => {
+  const home = newHome()
+  const app = await launch(home)
+  try {
+    const window = await app.firstWindow()
+    // Flat, so each box measured is the one drawn, not the bounds of a tilted one.
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await draftAt(window, [0.4, 0.3])
+    const draft = window.locator('.draft-card')
+    await draft.locator('[data-tip="更多设置"]').click()
+    await window.getByRole('menuitemradio', { name: '视频' }).click()
+    await draft.locator('.card2d-field').click()
+    await window.keyboard.type('海浪')
+    await window.keyboard.press('Enter')
+    const video = window.locator('.node video[aria-label="海浪"]')
+    await expect(video).toHaveAttribute('src', /^assets\//)
+    // The demo engine reads only the clips it made, so the clip's file, overwritten, fails its 补帧.
+    const asset = (await video.getAttribute('src'))?.split('/').pop() ?? ''
+    const file = readdirSync(home, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith(asset))
+    if (!asset || !file) throw new Error(`no asset ${asset} in the app's home`)
+    writeFileSync(join(home, file), 'not a video')
+    await window.keyboard.press('Escape')
+    // The only card.
+    await window.locator('.node').click()
+    await window.keyboard.press('e')
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '补帧' }).click()
+    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
+    const why = '演示引擎只能读取它自己生成的视频'
+    await expect(window.locator('.step-panel')).toContainText(why)
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await window.keyboard.press('Enter')
+    await atRest(window)
+    const main = mainOf(window)
+    await expect(main.locator('.focus-reason')).toContainText(why)
+    const box = async (locator: Locator) => (await locator.boundingBox())!
+    const reason = await box(main.locator('.focus-reason'))
+    const clip = await Promise.all(
+      [main.locator('.focus-play'), main.locator('.clip-length'), main.getByRole('slider', { name: '播放位置' })].map(box),
+    )
+    expect(clip.filter((control) => !apart(control, reason))).toEqual([])
   } finally {
     await app.close()
   }

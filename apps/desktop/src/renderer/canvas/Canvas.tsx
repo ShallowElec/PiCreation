@@ -152,11 +152,13 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const {
     draft,
     draftRef,
+    draftRun,
     setSelection,
     ghost,
     changeDraft,
     feedDraft,
     cancelDraft,
+    leaveDraft,
     startDraft,
     finishDraft,
     picks,
@@ -411,6 +413,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setSelection,
     focus: focusKeys,
     runPicture,
+    draftRun,
     askPrompt,
     openDepth,
     edit: enterEdit,
@@ -438,7 +441,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       depth: inDepth,
       library: inLibrary,
       reviewing: inReview,
-      cancelDraft,
+      leaveDraft: () => void leaveDraft(),
       exitEdit,
       closeReview: reviewing.commands.close,
       ...keys,
@@ -610,6 +613,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           .query({ x: area.x, y: area.y - SELECTED_REACH, w: area.w, h: area.h + SELECTED_REACH + CARD_REACH })
           .flatMap((id) => (hidden.has(id) ? [] : (drawnAs(id, rectOf(id), selected.has(id)) ?? [])))
           .concat(frames.flatMap((f) => nameOf(f.node.id) ?? []).filter((r) => intersects(r, area))),
+      framesIn: (area) => frames.flatMap((f) => (!f.f.collapsed && intersects(f.box, area) ? [f.box] : [])),
       grids,
       selected,
       wire: edgeSelected,
@@ -679,6 +683,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       })
       .flatMap((id) => (selected.has(id) || hidden.has(id) ? [] : (drawnAs(id, restOf(id), true) ?? [])))
       .concat(frameNames(), floating().map(inWorld))
+  /**
+   * The card a wire was drawn from, as the add panel keeps off it: its control row, which shows again as the pointer
+   * comes back to it, and its ports, which hang out of either side.
+   */
+  const wiredFrom = (id: string): Rect | null => {
+    const r = drawnAs(id, restOf(id), true)
+    return r && { x: r.x - CARD_CHROME.left, y: r.y, w: r.w + CARD_CHROME.left + CARD_CHROME.right, h: r.h }
+  }
   const toolbarRoom = (): Rect => roomOf(rootRef.current, view)
   // The window less all that floats over it, where an agent's pictures go (viewReport).
   const freeArea = (): Rect => freeOf(toolbarRoom(), floating())
@@ -876,6 +888,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 changeDraft={changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
                 cancelDraft={cancelDraft}
+                leaveDraft={() => void leaveDraft()}
+                draftRun={draftRun}
                 editing={look}
                 byId={byId}
                 gestures={gestureState}
@@ -959,7 +973,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               from={opened.from}
               at={opened.at}
               room={toolbarRoom()}
-              source={opened.from.from === 'canvas' ? null : onScreen(drawnOf(opened.from.node))}
+              source={opened.from.from === 'canvas' ? null : onScreen(wiredFrom(opened.from.node))}
               solo={solo}
               canEdit={canEdit}
               close={adding.close}

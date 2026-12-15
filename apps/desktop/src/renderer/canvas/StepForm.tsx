@@ -390,7 +390,7 @@ function PadField({
           </Field>
         ))}
       </div>
-      <span className="step-row">
+      <span className="step-row pad-presets">
         <button
           className="chip"
           onClick={() => set({ left: Math.round(w / 4), right: Math.round(w / 4), top: Math.round(h / 4), bottom: Math.round(h / 4) })}

@@ -385,7 +385,7 @@ test('double-clicking empty canvas drops an empty picture card to write and make
     // Its button says what it does even in the two tight rows of a model with tiers, as the fake backend's first is.
     await expect(card.locator('.card2d-run .card2d-value')).toHaveText('生成')
     await expect(card.locator('.card2d-run .card2d-value')).toBeVisible()
-    await card.getByRole('button', { name: '放弃 Esc' }).click()
+    await card.getByRole('button', { name: '放弃', exact: true }).click()
     await expect(card).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(0)
   } finally {
@@ -608,6 +608,15 @@ test('the one picture selected shows one whole line of its prompt, whose field s
     const field = window.locator('.node.selected .card2d-line .card2d-field')
     const { viewport, line } = await field.evaluate((e) => ({ viewport: e.clientHeight, line: parseFloat(getComputedStyle(e).lineHeight) }))
     expect(viewport).toBe(line)
+    // Not written in, it is one line cut with an ellipsis, with no scroll bar beside it.
+    const rest = window.locator('.node.selected .prompt-rest')
+    await expect(rest).toBeVisible()
+    expect(await field.evaluate((e) => getComputedStyle(e).overflowY)).toBe('hidden')
+    expect(
+      await rest.evaluate((e) => ({ ellipsis: getComputedStyle(e).textOverflow, cut: e.scrollWidth > e.clientWidth, h: e.clientHeight })),
+    ).toEqual({ ellipsis: 'ellipsis', cut: true, h: line })
+    await field.click()
+    await expect(rest).toBeHidden()
   } finally {
     await app.close()
   }
@@ -678,6 +687,42 @@ test('a line dropped on empty canvas starts a new picture fed by it', async () =
     await window.keyboard.press('Enter')
     await expect(node(window, '海上的船')).toBeVisible()
     await expect(node(window, '海上的船').locator('.port2d.connected')).toHaveText(/^参/)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a line let go near the window’s right edge opens the add panel clear of its picture’s input ports and controls', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    // Wide enough that the room left of the picture is free, as it was where the panel used to cover its input ports.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 960))
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1600)
+    await makePicture(window, [0.7, 0.3], '海')
+    // With the inspector closed, the room right of the picture runs to the window's edge.
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.inspector')).toHaveCount(0)
+    const source = node(window, '海')
+    await source.hover()
+    const out = source.locator('.card2d-out')
+    await out.hover()
+    const port = await out.boundingBox()
+    if (!port) throw new Error('no output port')
+    await window.mouse.down()
+    const [w] = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.move((w ?? 0) - 60, port.y + port.height / 2, { steps: 5 })
+    await window.mouse.up()
+    const panel = await window.getByRole('dialog', { name: '添加' }).boundingBox()
+    if (!panel) throw new Error('no add panel')
+    // The card itself, which holds its controls whenever they show, and its input ports out at its left.
+    const kept = [...(await source.locator('[data-port-in]').all()), source]
+    const boxes = await Promise.all(kept.map((el) => el.boundingBox()))
+    const over = boxes.filter(
+      (b) => b && b.x < panel.x + panel.width && panel.x < b.x + b.width && b.y < panel.y + panel.height && panel.y < b.y + b.height,
+    )
+    expect(boxes.length).toBeGreaterThan(1)
+    expect(over).toEqual([])
   } finally {
     await app.close()
   }
@@ -979,6 +1024,43 @@ test('with more steps than the edit timeline has room for, only the steps scroll
     await expect(window.locator('.timeline-steps .step-card:not(.base)')).toHaveCount(6)
     const run = (await window.locator('.timeline > .icon-button.primary').boundingBox())!
     expect(run.width).toBe(run.height)
+  } finally {
+    await app.close()
+  }
+})
+
+test('in a 1024×640 window a long edit timeline keeps clear of the inspector, and with the inspector folded is centred again', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
+    await makePicture(window, [0.4, 0.3], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title > svg').dblclick()
+    for (const name of ['裁剪与调整', '放大', '扩图', '裁剪与调整']) {
+      await window.locator('.timeline .chip').click()
+      await window.getByRole('menuitemradio', { name }).click()
+    }
+    const timeline = window.getByRole('list', { name: '编辑步骤' })
+    const inspector = (await inspectorOf(window).boundingBox())!
+    const beside = (await timeline.boundingBox())!
+    await inspectorOf(window)
+      .getByRole('button', { name: /^收起参数面板/ })
+      .click()
+    await expect(inspectorOf(window)).toHaveCount(0)
+    await expect
+      .poll(async () => {
+        const alone = (await timeline.boundingBox())!
+        return Math.round(alone.x + alone.width / 2)
+      })
+      .toBeGreaterThan(510)
+    const alone = (await timeline.boundingBox())!
+    expect({ clear: beside.x + beside.width <= inspector.x, middle: Math.abs(alone.x + alone.width / 2 - 512) <= 2 }).toEqual({
+      clear: true,
+      middle: true,
+    })
   } finally {
     await app.close()
   }
@@ -2164,6 +2246,27 @@ test('the review’s 网格 button stays put from the result the picture shows t
     await expect(review.locator('.review-label')).toContainText('2 / 4')
     await expect(pick).toBeVisible()
     expect((await grid.boundingBox())?.x).toBeCloseTo(shown?.x ?? NaN, 0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the review’s 设为当前, with no liked result to set while only liked ones show, looks as greyed as it is', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    await window.keyboard.press('r')
+    const review = window.getByRole('dialog', { name: '浏览结果' })
+    await window.keyboard.press('ArrowRight')
+    const pick = review.getByRole('button', { name: /^设为当前/ })
+    const lit = await pick.evaluate((e) => getComputedStyle(e).backgroundColor)
+    await window.keyboard.press('f')
+    await expect(review.getByText('还没有喜欢的结果')).toBeVisible()
+    await expect(pick).toBeDisabled()
+    // Once its glow has faded out, which it does over the pill's transition.
+    await expect.poll(() => pick.evaluate((e) => getComputedStyle(e).boxShadow)).toBe('none')
+    expect(await pick.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(lit)
   } finally {
     await app.close()
   }
