@@ -187,6 +187,20 @@ it('a wire running back takes another way round rather than run under a control 
   expect(pointsOf(wire).filter((p) => inside(p, pill))).toEqual([])
 })
 
+it('a wire running back into a card just right of the tool rail comes down between the rail and the card', () => {
+  const from = { x: 900, y: 600, w: 320, h: 240 }
+  const ends = [drawnOf(from), drawnOf(b.rect)] as const
+  // The rail, from the window's top to its bottom, ending 44 px short of the ports of the card the wire feeds.
+  const rail = { x: 200, y: -1000, w: 130, h: 3000 }
+  const wire = wireBetween(from, b.rect, 'reference', {
+    ends: () => ends,
+    cardsIn: () => ends,
+    framesIn: () => [],
+    chromeIn: (area) => [rail].filter((r) => intersects(r, area)),
+  })
+  expect(pointsOf(wire).filter((p) => inside(p, rail))).toEqual([])
+})
+
 it('a wire running back from a card that reaches left past the port it feeds keeps off that card’s own ports', () => {
   const from = { x: 340, y: 400, w: 320, h: 240 }
   const ports = (['reference', 'init', 'control', 'prompt'] as const).map((role) => {

@@ -299,7 +299,9 @@ function crossings(c: Path, around: Around): number {
  * by BEND, across and in by BEND plus its `lane`. Each leg moves on past a card in its way, the crossing `down` or up,
  * by DETOUR at most, and past one of `ends` or a frame by as far as it takes, so a wire never runs through a card it
  * joins or through a frame it does not go into. The legs are measured with the ports hanging out of the cards, so the
- * wire never runs over one, the source's own included. Each leg stands `spread` further out than it would.
+ * wire never runs over one, the source's own included. Each leg stands `spread` further out than it would. A side that
+ * turns under a control of the page's turns instead in the room between the control and its port, where there is any;
+ * where there is none, the level the wire crosses at is left to keep it clear (`crossings`).
  */
 function route(
   a: Point,
@@ -316,6 +318,7 @@ function route(
   const reach = { x: Math.min(left, right) - DETOUR, y: top - DETOUR, w: Math.abs(right - left) + 2 * DETOUR, h: bottom - top + 2 * DETOUR }
   const fixed = [...ends, ...around.framesIn(reach)]
   const boxes = [...fixed, ...around.cardsIn(reach)].map(withPorts)
+  const chrome = around.chromeIn?.(reach) ?? []
   const near = (moved: number, from: number, i: number) => i < fixed.length || Math.abs(moved - from) <= DETOUR
   // Moving one leg on lengthens the others, which may then meet a card, so they are checked again until none moves.
   // Where a card the stub runs across leaves a gap by the port, the side turns in the middle of it, as between the
@@ -342,6 +345,16 @@ function route(
       const past = down ? r.y + r.h + UNDER + lane + spread : r.y - UNDER - lane - spread
       if (meets(r, [left, right], [across, across]) && near(past, level, i)) {
         across = past
+        moved = true
+      }
+    }
+    for (const r of chrome) {
+      if (meets(r, [right, right], [a.y, across]) && r.x - (a.x + PORT_EDGE) > 2 * CLEAR && gapOut(r) < right) {
+        right = gapOut(r)
+        moved = true
+      }
+      if (meets(r, [left, left], [b.y, across]) && b.x - PORT_EDGE - (r.x + r.w) > 2 * CLEAR && gapIn(r) > left) {
+        left = gapIn(r)
         moved = true
       }
     }
