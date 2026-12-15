@@ -379,8 +379,7 @@ export function MaskTool({
         if (mode === 'brush') {
           unpainted.current = context()?.getImageData(0, 0, width, height) ?? null
           paint(e)
-        }
-        else setLasso({ path: [at(e)], erase: subtracting(e.altKey) })
+        } else setLasso({ path: [at(e)], erase: subtracting(e.altKey) })
       }}
       onPointerMove={(e) => {
         if (mode === 'brush') setPointer(at(e))
