@@ -1,5 +1,7 @@
+import { readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, node, stillCamera, test, TWO_RUNS } from './app'
+import { draftAt, launch, makePicture, newHome, node, stillCamera, test, TWO_RUNS } from './app'
 
 /** The panel of the selection's settings along the right edge. */
 const inspectorOf = (window: Page) => window.getByRole('complementary', { name: '参数面板' })
@@ -498,6 +500,53 @@ test('in a 1024×640 window a failed 抠图’s reason in focus lies over the pi
     const inspector = inspectorOf(window)
     await expect(inspector.locator('.inspector-name')).toHaveText('白瓷花瓶')
     await expect(inspector.getByText('失败')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a failed 补帧’s reason in focus lies above the clip’s play button, length and scrubber', async () => {
+  const home = newHome()
+  const app = await launch(home)
+  try {
+    const window = await app.firstWindow()
+    // Flat, so each box measured is the one drawn, not the bounds of a tilted one.
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await draftAt(window, [0.4, 0.3])
+    const draft = window.locator('.draft-card')
+    await draft.locator('[data-tip="更多设置"]').click()
+    await window.getByRole('menuitemradio', { name: '视频' }).click()
+    await draft.locator('.card2d-field').click()
+    await window.keyboard.type('海浪')
+    await window.keyboard.press('Enter')
+    const video = window.locator('.node video[aria-label="海浪"]')
+    await expect(video).toHaveAttribute('src', /^assets\//)
+    // The demo engine reads only the clips it made, so the clip's file, overwritten, fails its 补帧.
+    const asset = (await video.getAttribute('src'))?.split('/').pop() ?? ''
+    const file = readdirSync(home, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith(asset))
+    if (!asset || !file) throw new Error(`no asset ${asset} in the app's home`)
+    writeFileSync(join(home, file), 'not a video')
+    await window.keyboard.press('Escape')
+    // The only card.
+    await window.locator('.node').click()
+    await window.keyboard.press('e')
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '补帧' }).click()
+    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
+    const why = '演示引擎只能读取它自己生成的视频'
+    await expect(window.locator('.step-panel')).toContainText(why)
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await window.keyboard.press('Enter')
+    await atRest(window)
+    const main = mainOf(window)
+    await expect(main.locator('.focus-reason')).toContainText(why)
+    const box = async (locator: Locator) => (await locator.boundingBox())!
+    const reason = await box(main.locator('.focus-reason'))
+    const clip = await Promise.all(
+      [main.locator('.focus-play'), main.locator('.clip-length'), main.getByRole('slider', { name: '播放位置' })].map(box),
+    )
+    expect(clip.filter((control) => !apart(control, reason))).toEqual([])
   } finally {
     await app.close()
   }

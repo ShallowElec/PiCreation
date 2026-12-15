@@ -239,7 +239,8 @@ function FocusRun({
  * had a third of the picture's width, which cut a step's reason to its name. A failed generation's 重试 is the run
  * button under the picture (runLabel); a failure of the edit steps is retried here, by running the steps alone, on a page
  * that may run. The why names the step it stopped on, as the card does (`useFailure`), and a step that still cannot run
- * as it is gets 编辑 in place of 重试, opening the editor on that step, on a page that may edit.
+ * as it is gets 编辑 in place of 重试, opening the editor on that step, on a page that may edit. Over a clip it stands
+ * above the clip's play button, length and scrubber (canvas2d.css), as a card's band does.
  */
 function FocusFailed({
   store,
@@ -257,7 +258,8 @@ function FocusFailed({
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const why = failure?.line ?? run.message
   return (
-    <span className="focus-reason">
+    // On the picture's card, whose click chooses the picture: a click on its words or buttons keeps a step chosen.
+    <span className="focus-reason" onClick={(e) => e.stopPropagation()}>
       {/* The picture's badge above says 失败, or 已中断 for a run the app was closed on. */}
       <span className="focus-reason-why" data-tip={why} aria-description={why}>
         <span className="focus-reason-text">{why}</span>

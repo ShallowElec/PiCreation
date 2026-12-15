@@ -2647,6 +2647,15 @@ body,
   zoom: var(--control, 1);
 }
 
+/*
+ * Over a clip, above its play button (14 + 26 px on screen, .focus-play) and its length and scrubber (34 px of world, the
+ * length 22 px tall 12 px up), as a card's band is (.card2d-over): this row's px are screen px (--control), so world px
+ * are divided by --control.
+ */
+.focus-card.main .clip-length ~ .focus-reason {
+  bottom: max(48px, calc(42px / var(--control, 1)));
+}
+
 .focus-reason-why {
   flex: 1;
   min-width: 0;

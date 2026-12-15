@@ -194,6 +194,15 @@ it('a picture in its focus view whose edit step still cannot run offers 编辑 o
   expect({ retry, edited: edit.mock.calls }).toEqual({ retry: false, edited: [['p', 's1']] })
 })
 
+it('a step card chosen in a focus view stays chosen as its failure’s 编辑 is clicked over the picture', async () => {
+  const page = await failedOnCrop({ edit: vi.fn() } as unknown as CardActions)
+  // The step's card is named by its kind, as the scene is given no names for kinds.
+  const pressed = (name: string) => page.tagged('div').find((d) => d['aria-label'] === name)?.['aria-pressed']
+  await page.fire('click', 'test.edit:crop')
+  await page.click('编辑')
+  expect({ picture: pressed('当前：灯塔'), step: pressed('test.edit:crop') }).toEqual({ picture: false, step: true })
+})
+
 it('in a focus view with nothing around the picture, 编辑 opens the editor as E does, and 输入 says why it is greyed', async () => {
   const { store, shown } = await focused(docOf(1, 0))
   const edit = vi.fn()
