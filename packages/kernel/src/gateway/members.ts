@@ -52,8 +52,12 @@ export interface MembersOptions {
 
 const NO_DEVICE = '没有这台设备'
 const NO_MEMBER = '没有这个成员'
-/** How long a folder's measure stands: walking a person's every picture is not for each look at the list. */
-const MEASURE_MS = 60 * 60_000
+/**
+ * How long a folder's measure stands: walking a person's every picture is not for each look at the list, but their
+ * folder grows with each picture they make, and an hour-old measure showed a person who had just begun as holding
+ * nothing.
+ */
+const MEASURE_MS = 60_000
 
 /**
  * What `pending` gives, or `otherwise` when the path it looks at is gone: project kernels write files through a

@@ -350,6 +350,12 @@ export const currentResult = (p: ImageParams): Result | undefined => p.results[p
 /** What a result or an edit step's output is: a picture unless it says otherwise. */
 export const kindOf = (r: Result | Output): MediaKind => ('kind' in r && r.kind) || 'image'
 
+/** Whether picture `p` is a video: what it shows moves, or, with nothing made yet, its recipe makes one. */
+export function isVideo(p: ImageParams): boolean {
+  const shown = shownResult(p)
+  return shown ? kindOf(shown) === 'video' : p.recipe?.output === 'video'
+}
+
 /** The picture a result shows when small or still: itself, a video's poster, nothing for sound. */
 export const stillOf = (r: Result | Output): string | undefined => (kindOf(r) === 'image' ? r.asset : 'poster' in r ? r.poster : undefined)
 

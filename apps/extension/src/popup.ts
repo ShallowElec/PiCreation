@@ -5,7 +5,7 @@
  * (`capture.ts`). What it shows is a `View`, made by `opened`, `pairWith`, `pick`, `answer` and `takeOver` without
  * the page, and drawn by `mount`.
  */
-import type { SiteFileGroup, SiteFileOffer, SiteOffer } from '@picreation/kernel/shared/sites'
+import { downloadSaid, type SiteFileGroup, type SiteFileOffer, type SiteOffer } from '@picreation/kernel/shared/sites'
 import { WATCH_DOWNLOADS } from './capture'
 import { forLogin, loginOn, release, remember, remembered, type Site } from './consent'
 import { kernel, pair, pairing, type Pairing, siteOf, Unpaired } from './kernel'
@@ -48,7 +48,6 @@ export type View =
   { kind: 'pair'; address: string; note?: string } | { kind: 'note'; text: string; repair?: string } | OfferView | ConsentView | CaptureView
 
 const NOT_A_MODEL: View = { kind: 'note', text: '这个页面不是已知网站的模型页' }
-const REQUESTED = '已请求，等待所有者批准'
 const TAKING_OVER = '在这个网站上用它自己的下载按钮下载模型时，扩展会提出改用 PiCreation 下载'
 const hostsOf = (site: Site) => site.hosts.join('、')
 
@@ -119,13 +118,15 @@ async function send(view: OfferView, choice: Choice, login?: () => Promise<strin
     async () => {
       const cookie = await login?.()
       const chosen = 'group' in choice ? { group: choice.group } : { files: [choice.file] }
-      const { queued, requested = [] } = await kernel(paired).downloadModel({
+      const result = await kernel(paired).downloadModel({
         offer: view.offer.id,
         ...chosen,
         ...(cookie ? { cookie } : {}),
       })
-      // A server member's download waits for the owner: their page says so in the same words.
-      return { ...view, note: requested.length ? REQUESTED : queued.length ? '已加入下载队列' : '模型库中已有' }
+      // A server member's download waits for the owner: their page says so in the same words, and the file's row too.
+      const requested = 'file' in choice && result.requested?.length
+      const files = view.offer.files.map((f) => (requested && f.id === choice.file ? { ...f, asked: 'waiting' as const } : f))
+      return { ...view, offer: { ...view.offer, files }, note: downloadSaid(result) }
     },
     view,
   )
@@ -229,7 +230,9 @@ export async function takeOver(view: CaptureView, give: boolean): Promise<View> 
 const bytes = (n: number | undefined) =>
   n === undefined ? '' : n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 2 ** 20))} MB`
 const groupDetail = ({ files, size }: SiteFileGroup) => [`${files.length} 个文件`, bytes(size)].filter(Boolean).join(' · ')
-const fileDetail = ({ size, have }: SiteFileOffer) => [bytes(size), have ? '已在模型库中' : ''].filter(Boolean).join(' · ')
+const ASKED_SAYS = { waiting: '等待批准', declined: '已拒绝' } as const
+const fileDetail = ({ size, have, asked }: SiteFileOffer) =>
+  [bytes(size), have ? '已在模型库中' : asked ? ASKED_SAYS[asked] : ''].filter(Boolean).join(' · ')
 
 /** An element with its text; text only, as names come from the site. */
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = ''): HTMLElementTagNameMap[K] {

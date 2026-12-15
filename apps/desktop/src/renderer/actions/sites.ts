@@ -4,7 +4,7 @@
  * model a file is.
  */
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
-import { onHosts, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
+import { downloadSaid, onHosts, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
 import type { ModelEntry } from '@picreation/plugin-api'
 import { api } from '../bridge'
 import { shell } from '../shell'
@@ -46,15 +46,10 @@ function newerFile(model: LibraryEntry, offer: SiteOffer): Choice | undefined {
   return named.length === 1 ? { file: named[0]!.id } : undefined
 }
 
-/** What a member's download on a server comes to: a request the server's owner approves. */
-/** What a download a member of a server asked for says, which waits for its owner. */
-export const REQUESTED = '已请求，等待所有者批准'
-
 /** Has the kernel download the file or group `choice` of `offer`, and says what came of it. */
 async function queue(offer: Pick<SiteOffer, 'id'>, choice: Choice): Promise<string> {
   const picked = 'group' in choice ? { group: choice.group } : { files: [choice.file] }
-  const { queued, requested = [] } = await api.downloadModel({ offer: offer.id, ...picked })
-  return requested.length ? REQUESTED : queued.length ? '已加入下载队列' : '模型库中已有'
+  return downloadSaid(await api.downloadModel({ offer: offer.id, ...picked }))
 }
 
 export const sites = {

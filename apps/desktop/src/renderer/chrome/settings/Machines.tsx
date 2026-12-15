@@ -29,6 +29,7 @@ import {
   Unlink,
 } from '../../icons'
 import { isEnter } from '../../keys'
+import { OWN_MACHINE } from '../../labels'
 import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
@@ -162,7 +163,11 @@ export function useMachines(store: Store, wanted = true) {
 
 export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }) {
   const server = useStore(store, (s) => s.serverState)
+  // The heading already says 服务器: the card is named as the server's owner named it, as its join page is.
+  const name = useStore(store, (s) => s.server?.name)
   const account = useStore(store, (s) => s.principal.account)
+  // The owner alone decides the downloads members ask for, so theirs alone is the card that counts them.
+  const waiting = useStore(store, (s) => (holds(s, 'admin') ? (s.serverState?.view?.waiting ?? 0) : 0))
   const { machines, error, again } = useMachines(store, server === undefined)
   // A countdown to the next try, or a session whose time and cost go on.
   const now = useNow(machines?.machines.some((m) => m.state.state === 'lost' || (m.billed && m.session)) ?? false)
@@ -172,7 +177,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
       <section className="engines-part" aria-label="服务器">
         <h3 className="machines-title">服务器</h3>
         <div className="engine-grid">
-          <ServerCard server={server} account={account} />
+          <ServerCard server={server} name={name || OWN_MACHINE.server.name} account={account} waiting={waiting} />
         </div>
       </section>
     )
@@ -211,9 +216,20 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
 
 /**
  * The server, as everyone using it sees it: whether it is reached, its GPUs, whether it generates now, its queue with
- * where the person's own jobs wait, and its disk. Read-only: its owner sets it up.
+ * where the person's own jobs wait, and its disk; for its owner, how many downloads members asked for are `waiting`.
+ * Read-only: its owner sets it up.
  */
-function ServerCard({ server: { online, view, closing }, account }: { server: ServerInfo; account: string | undefined }) {
+function ServerCard({
+  server: { online, view, closing },
+  name,
+  account,
+  waiting,
+}: {
+  server: ServerInfo
+  name: string
+  account: string | undefined
+  waiting: number
+}) {
   const look = online
     ? machineLook({ state: 'connected' })
     : view
@@ -226,7 +242,7 @@ function ServerCard({ server: { online, view, closing }, account }: { server: Se
         <span className="machine-title">
           <span className="machine-name">
             <MachineIcon />
-            服务器
+            {name}
           </span>
         </span>
         <span className="machine-state">
@@ -265,6 +281,14 @@ function ServerCard({ server: { online, view, closing }, account }: { server: Se
               </span>
             )}
           </span>
+          {waiting > 0 && (
+            <span className="machine-part">
+              <span className="machine-label">
+                下载请求
+                <CountBadge count={waiting} />
+              </span>
+            </span>
+          )}
           {view.disk.size > 0 && <Disk disk={view.disk} />}
         </>
       )}

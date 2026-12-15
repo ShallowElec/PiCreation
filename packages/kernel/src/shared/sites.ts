@@ -113,6 +113,13 @@ export interface SiteFileOffer {
   kind?: ModelKind
   /** The library entry's id when the library already has these bytes. */
   have?: string
+  /**
+   * On a server, what a request of the file carries (`ServerRequest.offered`), by which a page tells its row from the
+   * person's requests as they change; and how the person's newest request of it stood when the offer was made, for
+   * the browser extension, which hears of no change.
+   */
+  request?: string
+  asked?: 'waiting' | 'declined'
 }
 
 /** Files that are one model together, downloaded as one: a diffusers folder, or weights split in parts with their index. */
@@ -168,3 +175,13 @@ export interface ModelDownloadResult {
   /** On a server, the downloads asked of its owner, which start once they approve them (`downloadsApprove`). */
   requested?: string[]
 }
+
+/** What a download a member of a server asked for says, which waits for its owner. */
+export const REQUESTED = '已请求，等待所有者批准'
+
+/**
+ * What came of a `downloadModel`, in the one line every place that sends one shows: the page, the desktop's site
+ * window and the browser extension. A request is said first, as nothing was queued for it.
+ */
+export const downloadSaid = ({ queued, requested = [] }: ModelDownloadResult): string =>
+  requested.length ? REQUESTED : queued.length ? '已加入下载队列' : '模型库中已有'

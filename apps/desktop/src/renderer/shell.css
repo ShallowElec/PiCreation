@@ -817,8 +817,9 @@ a.link {
   height: 16px;
 }
 
-/* A model that cannot run, beside the one way to fix it. */
+/* A model that cannot run, beside the one way to fix it. Its row's tip goes beside both, past the fix it would cover. */
 .picker-fix {
+  --tip-side: right;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3559,6 +3560,11 @@ input.number {
   margin-top: 6px;
 }
 
+/* A state under a row's name is as wide as its word: stretched across the column, it would read as an empty bar. */
+.library-text > .ui-status {
+  align-self: flex-start;
+}
+
 /* An update's download, at the right edge of its row: wide enough to read how far it is. */
 .update-meter {
   width: 220px;
@@ -5098,11 +5104,28 @@ input.number {
   flex: none;
 }
 
+/* Too narrow for all of it, the caption gives way first, then the chips, and the name last: a label reading only
+   「当前项目」 or 「仅查看」 no longer says which project it is. Shrinking goes by these weights, so each starts only
+   once the one before is nearly gone, and the name keeps its first character. */
 .island-label > .island-name {
   flex: 0 1 auto;
+  min-width: 1.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.island-label > .quiet,
+.island-label > .bad {
+  flex: 0 1000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.island-label > .ui-chip {
+  flex: 0 30 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .island-name {
@@ -7217,8 +7240,20 @@ body:has(.deliver-card) .first-run {
 /*
  * A refused key's field that opened by itself has only the state and 获取密钥 beside it: it gives up room before they
  * would go to a second line, though never so much that its grey hint 粘贴新的密钥 is cut, and grows back into what
- * is left.
+ * is left. The row never wraps: a long platform name such as Google Gemini gives way instead, ellipsized.
  */
+.first-run-platform.self-opened .first-run-row {
+  flex-wrap: nowrap;
+}
+
+.first-run-platform.self-opened .first-run-row > .first-run-name {
+  flex: 0 1 auto;
+  min-width: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .first-run-platform.self-opened .first-run-key {
   min-width: 7.5em;
 }
@@ -7250,6 +7285,22 @@ button.first-run-row {
   flex: none;
   margin-left: auto;
   white-space: nowrap;
+}
+
+/* The size stays inside the plan's card: the model's name gives way to it, then the chips, rather than the row running
+   past the card's edge. */
+button.first-run-plan > .first-run-name {
+  flex: 0 1 auto;
+  min-width: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.first-run-plan > .ui-chip {
+  flex-shrink: 0.1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .first-run-plan[aria-checked='true'] {

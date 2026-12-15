@@ -15,6 +15,7 @@ import { within, type Wanted } from '../downloads'
 import { folderIdentity } from '../modelLibrary'
 import type { KernelParts } from '../parts'
 import { pluginIconUrl } from '../shared/api'
+import { SERVER_MACHINE } from '../shared/calls/machines'
 import { defaultRecipe, IMAGE } from '../shared/image'
 import type { sitesCalls } from '../shared/calls/sites'
 import type { Principal } from '../shared/auth'
@@ -24,6 +25,7 @@ import { inLibrary, reproduceExample, type ExampleParts } from '../sites/example
 import { captured, matchPage, mayDownload, shellRule, step, type KitOffer, type PageMatch } from '../sites/kit'
 import { siteHook, type SiteEntry } from '../sites/registry'
 import { siteReader } from '../sites/reader'
+import { fileOffered } from '../workerRequests'
 
 const NONE = { none: true } as const
 
@@ -50,6 +52,8 @@ export function sitesRoutes({
   logs,
   base,
   serverDownload,
+  machines,
+  gateway,
 }: Pick<
   KernelParts,
   | 'sites'
@@ -64,6 +68,8 @@ export function sitesRoutes({
   | 'logs'
   | 'base'
   | 'serverDownload'
+  | 'machines'
+  | 'gateway'
 >): Handlers<typeof sitesCalls> {
   const { signIn, drive } = siteReader(network, plugins)
 
@@ -77,15 +83,41 @@ export function sitesRoutes({
     return (answers: Record<string, SiteAnswer>) => step(entry.rule, match, answers, hook)
   }
 
-  /** The step as callers get it: an offer is kept to download from, its files without the URLs and paths it keeps. */
-  function shown(next: SiteStep<KitOffer>): SiteStep {
+  /**
+   * How `account`'s newest request of each file stands, by what it is a request of (`offered`), on a server, where
+   * their downloads wait for its owner; none elsewhere.
+   */
+  function askedBy(account: string | undefined): Map<string, 'waiting' | 'declined'> {
+    const asked = new Map<string, 'waiting' | 'declined'>()
+    if (!serverDownload || account === undefined) return asked
+    const requests = machines.machine(SERVER_MACHINE).serverInfo().view?.requests ?? []
+    for (const r of requests.filter((r) => r.account.id === account).sort((a, b) => a.at - b.at))
+      if (r.offered !== undefined) asked.set(r.offered, r.declinedAt === undefined ? 'waiting' : 'declined')
+    return asked
+  }
+
+  /**
+   * The step as `account` gets it: an offer is kept to download from, its files without the URLs and paths it keeps;
+   * on a server each file says what a request of it is, and how theirs stands. A server's gateway keeps the offer for
+   * them too, as their next call may reach another kernel of theirs, or this one started again (`offerWithSite`).
+   */
+  async function shown(next: SiteStep<KitOffer>, account: string | undefined): Promise<SiteStep> {
     if (!('offer' in next)) return next
     sites.keep(next.offer)
+    if (gateway && account !== undefined) await gateway.ask('keepOffer', { account, id: next.offer.id, offer: JSON.stringify(next.offer) })
     const models = library.list()
+    const asked = askedBy(account)
     const { ref: _ref, groups, examples, ...offer } = next.offer
-    const files = offer.files.map(({ url: _url, path: _path, ref: _ref, ...file }) => {
+    const files = offer.files.map(({ url: _url, path, ref: _ref, ...file }) => {
       const have = file.sha256 && models.find((m) => m.sha256 === file.sha256)
-      return have ? { ...file, have: have.id } : file
+      const request = serverDownload ? fileOffered(path) : undefined
+      const state = request === undefined ? undefined : asked.get(request)
+      return {
+        ...file,
+        ...(have ? { have: have.id } : {}),
+        ...(request === undefined ? {} : { request }),
+        ...(state === undefined ? {} : { asked: state }),
+      }
     })
     // A model folder's group carries the identity the folder will have in the library, which a recipe may name.
     const shownGroups = groups.map(({ folder, files: members, ...group }) => {
@@ -112,7 +144,7 @@ export function sitesRoutes({
     )
     const entry = match && all.find((s) => s.rule.id === match.site)
     if (!match || !entry) return NONE
-    return shown(await drive(entry.rule, stepOf(entry, match), (await signIn(entry, account)) ?? {}))
+    return shown(await drive(entry.rule, stepOf(entry, match), (await signIn(entry, account)) ?? {}), account)
   }
 
   /**
@@ -137,9 +169,13 @@ export function sitesRoutes({
     return entry
   }
 
-  /** The offer `id` the kernel made and keeps, with its site; refused once it expired or its site was turned off. */
-  async function offerWithSite(id: string): Promise<{ offer: KitOffer; entry: SiteEntry }> {
-    const offer = sites.offer(id)
+  /**
+   * The offer `id` the kernel made and keeps, or on a server the one any kernel of `account`'s made, with its site;
+   * refused once it expired or its site was turned off.
+   */
+  async function offerWithSite(id: string, account: string): Promise<{ offer: KitOffer; entry: SiteEntry }> {
+    const kept = sites.offer(id) ?? (gateway && (await gateway.ask('offer', { account, id })))
+    const offer = typeof kept === 'string' ? (JSON.parse(kept) as KitOffer) : (kept ?? undefined)
     const entry = offer && (await sites.sites()).find((s) => s.rule.id === offer.site)
     if (!offer || !entry) throw new KernelError('not-found', '这个模型信息已过期，请重新打开页面')
     return { offer, entry }
@@ -175,9 +211,10 @@ export function sitesRoutes({
       const entry = await siteOf(site)
       const match = matchPage([entry.rule], url)
       if (!match) return NONE
-      const token = await signIn(entry, accountOf(ctx.principal))
+      const account = accountOf(ctx.principal)
+      const token = await signIn(entry, account)
       const next = stepOf(entry, match)
-      return shown(token ? await drive(entry.rule, next, token) : await next(answers))
+      return shown(token ? await drive(entry.rule, next, token) : await next(answers), account)
     },
 
     siteOffer: async (url, ctx) => {
@@ -198,8 +235,8 @@ export function sitesRoutes({
 
     identifyModel: async (id, ctx) => foundOffer(await updates.identify(id), accountOf(ctx.principal)),
 
-    async adoptSiteSource(id, offerId) {
-      const { offer, entry } = await offerWithSite(offerId)
+    async adoptSiteSource(id, offerId, ctx) {
+      const { offer, entry } = await offerWithSite(offerId, accountOf(ctx.principal))
       const model = library.list().find((m) => m.id === id)
       if (!model) throw new KernelError('not-found', '模型库中没有这个模型')
       // The offer's file with the model's bytes names it on the site as a download of that file would have.
@@ -223,7 +260,7 @@ export function sitesRoutes({
     async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }, ctx) {
       // Elsewhere a download fills this machine's queue and library, which are its owner's.
       if (!serverDownload) requireScope(ctx.principal, ['admin', 'sites'])
-      const { offer, entry } = await offerWithSite(id)
+      const { offer, entry } = await offerWithSite(id, accountOf(ctx.principal))
       const { rule } = entry
       const group = groupId === undefined ? undefined : offer.groups.find((g) => g.id === groupId)
       if (groupId !== undefined && !group) throw new KernelError('refused', '这个模型没有这组文件，请重新打开页面')

@@ -836,6 +836,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         token: clientOf.adminToken,
         staging: dataDir,
         machineCredentials,
+        workerBackends: () => {
+          const on = `@${SERVER_MACHINE}`
+          const listed = backends.info(OWNER).backends.filter((b) => b.machine === SERVER_MACHINE)
+          return new Set(listed.map((b) => b.id.slice(0, -on.length)))
+        },
         ask: (request) => asks.ask(request),
         log: (message) => logs.add('kernel', 'warn', message),
       })

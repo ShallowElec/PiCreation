@@ -1127,7 +1127,7 @@ export class Backends {
    * where the platform does not tell the balance, its key check, both of which spend nothing; what it found shows with the backend on their pages until their credentials change. Only the
    * platform refusing the key makes it invalid: no connection, too many requests or an empty account say nothing of the
    * key, so they leave a refusal of the same key standing on those pages; the caller still hears what this check found,
-   * so a person who asked again learns the platform was not reached. The key is masked out of the reason, as a
+   * naming the platform not reached, so a person who asked again learns it was not. The key is masked out of the reason, as a
    * platform's answer can echo it and the reason is shown. Asked again about the same key while a check of it is under
    * way, as a page that saved it, the kernel's own first ask and the first-run map do at once, it answers with that check.
    */
@@ -1158,9 +1158,13 @@ export class Backends {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const reason = masked(message, Object.values(values))
+      const name = this.#declared.find((d) => d.id === backend)?.name
       check = refusedKey(message)
         ? { state: 'invalid', reason }
-        : { state: 'unknown', reason, ...(unreachable(message) ? { offline: true as const } : {}) }
+        : unreachable(message)
+          ? // Which platform was not reached, as the first-run map and 引擎与平台 list several.
+            { state: 'unknown', reason: name ? reason.replace('平台', `「${name}」`) : reason, offline: true }
+          : { state: 'unknown', reason }
     }
     const before = this.#person(account).keyChecks.get(backend)
     if (check.state !== 'unknown' || before?.of !== of || before.check.state !== 'invalid') {

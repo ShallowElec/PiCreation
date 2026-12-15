@@ -457,7 +457,7 @@ export function serverViews({
   gpus: () => string[]
   jobs: Pick<WorkerJobs, 'list'>
   queue: Pick<Downloads, 'list' | 'groups'>
-  requests: Pick<DownloadRequests, 'asked' | 'anyone'>
+  requests: Pick<DownloadRequests, 'asked' | 'list' | 'anyone'>
   library: Pick<ModelLibrary, 'dir'>
 }): ServerViews {
   // Kept in memory only: a download started before the worker's last start shows whose it is once named again.
@@ -488,6 +488,7 @@ export function serverViews({
           }
         }),
         requests: requests.asked(mine),
+        waiting: requests.list(() => true).length,
         anyone: requests.anyone,
       }
     },

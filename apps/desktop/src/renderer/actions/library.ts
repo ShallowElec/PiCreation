@@ -2,11 +2,11 @@
 import type { ComponentId, ModelCard } from '@picreation/plugin-api'
 import type { EnvInfo, LibraryMethod } from '@picreation/kernel/shared/api'
 import type { LibraryModel, ModelFolder, ModelSearch, ModelType, NetSettings } from '@picreation/kernel/shared/models'
+import { REQUESTED } from '@picreation/kernel/shared/sites'
 import { api } from '../bridge'
 import { pickPath, pickPaths } from '../shell'
 import { toast } from '../toast'
 import { failed } from './commands'
-import { REQUESTED } from './sites'
 
 /** What the user can do in a backend's library; its state comes with the backend (`state.backend.backends[].library`). */
 const libraryCall = (method: LibraryMethod, args: string[], backend: string) => api.libraryCall(method, args, backend).catch(failed)

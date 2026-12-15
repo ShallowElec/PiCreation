@@ -132,6 +132,16 @@ it('for a member of a server asks for the file clicked, as each file it lacks sa
   await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('已请求，等待所有者批准'))
 })
 
+it.each([
+  ['waits for the owner reads 等待批准 and asks nothing more', 'waiting', '等待批准', 0],
+  ['the owner declined reads 已拒绝 and may be asked again', 'declined', '已拒绝', 1],
+] as const)('a file a member asked for that %s, by their requests as they change', (_, state, says, asking) => {
+  const files = OFFER.files.map((f) => ({ ...f, request: `key-${f.id}` }))
+  const asked = (offered: string | undefined) => (offered === 'key-f1' ? state : undefined)
+  const html = renderToStaticMarkup(<OfferFiles offer={{ ...OFFER, files }} onPick={() => undefined} asks askedOf={asked} />)
+  expect([html.includes(says), html.match(/请求下载<\/span>/g)?.length ?? 0]).toEqual([true, asking])
+})
+
 it('opened at a model page, as a missing model’s source leads here, lists that page’s files at once', async () => {
   const siteOffer = vi.spyOn(api, 'siteOffer').mockResolvedValue({ offer: OFFER })
   const page = mount(<SiteFinder sites={SITES} page="https://civitai.com/models/4201" />)

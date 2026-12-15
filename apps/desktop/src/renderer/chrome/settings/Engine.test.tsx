@@ -186,6 +186,7 @@ it.each<[string, Partial<CredentialInfo>, { name: string; href: string }[]]>([
 
 it.each<[string, BackendSummary['key'], number]>([
   ['links to the platform’s key page where the platform refused it', { state: 'invalid', reason: 'API 密钥无效' }, 1],
+  ['keeps the link where the last check did not reach the platform', { state: 'unknown', reason: '无法连接「甲」', offline: true }, 1],
   ['has no such link where the platform took it', { state: 'valid' }, 0],
 ])('a platform card with a saved key %s', (_, key, links) => {
   const getKeyUrl = 'https://acme.example/keys'
@@ -220,6 +221,28 @@ it('the owner’s page on a server lists the server’s engines under 服务器�
     false,
     false,
   ])
+})
+
+it('names the server’s card as its owner named the server, under the heading 服务器', () => {
+  const store = placeStore({ id: 'moss@server', name: 'MOSS', machine: 'server', ready: true }, [])
+  store.set({ server: { name: '书房', role: 'member' }, serverState: { online: true, view: null } })
+  expect(mount(<Engines store={store} />).text()).toContain('书房')
+})
+
+it('a member of a server sees the server’s engines, each with whether it runs, read-only, and the server’s card', () => {
+  const store = placeStore({ id: 'sdcpp@server', name: 'sd.cpp（服务器）', ownName: 'sd.cpp', machine: 'server', ready: true }, [])
+  store.set({
+    principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'own'] },
+    server: { name: '书房', role: 'member' },
+    serverState: { online: true, view: null },
+  })
+  const shown = mount(<Engines store={store} />)
+  expect({
+    engine: shown.headings().includes('sd.cpp'),
+    runs: shown.text().includes('可用'),
+    server: shown.text().includes('书房'),
+    install: shown.said().includes('安装'),
+  }).toEqual({ engine: true, runs: true, server: true, install: false })
 })
 
 it('a server’s engine under 服务器引擎 is titled by its own name and lists the runtimes its manifest names', async () => {

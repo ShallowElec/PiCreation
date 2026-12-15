@@ -24,19 +24,49 @@ const OFFER_MS = 60 * 60 * 1000
 /** The most offers kept, the oldest dropped first, so pages left open cannot fill the kernel's memory. */
 const MAX_OFFERS = 200
 
+/** Offers kept to download from by their ids, each until it goes stale or MAX_OFFERS newer ones were kept. */
+export class Offers<T> {
+  readonly #now: () => number
+  /** In the order kept, so the first is the oldest. */
+  readonly #offers = new Map<string, { offer: T; at: number }>()
+
+  constructor(now: () => number = Date.now) {
+    this.#now = now
+  }
+
+  keep(id: string, offer: T): void {
+    this.#drop()
+    this.#offers.set(id, { offer, at: this.#now() })
+    const [oldest] = this.#offers.keys()
+    if (oldest !== undefined && this.#offers.size > MAX_OFFERS) this.#offers.delete(oldest)
+  }
+
+  /** The offer kept under `id`; undefined once it is stale or was dropped for newer ones. */
+  get(id: string): T | undefined {
+    this.#drop()
+    return this.#offers.get(id)?.offer
+  }
+
+  #drop(): void {
+    const stale = this.#now() - OFFER_MS
+    for (const [id, { at }] of this.#offers) {
+      if (at > stale) break
+      this.#offers.delete(id)
+    }
+  }
+}
+
 export class SiteRegistry {
   readonly #log: (problem: string) => void
-  readonly #now: () => number
   #latest: Promise<SiteEntry[]> | undefined
   #first!: (sites: Promise<SiteEntry[]>) => void
   readonly #firstRead = new Promise<SiteEntry[]>((resolve) => (this.#first = resolve))
-  /** In the order kept, so the first is the oldest. */
-  readonly #offers = new Map<string, { offer: KitOffer; at: number }>()
+  readonly #offers: Offers<KitOffer>
 
   /** `log` hears of each site file or site left out, and why. */
   constructor(log: (problem: string) => void, now: () => number = Date.now) {
     this.#log = log
-    this.#now = now
+    this.#offers = new Offers(now)
   }
 
   /** The sites last read. Before the first read it waits for that one, so a call made while the plugins load finds them. */
@@ -65,24 +95,12 @@ export class SiteRegistry {
 
   /** Keeps an offer to download from by its id. */
   keep(offer: KitOffer): void {
-    this.#drop()
-    this.#offers.set(offer.id, { offer, at: this.#now() })
-    const [oldest] = this.#offers.keys()
-    if (oldest !== undefined && this.#offers.size > MAX_OFFERS) this.#offers.delete(oldest)
+    this.#offers.keep(offer.id, offer)
   }
 
   /** The offer kept under `id`; undefined once it is stale or was dropped for newer ones. */
   offer(id: string): KitOffer | undefined {
-    this.#drop()
-    return this.#offers.get(id)?.offer
-  }
-
-  #drop(): void {
-    const stale = this.#now() - OFFER_MS
-    for (const [id, { at }] of this.#offers) {
-      if (at > stale) break
-      this.#offers.delete(id)
-    }
+    return this.#offers.get(id)
   }
 }
 

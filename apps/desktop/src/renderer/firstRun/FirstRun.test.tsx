@@ -164,6 +164,21 @@ it.each([
   expect(page.text()).toContain(said)
 })
 
+it('the local way names the models that can run, so its card holds what is ready', async () => {
+  const page = mount(<FirstRun store={firstRun({ local: ['sketch', 'paint'] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(['sketch', 'paint'].map((name) => page.text().includes(name))).toEqual([true, true])
+})
+
+it('the found way lists no engine the app installed as a tool found, as a server’s own engine', async () => {
+  const library = { items: [{ id: 'e', kind: 'engine', name: 'E', state: 'installed' }] }
+  const page = mount(
+    <FirstRun store={firstRun({ engines: [{ ready: true, modelCount: 1, library } as never] })} onFirstPicture={none} onDone={none} />,
+  )
+  await page.settle()
+  expect(page.text()).not.toContain('已连接')
+})
+
 it('the found folders and the disk show while the model site has not answered, whose size reads 读取中', async () => {
   const page = mount(<FirstRun store={firstRun({ site: 'silent' })} onFirstPicture={none} onDone={none} />)
   await page.settle()

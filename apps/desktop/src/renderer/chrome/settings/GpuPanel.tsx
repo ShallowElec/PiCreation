@@ -41,6 +41,12 @@ function segmentsOf(device: Device, holders: GpuState['holders'], othersBytes: n
 /** Below this a program's share is not worth a number: 0.0 GB says nothing. */
 const SHOWN_BYTES = 0.1 * 2 ** 30
 
+/**
+ * What a program holds, as every chip says it: a row without a figure would read as one left out by mistake. The
+ * driver gives none for some processes, such as under Windows WDDM.
+ */
+const heldText = (bytes: number | undefined) => (bytes === undefined ? '—' : bytes < SHOWN_BYTES ? '<0.1 GB' : gb(bytes))
+
 /** Another program on the GPU: its processes of one name, how many, and what they hold together when known. */
 interface Program {
   name: string
@@ -137,7 +143,7 @@ export function GpuPanel({ gpu, machine }: { gpu: GpuState; machine: string }) {
                   <Chip key={o.name}>
                     {o.name}
                     {o.count > 1 && <CountBadge count={o.count} />}
-                    {o.bytes !== undefined && o.bytes >= SHOWN_BYTES && <span className="ui-mono">{gb(o.bytes)}</span>}
+                    <span className="ui-mono">{heldText(o.bytes)}</span>
                   </Chip>
                 ))}
               </span>

@@ -22,6 +22,7 @@ import {
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 import {
   keyAction,
@@ -37,7 +38,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
 import { Again, Download, Engine, IconButton, Key, Link, Models, Off, Spark } from '../icons'
-import { capabilityTags, familyName, modelTitle, priceText, runSeconds } from '../labels'
+import { capabilityTags, familyName, modelTitle, OWN_MACHINE, priceText, runSeconds } from '../labels'
 import { useStore, type Store } from '../store'
 import { useCheck } from './hooks/useCheck'
 import { SearchField } from '../ui/inputs'
@@ -105,6 +106,17 @@ export function runBlocker(info: BackendInfo, model: string): PlaceBlocker | nul
 
 /** Whether `model` asks where it runs before it is used: it is offered, but where it runs is not settled (`placeOf`). */
 const asksWhere = (info: BackendInfo, model: string): boolean => placeOf(info, model) === undefined && placesOf(info, model).length > 0
+
+/**
+ * Where `backend` runs, as a chip says it: 云端 for a platform, 服务器 for a server's own engines, which run neither on
+ * the page's computer nor on a remote machine of the person's, 远程 for such a machine, else 本机.
+ */
+function placeKind(info: Pick<BackendInfo, 'backends'>, backend: string): string {
+  const b = info.backends.find((x) => x.id === backend)
+  if (b?.cloud) return '云端'
+  if (b?.machine === undefined) return '本机'
+  return b.machine === SERVER_MACHINE ? OWN_MACHINE.server.name : '远程'
+}
 
 /** The name `backend` is shown by, and whether it is a platform over the network. */
 export function placeName(info: Pick<BackendInfo, 'backends'>, backend: string): { name: string; cloud: boolean } {
@@ -229,7 +241,8 @@ function ModelPicker({
   const shown = listed.filter((r) => all || !blocked(r) || r.model.id === picked)
   const hidden = listed.length - shown.length
   const words = query.trim().toLowerCase()
-  const hits = shown.filter((r) => `${r.model.id}\n${r.model.name}`.toLowerCase().includes(words))
+  // A search looks through the models that cannot run too, greyed with their state: 没有找到 would say one is not there.
+  const hits = (words ? listed : shown).filter((r) => `${r.model.id}\n${r.model.name}`.toLowerCase().includes(words))
   const newest = results
     .flatMap((r) => (r.made ? [{ model: r.made.recipe.model, at: r.made.at ?? 0, still: stillOf(r) }] : []))
     .sort((a, b) => b.at - a.at)
@@ -294,7 +307,7 @@ function ModelPicker({
         </div>
       ))}
       {words && !hits.length && <p className="picker-empty">没有找到「{query.trim()}」</p>}
-      {hidden > 0 && (
+      {hidden > 0 && !words && (
         <button className="link picker-more" onClick={() => setAll(true)}>
           显示不可用的 {hidden} 个
         </button>
@@ -339,7 +352,7 @@ function ModelRow({
   const away = blocker ? undefined : modelUnreached(info, model.id)
   // A place whose key is missing or refused runs nothing, so it is no place to count.
   const free = keyed(info, places)
-  const where = free.length > 1 ? `${free.length} 个位置` : placeName(info, free[0] ?? model.backend).cloud ? '云端' : '本机'
+  const where = free.length > 1 ? `${free.length} 个位置` : placeKind(info, free[0] ?? model.backend)
   // Greyed with aria-disabled, as a disabled row would keep its tip from the pointer and the keyboard.
   const greyed = !!blocker && !picked
   const button = (
@@ -492,11 +505,7 @@ export function PlaceChooser({
             >
               <span className="place-name">
                 {machine?.engines.find((e) => e.id === m.backend)?.name ?? where}
-                {machine ? (
-                  <MachineChip m={machine} />
-                ) : (
-                  <Chip tone={cloud ? 'info' : 'neutral'}>{cloud ? '云端' : id === undefined ? '本机' : '远程'}</Chip>
-                )}
+                {machine ? <MachineChip m={machine} /> : <Chip tone={cloud ? 'info' : 'neutral'}>{placeKind(info, m.backend)}</Chip>}
                 {machine && <RateChip m={machine} />}
                 {m === fastest && <Chip tone="accent">最快</Chip>}
                 <span className="menu-check" aria-hidden="true">

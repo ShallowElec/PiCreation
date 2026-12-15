@@ -737,9 +737,13 @@ async function extension(url: string, cookie: string): Promise<{ token: string; 
   return { token: ((await (await paired).json()) as { token: string }).token, home }
 }
 
-/** The sites call `name` of the extension holding `token`. */
-const sitesCall = (url: string, token: string, name: string) =>
-  fetch(new URL(`/rpc/${name}`, url), { method: 'POST', headers: { origin: EXTENSION, authorization: `Bearer ${token}` }, body: '[]' })
+/** The sites call `name` of the extension holding `token`, with `args`. */
+const sitesCall = (url: string, token: string, name: string, args: unknown[] = []) =>
+  fetch(new URL(`/rpc/${name}`, url), {
+    method: 'POST',
+    headers: { origin: EXTENSION, authorization: `Bearer ${token}` },
+    body: JSON.stringify(args),
+  })
 
 describe("a server's members and their devices", () => {
   it('lets a member in with their invite, with what a member may do', async () => {
@@ -777,6 +781,18 @@ describe("a server's members and their devices", () => {
     const stream = (await fetch(new URL('/gateway/events', url), { headers: { cookie } })).body!.getReader()
     expect(await listed()).toMatchObject({ online: true })
     await stream.cancel()
+  })
+
+  it('lists what a person’s folder holds a minute after it last did, as their pictures add to it', async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    await member(url, owner, '小红')
+    const id = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === '小红')!.id
+    const disk = async () =>
+      ((await callGateway(url, owner, 'members.list')).body as { id: string; disk: number }[]).find((m) => m.id === id)?.disk
+    await disk()
+    await writeFile(join(root, 'people', id, 'picture.png'), Buffer.alloc(1234))
+    ahead += MINUTE
+    expect(await disk()).toBe(1234)
   })
 
   it.each([
@@ -976,6 +992,46 @@ describe("a server's members and their devices", () => {
     const { url, cookie: owner } = await signedInOwner()
     const { token } = await extension(url, who === 'a member' ? await member(url, owner, '小红') : owner)
     expect((await sitesCall(url, token, call)).status).toBe(status)
+  })
+})
+
+describe("the browser extension's downloads", () => {
+  /** Has the kernel the extension's calls reach now (the home project's) stop idle, as the gateway does each minute. */
+  async function idle(home: string) {
+    const id = home.split('/')[2]!
+    ahead += 15 * MINUTE
+    vi.advanceTimersByTime(MINUTE)
+    await vi.waitFor(() => expect(shutDown(id)).toBe(true))
+  }
+  /** Has the owner open a second project of theirs in a page, which their extension's calls then reach. */
+  async function another(home: string, url: string, cookie: string) {
+    const { value } = await ask(url, home.split('/')[2]!, cookie, { op: 'create', account: await ownerId() })
+    await opened(url, (value as { navigate: string }).navigate.split('/')[2]!, cookie)
+  }
+  it.each([
+    ['right after', null],
+    ['once the kernel it read it on stopped idle', idle],
+    ['once the owner opened another project', another],
+  ] as const)("downloads the model page the owner's extension read %s", async (_, between) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { url, cookie } = await signedInOwner()
+    const { token, home } = await extension(url, cookie)
+    const step = (await (await sitesCall(url, token, 'siteStep', ['huggingface', 'https://huggingface.co/a/b', {}])).json()) as {
+      offer: { id: string }
+    }
+    await between?.(home, url, cookie)
+    const download = await sitesCall(url, token, 'downloadModel', [{ offer: step.offer.id, files: ['f1'] }])
+    expect([download.status, await download.json()]).toEqual([200, { queued: [`download-${step.offer.id}`], already: [] }])
+  })
+
+  it("never finds one person's offer for another", async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    const { token } = await extension(url, owner)
+    const step = (await (await sitesCall(url, token, 'siteStep', ['huggingface', 'https://huggingface.co/a/b', {}])).json()) as {
+      offer: { id: string }
+    }
+    const { token: theirs } = await extension(url, await member(url, owner, '小红'))
+    expect((await sitesCall(url, theirs, 'downloadModel', [{ offer: step.offer.id, files: ['f1'] }])).status).toBe(404)
   })
 })
 
