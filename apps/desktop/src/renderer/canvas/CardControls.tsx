@@ -25,7 +25,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { readText } from '@picreation/kernel/shared/text'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
 import { api } from '../bridge'
@@ -169,10 +169,17 @@ const ALL = 60
 const stripRoom = (w: number): number => Math.max(1, Math.min(STRIP, Math.floor((w - STRIP_PAD - ALL) / THUMB)))
 /**
  * The world px of what the foot of a card's media carries (`.card2d-over`): its inset from the media's top and bottom,
- * or from above a video's length and scrubber; the strip, 30 px thumbnails in 4 px of padding; a failure's band, its
- * one-line reason over a row of chips in 8 px of padding; and the gap between them.
+ * or from above a video's length and scrubber, and the gap between the strip and a failure's band; the strip's
+ * thumbnails and its padding; and the band's one-line reason over a row of chips, its padding and the gap between the
+ * two. Its CSS takes them from here (`OVER_STYLE`), so the room `stripFits` weighs is the room they take.
  */
-const OVER = { inset: 8, video: 40, strip: 38, failed: 66, gap: 6 }
+const OVER = { inset: 8, video: 40, gap: 6, thumb: 30, thumbPad: 4, bandPad: 8, bandLine: 18, bandGap: 8, chip: 24 }
+/** `OVER` as the custom properties `.card2d-over` and what it holds read: `--over-inset`, `--over-thumb-pad` and so on. */
+export const OVER_STYLE = Object.fromEntries(
+  Object.entries(OVER).map(([name, px]) => [`--over-${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, `${px}px`]),
+) as CSSProperties
+const STRIP_HEIGHT = OVER.thumb + 2 * OVER.thumbPad
+const BAND_HEIGHT = 2 * OVER.bandPad + OVER.bandLine + OVER.bandGap + OVER.chip
 /**
  * Whether the strip fits on media `h` tall above a failed run's band, if `failed`, which must show whole: on short
  * media, such as a panorama's or a video's, the strip gives way and the count says how many results there are. With
@@ -180,8 +187,8 @@ const OVER = { inset: 8, video: 40, strip: 38, failed: 66, gap: 6 }
  * covered nearly all of it.
  */
 export const stripFits = (h: number, video: boolean, failed: boolean): boolean =>
-  h - OVER.inset - (video ? OVER.video : OVER.inset) >= OVER.strip + (failed ? OVER.gap + OVER.failed : 0) &&
-  (!failed || OVER.strip + OVER.gap + OVER.failed <= h / 2)
+  h - OVER.inset - (video ? OVER.video : OVER.inset) >= STRIP_HEIGHT + (failed ? OVER.gap + BAND_HEIGHT : 0) &&
+  (!failed || STRIP_HEIGHT + OVER.gap + BAND_HEIGHT <= h / 2)
 /** How many pictures or clips one run may make. */
 const MOST = 4
 

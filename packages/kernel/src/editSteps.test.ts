@@ -138,7 +138,7 @@ function editSteps(
     id: PLUGIN,
     version: '1.0.0',
     name: 'Acme',
-    engines: { '@picreation/plugin-api': '^0.6.0' },
+    engines: { '@picreation/plugin-api': '^0.7.0' },
     contributes: { editSteps: [CUT, CLIP] },
   }
   contributions.rebuild([{ manifest, builtIn: false, enabled }])

@@ -6,8 +6,11 @@ import { explainIssues } from './issues'
 /**
  * The plugin-api version this package implements. A plugin declares a caret range of it in `engines`. Under 0.x a
  * caret range pins the minor (`satisfiesCaret`), so an additive change bumps the patch and a breaking one the minor.
+ *
+ * 0.7.0 is a minor because it refuses what 0.6.0 took: a model tier id mapped to no quality level, a tool folder at
+ * the root, and a recipe field of a type other than text, number, boolean and choice.
  */
-export const API_VERSION = '0.6.0'
+export const API_VERSION = '0.7.0'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

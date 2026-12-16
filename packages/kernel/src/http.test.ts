@@ -51,7 +51,9 @@ let base = ''
 let backendReady: Promise<BackendInfo>
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'picreation-http-'))
+  // Resolved, as the gateway holds folders, so the fake gateway's own-folder check agrees with the kernel's (`jailed`)
+  // where the temp folder is reached through a link, as macOS's is.
+  dir = await realpath(await mkdtemp(join(tmpdir(), 'picreation-http-')))
   // Only the fake backend, which paints without a GPU or network; the plugin host inherits how fast it pretends to be.
   // A picture's 30 steps take 0.6 s: long enough to outlast the quarter second the kernel holds progress back, so its
   // previews are announced before it is made.
@@ -67,7 +69,7 @@ beforeAll(async () => {
       id: 'acme.keys-only',
       version: '0.1.0',
       name: '只有凭据',
-      engines: { '@picreation/plugin-api': '^0.6.0' },
+      engines: { '@picreation/plugin-api': '^0.7.0' },
       contributes: { credentials: { token: { type: 'secret', title: '令牌' } } },
     }),
   )
@@ -80,7 +82,7 @@ beforeAll(async () => {
       id: 'acme.rules-only',
       version: '0.1.0',
       name: '只有镜像规则',
-      engines: { '@picreation/plugin-api': '^0.6.0' },
+      engines: { '@picreation/plugin-api': '^0.7.0' },
       contributes: { mirrors: ['rules.json'] },
     }),
   )
@@ -97,7 +99,7 @@ beforeAll(async () => {
       id: 'acme.paths-only',
       version: '0.1.0',
       name: '只有路径设置',
-      engines: { '@picreation/plugin-api': '^0.6.0' },
+      engines: { '@picreation/plugin-api': '^0.7.0' },
       contributes: { settings: { workflow: { type: 'file', title: '工作流' }, models: { type: 'folders', title: '模型文件夹' } } },
     }),
   )
@@ -110,7 +112,7 @@ beforeAll(async () => {
       id: 'acme.commands-only',
       version: '0.1.0',
       name: '只有命令',
-      engines: { '@picreation/plugin-api': '^0.6.0' },
+      engines: { '@picreation/plugin-api': '^0.7.0' },
       contributes: {
         commands: [
           { id: 'peek', title: '查看', effect: 'read' },
@@ -137,7 +139,7 @@ beforeAll(async () => {
         id: `acme.${name}`,
         version: '0.1.0',
         name: '面板',
-        engines: { '@picreation/plugin-api': '^0.6.0' },
+        engines: { '@picreation/plugin-api': '^0.7.0' },
         ...(ui ? { ui: 'ui/index.js' } : {}),
       }),
     )
@@ -2002,7 +2004,7 @@ describe('under a base', () => {
         id: 'acme.hub',
         version: '0.1.0',
         name: 'Hub',
-        engines: { '@picreation/plugin-api': '^0.6.0' },
+        engines: { '@picreation/plugin-api': '^0.7.0' },
         contributes: { sites: ['hub.json'] },
       }),
     )

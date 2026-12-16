@@ -943,23 +943,20 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           picks={picks}
           setPicks={(id, also) => setPicks((p) => ({ ...p, [id]: also }))}
           sweep={sweep}
-          deselect={() => {
-            // In a focus view, from a card chosen back to the picture, and from the picture back to the canvas; in the
-            // editor, the panel closes, as folded, and the step stays chosen on the timeline, which is centred again.
-            if (stepInspected) {
-              store.set({ inspectorFolded: true })
-              return
-            }
-            if (inFocus) {
-              if (focus.choice) focus.choose(null)
-              else view.closeDepth()
-              return
-            }
-            setSelection(NOTHING)
-            setEdgeSelected(null)
-          }}
+          // In a focus view, from a card chosen back to the picture, and from the picture back to the canvas. The editor's
+          // panel has no ×: there it could only fold the panel, as its fold control does, the step staying chosen.
+          {...(!stepInspected && {
+            deselect: () => {
+              if (inFocus) {
+                if (focus.choice) focus.choose(null)
+                else view.closeDepth()
+                return
+              }
+              setSelection(NOTHING)
+              setEdgeSelected(null)
+            },
+          })}
           focused={inFocus}
-          {...(stepInspected && { closeLabel: '关闭参数面板' })}
           {...(inFocus
             ? { editStep: (step: string) => enterEdit(focus.id, step) }
             : inspected.kind === 'picture' && { editStep: (step: string) => enterEdit(inspected.id, step) })}

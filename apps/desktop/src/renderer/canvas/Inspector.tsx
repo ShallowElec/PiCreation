@@ -115,9 +115,11 @@ interface Props {
   setPicks(id: string, also: ModelPick[]): void
   /** Makes picture `id`'s sweep grid of `cells`, in a frame named `title`. */
   sweep(id: string, cells: Cell[], title: string): void
-  deselect(): void
-  /** What the header's × says it does, where that is not 取消选择 (`deselect`). */
-  closeLabel?: string
+  /**
+   * The header's × (取消选择). Without it the panel has no ×: in the editor the × could only fold the panel, which its
+   * fold control already does, and two controls for one thing read as two different things.
+   */
+  deselect?(): void
   /** The picture is open in its focus view, whose picture holds its run button (FocusScene.tsx). */
   focused?: boolean
   /** Opens the picture in the editor at its step `step`; from a focus view, flattening it. */
@@ -172,7 +174,6 @@ function Panel({
   name,
   mark,
   deselect,
-  closeLabel = '取消选择 Esc',
   foot,
   children,
 }: {
@@ -181,8 +182,8 @@ function Panel({
   name: ReactNode
   /** A state or a count after the name. */
   mark?: ReactNode
-  deselect(): void
-  closeLabel?: string
+  /** The header's ×, when the panel has one (`Props.deselect`). */
+  deselect: (() => void) | undefined
   foot?: ReactNode
   children?: ReactNode
 }) {
@@ -201,9 +202,11 @@ function Panel({
         >
           <ChevronDown />
         </button>
-        <button className="card2d-icon" aria-label={closeLabel} data-tip={closeLabel} onClick={deselect}>
-          <Close />
-        </button>
+        {deselect && (
+          <button className="card2d-icon" aria-label="取消选择 Esc" data-tip="取消选择 Esc" onClick={deselect}>
+            <Close />
+          </button>
+        )}
       </header>
       {children && <div className="inspector-body">{children}</div>}
       {foot && <footer className="inspector-foot">{foot}</footer>}
@@ -779,7 +782,7 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
  * Edit step `step` of picture `id`: its settings, the way to turn it on or off, and, in a focus view, to edit it, which
  * flattens the view into the editor.
  */
-function StepSection({ store, id, step, deselect, closeLabel, editStep }: Props & { id: string; step: string }) {
+function StepSection({ store, id, step, deselect, editStep }: Props & { id: string; step: string }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const kinds = useEditSteps(store)
@@ -788,13 +791,7 @@ function StepSection({ store, id, step, deselect, closeLabel, editStep }: Props 
   if (!p || !link) return null
   const on = link.step.on
   return (
-    <Panel
-      store={store}
-      icon={<Pencil />}
-      name={kinds.get(link.step.kind)?.data.name ?? link.step.kind}
-      deselect={deselect}
-      {...(closeLabel && { closeLabel })}
-    >
+    <Panel store={store} icon={<Pencil />} name={kinds.get(link.step.kind)?.data.name ?? link.step.kind} deselect={deselect}>
       <Section store={store} name="编辑步骤" locked={!mayEdit}>
         <Field label="启用">
           <Switch
