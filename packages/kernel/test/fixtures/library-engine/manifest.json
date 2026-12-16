@@ -3,7 +3,7 @@
   "id": "test.library-engine",
   "version": "1.0.0",
   "name": "test.library-engine",
-  "engines": { "@picreation/plugin-api": "^0.6.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.0" },
   "host": "host.ts",
   "contributes": {
     "backends": [{ "id": "library", "name": "模型库引擎" }]
