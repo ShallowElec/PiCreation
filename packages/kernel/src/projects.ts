@@ -244,7 +244,10 @@ export class Projects {
             this.#o.warn(`could not read ${dir} for the project library: ${messageOf(error)}`)
             return null
           }
-          return { ...blank, ...(opened >= 0 ? { opened } : {}), problem: messageOf(error) }
+          // Node names the path in most failures, but not in a failed read (EISDIR, EIO), so the file is named here then.
+          const said = messageOf(error)
+          const problem = said.includes(dir) ? said : `${join(dir, FILE)}: ${said}`
+          return { ...blank, ...(opened >= 0 ? { opened } : {}), problem }
         }
       }),
     )
