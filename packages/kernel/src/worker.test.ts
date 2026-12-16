@@ -1528,6 +1528,29 @@ it('marks the file of a model page a member asked for 等待批准 when they rea
   )
 })
 
+it('shows the file of a model page as no longer asked for when a member who withdrew their request reads the page again at once', async () => {
+  const other = await kernelClient(['n'])
+  await onServer(
+    async (kernel, { as }) => {
+      try {
+        await hubDownload(kernel, as(OWNER_PAGE), as(MEMBER_PAGE), {
+          after: async (read) => {
+            const request = (await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).find((r) => r.account.id === 'm')
+            // Another person's request a moment before holds back the worker's news of the withdrawal (`atMostEvery`).
+            await call(other, 'downloadsStart', DOWNLOAD, { id: 'n', name: '另一位' })
+            await kernel.dispatch('cancelDownload', [request!.id], as(MEMBER_PAGE))
+            expect((await read()).files[0]).not.toHaveProperty('asked')
+          },
+        })
+      } finally {
+        await call(TOKEN, 'cancelAccount', 'm')
+        await call(TOKEN, 'cancelAccount', 'n')
+      }
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
+})
+
 /** A browser extension paired to `page`'s person, as the gateway names it: `sites` alone, and whether it is the owner's. */
 const extensionOf = (page: Principal, serverOwner: boolean): Principal => ({
   ...page,
