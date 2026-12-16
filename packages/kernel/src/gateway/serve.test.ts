@@ -1276,6 +1276,25 @@ describe("the server's worker", () => {
     expect([made.value, ended.error?.code]).toEqual([expect.objectContaining({ bootedAt: expect.any(Number) }), 'forbidden'])
   })
 
+  it("tells a kernel following the worker for an owner's stream to read it anew once the worker's events broke off and came back", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const [id] = ids as [string]
+    await opened(url, id, cookie)
+    const stream = (await get(url, `/p/${id}/events`, cookie)).body!.getReader()
+    try {
+      const hello = new TextDecoder().decode((await stream.read()).value)
+      const { request } = JSON.parse(/^data: (.*)$/m.exec(hello)![1]!) as { request: string }
+      expect(await ask(url, id, cookie, { op: 'workerFollow', request })).toEqual({ value: null })
+      const { port, token } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { port: number; token: string }
+      const dropped = await fetch(`http://127.0.0.1:${port}/drop`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })
+
+      expect(dropped.status).toBe(204)
+      await vi.waitFor(async () => expect(await heard(id)).toContainEqual({ type: 'worker-started' }), { timeout: 4_000, interval: 50 })
+    } finally {
+      await stream.cancel()
+    }
+  })
+
   it("starts an idle project's kernel again when the plugins the worker lists for the kernels change", async () => {
     const { url, cookie, ids } = await serverWith(1)
     const [id] = ids as [string]
