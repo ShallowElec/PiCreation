@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.step-instruct",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "Apache-2.0",
   "name": "指令编辑",
   "description": "编辑步骤「指令编辑」：用一句话说明要怎么改图片。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/step-instruct",
-  "engines": { "@picreation/plugin-api": "^0.6.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.0" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [

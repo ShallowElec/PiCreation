@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.steps-video",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "Apache-2.0",
   "name": "视频编辑",
   "description": "视频编辑步骤：修剪、补帧、放大、延长、音效和配音。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/steps-video",
-  "engines": { "@picreation/plugin-api": "^0.6.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.0" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [

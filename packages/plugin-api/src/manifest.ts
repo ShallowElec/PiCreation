@@ -6,9 +6,13 @@ import { explainIssues } from './issues'
 /**
  * The plugin-api version this package implements. A plugin declares a caret range of it in `engines`. Under 0.x a
  * caret range pins the minor (`satisfiesCaret`), so an additive change bumps the patch and a breaking one the minor.
- * 0.6.1 added the log level `debug` and the optional `LibraryItem.licence`: a plugin that uses either declares `^0.6.1`.
+ *
+ * 0.7.0 breaks one thing of 0.6.0: a catalog with a model tier id that is no quality level, neither a known id nor
+ * mapped in `ModelChoice.levels`, is refused (`unmappedTier`). It adds `Choice.identity`, `ModelChoice.levels`,
+ * `BackendCatalog.noModels`, `Backend.checkKey`, a backend's `components`, `choice` credentials, `LibraryItem.tip` and
+ * `licence`, `LibraryState.unsupported`, the log level `debug` and the `quality` module.
  */
-export const API_VERSION = '0.6.1'
+export const API_VERSION = '0.7.0'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
