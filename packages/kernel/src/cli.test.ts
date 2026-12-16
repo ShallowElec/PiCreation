@@ -33,6 +33,8 @@ const ANSWERS: { [T in ShellMessage['type']]: Extract<ShellMessage, { type: T }>
     { type: 'revokeAccount', account: '0123456789abcdef' },
     { type: 'revokeAccount', account: '0123456789abcdef', closed: '你已不能访问这个项目' },
   ],
+  'worker-event': [{ type: 'worker-event', channel: 'gpu', data: '{"name":"RTX 4090"}' }],
+  'worker-started': [{ type: 'worker-started' }],
 }
 
 // eslint-disable-next-line vitest/expect-expect -- the assertions are on types, which `pnpm typecheck` checks

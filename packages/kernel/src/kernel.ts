@@ -52,7 +52,7 @@ import { lockProject } from './lock'
 import { openSession } from './openSession'
 import { GatewayPersons, PrefsPersons } from './person'
 import { personalViews, type Personal } from './personal'
-import type { GatewayLink } from './gatewayLink'
+import type { GatewayLink, WorkerLink } from './gatewayLink'
 import type { KernelParts } from './parts'
 import { givenArgs, ownFolder, shownError, shownResult } from './ownFolder'
 import { Grants } from './permissions'
@@ -262,10 +262,10 @@ export type KernelOptions = CommonOptions &
          * The worker of the server this kernel runs on, for a server's gateway (`principalHeader`), reached at `url` as a
          * kernel client of it with `token`: everything runs there, on its one machine, 服务器. The kernel installs no
          * runtimes or Python environments, scans no model folders, watches no GPU and adds no machine of its own. It runs
-         * only the plugins the worker lists for it (`personPlugins`), each at its first call. With `adminToken`, the
-         * admin's, an owner's page administers the worker through it (`serverAdmin.ts`).
+         * only the plugins the worker lists for it (`personPlugins`), each at its first call. With `admin`, its line to
+         * the gateway, which holds the worker's admin's token, an owner's page administers the worker (`serverAdmin.ts`).
          */
-        clientOf?: { url: string; token: string; adminToken?: string }
+        clientOf?: { url: string; token: string; admin?: WorkerLink }
       }
     | {
         /**
@@ -290,10 +290,11 @@ export type KernelOptions = CommonOptions &
 
 export interface Kernel extends Api {
   /**
-   * Listens to one channel as a stream of `principal` hears it: an owner's hears what a server's worker says on the
-   * channels its kernel relays (`serverAdmin.ts`), and everyone else the kernel's own.
+   * Listens to one channel as a stream of `principal` hears it, in the request a server's gateway named `request`: an
+   * owner's hears what a server's worker says on the channels its kernel relays (`serverAdmin.ts`), and everyone else
+   * the kernel's own.
    */
-  on<C extends Channel>(channel: C, listener: (payload: Events[C]) => void, principal?: Principal): () => void
+  on<C extends Channel>(channel: C, listener: (payload: Events[C]) => void, principal?: Principal, request?: string): () => void
   readonly version: string
   /** The path it is served under, `KernelOptions.base`. */
   readonly base: string
@@ -311,7 +312,7 @@ export interface Kernel extends Api {
    * Sends a plugin archive, the body of `POST /plugin-archive` from an owner's page, to the worker of the server the
    * kernel runs on; answers the source `installPlugin` takes for it. Refused where there is no such worker.
    */
-  uploadPluginArchive(body: AsyncIterable<Uint8Array>, principal: Principal): Promise<string>
+  uploadPluginArchive(body: AsyncIterable<Uint8Array>, ctx: CallContext & { principal: Principal }): Promise<string>
   /** Keeps a project bundle, the body of `POST /projects/import`, for `importProject`; returns its upload id. */
   uploadProject(body: AsyncIterable<Uint8Array>): Promise<string>
   /**
@@ -833,10 +834,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   // The machine's credentials of a plugin are the server's, kept by its worker (`personalCredentials`).
   const machineCredentials = (plugin: string) => !personalCredentials(plugin, contributions, backends)
-  const serverAdmin = clientOf?.adminToken
+  const serverAdmin = clientOf?.admin
     ? new ServerAdmin({
-        url: clientOf.url,
-        token: clientOf.adminToken,
+        link: clientOf.admin,
         staging: dataDir,
         machineCredentials,
         workerBackends: () => {
@@ -1174,11 +1174,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   /** Where a model download goes on a kernel that runs on a server's worker: to the worker, for the person who asked. */
   const serverDownload = clientOf
-    ? async (request: DownloadRequest, principal: Principal | undefined) => {
-        // The owner's, from their page or their browser extension, starts at once, through the admin's token; anyone
-        // else's waits for the owner unless they let it.
+    ? async (request: DownloadRequest, ctx: CallContext) => {
+        const { principal } = ctx
+        // The owner's, from their page or their browser extension, starts at once, made as the worker's admin by the
+        // gateway; anyone else's waits for the owner unless they let it.
         if (serverAdmin && (principal?.scopes.includes('admin') || principal?.serverOwner))
-          return { id: await serverAdmin.ownersDownload(request, principal), requested: false }
+          return { id: await serverAdmin.ownersDownload(request, ctx), requested: false }
         const server = machines.machine(SERVER_MACHINE)
         const client = await server.reach(AbortSignal.timeout(SERVER_REACH_MS))
         const id = await server.startDownload(client, request, namedAccount(principal))
@@ -1320,15 +1321,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const dispatch = serverAdmin
     ? async (name: string, args: unknown, ctx: CallContext): Promise<unknown> => {
         const forwarded = serverAdmin.forwarded(name, args, ctx)
-        if (forwarded && name === 'firstRun')
-          return serverAdmin.firstRun(answerHere(name, args, ctx) as Promise<FirstRunInfo>, ctx.principal)
+        if (forwarded && name === 'firstRun') return serverAdmin.firstRun(answerHere(name, args, ctx) as Promise<FirstRunInfo>, ctx)
         if (forwarded)
           return forwarded.name === 'downloadsApprove'
             ? serverAdmin.approve(forwarded.args[0], ctx)
-            : serverAdmin.call(forwarded.name, forwarded.args, ctx.principal)
+            : serverAdmin.call(forwarded.name, forwarded.args, ctx)
         const answer = await answerHere(name, args, ctx)
         if (name !== 'session') return answer
-        const started = serverAdmin.session(answer as SessionInfo, ctx.principal)
+        const started = await serverAdmin.session(answer as SessionInfo, ctx)
         // The worker's plugins carry its own account's keys; a person sees theirs, as their stream shows them.
         return { ...started, plugins: personal('plugins', started.plugins, { principal: ctx.principal, client: ctx.client }) }
       }
@@ -1426,8 +1426,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const kernel: Kernel = {
     version,
     base,
-    on(channel, listener, principal) {
-      const relayed = serverAdmin?.on(channel, listener, principal)
+    on(channel, listener, principal, request) {
+      const relayed = serverAdmin?.on(channel, listener, principal, request)
       if (relayed) return relayed
       const set = listeners.get(channel) ?? new Set()
       listeners.set(channel, set)
@@ -1441,9 +1441,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dispatch: answerPage,
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),
-    uploadPluginArchive: (body, principal) => {
+    uploadPluginArchive: (body, ctx) => {
       if (!serverAdmin) return Promise.reject(new KernelError('not-found', '不在服务器上：从本机文件安装插件包'))
-      return serverAdmin.putArchive(body, principal)
+      return serverAdmin.putArchive(body, ctx)
     },
     connect: (client, principal) => clients.connect(client, principal),
     // While another project opens, none is, and nothing is there to undo.
@@ -1620,7 +1620,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // The server's models are its worker's, which its machine lists; this machine's folders are not looked through.
   if (!clientOf) await library.load()
   updates.start()
-  serverAdmin?.start()
   // The kernel serves this machine all the same, and the error says why the network is not.
   await remote
     .start()
