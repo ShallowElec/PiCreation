@@ -1457,14 +1457,14 @@ const HUB = {
 }
 
 /**
- * Installs `HUB` on the server as the owner, in their request `asOwner`, reads its model page and downloads the file in
- * the request `as`, then has `after` read the page again as they do, if given, and removes it.
+ * Installs `HUB` on the server as the owner, in their request `asOwner`, reads its model page and, after `asking` if
+ * given, downloads the file in the request `as`, then has `after` read the page again as they do, if given, and removes it.
  */
 async function hubDownload(
   kernel: Kernel,
   asOwner: Forwarded,
   as: Forwarded,
-  after?: (read: () => Promise<SiteOffer>) => Promise<void>,
+  { asking, after }: { asking?: () => Promise<unknown>; after?: (read: () => Promise<SiteOffer>) => Promise<void> } = {},
 ): Promise<ModelDownloadResult> {
   const archive = await pluginArchive('test.hub', '1.0.0', { sites: ['sites/hub.json'] }, { 'sites/hub.json': JSON.stringify(HUB) })
   const source = await kernel.uploadPluginArchive(createReadStream(archive), asOwner)
@@ -1478,6 +1478,7 @@ async function hubDownload(
     }
     const offer = await vi.waitFor(read)
     const files = [offer.files[0]!.id]
+    await asking?.()
     const result = (await kernel.dispatch('downloadModel', [{ offer: offer.id, files }], as)) as ModelDownloadResult
     await after?.(read)
     return result
@@ -1489,27 +1490,39 @@ async function hubDownload(
 it('reads a site’s model page for a member’s page, and sends their download of it to the server’s worker as a request, with no download started', async () => {
   await onServer(
     async (kernel, { as }) => {
-      const result = await hubDownload(kernel, as(OWNER_PAGE), as(MEMBER_PAGE))
-      expect(result).toMatchObject({ queued: [], requested: [expect.any(String)] })
-      const [id] = result.requested ?? []
-      expect(await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).toEqual([
-        expect.objectContaining({ id, account: { id: 'm', name: '成员' }, file: 'hub/1/pixel.safetensors' }),
-      ])
-      expect(await queued()).not.toContain(id)
-      await call(TOKEN, 'cancelAccount', 'm')
+      try {
+        const result = await hubDownload(kernel, as(OWNER_PAGE), as(MEMBER_PAGE))
+        expect(result).toMatchObject({ queued: [], requested: [expect.any(String)] })
+        const [id] = result.requested ?? []
+        expect(await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).toEqual([
+          expect.objectContaining({ id, account: { id: 'm', name: '成员' }, file: 'hub/1/pixel.safetensors' }),
+        ])
+        expect(await queued()).not.toContain(id)
+      } finally {
+        await call(TOKEN, 'cancelAccount', 'm')
+      }
     },
     [join(dir, 'data', 'installed-plugins')],
   )
 })
 
-it('marks the file of a model page a member asked for 等待批准 when they read the page again, by what their request is of', async () => {
+it('marks the file of a model page a member asked for 等待批准 when they read the page again at once, by what their request is of', async () => {
+  const other = await kernelClient(['n'])
   await onServer(
     async (kernel, { as }) => {
-      await hubDownload(kernel, as(OWNER_PAGE), as(MEMBER_PAGE), async (read) => {
-        const [request] = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
-        await vi.waitFor(async () => expect((await read()).files[0]).toMatchObject({ request: request!.offered, asked: 'waiting' }))
-      })
-      await call(TOKEN, 'cancelAccount', 'm')
+      try {
+        await hubDownload(kernel, as(OWNER_PAGE), as(MEMBER_PAGE), {
+          // Another person's request a moment before holds back the worker's news of the member's (`atMostEvery`).
+          asking: () => call(other, 'downloadsStart', DOWNLOAD, { id: 'n', name: '另一位' }),
+          after: async (read) => {
+            const request = (await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).find((r) => r.account.id === 'm')
+            expect((await read()).files[0]).toMatchObject({ request: request!.offered, asked: 'waiting' })
+          },
+        })
+      } finally {
+        await call(TOKEN, 'cancelAccount', 'm')
+        await call(TOKEN, 'cancelAccount', 'n')
+      }
     },
     [join(dir, 'data', 'installed-plugins')],
   )
