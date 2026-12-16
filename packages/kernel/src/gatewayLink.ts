@@ -3,6 +3,7 @@
  * gateway keeps what is a person's, as several kernels serve one person at once, and the index of projects, as each
  * project has a kernel and an address of its own: the kernel asks it (`ask`) and hears what it pushes (`on`).
  */
+import type { Json } from '@picreation/plugin-api'
 import type { KernelReport, ShellMessage } from './cli'
 import type { ProjectRole } from './shared/gateway'
 import { KernelError, type ErrorCode } from './shared/rpc'
@@ -46,13 +47,28 @@ export interface GatewayAsks {
   keepOffer: { ask: { account: string; id: string; offer: string }; answer: null }
   /** The offer `id` kept for the person, as it was given; null once it is stale or was dropped for newer ones. */
   offer: { ask: { account: string; id: string }; answer: string | null }
+  /**
+   * Makes the server's worker's call `name` as its admin, for the owner's request `request` the kernel is answering, by
+   * the id the gateway gave it (`REQUEST_HEADER`); answers what the worker did (`gateway/workerAdmin.ts`).
+   */
+  worker: { ask: { request: string; name: string; args: Json[] }; answer: Json }
+  /** Sends `file`, in the kernel's data folder, into the worker's store as `sha256`, for the owner's request `request`. */
+  workerPut: { ask: { request: string; file: string; sha256: string; size: number }; answer: null }
+  /** Has the gateway tell the kernel the worker's channels (`worker-event`) while `request`, an owner's event stream, is open. */
+  workerFollow: { ask: { request: string }; answer: null }
 }
 
 export type GatewayOp = keyof GatewayAsks
 export type GatewayAsk = { [O in GatewayOp]: { op: O } & GatewayAsks[O]['ask'] }[GatewayOp]
 export type GatewayAnswer = GatewayAsks[GatewayOp]['answer']
+/** What a kernel asks of the server's worker through the gateway, which holds the admin's power over it alone. */
+export type WorkerAsk = Extract<GatewayAsk, { op: 'worker' | 'workerPut' | 'workerFollow' }>
+export const isWorkerAsk = (ask: GatewayAsk): ask is WorkerAsk => ask.op === 'worker' || ask.op === 'workerPut' || ask.op === 'workerFollow'
 /** Why the gateway or a kernel refused what it was asked; a type, not an interface, so it reads as JSON (`cli.test.ts`). */
 export type Refused = { code: ErrorCode; message: string }
+
+/** What a kernel's administering of the server's worker needs of its line to the gateway (`ServerAdmin`). */
+export type WorkerLink = Pick<GatewayLink, 'ask' | 'on'>
 
 export class GatewayLink {
   readonly #send: (report: KernelReport) => void

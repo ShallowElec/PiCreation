@@ -26,7 +26,8 @@
  *
  * Behind a server's gateway (`ServeOptions.principalHeader`), a request with the launch token and the header
  * `x-picreation-principal` is served as the person it names, with no more than the launch token may do and kept to
- * their own folder (see `principalFor` and `jail.ts`).
+ * their own folder (see `principalFor` and `jail.ts`); its `x-picreation-request` is the gateway's id of the request,
+ * which the calls in it cite to act on the server's worker as its admin (`REQUEST_HEADER`).
  *
  * With `tls`, the server speaks HTTPS with the owner's certificate and the cookie is also Secure. Renewing the files in
  * place is picked up without a restart: a pair that does not load is logged, and the one before keeps being served.
@@ -73,7 +74,7 @@ import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import { BUNDLE_LIMIT } from './bundle'
 import { codePage } from './codePage'
-import { accountOf, PRINCIPAL_HEADER, principalFor, refusal } from './auth'
+import { accountOf, PRINCIPAL_HEADER, principalFor, refusal, REQUEST_HEADER } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
 import { Unreachable } from './machines/client'
@@ -531,7 +532,7 @@ export async function serve(
     return !why
   }
 
-  async function rpc(name: string, req: IncomingMessage, res: ServerResponse, principal: Principal) {
+  async function rpc(name: string, req: IncomingMessage, res: ServerResponse, principal: Principal, request: string | undefined) {
     let args: unknown
     try {
       args = JSON.parse((await body(req, RPC_BODY_LIMIT)).toString('utf8') || '[]')
@@ -541,7 +542,8 @@ export async function serve(
     }
     const client = req.headers[CLIENT_HEADER]
     try {
-      json(res, 200, await kernel.dispatch(name, args, { principal, ...(typeof client === 'string' ? { client } : {}) }))
+      const ctx = { principal, ...(typeof client === 'string' ? { client } : {}), ...(request === undefined ? {} : { request }) }
+      json(res, 200, await kernel.dispatch(name, args, ctx))
     } catch (error) {
       // Expected failures, such as a remote machine being away, are one line each; only a bug's stack helps. The line
       // gives the code and not the message, which may quote a machine's address and user, as an ssh failure does.
@@ -626,7 +628,7 @@ export async function serve(
    * The event stream, with the channels `principal` may hear; a page names its tab in `?client=`, and is there for the
    * kernel while the stream is open.
    */
-  function events(req: IncomingMessage, res: ServerResponse, client: string | null, principal: Principal) {
+  function events(req: IncomingMessage, res: ServerResponse, client: string | null, principal: Principal, request: string | undefined) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     // A first line, so the page's EventSource opens now rather than at the first event.
     res.write(': connected\n\n')
@@ -647,6 +649,7 @@ export async function serve(
           res.write(`event: ${channel}\ndata: ${JSON.stringify(own ? shownEvent(own, channel, shown) : shown)}\n\n`)
         },
         principal,
+        request,
       ),
     )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
@@ -913,9 +916,13 @@ export async function serve(
     const token = credential(req)
     let principal = token === undefined ? null : kernel.authenticate(token)
     const named = req.headers[PRINCIPAL_HEADER]
+    /** The gateway's id of this request, trusted as far as the person it names is. */
+    let request: string | undefined
     if (principalHeader && typeof named === 'string') {
       // Anyone else could name themselves anyone with it.
       if (principal?.kind !== 'owner') return failCall(res, STATUS.forbidden, 'forbidden', GATEWAY_ONLY)
+      const id = req.headers[REQUEST_HEADER]
+      if (typeof id === 'string') request = id
       try {
         principal = principalFor(named, principal, principalHeader.people)
         // What is theirs is the gateway's, and read before anything of theirs is answered or pushed to them.
@@ -937,7 +944,7 @@ export async function serve(
     if (first === 'files' && kernel.files && kernel.workerClients)
       return storeFile(req, res, kernel.files, kernel.workerClients, rest ?? '', principal)
     if (first === 'jobs' && kernel.jobs && kernel.files) return job(req, res, url, kernel.jobs, kernel.files, rest ?? '', principal)
-    if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal)
+    if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal, request)
     if (req.method === 'POST' && pathname === '/assets') {
       if (!allowed(res, principal, 'edit')) return
       return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
@@ -952,7 +959,10 @@ export async function serve(
     if (req.method === 'POST' && pathname === '/plugin-archive') {
       if (!allowed(res, principal, 'admin')) return
       if (Number(req.headers['content-length']) > PLUGIN_ARCHIVE_LIMIT) return failCall(res, 413, 'invalid', TOO_LARGE_PLUGIN)
-      return json(res, 200, { source: await kernel.uploadPluginArchive(limited(req, PLUGIN_ARCHIVE_LIMIT, TOO_LARGE_PLUGIN), principal) })
+      const archive = limited(req, PLUGIN_ARCHIVE_LIMIT, TOO_LARGE_PLUGIN)
+      return json(res, 200, {
+        source: await kernel.uploadPluginArchive(archive, { principal, ...(request === undefined ? {} : { request }) }),
+      })
     }
     const eventStream = pathname === '/events' && (get || req.method === 'POST')
     if (!get && !eventStream) return fail(res, 405, 'not allowed')
@@ -964,7 +974,7 @@ export async function serve(
           ? 'view'
           : null
     if (scope && !allowed(res, principal, scope)) return
-    if (eventStream) return events(req, res, url.searchParams.get('client'), principal)
+    if (eventStream) return events(req, res, url.searchParams.get('client'), principal, request)
     if ((first === 'assets' || first === 'thumbs') && rest) return picture(req, res, first, rest)
     if (first === 'export' && rest) {
       const download = kernel.download(rest.split('/')[0] ?? '')
