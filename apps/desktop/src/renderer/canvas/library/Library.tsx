@@ -335,7 +335,9 @@ function NewIsland({ spare, library }: { spare: Rect; library: LibraryState }) {
         <icon.Plus />
       </span>
       <span className="island-label">
-        <span className="island-name">新建项目</span>
+        <span className="island-line">
+          <span className="island-name">新建项目</span>
+        </span>
       </span>
     </button>
   )
@@ -378,36 +380,44 @@ function IslandCard({
         )
       })}
       <div className="island-label">
-        {renaming ? (
-          <input
-            className="island-name rename"
-            aria-label="项目名称"
-            defaultValue={p.name}
-            autoFocus
-            onFocus={(e) => e.currentTarget.select()}
-            onBlur={(e) => library.named(e.currentTarget.value.trim())}
-            onKeyDown={(e) => {
-              if (isEnter(e)) e.currentTarget.blur()
-              if (e.key === 'Escape') {
-                // The library's own Escape would fly back into the open project.
-                e.stopPropagation()
-                // A blur as the field goes then names the project as it was.
-                e.currentTarget.value = p.name
-                library.rename(null)
-              }
-            }}
-          />
-        ) : (
-          <span className="island-name">{p.name}</span>
-        )}
-        <span className={p.missing || p.problem ? 'bad' : 'quiet'}>{note}</span>
-        {/* Selected, the bar under it says how many. */}
-        {!p.missing && !p.problem && !selected && <Chip>{howManyIn(p)}</Chip>}
-        <Shared project={p} />
-        {p.missing && (
-          <icon.IconButton label="从列表移除" small onClick={() => library.forget(p)}>
-            <icon.Close size={14} />
-          </icon.IconButton>
+        <span className="island-line">
+          {renaming ? (
+            <input
+              className="island-name rename"
+              aria-label="项目名称"
+              defaultValue={p.name}
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
+              onBlur={(e) => library.named(e.currentTarget.value.trim())}
+              onKeyDown={(e) => {
+                if (isEnter(e)) e.currentTarget.blur()
+                if (e.key === 'Escape') {
+                  // The library's own Escape would fly back into the open project.
+                  e.stopPropagation()
+                  // A blur as the field goes then names the project as it was.
+                  e.currentTarget.value = p.name
+                  library.rename(null)
+                }
+              }}
+            />
+          ) : (
+            <span className="island-name">{p.name}</span>
+          )}
+          <span className={p.missing || p.problem ? 'bad' : 'quiet'}>{note}</span>
+          {/* Selected, the bar under it says how many. */}
+          {!p.missing && !p.problem && !selected && <Chip>{howManyIn(p)}</Chip>}
+          {p.missing && (
+            <icon.IconButton label="从列表移除" small onClick={() => library.forget(p)}>
+              <icon.Close size={14} />
+            </icon.IconButton>
+          )}
+        </span>
+        {/* A line of its own, so that a long name never pushes whose it is out of the card; selected, the bar under the
+            name says it, over where this line would be. */}
+        {p.owner && !selected && (
+          <span className="island-shared">
+            <Shared project={p} />
+          </span>
         )}
       </div>
     </div>

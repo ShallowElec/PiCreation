@@ -163,6 +163,12 @@ export function timeLeft(seconds: number): string {
 /** Bytes in words: 1.2 GB, 340 MB. */
 export const bytes = (n: number | undefined): string => (n === undefined ? '' : sizeText(n))
 
+/**
+ * A size a rule sets in whole gibibytes, such as the server's 2 GiB disk floor, as the rule says it, 2 GB, where `bytes`
+ * would make an odd 2.1 GB of it; any other size as `bytes` says it.
+ */
+export const ruleBytes = (n: number): string => (n > 0 && n % 2 ** 30 === 0 ? `${n / 2 ** 30} GB` : bytes(n))
+
 /** A port, taken on Enter or on leaving the field; one outside 1024 to 65535 goes back to `value`, with a toast. */
 export function PortInput({ value, label, onChange }: { value: number; label: string; onChange(port: number): void }) {
   return (

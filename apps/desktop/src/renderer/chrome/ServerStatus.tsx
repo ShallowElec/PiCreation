@@ -6,13 +6,13 @@
 import { placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { Stat, StatusDot } from '../ui/labels'
-import { bytes } from './settings/primitives'
+import { bytes, ruleBytes } from './settings/primitives'
 
 export function ServerStatus({ store }: { store: Store }) {
   const disk = useStore(store, (s) => s.serverDisk)
   const owner = useStore(store, (s) => holds(s, 'admin'))
   if (!disk?.low) return null
-  const tip = `剩余 ${bytes(disk.free)}，少于 ${bytes(disk.floor)} 时不再接收上传的图片和项目`
+  const tip = `剩余 ${bytes(disk.free)}，少于 ${ruleBytes(disk.floor)} 时不再接收上传的图片和项目`
   const shown = (
     <>
       <StatusDot tone="danger" />

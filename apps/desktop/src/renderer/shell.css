@@ -2466,6 +2466,10 @@ input.number {
   margin-left: auto;
 }
 
+.models-disk.alone {
+  flex-basis: auto;
+}
+
 .models-main {
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr);
@@ -3967,10 +3971,25 @@ input.number {
   overflow-wrap: anywhere;
 }
 
+/*
+ * Each fact on one line, as a version or a source broken mid-word reads as two: one that does not fit beside the others
+ * moves to a line of its own, and one longer than the card ends in an ellipsis, its whole on its tip.
+ */
 .engine-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.engine-stats .ui-stat {
+  max-width: 100%;
+}
+
+.engine-stats .ui-stat-value {
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .engine-chips {
@@ -5092,8 +5111,9 @@ input.number {
   left: calc(-12px * var(--inv));
   top: 100%;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
   padding: 20px 0 0 2px;
   transform: scale(var(--inv));
   transform-origin: 0 0;
@@ -5105,26 +5125,41 @@ input.number {
   overflow: hidden;
 }
 
-.island-label > * {
+.island-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.island-line > * {
   flex: none;
 }
 
-/* Too narrow for all of it, the caption gives way first, then the name: a label reading only 「当前项目」 or 「仅查看」 no
-   longer says which project it is, but one reading 「6」 for 「6 张」 says a wrong count. Shrinking goes by these weights,
-   so the name starts only once the caption is nearly gone, and keeps its first character; the chips keep their size. */
-.island-label > .island-name {
+/* Too narrow for all of it, the caption gives way first, then the name: a label reading only 「当前项目」 no longer says
+   which project it is, but one reading 「6」 for 「6 张」 says a wrong count. Shrinking goes by these weights, so the name
+   starts only once the caption is nearly gone, and keeps its first character; the count keeps its size. */
+.island-line > .island-name {
   flex: 0 1 auto;
   min-width: 1.5em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.island-label > .quiet,
-.island-label > .bad {
+.island-line > .quiet,
+.island-line > .bad {
   flex: 0 1000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Whose a shared project is and what one may do in it, whole on a line under the name: they tell two projects of one
+   name apart, so they are never cut; in a card too narrow for both side by side, they go one under the other. */
+.island-shared {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
 }
 
 .island-name {
@@ -7256,9 +7291,10 @@ body:has(.deliver-card) .first-run {
 }
 
 /*
- * A refused key's field that opened by itself has only the state and 获取密钥 beside it: it gives up room before they
- * would go to a second line, though never so much that its grey hint 粘贴新的密钥 is cut, and grows back into what
- * is left. The row never wraps: a long platform name such as Google Gemini gives way instead, ellipsized.
+ * A refused key's field that opened by itself has only the state beside it, 获取密钥 being on the line under the row:
+ * it gives up room before the state would go to a second line, though never so much that its grey hint 粘贴新的密钥 is
+ * cut, and grows back into what is left. The row never wraps: a long platform name such as Google Gemini gives way
+ * instead, ellipsized, while one of four characters such as 火山方舟 stays whole at three ways a row.
  */
 .first-run-platform.self-opened .first-run-row {
   flex-wrap: nowrap;
@@ -7298,27 +7334,40 @@ button.first-run-row {
   text-align: left;
 }
 
-/* A way's size ends its row on one line, so the rows' sizes line up, 15.5 GB never broken over two. */
-.first-run-plan > .ui-mono {
-  flex: none;
-  margin-left: auto;
-  white-space: nowrap;
+/*
+ * A way is two lines: its model's name and size, then its engine, memory and licence. On one line the chips took the
+ * room a narrow card has, cutting names that differ only at their ends, as SDXL ones do, and pushing the size out.
+ */
+button.first-run-plan {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
 }
 
-/* The size stays inside the plan's card: the model's name gives way to it, then the chips, rather than the row running
-   past the card's edge. */
-button.first-run-plan > .first-run-name {
+.first-run-plan-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.first-run-plan-head > .first-run-name {
   flex: 0 1 auto;
-  min-width: 3em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-button.first-run-plan > .ui-chip {
-  flex-shrink: 0.1;
-  min-width: 0;
-  overflow: hidden;
+/* The size ends the name's line, so the rows' sizes line up, 15.5 GB never broken over two. */
+.first-run-plan-head > .ui-mono {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.first-run-plan-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .first-run-plan[aria-checked='true'] {
@@ -7385,11 +7434,17 @@ button.first-run-plan > .ui-chip {
   gap: 8px;
 }
 
+/* Centred as the card's other lines are: 共 alone in the first of three columns sat off to the left. */
 .first-run-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 28px;
   width: 100%;
+}
+
+.first-run-stats > .ui-stat {
+  align-items: center;
 }
 
 .first-run-go {

@@ -223,8 +223,11 @@ const LEVEL_ROOM = 200
  * Where on screen a menu goes that must leave every row of its bar in sight, as the model picker and the chooser of
  * where a model runs must, the run button's reason among them: beside the bar where the window has room for the menu,
  * right before left, level with its chip. One too low to show whole there is lifted, as far as it must; but one taller
- * than half the window stays level, scrolling in the room under the chip while that holds its search field and two rows, as lifted it would
- * open far above what opened it. Otherwise below the bar, or above it when that has more room. A menu above is placed
+ * than half the window stays level, scrolling in the room under the chip while that holds its search field and two
+ * rows, as lifted it would open far above what opened it. With less room there, as near the window's foot, it opens
+ * above the chip itself, by its bottom edge, at the chip rather than across the bar: over the rows above the chip,
+ * which a choice of the chip's leaves for a moment, and off those below it, the run button among them. Otherwise
+ * below the bar, or above it when that has more room. A menu above is placed
  * by its `bottom` edge, so that rows it gains later, as a list unfolds, push it up, away from the bar; one placed by
  * its `top` grows down. `height` is the room from that edge to the window's far edge, which it scrolls within, so it
  * never covers the bar or runs off the window however much it grows. A bar that leaves too little room on every side,
@@ -236,6 +239,9 @@ export function besideBar(chip: Box, bar: Box, menu: Size, screen: Size): Placem
   if (right || bar.left - GAP - EDGE >= menu.width) {
     const tall = 2 * menu.height > screen.height - 2 * EDGE
     const level = tall && screen.height - EDGE - chip.top >= LEVEL_ROOM
+    const over = chip.top - GAP - EDGE
+    if (tall && !level && over >= LEVEL_ROOM)
+      return { x: Math.max(EDGE, Math.min(chip.left, screen.width - EDGE - menu.width)), bottom: chip.top - GAP, height: over }
     const top = Math.max(EDGE, level ? chip.top : Math.min(chip.top, screen.height - EDGE - menu.height))
     return { x: right ? bar.right + GAP : bar.left - GAP - menu.width, top, height: screen.height - EDGE - top }
   }

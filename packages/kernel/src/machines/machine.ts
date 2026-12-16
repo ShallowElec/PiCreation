@@ -354,11 +354,21 @@ const serverViewSchema = z.object({
   disk: diskSchema,
   downloads: z.array(
     z.object({
+      id: z.string().max(100),
       name: z.string().max(500),
       size: count.optional(),
       received: count,
       state: z.enum(['queued', 'running', 'paused', 'done', 'failed', 'cancelled', 'verifying']),
       account: z.string().max(200).optional(),
+      mine: z
+        .object({
+          account: z.string().max(100),
+          bytesPerSecond: z.number().nonnegative().optional(),
+          etaSeconds: z.number().nonnegative().optional(),
+          source: z.string().max(500).optional(),
+          cancelledByOwner: z.literal(true).optional(),
+        })
+        .optional(),
     }),
   ),
   requests: z.array(
@@ -375,6 +385,12 @@ const serverViewSchema = z.object({
   ),
   waiting: count,
   anyone: z.boolean(),
+  engines: z.array(
+    z.object({
+      id: z.string().max(200),
+      state: z.enum(['ready', 'installing', 'absent', 'empty', 'unset', 'failed', 'starting']),
+    }),
+  ),
 }) satisfies z.ZodType<ServerView>
 /** What a server's worker says an hour of its GPU costs its people (`ServerState.rate`). */
 const rateSchema = costSchema.nullable()

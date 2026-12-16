@@ -205,7 +205,8 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
     } else toggle.current?.focus()
   }
   const reason = b.key && 'reason' in b.key ? b.key.reason : undefined
-  // A refused key's state, 密钥无效, says it already, so why is on its hover and the line says where to get another;
+  // A refused key's state, 密钥无效, says it already, so why is on its hover and the line says where to get another,
+  // with 获取密钥;
   // while a key is typed in again, the line says that too rather than what was wrong with the last.
   const refused = b.key?.state === 'invalid'
   const said = !!reason && !replacing && !refused
@@ -284,12 +285,21 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
                   <Trash />
                 </IconButton>
               )}
-              {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
+              {credential?.getKeyUrl && !selfOpened && <GetKey href={credential.getKeyUrl} />}
             </>
           )}
         </span>
       </span>
-      <p className="first-run-note first-run-reason">{said ? reason : open && credential?.description}</p>
+      <p className="first-run-note first-run-reason">
+        {said ? reason : open && credential?.description}
+        {/* Off the row, which it would take the name's room on, and beside the sentence on where a key comes from. */}
+        {selfOpened && credential?.getKeyUrl && (
+          <>
+            {' '}
+            <GetKey href={credential.getKeyUrl} />
+          </>
+        )}
+      </p>
     </li>
   )
 }
@@ -660,10 +670,15 @@ export function LocalPath({
                 disabled={leadRoom !== undefined}
                 onClick={() => setChosen(START)}
               >
-                <span className="first-run-name">{lead.model?.name}</span>
-                <Chip>{lead.backend.ownName ?? lead.backend.name}</Chip>
-                {lead.model?.licence && <Use licence={lead.model.licence} />}
-                {leadRoom ? <Status tone="warn">{leadRoom}</Status> : <span className="ui-mono">{sizeText(leadNeeds)}</span>}
+                <span className="first-run-plan-head">
+                  <span className="first-run-name">{lead.model?.name}</span>
+                  {!leadRoom && <span className="ui-mono">{sizeText(leadNeeds)}</span>}
+                </span>
+                <span className="first-run-plan-chips">
+                  <Chip>{lead.backend.ownName ?? lead.backend.name}</Chip>
+                  {lead.model?.licence && <Use licence={lead.model.licence} />}
+                  {leadRoom && <Status tone="warn">{leadRoom}</Status>}
+                </span>
               </button>
             </li>
           )}
@@ -679,11 +694,16 @@ export function LocalPath({
                   disabled={reason !== undefined}
                   onClick={() => setChosen(p.id)}
                 >
-                  <span className="first-run-name">{p.model.name}</span>
-                  <Chip>{p.engine.name}</Chip>
-                  <Chip>{p.vramGb} GB 显存起</Chip>
-                  <Use licence={p.licence} />
-                  {reason ? <Status tone="warn">{reason}</Status> : <span className="ui-mono">{sizeText(need)}</span>}
+                  <span className="first-run-plan-head">
+                    <span className="first-run-name">{p.model.name}</span>
+                    {!reason && <span className="ui-mono">{sizeText(need)}</span>}
+                  </span>
+                  <span className="first-run-plan-chips">
+                    <Chip>{p.engine.name}</Chip>
+                    <Chip>{p.vramGb} GB 显存起</Chip>
+                    <Use licence={p.licence} />
+                    {reason && <Status tone="warn">{reason}</Status>}
+                  </span>
                 </button>
               </li>
             )
@@ -694,24 +714,7 @@ export function LocalPath({
   )
 
   let body: ReactNode
-  // The models ready, each with the engine that runs it, as the other cards list their platforms and folders.
-  if (ready > 0)
-    body = (
-      <>
-        <Status tone="ok">{ready} 个模型可用</Status>
-        <ul className="first-run-rows">
-          {runnable.slice(0, READY_SHOWN).map((m) => {
-            const b = info.backends.find((x) => x.id === m.backend)
-            return (
-              <li key={`${m.backend}:${m.id}`} className="first-run-row">
-                <span className="first-run-name">{m.name}</span>
-                {b && <Chip>{b.ownName ?? b.name}</Chip>}
-              </li>
-            )
-          })}
-        </ul>
-      </>
-    )
+  if (ready > 0) body = <ReadyModels info={info} />
   else if (lookup === undefined) body = <p className="first-run-note">正在检测硬件…</p>
   else if (lookup instanceof Error) body = <p className="first-run-note error">{lookup.message}</p>
   else if (!plan) {
@@ -818,6 +821,41 @@ export function LocalPath({
         </span>
       )}
       {body}
+    </Path>
+  )
+}
+
+/** The models ready on the machine, each with the engine that runs it, as the other cards list their platforms and folders. */
+function ReadyModels({ info }: { info: BackendInfo }) {
+  const runnable = runnableBy(info, 'local')
+  return (
+    <>
+      <Status tone="ok">{runnable.length} 个模型可用</Status>
+      <ul className="first-run-rows">
+        {runnable.slice(0, READY_SHOWN).map((m) => {
+          const b = info.backends.find((x) => x.id === m.backend)
+          return (
+            <li key={`${m.backend}:${m.id}`} className="first-run-row">
+              <span className="first-run-name">{m.name}</span>
+              {b && <Chip>{b.ownName ?? b.name}</Chip>}
+            </li>
+          )
+        })}
+      </ul>
+    </>
+  )
+}
+
+/**
+ * For a member of a server, the models its owner made ready there, which a new picture of theirs can use, once there
+ * are any: what 服务器已就绪 points at. The server's engines, plans and folders are its owner's to choose.
+ */
+export function ServerModels({ store }: { store: Store }) {
+  const info = useStore(store, (s) => s.backend)
+  if (runnableBy(info, 'local').length === 0) return null
+  return (
+    <Path name={MACHINE.server.name} recommended={false} lit line="服务器所有者准备好的模型，在服务器上运行。">
+      <ReadyModels info={info} />
     </Path>
   )
 }

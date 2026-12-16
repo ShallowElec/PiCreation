@@ -264,21 +264,72 @@ test('at three ways a row a refused key’s row on the first-run map stays on on
       const box = (await part.boundingBox())!
       return box.y + box.height / 2
     }
-    const offLine = async () =>
-      Math.abs((await middle(platform.locator('.first-run-row-end'))) - (await middle(platform.locator('.first-run-name'))))
+    const name = platform.locator('.first-run-name')
+    const offLine = async () => Math.abs((await middle(platform.locator('.first-run-row .ui-status'))) - (await middle(name)))
     // The fixture's platform refuses any key that does not start with good-. A refused key opens its field by itself,
-    // beside the name, 密钥无效 and 获取密钥, in a card about 370 px wide.
+    // beside the name and 密钥无效, in a card about 370 px wide; its name, of four characters as 火山方舟 is, stays whole.
     const field = platform.getByLabel('测试平台的API 密钥')
     await field.fill('bad-0123456789')
     await window.keyboard.press('Enter')
     await expect(platform.getByText('密钥无效', { exact: true })).toBeVisible()
     await expect(platform.getByRole('button', { name: '取消' })).toHaveCount(0)
     expect(await offLine()).toBeLessThan(2)
+    expect(await name.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0)
+    await expect(platform.locator('.first-run-reason').getByRole('link', { name: '获取密钥' })).toBeVisible()
     // Typed in, the field offers 取消, which closes it, leaving 更换密钥 and 清除密钥 beside the name and 密钥无效.
     await field.fill('x')
     await platform.getByRole('button', { name: '取消' }).click()
     await expect(platform.getByRole('button', { name: '更换密钥' })).toBeVisible()
     expect(await offLine()).toBeLessThan(2)
+  } finally {
+    await app.close()
+  }
+})
+
+test('at three ways a row the ways to start on this machine show whole names and their sizes inside the card, 共 centred', async () => {
+  const { app, window, map } = await smallFirstRun({}, [1596, 971])
+  try {
+    // Three ways of one engine, as a machine with a large graphics card is offered, two of them names alike but at
+    // their ends; told to the page on the way, as a test's machine has no such card, with room for all of them.
+    const plan = (id: string, name: string, vramGb: number) => ({
+      id: `picreation.backend-diffusers/${id}`,
+      vramGb,
+      licence: { id: 'CreativeML-OpenRAIL-M', name: 'OpenRAIL-M', commercial: true },
+      engine: { plugin: 'picreation.backend-diffusers', backend: 'diffusers', env: 'diffusers', name: 'Diffusers 本地引擎', bytes: 4.2e9 },
+      model: { name, page: `https://huggingface.co/example/${id}` },
+    })
+    const plans = [
+      plan('sdxl', 'SDXL Base 1.0', 12),
+      plan('sd35', 'Stable Diffusion 3.5 Medium', 10),
+      plan('sdxl-lightning', 'SDXL Lightning 4-step', 12),
+    ]
+    await app.context().route('**/rpc/firstRun', async (route) => {
+      const info = (await (await route.fetch()).json()) as { disk: object }
+      await route.fulfill({ json: { ...info, plans, disk: { ...info.disk, freeBytes: 500e9, totalBytes: 1000e9 } } })
+    })
+    await app.context().route('**/rpc/starterSize', (route) => route.fulfill({ json: { bytes: 5.3e9 } }))
+    await window.reload()
+    const local = map.locator('.first-run-path', { has: window.getByRole('button', { name: '换一个方案' }) })
+    await local.getByRole('button', { name: '换一个方案' }).click()
+    const rows = local.getByRole('radiogroup', { name: '方案' }).getByRole('radio')
+    for (const { model } of plans) await expect(rows.filter({ hasText: model.name })).toHaveCount(1)
+    const card = (await local.boundingBox())!
+    for (const row of await rows.all()) {
+      const box = (await row.boundingBox())!
+      const size = (await row.locator('.ui-mono').boundingBox())!
+      const cut = await row.evaluate((r) =>
+        [...r.querySelectorAll<HTMLElement>('.first-run-name, .ui-chip')]
+          .filter((e) => e.scrollWidth > e.clientWidth)
+          .map((e) => e.textContent),
+      )
+      expect({ cut, sizeInside: size.x + size.width <= box.x + box.width, rowInside: box.x + box.width <= card.x + card.width }).toEqual({
+        cut: [],
+        sizeInside: true,
+        rowInside: true,
+      })
+    }
+    const total = (await local.locator('.first-run-stats .ui-stat').first().boundingBox())!
+    expect(Math.abs(total.x + total.width / 2 - (card.x + card.width / 2))).toBeLessThan(2)
   } finally {
     await app.close()
   }

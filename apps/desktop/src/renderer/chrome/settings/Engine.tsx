@@ -221,13 +221,23 @@ export function Engines({ store }: { store: Store }) {
   )
 }
 
+/** Engines a member of a server has no use for: they run nothing until its owner installs or connects them. */
+const IDLE_FOR_MEMBERS: ReadonlySet<EngineState> = new Set(['absent', 'unset'])
+
 /**
- * For a member of a server: the server's engines, each with whether it runs, and the server with its GPUs and queue,
- * read-only, as its owner installs and runs them; none elsewhere.
+ * For a member of a server: the server's engines that run or will, each with where it stands as its owner reads it
+ * (`ServerView.engines`), in the owner's order, and the server with its GPUs and queue, read-only, as its owner installs
+ * and runs them; none elsewhere.
  */
 function ServerEngines({ store }: { store: Store }) {
   const server = useStore(store, (s) => s.serverState !== undefined)
-  const engines = useStore(store, (s) => s.backend.backends).filter((b) => !b.cloud && b.machine === SERVER_MACHINE)
+  const states = useStore(store, (s) => s.serverState?.view?.engines)
+  // The server's runtimes are its owner's, which this page is not told of: the worker says where each engine stands.
+  const stateOf = (b: BackendSummary) => states?.find((e) => `${e.id}@${SERVER_MACHINE}` === b.id)?.state ?? engineState(b)
+  const engines = ranked(
+    useStore(store, (s) => s.backend.backends).filter((b) => !b.cloud && b.machine === SERVER_MACHINE && !IDLE_FOR_MEMBERS.has(stateOf(b))),
+    (b) => (b.ready ? 0 : 2),
+  )
   if (!server) return null
   return (
     <>
@@ -236,8 +246,7 @@ function ServerEngines({ store }: { store: Store }) {
           <h3>{OWN_MACHINE.server.name}引擎</h3>
           <div className="engine-grid">
             {engines.map((b) => {
-              // The server's runtimes are its owner's, which this page is not told of.
-              const look = ENGINE_LOOK[engineState(b)]
+              const look = ENGINE_LOOK[stateOf(b)]
               return (
                 <Card key={b.id} className="engine-card">
                   <header className="engine-card-head">
@@ -453,7 +462,9 @@ function EngineCard({
         <span className="engine-stats">
           {b.engine && (
             <Stat label="版本" mono>
-              {b.engine.version}
+              <span data-tip={b.engine.version} aria-description={b.engine.version}>
+                {b.engine.version}
+              </span>
             </Stat>
           )}
           {/* Only a running engine runs anything, whatever it lists. */}
@@ -556,7 +567,8 @@ function EngineCard({
             <Settings />
           </IconButton>
         )}
-        {builds.some((i) => i.state !== 'available') && (
+        {/* How it takes newer builds is a choice of an engine that is there: not while its first build comes in. */}
+        {state !== 'installing' && builds.some((i) => i.state !== 'available') && (
           <label className="engine-update">
             更新
             <Choice
@@ -582,18 +594,20 @@ function EngineCard({
   )
 }
 
-/** An install under way: the engine build's download and each Python environment being built, as one bar in parts. */
+/**
+ * An install under way: the engine build's download and each Python environment being built, as one bar in parts, and
+ * how much of the build has come, which a bar of one part, with no legend, would not say.
+ */
 function Installing({ item, envs }: { item: LibraryItem | undefined; envs: EnvInfo[] }) {
   const progress = item?.progress
   // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
   const speed = progress?.bytesPerSecond || undefined
   const percent = (fraction: number) => `${Math.round(fraction * 100)}%`
+  const fraction = progress?.fraction ?? 0
   const building = envs.filter((e) => e.state === 'installing')
   // An environment's size is not known before it is built, so every part takes an equal share of the bar.
   const parts = [
-    ...(item
-      ? [{ key: item.id, size: 1, progress: progress?.fraction ?? 0, legend: `${item.name} ${percent(progress?.fraction ?? 0)}` }]
-      : []),
+    ...(item ? [{ key: item.id, size: 1, progress: fraction, legend: `${item.name} ${percent(fraction)}` }] : []),
     ...building.map((e) => ({
       key: e.id,
       size: 1,
@@ -605,8 +619,11 @@ function Installing({ item, envs }: { item: LibraryItem | undefined; envs: EnvIn
   return (
     <>
       <SegmentedProgress parts={parts} label="安装进度" />
-      {(speed !== undefined || progress?.etaSeconds !== undefined) && (
+      {item && (
         <span className="engine-stats">
+          <Stat label="已下载" mono>
+            {item.size ? `${bytes(fraction * item.size)} / ${bytes(item.size)}` : percent(fraction)}
+          </Stat>
           {speed !== undefined && (
             <Stat label="速度" mono>
               {bytes(speed)}/s

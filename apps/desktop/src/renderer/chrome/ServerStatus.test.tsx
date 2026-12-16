@@ -32,3 +32,10 @@ it.each([
   await page.click('服务器磁盘空间不足')
   expect(store.state.place).toEqual(place ?? before)
 })
+
+it('names the server’s disk floor as its rule does, 2 GB for 2 GiB, not 2.1 GB', () => {
+  const store = new Store({ runs: [], principal: { scopes: [] } } as unknown as Session, { state: 'idle' })
+  store.set({ serverDisk: { free: 1e9, total: 500e9, floor: 2 * 2 ** 30, low: true } })
+  const page = mount(<ServerStatus store={store} />)
+  expect(page.tagged('span').some((a) => a['data-tip']?.includes('少于 2 GB 时'))).toBe(true)
+})

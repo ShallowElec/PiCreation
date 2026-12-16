@@ -125,7 +125,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const starName = '页面'
   const serverTrouble = useServerTrouble(store)
   const onServer = useStore(store, (s) => s.server !== undefined)
-  // Downloads members asked for, which wait for the owner, who alone may decide them, in 成员.
+  // Downloads members asked for, which wait for the owner, who alone may decide them, in 成员: like a question, they
+  // mark the folded star, as the row that counts them is hidden while it is folded.
   const waiting = useStore(store, (s) => (holds(s, 'admin') ? (s.serverState?.view?.waiting ?? 0) : 0))
   // The star turns red for failed runs (`bad`), and its tip says why, after a question that waits for an answer.
   const starTip = asking
@@ -136,7 +137,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         ? `${starName}：有插件需要处理`
         : serverTrouble
           ? `${starName}：无法连接上次的服务器`
-          : starName
+          : waiting
+            ? `${starName}：${waiting} 个下载请求等待批准`
+            : starName
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
   // While the backends are starting none is known to be unable to run; while the first-run map is up, it says so.
   const noBackend = useStore(store, (s) => !s.backend.starting && !s.firstRun && !anyCanRun(s.backend))
@@ -471,7 +474,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     <>
       <div ref={setCorner} className="corner">
         <button
-          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active > paused || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble ? ' marked' : ''}`}
+          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active > paused || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
           aria-expanded={unfolded}
           aria-label={starTip}
           data-tip={unfolded ? undefined : starTip}

@@ -6,7 +6,8 @@
  * board the app came with opens as a project of its own, to look at and play with before anything can run.
  *
  * A member of a server is asked neither about this machine nor where things go: the server's engines, models and
- * folders are its owner's, and the member's projects have their place on it. Their way to start is the cloud's. The
+ * folders are its owner's, and the member's projects have their place on it. Their ways to start are the cloud's and
+ * the models the owner made ready on the server, which their card lists once there are any. The
  * owner is asked about the server's engines and finds, but not where things go: its folders are kept per account, and
  * 设置 › 通用 moves them.
  */
@@ -17,7 +18,7 @@ import * as icon from '../icons'
 import { duration } from '../motion'
 import { sparkle } from '../sparkle'
 import { holds, useStore, type Store } from '../store'
-import { CloudPath, Folders, FoundPath, LocalPath, type Lookup } from './paths'
+import { CloudPath, Folders, FoundPath, LocalPath, ServerModels, type Lookup } from './paths'
 import { useOpenSample } from './sample'
 import { advance, CHOOSE, cloudVerdict, factsOf, type Stage } from './stage'
 
@@ -112,7 +113,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
       )}
       <div className="first-run-paths">
         <CloudPath store={store} recommended={!member && known && !localFits} />
-        {!member && <LocalPath store={store} lookup={lookup} recheck={recheck} recommended={localFits} />}
+        {member ? <ServerModels store={store} /> : <LocalPath store={store} lookup={lookup} recheck={recheck} recommended={localFits} />}
         {!member && <FoundPath store={store} lookup={lookup} />}
       </div>
       <div className="first-run-foot">

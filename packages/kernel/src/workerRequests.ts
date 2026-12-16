@@ -108,6 +108,11 @@ export class DownloadRequests {
     return this.#kept.waiting.filter((w) => shown(w.account.id) && !this.#lapsed(w)).map(asShown)
   }
 
+  /** The account whose request `id` is, waiting or declined; undefined when there is no such request. */
+  whose(id: string): string | undefined {
+    return this.#kept.waiting.find((w) => w.id === id && !this.#lapsed(w))?.account.id
+  }
+
   /** Request `id` while it waits: whose it is and what it asks; undefined when there is no such request. */
   find(id: string): Pick<Waiting, 'account' | 'asked' | 'item' | 'pickle' | 'file'> | undefined {
     return this.#kept.waiting.find((w): w is Waiting => w.id === id && w.declinedAt === undefined)

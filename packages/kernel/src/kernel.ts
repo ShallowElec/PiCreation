@@ -563,6 +563,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
       emit('backend', options.worker ? listedByWorker(info, library.list()) : info)
+      // Where each engine stands is in what the server's people see of it.
+      serverNews?.changed()
       // A plugin's backends say they run in the cloud only once its process reports.
       tellPersons()
       // A model's id follows its file once the library knows the file, as each backend reports it or the file is hashed.
@@ -649,6 +651,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       emit('envs', list)
       plugins.envs(list)
       idle?.activity()
+      serverNews?.changed()
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1192,6 +1195,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         await server.requestLibraryItem(client, backend.slice(0, -`@${SERVER_MACHINE}`.length), item, namedAccount(principal))
       }
     : undefined
+  const serverCancel = clientOf
+    ? async (id: string, principal: Principal | undefined) => {
+        // Checked here as well as by the worker, which knows only this kernel's accounts: a project shared with several
+        // people is one kernel, and one person's download is not another's to cancel.
+        const account = accountOf(principal)
+        const view = machines.server()?.view
+        const theirs =
+          view?.requests.some((r) => r.id === id && r.account.id === account) ||
+          view?.downloads.some((d) => d.id === id && d.mine?.account === account)
+        if (!theirs) throw new KernelError('not-found', '没有这个下载')
+        await machines.machine(SERVER_MACHINE).downloadCall('cancelDownload', id)
+      }
+    : undefined
   const parts: KernelParts = {
     version,
     base,
@@ -1252,6 +1268,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     serverName: options.serverName,
     serverDownload,
     serverLibrary,
+    serverCancel,
   }
   const takeNotice = () => {
     const once = notice
@@ -1320,7 +1337,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // accounts' places in line.
   const servedViews =
     jobs && requested
-      ? serverViews({ dataDir, gpus: () => gpuMonitor.state().devices.map((d) => d.name), jobs, queue, requests: requested, library })
+      ? serverViews({
+          dataDir,
+          gpus: () => gpuMonitor.state().devices.map((d) => d.name),
+          jobs,
+          queue,
+          requests: requested,
+          library,
+          engines: () => ({ backends: backends.info(OWNER).backends, envs: envs.list() }),
+        })
       : null
   const serverNews = servedViews
     ? atMostEvery(
@@ -1371,7 +1396,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
             }),
           ).dispatch,
           dispatch,
-          { clients: workerClients, queue, requests: requested, files },
+          { clients: workerClients, queue, requests: requested, files, views: servedViews },
         )
       : dispatch
   // A member's page names paths from their own folder, and is answered so (`ownFolder.ts`).
