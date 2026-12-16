@@ -378,14 +378,18 @@ test('in a 1024×640 window the chosen step’s status and 运行到这一步 st
   }
 })
 
-test('in a 1024×640 window the panel closed by its × leaves the step chosen, and the timeline centred with every step in view', async () => {
+test('in a 1024×640 window the panel, folded by its one fold control, leaves the step chosen, and the timeline centred with every step in view', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
     await editedWith(window, ['放大', '裁剪与调整', '抠图', '扩图'])
-    await inspectorOf(window).getByRole('button', { name: '关闭参数面板' }).click()
+    // The fold is the panel's only way out in the editor: no × beside it doing the same.
+    await expect(inspectorOf(window).locator('.inspector-head').getByRole('button')).toHaveCount(1)
+    await inspectorOf(window)
+      .getByRole('button', { name: /^收起参数面板/ })
+      .click()
     await expect(inspectorOf(window)).toHaveCount(0)
     const timeline = window.locator('.timeline')
     await expect(timeline.locator('.step-card.on .step-name')).toHaveText('扩图')

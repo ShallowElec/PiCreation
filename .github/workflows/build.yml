@@ -13,7 +13,14 @@ on:
         type: string
         required: false
         default: ''
+  # The version input lets a run by hand try the step that sets it, which Nightly passes on every OS.
   workflow_dispatch:
+    inputs:
+      version:
+        description: The version to build as, in place of apps/desktop/package.json's
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -47,6 +54,8 @@ jobs:
       - name: Set the version
         if: inputs.version != ''
         working-directory: apps/desktop
+        # Bash on every OS: Windows' default, PowerShell, reads $VERSION as one of its own variables, which is unset.
+        shell: bash
         env:
           VERSION: ${{ inputs.version }}
         run: npm pkg set "version=$VERSION"

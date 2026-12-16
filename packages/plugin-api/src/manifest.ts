@@ -6,8 +6,9 @@ import { explainIssues } from './issues'
 /**
  * The plugin-api version this package implements. A plugin declares a caret range of it in `engines`. Under 0.x a
  * caret range pins the minor (`satisfiesCaret`), so an additive change bumps the patch and a breaking one the minor.
+ * 0.6.1 added the log level `debug` and the optional `LibraryItem.licence`: a plugin that uses either declares `^0.6.1`.
  */
-export const API_VERSION = '0.6.0'
+export const API_VERSION = '0.6.1'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
