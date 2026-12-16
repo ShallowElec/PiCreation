@@ -14,9 +14,9 @@ import type { Json } from '@picreation/plugin-api'
 import type { ShellMessage } from '../cli'
 import type { WorkerAsk } from '../gatewayLink'
 import { Unreachable } from '../machines/client'
-import { relayed } from '../serverAdmin'
 import type { Scope } from '../shared/auth'
 import { SERVER_WORKER_CALLS } from '../shared/calls/machines'
+import { relayed } from '../shared/calls/worker'
 import { KernelError } from '../shared/rpc'
 import { servedByWorker } from '../worker'
 
@@ -110,7 +110,7 @@ export class WorkerAdmin {
     for (const project of this.#following()) this.#o.tell({ type: 'worker-event', channel: type, data }, project)
   }
 
-  /** Tells each kernel following the worker that it started again, so they read it anew. */
+  /** Tells each kernel following the worker that it started again, or that its events broke off, so they read it anew. */
   started(): void {
     for (const project of this.#following()) this.#o.tell({ type: 'worker-started' }, project)
   }

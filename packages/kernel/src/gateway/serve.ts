@@ -292,6 +292,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
             log(`could not set when the machine shuts down: ${error instanceof Error ? error.message : String(error)}`),
           )
       },
+      reopened: () => workerAdmin.started(),
       heard: (type, data) => {
         workerAdmin.heard(type, data)
         if (type === 'idle') rule?.heard(JSON.parse(data) as IdleState)
