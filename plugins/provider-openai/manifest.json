@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.openai",
-  "version": "0.1.2",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "OpenAI",
   "description": "用 OpenAI 的 GPT Image 模型生成和编辑图片。按次付费，需要 API 密钥。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-openai",
-  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "engines": { "@picreation/plugin-api": "^0.6.0" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "openai", "name": "OpenAI" }],

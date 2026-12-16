@@ -168,7 +168,7 @@ async function start(
       id: `test.${name}`,
       version: '1.0.0',
       name: `test.${name}`,
-      engines: { '@picreation/plugin-api': '^0.7.0' },
+      engines: { '@picreation/plugin-api': '^0.6.0' },
       host: 'host.mjs',
       contributes:
         name in BACKENDS
@@ -688,7 +688,7 @@ export function activate(context) {
     await mkdir(copy, { recursive: true })
     await writeFile(join(copy, 'host.mjs'), HOLDS_CLOUD_KEY)
     const manifest = { schemaVersion: 2, id: 'test.cloud', version: '1.1.0', name: 'test.cloud', host: 'host.mjs' }
-    await writeFile(join(copy, 'manifest.json'), JSON.stringify({ ...manifest, engines: { '@picreation/plugin-api': '^0.7.0' } }))
+    await writeFile(join(copy, 'manifest.json'), JSON.stringify({ ...manifest, engines: { '@picreation/plugin-api': '^0.6.0' } }))
     const { plugins } = await start(
       { cloud: HOLDS_CLOUD_KEY },
       { served: true, builtIn: join(dir, 'plugins'), pluginDirs: [join(dir, 'worker')] },
@@ -733,7 +733,7 @@ export function activate(context) {
         id: 'acme.tool',
         version,
         name: '工具',
-        engines: { '@picreation/plugin-api': '^0.7.0' },
+        engines: { '@picreation/plugin-api': '^0.6.0' },
         host: 'host.mjs',
         ui: 'ui/index.js',
       }
