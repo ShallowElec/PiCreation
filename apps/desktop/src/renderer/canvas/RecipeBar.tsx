@@ -694,8 +694,8 @@ export interface StatusLine {
 export const waiting = (run: RunState | undefined): boolean =>
   run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
 
-/** What a run held after a restart (`RunState.paused`) says: why it waits, and where it goes on. */
-export const PAUSED = '已暂停：上次关闭时还在排队，在队列里继续或取消'
+/** What a run held after a restart (`RunState.paused`) says: why it waits, and that it goes on only once let go. */
+export const PAUSED = '已暂停：上次关闭时还在排队，继续后才会生成'
 
 /** Whether running `run`, with `left` of the time its status says, has run past its estimate with none left to tell. */
 export const overdue = (run: RunState & { state: 'running' }, left: number | undefined): boolean => left === undefined && !!run.overdue

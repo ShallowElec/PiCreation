@@ -461,13 +461,12 @@ export class EditSteps implements StepRuns {
 
   /** One step's check, and what the next step reads: the output it plans, or why that is not known. */
   async #check(step: ContributedStep, input: StepMedia | string, job: StepJob): Promise<{ check: StepCheck; output: StepMedia | string }> {
-    const waits = '要先解决前面步骤的问题'
     const prepared = await this.#prepare(step, input, job)
-    if ('blocker' in prepared) return { check: { id: step.id, ...prepared, costs: [] }, output: waits }
+    if ('blocker' in prepared) return { check: { id: step.id, ...prepared, costs: [] }, output: this.#waitsOn(step, input, prepared.cause) }
     const shown = prepared.migrated ? { settings: prepared.settings } : {}
     const faulted = (blocker: string): { check: StepCheck; output: string } => ({
       check: { id: step.id, blocker, cause: 'fault', costs: [], ...shown },
-      output: waits,
+      output: this.#waitsOn(step, input, 'fault'),
     })
     let plan: z.infer<typeof planSchema>
     try {
@@ -520,6 +519,18 @@ export class EditSteps implements StepRuns {
         output,
       }
     }
+  }
+
+  /**
+   * Why the steps after `step`, which plans no output from `input` as its blocker of `cause` says, cannot run: they wait
+   * on the step that holds them up, named, so each of them says which one to see to, as the card of that one says why.
+   * Past a step that waits itself, on the one before it that holds it up.
+   */
+  #waitsOn(step: ContributedStep, input: StepMedia | string, cause: StepCause | undefined): string {
+    if (typeof input === 'string') return input
+    const name = this.contribution(step.kind)?.name
+    if (name === undefined) return '要先解决前面步骤的问题'
+    return cause === undefined ? `先设置「${name}」` : `先解决「${name}」的问题`
   }
 
   /**

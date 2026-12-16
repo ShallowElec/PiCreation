@@ -764,6 +764,23 @@ it('a queued picture whose card holds no run button has its place in the queue a
   expect({ place: page.text().includes('排队中第 2 位'), cancel: page.text().includes('取消排队') }).toEqual({ place: true, cancel: true })
 })
 
+it('a picture whose run was held after a restart has a worded 继续 in the foot, in its run button’s place, that lets it go', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const going = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
+  const store = storeWith([picture('n1')], [], offered)
+  store.set({ runs: new Map([['n1', { node: 'n1', state: 'queued', kind: 'generate', paused: true }]]) })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  // Read out by its words, not by the label of an icon.
+  const worded = page.said().includes('继续') && !page.tagged('button').some((b) => b['aria-label'] === '继续')
+  await page.click('继续')
+  expect({ worded, cancel: page.said().includes('取消'), continued: going.mock.calls }).toEqual({
+    worded: true,
+    cancel: true,
+    continued: [[['n1']]],
+  })
+})
+
 it('比例 of a size the model offers no preset of names its shape, its size in px in the tip', async () => {
   const page = mount(inspector(storeWith([picture('n1', made({ width: 1152, height: 896 }))]), { kind: 'picture', id: 'n1' }))
   await page.settle()
@@ -1344,6 +1361,21 @@ it('结果 shows how the current result was made, each a label over its value: i
   const page = mount(inspector(storeWith([{ ...node, params }]), { kind: 'picture', id: 'n1' }))
   await page.settle()
   expect(['种子42', '用时8.0 秒', '花费US$0.10', '种子7'].map((stat) => page.text().includes(stat))).toEqual([true, true, true, false])
+})
+
+it.each([
+  ['free on this machine', {}, '花费免费'],
+  ['未标价 at a platform that names no price, as its estimate says', { cloud: true }, '花费未标价'],
+])('结果 says a result that recorded no cost was %s', async (_, place, said) => {
+  const provenance = { app: '1', backend: { id: 'a', plugin: 'p', version: '1' }, models: [] }
+  const result = { asset: `${'1'.repeat(64)}.png`, width: 4, height: 3, made: { recipe: made(), inputs: [], provenance } }
+  const node = picture('n1')
+  const info = { ...offered, backends: [{ ...offered.backends[0], ...place }] } as BackendInfo
+  const page = mount(
+    inspector(storeWith([{ ...node, params: { ...node.params, results: [result] } }], [], info), { kind: 'picture', id: 'n1' }),
+  )
+  await page.settle()
+  expect(page.text()).toContain(said)
 })
 
 it('an older result’s 结果 leaves its seed to 生成参数, so the history card shows it once', () => {

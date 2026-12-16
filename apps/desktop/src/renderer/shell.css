@@ -1938,11 +1938,16 @@ input.number {
   color: var(--sr-t1);
 }
 
-/* The queue's heading, with 全部取消 at its end. */
+/* The queue's heading, with its actions together at its end. */
 .queue-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+}
+
+.queue-actions {
+  display: inline-flex;
+  gap: 12px;
 }
 
 .flyout .run-actions {

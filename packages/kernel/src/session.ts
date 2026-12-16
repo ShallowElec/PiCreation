@@ -167,6 +167,11 @@ export class Session {
   #closed = false
   /** Closed with its runs kept for the next start, so what they still do is kept too. */
   #keeping = false
+  /**
+   * While `resume` queues the kept runs one by one: a run kept for a node not queued yet is still to be picked up, not
+   * done with, so the runs are not forgotten as the queue changes meanwhile.
+   */
+  #resuming = false
   /** What each run under way has put down in the ledger so far, by its node, which runs one thing at a time. */
   readonly #charged = new Map<string, Cost[]>()
   /**
@@ -265,7 +270,7 @@ export class Session {
       changed: open((runs) => {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
-        this.#kept.forget((node) => live.has(node)).catch(events.error)
+        if (!this.#resuming) this.#kept.forget((node) => live.has(node)).catch(events.error)
         this.#kept.fail(this.runs.failures()).catch(events.error)
         for (const node of this.#charged.keys()) if (!live.has(node)) this.#charged.delete(node)
         report(runs)
@@ -685,6 +690,17 @@ export class Session {
   resume(): void {
     // Read first: each change to the runs below keeps the failures the queue has, which are none yet.
     const failures = this.#kept.failures()
+    this.#resuming = true
+    try {
+      this.#requeue()
+    } finally {
+      this.#resuming = false
+    }
+    for (const failed of failures) if (this.bus.document.nodes[failed.node]) this.runs.restore(failed)
+  }
+
+  /** Queues each run kept from before, or lists it as interrupted, as `resume` says. */
+  #requeue(): void {
     for (const kept of this.#kept.list()) {
       if (kept.sent && kept.state === undefined) {
         const { node } = kept.job
@@ -709,7 +725,6 @@ export class Session {
       this.runs.add(node, run, lane, kept.origin, madeFrom(recipe, inputs), !kept.sent)
       this.#price(kept, run)
     }
-    for (const failed of failures) if (this.bus.document.nodes[failed.node]) this.runs.restore(failed)
   }
 
   /**
