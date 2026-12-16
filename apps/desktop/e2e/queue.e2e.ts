@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, test } from './app'
+import { draftAt, launch, makePicture, newHome, test } from './app'
 
 /** A minute a sampling step: no run in these tests ends by itself, so whatever leaves the queue was cancelled. */
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
@@ -141,6 +141,80 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
     await failed.getByRole('button', { name: '移除' }).click()
     await expect(failed).toHaveCount(0)
     await expect(queue.locator('.mark')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('after a restart the queue’s head keeps 继续全部 and 全部取消 together at its end, and stays put as a held run goes on', async () => {
+  const home = newHome()
+  const first = await launch(home, SLOW)
+  try {
+    const window = await first.firstWindow()
+    await makePicture(window, [0.3, 0.3], '雾中灯塔')
+    await makePicture(window, [0.7, 0.3], '海边的小屋')
+    await expect(window.locator('[data-node]', { hasText: '海边的小屋' }).locator('.card2d-state')).toContainText('排队中')
+  } finally {
+    await first.close()
+  }
+  const app = await launch(home, SLOW)
+  try {
+    const window = await app.firstWindow()
+    await openQueue(window)
+    const head = window.locator('.queue-head')
+    const resume = head.getByRole('button', { name: '继续全部' })
+    const cancel = head.getByRole('button', { name: '全部取消' })
+    await expect(line(window, '海边的小屋')).toContainText('已暂停')
+    const [title, r, c, h] = await Promise.all([head.locator('h3'), resume, cancel, head].map((l) => l.boundingBox()))
+    if (!title || !r || !c || !h) throw new Error('the queue’s head is not laid out')
+    expect({
+      titleAtStart: Math.abs(title.x - h.x) < 1,
+      cancelAtEnd: Math.abs(h.x + h.width - (c.x + c.width)) < 1,
+      together: c.x - (r.x + r.width) < 24,
+    }).toEqual({ titleAtStart: true, cancelAtEnd: true, together: true })
+
+    await line(window, '海边的小屋').getByRole('button', { name: '继续' }).click()
+    await expect(line(window, '海边的小屋').getByRole('progressbar')).toBeVisible()
+    const after = await head.boundingBox()
+    expect(Math.abs((after?.y ?? 0) - h.y)).toBeLessThan(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a queue that fills while it is open grows upwards from above ✦, never over it', async () => {
+  const app = await launch(undefined, SLOW)
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '雾中灯塔')
+    await window.keyboard.press('Control+c')
+    const cards = window.locator('[data-node]', { hasText: '雾中灯塔' })
+    for (const count of [2, 3, 4]) {
+      await window.mouse.move(900, 300)
+      await window.keyboard.press('Control+v')
+      await expect(cards).toHaveCount(count)
+    }
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Control+a')
+    // Short, so the rows added below fill the room between the rail's foot, where the queue opens, and ✦.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
+    await openQueue(window)
+    const rows = window.locator('.flyout .run')
+    await expect(rows).toHaveCount(1)
+    // Off the rail's button, which would take Ctrl+Enter as a press, so the keys reach the canvas.
+    await window.locator('.queue-head h3').click()
+    await window.keyboard.press('Control+Enter')
+    await expect(rows).toHaveCount(4)
+    const panel = window.locator('.flyout', { has: window.locator('.queue-head') })
+    const star = await window.locator('.corner .star').boundingBox()
+    if (!star) throw new Error('✦ is not laid out')
+    await expect
+      .poll(async () => {
+        const box = await panel.boundingBox()
+        return box && { inWindow: box.y >= 0, clearOfStar: box.y + box.height <= star.y }
+      })
+      .toEqual({ inWindow: true, clearOfStar: true })
   } finally {
     await app.close()
   }

@@ -105,8 +105,11 @@ it.each([
   ).toBe(offered)
 })
 
-/** The canvas with picture 灯塔 of a recipe that makes `count`, and its run `run`; `then` sets its store before it shows. */
-function queued(count: number, run: RunState, then?: (store: Store) => void) {
+/**
+ * The canvas with picture 灯塔 of a recipe that makes `count`, and its run `run`, or with a picture of that recipe for
+ * each of the runs `run`, by their nodes; `then` sets its store before it shows.
+ */
+function queued(count: number, run: RunState | RunState[], then?: (store: Store) => void) {
   const recipe = defaultRecipe(
     { model: 'm', tier: '', width: 512, height: 512, count },
     { models: [], samplers: [], schedulers: [], controls: [] } as never,
@@ -114,11 +117,15 @@ function queued(count: number, run: RunState, then?: (store: Store) => void) {
   )
   const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const runs = Array.isArray(run) ? run : [run]
   return rail(
     'canvas',
     {
-      document: { nodes: { n1: { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
-      runs: [run],
+      document: {
+        nodes: Object.fromEntries(runs.map(({ node }) => [node, { id: node, type: IMAGE, position: { x: 0, y: 0 }, params }])),
+        edges: {},
+      },
+      runs,
       // The star row with its 队列 alone, as the kernel's index lists it.
       contributions: {
         entries: [
@@ -225,6 +232,16 @@ it.each([
   const said = { paused: page.text().includes('已暂停'), place: page.text().includes('第 1 位'), cancel: page.said().includes('全部取消') }
   await page.click(button)
   expect({ said, continued: continued.mock.calls }).toEqual({ said: { paused: true, place: false, cancel: true }, continued: [[['n1']]] })
+})
+
+it('清除已中断 clears every run the app was closed on at once, and no other run', async () => {
+  const cancelled = vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const closedOn = (node: string): RunState => ({ node, state: 'failed', kind: 'generate', message: '已中断', interrupted: true })
+  const page = queued(1, [closedOn('n1'), closedOn('n2'), { node: 'n3', state: 'failed', kind: 'generate', message: '显存不足' }])
+  // The runs the app was closed on did not fail, and are not counted as failures.
+  await page.click('队列：1 项失败')
+  await page.click('清除已中断')
+  expect(cancelled.mock.calls).toEqual([['n1'], ['n2']])
 })
 
 it('a run stopped on an edit step that still cannot run names the step and offers 编辑 on it, not 重试', async () => {

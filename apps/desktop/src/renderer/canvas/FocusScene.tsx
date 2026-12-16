@@ -31,7 +31,7 @@ import { holds, useStore, type Store } from '../store'
 import * as icon from '../icons'
 import { CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
-import { CancelRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
+import { BusyRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
 import { useStepChecks, type StepKinds } from './EditLayer'
 import { Clip } from './ImageNode'
@@ -214,7 +214,7 @@ function FocusRun({
   const needing = useNeeding(store, [id], open)
   const p = readImage(doc.nodes[id])
   if (!p?.recipe || !mayRun) return null
-  if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} run={run} actions={actions} worded />
+  if (run?.state === 'running' || run?.state === 'queued') return <BusyRun store={store} id={id} run={run} actions={actions} worded />
   const roles = inputEdges(doc, id).map((e) => e.role)
   return (
     <>

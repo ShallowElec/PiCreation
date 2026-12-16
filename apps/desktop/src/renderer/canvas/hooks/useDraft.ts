@@ -4,6 +4,8 @@ import { connectBlocker, IMAGE, inputEdges, OUT, PROMPT, promptSource, readImage
 import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
+import { api } from '../../bridge'
+import { mayContinue } from '../../chrome/queue'
 import { covered } from '../../modal'
 import type { Store } from '../../store'
 import { toast } from '../../toast'
@@ -110,8 +112,8 @@ export interface DraftState {
   runModels(id: string, others: act.ModelPick[]): Promise<void>
   /**
    * Runs picture `id` as its run button does, Ctrl+Enter too: with the other models picked in its bar, when it has any,
-   * or to what fixes what keeps it from running (`runOrFix`). One already queued or under way is not queued again, and
-   * says so.
+   * or to what fixes what keeps it from running (`runOrFix`). One held after a restart goes on; one already queued or
+   * under way is not queued again, and says so.
    */
   runPicture(id: string): void
   /**
@@ -214,7 +216,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     })
   }
   const runPicture = (id: string) => {
-    const state = runs.get(id)?.state
+    const run = runs.get(id)
+    // One held after a restart goes on, as its card's 继续 does.
+    if (run && mayContinue(store.state, run)) return void api.continueRuns([id]).catch(act.failed)
+    const state = run?.state
     if (state === 'queued' || state === 'running') return toast(state === 'queued' ? '已在排队' : '正在生成')
     // Reached by the keys, as a card's run button stops before it: what it lacks opens in the menu its click opens.
     runOrFix(store, id, { run: start, askPrompt }, { choose: () => choosePlace(store, id), lacking: () => askNeeds(store, id) })

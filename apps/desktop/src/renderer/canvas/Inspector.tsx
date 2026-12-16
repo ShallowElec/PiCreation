@@ -8,7 +8,7 @@
  */
 import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { thumbUrl } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo } from '@picreation/kernel/shared/api'
 import {
   fitChange,
   freshness,
@@ -41,7 +41,7 @@ import { holds, useStore, type Store } from '../store'
 import { Switch } from '../ui/inputs'
 import { CountBadge, Stat } from '../ui/labels'
 import {
-  CancelRun,
+  BusyRun,
   choosePlace,
   hasPlace,
   ModelChip,
@@ -78,6 +78,7 @@ import {
   outputName,
   outputsOf,
   Rename,
+  runsFree,
   SeedItems,
   shapeOf,
   SizeItems,
@@ -327,7 +328,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
             )}
           </span>
         )}
-        <CancelRun id={id} run={run} actions={actions} worded />
+        <BusyRun store={store} id={id} run={run} actions={actions} worded />
       </>
     ) : (
       <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={fresh} others={others} go={go} needing={needing} />
@@ -355,7 +356,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
       {p.results.length > 0 && (
         <Section store={store} name="结果">
           <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
-          <MadeStats made={p.results[p.current]?.made} seed />
+          <MadeStats store={store} made={p.results[p.current]?.made} seed />
         </Section>
       )}
       {recipe && own && (
@@ -673,7 +674,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
     >
       <Section store={store} name="结果">
         {still && <img className="inspector-still" src={thumbUrl(still, 512)} alt="" draggable={false} />}
-        <MadeStats made={made} />
+        <MadeStats store={store} made={made} />
       </Section>
       {made && <MadeWith store={store} p={p} result={r} />}
     </Panel>
@@ -682,9 +683,11 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
 
 /**
  * How a result was made, each a label over its value: its seed when `seed` is set and it has one, how long it took and
- * what it cost; or that it was imported. A history card leaves the seed to its 生成参数, which marks it when it differs.
+ * what it cost, in the words of a run's estimate (`Estimate`); or that it was imported. A history card leaves the seed
+ * to its 生成参数, which marks it when it differs.
  */
-function MadeStats({ made, seed = false }: { made: Result['made']; seed?: boolean }) {
+function MadeStats({ store, made, seed = false }: { store: Store; made: Result['made']; seed?: boolean }) {
+  const backend = useStore(store, (s) => s.backend)
   return (
     <div className="inspector-stats">
       {made ? (
@@ -695,13 +698,23 @@ function MadeStats({ made, seed = false }: { made: Result['made']; seed?: boolea
             </Stat>
           )}
           {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
-          <Stat label="花费">{made.cost ? money(made.cost) : '免费'}</Stat>
+          <Stat label="花费">{made.cost ? money(made.cost) : madeFree(backend, made) ? '免费' : '未标价'}</Stat>
         </>
       ) : (
         <Stat label="来源">导入</Stat>
       )}
     </div>
   )
+}
+
+/**
+ * Whether result `made`, which recorded no cost, cost nothing: it was made where runs are free (`runsFree`), on the
+ * backend its provenance names or, one that names none or one gone since, where its model runs. A platform that names
+ * no price may still have charged for it.
+ */
+function madeFree(info: BackendInfo, made: NonNullable<Result['made']>): boolean {
+  const at = made.provenance && info.backends.find((b) => b.id === made.provenance?.backend.id)
+  return at ? !at.cloud && !at.billed : runsFree(info, [made.recipe.model])
 }
 
 /**

@@ -671,13 +671,14 @@ function runnableSteps(
 
 /**
  * Whether 运行到这一步 on step `step` is offered, and why it cannot run (`blocked`): it promises that step's result, so a
- * step up to it that cannot run yet blocks it, though a run would get as far as the steps before that one. Undefined
- * while the step is current or off, or while run `run` is under way.
+ * step up to it that cannot run yet blocks it, though a run would get as far as the steps before that one. The step's
+ * own reason comes first, as its card says it, naming the step before it that it waits on. Undefined while the step is
+ * current or off, or while run `run` is under way.
  */
 function runTo(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: string, run: RunState | undefined) {
   const link = links.find((l) => l.step.id === step)
   if (!link || link.fresh || !link.step.on || isBusy(run)) return undefined
-  const blocked = blockedBy(staleUpTo(links, step), checks)
+  const blocked = blockerWords(checks.get(step)) ?? blockedBy(staleUpTo(links, step), checks)
   return blocked === undefined ? {} : { blocked }
 }
 

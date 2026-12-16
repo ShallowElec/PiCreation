@@ -579,6 +579,20 @@ it('运行到这一步 is greyed, saying what to set, while a step up to it cann
   })
 })
 
+it('a greyed 运行到这一步 on a step that waits on an earlier one says what the step’s card says, naming that one', async () => {
+  const page = await timeline(
+    [
+      { id: 'outpaint', blocker: '尚未设置扩展范围', costs: [] },
+      { id: 's', blocker: '先设置「扩图」', costs: [] },
+    ],
+    [],
+    's',
+  )
+  const button = page.tagged('button').find((b) => b['aria-disabled'] === 'true' && b.class?.startsWith('chip'))
+  const face = page.tagged('button').filter((b) => b.class === 'step-face')[1]
+  expect({ run: button?.['data-tip'], card: face?.['data-tip'] }).toEqual({ run: '待设置：先设置「扩图」', card: '待设置：先设置「扩图」' })
+})
+
 it('a click on a greyed 运行到这一步 runs the steps once they are checked again and the change the click sent was what they lacked', async () => {
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const page = await timeline([{ id: 's', blocker: '还没有填写指令', costs: [] }], [], 's')

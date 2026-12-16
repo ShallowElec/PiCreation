@@ -1,5 +1,5 @@
 import type { NodeRecord, Outcome } from '@picreation/core'
-import type { Session } from '@picreation/kernel/shared/api'
+import type { RunState, Session } from '@picreation/kernel/shared/api'
 import { connectBlocker, defaultRecipe, IMAGE, PROMPT } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { act as react, createElement, useState } from 'react'
@@ -55,13 +55,21 @@ const storeOf = (nodes: Record<string, NodeRecord>) => {
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
-/** Mounts a canvas drafting into `store`, handing each render's draft state and selection to `see`, and its flashes to `pulse`. */
-const mountDrafting = (store: Store, see: (seen: Seen) => void, pulse: (id: string) => void = () => undefined) => {
+/**
+ * Mounts a canvas drafting into `store`, with the pictures' runs `runs`, handing each render's draft state and selection
+ * to `see`, and its flashes to `pulse`.
+ */
+const mountDrafting = (
+  store: Store,
+  see: (seen: Seen) => void,
+  pulse: (id: string) => void = () => undefined,
+  runs: ReadonlyMap<string, RunState> = new Map(),
+) => {
   const Canvas = () => {
     const [selection, setSelection] = useState(NOTHING)
     const drafting = useDraft({
       store,
-      runs: new Map(),
+      runs,
       byId: new Map(),
       selection,
       setSelection,
@@ -225,4 +233,15 @@ it('asking for the prompt of a picture not selected, as its card’s 重试 does
   await page.settle(() => another(seen))
   await page.settle(() => seen.drafting.askPrompt('a'))
   expect({ selected: [...seen.selection], asked: store.state.writePrompt }).toEqual({ selected: ['a'], asked: 'a' })
+})
+
+it('running a picture whose run was held after a restart, as Ctrl+Enter does, lets that run go', async () => {
+  const going = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
+  vi.mocked(toast).mockClear()
+  const node: NodeRecord = { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: { name: 'a', results: [], current: 0, size: 256 } }
+  const held = new Map<string, RunState>([['a', { node: 'a', state: 'queued', kind: 'generate', paused: true }]])
+  let seen = {} as Seen
+  const page = mountDrafting(storeOf({ a: node }), (s) => (seen = s), undefined, held)
+  await page.settle(() => seen.drafting.runPicture('a'))
+  expect({ continued: going.mock.calls, said: vi.mocked(toast).mock.calls }).toEqual({ continued: [[['a']]], said: [] })
 })

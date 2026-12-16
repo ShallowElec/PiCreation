@@ -222,13 +222,14 @@ function topRows(s: AddSources): AddRow[] {
 }
 
 /**
- * Why a new video cannot be started, from the add panel or from a video's menu alike: why the first model that makes
- * videos cannot run, as a key its platform refused, or that none does; undefined while one can.
+ * Why a new video cannot be started, from the add panel or from a video's menu alike: why the models that make videos
+ * cannot run (`videoBlocker`), a key a platform refused reading as its card says it, 密钥无效, or that none does;
+ * undefined while one can.
  */
 export function videoBlocked(info: BackendInfo, envs: readonly EnvInfo[]): string | undefined {
   if (videoModel(info)) return undefined
   const blocker = videoBlocker(info, envs)
-  return blocker ? blockedTip(blocker.state, blocker.why) : NO_VIDEO
+  return blocker ? blockedTip(blocker.refused ? 'invalidKey' : blocker.state, blocker.why) : NO_VIDEO
 }
 
 /** A new video, with a model that makes videos; it says why it cannot be added while none can run. */
