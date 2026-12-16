@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.formats-basic",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "Apache-2.0",
   "name": "基础格式",
   "description": "读取 A1111、ComfyUI、InvokeAI 和 PiCreation 写在图片里的生成参数，并把生成参数写进导出的 PNG、JPEG 和 WebP。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/formats-basic",
-  "engines": { "@picreation/plugin-api": "^0.6.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.0" },
   "host": "host/index.ts",
   "contributes": {
     "exporters": [

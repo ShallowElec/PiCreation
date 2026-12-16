@@ -69,7 +69,7 @@ beforeAll(async () => {
       id: 'acme.keys-only',
       version: '0.1.0',
       name: '只有凭据',
-      engines: { '@picreation/plugin-api': '^0.6.0' },
+      engines: { '@picreation/plugin-api': '^0.7.0' },
       contributes: { credentials: { token: { type: 'secret', title: '令牌' } } },
     }),
   )
@@ -82,7 +82,7 @@ beforeAll(async () => {
       id: 'acme.rules-only',
       version: '0.1.0',
       name: '只有镜像规则',
-      engines: { '@picreation/plugin-api': '^0.6.0' },
+      engines: { '@picreation/plugin-api': '^0.7.0' },
       contributes: { mirrors: ['rules.json'] },
     }),
   )
@@ -99,7 +99,7 @@ beforeAll(async () => {
       id: 'acme.paths-only',
       version: '0.1.0',
       name: '只有路径设置',
-      engines: { '@picreation/plugin-api': '^0.6.0' },
+      engines: { '@picreation/plugin-api': '^0.7.0' },
       contributes: { settings: { workflow: { type: 'file', title: '工作流' }, models: { type: 'folders', title: '模型文件夹' } } },
     }),
   )
@@ -112,7 +112,7 @@ beforeAll(async () => {
       id: 'acme.commands-only',
       version: '0.1.0',
       name: '只有命令',
-      engines: { '@picreation/plugin-api': '^0.6.0' },
+      engines: { '@picreation/plugin-api': '^0.7.0' },
       contributes: {
         commands: [
           { id: 'peek', title: '查看', effect: 'read' },
@@ -139,7 +139,7 @@ beforeAll(async () => {
         id: `acme.${name}`,
         version: '0.1.0',
         name: '面板',
-        engines: { '@picreation/plugin-api': '^0.6.0' },
+        engines: { '@picreation/plugin-api': '^0.7.0' },
         ...(ui ? { ui: 'ui/index.js' } : {}),
       }),
     )
@@ -2004,7 +2004,7 @@ describe('under a base', () => {
         id: 'acme.hub',
         version: '0.1.0',
         name: 'Hub',
-        engines: { '@picreation/plugin-api': '^0.6.0' },
+        engines: { '@picreation/plugin-api': '^0.7.0' },
         contributes: { sites: ['hub.json'] },
       }),
     )

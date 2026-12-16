@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.agent-providers",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "Apache-2.0",
   "name": "Agent 登录方式",
   "description": "内置 Agent 可以使用的模型提供商，以及每家的登录方式。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/agent-providers",
-  "engines": { "@picreation/plugin-api": "^0.6.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.0" },
   "contributes": {
     "agentProviders": [
       "providers/anthropic.json",

@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
   "id": "picreation.comfyui",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "license": "Apache-2.0",
   "name": "ComfyUI",
   "description": "用 ComfyUI 生成：连接已在运行的 ComfyUI，或由 PiCreation 安装并运行一份。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-comfyui",
-  "engines": { "@picreation/plugin-api": "^0.6.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.0" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "comfyui", "name": "ComfyUI", "components": ["uv", "python", "ffmpeg"] }],

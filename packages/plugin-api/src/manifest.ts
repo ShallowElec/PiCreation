@@ -7,19 +7,10 @@ import { explainIssues } from './issues'
  * The plugin-api version this package implements. A plugin declares a caret range of it in `engines`. Under 0.x a
  * caret range pins the minor (`satisfiesCaret`), so an additive change bumps the patch and a breaking one the minor.
  *
- * Since 0.6.0, 0.6.1 adds the manifest's `description`, `author`, `homepage` and `repository`; the contribution
- * `starterPlans`, a backend's `components`, `choice` credentials and a credential's `getKeyUrl`, a site's and a settings
- * section's `icon`, a Python environment's `bytes`, a model family's `metadata`, `embeddingTensors`, `usualParts` and
- * several signatures, a tool's `installs` and `folderKinds`, and a login provider on any pi provider with `billing` and
- * `defaultModel` left out; `Choice.fileName`, `sha256` and `identity`, `ModelChoice.levels`, prices per `hour`,
- * `BackendCatalog.noModels`, `GenerateRequest.plugins`, `Made.gpuSeconds` and `Backend.checkKey`; `LibraryItem.tip` and
- * `licence`, `LibraryState.unsupported`, a download's `group`, `context.spend`, the log level `debug`; and the exports
- * `stepTitles`, `settingValueSchema`, `SECTION_ICONS`, `isSectionIcon` and the module `quality`. It also refuses what
- * 0.6.0 took: a model tier id that is no quality level (`unmappedTier`), a tool folder at the root rather than at `~`
- * or a variable, and a recipe field of a type other than text, number, boolean and choice; and it no longer exports
- * the helpers of `capabilities`, which a manifest may still declare and nothing reads.
+ * 0.7.0 is a minor because it refuses what 0.6.0 took: a model tier id mapped to no quality level, a tool folder at
+ * the root, and a recipe field of a type other than text, number, boolean and choice.
  */
-export const API_VERSION = '0.6.1'
+export const API_VERSION = '0.7.0'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
