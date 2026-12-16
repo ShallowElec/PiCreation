@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties }
 import { Orientation } from '../icons'
 import { Unavailable } from '../ui/labels'
 import { Choice } from './controls'
+import { underWay } from './gesture'
 
 export type Crop = { x: number; y: number; w: number; h: number }
 
@@ -224,6 +225,8 @@ export function CropFrame({
       setCrop(now)
     }
     const end = (keep: boolean) => () => {
+      done()
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', cancel)
@@ -234,6 +237,7 @@ export function CropFrame({
     }
     const up = end(true)
     const cancel = end(false)
+    const done = underWay(cancel)
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
     el.addEventListener('pointercancel', cancel)

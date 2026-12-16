@@ -7,6 +7,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { EditBar, EditTool } from './EditLayer'
+import { cancelGesture } from './gesture'
 import { MaskPanel, MaskTool, mergeObject, polygonMask, resizeBrush } from './MaskTool'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -154,15 +155,20 @@ afterEach(() => vi.restoreAllMocks())
  * is told to draw: each from where to where, in which colour. The fake DOM's elements have no size and its canvases
  * draw nothing, so this one box has a size and this one canvas tells.
  */
-function brush() {
+function brush(onMask: (mask: string) => void = none) {
   const page = mount(null)
   vi.spyOn(Object.getPrototypeOf(document.body), 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 4, height: 4 })
   const strokes: { from: number[]; to: number[]; colour: string }[] = []
+  /** What the canvas is told to hold again, by `putImageData`: the pixels it gave back, named by when it gave them. */
+  const restored: string[] = []
+  let reads = 0
   const context = {
     strokeStyle: '',
     fillRect: none,
     beginPath: none,
     stroke: none,
+    getImageData: () => `read ${++reads}`,
+    putImageData: (pixels: string) => void restored.push(pixels),
     moveTo: (x: number, y: number) => strokes.push({ from: [x, y], to: [], colour: context.strokeStyle }),
     lineTo: (x: number, y: number) => void (strokes.at(-1)!.to = [x, y]),
   }
@@ -180,7 +186,7 @@ function brush() {
     onMode: none,
     onChange: none,
   })
-  const tool = createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', mask: null, onMask: none })
+  const tool = createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', mask: null, onMask })
   page.show(createElement(Fragment, null, panel, tool))
   const pointer = (type: string, id: number, at: number, altKey = false) =>
     page.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: id, clientX: at, clientY: at, altKey })
@@ -189,8 +195,18 @@ function brush() {
     const pressed = String(page.tagged('button').find((b) => b['aria-label'] === '擦除')?.['aria-pressed']) === 'true'
     if (pressed !== on) await page.click('擦除')
   }
-  return { page, strokes, pointer, erase }
+  return { page, strokes, restored, pointer, erase }
 }
+
+it('a stroke Escape cancels is rubbed out and never stored', async () => {
+  const onMask = vi.fn()
+  const { page, restored, pointer } = brush(onMask)
+  await pointer('pointerdown', 1, 1)
+  await pointer('pointermove', 1, 2)
+  await page.settle(() => void cancelGesture())
+  await pointer('pointerup', 1, 2)
+  expect({ restored, stored: onMask.mock.calls }).toEqual({ restored: ['read 1'], stored: [] })
+})
 
 it('a stroke the pointer was taken from leaves no point behind: the next press paints only where it is', async () => {
   const { strokes, pointer } = brush()

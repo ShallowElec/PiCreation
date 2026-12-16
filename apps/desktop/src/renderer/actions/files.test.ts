@@ -31,8 +31,8 @@ it('copying pictures where the browser keeps the clipboard to text says once per
   vi.stubGlobal('navigator', {})
 
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  await copyImage(store, 'p', '{}')
-  await copyImage(store, 'p', '{}')
+  await copyImage(store, 'p', { text: '', html: '' })
+  await copyImage(store, 'p', { text: '', html: '' })
   expect(vi.mocked(toast).mock.calls).toEqual([['浏览器只允许 https 或 localhost 页面复制图片']])
   expect(fetch).not.toHaveBeenCalled()
 })
@@ -65,7 +65,7 @@ it('copying a picture stored as PNG puts its own bytes on the clipboard, without
   const write = vi.fn<(items: Item[]) => Promise<void>>(async () => undefined)
   vi.stubGlobal('navigator', { clipboard: { write } })
 
-  await copyImage(new Store(session as unknown as Session, { state: 'idle' }), 'p', '{}')
+  await copyImage(new Store(session as unknown as Session, { state: 'idle' }), 'p', { text: '', html: '' })
   const image = await write.mock.calls[0]?.[0][0]?.items['image/png']
   expect(new Uint8Array(await image!.arrayBuffer())).toEqual(stored)
   expect(createImageBitmap).not.toHaveBeenCalled()
@@ -124,8 +124,8 @@ it.each(['the desktop app', 'a browser'])(
     }
     const store = new Store(session as unknown as Session, { state: 'idle' })
 
-    const first = copy(store, 'a', '{"a":1}')
-    await copy(store, 'b', '{"b":1}')
+    const first = copy(store, 'a', { text: 'a', html: '' })
+    await copy(store, 'b', { text: 'b', html: '' })
     arriveA()
     await first
     expect(written).toEqual([[2]])

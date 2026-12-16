@@ -43,7 +43,7 @@ const CAUSE_WORDS: Record<StepCause, string> = { refused: BLOCKED.unsupported, f
 /** Step check `check`'s blocker as a state word and its 「状态：原因」 tip. */
 export function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undefined): { word: string; tip: string } | undefined {
   if (!check?.blocker) return undefined
-  const word = check.cause ? CAUSE_WORDS[check.cause] : '待设置'
+  const word = check.cause ? CAUSE_WORDS[check.cause] : BLOCKED.unset
   return { word, tip: stateTip(word, check.blocker) }
 }
 

@@ -80,6 +80,8 @@ class FakeNode {
     return { left: 0, top: 0, width: 0, height: 0 }
   }
   setPointerCapture = () => undefined
+  hasPointerCapture = () => false
+  releasePointerCapture = () => undefined
   // Nor do elements sit inside the classes a page's styles give them: nothing is found above one, or in one, and a class
   // a page adds by hand, as where a port's name slides out, changes nothing.
   closest = () => null

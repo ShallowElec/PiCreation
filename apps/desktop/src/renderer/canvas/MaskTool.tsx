@@ -24,6 +24,7 @@ import { api } from '../bridge'
 import { Eraser, IconButton, Invert, Lasso, ObjectSelect, Pencil, Trash } from '../icons'
 import { chordText } from '../keymap'
 import { Field, Slider } from './controls'
+import { underWay } from './gesture'
 
 export type MaskMode = 'brush' | 'lasso' | 'object'
 
@@ -201,6 +202,8 @@ export function MaskTool({
   const canvas = useRef<HTMLCanvasElement>(null)
   const { mode, size, erase } = useMaskTool()
   const last = useRef<Point | null>(null)
+  /** The mask as it was before the stroke under way, which Escape puts back. */
+  const unpainted = useRef<ImageData | null>(null)
   const [lasso, setLasso] = useState<{ path: Point[]; erase: boolean } | null>(null)
   /** Where the pointer is over the picture, in its pixels, which the brush's outline follows; null off it. */
   const [pointer, setPointer] = useState<Point | null>(null)
@@ -225,6 +228,9 @@ export function MaskTool({
    */
   const latest = useRef(onMask)
   latest.current = onMask
+  /** Ends the stroke or lasso under way (`underWay`); `ending` is the `cancel` of the latest render, which knows the lasso. */
+  const stroke = useRef<(() => void) | null>(null)
+  const ending = useRef<() => void>(() => undefined)
   const context = () => canvas.current?.getContext('2d', { willReadFrequently: true })
 
   // A mask from elsewhere (another step, an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
@@ -325,6 +331,9 @@ export function MaskTool({
    * cut short (`whole` false: the pointer was taken away, by a touch turning into a pinch say) takes in nothing.
    */
   const finish = (whole: boolean) => {
+    stroke.current?.()
+    stroke.current = null
+    unpainted.current = null
     // A press that began elsewhere painted nothing here, so there is nothing to store.
     if (mode === 'brush' && last.current) {
       last.current = null
@@ -334,6 +343,18 @@ export function MaskTool({
       if (whole && fill(lasso)) void save()
     }
   }
+
+  /** Escape during a stroke or a lasso: the stroke is rubbed out as if never painted, and the lasso takes in nothing. */
+  const cancel = () => {
+    const ctx = context()
+    if (mode === 'brush' && unpainted.current && ctx) {
+      ctx.putImageData(unpainted.current, 0, 0)
+      last.current = null
+    }
+    finish(false)
+  }
+
+  ending.current = cancel
 
   return (
     <div
@@ -348,15 +369,23 @@ export function MaskTool({
         }
         endObject(object, asked)
         setPicked(null)
-        e.currentTarget.setPointerCapture(e.pointerId)
-        if (mode === 'brush') paint(e)
-        else setLasso({ path: [at(e)], erase: subtracting(e.altKey) })
+        const [el, id] = [e.currentTarget, e.pointerId]
+        el.setPointerCapture(id)
+        // Escape takes back the stroke or the lasso; the press goes on painting nothing.
+        stroke.current = underWay(() => {
+          if (el.hasPointerCapture(id)) el.releasePointerCapture(id)
+          ending.current()
+        })
+        if (mode === 'brush') {
+          unpainted.current = context()?.getImageData(0, 0, width, height) ?? null
+          paint(e)
+        } else setLasso({ path: [at(e)], erase: subtracting(e.altKey) })
       }}
       onPointerMove={(e) => {
         if (mode === 'brush') setPointer(at(e))
         setAlt(e.altKey)
         if (e.buttons !== 1) return
-        if (mode === 'brush') paint(e)
+        if (mode === 'brush' && last.current) paint(e)
         else if (lasso) setLasso({ ...lasso, path: [...lasso.path, at(e)] })
       }}
       onPointerLeave={() => setPointer(null)}

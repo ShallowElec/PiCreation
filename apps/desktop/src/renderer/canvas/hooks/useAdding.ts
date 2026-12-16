@@ -148,7 +148,7 @@ export function useAdding(a: Adding) {
     const action = row.action
     // A card added goes in the window as it is when there is room there; else the camera brings it in once it is made.
     let shown: Rect | undefined
-    const inView = () => (shown ??= bring.inView(true))
+    const inView = () => (shown ??= bring.inView())
     const placed = (id: string | null, at: Point, size: { w: number; h: number }) =>
       id && !seenIn({ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }, inView()) ? act.bringIntoSight(store, [id]) : undefined
     if (action.do === 'picture') {

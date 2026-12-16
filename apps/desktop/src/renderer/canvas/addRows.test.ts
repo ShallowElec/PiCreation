@@ -184,12 +184,19 @@ it('an empty port lists what can feed it: a new picture, an import, and the othe
 
 it.each([
   ['the one picture selected', 'lighthouse', true, ['去背景'], undefined],
-  ['nothing selected, listed but saying a picture is needed', null, true, ['去背景', '插帧'], '先选中一张图片'],
   ['a selected picture that cannot be edited now, listed but saying so', 'lighthouse', false, ['去背景'], '这张图现在不能编辑'],
 ])('the edit steps apply to %s', (_, solo, canEdit, steps, why) => {
   const listed = rows({ from: 'canvas' }, { solo, canEdit }).filter((r) => r.section === 'steps')
   expect(names(listed)).toEqual(steps)
   expect(listed.map((r) => r.disabled)).toEqual(steps.map(() => why))
+})
+
+it('with nothing selected, each edit step is listed waiting for its own kind of media: a picture, or a video', () => {
+  const listed = rows({ from: 'canvas' }, { solo: null }).filter((r) => r.section === 'steps')
+  expect(listed.map((r) => [r.name, r.needs, r.disabled])).toEqual([
+    ['去背景', 'image', '先选中一张图片'],
+    ['插帧', 'video', '先选中一个视频'],
+  ])
 })
 
 it('an edit step no backend here can run can still be added, saying why it cannot run yet', () => {

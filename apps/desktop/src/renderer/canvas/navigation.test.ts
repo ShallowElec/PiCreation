@@ -5,7 +5,7 @@ import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import type { Camera, Rect } from './camera'
-import { orderGroups } from './geometry'
+import { intersects, orderGroups } from './geometry'
 import { EDITS_WAIT_MS, HISTORY_LIMIT, keepInView, Navigation, SETTLE_MS, useKeepGrowingInView, type NavigableView } from './navigation'
 
 // React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. The store
@@ -114,6 +114,29 @@ it.each<[string, boolean, { inspector?: boolean }, Camera]>([
   view.insets.inspector = open
   nav.goTo(A, o)
   expect(view.camera).toEqual(camera)
+})
+
+it.each<[string, Rect]>([
+  ['a wide board shows above the open minimap', { x: 0, y: 0, w: 1600, h: 1000 }],
+  ['a tall board shows left of the open minimap', { x: 0, y: 0, w: 1300, h: 1120 }],
+])('%s, clear of it and the zoom pill under it', (_, board) => {
+  const { view, nav } = setup()
+  // The minimap with the zoom pill under it in the bottom-right corner, 256 × 200 px.
+  view.insets.bottomRight = { w: 256, h: 200 }
+  nav.goTo(board)
+  const { x, y, z } = view.camera
+  const shown = { x, y, w: board.w * z, h: board.h * z }
+  const corner = { x: 1000 - 256, y: 800 - 200, w: 256, h: 200 }
+  expect(intersects(shown, corner)).toBe(false)
+})
+
+it('a board the fit keeps clear of the open minimap is shown in the middle of the room, as without it', () => {
+  const { view, nav } = setup()
+  view.insets.bottomRight = { w: 256, h: 200 }
+  const board = { x: 0, y: 0, w: 400, h: 300 }
+  nav.goTo(board)
+  const { x, y, z } = view.camera
+  expect({ x: Math.round(x + (board.w * z) / 2), y: Math.round(y + (board.h * z) / 2) }).toEqual({ x: 500, y: 400 })
 })
 
 it('a fit of a card in a narrow window, whose inspector is a sheet over the bottom, fills half the room above the sheet', () => {

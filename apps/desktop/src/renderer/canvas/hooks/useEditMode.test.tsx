@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
-import { toScreen } from '../camera'
+import { toScreen, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
 import { focusState } from '../focus'
@@ -54,8 +54,16 @@ const picture = {
   params: { name: '灯塔', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
 }
 
-/** Picture `p`, with edit steps `edits`, on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
-function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement } | null = null, edits: Step[] = [], writing = false) {
+/** Picture `p` (or with `text`, a card that is no picture, as a text), with edit steps `edits`, on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
+function canvas(
+  steps: StepKinds = new Map(),
+  selected: { root: HTMLDivElement } | null = null,
+  edits: Step[] = [],
+  writing = false,
+  ghost: Rect | null = null,
+  frame: string | null = null,
+  text = false,
+) {
   const node = { ...picture, params: { ...picture.params, steps: edits } }
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
@@ -88,8 +96,10 @@ function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement }
       items: [item],
       byId: items,
       restOf: (id) => items.get(id)?.rect ?? null,
-      solo: selected ? 'p' : null,
-      ghost: null,
+      solo: selected && !ghost && !frame && !text ? 'p' : null,
+      frame,
+      card: selected && text ? 'p' : null,
+      ghost,
       still: true,
       setSelection: () => undefined,
       startDraft: () => undefined,
@@ -275,21 +285,82 @@ it('a selected card made taller, as a 9:16 picked for it makes it, brings the ca
   expect(view.camera.y - before).toBe(-64)
 })
 
+it('a selected card the inspector is unfolded over is brought out from under it, as a card newly selected is', () => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  const card = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 1200, right: 1520, top: 300, bottom: 580 }) }] }
+  // The inspector as it rests at the window's right, 320 wide and 60 from its top; folded, only its tab.
+  const inspector = { offsetLeft: 1264, offsetTop: 60, offsetWidth: 320, offsetHeight: 800 }
+  const tab = { offsetLeft: 1544, offsetTop: 60, offsetWidth: 40, offsetHeight: 40 }
+  let folded = true
+  const root = {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    querySelector: (selector: string) => (selector.startsWith('[data-node') ? card : folded ? tab : inspector),
+  } as unknown as HTMLDivElement
+  const { view, store } = canvas(new Map(), { root })
+  act(() => store.set({ inspectorFolded: true }))
+  frames(21)
+  const before = view.camera.x
+  folded = false
+  act(() => store.set({ inspectorFolded: false }))
+  frames(21)
+  expect(view.camera.x - before).toBeLessThan(-250)
+})
+
 it.each([
-  ['just added to write in comes near enough to read, as a new picture’s card does', true, 1],
-  ['selected to look at keeps the zoom it has', false, 0.7],
-])('a card %s', (_, writing, zoom) => {
+  ['just added to write in comes near enough to read, as a new picture’s card does', true, false, 1],
+  ['selected to look at keeps the zoom it has', false, false, 0.7],
+  ['that is a text just added to write in comes near enough to read too', true, true, 1],
+])('a card %s', (_, writing, text, zoom) => {
   vi.stubGlobal('CSS', { escape: (s: string) => s })
   const box = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 600, right: 824, top: 300, bottom: 380 }) }] }
   const root = {
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
     querySelector: (selector: string) => (selector.startsWith('[data-node') ? box : null),
   } as unknown as HTMLDivElement
-  const { view, store } = canvas(new Map(), { root }, [], writing)
+  const { view, store } = canvas(new Map(), { root }, [], writing, null, null, text)
   // The card lets go of the ask as its field takes the keys, before the camera has measured it.
   act(() => store.set({ writeText: null }))
   frames(21)
   expect(view.camera.z).toBeCloseTo(zoom)
+})
+
+it.each([
+  ['left as it was goes back to where it came from', false, { x: -100, y: 50, z: 0.7 }],
+  ['zoomed by the person since stays theirs', true, null],
+])('the camera a new picture’s card brought in to write %s', (_, zoomed, back) => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  const card = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 600, right: 824, top: 300, bottom: 468 }) }] }
+  const root = {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    querySelector: (selector: string) => (selector === '.draft-card' ? card : null),
+  } as unknown as HTMLDivElement
+  const { view, modes } = canvas(new Map(), { root }, [], false, { x: 0, y: 0, w: 320, h: 240 })
+  frames(21)
+  expect(view.camera.z).toBeCloseTo(1)
+  if (zoomed) view.setCamera({ ...view.camera, z: 1.4 })
+  expect(modes().beforeDraft()).toEqual(back)
+})
+
+it.each([
+  ['under the open minimap comes up until it is clear of it', 700, -112],
+  ['larger than the room is left where it is', -400, 0],
+])('a frame selected %s', (_, top, dy) => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  // The frame's box on screen, 600 × 200, or 1400 tall, near the window's foot; its name inside it.
+  const element = {
+    getBoundingClientRect: () => ({ left: 300, right: 900, top, bottom: 900 }),
+    querySelectorAll: () => [],
+  }
+  const root = {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    querySelector: (selector: string) => (selector === '[data-frame="f"]' ? element : null),
+  } as unknown as HTMLDivElement
+  const { view } = canvas(new Map(), { root }, [], false, null, 'f')
+  // The minimap and the zoom pill take 200 px of the window's foot, 1000 high: the room ends 12 px above them.
+  view.insets.bottomRight = { w: 256, h: 200 }
+  const before = view.camera.y
+  frames(21)
+  expect(view.camera.y - before).toBe(dy)
 })
 
 it('a picture the editor shows at another shape, as a crop makes it, is framed again in the middle of the window', () => {
@@ -324,6 +395,29 @@ it('a picture padded on one side, shown as its result with the pad tool down, is
   frames(20)
   const result = middle(item.rect.h * 0.6)
   expect({ x: Math.round(result.x), y: Math.round(result.y) }).toEqual({ x: Math.round(down.x), y: Math.round(down.y) })
+})
+
+it.each([
+  ['beside the open inspector, in the middle of the room left of it', false, 64 + (1600 - 380 - 64) / 2],
+  ['with the inspector folded, in the middle of the window', true, 800],
+])('a picture with a border being added round it is framed with the border %s', (_, folded, middle) => {
+  const pad = {
+    plugin: 'test.steps',
+    id: 'pad',
+    enabled: true,
+    data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: { pad: { type: 'pad' } } },
+  }
+  const step = { id: 's', on: true, kind: 'test.steps:pad', version: 1, settings: { pad: { left: 0, top: 0, right: 400, bottom: 0 } } }
+  const { store, view, modes, reshape, item } = canvas(new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]), null, [
+    step,
+  ])
+  reshape(item.rect.h)
+  act(() => store.set({ inspectorFolded: folded }))
+  act(() => void modes().enterEdit('p', 's'))
+  frames(20)
+  // The border is 400 of the picture's 400 pixels: as wide again as the picture, on its right.
+  const [left, right] = [toScreen(view.camera, item.rect), toScreen(view.camera, { x: item.rect.x + 2 * item.rect.w, y: 0 })]
+  expect(Math.round((left.x + right.x) / 2)).toBe(middle)
 })
 
 it('a step whose edge handles come up as the editor opens on it from the focus view still flattens the focus view away', () => {

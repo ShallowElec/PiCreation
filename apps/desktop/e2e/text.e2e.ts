@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { launch, makePicture, node, test, TWO_RUNS } from './app'
+import { cameraOf, launch, makePicture, node, stillCamera, test, TWO_RUNS } from './app'
 
 test('a picture’s description made into a text gives a second picture its description, which a run then draws from', async () => {
   const app = await launch()
@@ -147,6 +147,28 @@ test('a text’s card grows with its words, which past its 12 lines the wheel sc
     await text.locator('.card2d-words p').hover()
     await window.mouse.wheel(0, 120)
     await expect.poll(width).toBeLessThan(shown)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a text added zoomed out to about 30% comes near enough for its field to be written in', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    // Three steps of 1.5 out: 30%.
+    for (let i = 0; i < 3; i++) {
+      await window.keyboard.press('Control+Minus')
+      await stillCamera(window)
+    }
+    expect((await cameraOf(window)).z).toBeLessThanOrEqual(0.35)
+    await window.keyboard.press('a')
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+    const field = window.locator('.card2d.text .card2d-field')
+    await expect(field).toBeFocused()
+    // Its two empty lines, 40 px at 100%, are as tall on screen: at 30% they were 12 px, one word wide.
+    await expect.poll(async () => (await field.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(36)
   } finally {
     await app.close()
   }

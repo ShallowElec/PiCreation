@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { IconButton, Play, Sound } from '../icons'
+import { underWay } from './gesture'
 
 /** The part of a video kept, in seconds from its start. */
 export interface Trim {
@@ -106,6 +107,8 @@ export function TrimBar({
       if (video.current) video.current.currentTime = now[handle]
     }
     const end = (keep: boolean) => () => {
+      done()
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', cancel)
@@ -117,6 +120,7 @@ export function TrimBar({
     }
     const up = end(true)
     const cancel = end(false)
+    const done = underWay(cancel)
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
     el.addEventListener('pointercancel', cancel)

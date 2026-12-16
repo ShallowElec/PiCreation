@@ -94,6 +94,11 @@ export interface AddRow {
   runsOn?: 'local' | 'cloud' | 'machine'
   /** Why it cannot be used now; the row stays, saying so. */
   disabled?: string
+  /**
+   * What must be selected first for it to be used, an edit step's media: the row shows that kind as a badge, and says
+   * why in its tip, so a list of steps does not repeat one sentence on every row.
+   */
+  needs?: 'image' | 'video'
   /** Why it cannot run yet, though it can be added: an edit step no backend here can run, which says so once added. */
   unable?: string
   action: AddAction
@@ -345,9 +350,12 @@ function modelRows(s: AddSources): AddRow[] {
   })
 }
 
+/** What to select first for a step of these media, as a row that cannot be used yet says it. */
+const SELECT_FIRST = { image: '先选中一张图片', video: '先选中一个视频', both: '先选中一张图片或一个视频' }
+
 /**
- * The edit steps that edit picture `node`'s kind of media; without one, all of them, each saying a picture is needed.
- * Those no backend here can run say why, as the edit timeline's do.
+ * The edit steps that edit picture `node`'s kind of media; without one, all of them, each saying what to select: a
+ * picture, or for a video step a video. Those no backend here can run say why, as the edit timeline's do.
  */
 function stepRows(s: AddSources, node: string | null): AddRow[] {
   const p = node ? readImage(s.doc.nodes[node]) : null
@@ -356,9 +364,12 @@ function stepRows(s: AddSources, node: string | null): AddRow[] {
     (e): e is Contribution<'editSteps'> => e.kind === 'editSteps' && e.enabled && (!media || e.data.media.some((m) => m === media)),
   )
   const unable = availability(steps, s.backend)
-  const blocked = !node || !p ? '先选中一张图片' : s.canEdit(node) ? undefined : '这张图现在不能编辑'
+  const locked = node && p && !s.canEdit(node) ? '这张图现在不能编辑' : undefined
   return steps.map((e): AddRow => {
     const reason = unable.get(stepKind(e.plugin, e.id))
+    const image = e.data.media.includes('image')
+    const needs = p ? undefined : image ? 'image' : 'video'
+    const blocked = needs ? SELECT_FIRST[image && e.data.media.includes('video') ? 'both' : needs] : locked
     return {
       key: `step:${e.plugin}:${e.id}`,
       section: 'steps',
@@ -366,6 +377,7 @@ function stepRows(s: AddSources, node: string | null): AddRow[] {
       tile: 'step',
       category: 'edit',
       ...(blocked ? { disabled: blocked } : {}),
+      ...(needs ? { needs } : {}),
       ...(reason ? { unable: reason } : {}),
       action: { do: 'step', step: e, node: node ?? '' },
       about: { ...(e.data.description ? { text: e.data.description } : {}) },

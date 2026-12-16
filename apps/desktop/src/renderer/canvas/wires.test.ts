@@ -173,6 +173,34 @@ it('two wires running back into different ports of one card, from cards that sta
   expect(legs[0]!.down).not.toBe(legs[1]!.down)
 })
 
+it('a wire running back takes another way round rather than run under a control floating over the window', () => {
+  const from = { x: 900, y: 600, w: 320, h: 240 }
+  const ends = [drawnOf(from), drawnOf(b.rect)] as const
+  // Over the gap between the two cards, where the wire would cross, as the project's pill can stand.
+  const pill = { x: 600, y: 380, w: 600, h: 100 }
+  const wire = wireBetween(from, b.rect, 'reference', {
+    ends: () => ends,
+    cardsIn: () => ends,
+    framesIn: () => [],
+    chromeIn: (area) => [pill].filter((r) => intersects(r, area)),
+  })
+  expect(pointsOf(wire).filter((p) => inside(p, pill))).toEqual([])
+})
+
+it('a wire running back into a card just right of the tool rail comes down between the rail and the card', () => {
+  const from = { x: 900, y: 600, w: 320, h: 240 }
+  const ends = [drawnOf(from), drawnOf(b.rect)] as const
+  // The rail, from the window's top to its bottom, ending 44 px short of the ports of the card the wire feeds.
+  const rail = { x: 200, y: -1000, w: 130, h: 3000 }
+  const wire = wireBetween(from, b.rect, 'reference', {
+    ends: () => ends,
+    cardsIn: () => ends,
+    framesIn: () => [],
+    chromeIn: (area) => [rail].filter((r) => intersects(r, area)),
+  })
+  expect(pointsOf(wire).filter((p) => inside(p, rail))).toEqual([])
+})
+
 it('a wire running back from a card that reaches left past the port it feeds keeps off that card’s own ports', () => {
   const from = { x: 340, y: 400, w: 320, h: 240 }
   const ports = (['reference', 'init', 'control', 'prompt'] as const).map((role) => {
@@ -204,6 +232,69 @@ it('a wire running forward runs as an S, without measuring the cards', () => {
   ])
 })
 
+it('two wires running back out of one text into two pictures each turn on lines of their own, nested', () => {
+  // A text below and right of two pictures that stand side by side, wired into both 文 ports.
+  const boxes: Record<string, Rect> = { t: { x: 1400, y: 700, w: 320, h: 120 }, p: { x: 0, y: 0, w: 320, h: 240 }, q: b.rect }
+  const into = (id: string, to: string): Line => ({
+    id,
+    from: 't',
+    to,
+    a: boxes.t!,
+    b: boxes[to]!,
+    ends: ['t', to],
+    role: 'prompt',
+    real: true,
+  })
+  const wires = new Wires()
+  const paths: Path[] = []
+  wires.set({
+    lines: [into('e1', 'p'), into('e2', 'q')],
+    rectOf: (id) => boxes[id] ?? null,
+    boxOf: (id) => (boxes[id] ? drawnOf(boxes[id]) : null),
+    cardsIn: () => Object.values(boxes).map((r) => drawnOf(r)),
+    framesIn: () => [],
+    chrome: [],
+    grids: new Map(),
+    selected: new Set(),
+    wire: null,
+    drawing: () => null,
+    tierOf: () => 'full',
+    flowing: new Set(),
+    springs: false,
+  })
+  let path: Path[number][] = []
+  let last = { x: 0, y: 0 }
+  const ctx = {
+    canvas: { width: 2000, height: 1200 },
+    setLineDash: () => undefined,
+    stroke: () => void paths.push(path),
+    setTransform: () => undefined,
+    beginPath: () => undefined,
+    moveTo: (x: number, y: number) => {
+      last = { x, y }
+      path = []
+    },
+    bezierCurveTo: (x1: number, y1: number, x2: number, y2: number, x: number, y: number) => {
+      path.push([last, { x: x1, y: y1 }, { x: x2, y: y2 }, { x, y }])
+      last = { x, y }
+    },
+  } as unknown as CanvasRenderingContext2D
+  wires.paint(ctx, { x: 0, y: 0, z: 1 }, 1, { lit: 'L', rest: 'R', free: 'F' })
+  // The straight stretches of each wire, level or upright, but the stub out of the port both leave by.
+  const out = outputPort(boxes.t!)
+  const stretches = (p: Path) => p.filter((c) => (c[0].x === c[3].x || c[0].y === c[3].y) && c[0].x !== out.x)
+  const [toP = [], toQ = []] = paths.map(stretches)
+  const along = (c: Path[number], d: Path[number]) => {
+    const level = c[0].y === c[3].y
+    const [lo, hi] = level
+      ? [(e: typeof c) => Math.min(e[0].x, e[3].x), (e: typeof c) => Math.max(e[0].x, e[3].x)]
+      : [(e: typeof c) => Math.min(e[0].y, e[3].y), (e: typeof c) => Math.max(e[0].y, e[3].y)]
+    const same = level ? d[0].y === d[3].y && d[0].y === c[0].y : d[0].x === d[3].x && d[0].x === c[0].x
+    return same && Math.min(hi(c), hi(d)) - Math.max(lo(c), lo(d)) > 0
+  }
+  expect(toP.filter((c) => toQ.some((d) => along(c, d)))).toEqual([])
+})
+
 /** Picture `a` at the origin feeding card `b` as a reference, and picture `c` feeding it a layout. */
 const rects: Record<string, Rect> = { a: { x: 0, y: 0, w: 200, h: 240 }, b: b.rect, c: { x: 0, y: 1000, w: 200, h: 240 } }
 const line = (id: string, from: string, role: Socket, real = true): Line => ({
@@ -226,6 +317,7 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
     boxOf: (id) => rects[id] ?? null,
     cardsIn: () => Object.values(rects),
     framesIn: () => [],
+    chrome: [],
     grids: new Map(),
     selected: new Set(),
     wire: null,

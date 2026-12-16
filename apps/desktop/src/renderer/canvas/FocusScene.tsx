@@ -410,7 +410,13 @@ export const FocusScene = memo(function FocusScene({
         const state = badge === null ? 'ok' : (badge?.busy ?? badge?.tone ?? 'neutral')
         return {
           label: name,
-          body: s ? <img src={thumb(s, at.w)} alt="" draggable={false} /> : <span className="focus-empty" />,
+          // A step with nothing made yet says where it stands in the card it would show its result in, 待设置 or 未运行:
+          // an empty card read as one still loading.
+          body: s ? (
+            <img src={thumb(s, at.w)} alt="" draggable={false} />
+          ) : (
+            <span className="focus-empty">{badge && <span className="focus-empty-word">{badge.text}</span>}</span>
+          ),
           name: (
             <>
               <span className={`focus-state ${state}`} aria-hidden="true" />
