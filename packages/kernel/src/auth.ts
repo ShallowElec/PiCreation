@@ -114,6 +114,11 @@ export const originOf = (principal: Principal | undefined): RunOrigin => ({
  * instead. `serve` heeds it only when told to, and only from the launch token's holder, which the gateway calls as.
  */
 export const PRINCIPAL_HEADER = 'x-picreation-principal'
+/**
+ * The header a gateway names the request it forwards in, by an id of its own, heeded with `PRINCIPAL_HEADER` alone: the
+ * kernel cites it when it asks the gateway to act on the server's worker as its admin for that request (`ServerAdmin`).
+ */
+export const REQUEST_HEADER = 'x-picreation-request'
 
 const folder = z.string().refine((path) => isAbsolute(path), 'not an absolute path')
 const account = z.object({ id: z.string().min(1), name: z.string() })

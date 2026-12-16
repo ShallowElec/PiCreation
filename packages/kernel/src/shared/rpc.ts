@@ -43,6 +43,8 @@ export interface CallContext {
   client?: string
   /** Whose token the call came with. */
   principal?: Principal
+  /** The id a server's gateway gave the request the call came in, which an owner's call on the server's worker cites. */
+  request?: string
 }
 
 type Schemas = readonly z.ZodType[]

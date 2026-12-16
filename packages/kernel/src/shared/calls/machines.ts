@@ -415,8 +415,8 @@ export const machinesCalls = {
   machineUpload: call('admin', machineId, z.string().min(1)).returns<string | null>(),
   /**
    * Makes call `name` of the worker of the server the kernel runs on, with `args`, as the worker's admin: what an
-   * owner's page administers of it beyond the kernel's own calls (`serverAdmin.ts`). Unavailable to a kernel that has
-   * no admin token for a server's worker.
+   * owner's page administers of it beyond the kernel's own calls (`serverAdmin.ts`), made by the server's gateway for
+   * the owner's request. Unavailable to a kernel that is not on a server.
    */
   serverWorker: call('admin', z.enum(SERVER_WORKER_CALLS), z.array(z.json()).max(4)).returns<unknown>(),
   /**
