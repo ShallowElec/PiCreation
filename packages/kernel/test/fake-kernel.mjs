@@ -30,7 +30,7 @@ else fakeKernel()
  * `worker.json` there once it listens, reports ready, and with its launch token answers each call `POST /rpc/<name>`,
  * adding it to `calls` there as a line: `clientAdd` with a new client's id and token, `workerHello` with the machine
  * booted FAKE_WORKER_UP_MS ago, others with null; a call named on a line of `fail-calls` there is refused. `GET /events` is its event stream, which sends what
- * `POST /emit` with `{ type, data }` gives it, until `POST /drop` ends it.
+ * `POST /emit` with `{ type, data }` gives it, until `POST /drop` breaks it off.
  */
 function fakeWorker() {
   const { values } = parseArgs({
@@ -65,7 +65,7 @@ function fakeWorker() {
       }
       // Ends every stream of its events, as a connection that broke while it ran on.
       if (req.url === '/drop') {
-        for (const stream of streams) stream.end()
+        for (const stream of streams) stream.destroy()
         return res.writeHead(204).end()
       }
       const name = /^\/rpc\/(.+)$/.exec(req.url)?.[1]

@@ -192,7 +192,7 @@ export class GatewayWorker {
       const url = `http://127.0.0.1:${report.port}`
       this.#o.log(`started the server's worker on port ${report.port}`)
       const ready = this.#ready
-      void this.#follow(url, child).then(() => {
+      void this.#follow(url, child, this.#connection.signal).then(() => {
         // A worker that exited meanwhile is not ready: the next start resolves the next wait.
         if (this.#child !== child || child.exitCode !== null || child.signalCode !== null) return
         ready.resolve(url)
@@ -218,9 +218,10 @@ export class GatewayWorker {
   /**
    * Hears the events of `child`, the worker at `url`, for as long as it runs; resolves once the stream is open, so
    * nothing said after is missed. Opened `again` after a stream that ended, it says so once open (`reopened`).
+   * `signal` is the connection of `child`'s start, kept when opened again: a stream that ended as `child` crashed is
+   * opened again after its exit started the next connection, which must not reach the next worker on the same port.
    */
-  async #follow(url: string, child: ChildProcess, again = false): Promise<void> {
-    const { signal } = this.#connection
+  async #follow(url: string, child: ChildProcess, signal: AbortSignal, again = false): Promise<void> {
     const running = () => !signal.aborted && this.#child === child
     for (;;) {
       try {
@@ -232,7 +233,7 @@ export class GatewayWorker {
             if (running()) this.#o.log(`the server's worker's events ended: ${String(error)}`)
           })
           .finally(() => {
-            if (running()) setTimeout(() => void this.#follow(url, child, true), REOPEN_MS).unref()
+            if (running()) setTimeout(() => void this.#follow(url, child, signal, true), REOPEN_MS).unref()
           })
         if (again) this.#o.reopened()
         return

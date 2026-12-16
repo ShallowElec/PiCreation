@@ -1,0 +1,80 @@
+// The worker here is the fake in `test/fake-kernel.mjs`, started with `--no-halt`: nothing in these tests can shut anything down.
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { WorkerClient } from '../machines/client'
+import { GatewayWorker, WORKER_DIR } from './worker'
+
+const ENTRY = fileURLToPath(new URL('../../test/fake-kernel.mjs', import.meta.url))
+
+let root: string
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'picreation-gateway-worker-'))
+})
+afterEach(async () => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  await rm(root, { recursive: true, force: true })
+})
+
+it('opens no second stream of events on the worker started again after the last one’s stream broke off just before it crashed', async () => {
+  const streams = vi.spyOn(WorkerClient.prototype, 'stream')
+  // Every stream of events asked for so far was opened or refused, and what the gateway does next was done.
+  const settled = async () => {
+    await Promise.allSettled(streams.mock.results.map((result) => result.value as unknown))
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  const waits: { pattern: RegExp; resolve(): void }[] = []
+  const logged = (pattern: RegExp) => new Promise<void>((resolve) => waits.push({ pattern, resolve }))
+  let started = Promise.withResolvers<void>()
+  const reopened = vi.fn()
+  const worker = new GatewayWorker({
+    root,
+    entry: ENTRY,
+    args: [],
+    halt: false,
+    floor: 0,
+    log: (line) => {
+      for (const wait of waits) if (wait.pattern.test(line)) wait.resolve()
+    },
+    started: () => started.resolve(),
+    reopened,
+    heard: () => undefined,
+  })
+  await worker.start()
+  await started.promise
+  const { port, token, pid } = JSON.parse(await readFile(join(root, WORKER_DIR, 'worker.json'), 'utf8')) as {
+    port: number
+    token: string
+    pid: number
+  }
+  // It ran for a minute, so it is started again after the shortest wait, as long as a stream waits to open again.
+  vi.useFakeTimers({ now: Date.now() + 60_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    const broke = logged(/events ended/)
+    await fetch(`http://127.0.0.1:${port}/drop`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })
+    await broke
+    await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(500)
+    const exited = logged(/exited/)
+    process.kill(pid, 'SIGKILL')
+    await exited
+    started = Promise.withResolvers()
+    // The stream tries to open again after the worker exited, before it is started again.
+    await vi.advanceTimersByTimeAsync(500)
+    await settled()
+    await vi.advanceTimersByTimeAsync(500)
+    await started.promise
+    // When a stream of the last worker would try again, the next one listens on the same port.
+    await vi.advanceTimersByTimeAsync(500)
+    await settled()
+
+    expect(reopened).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    await worker.close()
+  }
+})
