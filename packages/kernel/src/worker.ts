@@ -24,7 +24,7 @@ import type { IdleShutdown } from './idleShutdown'
 import { createWhole, Held, sweepTakeovers as sweepLockTakeovers, takeLock } from './lock'
 import { toldSchema, type ModelLibrary } from './modelLibrary'
 import { writeAtomic } from './project'
-import type { BackendInfo, PluginInfo } from './shared/api'
+import type { BackendInfo, BackendSummary, EnvInfo, PluginInfo } from './shared/api'
 import { backendsCalls } from './shared/calls/backends'
 import { componentsCalls } from './shared/calls/components'
 import { downloadsCalls } from './shared/calls/downloads'
@@ -43,6 +43,7 @@ import {
 } from './shared/calls/worker'
 import { entryOf } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
+import { engineState } from './shared/standing'
 import type { WorkerClients } from './workerClients'
 import { callerOf, type WorkerJobs } from './workerJobs'
 import type { Asked, DownloadRequests } from './workerRequests'
@@ -195,7 +196,8 @@ export function checkAccount(clients: Pick<WorkerClients, 'accountsOf'>, ctx: Ca
 /**
  * A worker's dispatch: its own calls (`workerCalls`) by `own`, the kernel's it serves by `kernel`, and no others. A
  * download's calls need `admin`, which only the admin holds; the account that asked for it may make them as well
- * (`REQUESTER_CALLS`), and cancelling one that waits for the admin drops it.
+ * (`REQUESTER_CALLS`), and cancelling one that waits for the admin, or that the admin declined, drops it. The admin
+ * cancelling another account's download is told to `views`, as that person's page says so.
  */
 export function workerDispatch(
   own: Dispatch,
@@ -205,11 +207,13 @@ export function workerDispatch(
     queue,
     requests,
     files,
+    views,
   }: {
     clients: Pick<WorkerClients, 'accountsOf'>
     queue: Pick<Downloads, 'list'>
     requests: DownloadRequests
     files: Pick<FileStore, 'has' | 'path'>
+    views: Pick<ServerViews, 'cancelledByOwner'>
   },
 ): Dispatch {
   return async (name, args, ctx) => {
@@ -223,13 +227,15 @@ export function workerDispatch(
     }
     const id: unknown = REQUESTER_CALLS.has(name) && Array.isArray(args) ? args[0] : undefined
     if (typeof id !== 'string') return kernel(name, args, ctx)
-    const requested = requests.find(id)?.account.id
+    const requested = requests.whose(id)
     if (requested !== undefined) {
       if (name !== 'cancelDownload' || !mayName(clients, ctx, requested)) throw new KernelError('not-found', '没有这个下载')
       await requests.remove(id)
       return null
     }
     const owner = queue.list().find((d) => d.id === id)?.owner
+    // Told first, as the view the cancel sends out at once is the one its person sees. It reads only of a cancelled one.
+    if (name === 'cancelDownload' && owner !== undefined && owner !== OWNER.id && callerOf(ctx.principal).admin) views.cancelledByOwner(id)
     // In-process, as the call's own scope would refuse the requester's client.
     return kernel(name, args, owner !== undefined && mayName(clients, ctx, owner) ? {} : ctx)
   }
@@ -443,6 +449,8 @@ export interface ServerViews {
   view(mine: (account: string) => boolean): Promise<ServerView>
   /** A download was started for `account`, whose name its row then shows. */
   named(account: Account): void
+  /** The admin cancelled download `id` of another account's, whose person's page then says the owner did. */
+  cancelledByOwner(id: string): void
 }
 
 export function serverViews({
@@ -452,6 +460,7 @@ export function serverViews({
   queue,
   requests,
   library,
+  engines,
 }: {
   dataDir: string
   gpus: () => string[]
@@ -459,9 +468,13 @@ export function serverViews({
   queue: Pick<Downloads, 'list' | 'groups'>
   requests: Pick<DownloadRequests, 'asked' | 'list' | 'anyone'>
   library: Pick<ModelLibrary, 'dir'>
+  /** The worker's engines and their Python environments, which say where each stands. */
+  engines: () => { backends: BackendSummary[]; envs: EnvInfo[] }
 }): ServerViews {
-  // Kept in memory only: a download started before the worker's last start shows whose it is once named again.
-  const names = new Map([[OWNER.id, OWNER.name]])
+  // Kept in memory only: a download started before the worker's last start shows whose it is once named again, and one
+  // the owner cancelled before it reads as cancelled.
+  const names = new Map<string, string>()
+  const byOwner = new Set<string>()
   return {
     async view(mine) {
       // The admin's list has every account's jobs, the queued in the order they would start.
@@ -478,23 +491,52 @@ export function serverViews({
         disk: { free: bavail * bsize, size: blocks * bsize },
         downloads: queue.groups(library.dir).map((group) => {
           const owner = owners.get(group.id)
-          const name = owner === undefined ? undefined : names.get(owner)
+          // The owner's own say no one's name: 请求者 所有者 tells no one anything.
+          const name = owner === undefined || owner === OWNER.id ? undefined : names.get(owner)
+          const { bytesPerSecond, etaSeconds, source } = group
           return {
+            id: group.id,
             name: group.name,
             ...(group.size === undefined ? {} : { size: group.size }),
             received: group.bytes,
             state: group.state,
             ...(name === undefined ? {} : { account: name }),
+            // Where it comes from is the asker's alone, as the address was theirs.
+            ...(owner !== undefined && mine(owner)
+              ? {
+                  mine: {
+                    account: owner,
+                    ...(bytesPerSecond === undefined ? {} : { bytesPerSecond }),
+                    ...(etaSeconds === undefined ? {} : { etaSeconds }),
+                    ...(source === undefined ? {} : { source }),
+                    ...(group.state === 'cancelled' && byOwner.has(group.id) ? { cancelledByOwner: true as const } : {}),
+                  },
+                }
+              : {}),
           }
         }),
         requests: requests.asked(mine),
         waiting: requests.list(() => true).length,
         anyone: requests.anyone,
+        engines: standing(engines()),
       }
     },
     named: (account) => void names.set(account.id, account.name),
+    cancelledByOwner: (id) => void byOwner.add(id),
   }
 }
+
+/** Where each engine of `backends` stands (`ServerView.engines`), its plugin's environments among `envs`. */
+const standing = ({ backends, envs }: { backends: BackendSummary[]; envs: EnvInfo[] }) =>
+  backends
+    .filter((b) => !b.cloud)
+    .map((b) => ({
+      id: b.id,
+      state: engineState(
+        b,
+        envs.filter((e) => e.plugin === b.plugin),
+      ),
+    }))
 
 /**
  * Calls `tell` at once, and when called again within `ms` of that, once more at the end of the wait, however often it

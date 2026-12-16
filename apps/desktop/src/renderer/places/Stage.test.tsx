@@ -113,7 +113,7 @@ it('a member on a server finds 外部 Agent in 设置’s list, which opens to t
   expect(page.said()).toContain('创建访问令牌')
 })
 
-it('a member’s 引擎与平台 says it holds the cloud platforms’ keys and spend, not this machine’s engines or runtimes', async () => {
+it('a member’s 引擎与平台 says it shows the server’s engines and holds their own cloud keys and spend, not this machine’s runtimes', async () => {
   const store = new Store(
     {
       runs: [],
@@ -139,7 +139,7 @@ it('a member’s 引擎与平台 says it holds the cloud platforms’ keys and s
     </Stage>,
   )
   await page.settle()
-  expect([page.text().includes('云端平台的密钥与花费。'), page.text().includes('本机'), page.text().includes('运行环境')]).toEqual([
+  expect([page.text().includes('查看服务器的引擎'), page.text().includes('本机'), page.text().includes('运行环境')]).toEqual([
     true,
     false,
     false,

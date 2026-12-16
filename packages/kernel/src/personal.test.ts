@@ -34,12 +34,47 @@ const personal = personalViews({
 
 const plugins = { plugins: [{ id: 'acme.cloud', credentials: [] }], problems: [], allowsUnlisted: false } as unknown as Events['plugins']
 
+/** The server's worker as a project's kernel shared by `a` and `b` hears it, with what is each of theirs. */
+const serverOf = (accounts: string[]): Events['server'] => ({
+  online: true,
+  view: {
+    gpus: [],
+    busy: false,
+    queued: 2,
+    positions: accounts.map((account) => ({ account, position: account === 'a' ? 1 : 2 })),
+    disk: { free: 1, size: 2 },
+    downloads: [
+      {
+        id: 'd-a',
+        name: 'x',
+        received: 1,
+        state: 'running',
+        account: '甲',
+        ...(accounts.includes('a') ? { mine: { account: 'a', source: 'a.example' } } : {}),
+      },
+      {
+        id: 'd-b',
+        name: 'y',
+        received: 1,
+        state: 'running',
+        account: '乙',
+        ...(accounts.includes('b') ? { mine: { account: 'b', source: 'b.example' } } : {}),
+      },
+    ],
+    requests: accounts.map((account) => ({ id: `q-${account}`, account: { id: account, name: account }, name: 'z', at: 0, pickle: false })),
+    waiting: 2,
+    anyone: false,
+    engines: [],
+  },
+})
+
 it.each<[PersonChannel, Events[PersonChannel], unknown]>([
   ['backend', backendOf('owner'), backendOf('b')],
   ['agent', agentOf('owner'), agentOf('b')],
   ['plugins', plugins, { ...plugins, plugins: [{ id: 'acme.cloud', credentials: credentialsOf('acme.cloud', 'b') }] }],
   ['llmSpent', llmOf('owner'), llmOf('b')],
   ['spent', spentOf('owner'), spentOf('b')],
+  ['server', serverOf(['a', 'b']), serverOf(['b'])],
 ])('gives the owner the %s the kernel made, and another account their own', (channel, payload, theirs) => {
   expect(personal(channel, payload, { principal: of(), client: undefined })).toBe(payload)
   expect(personal(channel, payload, { principal: of('b'), client: undefined })).toEqual(theirs)

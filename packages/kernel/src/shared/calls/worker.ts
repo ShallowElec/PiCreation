@@ -13,6 +13,7 @@ import { z } from 'zod'
 import type { Session } from '../api'
 import { mediaKinds } from '../image'
 import type { DownloadStage } from '../models'
+import type { EngineState } from '../standing'
 import { call, type CallTable } from '../rpc'
 
 /** What `workerHello` answers: enough for a client to decide whether it can use the worker. */
@@ -56,14 +57,30 @@ export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'co
   idle: IdleState
 }
 
-/** A download of the server's as everyone using it sees it: what, how far and whose; never where from or with which login. */
+/**
+ * A download of the server's as everyone using it sees it: what, how far and whose, never with which login; where from
+ * only to the person it is for.
+ */
 export interface ServerDownload {
+  /** The download's id, which the calls on it take; for an approved request, the request's. */
+  id: string
   name: string
   size?: number
   received: number
   state: DownloadStage
-  /** The name of the person it is for, once the worker was told it since it started. */
+  /** The name of the person it is for, once the worker was told it since it started; none for the owner's own. */
   account?: string
+  /** For a download of the caller's accounts, what that person sees of it besides. */
+  mine?: {
+    /** The account it is for, as the page tells its person's own rows by it. */
+    account: string
+    bytesPerSecond?: number
+    etaSeconds?: number
+    /** Where its bytes come from: a mirror's name, or the host of the address its person gave. */
+    source?: string
+    /** The owner cancelled it, since the worker last started. */
+    cancelledByOwner?: true
+  }
 }
 
 /** What the people using a server see of its worker: its GPUs, its queue, its disk and its downloads. */
@@ -86,6 +103,11 @@ export interface ServerView {
   waiting: number
   /** The owner lets anyone download a model at once (`downloadsAnyone`), so a person's 下载 is no request. */
   anyone: boolean
+  /**
+   * Where each of the worker's engines stands, by its id there, as its owner's page says it (`engineState`): from its
+   * Python environments as well, which no one else is told of, so everyone reads one word for an engine.
+   */
+  engines: { id: string; state: EngineState }[]
 }
 
 /**

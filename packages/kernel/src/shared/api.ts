@@ -866,10 +866,12 @@ export const EVENTS = {
   /** A worker's idle time, for its client, after each change; a kernel that is no worker never sends it. */
   idle: machine<IdleState>('admin'),
   /**
-   * The server's worker a kernel runs on, after it changed, which everyone at a page may see. A worker tells its clients
-   * the same at most once a second, with no account's places in line, as every client hears it alike.
+   * The server's worker a kernel runs on, after it changed, which everyone at a page may see; what of it is a person's
+   * own (places in line, requests, a download's speed and source) goes to that person alone, as several people may
+   * share the project's kernel (`personal.ts`). A worker tells its clients the same at most once a second, with no
+   * account's places in line, as every client hears it alike.
    */
-  server: machine<ServerInfo>('view'),
+  server: person<ServerInfo>('view'),
   /**
    * The plugins a kernel on a server's worker runs were changed by the server's owner: a worker tells its clients, which
    * ask again what to run (`personPlugins`), and such a kernel tells its pages when it would now run others, which it

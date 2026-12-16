@@ -737,6 +737,13 @@ it('a member of a server is asked only about the cloud, never about this machine
   for (const question of ['在本机运行', '在服务器上运行', '用已有的', '项目位置']) expect(page.text()).not.toContain(question)
 })
 
+it('a member of a server whose owner made a model ready there sees that model on the map that says the server is ready', async () => {
+  const page = mount(<FirstRun store={firstRun({ role: 'member', local: ['qa-tiny-sd15'] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(['服务器已就绪', '在服务器上运行', 'qa-tiny-sd15'].map((part) => page.text().includes(part))).toEqual([true, true, true])
+  expect(page.said()).not.toContain('开始下载')
+})
+
 it('the owner of a server is asked about the server, never about this computer or the folders kept per account', async () => {
   const store = firstRun({ role: 'owner', noGpu: true })
   store.set({ app: { ...store.state.app, projects: '/srv/picreation/people/3f9a0c2e5b7d1846/projects' } })

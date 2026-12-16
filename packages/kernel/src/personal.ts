@@ -2,15 +2,25 @@
  * The `person` channels (`EVENTS`) as one stream's hearer gets them, which the session's parts of the same follow. Each
  * channel's news is made as the owner (`OWNER`) sees it; a page of any other account gets that person's own instead:
  * their saved keys, key checks, choices of where models run and agent logins (`PersonViews`). The project's spend
- * outside runs stays the owner's alone; what the project has spent is the person's own on a server. Questions go only to
- * the person and the page they are for.
+ * outside runs stays the owner's alone; what the project has spent is the person's own on a server, as is what the
+ * server's worker says of their places in line, requests and downloads. Questions go only to the person and the page
+ * they are for.
  */
 import type { Cost } from '@picreation/plugin-api'
 import { shownTo } from './ask'
 import { accountOf, OWNER } from './auth'
 import type { AgentState } from './shared/agent'
 import type { Principal } from './shared/auth'
-import { EVENTS, type BackendInfo, type Channel, type CredentialInfo, type Events, type PersonNews, type PluginInfo } from './shared/api'
+import {
+  EVENTS,
+  type BackendInfo,
+  type Channel,
+  type CredentialInfo,
+  type Events,
+  type PersonNews,
+  type PluginInfo,
+  type ServerInfo,
+} from './shared/api'
 
 export type PersonChannel = { [C in Channel]: (typeof EVENTS)[C]['kind'] extends 'person' ? C : never }[Channel]
 
@@ -59,6 +69,25 @@ function machineFree(
   return { ...plugin, dir: '', settings: [], processes: [], credentials } satisfies PluginInfo
 }
 
+/**
+ * The server's worker as `account` sees it: a project's kernel names to the worker everyone the project is shared with,
+ * so what the worker answers holds each of their places in line, requests and downloads' speeds and sources, of which
+ * each person gets only their own.
+ */
+function ownServer(info: ServerInfo, account: string): ServerInfo {
+  if (!info.view) return info
+  const { positions, requests, downloads } = info.view
+  return {
+    ...info,
+    view: {
+      ...info.view,
+      positions: positions.filter((p) => p.account === account),
+      requests: requests.filter((r) => r.account.id === account),
+      downloads: downloads.map(({ mine, ...d }) => (mine?.account === account ? { ...d, mine } : d)),
+    },
+  }
+}
+
 /** How each person channel reads for a hearer. */
 export function personalViews(of: PersonViews) {
   const views: { [C in PersonChannel]: (payload: Events[C], hearer: Hearer, account: string) => Events[C] } = {
@@ -77,6 +106,7 @@ export function personalViews(of: PersonViews) {
     agent: (_state, _hearer, account) => of.agent(account),
     llmSpent: (_total, _hearer, account) => of.llmSpent(account),
     spent: (_total, _hearer, account) => of.spent(account),
+    server: (info, _hearer, account) => ownServer(info, account),
     // Only the person's own streams hear it (`isFor`).
     person: (news) => news,
   }
