@@ -549,8 +549,8 @@ export class Machine {
   #view: ServerView | null = null
   /** What an hour of a server's worker's GPU costs the kernel's people, as last heard (`kernelClient`); null while free. */
   #serverRate: Cost | null = null
-  /** The view is being asked for, and asked for again once that answers. */
-  #looking = false
+  /** The view being asked for, which is asked for again once that answers. */
+  #looking: Promise<void> | null = null
   #lookAgain = false
 
   constructor(record: MachineRecord, deps: MachineDeps) {
@@ -979,7 +979,7 @@ export class Machine {
         }
         // Without the places in line of this kernel's accounts, which only asking gives.
         if (type === 'server') {
-          if (this.#d.kernelClient) this.#look(client)
+          if (this.#d.kernelClient) void this.#look(client)
           continue
         }
         if (type === 'pluginsChanged') {
@@ -1209,36 +1209,40 @@ export class Machine {
     this.#d.shown()
   }
 
-  /** Asks the server's worker its view again, one ask at a time: one asked for meanwhile follows it. */
-  #look(client: WorkerClient): void {
+  /**
+   * Asks the server's worker its view again, one ask at a time: one asked for meanwhile follows it. Resolves once a view
+   * asked for after this call is kept; a failure is logged.
+   */
+  #look(client: WorkerClient): Promise<void> {
     if (this.#looking) {
       this.#lookAgain = true
-      return
+      return this.#looking
     }
-    this.#looking = true
     const look = async () => {
-      do {
-        this.#lookAgain = false
-        const { view, rate } = await client.call<ServerState>('serverState', [])
-        this.#view = checked(serverViewSchema, view)
-        const priced = checked(rateSchema, rate)
-        if (JSON.stringify(priced) === JSON.stringify(this.#serverRate)) this.#d.shown()
-        else {
-          this.#serverRate = priced
-          // Its models' prices change with it, and so what a run of them is weighed at.
-          this.#declare()
-        }
-      } while (this.#lookAgain && this.#client === client)
+      try {
+        do {
+          this.#lookAgain = false
+          const { view, rate } = await client.call<ServerState>('serverState', [])
+          this.#view = checked(serverViewSchema, view)
+          const priced = checked(rateSchema, rate)
+          if (JSON.stringify(priced) === JSON.stringify(this.#serverRate)) this.#d.shown()
+          else {
+            this.#serverRate = priced
+            // Its models' prices change with it, and so what a run of them is weighed at.
+            this.#declare()
+          }
+        } while (this.#lookAgain && this.#client === client)
+      } finally {
+        // In the turn of the loop's last check, so a look asked for after it starts anew instead of awaiting this one.
+        this.#looking = null
+      }
     }
-    void look()
-      .catch((error: unknown) => {
-        // A connection that went is found by the loop, which asks again once it is back.
-        if (!(error instanceof Unreachable))
-          this.#log(`could not read the server's state: ${error instanceof Error ? error.message : String(error)}`)
-      })
-      .finally(() => {
-        this.#looking = false
-      })
+    this.#looking = look().catch((error: unknown) => {
+      // A connection that went is found by the loop, which asks again once it is back.
+      if (!(error instanceof Unreachable))
+        this.#log(`could not read the server's state: ${error instanceof Error ? error.message : String(error)}`)
+    })
+    return this.#looking
   }
 
   /** Asks the worker what it lists for this kernel to run, and hands that on (`personPlugins`); a failure is logged. */
@@ -1263,16 +1267,29 @@ export class Machine {
   }
 
   /** Has the worker download `request` into its library for `account`; answers its id, or null when it holds the file. */
-  startDownload(client: WorkerClient, request: DownloadRequest, account: Account): Promise<string | null> {
-    return client.call<string | null>('downloadsStart', [request, ...this.#named(account)])
+  async startDownload(client: WorkerClient, request: DownloadRequest, account: Account): Promise<string | null> {
+    const id = await client.call<string | null>('downloadsStart', [request, ...this.#named(account)])
+    await this.#asked(client)
+    return id
   }
 
   /**
    * Has the worker download item `item` of its backend `backend`'s library for `account`; answers the request's id, or
    * null when it started at once.
    */
-  requestLibraryItem(client: WorkerClient, backend: string, item: string, account: Account): Promise<string | null> {
-    return client.call<string | null>('libraryRequest', [backend, item, ...this.#named(account)])
+  async requestLibraryItem(client: WorkerClient, backend: string, item: string, account: Account): Promise<string | null> {
+    const id = await client.call<string | null>('libraryRequest', [backend, item, ...this.#named(account)])
+    await this.#asked(client)
+    return id
+  }
+
+  /**
+   * After a call that may have made a request of the server's worker: its view is read before the call answers, so the
+   * person's next look at a model page, or cancel of the request, finds it. The worker tells of its view at most once a
+   * second (`atMostEvery`), so its news of the request may come a second late.
+   */
+  async #asked(client: WorkerClient): Promise<void> {
+    if (this.#d.kernelClient) await this.#look(client)
   }
 
   /** The worker's idle time changed. */
