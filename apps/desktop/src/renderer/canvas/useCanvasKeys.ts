@@ -13,9 +13,10 @@ import { stepFieldsOf } from '../registry'
 import type { Store } from '../store'
 import { toWorld, zoomAt, type Point } from './camera'
 import { askNeeds, runAll } from './CardControls'
-import { copy } from './clipboard'
+import { copy, transfer } from './clipboard'
 import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
+import { cancelGesture } from './gesture'
 import { incoming } from './incoming'
 import { openSweep } from './Inspector'
 import { resizeBrush } from './MaskTool'
@@ -47,7 +48,7 @@ export interface CanvasKeys {
   /** Runs a plugin's command by its global id. */
   runCommand(id: string): void
   leaveDraft(): void
-  /** Puts the edit tool in hand down, as a step's tool is a level of its own inside the editor; false when none was. */
+  /** Cancels what the edit tool in hand is doing, a drag or a lasso, say (`cancelGesture`); false when it was doing nothing. */
   dropTool(): boolean
   exitEdit(): void
   closeReview(): void
@@ -330,11 +331,8 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
     },
     runCommand: act.runPluginCommand,
-    dropTool: () => {
-      if (store.state.tool !== 'edit') return false
-      store.set({ tool: 'select' })
-      return true
-    },
+    // A tool merely in hand is part of the step chosen in the editor, not a level of its own: Escape leaves the editor.
+    dropTool: cancelGesture,
     closeDepth: () => view.closeDepth(),
     leaveLibrary: () => store.set({ library: false }),
     closeLine: () => {
@@ -346,17 +344,18 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       setSelection(NOTHING)
       setEdgeSelected(null)
     },
-    // Pictures go to the clipboard as text, so a copy can be pasted into another project.
+    // The cards go to the system clipboard (`transfer`), so a copy can be pasted into another project.
     copy: (e, cut) => {
       if (view.open || projects.shown) return
       const copied = copy(doc, selected, stepFieldsOf(store.state.contributions.entries))
       if (!copied || !e.clipboardData) return
       e.preventDefault()
-      const text = JSON.stringify(copied)
-      e.clipboardData.setData('text/plain', text)
+      const words = transfer(copied)
+      e.clipboardData.setData('text/plain', words.text)
+      e.clipboardData.setData('text/html', words.html)
       // One picture also goes as an image, for chat apps and image editors; pasting here still takes the pictures.
       const [only] = copied.nodes
-      if (only && copied.nodes.length === 1) void act.copyImage(store, only.key, text).catch(act.failed)
+      if (only && copied.nodes.length === 1) void act.copyImage(store, only.key, words).catch(act.failed)
       if (cut) void act.remove(copied.nodes.map((n) => n.key))
     },
     paste: (e) => {

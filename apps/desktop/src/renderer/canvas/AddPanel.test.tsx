@@ -64,6 +64,12 @@ it('Enter adds the row the arrows are on, and a row that cannot be used yet is n
   expect(shown.picked).toEqual(['新建图片'])
 })
 
+it('with nothing selected, an edit step row badges the media it waits for, rather than saying it in a sentence', () => {
+  const text = panel().text()
+  expect(text).toContain('去背景图片')
+  expect(text).not.toContain('去背景先选中一张图片')
+})
+
 it('the Enter that adds a row types nothing into the description of the picture it starts', async () => {
   const shown = panel()
   expect(await shown.press(FIELD, 'Enter')).toBe(true)
@@ -164,6 +170,20 @@ it.each([
 ])('a wire let go %s opens the panel on a free side, off the card and the wire’s end', (_, room, at, source) => {
   const box = { ...panelSpot(at, room, source), ...PANEL }
   expect([intersects(box, source), intersects(box, { ...at, w: 1, h: 1 })]).toEqual([false, false])
+})
+
+it('a wire let go under the inspector opens the panel in a free gap near it, off the other cards on the canvas', () => {
+  // The room ends at the inspector, x 1244; the wire ends under it. Right of the card is too narrow for the panel, and
+  // left of it two other cards leave one gap between them.
+  const room = { x: 64, y: 56, w: 1180, h: 907 }
+  const at = { x: 1378, y: 334 }
+  const source = { x: 570, y: 300, w: 330, h: 420 }
+  const others = [
+    { x: 100, y: 40, w: 300, h: 150 },
+    { x: 100, y: 670, w: 300, h: 250 },
+  ]
+  const box = { ...panelSpot(at, room, source, others), ...PANEL }
+  expect([source, ...others].map((r) => intersects(box, r))).toEqual([false, false, false])
 })
 
 it('a wire let go near the room’s right edge opens the preview off the wire end, where the panel left it', () => {

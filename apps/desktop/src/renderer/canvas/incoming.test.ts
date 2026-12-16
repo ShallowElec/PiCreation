@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { transfer } from './clipboard'
 import { incoming, MODEL_TYPE } from './incoming'
 
 const data = (types: Record<string, string>) => (type: string) => types[type] ?? ''
@@ -14,8 +15,8 @@ describe('what a paste or a drop brings', () => {
   })
 
   it('takes pictures copied in PiCreation before the image put beside them for other apps', () => {
-    const copied = JSON.stringify({ kind: 'picreation/pictures', nodes: [], edges: [] })
-    expect(incoming([png], data({ 'text/plain': copied }))?.kind).toBe('copied')
+    const { html } = transfer({ kind: 'picreation/pictures', nodes: [], edges: [] })
+    expect(incoming([png], data({ 'text/html': html }))?.kind).toBe('copied')
   })
 
   it("takes the image file over the web page's HTML that came with it", () => {

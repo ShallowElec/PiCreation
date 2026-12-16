@@ -6,7 +6,7 @@
  */
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { fit, MAX_ZOOM, toWorld, type Camera, type Rect, type Viewport } from './camera'
-import { bounds, clearOfPanel, inspectorRest, orderGroups } from './geometry'
+import { bounds, clearOfPanel, inspectorRest, intersects, orderGroups } from './geometry'
 import type { View } from './view'
 
 /** The parts of the view navigation moves and listens to. */
@@ -160,7 +160,9 @@ export class Navigation {
    * neither happens if the glide is cut short. It shows it in the part of the window the inspector leaves free while
    * the inspector is open, or, with `inspector`, will be once there, as when what is shown is selected on arrival; and
    * right of a panel open at the left edge, unless the room left there would show it below READABLE and at less than
-   * half the size it has without the panel. With `whole`, in the whole window, whatever is open over it.
+   * half the size it has without the panel. The minimap and the zoom pill hold the room's bottom-right corner: what the
+   * fit would put under them is shown above them or left of them instead, whichever shows it larger. With `whole`, in
+   * the whole window, whatever is open over it.
    */
   goTo(
     rect: Rect,
@@ -171,9 +173,20 @@ export class Navigation {
     const left = o.whole ? 0 : Math.max(0, Math.min(insets.left - right.x, right.w))
     // The padding on both sides never takes more than half the width or the height, or a narrow area, or a short one
     // such as the room above a narrow window's inspector sheet, would leave what it shows a speck.
+    const fitted = (area: Rect): Camera => {
+      const camera = fit(rect, area, Math.max(0, Math.min(o.pad ?? PAD, area.w / 4, area.h / 4)), o.maxZoom ?? 1)
+      return { ...camera, x: camera.x + area.x, y: camera.y + area.y }
+    }
+    // The corner steps left of the inspector with it (canvas2d.css), so it stands at the foot of the room's right edge;
+    // a narrow window's inspector is a sheet the room ends above, which the corner is under.
+    const corner = insets.bottomRight
     const fitIn = (area: Rect): Camera => {
-      const fitted = fit(rect, area, Math.max(0, Math.min(o.pad ?? PAD, area.w / 4, area.h / 4)), o.maxZoom ?? 1)
-      return { ...fitted, x: fitted.x + area.x, y: fitted.y + area.y }
+      const whole = fitted(area)
+      if (o.whole || corner.h === 0 || area.y + area.h < viewport.h) return whole
+      const held = { x: area.x + area.w - corner.w, y: viewport.h - corner.h, ...corner }
+      const shown = { x: rect.x * whole.z + whole.x, y: rect.y * whole.z + whole.y, w: rect.w * whole.z, h: rect.h * whole.z }
+      if (!intersects(shown, held)) return whole
+      return [fitted({ ...area, h: area.h - corner.h }), fitted({ ...area, w: area.w - corner.w })].reduce((a, b) => (b.z > a.z ? b : a))
     }
     const under = fitIn(right)
     const beside = fitIn({ ...right, x: right.x + left, w: right.w - left })

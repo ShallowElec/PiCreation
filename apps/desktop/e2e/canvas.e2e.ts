@@ -458,6 +458,39 @@ test('打开示例项目 on the empty canvas opens the sample board, and each mo
   }
 })
 
+test('with nothing able to run, a sample step’s panel keeps its reason to two lines and each way forward on one line', async () => {
+  const home = newHome()
+  mkdirSync(join(home, 'user-data'))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '打开示例项目' }).click()
+    await window.locator('.import-notice').getByRole('button', { name: '关闭' }).click()
+    await stillCamera(window)
+    await node(window, '白瓷花瓶').locator('.card2d-media').click()
+    await window.keyboard.press('e')
+    // A step added after the vase's own, which has run: it is what 运行到这一步 is offered on.
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '放大' }).click()
+    const foot = window.locator('.step-foot')
+    const way = foot.getByRole('button', { name: '去引擎与平台' })
+    const run = foot.getByRole('button', { name: '运行到这一步' })
+    await expect(way).toBeVisible()
+    await expect(run).toBeVisible()
+    // Lines of an element, by its height in its font's size: one is under twice it, two under three and a half.
+    const lines = (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).fontSize))
+    const squeezed = await run.evaluate((b) => b.scrollWidth > b.clientWidth)
+    expect({ reason: (await lines(foot.locator('.bar-status'))) < 3.5, way: (await lines(way)) < 2, squeezed }).toEqual({
+      reason: true,
+      way: true,
+      squeezed: false,
+    })
+  } finally {
+    await app.close()
+  }
+})
+
 test('重新生成 on a sample picture opens what it lacks, whose 换成默认模型 lets it run, and one undo brings its model back', async () => {
   const app = await launch()
   try {
@@ -723,6 +756,29 @@ test('a line let go near the window’s right edge opens the add panel clear of 
     )
     expect(boxes.length).toBeGreaterThan(1)
     expect(over).toEqual([])
+  } finally {
+    await app.close()
+  }
+})
+
+test('Escape on a new picture’s card with words keeps it and takes the camera back to the zoom it was at', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '海')
+    await window.keyboard.press('Escape')
+    await window.mouse.move(400, 300)
+    for (let i = 0; i < 3; i++) await window.mouse.wheel(0, 100)
+    const before = await stillCamera(window)
+    expect(before.z).toBeLessThan(0.8)
+    await draftAt(window, [0.6, 0.6])
+    // The card comes near enough to write in.
+    await expect.poll(async () => (await stillCamera(window)).z).toBeGreaterThan(0.95)
+    await window.keyboard.type('a draft to keep')
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.draft-card')).toHaveCount(0)
+    await expect(window.locator('.node')).toHaveCount(2)
+    await expect.poll(async () => (await stillCamera(window)).z).toBeCloseTo(before.z, 3)
   } finally {
     await app.close()
   }
@@ -1208,6 +1264,24 @@ test('a step not set up cannot be run: the run button is greyed and says what th
     await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
     const run = window.locator('.timeline').getByRole('button', { name: '待设置：尚未涂抹需要重绘的区域' })
     await expect(run).toBeDisabled()
+  } finally {
+    await app.close()
+  }
+})
+
+test('one Escape leaves the editor with a step’s tool in hand, as its 回到画布 says', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title > svg').dblclick()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
+    await expect(window.locator('.crop-frame')).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
   } finally {
     await app.close()
   }

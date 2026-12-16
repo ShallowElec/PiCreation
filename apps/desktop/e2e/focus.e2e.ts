@@ -378,6 +378,29 @@ test('in a 1024×640 window the chosen step’s status and 运行到这一步 st
   }
 })
 
+test('in a 1024×640 window the panel closed by its × leaves the step chosen, and the timeline centred with every step in view', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
+    await editedWith(window, ['放大', '裁剪与调整', '抠图', '扩图'])
+    await inspectorOf(window).getByRole('button', { name: '关闭参数面板' }).click()
+    await expect(inspectorOf(window)).toHaveCount(0)
+    const timeline = window.locator('.timeline')
+    await expect(timeline.locator('.step-card.on .step-name')).toHaveText('扩图')
+    // Off the middle of the window, which is 1024 wide; it glides there as the room the inspector kept goes.
+    const off = async () => {
+      const box = await timeline.boundingBox()
+      return box ? Math.abs(box.x + box.width / 2 - 512) : Infinity
+    }
+    await expect.poll(off).toBeLessThanOrEqual(2)
+    expect(await window.locator('.timeline-steps').evaluate((row) => row.scrollWidth > row.clientWidth)).toBe(false)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a chosen crop’s settings in the inspector reach down beside the timeline to the window’s foot, its 输出 in view', async () => {
   const app = await launch()
   try {

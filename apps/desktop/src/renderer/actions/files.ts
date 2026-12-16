@@ -124,10 +124,10 @@ let toldNoPictureClipboard = false
 let copies = 0
 
 /**
- * Puts picture `id`'s image, as it shows, on the system clipboard as a PNG for other apps, with `text` beside it: through
+ * Puts picture `id`'s image, as it shows, on the system clipboard as a PNG for other apps, with `words` beside it: through
  * the desktop app's shell, or where a browser allows a page to write pictures.
  */
-export async function copyImage(store: Store, id: string, text: string): Promise<void> {
+export async function copyImage(store: Store, id: string, words: { text: string; html: string }): Promise<void> {
   const p = readImage(store.state.doc.nodes[id])
   const shown = p && shownResult(p)
   // A video goes on the clipboard as its poster, the picture other apps can take.
@@ -151,7 +151,7 @@ export async function copyImage(store: Store, id: string, text: string): Promise
   const mine = ++copies
   if (shell) {
     const bytes = await png
-    if (mine === copies) await shell.copyImage(bytes, text)
+    if (mine === copies) await shell.copyImage(bytes, words.text, words.html)
     return
   }
   // The picture is handed over as a promise, so the write starts while the copy still counts as the user's. A copy
@@ -161,7 +161,8 @@ export async function copyImage(store: Store, id: string, text: string): Promise
       if (mine !== copies) throw new Error('overtaken by a later copy')
       return new Blob([b as Uint8Array<ArrayBuffer>], { type: 'image/png' })
     }),
-    'text/plain': new Blob([text], { type: 'text/plain' }),
+    'text/plain': new Blob([words.text], { type: 'text/plain' }),
+    'text/html': new Blob([words.html], { type: 'text/html' }),
   })
   await navigator.clipboard.write([item]).catch((error: unknown) => {
     if (mine === copies) throw error

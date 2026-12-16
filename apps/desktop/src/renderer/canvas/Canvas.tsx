@@ -249,6 +249,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     byId,
     restOf,
     solo,
+    frame: soloFrame,
+    card: selected.size === 1 ? ([...selected].find((id) => cardById.has(id)) ?? null) : null,
     ghost,
     still: gesture === null,
     setSelection,
@@ -256,6 +258,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     steps,
   })
   const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom } = edit
+  /** Escape on the draft: it is left, kept or not (`leaveDraft`), and the camera goes back to where it came to it from. */
+  const escapeDraft = () => {
+    const back = edit.beforeDraft()
+    void leaveDraft().then(() => back && view.glide(back, 240))
+  }
   // A card's run button runs as ⌘↵ does, with the models picked in its bar too, its strip reviews, its ⚙ selects it and
   // its failed steps' 编辑 opens the editor; these change with every render, the cards' actions must not, or every card
   // would draw again.
@@ -443,7 +450,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       depth: inDepth,
       library: inLibrary,
       reviewing: inReview,
-      leaveDraft: () => void leaveDraft(),
+      leaveDraft: escapeDraft,
       exitEdit,
       closeReview: reviewing.commands.close,
       ...keys,
@@ -588,9 +595,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     [frames, membersOfFrame, byId],
   )
   // A frame's name keeps one size on screen over its top edge as far as the room there allows (`--name-scale`); its size
-  // is measured once until the canvas draws again, as a card's height is.
+  // is measured once until the canvas draws again, as a card's height is. `scale` sizes it as some other zoom would.
   const nameSizes = new Map<string, { w: number; h: number } | null>()
-  const nameOf = (id: string): Rect | null => {
+  const nameOf = (id: string, scale?: number): Rect | null => {
     const world = worldRef.current
     const box = rectOf(id)
     if (!world || !box) return null
@@ -599,23 +606,39 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       nameSizes.set(id, el ? { w: el.offsetWidth, h: el.offsetHeight } : null)
     }
     const size = nameSizes.get(id)
-    const k = Number(world.style.getPropertyValue('--name-scale')) || frameNameScale(view.camera.z)
+    const k = scale ?? (Number(world.style.getPropertyValue('--name-scale')) || frameNameScale(view.camera.z))
     return size ? { x: box.x, y: box.y - size.h * k, w: size.w * k, h: size.h * k } : null
+  }
+  /**
+   * What a wire is routed round for card `id` on media `rect`: the most it draws at any tier, with a picture's control
+   * row, so a wire keeps its route as the zoom changes the tier, and with `measure`, as for a selected card, all it draws
+   * in full. A frame's name counts at its size at 100%.
+   */
+  const routedAs = (id: string, rect: Rect | null, measure: boolean): Rect | null => {
+    if (!rect) return null
+    const full = asDrawn(cardBox(rect, 'full'), null, byId.has(id))
+    const top = cardBox(rect, 'compact').y
+    const drawn = measure && (tiers.of(id) ?? 'full') === 'full' ? drawnAs(id, rect, true) : null
+    const bottom = Math.max(full.y + full.h, drawn ? drawn.y + drawn.h : -Infinity)
+    return { ...full, y: top, h: bottom - top }
   }
   useLayoutEffect(() => {
     wires.set({
       lines: wiresShown ? edges : [],
       rectOf: wireRectOf,
-      boxOf: (id) => drawnAs(id, wireRectOf(id), true),
+      boxOf: (id) => routedAs(id, wireRectOf(id), true),
       // A card draws its title and prompt round its media, a picture its control row too, and a selected one more, which
       // is measured; only cards whose media is near enough for that to reach `area` are looked at. A frame's name is
       // kept off as a card is: a wire through it cut the name in two.
       cardsIn: (area) =>
         index
           .query({ x: area.x, y: area.y - SELECTED_REACH, w: area.w, h: area.h + SELECTED_REACH + CARD_REACH })
-          .flatMap((id) => (hidden.has(id) ? [] : (drawnAs(id, rectOf(id), selected.has(id)) ?? [])))
-          .concat(frames.flatMap((f) => nameOf(f.node.id) ?? []).filter((r) => intersects(r, area))),
+          .flatMap((id) => (hidden.has(id) ? [] : (routedAs(id, rectOf(id), selected.has(id)) ?? [])))
+          .concat(frames.flatMap((f) => nameOf(f.node.id, 1) ?? []).filter((r) => intersects(r, area))),
       framesIn: (area) => frames.flatMap((f) => (!f.f.collapsed && intersects(f.box, area) ? [f.box] : [])),
+      // The page's own controls over the window, which the wires keep from under: measured once the canvas has drawn,
+      // since they stand still on screen while the camera moves.
+      chrome: measured([...document.querySelectorAll('.rail, .corner .star, .cluster')]),
       grids,
       selected,
       wire: edgeSelected,
@@ -685,6 +708,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       })
       .flatMap((id) => (selected.has(id) || hidden.has(id) ? [] : (drawnAs(id, restOf(id), true) ?? [])))
       .concat(frameNames(), floating().map(inWorld))
+  /** The cards drawn in the window other than `id`, and the selection's toolbar, on screen: what the add panel keeps off. */
+  const othersInView = (id: string): Rect[] => {
+    const seen = inWorld({ x: 0, y: 0, ...view.viewport })
+    return index
+      .query({ x: seen.x, y: seen.y - SELECTED_REACH, w: seen.w, h: seen.h + SELECTED_REACH + CARD_REACH })
+      .flatMap((other) => (other === id || hidden.has(other) ? [] : (onScreen(drawnAs(other, restOf(other), true)) ?? [])))
+      .concat(measured([...(rootRef.current?.querySelectorAll('.toolbar2d') ?? [])]))
+  }
   /**
    * The card a wire was drawn from, as the add panel keeps off it: its control row, which shows again as the pointer
    * comes back to it, and its ports, which hang out of either side.
@@ -890,7 +921,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 changeDraft={changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
                 cancelDraft={cancelDraft}
-                leaveDraft={() => void leaveDraft()}
+                leaveDraft={escapeDraft}
                 draftRun={draftRun}
                 editing={look}
                 byId={byId}
@@ -914,9 +945,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           sweep={sweep}
           deselect={() => {
             // In a focus view, from a card chosen back to the picture, and from the picture back to the canvas; in the
-            // editor, from the step back to the picture as made.
+            // editor, the panel closes, as folded, and the step stays chosen on the timeline, which is centred again.
             if (stepInspected) {
-              chooseStep(null)
+              store.set({ inspectorFolded: true })
               return
             }
             if (inFocus) {
@@ -928,6 +959,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             setEdgeSelected(null)
           }}
           focused={inFocus}
+          {...(stepInspected && { closeLabel: '关闭参数面板' })}
           {...(inFocus
             ? { editStep: (step: string) => enterEdit(focus.id, step) }
             : inspected.kind === 'picture' && { editStep: (step: string) => enterEdit(inspected.id, step) })}
@@ -976,6 +1008,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               at={opened.at}
               room={toolbarRoom()}
               source={opened.from.from === 'canvas' ? null : onScreen(wiredFrom(opened.from.node))}
+              others={opened.from.from === 'output' ? othersInView(opened.from.node) : []}
               solo={solo}
               canEdit={canEdit}
               close={adding.close}

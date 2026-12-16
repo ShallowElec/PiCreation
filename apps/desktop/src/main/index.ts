@@ -370,9 +370,15 @@ function handleShellRequests(): void {
       const problem = await shell.openPath(path)
       if (problem) throw new Error(problem)
     },
-    copyImage: async (_event, png: unknown, text: unknown) => {
-      if (!(png instanceof Uint8Array) || typeof text !== 'string') throw new Error('expected a PNG and a text')
-      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([Buffer.from(png)], { type: 'image/png' }), 'text/plain': text })])
+    copyImage: async (_event, png: unknown, text: unknown, html: unknown) => {
+      // A server's page from before the HTML was passed sends none: its picture and text still go.
+      if (!(png instanceof Uint8Array) || typeof text !== 'string' || !(html === undefined || typeof html === 'string')) {
+        throw new Error('expected a PNG, a text and HTML')
+      }
+      const image = new Blob([Buffer.from(png)], { type: 'image/png' })
+      await clipboard.write([
+        new ClipboardItem({ 'image/png': image, 'text/plain': text, ...(html === undefined ? {} : { 'text/html': html }) }),
+      ])
     },
     dragOut: (event, project: unknown, asset: unknown, name: unknown) => {
       // Only a picture file of a project, by the name the kernel gives assets: the page cannot hand out any other file.

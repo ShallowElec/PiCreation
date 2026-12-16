@@ -5104,9 +5104,9 @@ input.number {
   flex: none;
 }
 
-/* Too narrow for all of it, the caption gives way first, then the chips, and the name last: a label reading only
-   「当前项目」 or 「仅查看」 no longer says which project it is. Shrinking goes by these weights, so each starts only
-   once the one before is nearly gone, and the name keeps its first character. */
+/* Too narrow for all of it, the caption gives way first, then the name: a label reading only 「当前项目」 or 「仅查看」 no
+   longer says which project it is, but one reading 「6」 for 「6 张」 says a wrong count. Shrinking goes by these weights,
+   so the name starts only once the caption is nearly gone, and keeps its first character; the chips keep their size. */
 .island-label > .island-name {
   flex: 0 1 auto;
   min-width: 1.5em;
@@ -5120,12 +5120,6 @@ input.number {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.island-label > .ui-chip {
-  flex: 0 30 auto;
-  min-width: 0;
-  overflow: hidden;
 }
 
 .island-name {
@@ -5992,6 +5986,25 @@ input.frame-name {
 
 .step-foot .bar-status.settled {
   color: var(--sr-t2);
+}
+
+/* A model to mend takes a way or two beside 运行到这一步: the reason has a line of its own above them, and each of them
+   keeps its words on one line, where three columns side by side wrapped all three into a narrow stack. */
+.step-foot.mending {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.step-foot.mending .bar-status {
+  flex: 1 0 100%;
+}
+
+.step-foot.mending :is(.link, .chip) {
+  white-space: nowrap;
+}
+
+.step-foot.mending .chip {
+  margin-left: auto;
 }
 
 /* A run on the step, in its status's place: how far it has got, before its stop button. */

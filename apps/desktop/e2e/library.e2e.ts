@@ -217,6 +217,38 @@ test('the library moves with the camera, and Escape flies back to where the proj
   }
 })
 
+test('an island whose label has no room for its long name cuts the name and keeps its count whole', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '雾中灯塔')
+    await window.keyboard.press('Escape')
+    const name = '海边灯塔与雾中小屋的一组晨间习作，留给下周的展览挑选'
+    await window.getByRole('button', { name: '重命名「未命名项目」' }).click()
+    await window.getByRole('textbox', { name: '项目名称' }).fill(name)
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.project-cluster .project-name')).toHaveText(name)
+    await window.keyboard.press('Shift+P')
+    const at = await still(island(window, name))
+    const label = island(window, name).locator('.island-label')
+    const cut = (el: Element) => el.scrollWidth > el.clientWidth
+    // Zoomed out further where the window is wide enough for the whole name at the library's own zoom.
+    await window.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+    for (let i = 0; i < 10 && !(await label.locator('.island-name').evaluate(cut)); i++) {
+      await window.mouse.wheel(0, 100)
+      await still(island(window, name))
+    }
+    expect(await label.locator('.island-name').evaluate(cut)).toBe(true)
+    const chip = label.locator('.ui-chip')
+    await expect(chip).toHaveText('1 张')
+    expect(await chip.evaluate(cut)).toBe(false)
+    const [box, room] = [await chip.boundingBox(), await label.boundingBox()]
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual((room?.x ?? 0) + (room?.width ?? 0) + 0.5)
+  } finally {
+    await app.close()
+  }
+})
+
 test('exporting a project and dropping the file back makes a second project with the same pictures', async () => {
   const home = newHome()
   const folder = mkdtempSync(join(home, 'export-'))

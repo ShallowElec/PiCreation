@@ -26,7 +26,7 @@ const shell: ServerShell = {
   version,
   kernel: 'server',
   versions: { electron: process.versions.electron ?? '', chromium: process.versions.chrome ?? '' },
-  copyImage: (png, text) => ipcRenderer.invoke(channels.copyImage, png, text),
+  copyImage: (png, text, html) => ipcRenderer.invoke(channels.copyImage, png, text, html),
   openExternal: (url) => ipcRenderer.invoke(channels.openExternal, url),
   pickAndUpload: (target, title, extensions) => ipcRenderer.invoke(channels.pickAndUpload, target, title, extensions),
   paste: () => ipcRenderer.invoke(channels.paste),

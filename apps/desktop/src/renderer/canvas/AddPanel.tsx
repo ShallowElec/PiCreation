@@ -59,40 +59,50 @@ const wireEnd = (at: Point): Rect => ({ x: at.x - GAP, y: at.y - GAP, w: 2 * GAP
 
 /**
  * Where the panel opened by a wire let go at `at` goes (its top-left corner): right of that point, else left of it, else
- * above it and above `source`, the card the wire came from; else, where those leave neither clear, the free side of
- * either: left, right, above or below the point or the card. Each is kept inside `room`. It takes the first that leaves
- * the point, where the wire ends and the new card's preview is, uncovered and covers none of the source card, nearest
- * the point among those; with none, the one that covers least of the card, the point uncovered among equals: the card's
- * run button and chips matter more than the wire's end.
+ * above it and above `source`, the card the wire came from; else, where those leave none clear, beside any side of the
+ * point, the card or any of `others`, the other cards drawn in the window and the selection's toolbar, so a gap between
+ * them is found wherever it is. Each is kept inside `room`. It takes the spot that covers least of the source card,
+ * then leaves the point, where the wire ends and the new card's preview is, uncovered, then covers least of the others'
+ * pictures and controls, then is nearest the point: the source card's run button and chips matter most, and a panel
+ * over another card's controls far away is worse than one in a free gap a little further off.
  */
-export function panelSpot(at: Point, room: Rect, source: Rect | null | undefined): Point {
+export function panelSpot(at: Point, room: Rect, source: Rect | null | undefined, others: readonly Rect[] = []): Point {
   const top = Math.min(at.y, source?.y ?? at.y) - GAP - PANEL.h
   const point = wireEnd(at)
-  const covered = (p: Point) => {
-    if (!source) return 0
-    const w = Math.min(p.x + PANEL.w, source.x + source.w) - Math.max(p.x, source.x)
-    const h = Math.min(p.y + PANEL.h, source.y + source.h) - Math.max(p.y, source.y)
+  const overlap = (p: Point, r: Rect) => {
+    const w = Math.min(p.x + PANEL.w, r.x + r.w) - Math.max(p.x, r.x)
+    const h = Math.min(p.y + PANEL.h, r.y + r.h) - Math.max(p.y, r.y)
     return w > 0 && h > 0 ? w * h : 0
   }
-  // How far the panel is from the point, so of the spots that cover nothing, the one by the wire's end is taken.
   const away = (p: Point) => Math.hypot(Math.max(p.x - at.x, 0, at.x - (p.x + PANEL.w)), Math.max(p.y - at.y, 0, at.y - (p.y + PANEL.h)))
-  const sides = source
-    ? {
-        x: [at.x + GAP, at.x - GAP - PANEL.w, at.x - PANEL.w / 2, source.x - GAP - PANEL.w, source.x + source.w + GAP],
-        y: [at.y, at.y - PANEL.h, at.y + GAP, top, Math.max(at.y, source.y + source.h) + GAP],
-      }
-    : { x: [], y: [] }
-  return [
-    { x: at.x + GAP, y: at.y },
-    { x: at.x - GAP - PANEL.w, y: at.y },
-    { x: at.x - PANEL.w / 2, y: top },
-    ...sides.x.flatMap((x) => sides.y.map((y) => ({ x, y }))),
+  const near = source ? [source, ...others] : []
+  const xs = [at.x + GAP, at.x - GAP - PANEL.w, at.x - PANEL.w / 2, ...near.flatMap((r) => [r.x - GAP - PANEL.w, r.x + r.w + GAP])]
+  const ys = [
+    at.y,
+    at.y - PANEL.h,
+    at.y + GAP,
+    top,
+    ...(source ? [Math.max(at.y, source.y + source.h) + GAP] : []),
+    ...near.flatMap((r) => [r.y - GAP - PANEL.h, r.y + r.h + GAP]),
   ]
+  const spots = source
+    ? xs.flatMap((x) => ys.map((y) => ({ x, y })))
+    : [
+        { x: at.x + GAP, y: at.y },
+        { x: at.x - GAP - PANEL.w, y: at.y },
+        { x: at.x - PANEL.w / 2, y: top },
+      ]
+  return spots
     .map((p) => inside(p, PANEL, room))
-    .map((p) => ({ p, card: covered(p), point: intersects({ ...p, ...PANEL }, point) ? 1 : 0, away: away(p) }))
+    .map((p) => ({
+      p,
+      card: source ? overlap(p, source) : 0,
+      point: intersects({ ...p, ...PANEL }, point) ? 1 : 0,
+      others: others.reduce((sum, r) => sum + overlap(p, r), 0),
+      away: away(p),
+    }))
     .reduce((best, s) => {
-      const clear = !s.card && !s.point
-      const order = s.card - best.card || s.point - best.point || (clear ? s.away - best.away : 0)
+      const order = s.card - best.card || s.point - best.point || s.others - best.others || s.away - best.away
       return order < 0 ? s : best
     }).p
 }
@@ -119,6 +129,7 @@ export function AddPanel({
   at,
   room,
   source,
+  others,
   solo,
   canEdit,
   close,
@@ -131,6 +142,8 @@ export function AddPanel({
   room: Rect
   /** Where the card it was opened from is drawn on the screen, with its controls, which the preview keeps off. */
   source?: Rect | null
+  /** The other cards drawn in the window and the selection's toolbar, on the screen, which it keeps off where it can. */
+  others?: readonly Rect[]
   /** The one picture selected, whose edit steps it lists. */
   solo: string | null
   /** Whether picture `id` can be edited now. */
@@ -198,7 +211,7 @@ export function AddPanel({
   }
 
   // Only a wire's end is a point to keep clear; elsewhere `at` is where the panel's corner was asked to be.
-  const box = from.from === 'output' ? panelSpot(at, room, source) : inside(at, PANEL, room)
+  const box = from.from === 'output' ? panelSpot(at, room, source, others) : inside(at, PANEL, room)
   // Beside the panel on the right, or on its left where the room has none there. Where both would cover the card it was
   // opened from, its run button and chips among them, or the wire's end, which the panel was placed off, it does not
   // show: the rows still say what each adds.
@@ -269,7 +282,7 @@ export function AddPanel({
                 aria-selected={row === current}
                 aria-disabled={!!row.disabled}
                 aria-label={row.disabled || row.unable ? `${row.name}：${row.disabled ?? row.unable}` : row.name}
-                data-tip={row.unable}
+                data-tip={row.unable ?? (row.needs && row.disabled)}
                 className={`add-item tile-${row.tile}${row === current ? ' on' : ''}${row.unable ? ' unable' : ''}`}
                 onPointerMove={() => i !== active && setActive(i)}
                 onClick={() => choose(row)}
@@ -278,7 +291,9 @@ export function AddPanel({
                   <Tile />
                 </span>
                 <span className="add-name">{row.name}</span>
-                {row.disabled ? (
+                {row.needs ? (
+                  <NeedsBadge needs={row.needs} />
+                ) : row.disabled ? (
                   <small className="add-why">{row.disabled}</small>
                 ) : where ? (
                   <span className="add-where" data-tip={`运行于${where.name}`}>
@@ -306,6 +321,17 @@ export function AddPanel({
       </footer>
       {current && cardLeft !== undefined && <AboutCard row={current} left={cardLeft} />}
     </div>
+  )
+}
+
+/** The kind of media a row waits for to be selected, as its tile draws it, with the kind's name. */
+const NeedsBadge = ({ needs }: { needs: NonNullable<AddRow['needs']> }) => {
+  const Tile = TILES[needs]
+  return (
+    <span className="unavailable-badge add-needs">
+      <Tile />
+      <span className="unavailable-word">{needs === 'image' ? '图片' : '视频'}</span>
+    </span>
   )
 }
 
