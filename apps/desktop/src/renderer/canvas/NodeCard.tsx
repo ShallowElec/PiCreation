@@ -47,6 +47,7 @@ import {
   Failed,
   LacksMenu,
   LikeButton,
+  OVER_STYLE,
   PanelButton,
   PromptField,
   PromptFrom,
@@ -525,7 +526,7 @@ function PictureCardView(props: CardProps) {
                 off from the top: a strip that does not fit gives way. The reason is cut to a line, so its tip has the
                 whole of it. */}
             {over && (
-              <div className="card2d-over">
+              <div className="card2d-over" style={OVER_STYLE}>
                 {strip && <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} w={rect.w} />}
                 {failed && (
                   <div data-tip={failed.message}>

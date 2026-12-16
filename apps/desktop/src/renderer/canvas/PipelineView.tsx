@@ -7,6 +7,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { PipelineInfo } from '@picreation/kernel/shared/api'
 import { currentInputs, outputName, readImage, takes } from '@picreation/kernel/shared/image'
+import { pathIn } from '@picreation/kernel/shared/models'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { modelTitle, tierName } from '../labels'
@@ -193,6 +194,22 @@ function Stages({
   )
 }
 
+/**
+ * `value` with each string in it that is a path on the machine, alone or after an id's prefix (`pathIn`), cut to its
+ * last part: a copied request leaves the app, and where the machine keeps things, under whose user name, is not for
+ * wherever it is pasted. A request names its files by such strings alone, so a path inside a longer string stays, as
+ * do the `words` of the prompts, which may begin as a path would.
+ */
+function namesOnly(value: unknown, words: ReadonlySet<string>): unknown {
+  if (typeof value === 'string') {
+    const held = words.has(value) ? undefined : pathIn(value)
+    return held ? held.prefix + (held.path.split(/[\\/]/).findLast((part) => part !== '') ?? '') : value
+  }
+  if (Array.isArray(value)) return value.map((v) => namesOnly(v, words))
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, namesOnly(v, words)]))
+  return value
+}
+
 /** Picture `id`'s pipeline, asked of the kernel again whenever what it depends on changes. */
 export function PipelineView({ store, id }: { store: Store; id: string }) {
   const doc = useStore(store, (s) => s.doc)
@@ -225,7 +242,10 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   // A backend's own form of the request is what a user can take elsewhere, such as a workflow to load in ComfyUI.
   const data = info.description ? { title: info.description.title, body: info.description.body } : { title: '请求', body: info.request }
   const json = JSON.stringify(data.body, null, 2)
-  const copy = () => void navigator.clipboard.writeText(json).then(() => toast(`已复制${data.title}`), act.failed)
+  const copy = () =>
+    void navigator.clipboard
+      .writeText(JSON.stringify(namesOnly(data.body, new Set([info.request.prompt, info.request.negative])), null, 2))
+      .then(() => toast(`已复制${data.title}`), act.failed)
   return (
     <>
       {info.blocker && <p className="flow-problem">无法生成：{info.blocker}</p>}

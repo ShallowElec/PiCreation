@@ -58,3 +58,42 @@ it.each([
     seed: true,
   })
 })
+
+it('the 流程’s 复制 gives the request with its files named, not where the machine keeps them', async () => {
+  const model = { id: 'local:sd15', name: 'M', tiers: [''], capabilities: ['text-to-image'], backend: 'a' }
+  const backend = { models: [model], backends: [{ id: 'a', offers }], runsOn: {} }
+  const recipe = {
+    ...defaultRecipe({ model: model.id, tier: '', width: 512, height: 384, count: 1 }, backend, '灯塔'),
+    prompt: '/imagine 灯塔',
+  }
+  const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  const session = {
+    document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    runs: [],
+    backend,
+    models: { models: [] },
+    contributions: { entries: [] },
+    principal: { scopes: ['view', 'edit'] },
+  }
+  const request = {
+    ...recipe,
+    model: 'local:/home/ann/models/sd15.safetensors',
+    kind: 'image',
+    dir: '/home/ann/.picreation/runs/7/',
+    init: { path: 'C:\\Users\\ann\\in.png', strength: 0.5 },
+    references: ['~/refs/ref.png'],
+  }
+  vi.spyOn(api, 'pipeline').mockResolvedValue({ request, models: [], inputs: [], steps: [] } as unknown as PipelineInfo)
+  const copied: string[] = []
+  vi.stubGlobal('navigator', { clipboard: { writeText: async (text: string) => void copied.push(text) } })
+  const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
+  await page.settle()
+  await page.click('复制')
+  expect(JSON.parse(copied[0] ?? '{}')).toMatchObject({
+    prompt: '/imagine 灯塔',
+    model: 'local:sd15.safetensors',
+    dir: '7',
+    init: { path: 'in.png', strength: 0.5 },
+    references: ['ref.png'],
+  })
+})

@@ -642,7 +642,10 @@ export interface Session {
   saved: SaveState
   backend: BackendInfo
   runs: RunState[]
-  /** What the project spent outside runs, on calls to language models and tools' own requests, as on `llmSpent`: no picture records it. */
+  /**
+   * What the project spent outside runs, on calls to language models and tools' own requests, as on `llmSpent`: on a
+   * server, what the person the session is for spent so. No picture records it.
+   */
   llmSpent: Cost[]
   /** What the project has spent, as on `spent`. */
   spent: Cost[]

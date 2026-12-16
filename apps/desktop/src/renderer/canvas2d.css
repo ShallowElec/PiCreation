@@ -849,24 +849,25 @@ body,
  * What the foot of a card's media carries: the results of the one card selected, then why a run failed. Drawn over the
  * media, as its count and its run's state are, so the card grows by nothing that placing and tidying do not keep room
  * for (CONTROL_ROW in shared/layout.ts). No taller than the media leaves it, so on short media its top, a failure's
- * reason, stays in sight and what does not fit is cut at its foot; the strip gives way before (`stripFits`).
+ * reason, stays in sight and what does not fit is cut at its foot; the strip gives way before (`stripFits`). Its sizes
+ * and those of what it holds, the --over-* properties, are set on it from `OVER`, which `stripFits` weighs.
  */
 .card2d-over {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-  max-height: calc(100% - 16px);
+  left: var(--over-inset);
+  right: var(--over-inset);
+  bottom: var(--over-inset);
+  max-height: calc(100% - 2 * var(--over-inset));
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--over-gap);
 }
 
 /* Above a video's length and scrubber, as the count is. */
 .card2d .clip-length ~ .card2d-over {
-  bottom: 40px;
-  max-height: calc(100% - 48px);
+  bottom: var(--over-video);
+  max-height: calc(100% - var(--over-video) - var(--over-inset));
 }
 
 /* The results of the one picture selected: the current one ringed in the star light. */
@@ -880,9 +881,13 @@ body,
   align-self: flex-start;
   box-sizing: border-box;
   max-width: 100%;
-  padding: 4px;
+  padding: var(--over-thumb-pad);
   border-radius: 10px;
   background: #0e0c09c8;
+}
+
+.card2d-over .card2d-strip button {
+  height: var(--over-thumb);
 }
 
 .card2d-strip button {
@@ -960,13 +965,13 @@ body,
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--over-band-gap);
+  padding: var(--over-band-pad) 10px;
   border-radius: 8px;
   background: var(--sr-err-soft);
   color: var(--sr-t1);
   font-size: 13px;
-  line-height: 18px;
+  line-height: var(--over-band-line);
 }
 
 .card2d-error > svg {
@@ -992,7 +997,7 @@ body,
 
 .card2d-error .chip {
   order: 2;
-  height: 24px;
+  height: var(--over-chip);
   padding: 0 9px;
   border-radius: 999px;
   background: var(--sr-chip);

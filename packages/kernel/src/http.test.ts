@@ -51,7 +51,9 @@ let base = ''
 let backendReady: Promise<BackendInfo>
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'picreation-http-'))
+  // Resolved, as the gateway holds folders, so the fake gateway's own-folder check agrees with the kernel's (`jailed`)
+  // where the temp folder is reached through a link, as macOS's is.
+  dir = await realpath(await mkdtemp(join(tmpdir(), 'picreation-http-')))
   // Only the fake backend, which paints without a GPU or network; the plugin host inherits how fast it pretends to be.
   // A picture's 30 steps take 0.6 s: long enough to outlast the quarter second the kernel holds progress back, so its
   // previews are announced before it is made.
