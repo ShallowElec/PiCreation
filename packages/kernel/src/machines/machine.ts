@@ -1211,7 +1211,7 @@ export class Machine {
 
   /**
    * Asks the server's worker its view again, one ask at a time: one asked for meanwhile follows it. Resolves once a view
-   * asked for after this call is kept; a failure is logged.
+   * asked for after this call is kept, or once asking failed, which is logged, or the connection changed.
    */
   #look(client: WorkerClient): Promise<void> {
     if (this.#looking) {
@@ -1558,7 +1558,11 @@ export class Machine {
    */
   async downloadCall(call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'downloadFirst', id: string): Promise<void> {
     const upload = this.#uploads.get(id)
-    if (!upload) return void (await this.call(call, [id]))
+    if (!upload) {
+      const client = this.#connected()
+      await client.call(call, [id])
+      return this.#asked(client)
+    }
     if (call === 'cancelDownload') return upload.abort.abort()
     if (call === 'resumeDownload' && upload.group.state === 'failed') return upload.again()
     if (call !== 'resumeDownload') throw new KernelError('refused', '上传不能暂停或调整顺序，只能取消')
