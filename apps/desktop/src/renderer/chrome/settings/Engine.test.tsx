@@ -754,6 +754,19 @@ it('no engine leads while the kernel has not said which starter plans fit', asyn
   expect(installs.filter((c) => c.includes('primary'))).toEqual([])
 })
 
+it('引擎与平台 asks the kernel again which starter plans fit once the GPU changes, and leads with what it then says', async () => {
+  const { store, info } = modellessStart([])
+  const shown = mount(<Engines store={store} />)
+  await shown.settle()
+  const before = shown.headings()[1]
+  vi.spyOn(api, 'firstRun').mockResolvedValue({ ...info, plans: [SD15_PLAN] })
+  await shown.settle(() =>
+    store.set({ gpu: { devices: [{ index: 0, name: 'GTX 1060', totalBytes: 6 * 2 ** 30 }], holders: [], others: [], pressure: 'ok' } }),
+  )
+  await shown.settle()
+  expect([before, shown.headings()[1]]).toEqual(['sd.cpp', 'Diffusers'])
+})
+
 it('once the recommended start’s engine is installed, no other engine’s 安装 is the next step', () => {
   const store = placeStore({}, [])
   const build = (id: string, state: LibraryItem['state']): LibraryItem => ({ id, kind: 'engine', name: id, state, recommended: true })

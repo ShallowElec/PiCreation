@@ -137,7 +137,7 @@ export function Engines({ store }: { store: Store }) {
   const contributions = useStore(store, (s) => s.contributions.entries)
   const declared = (b: BackendSummary) =>
     contributions.some((c) => c.kind === 'starterPlans' && c.enabled && runsOn(c.plugin, c.data.backend, b))
-  const fitting = useFittingPlans(mayAdmin && !recommended?.model && own.some(declared))
+  const fitting = useFittingPlans(store, mayAdmin && !recommended?.model && own.some(declared))
   const planned = recommended?.model ? undefined : own.find((b) => fitting?.some((p) => runsOn(p.engine.plugin, p.engine.backend, b)))
   const weighing = !recommended?.model && fitting === null
   const start = weighing ? undefined : (planned ?? recommended?.backend)?.id
@@ -279,25 +279,36 @@ const runsOn = (plugin: string, backend: string, b: BackendSummary) =>
 
 /**
  * The starter plans that fit the machine, as the kernel weighs them for the first-run map, asked only while `wanted`:
- * null until the kernel answers, undefined while not wanted. A failed ask is told, and leaves none to lead.
+ * null until the kernel answers, undefined while not wanted. Asked again when what the kernel weighs changes, the plans
+ * turned on or the GPUs, and null again until it answers, so no plan that fitted before leads meanwhile. A failed ask
+ * is told, and leaves none to lead.
  */
-function useFittingPlans(wanted: boolean): readonly StarterPlan[] | null | undefined {
-  const [plans, setPlans] = useState<readonly StarterPlan[] | null>(null)
+function useFittingPlans(store: Store, wanted: boolean): readonly StarterPlan[] | null | undefined {
+  // The GPUs by their memory, not the memory in use, which changes all the time and weighs in no plan.
+  const key = useStore(store, (s) =>
+    wanted
+      ? [
+          ...s.contributions.entries.filter((c) => c.kind === 'starterPlans' && c.enabled).map((c) => `${c.plugin}@${c.version}/${c.id}`),
+          ...s.gpu.devices.map((d) => `${d.name}:${d.totalBytes}`),
+        ].join('\n')
+      : '',
+  )
+  const [answer, setAnswer] = useState<{ key: string; plans: readonly StarterPlan[] } | null>(null)
   useEffect(() => {
     if (!wanted) return
     let live = true
     api.firstRun().then(
-      (info) => live && setPlans(info.plans),
+      (info) => live && setAnswer({ key, plans: info.plans }),
       (error: unknown) => {
-        if (live) setPlans([])
+        if (live) setAnswer({ key, plans: [] })
         act.failed(error)
       },
     )
     return () => {
       live = false
     }
-  }, [wanted])
-  return wanted ? plans : undefined
+  }, [wanted, key])
+  return !wanted ? undefined : answer?.key === key ? answer.plans : null
 }
 
 /** A part with no card: what it would hold, and the way to the plugins that bring one, which only `admin` installs. */

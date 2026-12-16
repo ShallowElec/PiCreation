@@ -36,7 +36,7 @@ export function firstRunRoutes(
     sampleBoard,
   }: Pick<KernelParts, 'library' | 'contributions' | 'logs' | 'current' | 'gateway'> & {
     persons: Pick<KernelParts['persons'], 'get'>
-    workspace: Pick<KernelParts['workspace'], 'projects'>
+    workspace: Pick<KernelParts['workspace'], 'projectsOf'>
     projects: Pick<KernelParts['projects'], 'isOpen' | 'removeEmpty'>
     gpuMonitor: Pick<KernelParts['gpuMonitor'], 'devices'>
     envs: Pick<KernelParts['envs'], 'info' | 'install'>
@@ -106,7 +106,7 @@ export function firstRunRoutes(
         Promise.all(fitting.map(shown)),
         Promise.all(library.state().found.map(async (f) => ({ ...f, count: await countModels(f.path) }))),
         diskOf(library.dir),
-        diskOf(persons.get(account).projects ?? workspace.projects),
+        diskOf(workspace.projectsOf(persons.get(account), ctx.principal?.root)),
       ])
       return {
         ...(gpu ? { gpu: { name: gpu.name, vramBytes: gpu.totalBytes } } : {}),
