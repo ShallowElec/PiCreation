@@ -25,8 +25,8 @@
  * each person's own state, and opening, making and trashing projects, to the gateway that started it (see
  * `gatewayLink.ts`). `--server-name` is the server's name, which pages show (`Session.server`); and `--client-of <url>`
  * with `--worker-token-file <file>` runs everything on the server's worker at `url`, a kernel client of it with the token
- * in that file, which only its user may read; with `--worker-admin-token-file <file>` too, the admin's token, the
- * owner's pages administer that worker through it.
+ * in that file, which only its user may read; with `--person-store gateway` too, the owner's pages administer that
+ * worker through the gateway, which alone holds its admin's token (`serverAdmin.ts`).
  *
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
@@ -100,9 +100,13 @@ export type ShellMessage =
    * again with what they may do now; with `closed`, they may no longer open it at all, which those pages hear first.
    */
   | { type: 'revokeAccount'; account: string; closed?: string }
+  /** One of the server's worker's events, on a channel an owner's page hears of it, while the kernel follows it (`workerFollow`). */
+  | { type: 'worker-event'; channel: string; data: string }
+  /** The server's worker started again: what a kernel following it read of it is from before. */
+  | { type: 'worker-started' }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
-  [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file> [--worker-admin-token-file <file>]]]
+  [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>] [--keychain]
@@ -181,7 +185,6 @@ const { values } = parseArgs({
     'server-name': { type: 'string' },
     'client-of': { type: 'string' },
     'worker-token-file': { type: 'string' },
-    'worker-admin-token-file': { type: 'string' },
     token: { type: 'string' },
     'tls-cert': { type: 'string' },
     'tls-key': { type: 'string' },
@@ -244,7 +247,6 @@ if (
   (values['server-name'] !== undefined && !values['principal-header']) ||
   (values['client-of'] !== undefined && !values['principal-header']) ||
   (values['client-of'] === undefined) !== (values['worker-token-file'] === undefined) ||
-  (values['worker-admin-token-file'] !== undefined && values['client-of'] === undefined) ||
   values['principal-header'] !== (values.people !== undefined) ||
   (values['person-store'] !== undefined && (values['person-store'] !== 'gateway' || values.project === undefined || !process.send))
 ) {
@@ -264,13 +266,19 @@ if (base === null) {
 const tls = values['tls-cert'] && values['tls-key'] ? { cert: resolve(values['tls-cert']), key: resolve(values['tls-key']) } : null
 // Given exactly when `--principal-header` is.
 const people = values.people === undefined ? undefined : resolve(values.people)
-let clientOf: { url: string; token: string; adminToken?: string } | undefined
+const gateway =
+  values['person-store'] === 'gateway'
+    ? new GatewayLink(
+        (message) => void report(message),
+        (listener) => process.on('message', listener),
+      )
+    : undefined
+let clientOf: { url: string; token: string; admin?: GatewayLink } | undefined
 if (values['client-of'] !== undefined && values['worker-token-file'] !== undefined) {
   try {
-    const admin = values['worker-admin-token-file']
     clientOf = {
       ...(await workerClientOf(values['client-of'], resolve(values['worker-token-file']))),
-      ...(admin === undefined ? {} : { adminToken: (await workerClientOf(values['client-of'], resolve(admin))).token }),
+      ...(gateway ? { admin: gateway } : {}),
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
@@ -348,14 +356,7 @@ try {
           sharesChanged: (ids: string[]) => void report({ type: 'shares', ids }),
         }),
     ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),
-    ...(values['person-store'] === 'gateway'
-      ? {
-          gateway: new GatewayLink(
-            (message) => void report(message),
-            (listener) => process.on('message', listener),
-          ),
-        }
-      : {}),
+    ...(gateway ? { gateway } : {}),
     // Only a shell that started it can be its keychain.
     ...(values.keychain && process.send ? { keychain: shellKeychain() } : {}),
     // The built kernel is the folder of this file; run from source, it is no folder a worker could run.

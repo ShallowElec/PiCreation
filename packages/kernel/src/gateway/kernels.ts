@@ -15,7 +15,7 @@
  * Each kernel gets the gateway's IPC channel and stops when it goes, as the gateway's own children; a gateway started
  * again waits for the lock on a kernel's folder (`dataFolderHeld`) before it starts the folder's kernel anew. Over the
  * channel a kernel asks the gateway what is not its own to answer (`GatewayLink`, `KernelsOptions.asked`): a person's
- * state, the other projects.
+ * state, the other projects, and the calls an owner's page makes on the server's worker as its admin (`workerAdmin.ts`).
  */
 import { fork, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'

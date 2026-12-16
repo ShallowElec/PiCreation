@@ -7,7 +7,8 @@
  * `kernels.ts`), `server.json` with how its owner set it to run (`settings.ts`), `gateway.log` with what the gateway
  * did, never a secret, and `gateway.pid` while it runs. One gateway runs on a root at a time (`<root>/.lock`). It runs
  * the server's worker on `worker/`, which every project's kernel runs its pictures on (`worker.ts`), and with
- * `worker/gateway.json` keeps its owner's cost cap (`halt.ts`).
+ * `worker/gateway.json` keeps its owner's cost cap (`halt.ts`); it alone acts on the worker as its admin, for the
+ * owner's requests to a kernel among others (`workerAdmin.ts`).
  *
  * The first start makes the owner's account and an invite for them, printed to the console and written to
  * `<root>/owner-invite.txt`: no page on the network makes the first account, as whoever reached it first would own the
@@ -67,6 +68,7 @@ import { RESERVE } from '../shared/calls/machines'
 import type { IdleState } from '../shared/calls/worker'
 import { ROLES, type Scope } from '../shared/auth'
 import { SHELL_HEADER, UPLOAD_PART, type DeviceKind } from '../shared/gateway'
+import { isWorkerAsk } from '../gatewayLink'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
@@ -83,7 +85,7 @@ import { cookieOf, deviceCookie, failedPage, invitePage, joinCookie, joinPage, j
 import { Pairing } from './pairing'
 import { People } from './people'
 import { ProjectIndex, roleIn, scopesIn, type ProjectEntry } from './projects'
-import { forward, type Person } from './proxy'
+import { forward, type AgentPerson, type Person } from './proxy'
 import { gatewayCall, GatewayStreams, holder, type Caller } from './rpc'
 import { Settings } from './settings'
 import { ShareLinks } from './shares'
@@ -104,6 +106,7 @@ import {
 import { answerRequest, finishJobs, serveUntil, UPDATE_EXIT, UpdateAsks } from './update'
 import { Uploads } from './uploads'
 import { GatewayWorker, WORKER_DIR } from './worker'
+import { WorkerAdmin } from './workerAdmin'
 
 export interface GatewayOptions {
   root: string
@@ -281,17 +284,27 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The disk's floor (`Disk`), as the worker's jobs fill the same disk as everyone's uploads.
       floor: RESERVE,
       log,
-      started: () =>
+      started: () => {
+        workerAdmin.started()
         void rule
           ?.start()
           .catch((error: unknown) =>
             log(`could not set when the machine shuts down: ${error instanceof Error ? error.message : String(error)}`),
-          ),
+          )
+      },
+      reopened: () => workerAdmin.started(),
       heard: (type, data) => {
+        workerAdmin.heard(type, data)
         if (type === 'idle') rule?.heard(JSON.parse(data) as IdleState)
         else if (type === 'pluginsChanged')
           kernels.restartIdle().catch((error: unknown) => log(`could not start the idle kernels again: ${String(error)}`))
       },
+    })
+    const workerAdmin = new WorkerAdmin({
+      root,
+      call: (call, args) => worker.call(call, args),
+      put: (sha256, file, size) => worker.put(sha256, file, size),
+      tell: (message, project) => kernels.tell(message, project),
     })
     const rule = halting?.haltAllowed
       ? new HaltRule({
@@ -317,7 +330,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       idleMs: () => settings.get().idleProjectMinutes * 60_000,
       log,
       ...(options.now ? { now: options.now } : {}),
-      asked: (project, ask) => lifecycle.answer(project, ask),
+      asked: (project, ask) => (isWorkerAsk(ask) ? workerAdmin.answer(project.id, ask) : lifecycle.answer(project, ask)),
       cancelled: () => accounts.list().flatMap((account) => (account.disabled ? [account.id] : [])),
       shared: (project, ids) =>
         void projects
@@ -431,6 +444,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         set.delete(res)
         if (!set.size) open.delete(id)
       })
+    }
+    /** The id of the request to `project`'s kernel that `res` answers, as `person`'s, until the answer ends (`WorkerAdmin`). */
+    const requestOf = (res: ServerResponse, project: string, person: Person | AgentPerson, events = false) => {
+      const request = workerAdmin.open(project, person, events)
+      res.on('close', request.close)
+      return request.id
     }
 
     /** The device token a program's request carries, a desktop window's too. */
@@ -619,15 +638,17 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         return turnAway(req, res, 'unavailable', state.phase === 'failed' ? state.message : '这个项目没有运行：重新打开页面')
       kernels.called(project.id)
       track(res, device.id)
+      const person: Person = {
+        device: { id: device.id, name: device.name, kind: device.kind },
+        account: { id: account.id, name: account.name },
+        scopes: ['sites'],
+        root: join(root, 'people', account.id),
+        ...(account.role === 'owner' ? { serverOwner: true } : {}),
+      }
       forward(req, res, `/p/${project.id}/rpc/${call}`, state.port, {
         token: state.token,
-        person: {
-          device: { id: device.id, name: device.name, kind: device.kind },
-          account: { id: account.id, name: account.name },
-          scopes: ['sites'],
-          root: join(root, 'people', account.id),
-          ...(account.role === 'owner' ? { serverOwner: true } : {}),
-        },
+        person,
+        request: requestOf(res, project.id, person),
       })
     }
 
@@ -678,17 +699,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       track(res, agent.id)
       const { scopes, limits, expiresAt } = agent
-      forward(req, res, `${url.pathname}${url.search}`, state.port, {
-        token: state.token,
-        person: {
-          agent: { id: agent.id, name: agent.name },
-          account: { id: account.id, name: account.name },
-          scopes,
-          root: join(root, 'people', account.id),
-          ...(limits ? { limits } : {}),
-          expiresAt,
-        },
-      })
+      const person: AgentPerson = {
+        agent: { id: agent.id, name: agent.name },
+        account: { id: account.id, name: account.name },
+        scopes,
+        root: join(root, 'people', account.id),
+        ...(limits ? { limits } : {}),
+        expiresAt,
+      }
+      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person, request: requestOf(res, id, person) })
     }
 
     /** Sends `account` on to the project it opened last, or the newest it owns; one is made on its first visit. */
@@ -801,7 +820,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const person = personIn(project, who)
       if (!person) return turnAway(req, res, 'not-found', NO_PROJECT)
       track(res, who.device.id)
-      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person }, body)
+      const request = requestOf(res, id, person, rest === '/events')
+      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person, request }, body)
     }
 
     /**

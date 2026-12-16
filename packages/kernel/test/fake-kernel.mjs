@@ -1,10 +1,11 @@
 // A project kernel as the gateway's tests run it: started with a project kernel's arguments, it reports ready over
-// IPC and answers every request with the launch token by echoing it as JSON, with the worker's address, the token in
+// IPC and answers every request with the launch token by echoing it as JSON, with its arguments, the worker's address, the token in
 // its `--worker-token-file`, its `--plugin-catalog` and its `--sample-board`, except `<base>events` and `GET <base>mcp`, event streams
-// that send one event at once and never end, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
+// that send one event at once, with the id the gateway gave the request, and never end, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
 // runs and agent turns under way, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
 // `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
-// asks it sends at once, as a kernel serving two pages may, and answers an array. As a kernel keeps a site's offers,
+// asks it sends at once, as a kernel serving two pages may, and answers an array. An ask whose `request` is `'this'`
+// cites the request it came in, by the id the gateway gave it. As a kernel keeps a site's offers,
 // `POST <base>rpc/siteStep` answers a new offer `{ offer: { id } }`, kept here and with the gateway for the person
 // the request names (`keepOffer`), and `POST <base>rpc/downloadModel` with `[{ offer }]` finds it here or with the
 // gateway, answering `{ queued: ['download-<id>'], already: [] }`, or 404 as an offer gone stale. A share link's requests,
@@ -29,7 +30,7 @@ else fakeKernel()
  * `worker.json` there once it listens, reports ready, and with its launch token answers each call `POST /rpc/<name>`,
  * adding it to `calls` there as a line: `clientAdd` with a new client's id and token, `workerHello` with the machine
  * booted FAKE_WORKER_UP_MS ago, others with null; a call named on a line of `fail-calls` there is refused. `GET /events` is its event stream, which sends what
- * `POST /emit` with `{ type, data }` gives it.
+ * `POST /emit` with `{ type, data }` gives it, until `POST /drop` breaks it off.
  */
 function fakeWorker() {
   const { values } = parseArgs({
@@ -60,6 +61,11 @@ function fakeWorker() {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null')
       if (req.url === '/emit') {
         for (const stream of streams) stream.write(`event: ${body.type}\ndata: ${JSON.stringify(body.data)}\n\n`)
+        return res.writeHead(204).end()
+      }
+      // Ends every stream of its events, as a connection that broke while it ran on.
+      if (req.url === '/drop') {
+        for (const stream of streams) stream.destroy()
         return res.writeHead(204).end()
       }
       const name = /^\/rpc\/(.+)$/.exec(req.url)?.[1]
@@ -120,7 +126,6 @@ function fakeKernel() {
       web: { type: 'string' },
       'client-of': { type: 'string' },
       'worker-token-file': { type: 'string' },
-      'worker-admin-token-file': { type: 'string' },
       plugins: { type: 'string', multiple: true },
       'plugin-catalog': { type: 'string' },
       'sample-board': { type: 'string' },
@@ -150,7 +155,7 @@ function fakeKernel() {
     if (req.headers.authorization !== `Bearer ${token}` && !req.url.startsWith(`${values.base}s/`)) return res.writeHead(401).end()
     if (req.url === `${values.base}events` || (req.method === 'GET' && req.url === `${values.base}mcp`)) {
       res.writeHead(200, { 'content-type': 'text/event-stream' })
-      res.write('event: hello\ndata: {}\n\n')
+      res.write(`event: hello\ndata: ${JSON.stringify({ request: req.headers['x-picreation-request'] ?? null })}\n\n`)
       return
     }
     const chunks = []
@@ -186,7 +191,9 @@ function fakeKernel() {
       }
       if (req.method === 'POST' && req.url === `${values.base}ask`) {
         const asked = JSON.parse(body)
-        const asks = Array.isArray(asked) ? asked : [asked]
+        const asks = (Array.isArray(asked) ? asked : [asked]).map((ask) =>
+          ask.request === 'this' ? { ...ask, request: req.headers['x-picreation-request'] } : ask,
+        )
         const answers = asks.map(askGateway)
         void Promise.all(answers).then((all) =>
           res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(Array.isArray(asked) ? all : all[0])),
@@ -196,6 +203,7 @@ function fakeKernel() {
       res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'kernel=1' })
       res.end(
         JSON.stringify({
+          args: process.argv.slice(2),
           project: values.project,
           people: values.people,
           data: values.data,

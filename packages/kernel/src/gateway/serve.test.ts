@@ -281,7 +281,7 @@ describe("the gateway's projects", () => {
     expect((await get(url, `/p/${ids[0]}/${path}`, cookie)).status).toBe(404)
   })
 
-  it("passes on none of the tab's credentials or the principal it names, and the kernel's cookie back to no tab", async () => {
+  it("passes on none of the tab's credentials, the principal or the request it names, and the kernel's cookie back to no tab", async () => {
     const { url, cookie, ids } = await serverWith(1)
     const token = cookie.split('=')[1]!
     await opened(url, ids[0]!, cookie)
@@ -291,8 +291,11 @@ describe("the gateway's projects", () => {
       'x-picreation-principal': JSON.stringify({ account: { id: 'someone', name: 'impostor' }, scopes: ['admin'], root: '/' }),
       'x-forwarded-for': '10.0.0.9',
       'x-picreation-client': 'tab-1',
+      'x-picreation-request': 'an id seen before',
     })
     expect(heard.headers['authorization']).not.toContain(token)
+    // The gateway's own id of the request, 128 random bits.
+    expect(heard.headers['x-picreation-request']).toMatch(/^[\w-]{22}$/)
     expect(heard.headers['cookie']).toBeUndefined()
     expect(heard.headers['x-forwarded-for']).toBeUndefined()
     expect(heard.headers['x-picreation-client']).toBe('tab-1')
@@ -1252,6 +1255,44 @@ describe("the server's worker", () => {
     expect(worker).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
     expect((await stat(join(root, 'kernels', id, 'worker-token'))).mode & 0o777).toBe(0o600)
     expect(await workerCalls()).toContainEqual({ name: 'clientAccounts', args: [client, [await ownerId()]] })
+  })
+
+  it("gives no project's kernel the worker's admin token, and removes the file a gateway before it kept the token in", async () => {
+    await writeFile(join(root, 'worker-admin-token'), 'the token of a gateway before')
+    const { url, cookie, ids } = await serverWith(1)
+    const { heard: echo } = await opened(url, ids[0]!, cookie)
+    const { args } = echo as unknown as { args: string[] }
+    expect(args).not.toContain('--worker-admin-token-file')
+    await expect(stat(join(root, 'worker-admin-token'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('makes the call on the worker a kernel asks for in an owner’s request it is answering, and in none that has ended', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const [id] = ids as [string]
+    await opened(url, id, cookie)
+    const made = await ask(url, id, cookie, { op: 'worker', request: 'this', name: 'workerHello', args: [] })
+    const { heard: echo } = await echoed(url, `/p/${id}/rpc/session`, cookie)
+    const ended = await ask(url, id, cookie, { op: 'worker', request: echo.headers['x-picreation-request'], name: 'workerHello', args: [] })
+    expect([made.value, ended.error?.code]).toEqual([expect.objectContaining({ bootedAt: expect.any(Number) }), 'forbidden'])
+  })
+
+  it("tells a kernel following the worker for an owner's stream to read it anew once the worker's events broke off and came back", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const [id] = ids as [string]
+    await opened(url, id, cookie)
+    const stream = (await get(url, `/p/${id}/events`, cookie)).body!.getReader()
+    try {
+      const hello = new TextDecoder().decode((await stream.read()).value)
+      const { request } = JSON.parse(/^data: (.*)$/m.exec(hello)![1]!) as { request: string }
+      expect(await ask(url, id, cookie, { op: 'workerFollow', request })).toEqual({ value: null })
+      const { port, token } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { port: number; token: string }
+      const dropped = await fetch(`http://127.0.0.1:${port}/drop`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })
+
+      expect(dropped.status).toBe(204)
+      await vi.waitFor(async () => expect(await heard(id)).toContainEqual({ type: 'worker-started' }), { timeout: 4_000, interval: 50 })
+    } finally {
+      await stream.cancel()
+    }
   })
 
   it("starts an idle project's kernel again when the plugins the worker lists for the kernels change", async () => {

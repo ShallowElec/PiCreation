@@ -18,7 +18,6 @@ import { pluginIconUrl } from '../shared/api'
 import { SERVER_MACHINE } from '../shared/calls/machines'
 import { defaultRecipe, IMAGE } from '../shared/image'
 import type { sitesCalls } from '../shared/calls/sites'
-import type { Principal } from '../shared/auth'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import { onHosts, type ModelDownloadResult, type SiteAnswer, type SiteOffer, type SiteStep } from '../shared/sites'
 import { inLibrary, reproduceExample, type ExampleParts } from '../sites/examples'
@@ -271,7 +270,7 @@ export function sitesRoutes({
           if (!file) throw new KernelError('refused', '这个模型没有这个文件，请重新打开页面')
           return file
         })
-      if (serverDownload) return toServer(entry, offer, group ? undefined : chosen, cookie, ctx.principal)
+      if (serverDownload) return toServer(entry, offer, group ? undefined : chosen, cookie, ctx)
       // A model folder's files make one model, so the library keeps the offer's card and source for the folder.
       const folder = group?.folder === undefined ? undefined : within(library.dir, group.folder)
       const models = library.list()
@@ -350,7 +349,7 @@ export function sitesRoutes({
   }
 
   /**
-   * Sends `files` of `offer` to the server's worker to download into its library, each as `principal`'s request or
+   * Sends `files` of `offer` to the server's worker to download into its library, each as `ctx`'s principal's request or
    * download (`serverDownload`), with the login of theirs the site signs in with now, as the worker may start it once
    * they are gone. A group's files, `files` undefined, make one model only in a library told so, which a request to the
    * worker does not say.
@@ -360,7 +359,7 @@ export function sitesRoutes({
     offer: KitOffer,
     files: KitOffer['files'] | undefined,
     cookie: string | undefined,
-    principal: Principal | undefined,
+    ctx: CallContext,
   ): Promise<ModelDownloadResult> {
     if (!serverDownload || !files) throw new KernelError('refused', '模型文件夹不能下载到服务器')
     const { rule } = entry
@@ -371,7 +370,7 @@ export function sitesRoutes({
     const queued: string[] = []
     const requested: string[] = []
     for (const file of files) {
-      const { headers } = await signedIn(entry, file.url, cookie, accountOf(principal))
+      const { headers } = await signedIn(entry, file.url, cookie, accountOf(ctx.principal))
       const sent = await serverDownload(
         {
           urls: [file.url],
@@ -388,7 +387,7 @@ export function sitesRoutes({
             ...sourceOf(rule, offer, file.ref),
           },
         },
-        principal,
+        ctx,
       )
       if (sent.id !== null) (sent.requested ? requested : queued).push(sent.id)
     }

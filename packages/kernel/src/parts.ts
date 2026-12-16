@@ -141,11 +141,10 @@ export interface KernelParts {
   serverName: string | undefined
   /**
    * On a kernel that runs on a server's worker (`KernelOptions.clientOf`), where a model download goes: to the worker,
-   * as `principal`'s. Answers its id, null when the worker holds the file, and whether it waits for the owner's approval.
-   * None elsewhere, where downloads go to this machine's own queue.
+   * as the principal's of `ctx`, the call it comes in. Answers its id, null when the worker holds the file, and whether
+   * it waits for the owner's approval. None elsewhere, where downloads go to this machine's own queue.
    */
-  serverDownload:
-    ((request: DownloadRequest, principal: Principal | undefined) => Promise<{ id: string | null; requested: boolean }>) | undefined
+  serverDownload: ((request: DownloadRequest, ctx: CallContext) => Promise<{ id: string | null; requested: boolean }>) | undefined
   /**
    * On such a kernel, a download of item `item` of `backend`'s library, `<id>@server` for one of the worker's, by a
    * person without `admin`: theirs, which waits for the owner's approval as `serverDownload`'s does. None elsewhere.

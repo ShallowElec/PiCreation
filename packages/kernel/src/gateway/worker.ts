@@ -1,9 +1,9 @@
 /**
  * The server's worker, which the gateway runs as its own child: `cli.js --worker --data <root>/worker` on 127.0.0.1,
- * where the projects' kernels run their pictures and the owner's pages administer the machine. The gateway holds its
- * launch token, the admin's (`owner`), and keeps it in `<root>/worker-admin-token` for the kernels it starts, which
- * reach the worker through it for an owner's page only (`serverAdmin.ts`). Each project's kernel is a kernel client
- * of the worker of its own (`clientFor`), naming only the project's people.
+ * where the projects' kernels run their pictures and the owner's pages administer the machine. The gateway alone holds
+ * its launch token, the admin's (`owner`), in memory, and makes the owner's pages' calls on the worker for their
+ * kernels (`workerAdmin.ts`). Each project's kernel is a kernel client of the worker of its own (`clientFor`), naming
+ * only the project's people.
  *
  * It never halts the machine (`--no-halt`) unless `gateway.json` beside its data allows it (`halt.ts`), and takes no
  * new job below the disk's floor (`--disk-floor`). One that exits is started again on the same port, which the
@@ -11,7 +11,7 @@
  */
 import { fork, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { KernelReport, ShellMessage } from '../cli'
@@ -22,7 +22,8 @@ import type { ProjectEntry, ProjectIndex } from './projects'
 
 /** Where the worker keeps its data, under the root. */
 export const WORKER_DIR = 'worker'
-const ADMIN_TOKEN = 'worker-admin-token'
+/** Where a gateway before this one kept the admin's token for its kernels, which no kernel gets any more. */
+const OLD_ADMIN_TOKEN = 'worker-admin-token'
 /** How long the worker has to report it is ready: it starts its plugins first, on a slow disk for tens of seconds. */
 const READY_MS = 120_000
 /** How long a start must last for the next to come without a wait. */
@@ -47,6 +48,8 @@ export interface GatewayWorkerOptions {
   log(line: string): void
   /** It started and answers, and its events are heard from now on: again after each start. */
   started(): void
+  /** Its events stopped coming while it ran on, and are heard again from now on: those in between were missed. */
+  reopened(): void
   /** One of its events, as its admin hears them. */
   heard(type: string, data: string): void
 }
@@ -69,13 +72,8 @@ export class GatewayWorker {
     this.#ready.promise.catch(() => undefined)
   }
 
-  /** The file holding the admin's token, which only the server's user may read. */
-  get adminTokenFile(): string {
-    return join(this.#o.root, ADMIN_TOKEN)
-  }
-
   async start(): Promise<void> {
-    await writeAtomic(this.adminTokenFile, this.#token, 0o600)
+    await rm(join(this.#o.root, OLD_ADMIN_TOKEN), { force: true })
     this.#run()
   }
 
@@ -98,9 +96,15 @@ export class GatewayWorker {
     return new WorkerClient(url, this.#token, this.#connection.signal).call<T>(name, args)
   }
 
+  /** Sends `file`, `size` bytes hashing to `sha256`, into the worker's store as its admin, once it is ready. */
+  async put(sha256: string, file: string, size: number): Promise<void> {
+    const url = await this.url()
+    await new WorkerClient(url, this.#token, this.#connection.signal).put(sha256, file, size)
+  }
+
   /**
-   * The worker's flags for `project`'s kernel: its address, the files with the token of the project's own client and
-   * the admin's, and its plugins. The client is made the first time, or again when its token is lost; it may name the
+   * The worker's flags for `project`'s kernel: its address, the file with the token of the project's own client, and
+   * its plugins. The client is made the first time, or again when its token is lost; it may name the
    * project's people only.
    */
   async clientFor(project: ProjectEntry, projects: ProjectIndex): Promise<string[]> {
@@ -123,8 +127,6 @@ export class GatewayWorker {
       url,
       '--worker-token-file',
       file,
-      '--worker-admin-token-file',
-      this.adminTokenFile,
       // The plugins the owner installed on the worker, which a kernel loads those it runs itself of (`served`).
       '--plugins',
       join(this.#o.root, WORKER_DIR, 'installed-plugins'),
@@ -190,7 +192,7 @@ export class GatewayWorker {
       const url = `http://127.0.0.1:${report.port}`
       this.#o.log(`started the server's worker on port ${report.port}`)
       const ready = this.#ready
-      void this.#follow(url, child).then(() => {
+      void this.#follow(url, child, this.#connection.signal).then(() => {
         // A worker that exited meanwhile is not ready: the next start resolves the next wait.
         if (this.#child !== child || child.exitCode !== null || child.signalCode !== null) return
         ready.resolve(url)
@@ -215,10 +217,11 @@ export class GatewayWorker {
 
   /**
    * Hears the events of `child`, the worker at `url`, for as long as it runs; resolves once the stream is open, so
-   * nothing said after is missed.
+   * nothing said after is missed. Opened `again` after a stream that ended, it says so once open (`reopened`).
+   * `signal` is the connection of `child`'s start, kept when opened again: a stream that ended as `child` crashed is
+   * opened again after its exit started the next connection, which must not reach the next worker on the same port.
    */
-  async #follow(url: string, child: ChildProcess): Promise<void> {
-    const { signal } = this.#connection
+  async #follow(url: string, child: ChildProcess, signal: AbortSignal, again = false): Promise<void> {
     const running = () => !signal.aborted && this.#child === child
     for (;;) {
       try {
@@ -230,8 +233,9 @@ export class GatewayWorker {
             if (running()) this.#o.log(`the server's worker's events ended: ${String(error)}`)
           })
           .finally(() => {
-            if (running()) setTimeout(() => void this.#follow(url, child), REOPEN_MS).unref()
+            if (running()) setTimeout(() => void this.#follow(url, child, signal, true), REOPEN_MS).unref()
           })
+        if (again) this.#o.reopened()
         return
       } catch (error) {
         if (!running()) return

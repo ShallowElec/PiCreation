@@ -12,9 +12,11 @@ import type { Choice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import type { ShellMessage } from './cli'
 import { useProxy } from './download'
-import { GatewayLink } from './gatewayLink'
+import { GatewayLink, type WorkerAsk, type WorkerLink } from './gatewayLink'
+import { WorkerAdmin } from './gateway/workerAdmin'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
+import { WorkerClient } from './machines/client'
 import { extract } from './extract'
 import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
@@ -25,6 +27,7 @@ import type { FirstRunInfo } from './shared/firstRun'
 import type { ModelDownloadResult, SiteOffer, SiteStep } from './shared/sites'
 import type { ModelsPage, ModelsState } from './shared/models'
 import { ROLES, type Principal } from './shared/auth'
+import type { CallContext } from './shared/rpc'
 import {
   ACCOUNT_HEADER,
   itemOffered,
@@ -1200,21 +1203,81 @@ async function pluginArchive(
   return join(folder, 'plugin.tar.gz')
 }
 
-/** Runs `use` with a kernel on a server whose worker is the test's, which its owner administers through it. */
-async function onServer(use: (kernel: Kernel) => Promise<void>, pluginDirs: string[] = []): Promise<void> {
+/** The project a test's kernel on a server serves, whose data folder is `<root>/kernels/<it>`. */
+const PROJECT = 'p'
+
+/** A call as the gateway forwards a person's request to a kernel: in the request it gave an id. */
+type Forwarded = CallContext & { principal: Principal; request: string }
+
+/**
+ * The server's gateway under `root` as a kernel on it reaches it to act on the worker at `url` as its admin, with
+ * `token`: the gateway's own registry of the requests it forwards (`WorkerAdmin`) behind the kernel's line to it, in
+ * place of the IPC channel. `as` forwards a person's request, open until the test ends; `asked` is what the kernel
+ * asked of the gateway, by op and call, `told` what the gateway told the kernel, and `heard` the worker's events the
+ * gateway heard (`hear`).
+ */
+function gatewayOf(root: string, url: string, token: string) {
+  const listeners = new Set<(message: ShellMessage) => void>()
+  const asked: string[] = []
+  const told: ShellMessage[] = []
+  const heard: { type: string; data: string }[] = []
+  const admin = new WorkerAdmin({
+    root,
+    call: (name, args) => new WorkerClient(url, token, new AbortController().signal).call(name, args),
+    put: (sha256, file, size) => new WorkerClient(url, token, new AbortController().signal).put(sha256, file, size),
+    tell: (message) => {
+      told.push(message)
+      for (const listener of listeners) listener(message)
+    },
+  })
+  const ask = (op: WorkerAsk['op'], given: Omit<WorkerAsk, 'op'>) => {
+    asked.push('name' in given ? `${op}:${given.name}` : op)
+    return admin.answer(PROJECT, { op, ...given } as WorkerAsk)
+  }
+  const link: WorkerLink = {
+    ask: ask as WorkerLink['ask'],
+    on: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  const as = (principal: Principal, events = false): Forwarded => ({ principal, request: admin.open(PROJECT, principal, events).id })
+  const hear = (type: string, data: string) => {
+    heard.push({ type, data })
+    admin.heard(type, data)
+  }
+  return { admin, link, as, asked, told, heard, hear }
+}
+
+/**
+ * Runs `use` with a kernel on a server whose worker is the test's, which its owner administers through the gateway,
+ * which hears the worker's events as it does.
+ */
+async function onServer(
+  use: (kernel: Kernel, gateway: ReturnType<typeof gatewayOf>) => Promise<void>,
+  pluginDirs: string[] = [],
+): Promise<void> {
   const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const gateway = gatewayOf(other, base, TOKEN)
+  const hearing = new AbortController()
+  const events = await new WorkerClient(base, TOKEN, hearing.signal).stream('/events')
+  const heard = (async () => {
+    for await (const { type, data } of events) gateway.hear(type, data)
+  })().catch(() => undefined)
   const kernel = await createKernel({
-    dataDir: join(other, 'data'),
+    dataDir: join(other, 'kernels', PROJECT),
     projectsDir: join(other, 'projects'),
     version: '1.2.3',
     pluginDirs,
     principalHeader: true,
-    clientOf: { url: base, token: await kernelClient(['o', 'm']), adminToken: TOKEN },
+    clientOf: { url: base, token: await kernelClient(['o', 'm']), admin: gateway.link },
   })
   try {
-    await use(kernel)
+    await use(kernel, gateway)
   } finally {
     await kernel.close()
+    hearing.abort()
+    await heard
     await rm(other, { recursive: true, force: true })
   }
 }
@@ -1243,20 +1306,22 @@ function answerNext(kernel: Kernel, principal: Principal, client: string): Promi
 const onWorker = (id: string) => join(dir, 'data', 'installed-plugins', id, 'manifest.json')
 
 it('installs the plugin archive an owner’s page sends among the server worker’s plugins', async () => {
-  await onServer(async (kernel) => {
-    const source = await kernel.uploadPluginArchive(createReadStream(await pluginArchive('test.owned')), OWNER_PAGE)
-    await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+  await onServer(async (kernel, { as }) => {
+    const asOwner = as(OWNER_PAGE)
+    const source = await kernel.uploadPluginArchive(createReadStream(await pluginArchive('test.owned')), asOwner)
+    await kernel.dispatch('installPlugin', [source], asOwner)
     await expect(stat(onWorker('test.owned'))).resolves.toBeTruthy()
   })
 })
 
 it('sets the GPU rate an owner’s page saves on the server’s worker, and refuses a member’s', async () => {
-  await onServer(async (kernel) => {
+  await onServer(async (kernel, { as }) => {
+    const asOwner = as(OWNER_PAGE)
     const rate = { amount: 2, currency: 'CNY' }
     await expect(kernel.dispatch('serverWorker', ['setGpuRate', [rate]], { principal: MEMBER_PAGE })).rejects.toMatchObject({
       code: 'forbidden',
     })
-    await kernel.dispatch('serverWorker', ['setGpuRate', [rate]], { principal: OWNER_PAGE })
+    await kernel.dispatch('serverWorker', ['setGpuRate', [rate]], asOwner)
     try {
       expect(await worker.dispatch('workerHello', [], {})).toMatchObject({ rate })
     } finally {
@@ -1265,16 +1330,89 @@ it('sets the GPU rate an owner’s page saves on the server’s worker, and refu
   })
 })
 
+it('asks the gateway nothing of the server’s worker for a member’s pages, which hear the kernel’s own channels', async () => {
+  await onServer(async (kernel, { as, asked }) => {
+    for (const channel of ['plugins', 'components', 'envs', 'downloads', 'models', 'gpu'] as const)
+      kernel.on(channel, () => undefined, MEMBER_PAGE, as(MEMBER_PAGE, true).request)
+    await kernel.dispatch('session', [], as(MEMBER_PAGE))
+    await kernel.dispatch('firstRun', [], as(MEMBER_PAGE))
+    expect(asked).toEqual([])
+  })
+})
+
+it('refuses an owner’s call on the server’s worker made in no request of theirs, as an agent’s tool would make it', async () => {
+  await onServer(async (kernel, { asked }) => {
+    const rate = { amount: 2, currency: 'CNY' }
+    await expect(kernel.dispatch('serverWorker', ['setGpuRate', [rate]], { principal: OWNER_PAGE })).rejects.toMatchObject({
+      code: 'unavailable',
+    })
+    expect(asked).toEqual([])
+  })
+})
+
+it('tells an owner’s page of the worker’s channels while its stream is open, and the gateway tells the kernel none once it closes', async () => {
+  const elsewhere = await mkdtemp(join(dir, 'models-'))
+  await writeFile(join(elsewhere, 'before.safetensors'), 'weights heard')
+  await writeFile(join(elsewhere, 'after.safetensors'), 'weights not heard')
+  await onServer(async (kernel, { as, admin, told, heard }) => {
+    const stream = admin.open(PROJECT, OWNER_PAGE, true)
+    const paths: unknown[] = []
+    const stop = kernel.on('models', (models) => paths.push(...models.models.map((m) => m.path)), OWNER_PAGE, stream.id)
+    await kernel.dispatch('importModels', [[join(elsewhere, 'before.safetensors')]], as(OWNER_PAGE))
+    await vi.waitFor(() => expect(paths).toContain(join(elsewhere, 'before.safetensors')))
+    stop()
+    stream.close()
+    const since = told.length
+    await kernel.dispatch('importModels', [[join(elsewhere, 'after.safetensors')]], as(OWNER_PAGE))
+    await vi.waitFor(() => expect(heard.some((e) => e.type === 'models' && e.data.includes('after.safetensors'))).toBe(true))
+    expect(told.slice(since)).toEqual([])
+  })
+})
+
+it('reads the worker’s channels anew for an owner’s open page once the worker started again', async () => {
+  await onServer(async (kernel, { as, admin }) => {
+    let read = 0
+    kernel.on('envs', () => read++, OWNER_PAGE, as(OWNER_PAGE, true).request)
+    await vi.waitFor(() => expect(read).toBe(1))
+    admin.started()
+    await vi.waitFor(() => expect(read).toBe(2))
+  })
+})
+
+it('reads the worker’s channels anew through another owner’s stream when the first one’s request has just ended', async () => {
+  await onServer(async (kernel, { admin, asked, hear }) => {
+    const first = admin.open(PROJECT, OWNER_PAGE, true)
+    const second = admin.open(PROJECT, OWNER_PAGE, true)
+    const envs: unknown[] = []
+    kernel.on('envs', (payload) => envs.push(payload), OWNER_PAGE, first.id)
+    await vi.waitFor(() => expect(envs).toHaveLength(1))
+    kernel.on('envs', () => undefined, OWNER_PAGE, second.id)
+    // The second stream's follow waits on no I/O, so it is done by the next turn, and found the worker read already.
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(asked.filter((ask) => ask === 'worker:workerState')).toHaveLength(1)
+    // The gateway ends a request as its answer ends, a moment before the kernel lets go of the stream.
+    first.close()
+    admin.started()
+    const after = [{ id: 'after-restart' }]
+    // Heard only once the kernel read the worker anew, which it can through the second stream alone.
+    await vi.waitFor(() => {
+      hear('envs', JSON.stringify(after))
+      expect(envs).toContainEqual(after)
+    })
+  })
+})
+
 it('gives an owner’s page the server’s queue with another person’s job but not what it draws, and cancels it', async () => {
   const a = await kernelClient(['alice'])
   await call(TOKEN, 'queuePause')
   try {
     const { job } = await call<{ job: string }>(a, 'jobsSubmit', 'fake', request, 'listed', ALICE)
-    await onServer(async (kernel) => {
-      const list = (await kernel.dispatch('serverWorker', ['jobsList', []], { principal: OWNER_PAGE })) as JobList
+    await onServer(async (kernel, { as }) => {
+      const asOwner = as(OWNER_PAGE)
+      const list = (await kernel.dispatch('serverWorker', ['jobsList', []], asOwner)) as JobList
       expect(list).toMatchObject({ paused: true, queue: [{ id: job, account: ALICE, model: request.model, state: 'queued' }] })
       expect(JSON.stringify(list)).not.toContain(request.prompt)
-      await kernel.dispatch('serverWorker', ['jobsCancel', [job]], { principal: OWNER_PAGE })
+      await kernel.dispatch('serverWorker', ['jobsCancel', [job]], asOwner)
       expect(((await worker.dispatch('jobsList', [], {})) as JobList).queue).toEqual([])
     })
   } finally {
@@ -1285,9 +1423,10 @@ it('gives an owner’s page the server’s queue with another person’s job but
 it('asks the owner’s page before approving a member’s download of a file that may run code', async () => {
   const m = await kernelClient(['m'])
   const id = await call<string>(m, 'downloadsStart', { ...DOWNLOAD, file: 'asked.ckpt' }, { id: 'm', name: '成员' })
-  await onServer(async (kernel) => {
+  await onServer(async (kernel, { as }) => {
+    const asOwner = as(OWNER_PAGE)
     const asked = answerNext(kernel, OWNER_PAGE, 'tab-o')
-    await kernel.dispatch('serverWorker', ['downloadsApprove', [id]], { principal: OWNER_PAGE, client: 'tab-o' })
+    await kernel.dispatch('serverWorker', ['downloadsApprove', [id]], { ...asOwner, client: 'tab-o' })
     expect((await asked).title).toBe('「asked.ckpt」是 CKPT 格式，可能含有可执行代码')
     expect(await queued()).toContain(id)
   })
@@ -1318,58 +1457,95 @@ const HUB = {
 }
 
 /**
- * Installs `HUB` on the server as the owner, reads its model page and downloads the file as `as`, then has `after` read
- * the page again as they do, if given, and removes it.
+ * Installs `HUB` on the server as the owner, in their request `asOwner`, reads its model page and, after `asking` if
+ * given, downloads the file in the request `as`, then has `after` read the page again as they do, if given, and removes it.
  */
 async function hubDownload(
   kernel: Kernel,
-  as: Principal,
-  after?: (read: () => Promise<SiteOffer>) => Promise<void>,
+  asOwner: Forwarded,
+  as: Forwarded,
+  { asking, after }: { asking?: () => Promise<unknown>; after?: (read: () => Promise<SiteOffer>) => Promise<void> } = {},
 ): Promise<ModelDownloadResult> {
   const archive = await pluginArchive('test.hub', '1.0.0', { sites: ['sites/hub.json'] }, { 'sites/hub.json': JSON.stringify(HUB) })
-  const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
-  await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+  const source = await kernel.uploadPluginArchive(createReadStream(archive), asOwner)
+  await kernel.dispatch('installPlugin', [source], asOwner)
   try {
     const answers = { model: { status: 200, body: { name: '像素', files: ['pixel.safetensors'] } } }
     const read = async () => {
-      const next = (await kernel.dispatch('siteStep', ['hub', 'https://hub.example/m/1', answers], { principal: as })) as SiteStep
+      const next = (await kernel.dispatch('siteStep', ['hub', 'https://hub.example/m/1', answers], as)) as SiteStep
       if (!('offer' in next)) throw new Error('no offer yet')
       return next.offer
     }
     const offer = await vi.waitFor(read)
     const files = [offer.files[0]!.id]
-    const result = (await kernel.dispatch('downloadModel', [{ offer: offer.id, files }], { principal: as })) as ModelDownloadResult
+    await asking?.()
+    const result = (await kernel.dispatch('downloadModel', [{ offer: offer.id, files }], as)) as ModelDownloadResult
     await after?.(read)
     return result
   } finally {
-    await kernel.dispatch('removePlugin', ['test.hub'], { principal: OWNER_PAGE })
+    await kernel.dispatch('removePlugin', ['test.hub'], asOwner)
   }
 }
 
 it('reads a site’s model page for a member’s page, and sends their download of it to the server’s worker as a request, with no download started', async () => {
   await onServer(
-    async (kernel) => {
-      const result = await hubDownload(kernel, MEMBER_PAGE)
-      expect(result).toMatchObject({ queued: [], requested: [expect.any(String)] })
-      const [id] = result.requested ?? []
-      expect(await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).toEqual([
-        expect.objectContaining({ id, account: { id: 'm', name: '成员' }, file: 'hub/1/pixel.safetensors' }),
-      ])
-      expect(await queued()).not.toContain(id)
-      await call(TOKEN, 'cancelAccount', 'm')
+    async (kernel, { as }) => {
+      try {
+        const result = await hubDownload(kernel, as(OWNER_PAGE), as(MEMBER_PAGE))
+        expect(result).toMatchObject({ queued: [], requested: [expect.any(String)] })
+        const [id] = result.requested ?? []
+        expect(await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).toEqual([
+          expect.objectContaining({ id, account: { id: 'm', name: '成员' }, file: 'hub/1/pixel.safetensors' }),
+        ])
+        expect(await queued()).not.toContain(id)
+      } finally {
+        await call(TOKEN, 'cancelAccount', 'm')
+      }
     },
     [join(dir, 'data', 'installed-plugins')],
   )
 })
 
-it('marks the file of a model page a member asked for 等待批准 when they read the page again, by what their request is of', async () => {
+it('marks the file of a model page a member asked for 等待批准 when they read the page again at once, by what their request is of', async () => {
+  const other = await kernelClient(['n'])
   await onServer(
-    async (kernel) => {
-      await hubDownload(kernel, MEMBER_PAGE, async (read) => {
-        const [request] = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
-        await vi.waitFor(async () => expect((await read()).files[0]).toMatchObject({ request: request!.offered, asked: 'waiting' }))
-      })
-      await call(TOKEN, 'cancelAccount', 'm')
+    async (kernel, { as }) => {
+      try {
+        await hubDownload(kernel, as(OWNER_PAGE), as(MEMBER_PAGE), {
+          // Another person's request a moment before holds back the worker's news of the member's (`atMostEvery`).
+          asking: () => call(other, 'downloadsStart', DOWNLOAD, { id: 'n', name: '另一位' }),
+          after: async (read) => {
+            const request = (await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).find((r) => r.account.id === 'm')
+            expect((await read()).files[0]).toMatchObject({ request: request!.offered, asked: 'waiting' })
+          },
+        })
+      } finally {
+        await call(TOKEN, 'cancelAccount', 'm')
+        await call(TOKEN, 'cancelAccount', 'n')
+      }
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
+})
+
+it('shows the file of a model page as no longer asked for when a member who withdrew their request reads the page again at once', async () => {
+  const other = await kernelClient(['n'])
+  await onServer(
+    async (kernel, { as }) => {
+      try {
+        await hubDownload(kernel, as(OWNER_PAGE), as(MEMBER_PAGE), {
+          after: async (read) => {
+            const request = (await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).find((r) => r.account.id === 'm')
+            // Another person's request a moment before holds back the worker's news of the withdrawal (`atMostEvery`).
+            await call(other, 'downloadsStart', DOWNLOAD, { id: 'n', name: '另一位' })
+            await kernel.dispatch('cancelDownload', [request!.id], as(MEMBER_PAGE))
+            expect((await read()).files[0]).not.toHaveProperty('asked')
+          },
+        })
+      } finally {
+        await call(TOKEN, 'cancelAccount', 'm')
+        await call(TOKEN, 'cancelAccount', 'n')
+      }
     },
     [join(dir, 'data', 'installed-plugins')],
   )
@@ -1387,10 +1563,10 @@ it.each([
   // The owner's own, which they would otherwise have to approve themselves.
   ['the owner’s', extensionOf(OWNER_PAGE, true), { started: true, requests: 0 }],
   ['a member’s', extensionOf(MEMBER_PAGE, false), { started: false, requests: 1 }],
-])('starts a download from %s browser extension at once only when it is the owner’s', async (_, as, expected) => {
+])('starts a download from %s browser extension at once only when it is the owner’s', async (_, extension, expected) => {
   await onServer(
-    async (kernel) => {
-      const result = await hubDownload(kernel, as)
+    async (kernel, { as }) => {
+      const result = await hubDownload(kernel, as(OWNER_PAGE), as(extension))
       try {
         const [id] = result.queued
         const started = id !== undefined && (await queued()).includes(id)
@@ -1398,7 +1574,7 @@ it.each([
         expect({ started, requests }).toEqual(expected)
       } finally {
         for (const id of result.queued) await worker.dispatch('cancelDownload', [id], {})
-        await call(TOKEN, 'cancelAccount', as.account)
+        await call(TOKEN, 'cancelAccount', extension.account)
       }
     },
     [join(dir, 'data', 'installed-plugins')],
@@ -1448,9 +1624,10 @@ it('keeps a member’s download of a model of the server engine’s library as a
   )
   const shelf = async () =>
     ((await worker.dispatch('workerState', [], {})) as WorkerState).backend.backends.find((b) => b.id === 'shelf')?.library?.items ?? []
-  await onServer(async (kernel) => {
-    const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
-    await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+  await onServer(async (kernel, { as }) => {
+    const asOwner = as(OWNER_PAGE)
+    const source = await kernel.uploadPluginArchive(createReadStream(archive), asOwner)
+    await kernel.dispatch('installPlugin', [source], asOwner)
     try {
       await vi.waitFor(async () => expect(await shelf()).not.toEqual([]))
       // Asked twice, as by a second click before the owner decides: one request.
@@ -1468,11 +1645,11 @@ it('keeps a member’s download of a model of the server engine’s library as a
         offered: itemOffered('shelf', 'model:a'),
       })
       expect((await shelf()).find((i) => i.id === 'model:a')?.state).toBe('available')
-      await kernel.dispatch('serverWorker', ['downloadsApprove', [asked!.id]], { principal: OWNER_PAGE })
+      await kernel.dispatch('serverWorker', ['downloadsApprove', [asked!.id]], asOwner)
       await vi.waitFor(async () => expect((await shelf()).find((i) => i.id === 'model:a')?.state).toBe('downloading'))
       expect(await call(TOKEN, 'downloadsRequested')).toEqual([])
     } finally {
-      await kernel.dispatch('removePlugin', ['test.shelf'], { principal: OWNER_PAGE })
+      await kernel.dispatch('removePlugin', ['test.shelf'], asOwner)
     }
   })
 })
@@ -1485,35 +1662,38 @@ it('refuses a kernel client’s download of an engine build of a backend’s lib
     { 'host.mjs': SHELF },
     { host: 'host.mjs' },
   )
-  await onServer(async (kernel) => {
-    const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
-    await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+  await onServer(async (kernel, { as }) => {
+    const asOwner = as(OWNER_PAGE)
+    const source = await kernel.uploadPluginArchive(createReadStream(archive), asOwner)
+    await kernel.dispatch('installPlugin', [source], asOwner)
     try {
       const a = await kernelClient(['alice'])
       await vi.waitFor(async () => expect(await call(a, 'libraryRequest', 'shelf', 'model:a', ALICE)).toEqual(expect.any(String)))
       await expect(call(a, 'libraryRequest', 'shelf', 'engine:x', ALICE)).rejects.toMatchObject({ code: 'forbidden' })
       await call(TOKEN, 'cancelAccount', 'alice')
     } finally {
-      await kernel.dispatch('removePlugin', ['test.shelf'], { principal: OWNER_PAGE })
+      await kernel.dispatch('removePlugin', ['test.shelf'], asOwner)
     }
   })
 })
 
 it('refuses a member’s plugin install before it reaches the worker', async () => {
-  await onServer(async (kernel) => {
+  await onServer(async (kernel, { as }) => {
+    const asOwner = as(OWNER_PAGE)
     const archive = await pluginArchive('test.members')
-    await expect(kernel.uploadPluginArchive(createReadStream(archive), MEMBER_PAGE)).rejects.toMatchObject({ code: 'forbidden' })
-    const sent = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+    await expect(kernel.uploadPluginArchive(createReadStream(archive), as(MEMBER_PAGE))).rejects.toMatchObject({ code: 'forbidden' })
+    const sent = await kernel.uploadPluginArchive(createReadStream(archive), asOwner)
     await expect(kernel.dispatch('installPlugin', [sent], { principal: MEMBER_PAGE })).rejects.toMatchObject({ code: 'forbidden' })
     await expect(stat(onWorker('test.members'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 
 it('saves the setting an owner’s page gives a plugin on the server’s worker', async () => {
-  await onServer(async (kernel) => {
-    const source = await kernel.uploadPluginArchive(createReadStream(await pluginArchive('test.tuned')), OWNER_PAGE)
-    await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
-    await kernel.dispatch('savePluginSetting', ['test.tuned', 'quality', 'high'], { principal: OWNER_PAGE })
+  await onServer(async (kernel, { as }) => {
+    const asOwner = as(OWNER_PAGE)
+    const source = await kernel.uploadPluginArchive(createReadStream(await pluginArchive('test.tuned')), asOwner)
+    await kernel.dispatch('installPlugin', [source], asOwner)
+    await kernel.dispatch('savePluginSetting', ['test.tuned', 'quality', 'high'], asOwner)
     const { plugins } = (await worker.dispatch('workerState', [], {})) as WorkerState
     expect(plugins.plugins.find((p) => p.id === 'test.tuned')?.settings[0]?.value).toBe('high')
   })
@@ -1522,9 +1702,9 @@ it('saves the setting an owner’s page gives a plugin on the server’s worker'
 it('imports a model at the path an owner’s page names on the server, outside their own folder', async () => {
   const elsewhere = await mkdtemp(join(dir, 'models-'))
   await writeFile(join(elsewhere, 'shared.safetensors'), 'weights')
-  await onServer(async (kernel) => {
+  await onServer(async (kernel, { as }) => {
     const owner = { ...OWNER_PAGE, root: await mkdtemp(join(dir, 'people-')) }
-    await kernel.dispatch('importModels', [[join(elsewhere, 'shared.safetensors')]], { principal: owner })
+    await kernel.dispatch('importModels', [[join(elsewhere, 'shared.safetensors')]], as(owner))
     await vi.waitFor(async () =>
       expect(((await worker.dispatch('workerState', [], {})) as WorkerState).models.models.map((m) => m.path)).toContain(
         join(elsewhere, 'shared.safetensors'),
@@ -1536,12 +1716,13 @@ it('imports a model at the path an owner’s page names on the server, outside t
 it('tells an owner’s page of the worker’s models as they change, and a member’s page of the kernel’s', async () => {
   const elsewhere = await mkdtemp(join(dir, 'models-'))
   await writeFile(join(elsewhere, 'told.safetensors'), 'weights')
-  await onServer(async (kernel) => {
+  await onServer(async (kernel, { as }) => {
+    const asOwner = as(OWNER_PAGE)
     const owner: unknown[] = []
     const member: unknown[] = []
-    kernel.on('models', (models) => owner.push(...models.models.map((m) => m.path)), OWNER_PAGE)
-    kernel.on('models', (models) => member.push(...models.models.map((m) => m.path)), MEMBER_PAGE)
-    await kernel.dispatch('importModels', [[join(elsewhere, 'told.safetensors')]], { principal: OWNER_PAGE })
+    kernel.on('models', (models) => owner.push(...models.models.map((m) => m.path)), OWNER_PAGE, as(OWNER_PAGE, true).request)
+    kernel.on('models', (models) => member.push(...models.models.map((m) => m.path)), MEMBER_PAGE, as(MEMBER_PAGE, true).request)
+    await kernel.dispatch('importModels', [[join(elsewhere, 'told.safetensors')]], asOwner)
     await vi.waitFor(() => expect(owner).toContain(join(elsewhere, 'told.safetensors')))
     expect(member).not.toContain(join(elsewhere, 'told.safetensors'))
   })
@@ -1568,20 +1749,20 @@ it('names the engines an owner’s page finds the worker’s models by as the pa
     { 'host.mjs': runner },
     { host: 'host.mjs' },
   )
-  await onServer(async (kernel) => {
-    const as = { principal: OWNER_PAGE }
-    const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
-    await kernel.dispatch('installPlugin', [source], as)
+  await onServer(async (kernel, { as }) => {
+    const asOwner = as(OWNER_PAGE)
+    const source = await kernel.uploadPluginArchive(createReadStream(archive), asOwner)
+    await kernel.dispatch('installPlugin', [source], asOwner)
     try {
-      await kernel.dispatch('importModels', [[file]], as)
+      await kernel.dispatch('importModels', [[file]], asOwner)
       const named = (page: ModelsPage) => page.models.find((m) => m.entry?.path === file)
       const model = await vi.waitFor(async () => {
-        const found = named((await kernel.dispatch('queryModels', [{}], as)) as ModelsPage)
+        const found = named((await kernel.dispatch('queryModels', [{}], asOwner)) as ModelsPage)
         expect(found?.runsOn).toHaveLength(1)
         return found!
       })
-      const listed = ((await kernel.dispatch('session', [], as)) as Session).backend.backends.map((b) => b.id)
-      const page = (await kernel.dispatch('queryModels', [{ facets: { runsOn: model.runsOn } }], as)) as ModelsPage
+      const listed = ((await kernel.dispatch('session', [], asOwner)) as Session).backend.backends.map((b) => b.id)
+      const page = (await kernel.dispatch('queryModels', [{ facets: { runsOn: model.runsOn } }], asOwner)) as ModelsPage
       expect({ runsOn: model.runsOn, facets: Object.keys(page.facets.runsOn), found: named(page) !== undefined }).toEqual({
         runsOn: ['runner@server'],
         facets: ['runner@server'],
@@ -1589,7 +1770,7 @@ it('names the engines an owner’s page finds the worker’s models by as the pa
       })
       expect(listed).toContain('runner@server')
     } finally {
-      await kernel.dispatch('removePlugin', ['test.runner'], as)
+      await kernel.dispatch('removePlugin', ['test.runner'], asOwner)
     }
   })
 })
@@ -1597,10 +1778,11 @@ it('names the engines an owner’s page finds the worker’s models by as the pa
 it('tells a member’s page of no model folder, though the kernel has a data folder on the server, and an owner’s page of the worker’s', async () => {
   const elsewhere = await mkdtemp(join(dir, 'models-'))
   await writeFile(join(elsewhere, 'foldered.safetensors'), 'weights of a folder')
-  await onServer(async (kernel) => {
+  await onServer(async (kernel, { as }) => {
+    const asOwner = as(OWNER_PAGE)
     const heard: ModelsState[] = []
     kernel.on('models', (models) => heard.push(models), MEMBER_PAGE)
-    await kernel.dispatch('importModels', [[join(elsewhere, 'foldered.safetensors')]], { principal: OWNER_PAGE })
+    await kernel.dispatch('importModels', [[join(elsewhere, 'foldered.safetensors')]], asOwner)
     await vi.waitFor(() => expect(heard.length).toBeGreaterThan(0))
     const { models } = (await kernel.dispatch('session', [], { principal: MEMBER_PAGE })) as Session
     const page = (await kernel.dispatch('queryModels', [{}], { principal: MEMBER_PAGE })) as ModelsPage
@@ -1609,7 +1791,7 @@ it('tells a member’s page of no model folder, though the kernel has a data fol
     )
     expect(page.disk.folders).toEqual({})
     await vi.waitFor(async () =>
-      expect(((await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session).models.folders.map((f) => f.path)).toContain(
+      expect(((await kernel.dispatch('session', [], asOwner)) as Session).models.folders.map((f) => f.path)).toContain(
         join(elsewhere, 'foldered.safetensors'),
       ),
     )
@@ -1753,12 +1935,13 @@ it('gives an owner’s page the worker’s plugins and a member’s only those t
   const credentials = { apiKey: { type: 'secret', title: '密钥' } }
   const archive = await pluginArchive('test.keyed', '1.0.0', { sites: ['sites/test.json'], credentials })
   await onServer(
-    async (kernel) => {
-      const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
-      await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+    async (kernel, { as }) => {
+      const asOwner = as(OWNER_PAGE)
+      const source = await kernel.uploadPluginArchive(createReadStream(archive), asOwner)
+      await kernel.dispatch('installPlugin', [source], asOwner)
       await worker.dispatch('saveCredential', ['test.keyed', 'apiKey', 'the-machine’s'], {})
       await vi.waitFor(async () => expect((await kernel.session()).plugins.plugins.map((p) => p.id)).toContain('test.keyed'))
-      const owner = (await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session
+      const owner = (await kernel.dispatch('session', [], asOwner)) as Session
       expect(owner.plugins.plugins.map((p) => p.id)).toContain('picreation.fake-backend')
       const member = (await kernel.dispatch('session', [], { principal: MEMBER_PAGE })) as Session
       // Plugins other tests installed on the worker may be listed too.
@@ -1774,20 +1957,22 @@ it('shows an owner’s page their own keys of a plugin whose keys are each perso
   const credentials = { token: { type: 'text', title: '令牌' } }
   const archive = await pluginArchive('test.personal', '1.0.0', { sites: ['sites/test.json'], credentials })
   await onServer(
-    async (kernel) => {
+    async (kernel, { as }) => {
+      const asOwner = as(OWNER_PAGE)
       let heard = false
       kernel.on(
         'plugins',
         ({ plugins }) => (heard ||= !!plugins.find((p) => p.id === 'test.personal')?.credentials.some((c) => c.saved)),
         OWNER_PAGE,
+        as(OWNER_PAGE, true).request,
       )
-      const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
-      await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+      const source = await kernel.uploadPluginArchive(createReadStream(archive), asOwner)
+      await kernel.dispatch('installPlugin', [source], asOwner)
       await worker.dispatch('saveCredential', ['test.personal', 'token', 'kept-on-the-worker'], {})
       // The kernel has the worker's plugins, its owner's key among them, and loaded the plugin itself.
       await vi.waitFor(() => expect(heard).toBe(true))
       await vi.waitFor(async () => expect((await kernel.session()).plugins.plugins.map((p) => p.id)).toContain('test.personal'))
-      const { plugins } = (await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session
+      const { plugins } = (await kernel.dispatch('session', [], asOwner)) as Session
       expect(plugins.plugins.find((p) => p.id === 'test.personal')?.credentials).toMatchObject([{ key: 'token', saved: false }])
     },
     [join(dir, 'data', 'installed-plugins')],
@@ -1795,19 +1980,20 @@ it('shows an owner’s page their own keys of a plugin whose keys are each perso
 })
 
 it('tells the pages of a kernel on the server when its owner updated a plugin the kernel runs', async () => {
-  const install = async (kernel: Kernel, version: string) => {
-    const source = await kernel.uploadPluginArchive(createReadStream(await pluginArchive('test.updated', version)), OWNER_PAGE)
-    await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+  const install = async (kernel: Kernel, asOwner: Forwarded, version: string) => {
+    const source = await kernel.uploadPluginArchive(createReadStream(await pluginArchive('test.updated', version)), asOwner)
+    await kernel.dispatch('installPlugin', [source], asOwner)
   }
   await onServer(
-    async (kernel) => {
-      await install(kernel, '1.0.0')
+    async (kernel, { as }) => {
+      const asOwner = as(OWNER_PAGE)
+      await install(kernel, asOwner, '1.0.0')
       // Runs it once the worker lists it, at its first call.
       await vi.waitFor(async () =>
         expect((await kernel.session()).plugins.plugins.find((p) => p.id === 'test.updated')?.state).toBe('idle'),
       )
       const told = new Promise((resolve) => kernel.on('pluginsChanged', resolve))
-      await install(kernel, '1.1.0')
+      await install(kernel, asOwner, '1.1.0')
       await expect(told).resolves.toBeNull()
     },
     [join(dir, 'data', 'installed-plugins')],
@@ -1859,16 +2045,18 @@ it('answers an owner’s first run on a server with its worker’s GPU and plans
   })
   await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve))
   const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const url = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`
+  const gateway = gatewayOf(other, url, 'admin-token')
   const kernel = await createKernel({
-    dataDir: join(other, 'data'),
+    dataDir: join(other, 'kernels', PROJECT),
     projectsDir: join(other, 'projects'),
     version: '1.2.3',
     principalHeader: true,
     sampleBoard: join(other, 'sample.picreation'),
-    clientOf: { url: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`, token: 'client-token', adminToken: 'admin-token' },
+    clientOf: { url, token: 'client-token', admin: gateway.link },
   })
   try {
-    const owner = (await kernel.dispatch('firstRun', [], { principal: OWNER_PAGE })) as FirstRunInfo
+    const owner = (await kernel.dispatch('firstRun', [], gateway.as(OWNER_PAGE))) as FirstRunInfo
     const member = (await kernel.dispatch('firstRun', [], { principal: MEMBER_PAGE })) as FirstRunInfo
     // Where the pictures go and the sample are the project kernel's own.
     expect(owner).toMatchObject({

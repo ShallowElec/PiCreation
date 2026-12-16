@@ -5,12 +5,13 @@
  *
  * The kernel trusts the person a request names only with its launch token, so the gateway sends both and lets nothing
  * of the tab's stand in for either: the tab's `Authorization`, `Cookie`, `X-Forwarded-*` and `X-PiCreation-*` headers
- * are dropped, but for `x-picreation-client`, which only names the tab among the person's own. The kernel's
- * `Set-Cookie` is dropped too: the gateway's cookie is the only one a server's page holds.
+ * are dropped, but for `x-picreation-client`, which only names the tab among the person's own. So is a request id of
+ * the tab's: the gateway's own goes in its place (`REQUEST_HEADER`, `workerAdmin.ts`). The kernel's `Set-Cookie` is
+ * dropped too: the gateway's cookie is the only one a server's page holds.
  */
 import { request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http'
 import type { Readable } from 'node:stream'
-import { PRINCIPAL_HEADER } from '../auth'
+import { PRINCIPAL_HEADER, REQUEST_HEADER } from '../auth'
 import type { DeviceRef, Principal, Scope } from '../shared/auth'
 import { CLIENT_HEADER } from '../shared/rpc'
 
@@ -74,16 +75,16 @@ function personHeader(person: Person | AgentPerson): string {
 }
 
 /**
- * Sends `req` to the kernel on `port` as `path`, with its launch token `token` as `person`, or as no one, as a share
- * link's visitor is, and its answer to `res`. With `body`, `req` goes as a POST of that body in place of its own: an
- * upload put together from its parts (`uploads.ts`).
+ * Sends `req` to the kernel on `port` as `path`, with its launch token `token` as `person` in the request the gateway
+ * named `request`, or as no one, as a share link's visitor is, and its answer to `res`. With `body`, `req` goes as a
+ * POST of that body in place of its own: an upload put together from its parts (`uploads.ts`).
  */
 export function forward(
   req: IncomingMessage,
   res: ServerResponse,
   path: string,
   port: number,
-  as: { token: string; person: Person | AgentPerson } | null,
+  as: { token: string; person: Person | AgentPerson; request: string } | null,
   body?: { stream: Readable; length: number },
 ): void {
   const headers = passed(
@@ -97,6 +98,7 @@ export function forward(
   if (as) {
     headers.authorization = `Bearer ${as.token}`
     headers[PRINCIPAL_HEADER] = personHeader(as.person)
+    headers[REQUEST_HEADER] = as.request
   }
   if (body) headers['content-length'] = String(body.length)
   const upstream = request({ host: '127.0.0.1', port, method: body ? 'POST' : req.method, path, headers })
