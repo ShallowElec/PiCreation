@@ -1427,6 +1427,25 @@ it('the inspector’s fold and close buttons, and the tab it folds to, say what 
   expect([open, tips().some((tip) => tip.startsWith('展开参数面板'))]).toEqual([2, true])
 })
 
+it('a panel with nothing to deselect, as the editor’s, has its fold control and no ×', async () => {
+  const store = storeWith([picture('n1')])
+  const page = mount(
+    <Inspector
+      store={store}
+      inspected={{ kind: 'picture', id: 'n1' }}
+      tiers={new CardTiers()}
+      actions={actions}
+      picks={{}}
+      setPicks={none}
+      sweep={none}
+    />,
+  )
+  await page.settle()
+  const head = page.said().filter((b) => /^(收起参数面板|取消选择)/.test(b))
+  await page.click(head[0] ?? '')
+  expect({ head: head.map((b) => b.split(' ')[0]), folded: store.state.inspectorFolded }).toEqual({ head: ['收起参数面板'], folded: true })
+})
+
 /** The app's 流程 section, as the contributions index lists it. */
 const flow = {
   plugin: APP,
