@@ -1380,7 +1380,7 @@ it('reads the worker’s channels anew for an owner’s open page once the worke
 })
 
 it('reads the worker’s channels anew through another owner’s stream when the first one’s request has just ended', async () => {
-  await onServer(async (kernel, { admin, hear }) => {
+  await onServer(async (kernel, { admin, asked, hear }) => {
     const first = admin.open(PROJECT, OWNER_PAGE, true)
     const second = admin.open(PROJECT, OWNER_PAGE, true)
     const envs: unknown[] = []
@@ -1389,6 +1389,7 @@ it('reads the worker’s channels anew through another owner’s stream when the
     kernel.on('envs', () => undefined, OWNER_PAGE, second.id)
     // The second stream's follow waits on no I/O, so it is done by the next turn, and found the worker read already.
     await new Promise((resolve) => setImmediate(resolve))
+    expect(asked.filter((ask) => ask === 'worker:workerState')).toHaveLength(1)
     // The gateway ends a request as its answer ends, a moment before the kernel lets go of the stream.
     first.close()
     admin.started()
