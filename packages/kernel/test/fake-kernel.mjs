@@ -1,7 +1,7 @@
 // A project kernel as the gateway's tests run it: started with a project kernel's arguments, it reports ready over
 // IPC and answers every request with the launch token by echoing it as JSON, with its arguments, the worker's address, the token in
 // its `--worker-token-file`, its `--plugin-catalog` and its `--sample-board`, except `<base>events` and `GET <base>mcp`, event streams
-// that send one event at once and never end, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
+// that send one event at once, with the id the gateway gave the request, and never end, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
 // runs and agent turns under way, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
 // `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
 // asks it sends at once, as a kernel serving two pages may, and answers an array. An ask whose `request` is `'this'`
@@ -30,7 +30,7 @@ else fakeKernel()
  * `worker.json` there once it listens, reports ready, and with its launch token answers each call `POST /rpc/<name>`,
  * adding it to `calls` there as a line: `clientAdd` with a new client's id and token, `workerHello` with the machine
  * booted FAKE_WORKER_UP_MS ago, others with null; a call named on a line of `fail-calls` there is refused. `GET /events` is its event stream, which sends what
- * `POST /emit` with `{ type, data }` gives it.
+ * `POST /emit` with `{ type, data }` gives it, until `POST /drop` ends it.
  */
 function fakeWorker() {
   const { values } = parseArgs({
@@ -61,6 +61,11 @@ function fakeWorker() {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null')
       if (req.url === '/emit') {
         for (const stream of streams) stream.write(`event: ${body.type}\ndata: ${JSON.stringify(body.data)}\n\n`)
+        return res.writeHead(204).end()
+      }
+      // Ends every stream of its events, as a connection that broke while it ran on.
+      if (req.url === '/drop') {
+        for (const stream of streams) stream.end()
         return res.writeHead(204).end()
       }
       const name = /^\/rpc\/(.+)$/.exec(req.url)?.[1]
@@ -150,7 +155,7 @@ function fakeKernel() {
     if (req.headers.authorization !== `Bearer ${token}` && !req.url.startsWith(`${values.base}s/`)) return res.writeHead(401).end()
     if (req.url === `${values.base}events` || (req.method === 'GET' && req.url === `${values.base}mcp`)) {
       res.writeHead(200, { 'content-type': 'text/event-stream' })
-      res.write('event: hello\ndata: {}\n\n')
+      res.write(`event: hello\ndata: ${JSON.stringify({ request: req.headers['x-picreation-request'] ?? null })}\n\n`)
       return
     }
     const chunks = []

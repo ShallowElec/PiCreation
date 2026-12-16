@@ -25,15 +25,9 @@ import type { AskAnswer, AskRequest } from './shared/ask'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import type { FirstRunInfo } from './shared/firstRun'
 import type { ModelsPage } from './shared/models'
-import { pickleFormat, type RequestedDownload, type WorkerState } from './shared/calls/worker'
+import { pickleFormat, RELAYED, relayed, type Relayed, type RequestedDownload, type WorkerState } from './shared/calls/worker'
 import { KernelError, parseArgs, type CallContext } from './shared/rpc'
 import { servedByWorker } from './worker'
-
-/** The channels an owner's pages hear from the worker rather than from the kernel. */
-const RELAYED = ['plugins', 'components', 'envs', 'downloads', 'models', 'gpu'] as const
-type Relayed = (typeof RELAYED)[number]
-
-export const relayed = (channel: string): channel is Relayed => (RELAYED as readonly string[]).includes(channel)
 
 /** Calls the worker serves that are each person's own here: which key works for them, and where they run a model. */
 const PERSONS: ReadonlySet<string> = new Set(['checkKey', 'runOn'])
@@ -277,8 +271,12 @@ export class ServerAdmin {
     if (message.type !== 'worker-started') return
     // What was read is from before; the events from now on are heard once it is read again.
     this.#read = false
-    const [request] = this.#streams.keys()
-    if (request !== undefined) void this.#readState(request)
+    void this.#readAnew()
+  }
+
+  /** Reads the worker's channels through each owner's stream open here in turn, until one may: one may have just ended. */
+  async #readAnew(): Promise<void> {
+    for (const request of [...this.#streams.keys()]) if (await this.#readState(request)) return
   }
 
   #hold(request: string): void {
@@ -307,15 +305,18 @@ export class ServerAdmin {
     if (!this.#read) await this.#readState(request)
   }
 
-  async #readState(request: string): Promise<void> {
+  /** Reads the worker's channels through stream `request`; false when the gateway would not, or the worker did not answer. */
+  async #readState(request: string): Promise<boolean> {
     try {
       const state = (await this.#d.link.ask('worker', { request, name: 'workerState', args: [] })) as unknown as WorkerState
       // A stream that closed meanwhile leaves nothing to follow, and the gateway tells nothing more.
-      if (this.#streams.size === 0) return
+      if (this.#streams.size === 0) return true
       for (const channel of RELAYED) this.#tell(channel, state[channel] as never)
       this.#read = true
+      return true
     } catch (error) {
       this.#d.log(`could not read the server's worker for the owner's page: ${error instanceof Error ? error.message : String(error)}`)
+      return false
     }
   }
 }

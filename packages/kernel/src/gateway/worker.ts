@@ -48,6 +48,8 @@ export interface GatewayWorkerOptions {
   log(line: string): void
   /** It started and answers, and its events are heard from now on: again after each start. */
   started(): void
+  /** Its events stopped coming while it ran on, and are heard again from now on: those in between were missed. */
+  reopened(): void
   /** One of its events, as its admin hears them. */
   heard(type: string, data: string): void
 }
@@ -215,9 +217,9 @@ export class GatewayWorker {
 
   /**
    * Hears the events of `child`, the worker at `url`, for as long as it runs; resolves once the stream is open, so
-   * nothing said after is missed.
+   * nothing said after is missed. Opened `again` after a stream that ended, it says so once open (`reopened`).
    */
-  async #follow(url: string, child: ChildProcess): Promise<void> {
+  async #follow(url: string, child: ChildProcess, again = false): Promise<void> {
     const { signal } = this.#connection
     const running = () => !signal.aborted && this.#child === child
     for (;;) {
@@ -230,8 +232,9 @@ export class GatewayWorker {
             if (running()) this.#o.log(`the server's worker's events ended: ${String(error)}`)
           })
           .finally(() => {
-            if (running()) setTimeout(() => void this.#follow(url, child), REOPEN_MS).unref()
+            if (running()) setTimeout(() => void this.#follow(url, child, true), REOPEN_MS).unref()
           })
+        if (again) this.#o.reopened()
         return
       } catch (error) {
         if (!running()) return

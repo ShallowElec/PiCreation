@@ -57,6 +57,12 @@ export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'co
   idle: IdleState
 }
 
+/** The worker's channels a server owner's pages hear from it rather than from their project's kernel (`serverAdmin.ts`). */
+export const RELAYED = ['plugins', 'components', 'envs', 'downloads', 'models', 'gpu'] as const
+export type Relayed = (typeof RELAYED)[number]
+
+export const relayed = (channel: string): channel is Relayed => (RELAYED as readonly string[]).includes(channel)
+
 /**
  * A download of the server's as everyone using it sees it: what, how far and whose, never with which login; where from
  * only to the person it is for.
