@@ -20,12 +20,29 @@ import { newPictureRecipe } from './shared/standing'
  * it holds what that session's runs spent as they stopped.
  */
 export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Promise<Session>> {
-  const { dataDir, version, logs } = parts
+  const { dataDir, version, logs, persons } = parts
   const project = await Project.open(dir, name, version, (message) => logs.add('kernel', 'warn', message))
   const keptFile = join(dataDir, 'runs', `${createHash('sha256').update(dir).digest('hex').slice(0, 16)}.json`)
   await mkdir(join(dataDir, 'runs'), { recursive: true })
   const kept = await KeptRuns.open(keptFile, (error) =>
     logs.add('kernel', 'warn', `gave up the runs kept for ${dir}: ${error instanceof Error ? error.message : String(error)}`),
+  )
+  // A kept run goes on where its person chose to run its model, which a server's gateway keeps: had it been picked up
+  // before they were read, it would go where no one chose. One who cannot be read, as no longer let into the project,
+  // has their runs fail as anyone's with no choice would, and the project opens for the others.
+  const accounts = new Set(kept.list().flatMap((run) => run.origin?.account ?? []))
+  await Promise.all(
+    [...accounts].map((account) =>
+      persons
+        .load(account)
+        .catch((error: unknown) =>
+          logs.add(
+            'kernel',
+            'warn',
+            `could not read the choices of ${account} for their kept runs: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        ),
+    ),
   )
   return async () => start(parts, project, kept, await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message)))
 }

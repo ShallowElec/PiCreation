@@ -1514,6 +1514,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   // A person's own state changed at another of a server's kernels, or was first read here.
   persons.on((account) => {
+    backends.reread(account)
     renameDefaultModel()
     emit('person', { account, settings: settings(account), preferences: preferences(account) })
   })
@@ -1553,7 +1554,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       Object.assign(busy, { runs, turns })
       busyChanged({ runs, turns })
     }
-    kernel.on('runs', (runs) => tell(runs.filter((r) => r.state !== 'failed').length, busy.turns))
+    // Only the runs that go on with no one acting: one held from before a restart waits for its person to let it go,
+    // and would keep an idle kernel running, and its place among the server's, for ever.
+    const going = (r: { state: string; paused?: true }) => r.state === 'running' || (r.state === 'queued' && !r.paused)
+    kernel.on('runs', (runs) => tell(runs.filter(going).length, busy.turns))
     kernel.on('agent', (agent) => tell(busy.runs, agent.running.length))
   }
 
