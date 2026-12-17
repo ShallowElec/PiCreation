@@ -452,6 +452,7 @@ function validOutputs(made: Made, dir: string): Made {
 
 /** Where each person's choices of where models run are kept, by model id: their own preference (`PersonStore`). */
 export interface RunsOnStore {
+  /** As last saved, a save still under way included. */
   get(account: string): Record<string, string>
   save(account: string, choices: Record<string, string>): Promise<void>
   /**
@@ -660,6 +661,18 @@ export class Backends {
     this.#people.set(who, person)
     this.#rekeyPerson(who, person)
     return person
+  }
+
+  /**
+   * Reads `account`'s choices again, as they changed where they are kept, as a server's gateway says: `#person` reads
+   * them once. No choice made here is lost: each is saved as it is made, and `#runsOn` has it from then on.
+   */
+  reread(account: string): void {
+    const person = this.#people.get(account)
+    if (!person) return
+    person.choices = this.#runsOn.get(account)
+    this.#rekeyPerson(account, person)
+    this.#emit()
   }
 
   /** Saves where `account`'s models run, for a change made outside a call that waits for it. */

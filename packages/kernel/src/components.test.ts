@@ -75,13 +75,17 @@ const machine = (
       )),
 })
 
+type Tried = Awaited<ReturnType<RuntimeNet['envsToTry']>>
+const ORIGIN: Tried[number] = { source: { id: 'origin', name: '官方' }, env: {} }
+
 /**
- * A network that answers these URLs with these JSON bodies or texts from the origin, gives processes `env`, and hands
- * each download to `download`; any other request fails, as it would offline.
+ * A network that answers these URLs with these JSON bodies or texts from the origin, gives a process the sources of
+ * `envs` for each upstream (the origin alone for any other), and hands each download to `download`; any other request
+ * fails, as it would offline.
  */
 const fakeNet = (
   answers: Record<string, unknown> = {},
-  options: { env?: Record<string, Record<string, string>>; download?: RuntimeNet['download'] } = {},
+  options: { envs?: Record<string, Tried>; download?: RuntimeNet['download'] } = {},
 ): RuntimeNet => {
   const answer = (url: string, init?: { mirrors?: boolean }) => {
     // Release metadata carries the hashes that vouch for a mirror's bytes, so it must never come from one.
@@ -92,7 +96,7 @@ const fakeNet = (
   return {
     json: async <T>(url: string, init?: { mirrors?: boolean }) => answer(url, init) as T,
     fetch: async (url, init) => new Response(String(answer(url, init))),
-    env: async (upstreams) => Object.assign({}, ...upstreams.map((id) => options.env?.[id] ?? {})) as Record<string, string>,
+    envsToTry: async (upstream) => options.envs?.[upstream] ?? [ORIGIN],
     download: options.download ?? (() => Promise.reject(new Error('offline'))),
   }
 }
@@ -339,11 +343,57 @@ describe('Components', () => {
     await installing
   })
 
-  it('installs Python with the variables the network gives its downloads', async () => {
-    const mirror = { UV_PYTHON_INSTALL_MIRROR: 'https://mirror.example/python-build-standalone' }
-    const net = fakeNet({}, { env: { 'python-build-standalone': mirror } })
-    await new Components(root, net, () => {}, appOnly, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' })).install('python')
-    expect(ran.find((r) => r.command.startsWith('/usr/bin/uv python install'))?.env).toEqual(mirror)
+  describe('Python through uv', () => {
+    const mirror = (id: string, name: string): Tried[number] => ({
+      source: { id, name },
+      env: { UV_PYTHON_INSTALL_MIRROR: `https://${id}.example/python-build-standalone` },
+    })
+    const NJU = mirror('nju', '南京大学')
+    const NPM = mirror('npmmirror', 'npmmirror')
+    /** A machine whose uv installs Python from the sources named in `serving` and says `said` when asked of another. */
+    function uvMachine(serving: Tried, said: string): Machine {
+      const own = join(root, 'python/cpython-3.12.16-linux-x86_64-gnu/bin/python3')
+      const m = machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7', [`${own} --version`]: 'Python 3.12.16' })
+      const answer = m.run
+      m.run = async (command, args, options) => {
+        if ([command, ...args].join(' ') !== `/usr/bin/uv python install 3.12 --install-dir ${join(root, 'python')} --no-bin`)
+          return answer(command, args, options)
+        ran.push({ command: 'uv python install', env: options!.env! })
+        if (!serving.some((s) => s.env['UV_PYTHON_INSTALL_MIRROR'] === options?.env?.['UV_PYTHON_INSTALL_MIRROR'])) {
+          options?.failed?.(said)
+          return null
+        }
+        await mkdir(dirname(own), { recursive: true })
+        await writeFile(own, '')
+        return ''
+      }
+      return m
+    }
+    const installs = () => ran.filter((r) => r.command === 'uv python install').map((r) => r.env)
+
+    it('installs Python from the next source when uv cannot get the build it wants from the first', async () => {
+      const net = fakeNet({}, { envs: { 'python-build-standalone': [NJU, NPM, ORIGIN] } })
+      const components = new Components(root, net, () => {}, appOnly, uvMachine([NPM], 'error: 404 Not Found'))
+      await components.install('python')
+      expect(installs()).toEqual([NJU.env, NPM.env])
+      expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'installed' })
+    })
+
+    it('names the source tried last and the last thing uv said, its paths cut, when no source serves', async () => {
+      const said = [
+        'error: Failed to install cpython-3.12.16-linux-x86_64-gnu',
+        `  Caused by: failed to rename \`${join(root, 'python/.temp/cpython-3.12.16')}\``,
+        '',
+      ].join('\n')
+      const net = fakeNet({}, { envs: { 'python-build-standalone': [NJU, ORIGIN] } })
+      const components = new Components(root, net, () => {}, appOnly, uvMachine([], said))
+      await components.install('python')
+      expect(installs()).toEqual([NJU.env, ORIGIN.env])
+      expect(components.list().find((c) => c.id === 'python')).toMatchObject({
+        state: 'failed',
+        problem: 'uv 无法从「官方」安装 Python 3.12：Caused by: failed to rename `cpython-3.12.16`',
+      })
+    })
   })
 })
 

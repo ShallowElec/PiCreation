@@ -182,6 +182,16 @@ it('tries the next index when a mirror fails, the canonical one last', async () 
   expect(state(envs)).toBe('ready')
 })
 
+it('rejects an install whose build failed with why, so that its caller does not take it for done', async () => {
+  const { envs, declare } = make({ fail: [PYPI] })
+  await declare()
+  await expect(envs.install(PLUGIN, 'diffusers')).rejects.toMatchObject({
+    code: 'unavailable',
+    message: expect.stringMatching(/^运行环境「Diffusers 运行环境」没有装好：uv pip 失败/) as unknown,
+  })
+  expect(state(envs)).toBe('failed')
+})
+
 it.each([
   { change: 'its uv.lock changed', after: () => appendFile(join(home, 'plugin/python/uv.lock'), '\n') },
   { change: 'the Python it was made from is gone', after: () => rm(python) },
@@ -199,7 +209,7 @@ it.each([
 it('refuses in words to build with a Python of another version than the environment names', async () => {
   const { envs, declare } = make({ version: '3.11.9' })
   await declare()
-  await envs.install(PLUGIN, 'diffusers')
+  await expect(envs.install(PLUGIN, 'diffusers')).rejects.toThrow()
   expect(envs.list()[0]).toMatchObject({ state: 'failed', problem: expect.stringMatching(/需要 Python 3\.12.*Python 3\.11\.9/) })
   expect(await calls()).toEqual([])
 })

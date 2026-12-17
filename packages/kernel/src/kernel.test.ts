@@ -6,13 +6,17 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
+import type { ShellMessage } from './cli'
+import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
+import type { KeptRun } from './keptRuns'
 import { Ledger } from './ledger'
 import { Session } from './session'
 import type { Channel, Session as SessionInfo } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
+import type { Person } from './workspace'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -532,6 +536,156 @@ it('tells a server how many runs are under way each time the number changes', { 
   } finally {
     await kernel.close()
     vi.unstubAllEnvs()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+/**
+ * A server's gateway as a project kernel it started hears it, keeping `people`; `push` tells the kernel what another of
+ * the server's kernels changed.
+ */
+function gatewayOf(people: Map<string, Person>) {
+  const listeners: ((message: ShellMessage) => void)[] = []
+  const push = (message: ShellMessage) => {
+    for (const listener of listeners) listener(message)
+  }
+  const link = new GatewayLink(
+    (report) => {
+      if (report.type !== 'ask') return
+      const { ask } = report
+      const value =
+        ask.op === 'person' ? (people.get(ask.account) ?? {}) : ask.op === 'patch' ? { ...people.get(ask.account), ...ask.patch } : null
+      queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
+    },
+    (listener) => listeners.push(listener),
+  )
+  return { link, push }
+}
+
+/** A picture of model `m` in a new project `project` whose run the app closed on, kept as `kept` says, for the next start. */
+async function keptOver(dir: string, project: string, kept: Omit<KeptRun, 'job'>): Promise<string> {
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3' }
+  const first = await createKernel(options)
+  const catalog = {
+    models: [{ id: 'm', name: 'M', tiers: ['high'] }],
+    capabilities: ['text-to-image' as const],
+    samplers: ['euler'],
+    schedulers: [],
+    controls: [],
+  }
+  const recipe = defaultRecipe({ model: 'm', tier: 'high', width: 512, height: 512, count: 1 }, catalog, '灯塔')
+  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+  const outcome = await first.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+  await first.close()
+  if (!outcome.ok) throw new Error(outcome.message)
+  const node = (outcome.result as { id: string }).id
+  const file = join(dir, 'data', 'runs', `${createHash('sha256').update(project).digest('hex').slice(0, 16)}.json`)
+  await writeFile(file, JSON.stringify([{ job: { node, recipe, inputs: [] }, ...kept }]))
+  return node
+}
+
+it('on a server, goes on with a member’s kept run where they chose to run its model, before any page of theirs opens', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '海边')
+  const node = await keptOver(dir, project, {
+    results: [],
+    index: 0,
+    state: { job: 7 },
+    origin: { actor: 'user:m', account: 'm' },
+    sent: true,
+  })
+  // Two engines that offer model m, each saying it was the one asked to finish the run. Registered a first, so a run
+  // placed by no one's choice never goes to b: it takes a alone, or finds both and asks for a choice.
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.engines',
+    version: '0.1.0',
+    name: 'engines',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: ['a', 'b'].map((id) => ({ id, name: id })) },
+  }
+  await mkdir(join(dir, 'plugins', 'engines'), { recursive: true })
+  await writeFile(join(dir, 'plugins', 'engines', 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(
+    join(dir, 'plugins', 'engines', 'host.mjs'),
+    `export function activate(context) {
+      for (const id of ['a', 'b'])
+        context.backends.register({
+          id,
+          catalog: () => ({ ready: true, models: [{ id: 'm', name: 'M', tiers: ['high'] }], capabilities: ['text-to-image'],
+            vaes: [], loras: [], samplers: ['euler'], schedulers: [], controls: [] }),
+          onCatalog: () => () => {},
+          check: async () => ({ ok: true }),
+          generate: async () => { throw new Error(id + ' 从头生成') },
+          resume: async () => { throw new Error(id + ' 接着生成') },
+        })
+    }`,
+  )
+  const { link } = gatewayOf(new Map([['m', { runsOn: { m: 'b' } }]]))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    project,
+    version: '1.2.3',
+    principalHeader: true,
+    gateway: link,
+  })
+  try {
+    const { runs } = await sessionOnce(kernel, 'runs', ({ runs }) => runs.some((r) => r.node === node && r.state === 'failed'))
+    expect(runs.find((r) => r.node === node)).toMatchObject({ state: 'failed', message: expect.stringContaining('b 接着生成') })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('on a server, places a member’s models as they last chose at another of the server’s kernels', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const { link, push } = gatewayOf(new Map([['m', { runsOn: { m: 'a' } }]]))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    version: '1.2.3',
+    principalHeader: true,
+    gateway: link,
+  })
+  try {
+    const member = { id: 'm1', name: '成员', kind: 'person', scopes: ['view'], account: 'm', createdAt: 0, expiresAt: null }
+    const runsOn = async () => ((await kernel.dispatch('session', [], { principal: member as never })) as SessionInfo).backend.runsOn
+    await kernel.loadPerson('m')
+    expect(await runsOn()).toEqual({ m: 'a' })
+    const told = new Promise<void>((resolve) => kernel.on('person', () => resolve()))
+    push({ type: 'person', account: 'm', person: { runsOn: { m: 'b' } } })
+    await told
+    expect(await runsOn()).toEqual({ m: 'b' })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('tells a server no run is under way while its only runs are held from before a restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '海边')
+  const node = await keptOver(dir, project, { results: [], index: 0 })
+  const busyChanged = vi.fn()
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    project,
+    version: '1.2.3',
+    busyChanged,
+  })
+  try {
+    const { runs } = await kernel.session()
+    expect({ runs: runs.map((r) => [r.node, r.state === 'queued' && r.paused]), busy: busyChanged.mock.calls }).toEqual({
+      runs: [[node, true]],
+      busy: [],
+    })
+  } finally {
+    await kernel.close()
     await rm(dir, { recursive: true, force: true })
   }
 })

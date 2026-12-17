@@ -11,6 +11,7 @@ import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
 import type { ProcessSupervisor } from './processes'
 import type { EnvInfo } from './shared/api'
+import { KernelError } from './shared/rpc'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { GpuArbiter } from './gpu/arbiter'
 import { SpendGate, type OutsideSpend, type SpendRequest } from './spend'
@@ -488,7 +489,8 @@ describe('context.python at the facade', () => {
       python: () => python,
       install: async () => {
         built = true
-        if (!problem) python = PYTHON
+        if (problem) throw new KernelError('unavailable', problem)
+        python = PYTHON
       },
       derive: async () => ({ added: [] }),
     }

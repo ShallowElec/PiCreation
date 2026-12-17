@@ -359,6 +359,17 @@ describe('Net for the processes the app starts', () => {
     expect(await children(settings, speeds).mirrors(INDEX)).toEqual(indexes)
   })
 
+  it.each<[string, Partial<NetSettings>, Record<string, number | 'down'>, string[]]>([
+    ['mirrors off', { mirrors: 'off', picks: { pypi: 'tuna' } }, { tuna: 10 }, ['origin']],
+    ['a mirror picked', { picks: { pypi: 'aliyun' } }, { tuna: 10 }, ['aliyun', 'origin']],
+    ['auto choosing a mirror', {}, { [PYPI]: 1, tuna: 3, aliyun: 5, files: 100, copy: 100 }, ['aliyun', 'tuna', 'origin']],
+    ['auto keeping the origin', {}, { [PYPI]: 10, tuna: 3, aliyun: 5 }, ['origin', 'aliyun', 'tuna']],
+  ])('lists the variables for a process to try in order with %s', async (_, settings, speeds, sources) => {
+    const tried = await children(settings, speeds).envsToTry('pypi')
+    expect(tried.map((t) => t.source.id)).toEqual(sources)
+    expect(tried.map((t) => t.env)).toEqual(sources.map((id) => (id === 'origin' ? {} : envOf(id))))
+  })
+
   it.each<[string, Partial<NetSettings>, Record<string, number | 'down'>, string, 'file' | 'index', string]>([
     ['a file a partial mirror has', { picks: { torch: 'files' } }, {}, 'cu128/torch.whl', 'file', '/files/cu128/torch.whl'],
     ['a file a partial mirror lacks', { picks: { torch: 'files' } }, {}, 'cu128/missing.whl', 'file', ''],

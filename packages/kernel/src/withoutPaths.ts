@@ -1,0 +1,74 @@
+/** What may not come right before a path: a character of a name or path, or the `]` of an address such as `[::1]`. */
+const PATH_START = String.raw`(?<![A-Za-z0-9_.~/\]-])`
+/** What ends a path wherever it is: whitespace, a quote, a bracket, a comma or a semicolon. */
+const ENDS = String.raw`\s"'\`<>()[\]{},;`
+/** A `:` a name goes on after, unlike the one that ends a path in `PYTHONPATH=/a:/b` or `mkdir: /a: …`. */
+const INNER_COLON = String.raw`:(?![/\s]|$)`
+/** CJK and full-width punctuation, which ends a path whatever script its folders are named in. */
+const WIDE_PUNCTUATION = String.raw`\u2018-\u201F\u3000-\u303F\uFF00-\uFFEF`
+/** What may follow a folder named itself: the end, a character no name holds, or a sentence's `.`, `!` or `?`. */
+const AFTER_FOLDER = String.raw`(?=$|[^A-Za-z0-9_.~/-]|[.!?]+(?:$|[^A-Za-z0-9_~/-]))`
+/** The same after the folder's trailing `/`, where text in another script would name a folder inside it. */
+const AFTER_SLASH = String.raw`(?=$|[^A-Za-z0-9_.~/\x7F-\uFFFF-]|[${WIDE_PUNCTUATION}]|[.!?]+(?:$|[^A-Za-z0-9_~/-]))`
+
+/** A character of a folder's or file's name in any script, short of CJK and full-width punctuation, which would join two paths. */
+const NAMED = String.raw`(?:[^${ENDS}:/${WIDE_PUNCTUATION}]|${INNER_COLON})`
+/** A character of a name in ASCII. */
+const ASCII_NAMED = String.raw`(?:[^${ENDS}:/\x7F-\uFFFF]|${INNER_COLON})`
+
+/**
+ * A path in an engine's words: `/…`, `~/…` or `file:///…`, not inside a longer name or path and not the `//` of a URL.
+ * Its folders may be named in any script; its last part is ASCII, so the words after it, as in `x.png失败`, are not
+ * taken for its name. A last part in another script, as in `/data/模型`, is left outside it (`withoutPaths`).
+ */
+const PATH = String.raw`${PATH_START}(?:file://)?~?/(?!/)(?:${NAMED}*/)*${ASCII_NAMED}*`
+/** Text in another script than ASCII, short of punctuation: a name, such as the last part of a path that ends before it. */
+const OTHER_SCRIPT = new RegExp(String.raw`^[^\x00-\x7F${WIDE_PUNCTUATION}]$`)
+
+/**
+ * `text` without the characters of `trailing` it ends in, keeping at least its first `keep`. A loop rather than a
+ * regex anchored at the end, which would scan a long run of them again from each of its characters: an engine may
+ * echo a member's prompt, and a stalled worker stalls every member.
+ */
+function trimEnd(text: string, trailing: string, keep = 0): string {
+  let end = text.length
+  while (end > keep && trailing.includes(text.charAt(end - 1))) end--
+  return text.slice(0, end)
+}
+
+/** What stands for a path that is one of the folders itself, whose last part, such as the owner's user name, says too much. */
+const A_FOLDER = '<folder>'
+
+/**
+ * `text` with each absolute path of more than one part cut to its last part, and each that is one of `folders` to
+ * `A_FOLDER`: an engine's words about a file, as in a failure, would tell the worker's clients where the owner keeps
+ * things and who they are. A path of one part, as in `加载模型/VAE`, tells nothing and stays. A `.`, `!` or `?` that
+ * ends a path ends the sentence, not the name. Its limits:
+ * - a space inside a path shows the part after the space;
+ * - a folder that is not one of `folders` shows its last part when named itself;
+ * - `~user/…`, `file://host/…` and Windows paths are not cut.
+ */
+export function withoutPaths(text: string, folders: readonly string[]): string {
+  const known = [...new Set(folders.map((folder) => trimEnd(folder, '/')).filter((folder) => folder !== ''))]
+    // A folder inside another goes first.
+    .sort((a, b) => b.length - a.length)
+  // Each folder itself, first and as written, as its name may be in a script that ends a path's last part.
+  const named = known.reduce(
+    (cut, folder) =>
+      cut.replace(
+        new RegExp(`${PATH_START}(?:file://)?${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:/+${AFTER_SLASH}|${AFTER_FOLDER})`, 'g'),
+        A_FOLDER,
+      ),
+    text,
+  )
+  return named.replace(new RegExp(PATH, 'g'), (run: string, at: number) => {
+    const path = trimEnd(run, '.!?')
+    const after = run.slice(path.length)
+    const bare = trimEnd(path.replace(/^file:\/\//, ''), '/', 1)
+    const parts = bare.split('/').filter((part) => part !== '' && part !== '~')
+    // A path whose last part is in another script, as in `/data/模型`, ends at the `/` before it; that part stays.
+    if (run.endsWith('/') && parts.length > 0 && OTHER_SCRIPT.test(named.charAt(at + run.length))) return ''
+    if (known.includes(bare)) return A_FOLDER + after
+    return parts.length < 2 ? run : parts.at(-1) + after
+  })
+}
