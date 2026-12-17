@@ -27,6 +27,7 @@ import type { GpuDevice } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
 import { torchBuild } from './gpu/torch'
 import type { EnvInfo } from './shared/api'
+import { KernelError } from './shared/rpc'
 
 export interface EnvSpec {
   /** Lower-case letters, digits and dashes; it names folders. */
@@ -623,11 +624,15 @@ export class PythonEnvs {
     }
   }
 
-  /** Builds the environment for the plugin's lock; resolves when done, and says why it failed in the state. */
+  /**
+   * Builds the environment for the plugin's lock; resolves when done, and rejects when the build failed, which the state
+   * says too. A cancelled install resolves: whoever cancelled it knows.
+   */
   async install(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
     env.installing ??= this.#queue(env, async () => {
-      await this.#start(env, false)
+      if ((await this.#start(env, false)) === 'failed')
+        throw new KernelError('unavailable', `运行环境「${env.spec.name}」没有装好：${env.problem}`)
     }).finally(() => delete env.installing)
     await env.installing
   }

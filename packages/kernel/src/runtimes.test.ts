@@ -29,6 +29,13 @@ describe('thisMachine', () => {
     const ran = thisMachine.run(process.execPath, ['-e', stuck], { env: { PID_FILE: join(dir, 'pid') }, timeout: 1_000, timedOut: 'late' })
     await expect(ran).rejects.toThrow('late')
   })
+
+  it('tells what a program that fails wrote to its standard error', async () => {
+    let said = ''
+    const failing = "console.error('error: 404 Not Found'); process.exit(2)"
+    expect(await thisMachine.run(process.execPath, ['-e', failing], { failed: (stderr) => (said = stderr) })).toBeNull()
+    expect(said).toBe('error: 404 Not Found\n')
+  })
 })
 
 it.each([

@@ -23,7 +23,7 @@ import { processSpecSchema, runSpecSchema, type ProcessSupervisor } from './proc
 import { unready, type PythonEnvs } from './pythonEnvs'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
-import { absolutePath } from './shared/rpc'
+import { absolutePath, KernelError } from './shared/rpc'
 import { costSchema, sizeBlocker } from './shared/steps'
 import type { Spend, Spender, SpendGate } from './spend'
 
@@ -554,8 +554,12 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       args: z.tuple([z.string()]),
       run: async ({ id }, [env]) => {
         await ownEnv(id, env)
-        await s.envs.install(id, env)
-        // A failed install resolves all the same and says why in the environment's state, which the plugin hears here.
+        // A failed build says why in the environment's state too, which the plugin hears in the words the page shows,
+        // with where to fix it.
+        await s.envs.install(id, env).catch(async (error: unknown) => {
+          if (error instanceof KernelError) throw new PluginApiError('refused', unready(await ownEnv(id, env)))
+          throw error
+        })
         if (s.envs.python(id, env) === null) throw new PluginApiError('refused', unready(await ownEnv(id, env)))
       },
     },

@@ -138,11 +138,11 @@ import {
   personPlugins,
   serverViews,
   sweepTakeovers,
-  withoutPaths,
   workerDispatch,
   workerNaming,
   workerRoutes,
 } from './worker'
+import { withoutPaths } from './withoutPaths'
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
 import { DownloadRequests } from './workerRequests'

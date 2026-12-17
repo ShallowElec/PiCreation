@@ -15,6 +15,7 @@ import { extract } from './extract'
 import type { Gpu } from './gpu/probe'
 import { driverProblem } from './gpu/torch'
 import type { Net, Progress } from './net/service'
+import { withoutPaths } from './withoutPaths'
 
 export interface Machine {
   platform: NodeJS.Platform
@@ -23,12 +24,13 @@ export interface Machine {
   /**
    * A program's standard output, or null when it is not there, fails or takes longer than `timeout` ms (default 15 s).
    * With `timedOut`, a program that takes longer rejects with that message instead, for a caller that must not take a
-   * hung program for a missing one; it rejects on time even when the program does not exit when killed.
+   * hung program for a missing one; it rejects on time even when the program does not exit when killed. `failed` hears
+   * what a program that fails wrote to its standard error, for a caller that tells the user why.
    */
   run(
     command: string,
     args: string[],
-    options?: { env?: Record<string, string>; timeout?: number; timedOut?: string },
+    options?: { env?: Record<string, string>; timeout?: number; timedOut?: string; failed?(stderr: string): void },
   ): Promise<string | null>
   exists(path: string): Promise<boolean>
   /** Whether the file holds these bytes (as text), e.g. a library naming another it loads; false when unreadable. */
@@ -45,8 +47,9 @@ export const thisMachine: Machine = {
     const timeout = options.timeout ?? 15_000
     const ran = exec(command, args, { timeout, env: { ...process.env, ...options.env }, windowsHide: true }).then(
       (r) => r.stdout,
-      (error: { killed?: boolean }) => {
+      (error: { killed?: boolean; stderr?: string }) => {
         if (error.killed && options.timedOut) throw new Error(options.timedOut)
+        options.failed?.(error.stderr ?? '')
         return null
       },
     )
@@ -82,7 +85,7 @@ export interface Found {
  * What the runtimes ask of the network. They ask for release metadata without mirrors: it carries the hashes that
  * vouch for whatever mirror serves the files.
  */
-export type RuntimeNet = Pick<Net, 'download' | 'fetch' | 'json' | 'env'>
+export type RuntimeNet = Pick<Net, 'download' | 'fetch' | 'json' | 'envsToTry'>
 
 /** A download that is running: how to report it, and how to call it off. */
 interface Job {
@@ -235,9 +238,22 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
       const tool = await job.need('uv')
       // Kept to its own folder: no python3.12 in ~/.local/bin and no Windows registry entry, so removing it is clean.
       const args = ['python', 'install', '3.12', '--install-dir', dir, '--no-bin', ...(m.platform === 'win32' ? ['--no-registry'] : [])]
-      // uv checks each Python download against the hash it ships with, so a mirror of the builds is safe to hand it.
-      const env = await net.env(['python-build-standalone'])
-      if ((await m.run(tool, args, { env, timeout: 15 * 60_000 })) === null) throw new Error('uv 无法安装 Python 3.12')
+      // uv checks each Python download against the hash it ships with, so a mirror of the builds is safe to hand it. A
+      // mirror may lack the build this uv asks for, which only asking tells, so the sources are tried in turn.
+      let failure = ''
+      for (const { source, env } of await net.envsToTry('python-build-standalone')) {
+        // A removal waits for the install, which need not go on to the next source.
+        job.signal.throwIfAborted()
+        let said = ''
+        if ((await m.run(tool, args, { env, timeout: 15 * 60_000, failed: (stderr) => (said = stderr) })) !== null) return
+        // uv ends with what went wrong, after the lines that led to it; its paths are cut as an engine's are.
+        const why = said
+          .split('\n')
+          .findLast((line) => line.trim() !== '')
+          ?.trim()
+        failure = `uv 无法从「${source.name}」安装 Python 3.12${why ? `：${withoutPaths(why, [dir])}` : ''}`
+      }
+      throw new Error(failure)
     },
   }
 }

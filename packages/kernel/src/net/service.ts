@@ -372,11 +372,7 @@ export class Net {
    * proxy, and the `env` of the mirror chosen for each upstream. An unknown id adds nothing.
    */
   async env(upstreams: string[]): Promise<Record<string, string>> {
-    const { proxy } = this.#deps.settings()
-    // Tools read one case or the other (curl and Python's urllib the lower), and on Linux they are separate variables.
-    const env: Record<string, string> = proxy
-      ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY, http_proxy: proxy, https_proxy: proxy, no_proxy: NO_PROXY }
-      : {}
+    const env = this.#proxyEnv()
     const rules = await this.#rulesNow()
     const chosen = await Promise.all(
       upstreams.map(async (id) => {
@@ -417,17 +413,42 @@ export class Net {
     const { match, back } = folder(canonicalIndex, 'index')
     const chain = upstreamsOf(match, rules)
     if (chain.length === 0) return [canonicalIndex]
-    const setting = this.#setting(chain, rules, 'index')
-    let order: (RuleMirror | 'origin')[]
-    if (setting === 'origin') order = ['origin']
-    else if (setting !== 'auto') order = [setting, 'origin']
-    else {
-      const chosen = await this.#choose(chain, rules, 'index')
-      const others = this.#ranked(chain, rules, 'index').filter((m) => m !== chosen)
-      order = chosen ? [chosen, ...others, 'origin'] : ['origin', ...others]
-    }
+    const order = await this.#fallbacks(chain, rules, 'index')
     const urls = await Promise.all(order.map(async (m) => (m === 'origin' ? match : this.#serves(m, match, 'index'))))
     return [...new Set(urls.filter((url) => url !== undefined).map(back))]
+  }
+
+  /**
+   * The variables to try in turn for a process that reaches `upstream`, each a fallback for the one before, in the order
+   * `mirrors` gives indexes: the choice `env` makes first, the origin (the proxy alone) last unless it is the choice.
+   * Each names its source, as a status does. Meant for a process that checks what it downloads, as uv does a Python's
+   * hash: a mirror may lack a file the process asks for, which only running it tells.
+   */
+  async envsToTry(upstream: string): Promise<{ source: { id: string; name: string }; env: Record<string, string> }[]> {
+    const proxy = this.#proxyEnv()
+    const rules = await this.#rulesNow()
+    const known = rules.upstreams.find((u) => u.id === upstream)
+    const order = known ? await this.#fallbacks(enclosing(known, rules), rules, 'env') : ['origin' as const]
+    return order.map((m) =>
+      m === 'origin' ? { source: ORIGIN, env: proxy } : { source: { id: m.id, name: m.name }, env: { ...proxy, ...m.env } },
+    )
+  }
+
+  /** The proxy's variables for a process, none without one. */
+  #proxyEnv(): Record<string, string> {
+    const { proxy } = this.#deps.settings()
+    // Tools read one case or the other (curl and Python's urllib the lower), and on Linux they are separate variables.
+    return proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY, http_proxy: proxy, https_proxy: proxy, no_proxy: NO_PROXY } : {}
+  }
+
+  /** The sources of `chain` for `use`, in the order `mirrors` tries indexes. */
+  async #fallbacks(chain: RuleUpstream[], rules: MirrorRules, use: Use): Promise<(RuleMirror | 'origin')[]> {
+    const setting = this.#setting(chain, rules, use)
+    if (setting === 'origin') return ['origin']
+    if (setting !== 'auto') return [setting, 'origin']
+    const chosen = await this.#choose(chain, rules, use)
+    const others = this.#ranked(chain, rules, use).filter((m) => m !== chosen)
+    return chosen ? [chosen, ...others, 'origin'] : ['origin', ...others]
   }
 
   /**
