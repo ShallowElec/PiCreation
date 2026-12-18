@@ -625,6 +625,18 @@ it('offers each backend of a worker on its machine and runs a picture there, inp
   expect(await listed(await ran.handed)).toBeUndefined()
 })
 
+it('puts a picture into the editor of a worker’s engine, which its machine offers as one that edits', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const machine = await added(c)
+  await c.backends.runOn(MODEL, `fake@${machine.id}`, OWNER)
+  expect(c.backends.info(OWNER).backends.find((b) => b.id === `fake@${machine.id}`)).toMatchObject({
+    edits: true,
+    engine: { page: 'http://127.0.0.1:8188/' },
+  })
+  expect(await c.backends.edit(job(2), () => null)).toEqual({ url: 'http://127.0.0.1:8188/' })
+})
+
 it.each([
   ['acknowledges a job once the project kept what it made', async () => undefined, undefined],
   ['leaves a job unacknowledged when keeping what it made failed', () => Promise.reject(new Error('磁盘满了')), 'done'],

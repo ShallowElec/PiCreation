@@ -6,6 +6,7 @@
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { LanShareState } from '@picreation/kernel/shared/admin'
+import { LOOPBACK_HOSTS } from '../../shared/external'
 import * as act from '../actions'
 import { Chip, MenuItem } from '../canvas/controls'
 import { serverShell, shell } from '../shell'
@@ -16,7 +17,7 @@ import { Unavailable } from '../ui/labels'
  * Whether `hostname`, the page's by default, is this machine's own, so a link made from it works nowhere else: the page
  * then reached the kernel on this machine only.
  */
-export const loopback = (hostname = location.hostname): boolean => ['127.0.0.1', 'localhost', '[::1]'].includes(hostname)
+export const loopback = (hostname = location.hostname): boolean => LOOPBACK_HOSTS.includes(hostname)
 
 const LABEL = '允许局域网打开分享链接'
 

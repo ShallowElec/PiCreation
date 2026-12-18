@@ -80,6 +80,8 @@ interface KnownBackend {
   version: string
   catalog: BackendCatalog
   library?: LibraryState
+  /** It has `edit` (`BackendSummary.edits`). */
+  edits?: true
 }
 
 /**
@@ -454,6 +456,7 @@ function knownOf(info: BackendInfo, versions: Record<string, string>): KnownBack
         controls: b.offers.controls.map(here),
       },
       ...(b.library ? { library: b.library } : {}),
+      ...(b.edits ? { edits: true as const } : {}),
     }))
 }
 
@@ -841,6 +844,7 @@ export class Machine {
         },
         this.calls,
         catalog,
+        b.edits === true,
       )
       this.#d.backends.library(id, connected ? (b.library ?? null) : null)
     }
@@ -1687,6 +1691,7 @@ export class Machine {
       return { ...checked, cost: costOf(rate, seconds) }
     },
     describe: (backend, request) => this.#ask<RequestDescription | null>('backendDescribe', backend, request),
+    edit: (backend, request) => this.#ask<{ url: string }>('backendEdit', backend, request),
     // Only the backends that run on the machine are offered, not its cloud platforms, and none of them keeps an account.
     balance: () => Promise.resolve(null),
     libraryCall: (backend, method, args) => this.#connected().call('libraryCall', [method, args, this.#remote(backend)]),

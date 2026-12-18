@@ -1054,6 +1054,65 @@ it('a recipe naming a workflow by its old absolute id is renamed on open', async
   }
 })
 
+it.each([
+  ['with edit has its picture put into the editor, as the picture would run', true],
+  ['without edit is not offered, and refuses', false],
+])('a backend %s', async (_, edits) => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.flows',
+    version: '0.1.0',
+    name: 'Flows',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id: 'flows', name: 'Flows' }] },
+  }
+  // Its page names the prompt it was handed, so the answer shows which request reached the editor.
+  const edit = edits ? "edit: async (r) => ({ url: 'http://127.0.0.1:8188/?' + encodeURIComponent(r.prompt) })," : ''
+  const host = `export function activate(context) {
+    context.backends.register({
+      id: 'flows',
+      catalog: () => ({
+        ready: true,
+        models: [{ id: 'workflow:flux.json', name: 'Flux', tiers: ['high'] }],
+        capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [],
+        engine: { name: 'ComfyUI', version: '0.45.0', page: 'http://127.0.0.1:8188/' },
+      }),
+      onCatalog: () => () => {},
+      ${edit}
+      generate: async () => { throw new Error('不出图') },
+    })
+  }`
+  await mkdir(join(dir, 'plugins/flows'), { recursive: true })
+  await writeFile(join(dir, 'plugins/flows/manifest.json'), JSON.stringify(manifest))
+  await writeFile(join(dir, 'plugins/flows/host.mjs'), host)
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  try {
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0 && !backend.starting)
+    const recipe = { ...newPictureRecipe(defaultSettings([]), backend), model: 'workflow:flux.json', prompt: '雪山' }
+    const params = { name: '雪山', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const opened = await kernel.engineEdit((outcome.result as { id: string }).id).then(
+      ({ url }) => url,
+      (error: Error) => error.message,
+    )
+    expect({ offered: backend.backends.find((b) => b.id === 'flows')?.edits, opened }).toEqual({
+      offered: edits || undefined,
+      opened: edits ? `http://127.0.0.1:8188/?${encodeURIComponent('雪山')}` : '不支持：这个引擎没有可以打开的编辑器',
+    })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 describe('a plugin command', () => {
   /** Resolves once plugin test.notes runs. */
   const notesRunning = (kernel: Kernel) =>

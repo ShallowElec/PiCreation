@@ -353,6 +353,8 @@ export class PluginManager {
       },
       describe: async (backend, request) =>
         (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'describe', [request]))) as RequestDescription | null,
+      edit: async (backend, request) =>
+        (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'edit', [request]))) as { url: string },
       balance: async (backend, credentials) =>
         (await onHost(backend, (host) =>
           host.invoke(`backend:${backend}`, 'balance', [credentials], { timeoutMs: KEY_CHECK_TIMEOUT_MS }),

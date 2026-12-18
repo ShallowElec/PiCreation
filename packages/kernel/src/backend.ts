@@ -181,6 +181,11 @@ export interface BackendCalls {
   check(backend: string, request: GenerateRequest, credentials: Credentials): Promise<CheckResult>
   /** The backend's own form of `request`; null when it has none. */
   describe(backend: string, request: GenerateRequest): Promise<RequestDescription | null>
+  /**
+   * Puts `request` into the engine's own editor and answers the address of its page; see Backend.edit. Absent where
+   * nothing reaches a backend's `edit`, as in tests.
+   */
+  edit?(backend: string, request: GenerateRequest): Promise<{ url: string }>
   generate(backend: string, request: GenerateRequest, call: Call): Promise<Made>
   balance(backend: string, credentials: Credentials): Promise<Cost | null>
   /** Whether the backend could ask its provider about `credentials` and was told they are taken; see Backend.checkKey. */
@@ -197,6 +202,9 @@ export interface BackendCalls {
    */
   lacking?(backend: string, model: string): Error
 }
+
+/** Why a backend without `edit` is asked to put a request into its engine's editor. */
+const NO_EDITOR = '不支持：这个引擎没有可以打开的编辑器'
 
 /** A backend a plugin's manifest declares. */
 export interface DeclaredBackend {
@@ -537,6 +545,8 @@ export class Backends {
   readonly #reported = new Set<string>()
   /** Each backend's library as it reported it, before its update policy is applied (`#shownLibrary`). */
   readonly #libraries = new Map<string, LibraryState>()
+  /** The backends whose catalog came with an `edit` (`catalog`), which a page offers to open a request in. */
+  readonly #edits = new Set<string>()
   /** The engine builds an `auto` policy has started updating, by backend and item, so each is started once. */
   readonly #autoUpdated = new Set<string>()
   /** The key checks under way, by account, backend and key (`checkKey`). */
@@ -633,10 +643,10 @@ export class Backends {
    * Adds, or replaces, a backend of a remote machine, reached through `calls`, its machine's proxy, with what it offers
    * now: the proxy declares it with its last known catalog at once, so no run waits for it as for one starting.
    */
-  declare(backend: DeclaredBackend & { machine: string }, calls: BackendCalls, catalog: BackendCatalog): void {
+  declare(backend: DeclaredBackend & { machine: string }, calls: BackendCalls, catalog: BackendCatalog, edits = false): void {
     this.#declared = [...this.#declared.filter((d) => d.id !== backend.id), backend]
     this.#proxies.set(backend.id, calls)
-    this.catalog(backend.id, catalog)
+    this.catalog(backend.id, catalog, edits)
   }
 
   /**
@@ -647,6 +657,7 @@ export class Backends {
     this.#declared = this.#declared.filter((d) => d.id !== backend)
     this.#proxies.delete(backend)
     this.#reportedCatalogs.delete(backend)
+    this.#edits.delete(backend)
     this.#unify(backend)
     this.#reported.delete(backend)
     this.#libraries.delete(backend)
@@ -754,12 +765,14 @@ export class Backends {
     await this.#runsOn.save(account, person.choices)
   }
 
-  /** A backend's catalog changed; `null` when it is gone. */
-  catalog(backend: string, catalog: BackendCatalog | null): void {
+  /** A backend's catalog changed; `null` when it is gone. `edits`: the backend has `edit`. */
+  catalog(backend: string, catalog: BackendCatalog | null, edits = false): void {
     const recipeFields = this.#declared.find((d) => d.id === backend)?.recipeFields ?? []
     const { kept, fix } = catalog ? accepted(catalog, recipeFields) : { kept: null }
     if (kept) this.#reportedCatalogs.set(backend, kept)
     else this.#reportedCatalogs.delete(backend)
+    if (kept && edits) this.#edits.add(backend)
+    else this.#edits.delete(backend)
     this.#refused(backend, fix)
     // One whose plugin failed before it reported is not starting either, or the app would wait for it for ever.
     this.#reported.add(backend)
@@ -1097,6 +1110,7 @@ export class Backends {
           ...(!c?.ready && c?.noModels ? { noModels: true as const } : {}),
           ...(!this.#reported.has(d.id) ? { starting: true as const } : {}),
           ...(c?.engine ? { engine: c.engine } : {}),
+          ...(this.#edits.has(d.id) ? { edits: true as const } : {}),
           // A platform runs nothing without a key it takes, whatever its catalog lists.
           ...(c && !missing && key?.state !== 'invalid' ? { modelCount: c.models.length } : {}),
           ...(shown ? { library: shown } : {}),
@@ -1568,6 +1582,31 @@ export class Backends {
   /** `backend`'s own form of `request`, for a worker's client; null when it has none. */
   describeOn(backend: string, request: GenerateRequest): Promise<RequestDescription | null> {
     return this.#reach(backend, undefined).calls.describe(backend, request)
+  }
+
+  /** Puts `request` into `backend`'s engine's own editor, for a worker's client; see `edit`. */
+  editOn(backend: string, request: GenerateRequest): Promise<{ url: string }> {
+    this.#reach(backend, undefined)
+    return this.#edit(backend, request)
+  }
+
+  /**
+   * Puts what `job`'s first picture would be sent as into the engine's own editor, on the backend its model runs on,
+   * and answers the address of the page that shows it. The request is built as `pipeline` builds it: nothing is
+   * uploaded and nothing is paid for.
+   */
+  edit(job: Job, assetPath: (asset: string) => string | null): Promise<{ url: string }> {
+    const owner = this.#placeOf(job.recipe.model, job.account)
+    if (owner === undefined) throw new KernelError('unavailable', '没有可运行此模型的引擎或平台')
+    if (!this.#edits.has(owner)) throw new KernelError('invalid', NO_EDITOR)
+    const { catalog } = this.#reach(owner, job.account)
+    return this.#edit(owner, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'run')))
+  }
+
+  #edit(backend: string, request: GenerateRequest): Promise<{ url: string }> {
+    const to = this.#to(backend)
+    if (!to.edit || !this.#edits.has(backend)) throw new KernelError('invalid', NO_EDITOR)
+    return to.edit(backend, this.#inOwnIds(backend, request))
   }
 
   /** The plugin that declares `backend`; none until the plugins are found. */

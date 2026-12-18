@@ -127,8 +127,10 @@ export interface BackendSummary {
   noModels?: true
   /** It has not reported yet. */
   starting?: true
-  /** The program that runs its models, when the backend tells. */
-  engine?: { name: string; version: string }
+  /** The program that runs its models, and the address of the program's own page, when the backend tells. */
+  engine?: { name: string; version: string; page?: string }
+  /** It can put a picture's request into its engine's own editor (`engineEdit`). */
+  edits?: true
   /** How many models it offers now; absent until it has reported. */
   modelCount?: number
   /** The engine builds and files it offers to fetch, as its update policy shows them. */

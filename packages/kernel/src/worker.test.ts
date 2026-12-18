@@ -695,6 +695,7 @@ async function pathsWorker(
           capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
         onCatalog: () => () => {},
         check: async () => ({ ok: false, reason: ${said} }),
+        edit: async () => { throw new Error(${said}) },
         generate: async (request, job) => {
           job.progress({ phase: ${JSON.stringify(`loading ${join(homedir(), 'flows', 'a.json')}`)} })
           throw new Error(${said})
@@ -787,6 +788,14 @@ it.each<[string, (kernel: Kernel, request: JobRequest, client: { principal?: Pri
   [
     'a check’s reason',
     async (kernel, request, client) => ((await kernel.dispatch('backendCheck', ['paths', request], client)) as { reason?: string }).reason,
+  ],
+  [
+    'an edit’s refusal',
+    (kernel, request, client) =>
+      kernel.dispatch('backendEdit', ['paths', request], client).then(
+        () => 'opened',
+        (error: unknown) => (error instanceof Error ? error.message : error),
+      ),
   ],
 ])('tells a kernel client %s with the worker’s files by their names', async (_, said) => {
   const data = join(dir, 'says-paths')

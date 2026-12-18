@@ -73,6 +73,12 @@ export const documentCalls = {
   /** What the node's picture would run as now, read-only, with no paths or credentials in it; see PipelineInfo. */
   pipeline: call('view', nodeId).returns<PipelineInfo>(),
   /**
+   * Puts what the node's picture would run as now into its engine's own editor, such as a workflow into ComfyUI's list,
+   * and answers the address of the engine's page to open. Nothing is uploaded or paid for; it needs `run`, as it writes
+   * into the engine.
+   */
+  engineEdit: call('run', nodeId).returns<{ url: string }>(),
+  /**
    * What each of a picture's edit steps would do as it is now: why it cannot run, the size it makes, what its engine
    * calls would cost and who runs them.
    */

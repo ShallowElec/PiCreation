@@ -31,6 +31,7 @@ import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
+import { opensExternally } from '../shared/external'
 import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { LocalKernel } from './localKernel'
@@ -560,9 +561,10 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   // The window only ever shows our own page, or the server's: no pop-ups, no navigating away. Loading this machine's
   // page again is allowed, since it reloads itself when another project opens; a server's page goes to another of its
   // projects by navigating.
-  // A link the page opens, such as NVIDIA's driver page, goes to the user's browser; the app never opens a web window.
+  // A link the page opens, such as NVIDIA's driver page or the page of an engine this machine runs, goes to the user's
+  // browser; the app never opens a web window.
   opened.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url)
+    if (opensExternally(url, !to)) void shell.openExternal(url)
     return { action: 'deny' }
   })
   opened.webContents.on('will-navigate', (event) => {
