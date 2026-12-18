@@ -1066,6 +1066,26 @@ it('runs a kernel on a server’s worker with nothing of its own machine: no mac
   }
 })
 
+it('on a server a dropped JSON workflow is refused, as the engine that would run it is the worker’s', async () => {
+  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({
+    dataDir: join(other, 'data'),
+    projectsDir: join(other, 'projects'),
+    version: '1.2.3',
+    principalHeader: true,
+    clientOf: { url: base, token: await kernelClient(['alice']) },
+  })
+  try {
+    await expect(kernel.dispatch('jsonRecipe', ['流程.json', '{}'], {})).rejects.toMatchObject({
+      code: 'unavailable',
+      message: '不支持：服务器上还不能导入 ComfyUI 工作流',
+    })
+  } finally {
+    await kernel.close()
+    await rm(other, { recursive: true, force: true })
+  }
+})
+
 it('tells the pages of a kernel on the server when its gateway says the machine shuts down at the cost cap', async () => {
   const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const listeners: ((message: ShellMessage) => void)[] = []

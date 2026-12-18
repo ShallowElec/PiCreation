@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
 import sharp from 'sharp'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { embeddedRecipe, recipeFromFields } from './embedded'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { embeddedRecipe, recipeFromFields, textRecipe } from './embedded'
 import { createKernel, type Kernel } from './kernel'
 import { defaultRecipe, IMAGE, type ImageParams } from './shared/image'
 
@@ -55,16 +55,22 @@ describe('a recipe from what another tool says', () => {
 
 describe('a recipe from settings that name a backend’s model', () => {
   /** What plugin `test.flows` reads from a picture: settings on its workflow `workflow:<id>`, with the workflow’s values. */
-  const read = (id: string) => ({
-    read: async <T>(_file: string, _mime: string, use: (found: unknown, plugin: string) => T | null) => {
-      const answer = {
-        settings: { prompt: '灯塔', seed: 7, model: { backend: 'comfyui', id: `workflow:${id}` }, plugins: { '12.text': '雾' } },
-        refs: [{ kind: 'model', name: 'flux1-dev' }],
-      }
-      const value = use(answer, 'test.flows')
-      return value && { value, by: 'ComfyUI 工作流' }
-    },
-  })
+  const read = (id: string) => {
+    const answer = <T>(use: (found: unknown, plugin: string) => T | null) => {
+      const value = use(
+        {
+          settings: { prompt: '灯塔', seed: 7, model: { backend: 'comfyui', id: `workflow:${id}` }, plugins: { '12.text': '雾' } },
+          refs: [{ kind: 'model', name: 'flux1-dev' }],
+        },
+        'test.flows',
+      )
+      return Promise.resolve(value && { value, by: 'ComfyUI 工作流' })
+    }
+    return {
+      read: <T>(_file: string, _mime: string, use: (found: unknown, plugin: string) => T | null) => answer(use),
+      readText: <T>(_text: string, _name: string, _mime: string, use: (found: unknown, plugin: string) => T | null) => answer(use),
+    }
+  }
   const flow = { id: 'workflow:flow', name: 'flow', tiers: ['standard'], backend: 'comfyui', capabilities: [] }
   const here = {
     info: {
@@ -88,6 +94,14 @@ describe('a recipe from settings that name a backend’s model', () => {
   it('an imported picture whose settings name a model no backend lists goes by its refs', async () => {
     const found = await embeddedRecipe(read('gone'), 'a.png', 'image/png', base, here)
     expect(found?.recipe).toMatchObject({ model: 'flux1-dev', refs: [{ kind: 'model', name: 'flux1-dev' }] })
+  })
+
+  it('a workflow file whose settings name a model its backend does not list keeps it, named as the file, as that backend’s to set up', async () => {
+    const found = await textRecipe(read('gone'), '{}', '雨夜.json', 'application/json', base, here)
+    expect(found?.recipe).toMatchObject({
+      model: 'workflow:gone',
+      refs: [{ kind: 'model', name: 'workflow:gone', backend: 'comfyui', title: '雨夜' }],
+    })
   })
 })
 
@@ -180,4 +194,30 @@ describe('importing a picture that carries its recipe', () => {
       await kernel.enablePlugin('picreation.formats-basic', true)
     }
   })
+})
+
+it('a dropped JSON workflow becomes a recipe on the model its importer names, with its values', { timeout: 20_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-embedded-'))
+  await mkdir(join(dir, 'plugins'))
+  await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.0.0',
+    fakeBackend: true,
+  })
+  try {
+    await vi.waitFor(async () => expect((await kernel.session()).backend.models.map((m) => m.id)).toContain('fake-flow'), {
+      timeout: 15_000,
+    })
+    const workflow = JSON.stringify({ kind: 'fake-workflow', prompt: '雨夜', fields: { style: 'oil' } })
+    expect(await kernel.jsonRecipe('雨夜.json', workflow)).toMatchObject({
+      importer: '演示工作流',
+      recipe: { prompt: '雨夜', model: 'fake-flow', plugins: { 'picreation.fake-backend': { style: 'oil' } } },
+    })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
 })

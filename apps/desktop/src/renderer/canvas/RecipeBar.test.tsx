@@ -565,6 +565,37 @@ it('a picture whose model is missing where no model can run greys 换成默认�
   })
 })
 
+it('a card whose dropped workflow its engine does not list yet names it by its file and offers only 去引擎与平台, which opens that engine', async () => {
+  const store = firstRun()
+  const backend = reported(true)
+  const id = `workflow:${'e3b0c442'.repeat(8)}`
+  const recipe = {
+    ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, backend),
+    model: id,
+    refs: [{ kind: 'model' as const, name: id, backend: 'local', title: '雨夜' }],
+  }
+  const params = { name: '雨夜', recipe, results: [], current: 0, size: 260 }
+  store.set({ backend, doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  const page = await lacksOpen(store)
+  const tips = page.tagged('span').map((s) => s['data-tip'])
+  const words = page.text()
+  const ways = page.said().filter((s) => [...GONE, '换成默认模型', '去引擎与平台'].includes(s) || s.startsWith('改到'))
+  await page.click('去引擎与平台')
+  expect({
+    named: words.includes('工作流「雨夜」'),
+    id: words.includes(id),
+    tip: tips.includes('缺少：工作流需要的节点包或模型文件'),
+    ways,
+    place: store.state.place,
+  }).toEqual({
+    named: true,
+    id: false,
+    tip: true,
+    ways: ['去引擎与平台'],
+    place: placeAt('engine', 'p'),
+  })
+})
+
 it.each<[string, string[], boolean]>([
   ['换成默认模型', [], true],
   ['去引擎与平台', [], false],

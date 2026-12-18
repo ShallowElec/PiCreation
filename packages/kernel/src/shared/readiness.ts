@@ -9,7 +9,7 @@ import type { PluginInfo } from './api'
 import { droppedFields, type DroppedField } from './modelFields'
 import { pathsOf, refHash, type LibraryEntry } from './models'
 import { applyRefs, libraryFile, resolveRefs } from './refs'
-import type { Offering, Provenance, Recipe } from './image'
+import type { Offering, Provenance, Recipe, RecipeRef } from './image'
 
 export type Need = FileNeed | PluginNeed | FieldNeed
 
@@ -19,7 +19,7 @@ export type Need = FileNeed | PluginNeed | FieldNeed
  * takes as it is sent to run on one of `machines`; `library` when this machine has the file but no running backend
  * offers it, so it is not fetched again; `none` when only a site or a remote machine may have it, found by its hashes.
  */
-type FileNeed = { kind: ModelRef['kind']; ref: ModelRef } & (
+type FileNeed = { kind: ModelRef['kind']; ref: RecipeRef } & (
   { here: 'offered' | 'library' | 'none' } | { here: 'remote'; model: string; machines: { machine: string; backend: string }[] }
 )
 /** The plugin whose backend made the picture, as it is on this machine: `missing` when it is not installed. */

@@ -758,6 +758,13 @@ export interface PictureInfo {
   name?: string
 }
 
+/** The recipe an importer read in a file, by the name its plugin gives that importer, with the name the file gives it. */
+export interface FoundRecipe {
+  importer: string
+  recipe: Recipe
+  name?: string
+}
+
 /**
  * What the kernel answers, one table per domain in `calls/`, each call with the schemas of its arguments. Paths are on
  * the kernel's machine, which is not always the one the page runs on.

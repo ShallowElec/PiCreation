@@ -59,7 +59,8 @@ export interface ImportedSettings {
   scheduler?: string
   /**
    * The model it was made with as a backend lists it, such as a workflow the importer's own plugin keeps: the recipe's
-   * model when that backend lists it now, else the model goes by `refs` as another tool's does.
+   * model when that backend lists it now. Else, for a picture, the model goes by `refs` as another tool's does; a file
+   * without one, such as the workflow itself, keeps it, shown as lacking until that backend lists it.
    */
   model?: { backend: string; id: string }
   /** Values of the importer's plugin's own fields, which become the recipe's `plugins[<that plugin's id>]`. */

@@ -384,9 +384,11 @@ const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
 /**
  * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, and its one
- * machine is the server, which only its owner sets up.
+ * machine is the server, which only its owner sets up. A workflow brought in is refused too: the engine that would run
+ * it is the worker's, while an importer here would keep it on the kernel's side, where that engine never finds it.
  */
 const SERVER_OWNED = {
+  jsonRecipe: '不支持：服务器上还不能导入 ComfyUI 工作流',
   componentInstall: RUNTIMES_OWNED,
   componentRemove: RUNTIMES_OWNED,
   componentCheck: RUNTIMES_OWNED,

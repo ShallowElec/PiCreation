@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import type { AssetFile } from '../assetUsage'
 import { accountOf } from '../auth'
-import { embeddedRecipe } from '../embedded'
+import { embeddedRecipe, textRecipe } from '../embedded'
 import { fetchPicture } from '../fetchPicture'
 import { jailed } from '../jail'
 import { loadSharp } from '../loadSharp'
@@ -50,6 +50,13 @@ export function assetsRoutes({
       const found = await embeddedRecipe(formats, path, type, base, { info: backend, current: (id) => backends.current('model', id) })
       if (!found) return { width, height, recipe: null }
       return { width, height, ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
+    },
+    async jsonRecipe(name, text, ctx) {
+      const backend = backends.info(accountOf(ctx.principal))
+      const base = defaultRecipe(settings(accountOf(ctx.principal)), backend)
+      const here = { info: backend, current: (id: string) => backends.current('model', id) }
+      const found = await textRecipe(formats, text, name, 'application/json', base, here)
+      return found && { ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
     },
     async adoptAssets(assets, ctx) {
       const s = current()

@@ -224,7 +224,7 @@ export const autoV2 = (sha256: string): string => sha256.slice(0, 10).toLowerCas
 /**
  * What a recipe's model is called wherever the app names it, the kernel's messages too: as a backend in `offered`
  * names it; else as the model library has it, by its file's name unless given another; else by the name the recipe
- * brought along for it. Never by its full hash: a hashed file nothing else names goes by the short one other tools show;
+ * brought along for it, such as a workflow's that its backend does not list yet. Never by its full hash: a hashed file nothing else names goes by the short one other tools show;
  * nor by a path, which a recipe pasted from another machine may hold: a file nothing names goes by its file's name.
  */
 export function modelTitle(
@@ -238,6 +238,7 @@ export function modelTitle(
   return (
     offered.find((m) => m.id === model)?.name ??
     library.find((m) => m.id === model)?.card.name ??
+    refs.find((r) => r.kind === 'model' && r.name === model)?.title ??
     refs.find((r) => r.kind === 'model' && sha256 !== undefined && r.sha256 === sha256)?.name ??
     (sha256 !== undefined ? `AutoV2 ${autoV2(sha256)}` : held ? fileNamed(held.path).name : model)
   )

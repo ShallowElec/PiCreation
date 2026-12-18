@@ -1,6 +1,6 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ExportMeta } from '@picreation/plugin-api'
 import { ImageFormats } from './imageFormats'
@@ -171,5 +171,34 @@ describe('reading the recipe in a picture', () => {
     const r = readers([importer('p', 'a', ['image/png'], 1), importer('p', 'b', ['image/png'], 2)], { a: new Error('crashed'), b: 'b' })
     expect(await r.f.read('/pictures/a.png', 'image/png', use)).toEqual({ value: 'b', by: '读取 b' })
     expect(r.warnings).toEqual(['importer a of p failed: crashed'])
+  })
+})
+
+describe('reading the recipe in a file brought in without a picture', () => {
+  it.each([
+    ['../../灯塔 工作流.json', '灯塔 工作流.json'],
+    ['\n/../../../../home/u/.bashrc', '.bashrc'],
+    ['\r\u0000\\..\\..\\x.json', 'x.json'],
+  ])('an importer reads a copy of %j under the name %j, in its own folder', async (sent, name) => {
+    const read: { file: string; text: string }[] = []
+    const f = new ImageFormats({
+      contributions: { list: (kind) => (kind === 'importers' ? [importer('p', 'flows', ['application/json'])] : []) as never },
+      invoke: async (_plugin, _target, _method, args) => {
+        const [file] = args as [string]
+        read.push({ file, text: await readFile(file, 'utf8') })
+        return 'found'
+      },
+      warn: () => {},
+      requests,
+    })
+    const found = await f.readText('{"nodes":[]}', sent, 'application/json', (answer) => answer)
+    expect(found).toEqual({ value: 'found', by: '读取 flows' })
+    const [{ file, text }] = read as [{ file: string; text: string }]
+    expect({ name: basename(file), folder: dirname(dirname(file)), text }).toEqual({
+      name,
+      folder: requests.of('p'),
+      text: '{"nodes":[]}',
+    })
+    await expect(readdir(dirname(file))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })

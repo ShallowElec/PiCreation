@@ -88,7 +88,10 @@ const hex = (digits: number) => z.string().regex(new RegExp(`^[0-9a-f]{${digits}
 /**
  * A model, LoRA or VAE an imported recipe names, with the hashes its file gave to tell which file it is. `alternates`
  * are the model library's ids of the same model in other formats, such as a checkpoint's diffusers folder
- * (`sha256:<folder identity>`): any of them answers for it.
+ * (`sha256:<folder identity>`): any of them answers for it. `backend` marks a model an importer named by the id a
+ * backend lists it by (`ImportedSettings.model`), which `name` is, while that backend does not list it: what it lacks
+ * is set up in the 引擎与平台, such as the engine itself or a workflow's node packs, and is never a file to download.
+ * `title` is what such a model goes by on the page, such as its workflow's file name, since `name` is an id.
  */
 export const modelRefSchema = z.object({
   kind: z.enum(['model', 'lora', 'vae']),
@@ -100,6 +103,8 @@ export const modelRefSchema = z.object({
   family: z.string().optional(),
   strength: z.number().optional(),
   alternates: z.array(z.string()).optional(),
+  backend: z.string().optional(),
+  title: z.string().optional(),
 }) satisfies z.ZodType<ModelRef>
 export type RecipeRef = z.infer<typeof modelRefSchema>
 

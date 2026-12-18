@@ -1,23 +1,17 @@
 /**
- * Recipes pictures carry from the tool that made them, read when a picture is imported so it can be made again. The
- * importers of the plugins turned on read the file (`imageFormats.ts`; the built-in ones are `plugins/formats-basic`);
+ * Recipes pictures carry from the tool that made them, read when a picture is imported so it can be made again, and
+ * those files brought in without a picture carry, such as a workflow. The importers of the plugins turned on read the
+ * file (`imageFormats.ts`; the built-in ones are `plugins/formats-basic`);
  * here what they found becomes a recipe. Another tool's settings replace those fields of a recipe the backend would
  * start from: a sampler or scheduler the backend does not offer keeps the backend's, and the models the picture names
  * go into `refs`, for `applyRefs` to put the ones this machine has in place, unless the settings name a model a
  * backend here lists, such as a workflow the importer's own plugin keeps.
  */
-import type { ImportedSettings, ModelRef } from '@picreation/plugin-api'
+import type { ImportedSettings } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { ImageFormats } from './imageFormats'
-import { modelRefSchema, offersFor, recipeSchema, type Offering, type Recipe } from './shared/image'
-
-export interface FoundRecipe {
-  /** The importer that read it, by the name its plugin gives it. */
-  importer: string
-  recipe: Recipe
-  /** The picture's name, when the file says it. */
-  name?: string
-}
+import type { FoundRecipe } from './shared/api'
+import { modelRefSchema, offersFor, recipeSchema, type Offering, type Recipe, type RecipeRef } from './shared/image'
 
 // An importer runs in a plugin's process, so what it answers is checked before the kernel builds on it.
 const name = z.string().optional()
@@ -49,7 +43,7 @@ const within = (v: number | undefined, min: number, max: number, whole = false) 
  */
 export function recipeFromFields(
   f: ImportedSettings,
-  refs: ModelRef[],
+  refs: RecipeRef[],
   base: Recipe,
   offers: { samplers: string[]; schedulers: string[] },
 ): Recipe {
@@ -82,26 +76,27 @@ export interface Listed {
 }
 
 /**
- * The recipe the picture in `file`, of type `mime`, carries, as a whole recipe built on `base` with what the backends
- * here list; null when no importer finds one. PiCreation's own recipe that this version cannot read is passed over, so
- * the next importer can read the same picture's `parameters` instead.
+ * The recipe an importer's answer gives, read by plugin `plugin`, built on `base` with what the backends `here` list;
+ * null for PiCreation's own recipe that this version cannot read, so the next importer can read the same picture's
+ * `parameters` instead. A model the settings name that its backend does not list goes by the refs, unless the file is
+ * `alone`, with no picture, named so without its type: it stays the recipe's then, for what it lacks to show until its
+ * backend lists it, under the name the importer gives, else the file's.
  */
-export async function embeddedRecipe(
-  formats: Pick<ImageFormats, 'read'>,
-  file: string,
-  mime: string,
-  base: Recipe,
-  here: Listed,
-): Promise<FoundRecipe | null> {
-  const read = await formats.read(file, mime, (answer, plugin) => {
+function fromAnswer(base: Recipe, here: Listed, alone?: string) {
+  return (answer: unknown, plugin: string): Omit<FoundRecipe, 'importer'> | null => {
     const found = importedSchema.parse(answer)
     const named = found.name === undefined ? {} : { name: found.name }
     if ('settings' in found) {
       const { model, plugins } = found.settings
       const now = model && here.current(model.id)
       const listed = now !== undefined && here.info.models.some((m) => m.id === now && m.backend === model?.backend) ? now : undefined
-      // A model a backend lists is the one it was made with, so what the refs name for it stands for nothing more.
-      const refs = listed === undefined ? found.refs : found.refs.filter((r) => r.kind !== 'model')
+      // A model a backend lists, or names alone, is the one it was made with, so what the refs name for it stands for
+      // nothing more.
+      const others = found.refs.filter((r) => r.kind !== 'model')
+      const title = found.name ?? alone
+      const kept: RecipeRef | undefined = model && { kind: 'model', name: model.id, backend: model.backend, ...(title ? { title } : {}) }
+      const unlisted = kept && alone !== undefined ? [kept, ...others] : found.refs
+      const refs = listed === undefined ? unlisted : others
       const on = listed === undefined ? base : { ...base, model: listed }
       const recipe = recipeFromFields(found.settings, refs, on, offersFor(here.info, on.model))
       return { recipe: plugins ? { ...recipe, plugins: { ...recipe.plugins, [plugin]: plugins } } : recipe, ...named }
@@ -110,6 +105,33 @@ export async function embeddedRecipe(
     if (!own.success) return null
     // The seed the picture was made with, so making it again gives the same picture even if the recipe drew a new one.
     return { recipe: { ...own.data, seed: found.seed ?? own.data.seed }, ...named }
-  })
+  }
+}
+
+/** The recipe the picture in `file`, of type `mime`, carries (`fromAnswer`); null when no importer finds one. */
+export async function embeddedRecipe(
+  formats: Pick<ImageFormats, 'read'>,
+  file: string,
+  mime: string,
+  base: Recipe,
+  here: Listed,
+): Promise<FoundRecipe | null> {
+  const read = await formats.read(file, mime, fromAnswer(base, here))
+  return read && { importer: read.by, ...read.value }
+}
+
+/**
+ * The recipe `text`, a file of type `mime` brought in without a picture and named `name`, carries, such as a workflow
+ * (`fromAnswer`, `alone`); null when no importer finds one.
+ */
+export async function textRecipe(
+  formats: Pick<ImageFormats, 'readText'>,
+  text: string,
+  name: string,
+  mime: string,
+  base: Recipe,
+  here: Listed,
+): Promise<FoundRecipe | null> {
+  const read = await formats.readText(text, name, mime, fromAnswer(base, here, name.replace(/^[\s\S]*[\\/]/, '').replace(/\.[^.]+$/, '')))
   return read && { importer: read.by, ...read.value }
 }

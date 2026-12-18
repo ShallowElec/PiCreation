@@ -166,6 +166,28 @@ test('the run button of a picture that lacks its model opens what it lacks, and 
   }
 })
 
+test('a workflow file dropped onto the canvas becomes a card on its model, with the values the file sets', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    const workflow = JSON.stringify({ kind: 'fake-workflow', prompt: '雨夜的灯塔', fields: { style: 'oil' } })
+    const dataTransfer = await window.evaluateHandle((text) => {
+      const data = new DataTransfer()
+      data.items.add(new File([text], '雨夜.json', { type: 'application/json' }))
+      return data
+    }, workflow)
+    const at = { clientX: 480, clientY: 320 }
+    await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
+    await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
+    const panel = window.getByRole('complementary', { name: '参数面板' })
+    const section = panel.locator('.inspector-section', { has: window.locator('.inspector-section-name', { hasText: '演示工作流' }) })
+    await expect(section.getByRole('radio', { name: '油画' })).toHaveAttribute('aria-checked', 'true')
+  } finally {
+    await app.close()
+  }
+})
+
 test('copying a picture puts its image and its prompt on the system clipboard beside the pictures for pasting back', async () => {
   const app = await launch()
   try {

@@ -410,10 +410,13 @@ export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boole
   )
 }
 
+// A model its backend names by an id goes by its workflow's name, as the id means nothing to anyone.
 const needName = (need: Need) =>
   need.kind === 'field'
     ? `缺少：${droppedWords(need.title)}`
-    : `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
+    : need.kind !== 'plugin' && need.ref.backend !== undefined
+      ? `工作流「${need.ref.title ?? need.ref.name}」`
+      : `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
 /** The short hash A1111 and Civitai show, which tells the user which file is meant. */
 const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha256) : undefined)
 
@@ -510,6 +513,27 @@ export function ModelWays({
 }
 
 /**
+ * The one way forward for a model that backend `backend` here names but does not list, such as a workflow brought in
+ * while its engine, node packs or their model files are not set up: that engine in the 引擎与平台, unfolded where its
+ * node packs are. Never a download from the card, nor another model in its place, as the workflow is what the picture
+ * is. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
+ */
+function EngineWay({ store, backend, close }: { store: Store; backend: string; close: () => void }) {
+  const plugin = useStore(store, (s) => s.backend.backends.find((b) => b.id === backend)?.plugin)
+  return (
+    <button
+      className="link"
+      onClick={() => {
+        close()
+        store.set({ place: placeAt('engine', plugin) })
+      }}
+    >
+      去引擎与平台
+    </button>
+  )
+}
+
+/**
  * A LoRA or VAE pictures lack: by its ref while no file here answers to it, or by the id their recipes name it by; or
  * the value of a field their model no longer has.
  */
@@ -570,9 +594,10 @@ export function RemovePart({
 
 /**
  * One thing recipes lack, with what gets it: a file a backend here offers, the very one the recipe names, taken into it;
- * a model nothing here offers, a remote machine that holds it or the default model in its place in `pictures`, those
- * that lack it (ModelWays); a LoRA or VAE, taken out of them (RemovePart), beside a note when this machine has its file
- * but no engine has loaded it; the plugin installed from the catalog, turned back on or allowed to run; the value of a
+ * a model a backend here names but does not list, its engine set up in the 引擎与平台 (EngineWay); a model nothing here
+ * offers, a remote machine that holds it or the default model in its place in `pictures`, those that lack it
+ * (ModelWays); a LoRA or VAE, taken out of them (RemovePart), beside a note when this machine has its file but no
+ * engine has loaded it; the plugin installed from the catalog, turned back on or allowed to run; the value of a
  * field their model no longer has, taken out of them too.
  */
 function NeedRow({
@@ -591,6 +616,9 @@ function NeedRow({
 }) {
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   const hash = 'ref' in need ? shortHash(need.ref) : undefined
+  // A model its backend names but does not list is set up there, whatever else could stand in for it.
+  const engineSet = need.kind === 'model' && need.here === 'none' ? need.ref.backend : undefined
+  const tip = engineSet !== undefined ? '缺少：工作流需要的节点包或模型文件' : hash && `AutoV2 ${hash}`
   const link = (label: string, onClick: () => void) => (
     <button className="link" onClick={onClick}>
       {label}
@@ -619,6 +647,8 @@ function NeedRow({
       <RemovePart store={store} ids={pictures} part={need} close={close} />
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
+    ) : engineSet !== undefined ? (
+      <EngineWay store={store} backend={engineSet} close={close} />
     ) : need.kind === 'model' ? (
       <ModelWays store={store} need={need} pictures={pictures} onUse={onUse} close={close} />
     ) : (
@@ -630,7 +660,7 @@ function NeedRow({
   // The hash tells the file apart only for someone comparing it with another tool's, so it waits in the name's tip.
   return (
     <div className="need-row">
-      <span {...(hash ? { 'data-tip': `AutoV2 ${hash}` } : {})}>{needName(need)}</span>
+      <span {...(tip ? { 'data-tip': tip } : {})}>{needName(need)}</span>
       {action}
     </div>
   )
