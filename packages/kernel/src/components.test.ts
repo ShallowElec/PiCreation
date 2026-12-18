@@ -412,6 +412,16 @@ describe('Components', () => {
       expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'failed', problem })
     })
   })
+
+  it.each<[string, (components: Components) => Promise<unknown>, number]>([
+    ['the page installs Python', (c) => c.install('python'), 1],
+    ['a Python environment needs Python', (c) => c.found('python'), 0],
+  ])('says 没有装好 only where it names the runtime when %s and uv cannot be downloaded', async (_, ask, times) => {
+    const components = new Components(root, fakeNet(), () => {}, appOnly, machine([], {}))
+    const failure: unknown = await ask(components).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message.match(/没有装好/g) ?? []).toHaveLength(times)
+  })
 })
 
 /**

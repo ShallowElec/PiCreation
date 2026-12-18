@@ -64,6 +64,8 @@ export class ServerAdmin {
   #read = false
   /** The one more read of the worker's channels after none could be read once it started, while it waits. */
   #reread: NodeJS.Timeout | undefined
+  /** Set once the kernel closes: a read still under way then must not wait to read again, nor ask the gateway after. */
+  #stopped = false
   readonly #unlisten: () => void
 
   constructor(deps: ServerAdminDeps) {
@@ -72,6 +74,7 @@ export class ServerAdmin {
   }
 
   stop(): void {
+    this.#stopped = true
     this.#unlisten()
     clearTimeout(this.#reread)
   }
@@ -287,7 +290,7 @@ export class ServerAdmin {
    */
   async #readAnew(again: boolean): Promise<void> {
     for (const request of [...this.#streams.keys()]) if (await this.#readState(request)) return
-    if (!again || this.#streams.size === 0) return
+    if (!again || this.#stopped || this.#streams.size === 0) return
     clearTimeout(this.#reread)
     this.#reread = setTimeout(() => {
       // A stream opened meanwhile read them already.

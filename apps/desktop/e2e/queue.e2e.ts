@@ -5,8 +5,8 @@ import { draftAt, launch, makePicture, newHome, test } from './app'
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
 
 /**
- * Opens the queue from the tool rail and waits until it has unfolded. It drops in by 4 px over 300 ms, so a box read
- * meanwhile sits above where the panel stays, by more than a pixel for its first 80 ms.
+ * Opens the queue from the tool rail and waits until it has unfolded: it drops in as starry's `motion.flyout` says, so a
+ * box read meanwhile sits above where the panel stays.
  */
 async function openQueue(window: Page) {
   await window.getByRole('button', { name: /^队列/ }).click()

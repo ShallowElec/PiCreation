@@ -62,6 +62,8 @@ it('hears each event of the worker started again once, after the last one’s st
     const exited = logged(/exited/)
     process.kill(pid, 'SIGKILL')
     await exited
+    // Every stream asked for from here is one the last worker cannot answer, or one of the next worker's.
+    const restarted = streams.mock.calls.length
     started = Promise.withResolvers()
     // The stream tries to open again after the worker exited, before it is started again.
     await vi.advanceTimersByTimeAsync(500)
@@ -72,7 +74,8 @@ it('hears each event of the worker started again once, after the last one’s st
     await vi.advanceTimersByTimeAsync(500)
     await settled()
     vi.useRealTimers()
-    // Each stream has the worker's events in the order sent: once `marker` is heard, an `after` on a second stream was.
+    // A second stream would most likely have had `after` by the time `marker` is heard on either, though nothing orders
+    // events across streams: the count of streams opened below is what holds without that.
     const emit = (type: string) =>
       fetch(`http://127.0.0.1:${port}/emit`, {
         method: 'POST',
@@ -84,6 +87,8 @@ it('hears each event of the worker started again once, after the last one’s st
     await vi.waitFor(() => expect(heard).toContain('marker'))
 
     expect(heard.filter((type) => type === 'after')).toHaveLength(1)
+    const opened = await Promise.allSettled(streams.mock.results.slice(restarted).map((result) => result.value as unknown))
+    expect(opened.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
   } finally {
     vi.useRealTimers()
     await worker.close()
