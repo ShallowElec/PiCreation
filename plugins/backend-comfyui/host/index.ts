@@ -1,18 +1,20 @@
 /**
  * Makes pictures and videos with ComfyUI: one the user runs, at the address in the plugin's credentials, else the one PiCreation
  * installed and runs itself (see managed.ts), else one at ComfyUI's usual http://127.0.0.1:8188. Each checkpoint it can
- * load is a model that runs in a built-in picture workflow; each workflow file in one of the folders in the settings
- * is a model of its own, converted from the editor's format when saved in it and filled in from the request, which
- * makes a video when it saves one; so is each picture and video template the ComfyUI serves, whose model files the
- * plugin's own ComfyUI downloads through the app's queue. One that cannot be converted is listed as 不支持, and refused.
+ * load is a model that runs in a built-in picture workflow; each workflow file in one of the folders in the settings,
+ * and each workflow saved in that ComfyUI that its user made into an App, is a model of its own, converted from the
+ * editor's format when saved in it and filled in from the request, which makes a video when it saves one; so is each
+ * picture and video template the ComfyUI serves, whose model files the plugin's own ComfyUI downloads through the
+ * app's queue. One that cannot be converted is listed as 不支持, and refused.
  * A queued workflow outlives the app, so a run cut off by a restart is picked up from ComfyUI's queue or history.
  * The node classes a workflow uses that ComfyUI lacks are named on its model; for the plugin's own ComfyUI, the Comfy
- * Registry packs that provide them are items of its library, installed once the user said yes to it.
+ * Registry packs that provide them are items of its library, installed once the user said yes to it. `edit` saves a
+ * model's workflow into that ComfyUI's own list, for its editor.
  */
 import { randomInt } from 'node:crypto'
 import { open, readdir, readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { basename, extname, join } from 'node:path'
+import { basename, extname, join, posix } from 'node:path'
 import type {
   Backend,
   BackendCatalog,
@@ -35,7 +37,7 @@ import type {
   PluginContext,
   RequestDescription,
 } from '@picreation/plugin-api'
-import { Comfy, type Image, type Queued } from './client.ts'
+import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
 import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
 import { ENV, Managed } from './managed.ts'
 import type { Nodes } from './nodes.ts'
@@ -59,8 +61,17 @@ const DEFAULT_URL = 'http://127.0.0.1:8188'
 /** How often ComfyUI is asked what it offers, so one started or given new models after the app is noticed. */
 const REFRESH_MS = 30_000
 const LIST_TIMEOUT_MS = 10_000
-/** An imported workflow's model id is this, then its file's path. */
+/**
+ * An imported workflow's model id is this, then its file's name in its folder, so that no id holds a path of the
+ * machine, which a server's members would see.
+ */
 const WORKFLOW = 'workflow:'
+/** A workflow saved in ComfyUI is this, then its path inside ComfyUI's `workflows` folder. */
+const SAVED = `${WORKFLOW}saved/`
+/** Where `edit` saves a workflow, inside ComfyUI's `workflows` folder, which its editor lists as a folder of that name. */
+const EDITED = 'PiCreation/'
+/** The editor's list opens only the editor's format, which the checkpoints' built-in workflow and API-format files are not. */
+const API_ONLY = '不支持：这个工作流是 API 格式，ComfyUI 打不开'
 /** A template's model id is this, then its name. */
 const TEMPLATE = 'template:'
 /** A node pack's library item id is this, then its Registry id. */
@@ -82,6 +93,8 @@ const FREE_WAIT_MS = 25_000
 const FREED_BYTES = 256 * 2 ** 20
 
 interface Offers {
+  /** ComfyUI's version, as `/system_stats` says it. */
+  version: string | undefined
   checkpoints: string[]
   samplers: string[]
   schedulers: string[]
@@ -96,6 +109,8 @@ interface Offers {
 interface Workflow {
   /** Its model's id. */
   id: string
+  /** The ids it went by before, which recipes may still name it by: a workflow file's was its path. */
+  formerIds?: string[]
   name: string
   uses: Use[]
   capabilities?: Capability[]
@@ -103,6 +118,8 @@ interface Workflow {
   editor?: Editor
   /** The API format `editor` converts to. */
   graph?: Graph
+  /** It is saved in ComfyUI, so it is in the editor's list already. */
+  saved?: boolean
   /** Why it cannot run (不支持：…). It is a model all the same, so that it is not hidden. */
   unsupported?: string
   template?: Template & { missing: ModelFile[]; renamed: Map<string, string> }
@@ -166,6 +183,12 @@ export type Host = Pick<PluginContext, 'credentials' | 'settings' | 'gpu' | 'ask
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+/** An editor-format workflow its user made into an App, as ComfyUI marks one in `extra`. */
+function isApp({ extra }: Editor): boolean {
+  const inputs = (extra?.['linearData'] as { inputs?: unknown } | null | undefined)?.inputs
+  return extra?.['linearMode'] === true || (Array.isArray(inputs) && inputs.length > 0)
+}
+
 /** A picture's type by its first bytes, and a PNG's size from its header; null for anything else. */
 async function outputOf(file: string, r: GenerateRequest): Promise<Output | null> {
   const handle = await open(file)
@@ -203,6 +226,8 @@ export class ComfyBackend implements Backend {
   #used: string | undefined
   /** Workflow files and templates already reported as unusable, so each is logged once and not every refresh. */
   readonly #skipped = new Set<string>()
+  /** The workflows saved in the ComfyUI at `base` as last read, by path, so that one is read again only once it changed. */
+  #saved: { base: string; files: Map<string, SavedFile & { json: unknown }> } | null = null
   /** The templates of the ComfyUI at `base`, read once, as they change only with its release. */
   #templates: { base: string; list: Template[] } | null = null
   /** What the server said, at the last refresh, of the nodes that load the templates' model files. */
@@ -275,6 +300,7 @@ export class ComfyBackend implements Backend {
           ? [
               {
                 id: w.id,
+                ...(w.formerIds ? { formerIds: w.formerIds } : {}),
                 name: w.name,
                 note: w.unsupported ? '不支持' : (this.#lacking(w, this.#needs) ?? (w.template ? 'ComfyUI 模板' : '工作流')),
                 tiers: [],
@@ -296,6 +322,7 @@ export class ComfyBackend implements Backend {
       samplers: offers?.samplers ?? [],
       schedulers: offers?.schedulers ?? [],
       controls: [],
+      ...(offers?.version ? { engine: { name: 'ComfyUI', version: offers.version, page: `${this.#base}/` } } : {}),
     }
   }
 
@@ -328,19 +355,28 @@ export class ComfyBackend implements Backend {
       managed = address.managed
       comfy = this.#comfy(address.url)
       const signal = AbortSignal.timeout(LIST_TIMEOUT_MS)
-      const [[checkpoints], [samplers, schedulers], [loras], [vaes]] = await Promise.all([
+      const [[checkpoints], [samplers, schedulers], [loras], [vaes], stats] = await Promise.all([
         comfy.options('CheckpointLoaderSimple', ['ckpt_name'], signal),
         comfy.options('KSampler', ['sampler_name', 'scheduler'], signal),
         comfy.options('LoraLoader', ['lora_name'], signal),
         comfy.options('VAELoader', ['vae_name'], signal),
+        comfy.json<{ system?: { comfyui_version?: unknown } } | null>('/system_stats', undefined, signal),
       ])
-      offers = { checkpoints: checkpoints!, samplers: samplers!, schedulers: schedulers!, loras: loras!, vaes: vaes! }
+      const version = stats?.system?.comfyui_version
+      offers = {
+        version: typeof version === 'string' ? version : undefined,
+        checkpoints: checkpoints!,
+        samplers: samplers!,
+        schedulers: schedulers!,
+        loras: loras!,
+        vaes: vaes!,
+      }
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
       if (!saved && this.#runner?.state().items.every((i) => i.state === 'available'))
         problem = '未找到 ComfyUI：在「引擎与平台」中安装，或在插件设置中填写地址'
     }
-    const files = await this.#readWorkflows()
+    const files = [...(await this.#readWorkflows()), ...(offers ? await this.#savedApps(comfy) : [])]
     const templates = offers ? await this.#templatesOf(comfy) : []
     const made = templates.map((t) => ({
       id: `${TEMPLATE}${t.name}`,
@@ -374,6 +410,49 @@ export class ComfyBackend implements Backend {
     this.#loaders = loaders
     if (JSON.stringify(this.catalog()) !== before) for (const listener of this.#listeners) listener()
     if (JSON.stringify(this.#items()) !== items) this.#libraryChanged()
+  }
+
+  /**
+   * The workflows saved in the ComfyUI `comfy` that its user made into an App, as ComfyUI marks one: opened in App Mode
+   * (`extra.linearMode`) or with inputs chosen for it (`extra.linearData.inputs`). Of the others, which are many and
+   * often unfinished, none is offered. Only a file new or changed since the last read is read.
+   */
+  async #savedApps(comfy: Comfy): Promise<Workflow[]> {
+    const listed = await comfy.savedWorkflows(AbortSignal.timeout(LIST_TIMEOUT_MS)).catch((error: unknown) => {
+      this.#skip(`${SAVED}*`, message(error))
+      return []
+    })
+    const before = this.#saved?.base === comfy.base ? this.#saved.files : new Map<string, SavedFile & { json: unknown }>()
+    const read = await Promise.all(
+      listed
+        .filter((file) => file.path.toLowerCase().endsWith('.json'))
+        .map(async (file) => {
+          const known = before.get(file.path)
+          if (known?.modified === file.modified && known.size === file.size) return [known]
+          // One that could not be read is not kept, so the next refresh reads it again rather than take it for no App.
+          return comfy.savedWorkflow(file.path, AbortSignal.timeout(LIST_TIMEOUT_MS)).then(
+            (json) => [{ ...file, json }],
+            (error: unknown) => {
+              this.#skip(`${SAVED}${file.path}`, message(error))
+              return []
+            },
+          )
+        }),
+    ).then((files) => files.flat())
+    this.#saved = { base: comfy.base, files: new Map(read.map((file) => [file.path, file])) }
+    return read.flatMap(({ path, json }) =>
+      isEditor(json) && isApp(json)
+        ? [
+            {
+              id: `${SAVED}${path}`,
+              name: posix.basename(path).replace(/(\.app)?\.json$/i, ''),
+              uses: usesOf(json) ?? [],
+              editor: json,
+              saved: true,
+            },
+          ]
+        : [],
+    )
   }
 
   /** The templates of the ComfyUI `comfy`, read once for its address; ones that cannot be read are no templates of it. */
@@ -671,6 +750,7 @@ export class ComfyBackend implements Backend {
   async #readWorkflows(): Promise<Workflow[]> {
     const folders = this.#host.settings.get('workflows')
     const found: Workflow[] = []
+    const ids = new Set<string>()
     for (const folder of Array.isArray(folders) ? (folders as string[]) : []) {
       const names = await readdir(folder).catch((error: unknown) => {
         this.#skip(folder, String(error))
@@ -678,13 +758,20 @@ export class ComfyBackend implements Backend {
       })
       for (const name of names.filter((n) => n.toLowerCase().endsWith('.json')).sort()) {
         const path = join(folder, name)
+        const id = `${WORKFLOW}${name}`
+        // A recipe names a workflow by its file's name alone, which then names one file only.
+        if (ids.has(id)) {
+          this.#skip(path, `a file of that name in an earlier workflow folder is the model ${id}`)
+          continue
+        }
+        ids.add(id)
         const json = await readFile(path, 'utf8')
           .then((text) => JSON.parse(text) as unknown)
           .catch((error: unknown) => {
             this.#skip(path, message(error))
             return undefined
           })
-        const workflow = { id: `${WORKFLOW}${path}`, path, name: name.replace(/\.json$/i, ''), uses: usesOf(json) ?? [] }
+        const workflow = { id, formerIds: [`${WORKFLOW}${path}`], path, name: name.replace(/\.json$/i, ''), uses: usesOf(json) ?? [] }
         if (isEditor(json)) found.push({ ...workflow, editor: json })
         else if (!isGraph(json)) found.push({ ...workflow, capabilities: ['text-to-image'], unsupported: UNREADABLE })
         else if (whyNotOffered(json)) {
@@ -708,6 +795,16 @@ export class ComfyBackend implements Backend {
     return this.#workflows.find((w) => w.capabilities && w.id === model)
   }
 
+  /** The workflow or template that is model `model`; undefined for a checkpoint. It fails for one that is gone. */
+  #named(model: string): Workflow | undefined {
+    const workflow = this.#workflowOf(model)
+    if (workflow) return workflow
+    if (model.startsWith(SAVED)) throw new Error('找不到这个工作流：ComfyUI 里已没有保存它')
+    if (model.startsWith(WORKFLOW)) throw new Error('找不到这个工作流：它的文件夹已不在插件设置中')
+    if (model.startsWith(TEMPLATE)) throw new Error('找不到这个模板：ComfyUI 已不提供它')
+    return undefined
+  }
+
   /**
    * The API format `workflow` runs in: its file's, or the one it was converted to, a template's with its files named as
    * the server lists them.
@@ -725,9 +822,7 @@ export class ComfyBackend implements Backend {
    * pictures named as `upload` names them.
    */
   async #graph(r: GenerateRequest, seed: Asked['seed'], upload: (r: GenerateRequest) => Promise<Uploaded>): Promise<Graph> {
-    const workflow = this.#workflowOf(r.model)
-    if (r.model.startsWith(WORKFLOW) && !workflow) throw new Error('找不到这个工作流：它的文件夹已不在插件设置中')
-    if (r.model.startsWith(TEMPLATE) && !workflow) throw new Error('找不到这个模板：ComfyUI 已不提供它')
+    const workflow = this.#named(r.model)
     const uploaded = await upload(r)
     const asked = { ...r, seed }
     return workflow
@@ -747,6 +842,23 @@ export class ComfyBackend implements Backend {
       ...(lastFrame ? { last: basename(lastFrame) } : {}),
     })
     return { title: 'ComfyUI 工作流（API 格式）', format: 'comfy-api', body: await this.#graph(r, r.seed, named) }
+  }
+
+  /**
+   * Saves the workflow of `r`'s model, in the editor's format it was read in, into the ComfyUI's list as
+   * `PiCreation/<name>.json`, in place of the one saved before, and resolves to that ComfyUI's page. The workflow is
+   * saved as it is: the request's values are filled in only into the API format, which the editor does not open. A saved
+   * App is in the list already. ComfyUI's docs name no address that opens a saved workflow, so the page opens as it is,
+   * with the workflow in its list.
+   */
+  async edit(r: GenerateRequest): Promise<{ url: string }> {
+    const workflow = this.#named(r.model)
+    const comfy = this.#comfy(this.#base)
+    if (workflow?.saved) return { url: `${comfy.base}/` }
+    if (!workflow?.editor) throw new Error(workflow?.unsupported ?? API_ONLY)
+    // The characters ComfyUI refuses in a file name, as a template's title may hold.
+    await comfy.saveWorkflow(`${EDITED}${workflow.name.replace(/[\\/:*?"<>|]/g, '_')}.json`, workflow.editor)
+    return { url: `${comfy.base}/` }
   }
 
   /**

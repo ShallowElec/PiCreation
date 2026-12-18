@@ -664,13 +664,14 @@ it.each([
 })
 
 /**
- * A worker on `data` whose one engine offers a workflow by its path, says `failure` of a run and its check (by default
- * naming a file of `data`) and names one in the home folder in its run's phase, once that engine is listed; and the
- * workflow's id as the worker lists it.
+ * A worker on `data` whose one engine offers a workflow by its path (or as `flow` says it), says `failure` of a run and
+ * its check (by default naming a file of `data`) and names one in the home folder in its run's phase, once that engine
+ * is listed; and the workflow's id as the worker lists it.
  */
 async function pathsWorker(
   data: string,
   failure = (_plugin: string) => `cannot open ${join(data, 'models', 'x.safetensors')}`,
+  flow: Pick<Choice, 'id' | 'formerIds'> = { id: `workflow:${data}/flows/a.json` },
 ): Promise<{ kernel: Kernel; flow: string }> {
   const plugins = join(dir, `plugins-${basename(data)}`)
   await mkdir(join(plugins, 'paths'), { recursive: true })
@@ -690,7 +691,7 @@ async function pathsWorker(
     `export function activate(context) {
       context.backends.register({
         id: 'paths',
-        catalog: () => ({ ready: true, models: [{ id: ${JSON.stringify(`workflow:${data}/flows/a.json`)}, name: 'a', tiers: ['standard'] }],
+        catalog: () => ({ ready: true, models: [{ ...${JSON.stringify(flow)}, name: 'a', tiers: ['standard'] }],
           capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
         onCatalog: () => () => {},
         check: async () => ({ ok: false, reason: ${said} }),
@@ -728,6 +729,50 @@ it('lists a workflow under the same id of no path when started again on its data
   }
   expect(flows[0]).toMatch(/^worker:[0-9a-f]{24}$/)
   expect(flows[1]).toBe(flows[0])
+})
+
+it('renames on open a server recipe naming a workflow by the id the worker listed it by while its own id held a path', async () => {
+  const data = join(dir, 'path-free')
+  const before = await pathsWorker(data)
+  await before.kernel.close()
+  // The engine now names the workflow by its file's name, and by its path before.
+  const { kernel: now, flow } = await pathsWorker(data, undefined, { id: 'workflow:a.json', formerIds: [`workflow:${data}/flows/a.json`] })
+  const served = await serve(now, { host: '127.0.0.1', port: 0 })
+  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const { token } = await new WorkerClients(data).add('kernel', '项目')
+  let kernel: Kernel | undefined
+  try {
+    kernel = await createKernel({
+      dataDir: join(other, 'data'),
+      projectsDir: join(other, 'projects'),
+      version: '1.2.3',
+      principalHeader: true,
+      clientOf: { url: `http://127.0.0.1:${served.port}`, token },
+    })
+    const on = kernel
+    const { backend, project } = await vi.waitFor(
+      async () => {
+        const session = await on.session()
+        if (!session.backend.models.some((m) => m.id === flow)) throw new Error('the workflow is not listed yet')
+        return session
+      },
+      { timeout: 20_000 },
+    )
+    const settings = { model: flow, tier: 'standard', width: 64, height: 64, count: 1 }
+    const recipe = { ...defaultRecipe(settings, backend, '灯塔'), model: before.flow }
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await on.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const id = (outcome.result as { id: string }).id
+    await on.newProject()
+    await on.openProject(project.dir)
+    expect([flow, readImage((await on.session()).document.nodes[id])?.recipe?.model]).toEqual(['workflow:a.json', 'workflow:a.json'])
+  } finally {
+    await kernel?.close()
+    await served.close()
+    await now.close()
+    await rm(other, { recursive: true, force: true })
+  }
 })
 
 it.each<[string, (kernel: Kernel, request: JobRequest, client: { principal?: Principal }, at: string, token: string) => Promise<unknown>]>([
@@ -923,8 +968,8 @@ it.each<[string, Pick<Choice, 'file' | 'fileName'>, string | null]>([
   expect([seen(listed.models), seen(offers?.vaes), seen(offers?.loras), seen(offers?.controls)]).toEqual([shown, shown, shown, shown])
 })
 
-it('a worker lists no former ids', () => {
-  const choice = { id: 'flow', name: 'flow', formerIds: ['workflow:/w/flows/flow.json'] }
+it('a worker lists of a choice’s former ids only those that hold no path', () => {
+  const choice = { id: 'flow', name: 'flow', formerIds: ['workflow:/w/flows/flow.json', 'worker:0123456789abcdef01234567'] }
   const info = {
     models: [{ ...choice, tiers: [], backend: 'b', capabilities: [] }],
     runsOn: {},
@@ -941,12 +986,8 @@ it('a worker lists no former ids', () => {
   const listed = listedByWorker(info, [])
   const offers = listed.backends[0]?.offers
   const former = (choices: Choice[] = []) => choices.map((c) => c.formerIds)
-  expect([former(listed.models), former(offers?.vaes), former(offers?.loras), former(offers?.controls)]).toEqual([
-    [undefined],
-    [undefined],
-    [undefined],
-    [undefined],
-  ])
+  const kept = [['worker:0123456789abcdef01234567']]
+  expect([former(listed.models), former(offers?.vaes), former(offers?.loras), former(offers?.controls)]).toEqual([kept, kept, kept, kept])
 })
 
 it('lists to its client a choice of no file, such as a workflow, as it is', () => {

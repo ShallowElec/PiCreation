@@ -1307,8 +1307,8 @@ describe('Backends', () => {
       const generate = vi.fn(async (_backend: string, request: GenerateRequest) => ({
         outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }],
       }))
-      /** Backends with ComfyUI offering the workflow, naming choices as `naming` does. */
-      const offering = (naming?: (backend: string, id: string) => string) => {
+      /** Backends with ComfyUI offering the workflow, or `flow`, naming choices as `naming` does. */
+      const offering = (naming?: (backend: string, id: string) => string, flow: ModelChoice = { id: FLOW, name: 'a', tiers: [] }) => {
         const backends = new Backends(
           () => ({ fields: [], values: {} }),
           () => undefined,
@@ -1320,7 +1320,7 @@ describe('Backends', () => {
           naming,
         )
         backends.attach([{ id: 'comfyui', name: 'ComfyUI', plugin: 'comfyui', version: '1.0.0' }], { generate } as unknown as BackendCalls)
-        backends.catalog('comfyui', { ...empty, ready: true, loras: [], models: [{ id: FLOW, name: 'a', tiers: [] }] })
+        backends.catalog('comfyui', { ...empty, ready: true, loras: [], models: [flow] })
         return backends
       }
       const listed = (backends: Backends) => backends.info(OWNER).models.map((m) => m.id)
@@ -1347,6 +1347,21 @@ describe('Backends', () => {
         }
         await backends.runner(files).generate(job([], { model: asked(backends), count: 1 }), hooks)
         expect(generate).toHaveBeenCalledWith('comfyui', expect.objectContaining({ model: FLOW }), expect.anything())
+      })
+
+      it('reaches the backend as its path-free id from a run naming the id a worker listed it by while its id held a path', async () => {
+        generate.mockClear()
+        const naming = workerNaming(randomBytes(32))
+        const backends = offering(naming, { id: 'workflow:a.json', name: 'a', tiers: [], formerIds: [FLOW] })
+        const hooks = {
+          signal: new AbortController().signal,
+          progress: () => {},
+          preview: () => {},
+          submitted: () => {},
+          made: async () => {},
+        }
+        await backends.runner(files).generate(job([], { model: naming('comfyui', FLOW), count: 1 }), hooks)
+        expect(generate).toHaveBeenCalledWith('comfyui', expect.objectContaining({ model: 'workflow:a.json' }), expect.anything())
       })
 
       it('keeps its own id on a kernel that is no worker', () => {

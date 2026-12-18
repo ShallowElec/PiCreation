@@ -1,6 +1,6 @@
 # ComfyUI
 
-A backend for [ComfyUI](https://github.com/Comfy-Org/ComfyUI): the one at the address in the plugin's credentials, else the one the plugin installs and runs itself, else one at `http://127.0.0.1:8188`. Every 30 s, and when the credentials or settings change, it asks ComfyUI what `CheckpointLoaderSimple`, `KSampler`, `LoraLoader` and `VAELoader` offer (`GET /object_info/<node>`) and reads the workflow folders again.
+A backend for [ComfyUI](https://github.com/Comfy-Org/ComfyUI): the one at the address in the plugin's credentials, else the one the plugin installs and runs itself, else one at `http://127.0.0.1:8188`. Every 30 s, and when the credentials or settings change, it asks ComfyUI what `CheckpointLoaderSimple`, `KSampler`, `LoraLoader` and `VAELoader` offer (`GET /object_info/<node>`), which version it is (`comfyui_version` of `GET /system_stats`), and reads the workflow folders and the workflows saved in it again. The catalog names the engine ComfyUI with that version and its page, the server's address.
 
 ## The ComfyUI the plugin runs
 
@@ -29,6 +29,10 @@ Each `.json` file in the folders under the plugin's setting 工作流文件夹 i
 - 不支持：节点 <class> 的必填参数 <input> 没有值, for a required widget with no value saved, no default and no link.
 - 不支持：子图 <name> 保存的参数和它的输入对不上, for a subgraph node that saved values, but not as many as its subgraph has inputs that feed widgets.
 
+A file's model id is `workflow:<its name in the folder>`, which holds no path of the machine, as a server's members see the ids. When two folders hold a file of the same name, the one in the folder listed first is the model, and the other is logged once and left out. Each lists its former id, `workflow:<its absolute path>`, as `formerIds`, so a recipe made before is renamed to the new id when its project opens.
+
+The workflows saved in the ComfyUI the plugin uses, its own or the one at the address in its credentials, are listed with `GET /api/userdata?dir=workflows&recurse=true&full_info=true` (a 404 means none is saved yet) and each is read with `GET /api/userdata/workflows%2F<path>`, again only once its size or time changed or its last read failed. One in the editor's format that its user made into an App, with `extra.linearMode` true or a non-empty `extra.linearData.inputs`, is a model, `workflow:saved/<path inside workflows>`, named after its file without `.app.json` or `.json`, converted and run as a workflow file is. The others are not offered: most of what is saved there is unfinished. A saved workflow that cannot be listed or read is logged once.
+
 Before a run the workflow is filled in from the request, and the rest stays as the file has it, the model and the sampler's name included:
 
 - Samplers are the nodes with a `positive` and a `negative` input taken from other nodes (KSampler, KSamplerAdvanced and the like). The node each takes `positive` from gets the description in its `text` input, the node it takes `negative` from what must not appear, when that node has a `text` input (CLIPTextEncode).
@@ -38,6 +42,10 @@ Before a run the workflow is filled in from the request, and the rest stays as t
 - A workflow that saves an MP4 or WebM video (SaveVideo, SaveWEBM, or VHS_VideoCombine with a `video/…` format) offers video instead: from text, from a first frame when a LoadImage feeds a `start_image` input (or LTXVImgToVideo's `image`), directly or through nodes such as ImageScale, and ending on a last frame when another feeds an `end_image` input (WanFirstLastFrameToVideo). Those LoadImage nodes get the first and last frames, and a video request without a frame one of them takes is refused before anything is uploaded, as the LoadImage would keep the picture named when the workflow was exported. SaveAnimatedWEBP and SaveAnimatedPNG make animated pictures, so a workflow saving only those offers pictures. One whose only saver is a VHS_VideoCombine saving a GIF offers nothing, as the app takes GIFs neither as pictures nor as videos, and the log says to choose `video/h264-mp4` or `video/webm`.
 - For a video, every integer `length`, `num_frames` or `video_frames` input gets the duration times the frame rate, rounded to the count the node takes: 8k+1 for EmptyLTXVLatentVideo and LTXVImgToVideo, 4k+1 for the others (EmptyHunyuanLatentVideo, WanImageToVideo, Wan22ImageToVideoLatent…), so 5 s at 16 fps is 81 frames. Every numeric `fps` or `frame_rate` input (CreateVideo, SaveWEBM, LTXVConditioning, VHS_VideoCombine) gets the frame rate.
 - What it made is every file its output nodes list (`images`, and VideoHelperSuite's `gifs`): the ones saved (type `output`, SaveImage) when there are any, else the previews. A picture run keeps PNG, JPEG and WebP pictures; a video run keeps `.mp4` and `.webm` files, as videos of the size, duration and frame rate asked, each with its first frame as a JPEG poster beside it, which FFmpeg (the app's `ffmpeg` component, run through `context.process`) makes. A video whose poster FFmpeg cannot make is kept without one, and the log says why.
+
+## 在 ComfyUI 中打开
+
+`edit(request)` puts a model's workflow into ComfyUI's own list, for its editor, and resolves to the page of the ComfyUI the catalog was last read from, `<address>/`, which the catalog also gives as `engine.page`. A workflow file or a template is saved as the editor has it, with `POST /api/userdata/workflows%2FPiCreation%2F<name>.json?overwrite=true`, in place of the one saved there before; the characters ComfyUI refuses in a file name (`\ / : * ? " < > |`) become `_`. The request's values are not filled in, as they are only in the API format. A saved App is in the list already and is not copied. ComfyUI's docs name no address that opens one saved workflow, so the page opens as it is, and the workflow is in its list under PiCreation. A checkpoint's built-in workflow and an API-format file are refused with 不支持：这个工作流是 API 格式，ComfyUI 打不开, and a file that cannot be read with its own reason.
 
 ## Templates
 
@@ -69,6 +77,8 @@ A run has its turn on the GPU (`context.gpu`) from before it queues or picks up 
 
 Read on 2026-11-24, from ComfyUI's `server.py` (routes, the websocket, `/prompt` with a client's `prompt_id`, `/interrupt` with a `prompt_id`), `protocol.py` (binary event types), `main.py` (the history is stored before `executing` with no node is sent), `execution.py` and `latent_preview.py` (`extra_data.preview_method`), on a checkout of 0.33.
 
+The user-data routes (`/userdata`, served under `/api` too: the listing, its 404 for a folder not made yet, `full_info` paths with `/`, reading a file, and saving one with `overwrite`) were read on 2026-12-18 from v0.45.0's `app/user_manager.py`, and `comfyui_version` from its `server.py`. App Mode's marks and the `.app.json` suffix of an App are as docs.comfy.org describes them (`/interface/app-mode`, `/interface/apps`).
+
 The video nodes' inputs and what they list in the history were read on 2026-11-27 from ComfyUI's `comfy_extras/nodes_wan.py`, `nodes_video.py` and `comfy_api/latest/_ui.py` (`PreviewVideo` lists a video under `images` with `animated`) on master, and from VideoHelperSuite's `VHS_VideoCombine` (its files under `gifs`).
 
 The templates' route and index were read on 2026-11-27 from ComfyUI 0.42's `server.py` and `app/frontend_management.py` (`template_asset_handler` serves every asset of the packages' manifest by file name) and from comfyui-workflow-templates 0.11.105, which the pinned release requires. The conversion was checked on 2026-12-18 against what ComfyUI v0.45.0 with frontend 1.58.5 exported for four of its templates (`test/fixtures/editor/provenance.json`).
@@ -92,4 +102,6 @@ Not settled:
 - A class the server lacks of a pack it loaded counts as one only the page runs, also when that class failed to load while the pack's others did.
 - A subgraph node that shows inner widgets through `properties.proxyWidgets` is read only by its `widgets_values`, as the templates read save no values there.
 - The values a dynamic combo's choice adds besides further dynamic combos (SaveVideo's `crf` when re-encoding) are not followed, so such a node is 不支持.
+- Whether the editor's list opens an API-format file was not tried on the pinned ComfyUI, so `edit` refuses one. The catalog does not mark which models `edit` refuses, as plugin-api 0.7.1 has no field for it; the app learns it from the refusal.
+- A workflow made into an App that `edit` saved under PiCreation is a model of its own beside the file or template it came from.
 - A file the library has only under another name is found by its SHA-256 only when the template records one, which few do.

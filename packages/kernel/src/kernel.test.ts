@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
 import type { ShellMessage } from './cli'
+import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
 import type { KeptRun } from './keptRuns'
@@ -1003,6 +1004,52 @@ it('a recipe naming a choice’s former id is renamed when the project opens', a
     expect(readImage((await kernel.session()).document.nodes[id])?.recipe?.model).toBe('workflow:flux.json')
   } finally {
     await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('a recipe naming a workflow by its old absolute id is renamed on open', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const comfy = await fakeComfy()
+  // Answers for the nodes the plugin asks about and those the workflow uses.
+  for (const node of ['CheckpointLoaderSimple', 'KSampler', 'LoraLoader', 'VAELoader', 'CLIPTextEncode', 'EmptyLatentImage'])
+    comfy.nodes[node] = { input: { required: {} } }
+  const flows = join(dir, 'flows')
+  await mkdir(flows)
+  const sampler = { seed: 1, steps: 20, cfg: 7, positive: ['2', 0], negative: ['2', 0], latent_image: ['3', 0] }
+  const workflow = {
+    '1': { class_type: 'KSampler', inputs: sampler },
+    '2': { class_type: 'CLIPTextEncode', inputs: { text: 'a cat' } },
+    '3': { class_type: 'EmptyLatentImage', inputs: { width: 512, height: 512, batch_size: 1 } },
+  }
+  await writeFile(join(flows, 'flux.json'), JSON.stringify(workflow))
+  await mkdir(join(dir, 'plugins'))
+  await symlink(fileURLToPath(new URL('../../../plugins/backend-comfyui', import.meta.url)), join(dir, 'plugins', 'backend-comfyui'))
+  // The ComfyUI and the folder are the plugin's before it starts, so it never looks for one at its usual address.
+  await mkdir(join(dir, 'data'))
+  await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ plugins: { 'picreation.comfyui': { workflows: [flows] } } }))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    builtInPlugins: join(dir, 'plugins'),
+    secrets: { load: async () => ({ 'picreation.comfyui': { url: comfy.url } }), save: async () => undefined },
+    version: '1.2.3',
+  })
+  try {
+    await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.some((m) => m.id === 'workflow:flux.json'))
+    const first = (await kernel.session()).project.dir
+    const old = `workflow:${join(flows, 'flux.json')}`
+    const recipe = { ...newPictureRecipe(defaultSettings([]), (await kernel.session()).backend), model: old }
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const id = (outcome.result as { id: string }).id
+    await kernel.newProject()
+    await kernel.openProject(first)
+    expect(readImage((await kernel.session()).document.nodes[id])?.recipe?.model).toBe('workflow:flux.json')
+  } finally {
+    await kernel.close()
+    await comfy.close()
     await rm(dir, { recursive: true, force: true })
   }
 })

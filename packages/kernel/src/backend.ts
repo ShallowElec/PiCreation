@@ -778,12 +778,20 @@ export class Backends {
         // The own id stays a former one, so a request or a recipe naming it still reaches the backend.
         const opaque = c.file === undefined && c.fileName === undefined && ref === c.id && pathIn(ref) !== undefined
         const id = opaque && this.#naming ? this.#naming(backend, ref) : ref
-        for (const former of formerRefs(backend, !!reported.cloud, c, this.#files)) if (!current.has(former)) current.set(former, id)
+        // A former id of a choice of no file that held a path is the one this worker listed it by then, which its clients'
+        // recipes hold: a path-free id, such as a workflow's `workflow:a.json` for `workflow:/home/…/a.json`, is listed as it is.
+        const naming = this.#naming
+        const listedBefore =
+          naming && c.file === undefined && c.fileName === undefined
+            ? (c.formerIds ?? []).filter((f) => pathIn(f) !== undefined).map((f) => naming(backend, f))
+            : []
+        for (const former of [...formerRefs(backend, !!reported.cloud, c, this.#files), ...listedBefore])
+          if (!current.has(former)) current.set(former, id)
         current.set(id, id)
         // Copies of one file that a backend lists apart are one model, run as the first it lists.
         if (own.has(id)) return []
         own.set(id, c.id)
-        return [{ ...c, id }]
+        return [listedBefore.length > 0 ? { ...c, id, formerIds: [...(c.formerIds ?? []), ...listedBefore] } : { ...c, id }]
       })
     this.#catalogs.set(backend, {
       ...reported,

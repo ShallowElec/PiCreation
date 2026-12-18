@@ -41,7 +41,7 @@ import {
   type ServerView,
   type WorkerState,
 } from './shared/calls/worker'
-import { entryOf } from './shared/models'
+import { entryOf, pathIn } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { engineState } from './shared/standing'
 import type { WorkerClients } from './workerClients'
@@ -285,13 +285,16 @@ export function personPlugins({
  * `info` as a worker lists it to its client: each choice of a file carries the SHA-256 its model library worked out,
  * which the client knows the model by wherever its copies are, and not the file, which is a path of the worker's; one
  * whose file the library has not hashed, or does not hold, is left out until it has, as that path would otherwise name
- * the model in the client's recipes. No choice carries the ids it went by before (`formerIds`), which may hold the
- * worker's paths: the server's projects were renamed from them when its ids became path-free.
+ * the model in the client's recipes. Of the ids a choice went by before (`formerIds`), it carries only those that hold
+ * no path of the worker's, such as the `worker:` id it was listed by while its own id held one: the server's projects
+ * were renamed from the ids with paths when its ids became path-free.
  */
 export function listedByWorker(info: BackendInfo, models: ModelEntry[]): BackendInfo {
   const listed = <C extends Choice>(choices: C[]): C[] =>
     choices.flatMap((c) => {
-      const { file: _file, fileName: _fileName, formerIds: _formerIds, ...choice } = c
+      const { file: _file, fileName: _fileName, formerIds, ...rest } = c
+      const kept = formerIds?.filter((f) => pathIn(f) === undefined) ?? []
+      const choice = kept.length > 0 ? { ...rest, formerIds: kept } : rest
       if (c.file === undefined && c.fileName === undefined) return [choice as C]
       const sha256 = entryOf(c, models)?.sha256
       return sha256 === undefined ? [] : [{ ...choice, sha256 } as C]

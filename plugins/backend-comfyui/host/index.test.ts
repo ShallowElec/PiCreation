@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { chmod, copyFile, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -198,7 +198,12 @@ describe('the ComfyUI backend', () => {
       models: [
         { id: 'sd_xl_base_1.0.safetensors', name: 'sd_xl_base_1.0' },
         { id: 'SD15/dreamshaper_8.safetensors', name: 'SD15/dreamshaper_8' },
-        { id: `workflow:${join(folder, 'Flux portrait.json')}`, name: 'Flux portrait', capabilities: ['text-to-image'] },
+        {
+          id: 'workflow:Flux portrait.json',
+          formerIds: [`workflow:${join(folder, 'Flux portrait.json')}`],
+          name: 'Flux portrait',
+          capabilities: ['text-to-image'],
+        },
       ],
       samplers: ['euler', 'dpmpp_2m'],
       schedulers: ['normal', 'karras'],
@@ -214,14 +219,15 @@ describe('the ComfyUI backend', () => {
     const path = join(folder, 'Lighthouse.json')
     await writeFile(path, JSON.stringify(fixture('editor-txt2img')))
     const backend = await backendOn(fake.url, [folder])
-    expect(backend.catalog().models.find((m) => m.id === `workflow:${path}`)).toEqual({
-      id: `workflow:${path}`,
+    expect(backend.catalog().models.find((m) => m.id === 'workflow:Lighthouse.json')).toEqual({
+      id: 'workflow:Lighthouse.json',
+      formerIds: [`workflow:${path}`],
       name: 'Lighthouse',
       note: '工作流',
       tiers: [],
       capabilities: ['text-to-image'],
     })
-    await backend.generate(await requestFor({ model: `workflow:${path}`, steps: 12 }), job().context)
+    await backend.generate(await requestFor({ model: 'workflow:Lighthouse.json', steps: 12 }), job().context)
     expect(fake.queued[0]!.graph['3']!.inputs).toMatchObject({ seed: 7, steps: 12, sampler_name: 'dpmpp_2m', model: ['4', 0] })
     expect(fake.queued[0]!.graph['6']!.inputs['text']).toBe('a lighthouse at dusk')
   })
@@ -239,13 +245,119 @@ describe('the ComfyUI backend', () => {
     // The pack's other nodes are on the server, so it is loaded.
     fake.nodes = { ...fake.nodes, 'Prompts Everywhere': { python_module: 'custom_nodes.cg-use-everywhere' } }
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
-    const model = `workflow:${join(folder, 'x.json')}`
+    const model = 'workflow:x.json'
     await writeFile(join(folder, 'x.json'), text)
     const backend = await backendOn(fake.url, [folder])
     expect(backend.catalog().models.find((m) => m.id === model)).toMatchObject({ name: 'x', note: '不支持' })
     const request = await requestFor({ model, init: { path: await inputPicture(), strength: 0.5 } })
     expect(await backend.check(request)).toEqual({ ok: false, reason })
     await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
+    expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
+  it('a workflow in the folder is named by its path inside the folder', async () => {
+    // As a server's owner's folders are, whose paths its members must not see.
+    const root = await mkdtemp(join(tmpdir(), 'home-owner-'))
+    const [first, second] = [join(root, 'flows'), join(root, 'more')]
+    await mkdir(first)
+    await mkdir(second)
+    await writeFile(join(first, 'flux.json'), JSON.stringify(WORKFLOW))
+    await writeFile(
+      join(second, 'flux.json'),
+      JSON.stringify({ ...WORKFLOW, '9': { ...WORKFLOW['9']!, inputs: { filename_prefix: 'y' } } }),
+    )
+    const backend = await backendOn(fake.url, [first, second])
+    await backend.refresh()
+    const workflows = backend.catalog().models.filter((m) => m.id.startsWith('workflow:'))
+    expect(workflows).toMatchObject([{ id: 'workflow:flux.json', formerIds: [`workflow:${join(first, 'flux.json')}`] }])
+    expect(JSON.stringify(backend.catalog().models.map((m) => m.id))).not.toContain(root)
+    expect(logs.filter((l) => l.includes(join(second, 'flux.json')))).toEqual([
+      `skipped ${join(second, 'flux.json')}: a file of that name in an earlier workflow folder is the model workflow:flux.json`,
+    ])
+  })
+
+  it.each([
+    ['opening in App Mode', { linearMode: true }],
+    ['inputs chosen for it', { linearData: { inputs: [[6, 'text']], outputs: [9] } }],
+  ])('a saved workflow made into an App becomes a model, marked by %s', async (_, extra) => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    fake.play = playsOut(fake, OUTPUT)
+    const backend = await backendOn(fake.url)
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['mine/Lighthouse.app.json'] = { ...editor, extra: { ...editor.extra, ...extra } }
+    await backend.refresh()
+    const model = 'workflow:saved/mine/Lighthouse.app.json'
+    expect(backend.catalog().models.find((m) => m.id === model)).toMatchObject({ name: 'Lighthouse', capabilities: ['text-to-image'] })
+    await backend.generate(await requestFor({ model, steps: 12 }), job().context)
+    expect(fake.queued[0]!.graph['6']!.inputs['text']).toBe('a lighthouse at dusk')
+  })
+
+  it.each([
+    ['no marks', {}],
+    ['App Mode off and no inputs chosen', { linearMode: false, linearData: { inputs: [], outputs: [9] } }],
+  ])('a saved workflow that is not an App is not offered: %s', async (_, extra) => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Lighthouse.json'] = { ...editor, extra: { ...editor.extra, ...extra } }
+    const backend = await backendOn(fake.url)
+    expect(backend.catalog().models.filter((m) => m.id.startsWith('workflow:'))).toEqual([])
+  })
+
+  it('reads a saved workflow again only once it changed', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Lighthouse.json'] = editor
+    const backend = await backendOn(fake.url)
+    await backend.refresh()
+    const reads = () => fake.received.filter((r) => r.path === '/api/userdata/workflows%2FLighthouse.json').length
+    expect(reads()).toBe(1)
+    fake.saved['Lighthouse.json'] = { ...editor, extra: { ...editor.extra, linearMode: true } }
+    await backend.refresh()
+    expect(reads()).toBe(2)
+    expect(backend.catalog().models.map((m) => m.id)).toContain('workflow:saved/Lighthouse.json')
+  })
+
+  it('reads a saved App again at the next refresh once reading it failed', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Lighthouse.json'] = { ...editor, extra: { ...editor.extra, linearMode: true } }
+    fake.unreadable['Lighthouse.json'] = 500
+    const backend = await backendOn(fake.url)
+    const ids = () => backend.catalog().models.map((m) => m.id)
+    expect(ids()).not.toContain('workflow:saved/Lighthouse.json')
+    delete fake.unreadable['Lighthouse.json']
+    await backend.refresh()
+    expect(ids()).toContain('workflow:saved/Lighthouse.json')
+  })
+
+  it('edit saves the workflow into ComfyUI’s workflows and returns the page address', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    await writeFile(join(folder, 'Lighthouse.json'), JSON.stringify(fixture('editor-txt2img')))
+    const backend = await backendOn(fake.url, [folder])
+    expect(backend.catalog().engine).toEqual({ name: 'ComfyUI', version: '0.45.0', page: `${fake.url}/` })
+    expect(await backend.edit(await requestFor({ model: 'workflow:Lighthouse.json', prompt: '海边' }))).toEqual({ url: `${fake.url}/` })
+    expect(fake.saved).toEqual({ 'PiCreation/Lighthouse.json': fixture('editor-txt2img') })
+    expect(fake.received.find((r) => r.method === 'POST')?.query.get('overwrite')).toBe('true')
+  })
+
+  it('edit opens a saved App’s page without saving a copy of it', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Lighthouse.json'] = { ...editor, extra: { ...editor.extra, linearMode: true } }
+    const backend = await backendOn(fake.url)
+    expect(await backend.edit(await requestFor({ model: 'workflow:saved/Lighthouse.json' }))).toEqual({ url: `${fake.url}/` })
+    expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
+  it.each([
+    ['an API-format workflow file', 'workflow:flux.json'],
+    ['a checkpoint, whose workflow is built in API format', 'sd_xl_base_1.0.safetensors'],
+  ])('edit refuses %s, which ComfyUI’s editor does not open', async (_, model) => {
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    await writeFile(join(folder, 'flux.json'), JSON.stringify(WORKFLOW))
+    const backend = await backendOn(fake.url, [folder])
+    await expect(backend.edit(await requestFor({ model }))).rejects.toThrow('不支持：这个工作流是 API 格式，ComfyUI 打不开')
     expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
   })
 
@@ -335,13 +447,13 @@ describe('the ComfyUI backend', () => {
 
   it.each([
     ['a checkpoint', () => 'sd_xl_base_1.0.safetensors'],
-    ['an imported workflow', (folder: string) => `workflow:${join(folder, 'flux.json')}`],
+    ['an imported workflow', () => 'workflow:flux.json'],
   ])('describes a request on %s as the workflow it would queue', async (_, model) => {
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
     await writeFile(join(folder, 'flux.json'), JSON.stringify(WORKFLOW))
     fake.play = playsOut(fake, OUTPUT)
     const backend = await backendOn(fake.url, [folder])
-    const request = await requestFor({ model: model(folder), seed: 7, loras: [{ id: 'detail.safetensors', strength: 0.7 }] })
+    const request = await requestFor({ model: model(), seed: 7, loras: [{ id: 'detail.safetensors', strength: 0.7 }] })
     const described = await backend.describe(request)
     await backend.generate(request, job().context)
     expect(described).toEqual({ title: 'ComfyUI 工作流（API 格式）', format: 'comfy-api', body: fake.queued[0]?.graph })
@@ -371,7 +483,7 @@ describe('the ComfyUI backend', () => {
     fake.play = playsOut(fake, { ...OUTPUT, '9': { images: [{ filename: 'saved.png', subfolder: '', type: 'output' }] } })
     const backend = await backendOn(fake.url, [folder])
     const made = await backend.generate(
-      await requestFor({ model: `workflow:${join(folder, 'flux.json')}`, negative: 'text', seed: 5, width: 832, height: 1216 }),
+      await requestFor({ model: 'workflow:flux.json', negative: 'text', seed: 5, width: 832, height: 1216 }),
       job().context,
     )
     const graph = fake.queued[0]!.graph
@@ -537,14 +649,14 @@ describe('the node packs a workflow lacks', () => {
     ),
   }
 
-  /** The backend on its own ComfyUI with `workflow` saved as Video.json, the packs it has, and the workflow's path. */
+  /** The backend on its own ComfyUI with `workflow` saved as Video.json, the packs it has, and the workflow's model id. */
   async function lacking(workflow: unknown, address?: () => string) {
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
     const path = join(folder, 'Video.json')
     await writeFile(path, JSON.stringify(workflow))
     const packs = packsOn({ VHS_VideoCombine: VIDEO })
     const backend = await backendOn(undefined, [folder], ownComfy(packs.nodes, address).managed)
-    return { backend, packs, model: `workflow:${path}` }
+    return { backend, packs, model: 'workflow:Video.json' }
   }
 
   const packItems = (backend: ComfyBackend) => backend.library!.state().items.filter((i) => i.kind === 'node')
@@ -619,7 +731,7 @@ describe('the node packs a workflow lacks', () => {
     const path = join(folder, 'Video.json')
     await writeFile(path, JSON.stringify(API))
     const backend = await backendOn(fake.url, [folder])
-    const model = `workflow:${path}`
+    const model = 'workflow:Video.json'
     expect(backend.catalog().models.find((m) => m.id === model)?.note).toBe(
       `缺少节点：VHS_VideoCombine — 在 ${fake.url} 上的 ComfyUI 中安装`,
     )
@@ -679,7 +791,7 @@ describe('a workflow that saves a video', () => {
     for (const { class_type } of Object.values(graph)) fake.nodes[class_type] ??= {}
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
     await writeFile(join(folder, `${name}.json`), JSON.stringify(graph))
-    return { backend: await backendOn(fake.url, [folder]), model: `workflow:${join(folder, `${name}.json`)}` }
+    return { backend: await backendOn(fake.url, [folder]), model: `workflow:${name}.json` }
   }
   const video = { kind: 'video', duration: 5, fps: 16, width: 832, height: 480 } as const
 
@@ -706,7 +818,7 @@ describe('a workflow that saves a video', () => {
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
     await writeFile(join(folder, 'wan-gif.json'), JSON.stringify(graph))
     const backend = await backendOn(fake.url, [folder])
-    expect(backend.catalog().models.map((m) => m.id)).not.toContain(`workflow:${join(folder, 'wan-gif.json')}`)
+    expect(backend.catalog().models.map((m) => m.id)).not.toContain('workflow:wan-gif.json')
     expect(logs).toContainEqual(expect.stringContaining('format 改为 video/h264-mp4 或 video/webm'))
   })
 
