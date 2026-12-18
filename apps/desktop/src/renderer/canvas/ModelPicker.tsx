@@ -134,23 +134,30 @@ interface Row {
   drops: boolean
 }
 
-/** Why a row's model cannot run now, as a state of the app's set and why, with the plugin whose engine or key it is. */
+/**
+ * Why a row's model cannot run now, as a state of the app's set and why, with the plugin whose engine or key it is;
+ * `lacking` when its backend lists things it still lacks, `why` being the first.
+ */
 interface RowBlocker {
-  state: 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'invalidKey'
+  state: 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'lacking'
   why: string
   plugin?: string
 }
 
 /**
  * Why `row`'s model cannot run now: it cannot take the recipe's inputs, or where it runs or, not settled yet, every
- * backend that offers it cannot run it (`placesBlocker`); null when it can. `envs` tell an engine not installed from
- * one not running.
+ * backend that offers it cannot run it (`placesBlocker`), or its backend lists things it still lacks, set up in that
+ * engine; null when it can. `envs` tell an engine not installed from one not running.
  */
 function rowBlocker(info: BackendInfo, envs: readonly EnvInfo[], row: Row): RowBlocker | null {
   if (row.refused) return { state: 'unsupported', why: row.refused }
   const b = placesBlocker(info, envs, row.model.id)
   // A key the platform refused reads as its card says it, 密钥无效, not as one never given.
-  return b && { ...b, state: b.state === 'elsewhere' ? 'unsupported' : b.refused ? 'invalidKey' : b.state }
+  if (b) return { ...b, state: b.state === 'elsewhere' ? 'unsupported' : b.refused ? 'invalidKey' : b.state }
+  const [first] = row.model.lacking ?? []
+  if (first === undefined) return null
+  const plugin = info.backends.find((x) => x.id === row.model.backend)?.plugin
+  return { state: 'lacking', why: first, ...(plugin === undefined ? {} : { plugin }) }
 }
 
 /** The models that can make what `recipe` makes, each once, as `info` lists them: its entry where it runs first. */
@@ -316,8 +323,8 @@ function ModelPicker({
   )
 }
 
-/** The icon of each state a model that cannot run shows. */
-const BLOCKED_ICON: Record<RowBlocker['state'], ReactNode> = {
+/** The icon of each state of the app's set a model that cannot run shows. */
+const BLOCKED_ICON: Record<Exclude<RowBlocker['state'], 'lacking'>, ReactNode> = {
   unsupported: <Off />,
   uninstalled: <Download />,
   stopped: <Engine />,
@@ -347,7 +354,7 @@ function ModelRow({
   onKeys(plugin: string): void
 }) {
   const { model, places, drops } = row
-  const tip = blocker ? blockedTip(blocker.state, blocker.why) : undefined
+  const tip = !blocker ? undefined : blocker.state === 'lacking' ? `缺少：${blocker.why}` : blockedTip(blocker.state, blocker.why)
   // A platform the last check did not reach may answer now, so its model stays a choice that says it may not.
   const away = blocker ? undefined : modelUnreached(info, model.id)
   // A place whose key is missing or refused runs nothing, so it is no place to count.
@@ -384,7 +391,12 @@ function ModelRow({
           {drops && <Chip tone="warn">LoRA 不适用</Chip>}
         </span>
       </span>
-      {blocker ? (
+      {blocker?.state === 'lacking' ? (
+        // As the card counts what its model lacks, one need for each thing listed.
+        <Chip tone="warn" tip={tip}>
+          缺 {model.lacking?.length} 项
+        </Chip>
+      ) : blocker ? (
         <StateBadge state={blocker.state} why={blocker.why} icon={BLOCKED_ICON[blocker.state]} />
       ) : away ? (
         <Chip tone="warn" tip={blockedTip('disconnected', away)}>

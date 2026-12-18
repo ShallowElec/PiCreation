@@ -41,7 +41,7 @@ import {
   type ServerView,
   type WorkerState,
 } from './shared/calls/worker'
-import { entryOf } from './shared/models'
+import { entryOf, pathIn } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { engineState } from './shared/standing'
 import type { WorkerClients } from './workerClients'
@@ -285,19 +285,24 @@ export function personPlugins({
  * `info` as a worker lists it to its client: each choice of a file carries the SHA-256 its model library worked out,
  * which the client knows the model by wherever its copies are, and not the file, which is a path of the worker's; one
  * whose file the library has not hashed, or does not hold, is left out until it has, as that path would otherwise name
- * the model in the client's recipes.
+ * the model in the client's recipes. Of the ids a choice went by before (`formerIds`), it carries only those that hold
+ * no path of the worker's, such as the `worker:` id it was listed by while its own id held one: the server's projects
+ * were renamed from the ids with paths when its ids became path-free. What a model still lacks is an engine's words,
+ * so each goes as `told` cuts them.
  */
-export function listedByWorker(info: BackendInfo, models: ModelEntry[]): BackendInfo {
+export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (text: string) => string): BackendInfo {
   const listed = <C extends Choice>(choices: C[]): C[] =>
     choices.flatMap((c) => {
-      if (c.file === undefined && c.fileName === undefined) return [c]
+      const { file: _file, fileName: _fileName, formerIds, ...rest } = c
+      const kept = formerIds?.filter((f) => pathIn(f) === undefined) ?? []
+      const choice = kept.length > 0 ? { ...rest, formerIds: kept } : rest
+      if (c.file === undefined && c.fileName === undefined) return [choice as C]
       const sha256 = entryOf(c, models)?.sha256
-      const { file: _file, fileName: _fileName, ...choice } = c
       return sha256 === undefined ? [] : [{ ...choice, sha256 } as C]
     })
   return {
     ...info,
-    models: listed(info.models),
+    models: listed(info.models).map((m) => (m.lacking ? { ...m, lacking: m.lacking.map(told) } : m)),
     backends: info.backends.map((b) => ({
       ...b,
       offers: { ...b.offers, vaes: listed(b.offers.vaes), loras: listed(b.offers.loras), controls: listed(b.offers.controls) },
@@ -518,7 +523,7 @@ export function workerRoutes({
   gpu: Pick<Gpu, 'devices'>
   files: Pick<FileStore, 'has' | 'path'>
   jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
-  backends: Pick<Backends, 'checkOn' | 'describeOn' | 'libraryCall'>
+  backends: Pick<Backends, 'checkOn' | 'describeOn' | 'editOn' | 'libraryCall'>
   /** A folder no request is made in, which a request only asked about names as its own. */
   checks: string
   state: () => WorkerState
@@ -624,6 +629,15 @@ export function workerRoutes({
       return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
     },
     backendDescribe: (backend, request) => backends.describeOn(backend, asked(request)),
+    async backendEdit(backend, request) {
+      try {
+        return await backends.editOn(backend, asked(request))
+      } catch (error) {
+        // An engine's refusal names its files (a workflow it cannot read) by their paths on this machine.
+        const said = told(error instanceof Error ? error.message : String(error))
+        throw new KernelError(error instanceof KernelError ? error.code : 'internal', said)
+      }
+    },
     async downloadsStart(request, given, ctx) {
       const { into: _into, ...wanted } = read(downloadSchema, request)
       const account = accountFor(given, ctx)

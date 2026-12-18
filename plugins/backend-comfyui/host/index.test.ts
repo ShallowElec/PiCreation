@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { chmod, copyFile, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { DownloadInfo, DownloadRequest, JobContext, JobState, ModelEntry, PluginContext, Progress } from '@picreation/plugin-api'
@@ -61,6 +62,12 @@ afterEach(async () => {
   await fake.close()
   await processes.close()
 })
+
+const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8')) as unknown
+
+/** The id of the field of model `model` at input `input` of the node of execution id `node`. */
+const fieldOf = (model: string, node: string, input: string) =>
+  `${createHash('sha256').update(model).digest('hex').slice(0, 8)}.${node}.${input}`
 
 const OUTPUT = { '9': { images: [{ filename: 'ComfyUI_temp_00001_.png', subfolder: '', type: 'temp' }] } }
 
@@ -190,25 +197,292 @@ describe('the ComfyUI backend', () => {
   it('offers the checkpoints, samplers, LoRAs and VAEs ComfyUI lists, and the API-format workflows in the folders', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
     await writeFile(join(folder, 'Flux portrait.json'), JSON.stringify(WORKFLOW))
-    await writeFile(join(folder, 'editor.json'), JSON.stringify({ nodes: [], links: [] }))
-    await writeFile(join(folder, 'broken.json'), '{"3": {')
     const backend = await backendOn(fake.url, [folder])
     expect(backend.catalog()).toMatchObject({
       ready: true,
       models: [
         { id: 'sd_xl_base_1.0.safetensors', name: 'sd_xl_base_1.0' },
         { id: 'SD15/dreamshaper_8.safetensors', name: 'SD15/dreamshaper_8' },
-        { id: `workflow:${join(folder, 'Flux portrait.json')}`, name: 'Flux portrait', capabilities: ['text-to-image'] },
+        {
+          id: 'workflow:Flux portrait.json',
+          formerIds: [`workflow:${join(folder, 'Flux portrait.json')}`],
+          name: 'Flux portrait',
+          capabilities: ['text-to-image'],
+        },
       ],
       samplers: ['euler', 'dpmpp_2m'],
       schedulers: ['normal', 'karras'],
       loras: [{ id: 'detail.safetensors', name: 'detail' }],
       vaes: [{ id: 'sdxl_vae.safetensors' }],
     })
-    expect(logs).toEqual([
-      expect.stringMatching(/broken\.json: .*JSON/),
-      expect.stringContaining('editor.json: editor.json 不是 API 格式的 ComfyUI 工作流'),
+  })
+
+  it('offers an editor-format file in the workflow folder as a model, and runs it converted', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    fake.play = playsOut(fake, OUTPUT)
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    const path = join(folder, 'Lighthouse.json')
+    await writeFile(path, JSON.stringify(fixture('editor-txt2img')))
+    const backend = await backendOn(fake.url, [folder])
+    expect(backend.catalog().models.find((m) => m.id === 'workflow:Lighthouse.json')).toEqual({
+      id: 'workflow:Lighthouse.json',
+      formerIds: [`workflow:${path}`],
+      name: 'Lighthouse',
+      note: '工作流',
+      tiers: [],
+      capabilities: ['text-to-image'],
+    })
+    await backend.generate(await requestFor({ model: 'workflow:Lighthouse.json', steps: 12 }), job().context)
+    expect(fake.queued[0]!.graph['3']!.inputs).toMatchObject({ seed: 7, steps: 12, sampler_name: 'dpmpp_2m', model: ['4', 0] })
+    expect(fake.queued[0]!.graph['6']!.inputs['text']).toBe('a lighthouse at dusk')
+  })
+
+  it.each([
+    ['cannot be read', '{"3": {', '不支持：工作流文件读不出来'],
+    [
+      'uses a node only the editor’s page runs',
+      JSON.stringify({
+        nodes: [{ id: 1, type: 'Anything Everywhere', mode: 0, properties: { cnr_id: 'cg-use-everywhere', ver: '7.7.0' } }],
+      }),
+      '不支持：用到只在 ComfyUI 网页里起作用的节点 Anything Everywhere',
+    ],
+  ])('lists a workflow that %s as 不支持, and refuses it before uploading anything', async (_, text, reason) => {
+    // The pack's other nodes are on the server, so it is loaded.
+    fake.nodes = { ...fake.nodes, 'Prompts Everywhere': { python_module: 'custom_nodes.cg-use-everywhere' } }
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    const model = 'workflow:x.json'
+    await writeFile(join(folder, 'x.json'), text)
+    const backend = await backendOn(fake.url, [folder])
+    expect(backend.catalog().models.find((m) => m.id === model)).toMatchObject({ name: 'x', note: '不支持' })
+    const request = await requestFor({ model, init: { path: await inputPicture(), strength: 0.5 } })
+    expect(await backend.check(request)).toEqual({ ok: false, reason })
+    await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
+    expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
+  it('a workflow in the folder is named by its path inside the folder', async () => {
+    // As a server's owner's folders are, whose paths its members must not see.
+    const root = await mkdtemp(join(tmpdir(), 'home-owner-'))
+    const [first, second] = [join(root, 'flows'), join(root, 'more')]
+    await mkdir(first)
+    await mkdir(second)
+    await writeFile(join(first, 'flux.json'), JSON.stringify(WORKFLOW))
+    await writeFile(
+      join(second, 'flux.json'),
+      JSON.stringify({ ...WORKFLOW, '9': { ...WORKFLOW['9']!, inputs: { filename_prefix: 'y' } } }),
+    )
+    const backend = await backendOn(fake.url, [first, second])
+    await backend.refresh()
+    const workflows = backend.catalog().models.filter((m) => m.id.startsWith('workflow:'))
+    expect(workflows).toMatchObject([{ id: 'workflow:flux.json', formerIds: [`workflow:${join(first, 'flux.json')}`] }])
+    expect(JSON.stringify(backend.catalog().models.map((m) => m.id))).not.toContain(root)
+    expect(logs.filter((l) => l.includes(join(second, 'flux.json')))).toEqual([
+      `skipped ${join(second, 'flux.json')}: a file of that name in an earlier workflow folder is the model workflow:flux.json`,
     ])
+  })
+
+  it.each([
+    ['opening in App Mode', { linearMode: true }],
+    ['inputs chosen for it', { linearData: { inputs: [[6, 'text']], outputs: [9] } }],
+  ])('a saved workflow made into an App becomes a model, marked by %s', async (_, extra) => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    fake.play = playsOut(fake, OUTPUT)
+    const backend = await backendOn(fake.url)
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['mine/Lighthouse.app.json'] = { ...editor, extra: { ...editor.extra, ...extra } }
+    await backend.refresh()
+    const model = 'workflow:saved/mine/Lighthouse.app.json'
+    expect(backend.catalog().models.find((m) => m.id === model)).toMatchObject({ name: 'Lighthouse', capabilities: ['text-to-image'] })
+    await backend.generate(await requestFor({ model, steps: 12 }), job().context)
+    expect(fake.queued[0]!.graph['6']!.inputs['text']).toBe('a lighthouse at dusk')
+  })
+
+  it.each([
+    ['no marks', {}],
+    ['App Mode off and no inputs chosen', { linearMode: false, linearData: { inputs: [], outputs: [9] } }],
+  ])('a saved workflow that is not an App is not offered: %s', async (_, extra) => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Lighthouse.json'] = { ...editor, extra: { ...editor.extra, ...extra } }
+    const backend = await backendOn(fake.url)
+    expect(backend.catalog().models.filter((m) => m.id.startsWith('workflow:'))).toEqual([])
+  })
+
+  it('the second LoadImage of an edit workflow takes the second reference', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('editor/object_info') as object) }
+    const app = fixture('editor/template_qwen_multiangle.app') as {
+      nodes: { id: number; inputs?: { link: number | null }[] }[]
+      links: unknown[][]
+      extra: object
+    }
+    // A second picture into the subgraph's second image input, which its edit encoder takes as its image2.
+    app.nodes.push({
+      id: 300,
+      type: 'LoadImage',
+      mode: 0,
+      inputs: [],
+      outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [900] }],
+      widgets_values: ['side.png', 'image'],
+    } as never)
+    app.nodes.find((n) => n.id === 219)!.inputs![1]!.link = 900
+    app.links.push([900, 300, 0, 219, 1, 'IMAGE'])
+    fake.saved['Angles.app.json'] = {
+      ...app,
+      extra: {
+        ...app.extra,
+        linearData: {
+          inputs: [
+            [1, 'image'],
+            [300, 'image'],
+          ],
+        },
+      },
+    }
+    const backend = await backendOn(fake.url)
+    const model = 'workflow:saved/Angles.app.json'
+    expect(backend.catalog().models.find((m) => m.id === model)?.capabilities).toEqual(['text-to-image', 'references'])
+    const { body } = await backend.describe(await requestFor({ model, references: ['/pictures/front.png', '/pictures/back.png'] }))
+    expect([(body as Graph)['1']!.inputs['image'], (body as Graph)['300']!.inputs['image']]).toEqual([
+      'picreation/front.png',
+      'picreation/back.png',
+    ])
+  })
+
+  it.each([
+    ['without its reference', [], '这个工作流需要 1 张参考图'],
+    ['with more references than it marks', ['/pictures/front.png', '/pictures/back.png'], '这个工作流最多用 1 张参考图'],
+  ])('a marked edit workflow %s is refused before upload', async (_, references, reason) => {
+    fake.nodes = { ...fake.nodes, ...(fixture('editor/object_info') as object) }
+    fake.saved['Angles.app.json'] = fixture('editor/template_qwen_multiangle.app')
+    const backend = await backendOn(fake.url)
+    const request = await requestFor({ model: 'workflow:saved/Angles.app.json', references })
+    expect(await backend.check(request)).toEqual({ ok: false, reason })
+    await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
+    expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
+  /** The txt2img workflow saved as an App whose author marked its text, its sampler's denoise and its checkpoint. */
+  const markedApp = () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Marked.app.json'] = {
+      ...editor,
+      extra: {
+        ...editor.extra,
+        linearData: {
+          inputs: [
+            [6, 'text'],
+            [3, 'denoise'],
+            [4, 'ckpt_name'],
+          ],
+        },
+      },
+    }
+    return 'workflow:saved/Marked.app.json'
+  }
+
+  it('offers a marked workflow’s other inputs as its model’s fields, and fills them with their values', async () => {
+    const model = markedApp()
+    fake.play = playsOut(fake, OUTPUT)
+    const backend = await backendOn(fake.url)
+    expect(
+      backend
+        .catalog()
+        .models.find((m) => m.id === model)
+        ?.fields?.map((f) => [f.id, f.field.type]),
+    ).toEqual([
+      [fieldOf(model, '3', 'denoise'), 'number'],
+      [fieldOf(model, '4', 'ckpt_name'), 'choice'],
+    ])
+    const values = { [fieldOf(model, '3', 'denoise')]: 0.6, [fieldOf(model, '4', 'ckpt_name')]: 'v1-5-pruned-emaonly.safetensors' }
+    await backend.generate(await requestFor({ model, plugins: { 'picreation.comfyui': values } }), job().context)
+    const graph = fake.queued[0]!.graph
+    expect([graph['3']!.inputs['denoise'], graph['4']!.inputs['ckpt_name']]).toEqual([0.6, 'v1-5-pruned-emaonly.safetensors'])
+  })
+
+  it('a choice the server no longer lists is refused before upload', async () => {
+    const model = markedApp()
+    const backend = await backendOn(fake.url)
+    const request = await requestFor({
+      model,
+      init: { path: await inputPicture(), strength: 0.5 },
+      plugins: { 'picreation.comfyui': { [fieldOf(model, '4', 'ckpt_name')]: 'SDXL/gone.safetensors' } },
+    })
+    const reason = '未安装：ComfyUI 中没有 gone.safetensors'
+    expect(await backend.check(request)).toEqual({ ok: false, reason })
+    await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
+    expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
+  it('two workflows marking the same node’s input have fields of their own, and a run of one takes only its value', async () => {
+    const one = markedApp()
+    const other = 'workflow:saved/Copy.app.json'
+    fake.saved['Copy.app.json'] = fake.saved['Marked.app.json']
+    fake.play = playsOut(fake, OUTPUT)
+    const backend = await backendOn(fake.url)
+    const [mine, theirs] = [one, other].map((model) => backend.catalog().models.find((m) => m.id === model)?.fields?.[0]?.id)
+    expect(mine).not.toBe(theirs)
+    const values = { [mine!]: 0.6, [theirs!]: 0.3 }
+    await backend.generate(await requestFor({ model: one, plugins: { 'picreation.comfyui': values } }), job().context)
+    expect(fake.queued[0]!.graph['3']!.inputs['denoise']).toBe(0.6)
+  })
+
+  it('reads a saved workflow again only once it changed', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Lighthouse.json'] = editor
+    const backend = await backendOn(fake.url)
+    await backend.refresh()
+    const reads = () => fake.received.filter((r) => r.path === '/api/userdata/workflows%2FLighthouse.json').length
+    expect(reads()).toBe(1)
+    fake.saved['Lighthouse.json'] = { ...editor, extra: { ...editor.extra, linearMode: true } }
+    await backend.refresh()
+    expect(reads()).toBe(2)
+    expect(backend.catalog().models.map((m) => m.id)).toContain('workflow:saved/Lighthouse.json')
+  })
+
+  it('reads a saved App again at the next refresh once reading it failed', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Lighthouse.json'] = { ...editor, extra: { ...editor.extra, linearMode: true } }
+    fake.unreadable['Lighthouse.json'] = 500
+    const backend = await backendOn(fake.url)
+    const ids = () => backend.catalog().models.map((m) => m.id)
+    expect(ids()).not.toContain('workflow:saved/Lighthouse.json')
+    delete fake.unreadable['Lighthouse.json']
+    await backend.refresh()
+    expect(ids()).toContain('workflow:saved/Lighthouse.json')
+  })
+
+  it('edit saves the workflow into ComfyUI’s workflows and returns the page address', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    await writeFile(join(folder, 'Lighthouse.json'), JSON.stringify(fixture('editor-txt2img')))
+    const backend = await backendOn(fake.url, [folder])
+    expect(backend.catalog().engine).toEqual({ name: 'ComfyUI', version: '0.45.0', page: `${fake.url}/` })
+    expect(await backend.edit(await requestFor({ model: 'workflow:Lighthouse.json', prompt: '海边' }))).toEqual({ url: `${fake.url}/` })
+    expect(fake.saved).toEqual({ 'PiCreation/Lighthouse.json': fixture('editor-txt2img') })
+    expect(fake.received.find((r) => r.method === 'POST')?.query.get('overwrite')).toBe('true')
+  })
+
+  it('edit opens a saved App’s page without saving a copy of it', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Lighthouse.json'] = { ...editor, extra: { ...editor.extra, linearMode: true } }
+    const backend = await backendOn(fake.url)
+    expect(await backend.edit(await requestFor({ model: 'workflow:saved/Lighthouse.json' }))).toEqual({ url: `${fake.url}/` })
+    expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
+  it.each([
+    ['an API-format workflow file', 'workflow:flux.json'],
+    ['a checkpoint, whose workflow is built in API format', 'sd_xl_base_1.0.safetensors'],
+  ])('edit refuses %s, which ComfyUI’s editor does not open', async (_, model) => {
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    await writeFile(join(folder, 'flux.json'), JSON.stringify(WORKFLOW))
+    const backend = await backendOn(fake.url, [folder])
+    await expect(backend.edit(await requestFor({ model }))).rejects.toThrow('不支持：这个工作流是 API 格式，ComfyUI 打不开')
+    expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
   })
 
   it('says it cannot reach a ComfyUI that is not running', async () => {
@@ -297,13 +571,13 @@ describe('the ComfyUI backend', () => {
 
   it.each([
     ['a checkpoint', () => 'sd_xl_base_1.0.safetensors'],
-    ['an imported workflow', (folder: string) => `workflow:${join(folder, 'flux.json')}`],
+    ['an imported workflow', () => 'workflow:flux.json'],
   ])('describes a request on %s as the workflow it would queue', async (_, model) => {
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
     await writeFile(join(folder, 'flux.json'), JSON.stringify(WORKFLOW))
     fake.play = playsOut(fake, OUTPUT)
     const backend = await backendOn(fake.url, [folder])
-    const request = await requestFor({ model: model(folder), seed: 7, loras: [{ id: 'detail.safetensors', strength: 0.7 }] })
+    const request = await requestFor({ model: model(), seed: 7, loras: [{ id: 'detail.safetensors', strength: 0.7 }] })
     const described = await backend.describe(request)
     await backend.generate(request, job().context)
     expect(described).toEqual({ title: 'ComfyUI 工作流（API 格式）', format: 'comfy-api', body: fake.queued[0]?.graph })
@@ -326,6 +600,19 @@ describe('the ComfyUI backend', () => {
     expect(nodes(graph, 'KSampler')[0]?.inputs).toMatchObject({ denoise: 0.55 })
   })
 
+  it('describes the input pictures by their file names in the folder a run uploads them to', async () => {
+    const backend = await backendOn(fake.url)
+    const [picture, mask] = [await inputPicture(), await inputPicture()]
+    const request = await requestFor({ model: 'sd_xl_base_1.0.safetensors', init: { path: picture, strength: 0.55 }, mask })
+    const graph = (await backend.describe(request)).body as Graph
+    const name = (path: string) => `picreation/${basename(path)}`
+    expect([nodes(graph, 'LoadImage')[0]?.inputs['image'], nodes(graph, 'LoadImageMask')[0]?.inputs['image']]).toEqual([
+      name(picture),
+      name(mask),
+    ])
+    expect(fake.received.some((r) => r.path === '/upload/image')).toBe(false)
+  })
+
   it('fills an imported workflow from the request and keeps what it saved, not its previews', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
     await writeFile(join(folder, 'flux.json'), JSON.stringify(WORKFLOW))
@@ -333,7 +620,7 @@ describe('the ComfyUI backend', () => {
     fake.play = playsOut(fake, { ...OUTPUT, '9': { images: [{ filename: 'saved.png', subfolder: '', type: 'output' }] } })
     const backend = await backendOn(fake.url, [folder])
     const made = await backend.generate(
-      await requestFor({ model: `workflow:${join(folder, 'flux.json')}`, negative: 'text', seed: 5, width: 832, height: 1216 }),
+      await requestFor({ model: 'workflow:flux.json', negative: 'text', seed: 5, width: 832, height: 1216 }),
       job().context,
     )
     const graph = fake.queued[0]!.graph
@@ -499,14 +786,14 @@ describe('the node packs a workflow lacks', () => {
     ),
   }
 
-  /** The backend on its own ComfyUI with `workflow` saved as Video.json, the packs it has, and the workflow's path. */
+  /** The backend on its own ComfyUI with `workflow` saved as Video.json, the packs it has, and the workflow's model id. */
   async function lacking(workflow: unknown, address?: () => string) {
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
     const path = join(folder, 'Video.json')
     await writeFile(path, JSON.stringify(workflow))
     const packs = packsOn({ VHS_VideoCombine: VIDEO })
     const backend = await backendOn(undefined, [folder], ownComfy(packs.nodes, address).managed)
-    return { backend, packs, model: `workflow:${path}` }
+    return { backend, packs, model: 'workflow:Video.json' }
   }
 
   const packItems = (backend: ComfyBackend) => backend.library!.state().items.filter((i) => i.kind === 'node')
@@ -581,7 +868,7 @@ describe('the node packs a workflow lacks', () => {
     const path = join(folder, 'Video.json')
     await writeFile(path, JSON.stringify(API))
     const backend = await backendOn(fake.url, [folder])
-    const model = `workflow:${path}`
+    const model = 'workflow:Video.json'
     expect(backend.catalog().models.find((m) => m.id === model)?.note).toBe(
       `缺少节点：VHS_VideoCombine — 在 ${fake.url} 上的 ComfyUI 中安装`,
     )
@@ -603,6 +890,34 @@ describe('the node packs a workflow lacks', () => {
   })
 })
 
+it('offers the detector files a reviewed pack’s install script downloads once it is installed, each pinned to its SHA-256', async () => {
+  const { nodes } = packsOn()
+  await nodes.add({ source: 'registry', id: 'comfyui-impact-subpack', version: '1.3.6' })
+  const backend = await backendOn(undefined, [], ownComfy(nodes).managed)
+  const items = () => backend.library!.state().items.filter((i) => i.id.startsWith('file:'))
+  const FACE = 'file:ultralytics/bbox/face_yolov8m.pt'
+  expect(items().map(({ id, note, state }) => ({ id, note, state }))).toEqual(
+    [FACE, 'file:ultralytics/bbox/hand_yolov8s.pt', 'file:ultralytics/segm/person_yolov8m-seg.pt'].map((id) => ({
+      id,
+      note: '节点包「comfyui-impact-subpack」需要',
+      state: 'available',
+    })),
+  )
+  backend.library!.download('file:ultralytics/bbox/face_yolov8n.pt')
+  backend.library!.download(FACE)
+  await vi.waitFor(() => expect(enqueued).toHaveLength(1))
+  expect(enqueued[0]).toEqual({
+    urls: ['https://huggingface.co/Bingsu/adetailer/resolve/53cc19de382014514d9d4038601d261a7faa9b7b/face_yolov8m.pt'],
+    name: 'face_yolov8m.pt',
+    sha256: '717923c19b3f4bbf5250b728f1fa6b2cb72a33aed1d236ea9caf0e21ad943e5f',
+    into: 'data',
+    file: 'work/models/ultralytics/bbox/face_yolov8m.pt',
+  })
+  fake.nodes = { ...fake.nodes, UltralyticsDetectorProvider: { input: { required: { model_name: [['bbox/face_yolov8m.pt'], {}] } } } }
+  await backend.refresh()
+  expect(items().map((i) => i.id)).not.toContain(FACE)
+})
+
 describe('a workflow that saves a video', () => {
   const fixture = async (name: string) =>
     JSON.parse(await readFile(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8')) as Graph
@@ -613,7 +928,7 @@ describe('a workflow that saves a video', () => {
     for (const { class_type } of Object.values(graph)) fake.nodes[class_type] ??= {}
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
     await writeFile(join(folder, `${name}.json`), JSON.stringify(graph))
-    return { backend: await backendOn(fake.url, [folder]), model: `workflow:${join(folder, `${name}.json`)}` }
+    return { backend: await backendOn(fake.url, [folder]), model: `workflow:${name}.json` }
   }
   const video = { kind: 'video', duration: 5, fps: 16, width: 832, height: 480 } as const
 
@@ -640,7 +955,7 @@ describe('a workflow that saves a video', () => {
     const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
     await writeFile(join(folder, 'wan-gif.json'), JSON.stringify(graph))
     const backend = await backendOn(fake.url, [folder])
-    expect(backend.catalog().models.map((m) => m.id)).not.toContain(`workflow:${join(folder, 'wan-gif.json')}`)
+    expect(backend.catalog().models.map((m) => m.id)).not.toContain('workflow:wan-gif.json')
     expect(logs).toContainEqual(expect.stringContaining('format 改为 video/h264-mp4 或 video/webm'))
   })
 
@@ -681,13 +996,12 @@ describe('a workflow that saves a video', () => {
 })
 
 describe('the templates ComfyUI serves', () => {
-  const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8')) as unknown
   const TXT2IMG = fixture('editor-txt2img') as { nodes: unknown[] }
   const MODEL = 'template:image_sdxl'
   const FILE = 'file:checkpoints/sd_xl_base_1.0.safetensors'
   const LACKS = '缺少模型文件：sd_xl_base_1.0.safetensors（在「引擎与平台」中下载）'
 
-  /** A ComfyUI serving the txt2img template, one of a paid service, one with subgraphs and an audio one; `checkpoints` it lists. */
+  /** A ComfyUI serving the txt2img template, one of a paid service and an audio one; `checkpoints` it lists. */
   function serving(checkpoints: string[]) {
     const info = fixture('object_info') as Record<string, { input: { required: Record<string, unknown> } }>
     info['CheckpointLoaderSimple']!.input.required['ckpt_name'] = [checkpoints, {}]
@@ -699,25 +1013,57 @@ describe('the templates ComfyUI serves', () => {
           templates: [
             { name: 'image_sdxl', title: 'SDXL 文生图' },
             { name: 'api_flux_pro', title: 'FLUX Pro', openSource: false },
-            { name: 'image_nested', title: '带子图的模板' },
           ],
         },
         { type: 'audio', templates: [{ name: 'audio_ace_step', title: 'ACE-Step 音乐' }] },
       ],
       'image_sdxl.json': TXT2IMG,
-      'image_nested.json': { ...TXT2IMG, definitions: { subgraphs: [{ id: 'inner', nodes: [] }] } },
       'audio_ace_step.json': TXT2IMG,
     }
   }
 
   const fileItems = (backend: ComfyBackend) => backend.library!.state().items.filter((i) => i.id.startsWith('file:'))
 
-  it('offers its picture and video templates as models by their titles, but not those of paid services nor with subgraphs', async () => {
+  it('offers its picture and video templates as models by their titles, but not those of paid services', async () => {
     serving(['SDXL/sd_xl_base_1.0.safetensors'])
     const backend = await backendOn(fake.url)
     const templates = backend.catalog().models.filter((m) => m.id.startsWith('template:'))
     expect(templates).toEqual([{ id: MODEL, name: 'SDXL 文生图', note: 'ComfyUI 模板', tiers: [], capabilities: ['text-to-image'] }])
-    expect(logs).toContain('left out 1 ComfyUI templates (image_nested): 暂不支持带子图的工作流')
+  })
+
+  it('lists what a template lacks on its model, each node pack and each model file', async () => {
+    serving(['v1-5-pruned-emaonly.safetensors'])
+    const video = { id: 99, type: 'VHS_VideoCombine', mode: 0, properties: { cnr_id: 'comfyui-videohelpersuite', ver: '1.7.4' } }
+    fake.templates = { ...fake.templates, 'image_sdxl.json': { ...TXT2IMG, nodes: [...TXT2IMG.nodes, video] } }
+    const backend = await backendOn(fake.url)
+    expect(backend.catalog().models.find((m) => m.id === MODEL)?.lacking).toEqual([
+      '节点包 comfyui-videohelpersuite',
+      '模型文件 sd_xl_base_1.0.safetensors',
+    ])
+  })
+
+  it('offers a template with a subgraph, and runs the nodes inside it', async () => {
+    const info = fixture('editor/object_info') as Record<string, { input: { required: Record<string, unknown[]> } }>
+    // The server has the model files the template names.
+    for (const [type, input, file] of [
+      ['UNETLoader', 'unet_name', 'z_image_turbo_bf16.safetensors'],
+      ['CLIPLoader', 'clip_name', 'qwen_3_4b.safetensors'],
+      ['VAELoader', 'vae_name', 'ae.safetensors'],
+    ])
+      info[type!]!.input.required[input!] = [[file]]
+    fake.nodes = { ...fake.nodes, ...info }
+    fake.templates = {
+      'index.zh.json': [{ type: 'image', templates: [{ name: 'image_z_image_turbo', title: 'Z-Image-Turbo 文生图' }] }],
+      'image_z_image_turbo.json': fixture('editor/image_z_image_turbo'),
+    }
+    fake.play = playsOut(fake, OUTPUT)
+    const backend = await backendOn(fake.url)
+    expect(backend.catalog().models.find((m) => m.id === 'template:image_z_image_turbo')).toMatchObject({
+      name: 'Z-Image-Turbo 文生图',
+      capabilities: ['text-to-image'],
+    })
+    await backend.generate(await requestFor({ model: 'template:image_z_image_turbo', width: 832 }), job().context)
+    expect(fake.queued[0]!.graph['57:13']!.inputs).toEqual({ width: 832, height: 1024, batch_size: 1 })
   })
 
   it('runs a template whose nodes and files ComfyUI has, filled in from the request, with the file as ComfyUI names it', async () => {

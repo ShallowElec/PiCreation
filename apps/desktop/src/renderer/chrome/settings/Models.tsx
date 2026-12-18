@@ -956,6 +956,7 @@ function ModelsTab({ store }: { store: Store }) {
             />
           )}
           {manages && <Folders store={store} disk={page?.page.disk.folders} withFound={!empty} />}
+          {manages && <Held store={store} />}
           {/* The recommended models, which 浏览推荐模型 brings to the top of the window. */}
           <div ref={offeredRef} className="models-offered" data-setting={OFFERED.setting}>
             <Offered store={store} />
@@ -1008,11 +1009,18 @@ const runsThere = (b: BackendInfo['backends'][number]) =>
   b.library?.items.some((i) => i.kind === 'engine' && (i.recommended || i.state === 'installed' || i.state === 'update')) ?? false
 
 /**
- * The model files a backend offers, other than its engine's builds and node packs, which its card holds: none from one
- * that cannot run on its machine, whose models nothing there could run.
+ * Whether item `i` of backend `b`'s library is a model its catalog lists with no file, which the library's list
+ * therefore does not hold, such as a ComfyUI workflow dropped onto the canvas: its row is where it is removed.
  */
-const offeredItems = (b: BackendInfo['backends'][number]) =>
-  runsThere(b) ? (b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node') ?? []) : []
+const heldBy = (b: BackendInfo['backends'][number], models: BackendInfo['models'], i: LibraryItem) =>
+  models.some((m) => m.backend === b.id && m.id === i.id && m.file === undefined && m.fileName === undefined)
+
+/**
+ * The model files a backend offers, other than its engine's builds and node packs, which its card holds, and the
+ * models it holds itself (`Held`): none from one that cannot run on its machine, whose models nothing there could run.
+ */
+const offeredItems = (b: BackendInfo['backends'][number], models: BackendInfo['models']) =>
+  runsThere(b) ? (b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node' && !heldBy(b, models, i)) ?? []) : []
 
 /**
  * An empty library, and the ways in: the models the backends recommend, further down the page; a folder of models
@@ -1020,7 +1028,7 @@ const offeredItems = (b: BackendInfo['backends'][number]) =>
  */
 function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void }) {
   const found = useStore(store, (s) => s.models.found)
-  const offers = useStore(store, (s) => s.backend.backends.some((b) => offeredItems(b).length > 0))
+  const offers = useStore(store, (s) => s.backend.backends.some((b) => offeredItems(b, s.backend.models).length > 0))
   const server = useStore(store, (s) => s.server !== undefined)
   const manages = useContext(Manages)
   if (!manages)
@@ -1550,6 +1558,38 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
 }
 
 /**
+ * The models each backend holds itself, which no file of the library is: removing one deletes it from the backend, and
+ * a card that still uses it shows the model missing.
+ */
+export function Held({ store }: { store: Store }) {
+  const backends = useStore(store, (s) => s.backend.backends)
+  const models = useStore(store, (s) => s.backend.models)
+  return backends.map((b) => {
+    const items = b.library?.items.filter((i) => heldBy(b, models, i)) ?? []
+    return (
+      items.length > 0 && (
+        <Group
+          key={b.id}
+          title={
+            <>
+              引擎保存的模型
+              <Chip>{b.name}</Chip>
+            </>
+          }
+          note={`「${b.name}」自己保存的模型，不在模型文件夹里。移除后，用到它的卡片显示缺少模型。`}
+        >
+          <ul className="library">
+            {items.map((item) => (
+              <LibraryRow key={item.id} item={item} backend={b.id} removes />
+            ))}
+          </ul>
+        </Group>
+      )
+    )
+  })
+}
+
+/**
  * The model files each backend offers to download into the library, whichever runs pictures: its engine builds and
  * node packs are on its card in 引擎与平台. 下载 asks where (OfferedTo) only while a machine can take it too; with this
  * machine alone it starts at once, as its row already says the size, unless this machine's disk has too little room.
@@ -1569,7 +1609,8 @@ export function Offered({ store }: { store: Store }) {
   const on = useStore(store, (s) => s.preferences.remoteMachines)
   const { machines } = useMachines(store, on)
   const remote = on ? (machines?.machines ?? []) : []
-  const offers = backends.map((b) => ({ b, items: offeredItems(b) })).filter(({ items }) => items.length > 0)
+  const models = useStore(store, (s) => s.backend.models)
+  const offers = backends.map((b) => ({ b, items: offeredItems(b, models) })).filter(({ items }) => items.length > 0)
   // 推荐 goes only to the model of the start recommended on the backend's machine, as the first-run map offers it; what
   // a plugin recommends besides, such as the text encoder its model downloads with, is not a way to start.
   const startOf = (b: (typeof backends)[number]) => {

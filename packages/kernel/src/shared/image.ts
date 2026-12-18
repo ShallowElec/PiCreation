@@ -88,7 +88,10 @@ const hex = (digits: number) => z.string().regex(new RegExp(`^[0-9a-f]{${digits}
 /**
  * A model, LoRA or VAE an imported recipe names, with the hashes its file gave to tell which file it is. `alternates`
  * are the model library's ids of the same model in other formats, such as a checkpoint's diffusers folder
- * (`sha256:<folder identity>`): any of them answers for it.
+ * (`sha256:<folder identity>`): any of them answers for it. `backend` marks a model an importer named by the id a
+ * backend lists it by (`ImportedSettings.model`), which `name` is, while that backend does not list it: what it lacks
+ * is set up in the 引擎与平台, such as the engine itself or a workflow's node packs, and is never a file to download.
+ * `title` is what such a model goes by on the page, such as its workflow's file name, since `name` is an id.
  */
 export const modelRefSchema = z.object({
   kind: z.enum(['model', 'lora', 'vae']),
@@ -100,6 +103,8 @@ export const modelRefSchema = z.object({
   family: z.string().optional(),
   strength: z.number().optional(),
   alternates: z.array(z.string()).optional(),
+  backend: z.string().optional(),
+  title: z.string().optional(),
 }) satisfies z.ZodType<ModelRef>
 export type RecipeRef = z.infer<typeof modelRefSchema>
 
@@ -151,6 +156,11 @@ export const recipeSchema = z.object({
    * plugin is off or missing, so turning it on again finds them.
    */
   plugins: z.record(z.string(), z.record(z.string(), z.json())).optional(),
+  /**
+   * Of the values in `plugins` set for a model's own fields (`ModelChoice.fields`), the model and the field's title each
+   * was set for, by plugin id and field id: a value whose field that model has since dropped is named by it (modelFields.ts).
+   */
+  modelFields: z.record(z.string(), z.record(z.string(), z.object({ model: z.string(), title: z.string() }))).optional(),
 })
 export type Recipe = z.infer<typeof recipeSchema>
 
@@ -181,6 +191,7 @@ export const RECIPE_TITLES = {
   },
   refs: '缺少的模型',
   plugins: '插件参数',
+  modelFields: '模型参数',
 } satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
 
 /**
@@ -648,9 +659,13 @@ export function defaultRecipe(
 /** Whether a backend can run now: it is ready and has every credential it needs, and its platform did not refuse the key. */
 const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean => b.ready && !b.missing && b.key?.state !== 'invalid'
 
-/** The models of `info` that can run now: the backend that runs each can. */
-export const runnableModels = <M extends { backend: string }>(info: { models: M[] } & Pick<BackendInfo, 'backends'>): M[] =>
-  info.models.filter((m) => info.backends.some((b) => b.id === m.backend && canRun(b)))
+/**
+ * The models of `info` that can run now: the backend that runs each can, and lists nothing the model still lacks
+ * (`ModelChoice.lacking`), such as a workflow's node pack.
+ */
+export const runnableModels = <M extends { backend: string; lacking?: readonly string[] }>(
+  info: { models: M[] } & Pick<BackendInfo, 'backends'>,
+): M[] => info.models.filter((m) => !m.lacking?.length && info.backends.some((b) => b.id === m.backend && canRun(b)))
 
 /** The model a new video starts with, wherever one is started: the first that makes videos and can run now; undefined when none can. */
 export const videoModel = (info: BackendInfo): string | undefined => runnableModels(info).find((m) => canMake(info, m.id, 'video'))?.id

@@ -126,6 +126,7 @@ export const BLOCKED = {
   unsupported: '不支持',
   room: '空间不足',
   unset: '待设置',
+  localOnly: '仅本机',
 } as const
 
 type Blocked = keyof typeof BLOCKED
@@ -162,7 +163,8 @@ export const StateBadge = ({ state, why, icon }: { state: Blocked; why: string; 
  * `unsupported`, this machine cannot run it, `uninstalled`, what it needs is not installed, `stopped`, that is not
  * running, `key`, a platform it needs has no key, `invalidKey`, it refused the key, and `disconnected`, that platform
  * was not reached, each saying why in `why`, `room`, the disk it would go on has too little room left, `why` saying
- * how much is missing, and `unset`, what it runs lacks a setting it needs, which `why` names.
+ * how much is missing, `unset`, what it runs lacks a setting it needs, which `why` names, and `localOnly`, it opens a
+ * page only the machine it is on reaches, such as an engine's on a server, which `why` names.
  */
 export type UnavailableReason =
   | 'desktop'
@@ -179,6 +181,7 @@ export type UnavailableReason =
   | 'disconnected'
   | 'room'
   | 'unset'
+  | 'localOnly'
 
 /**
  * Whether the page is on a server (`session().server`), whose machine its administrator manages; elsewhere the machine
@@ -205,6 +208,7 @@ const UNAVAILABLE: Record<
   disconnected: { marked: () => ({ state: 'disconnected' }), Badge: Unlink },
   room: { marked: () => ({ state: 'room' }), Badge: Download },
   unset: { marked: () => ({ state: 'unset' }), Badge: Settings },
+  localOnly: { marked: () => ({ state: 'localOnly' }), Badge: Machine },
 }
 
 /**

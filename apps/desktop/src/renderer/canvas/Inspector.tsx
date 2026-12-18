@@ -30,6 +30,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { readText } from '@picreation/kernel/shared/text'
+import { currentValues, fieldPatch, fieldsProblem, listedModel, type FieldValue } from '@picreation/kernel/shared/modelFields'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import type { ModelPick } from '../actions'
@@ -64,7 +65,7 @@ import { differences, diffLine } from './differences'
 import { StepInspector, StepList } from './EditLayer'
 import { useFailure, useRunStep } from './hooks/useCheck'
 import type { FocusCard } from './focus'
-import { pluginFields, PluginFieldRows } from './PluginRecipeFields'
+import { pluginFields, PluginFieldRows, type PluginFields } from './PluginRecipeFields'
 import { SectionBody, useDetailBodies, useDetailSections } from './RecipeDetails'
 import type { CardTiers } from './lod'
 import { ModelMenu, placeName, recipeRows, runBlocker } from './ModelPicker'
@@ -394,7 +395,26 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
 }
 
 /**
- * The sections of a picture's recipe: 提示词, 模型设置, 输入, 采样, LoRA, 输出, 对比与网格, then the plugins' fields. `bodies`
+ * The section of the fields of `recipe`'s model's own (`ModelChoice.fields`), under the model's name, with their values
+ * in the recipe and why those do not fit them; none while the model has none, or no backend lists it. The values set
+ * for another model's fields stay in the recipe unseen, for when it goes back to that model, and a field of this one
+ * that shares an id with one of those shows its default (`currentValues`).
+ */
+function modelFieldsOf(backend: BackendInfo, recipe: Recipe): PluginFields | null {
+  const listed = listedModel(backend, recipe.model)
+  const own = listed?.model.fields
+  if (!listed || !own?.length) return null
+  const { model, plugin } = listed
+  const values = currentValues(recipe)?.[plugin] ?? {}
+  // A field's own title is what its control is labelled by; the model's is the one the author gave it.
+  const fields = own.map(({ id, title, field, group }) => ({ id, field: { ...field, title }, ...(group === undefined ? {} : { group }) }))
+  const problem = fieldsProblem(model, values)
+  return { plugin, name: model.name, fields, values, ...(problem ? { problem } : {}) }
+}
+
+/**
+ * The sections of a picture's recipe: 提示词, 模型设置, 输入, 采样, LoRA, 输出, the model's own fields under its name, 对比与网格,
+ * then the plugins' fields. `bodies`
  * are its detail cards' settings by layer (useDetailBodies); `go` runs it, as Enter in its description does, on a page
  * that may run.
  */
@@ -439,6 +459,11 @@ function RecipeSections({
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   const model = backend.models.find((m) => m.id === recipe.model)
   const offers = offersFor(backend, recipe.model)
+  const fields = modelFieldsOf(backend, recipe)
+  const setField = (id: string, value: FieldValue) => {
+    const field = fields?.fields.find((f) => f.id === id)
+    if (fields && field) set(fieldPatch(recipe, fields.plugin, recipe.model, { id, title: field.field.title }, value))
+  }
   const outputs = outputsOf(backend, recipe)
   const roles = inputEdges(doc, id).map((e) => e.role)
   // A text that gives the picture its description takes the place of its own, which stays under it.
@@ -551,6 +576,11 @@ function RecipeSections({
             </Chip>,
           )}
       </Section>
+      {fields && (
+        <Section store={store} name={fields.name} locked={locked}>
+          <PluginFieldRows group={fields} set={setField} />
+        </Section>
+      )}
       <Section store={store} name="对比与网格" locked={locked}>
         {field(
           '对比',

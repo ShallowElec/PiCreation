@@ -16,6 +16,7 @@ export type {
   Made,
   MediaKind,
   ModelChoice,
+  ModelField,
   Output,
   PluginFix,
   Price,
@@ -43,6 +44,7 @@ export type { ImportedRecipe, ImportedSettings, Importer, ModelRef } from './con
 export { defineKind, type KindDef } from './contributions/kind'
 export { mirrorsFileSchema, urlTemplate, type Mirror, type MirrorsFile, type Upstream, type UrlTemplate } from './contributions/mirrors'
 export type { ModelFamily } from './contributions/modelFamilies'
+export { recipeFieldProblem } from './contributions/recipeFields'
 export { settingValueSchema } from './contributions/settings'
 export { isSectionIcon, SECTION_ICONS, type SectionIcon } from './contributions/settingsSections'
 export { readSite, type Site, type SiteCondition, type SiteLookup, type SitePage } from './contributions/sites'

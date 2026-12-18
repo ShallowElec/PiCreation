@@ -12,7 +12,7 @@ import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { placeAt } from '../../places/places'
 import type { PlatformState } from './Engine'
-import { DownloadTo, draggedOf, FacetColumn, familyNames, ModelLine, Models, ModelTile, OFFERED, Offered } from './Models'
+import { DownloadTo, draggedOf, FacetColumn, familyNames, Held, ModelLine, Models, ModelTile, OFFERED, Offered } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, an open menu listens to it for Escape, and `act` warns unless
@@ -450,12 +450,15 @@ const backend = (id: string, model: string) => {
   return { id, name: id, plugin: id, ready: true, offers: {}, library }
 }
 
-/** The page's state with the backends `backends` and, with remote machines on, the machines `machines`. */
-const offering = (backends: unknown[], machines: MachineInfo[] = []) => {
+/**
+ * The page's state with the backends `backends`, whose catalogs list `models`, and, with remote machines on, the
+ * machines `machines`.
+ */
+const offering = (backends: unknown[], machines: MachineInfo[] = [], models: unknown[] = []) => {
   const store = new Store(
     {
       runs: [],
-      backend: { backends },
+      backend: { backends, models },
       envs: [],
       preferences: { remoteMachines: machines.length > 0 },
       principal: { scopes: ['view', 'own', 'admin'] },
@@ -475,6 +478,23 @@ it('offers the model files of every backend, and with no machine to take one, �
   expect(shown.text()).not.toContain('Wan 2.2 引擎')
   await shown.click('下载')
   expect(call).toHaveBeenCalledExactlyOnceWith('download', ['Wan 2.2'], 'comfyui')
+})
+
+it('a model a backend holds itself is listed apart from 可下载, and 移除 deletes it from that backend', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 100e9, total: 500e9 })
+  const b = backend('comfyui', 'Wan 2.2')
+  b.library.items.push({ id: 'workflow:abc', kind: 'model', name: 'Lighthouse', note: '拖入的工作流', state: 'installed' })
+  const store = offering(
+    [b],
+    [],
+    [{ id: 'workflow:abc', name: 'Lighthouse', backend: 'comfyui', tiers: [], capabilities: ['text-to-image'] }],
+  )
+  expect(mount(<Offered store={store} />).text()).not.toContain('Lighthouse')
+  const held = mount(<Held store={store} />)
+  expect(held.text()).toContain('Lighthouse')
+  await held.click('移除')
+  expect(call).toHaveBeenCalledExactlyOnceWith('remove', ['workflow:abc'], 'comfyui')
 })
 
 it('with no machine to take one, 下载 on a model larger than this disk’s free room is greyed and says how much is missing', async () => {

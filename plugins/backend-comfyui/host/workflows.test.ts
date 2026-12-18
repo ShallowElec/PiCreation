@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { capabilitiesOf, fill, type Asked, type Graph } from './workflows.ts'
+import { capabilitiesOf, fill, usesOf, type Asked, type Graph } from './workflows.ts'
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8')) as Graph
 const WAN_T2V = fixture('wan-t2v')
@@ -84,5 +84,12 @@ describe('a workflow in API format', () => {
   it('puts the first and last frames into the LoadImage nodes that feed the start and end images', () => {
     const graph = fill(WAN_FLF2V, asked(), { first: 'picreation/first.png', last: 'picreation/last.png' })
     expect([graph['72']?.inputs['image'], graph['52']?.inputs['image']]).toEqual(['picreation/first.png', 'picreation/last.png'])
+  })
+})
+
+describe('a workflow as ComfyUI’s editor saves it', () => {
+  it('a workflow using Set and Get does not ask for the KJNodes pack', () => {
+    const editor = fixture('editor-setget') as unknown
+    expect(usesOf(editor)?.map((use) => use.type)).toEqual(usesOf(fixture('editor-txt2img'))?.map((use) => use.type))
   })
 })

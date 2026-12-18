@@ -7,7 +7,7 @@
  * after, even while a picture for the answer was being drawn.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { Cost, Price } from '@picreation/plugin-api'
+import type { Cost, ModelField, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendInfo, RunState } from '../shared/api'
 import { readFrame, type Box } from '../shared/frame'
@@ -455,6 +455,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         const run = runRecipe(doc, item, p.recipe)
         const { refs, ...recipe } = run
         lines.push(`Recipe: ${JSON.stringify(refs.length ? run : recipe)}`)
+        const own = options.backends(ctx.account ?? OWNER).models.find((m) => m.id === run.model)?.fields
+        if (own?.length) lines.push(`Its model's own fields, which edit_recipes sets by id in fields: ${own.map(fieldText).join('; ')}.`)
         const from = promptFrom(doc, item, handles)
         if (from) lines.push(`Its prompt comes${from}, which edit_texts changes; edit_recipes cannot.`)
       } else lines.push('Imported: it has no recipe and is never run.')
@@ -576,6 +578,19 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       return { text: lines.join('\n') }
     },
   })
+}
+
+/** A model's own field as inspect_item lists it: its id, its title and what it takes. */
+function fieldText({ id, title, field: f }: ModelField): string {
+  const takes =
+    f.type === 'choice'
+      ? `one of ${f.options.map((o) => o.value).join(', ')}`
+      : f.type === 'number'
+        ? `${f.integer ? 'an integer' : 'a number'}${f.min === undefined ? '' : ` from ${f.min}`}${f.max === undefined ? '' : ` up to ${f.max}`}`
+        : f.type === 'boolean'
+          ? 'true or false'
+          : 'text'
+  return `${id} 「${excerpt(title, 40)}」 ${takes}`
 }
 
 /** Where a model several backends offer runs, as said on the line of its entry of `backend`. */

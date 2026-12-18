@@ -1,9 +1,9 @@
 /**
- * Calls on the open project's files: bringing pictures in, and moving the files nothing uses to its trash and back.
+ * Calls on the open project's files: bringing pictures and workflows in, and moving the files nothing uses to its trash and back.
  * Uploaded bytes are not a call: they are `POST /assets`.
  */
 import { z } from 'zod'
-import type { PictureInfo } from '../api'
+import type { FoundRecipe, PictureInfo } from '../api'
 import { ASSET_ID } from '../image'
 import { call, type CallTable } from '../rpc'
 
@@ -18,6 +18,12 @@ export const assetsCalls = {
   importUrl: call('edit', z.string()).returns<string>(),
   /** The size of a stored picture and the recipe its file carries. */
   pictureInfo: call('view', z.string()).returns<PictureInfo>(),
+  /**
+   * The recipe a JSON file brought in without a picture carries, such as a workflow, read by the importers for
+   * `application/json` from its text under the name `name` it came with; null when none reads one. Its importer may
+   * keep the file, as a workflow becomes a model of its plugin's, hence an edit.
+   */
+  jsonRecipe: call('edit', z.string().max(1000), z.string()).returns<FoundRecipe | null>(),
   /**
    * Copies the pictures of `assets` this project lacks from another of the caller's projects, as when they are pasted
    * from one; returns the ids found in none.

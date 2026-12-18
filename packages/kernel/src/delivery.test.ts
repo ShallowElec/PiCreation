@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { ModelEntry } from '@picreation/plugin-api'
+import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import sharp, { type Sharp } from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { extract } from './extract'
@@ -20,14 +20,48 @@ let kernel: Kernel
 let backend: BackendInfo
 
 /**
- * The built-in formats, which write the recipe into files, the fake backend, which makes pictures to store, and a step
- * whose settings name a model.
+ * A backend that describes what it ran as ComfyUI does, naming its input picture and a model by their paths, and fails
+ * to for a picture whose prompt asks it to. Its model makes nothing, so no recipe here picks it by default.
+ */
+const FLOWS = `export function activate(context) {
+  context.backends.register({
+    id: 'flows',
+    catalog: () => ({ ready: true, models: [{ id: 'flux', name: 'Flux', tiers: ['high'] }], capabilities: [],
+      vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+    onCatalog: () => () => {},
+    generate: async () => { throw new Error('不出图') },
+    describe: async (r) => {
+      if (r.prompt === '描述失败') throw new Error('找不到这个工作流')
+      return { title: 'ComfyUI 工作流（API 格式）', format: 'comfy-api', body: {
+        '3': { class_type: 'KSampler', inputs: { seed: r.seed, text: r.prompt } },
+        '4': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: '/home/zoe7/models/flux.safetensors' } },
+        '10': { class_type: 'LoadImage', inputs: { image: r.init.path } },
+      } }
+    },
+  })
+}`
+
+/**
+ * The built-in formats, which write the recipe into files, the fake backend, which makes pictures to store, a step
+ * whose settings name a model, and the backend above.
  */
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-delivery-'))
   await mkdir(join(dir, 'plugins'))
   for (const plugin of ['formats-basic', 'fake-backend', 'step-background'])
     await symlink(fileURLToPath(new URL(`../../../plugins/${plugin}`, import.meta.url)), join(dir, 'plugins', plugin))
+  const flows = {
+    schemaVersion: 2,
+    id: 'test.flows',
+    version: '0.1.0',
+    name: 'Flows',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id: 'flows', name: 'Flows' }] },
+  }
+  await mkdir(join(dir, 'plugins', 'flows'))
+  await writeFile(join(dir, 'plugins', 'flows', 'manifest.json'), JSON.stringify(flows))
+  await writeFile(join(dir, 'plugins', 'flows', 'host.mjs'), FLOWS)
   kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
@@ -38,7 +72,10 @@ beforeAll(async () => {
   const formats = new Promise<void>((resolve) =>
     kernel.on('plugins', ({ plugins }) => plugins.some((p) => p.id === 'picreation.formats-basic' && p.state === 'active') && resolve()),
   )
-  const ready = new Promise<BackendInfo>((resolve) => kernel.on('backend', (b) => b.backends.some((x) => x.ready) && resolve(b)))
+  // The fake backend's: the recipes here default to its model, and the other backend makes nothing.
+  const ready = new Promise<BackendInfo>((resolve) =>
+    kernel.on('backend', (b) => b.backends.some((x) => x.id === 'fake' && x.ready) && resolve(b)),
+  )
   ;[backend] = await Promise.all([ready, formats])
 })
 
@@ -166,6 +203,80 @@ describe('exporting pictures', () => {
     await download?.send(async (chunk) => void chunks.push(chunk))
     expect([download?.name, download?.type]).toEqual(['灯塔.jpg', 'image/jpeg'])
     expect((await sharp(Buffer.concat(chunks)).metadata()).format).toBe('jpeg')
+  })
+})
+
+describe('a picture made by a backend that describes what it ran', () => {
+  /** A picture made by `backend` from another picture, with seed 4242 where its recipe leaves the seed to each run. */
+  async function madeBy(backend: string, prompt = '雾中灯塔'): Promise<string> {
+    const source = await picture('参考', null)
+    const input = readImage((await kernel.session()).document.nodes[source])?.results[0]?.asset ?? ''
+    const made: Recipe = { ...recipe(prompt, 0), model: 'flux', seed: null }
+    const png = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#2a4' } })
+      .png()
+      .toBuffer()
+    const asset = await kernel.importImage(new Uint8Array(png))
+    const provenance = { app: '1.0.0', backend: { id: backend, plugin: 'test.flows', version: '0.1.0' }, models: [] }
+    const params: ImageParams = {
+      name: '塔',
+      recipe: made,
+      results: [
+        {
+          asset,
+          width: 64,
+          height: 48,
+          made: { recipe: made, inputs: [{ role: 'init', node: source, asset: input }], seed: 4242, provenance },
+        },
+      ],
+      current: 0,
+      size: 260,
+      steps: [],
+      outputs: {},
+    }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    return (outcome.result as { id: string }).id
+  }
+
+  /** The text chunks of `id` exported as a PNG with its recipe, and the file. */
+  async function exported(id: string): Promise<{ text: Record<string, string>; file: string }> {
+    const out = await folder()
+    await kernel.exportPictures(options([id], { metadata: true }), out, 'job')
+    const file = join(out, (await readdir(out))[0] ?? '')
+    const { comments = [] } = await sharp(file).metadata()
+    return { text: Object.fromEntries(comments.map((c) => [c.keyword, c.text])), file }
+  }
+
+  const graphOf = (text: Record<string, string>) =>
+    JSON.parse(text['prompt'] ?? 'null') as Record<string, { inputs: Record<string, unknown> }>
+
+  it('a PNG exported from a ComfyUI run carries the graph with the seed it used', async () => {
+    const { text } = await exported(await madeBy('flows'))
+    expect(graphOf(text)['3']?.inputs).toEqual({ seed: 4242, text: '雾中灯塔' })
+  })
+
+  it('the exported graph holds no absolute path', async () => {
+    const { text } = await exported(await madeBy('flows'))
+    expect(text['prompt']).not.toContain(dir)
+    expect(text['prompt']).not.toContain('zoe7')
+    expect(graphOf(text)['4']?.inputs['ckpt_name']).toBe('flux.safetensors')
+    expect(graphOf(text)['10']?.inputs['image']).toMatch(/^[^/\\]+\.png$/)
+  })
+
+  it('a PNG from another backend carries no ComfyUI prompt', async () => {
+    const { text } = await exported(await madeBy('fake'))
+    expect([text['prompt'], JSON.parse(text['picreation'] ?? '{}').name]).toEqual([undefined, '塔'])
+  })
+
+  it('a failing describe still exports the picture', async () => {
+    const { text } = await exported(await madeBy('flows', '描述失败'))
+    expect([text['prompt'], JSON.parse(text['picreation'] ?? '{}').recipe.prompt]).toEqual([undefined, '描述失败'])
+  })
+
+  it('a PNG carrying ComfyUI’s graph imports with the recipe PiCreation wrote', async () => {
+    const { file } = await exported(await madeBy('flows'))
+    const asset = await kernel.importImage(new Uint8Array(await readFile(file)))
+    expect(await kernel.pictureInfo(asset)).toMatchObject({ importer: 'PiCreation 生成参数', recipe: { prompt: '雾中灯塔' } })
   })
 })
 

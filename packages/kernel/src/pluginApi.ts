@@ -337,10 +337,10 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       },
     },
     'backends.catalog': {
-      args: z.tuple([z.string(), report<BackendCatalog>()]),
-      run: ({ id }, [backend, catalog]) => {
+      args: z.tuple([z.string(), report<BackendCatalog>(), z.boolean().optional()]),
+      run: ({ id }, [backend, catalog, edits]) => {
         declared(id, backend)
-        s.backends.catalog(backend, catalog)
+        s.backends.catalog(backend, catalog, edits === true)
       },
     },
     'backends.library': {

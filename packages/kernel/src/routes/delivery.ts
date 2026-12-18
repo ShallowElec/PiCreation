@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { OWNER } from '../auth'
-import { contactSheet, exportFile, exportToFolder, exportZip, freeName, resolvePictures, type Picture } from '../delivery'
+import { accountOf, OWNER } from '../auth'
+import { contactSheet, exportFile, exportToFolder, exportZip, freeName, resolvePictures, type MadeRecord, type Picture } from '../delivery'
 import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
@@ -47,19 +47,37 @@ export class PreparedDownloads {
 }
 
 export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof deliveryCalls> {
-  const { current, backends, library, shares, emit, formats, steps } = parts
+  const { current, backends, library, shares, emit, formats, steps, logs } = parts
   const embed = formats.embed.bind(formats)
 
-  /** The pictures picked, resolved in the open project. */
-  async function picturesOf(picks: PicturePick[]): Promise<Picture[]> {
+  /**
+   * The pictures picked, resolved in the open project. With `describedFor`, the account exporting them with their
+   * recipe, each also gets what its backend ran for it.
+   */
+  async function picturesOf(picks: PicturePick[], describedFor?: string): Promise<Picture[]> {
     const s = current()
+    const assetPath = (a: string) => s.project.assetPath(a)
+    // A picture whose backend fails to describe what it ran still exports, with its recipe as before; the log says why.
+    const describe = async (made: MadeRecord, node: string) => {
+      if (!made.provenance) return null
+      const job = { node, recipe: made.recipe, inputs: made.inputs, ...(describedFor ? { account: describedFor } : {}) }
+      return backends.described(job, made.seed, made.provenance.backend.id, assetPath).catch((error: unknown) => {
+        logs.add(
+          'kernel',
+          'warn',
+          `exported a picture without what its backend ran: ${error instanceof Error ? error.message : String(error)}`,
+        )
+        return null
+      })
+    }
     const found = await resolvePictures(
       s.bus.document,
       picks,
-      (a) => s.project.assetPath(a),
+      assetPath,
       // Which models there are is the same for everyone; whose choices order them does not matter here.
       (recipe) => modelTitle(backends.info(OWNER).models, library.list(), recipe),
       (kind) => steps.contribution(kind),
+      describedFor === undefined ? undefined : describe,
     )
     if (found.length === 0) throw new KernelError('refused', '所选图片都还没有结果')
     return found
@@ -68,7 +86,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
   return {
     async exportPictures(options, given, job, ctx) {
       const folder = await jailed(ctx.principal, given)
-      const pictures = await picturesOf(options.pictures)
+      const pictures = await picturesOf(options.pictures, options.metadata ? accountOf(ctx.principal) : undefined)
       const total = pictures.length
       return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }), embed)
     },
@@ -80,17 +98,18 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       await writeFile(join(dir, name), sheet, { flag: 'wx' })
       return { files: 1, bytes: sheet.length, folder: dir }
     },
-    async prepareDownload(kind, options) {
+    async prepareDownload(kind, options, ctx) {
       const stamp = day(new Date())
       let download: Download
       // Each kind has its own options: an export's have `naming`, a sheet's `columns`.
+      const describedFor = 'naming' in options && options.metadata ? accountOf(ctx.principal) : undefined
       if (kind === 'file' && 'naming' in options) {
-        const [picture, ...others] = await picturesOf(options.pictures)
+        const [picture, ...others] = await picturesOf(options.pictures, describedFor)
         if (!picture || others.length) throw new KernelError('invalid', 'a file download is of one picture')
         const file = exportFile(picture, options, embed)
         download = { name: file.name, type: file.type, send: async (write) => write(await file.bytes()) }
       } else if (kind === 'zip' && 'naming' in options) {
-        const pictures = await picturesOf(options.pictures)
+        const pictures = await picturesOf(options.pictures, describedFor)
         download = {
           name: `${current().project.name} ${stamp}.zip`,
           type: 'application/zip',

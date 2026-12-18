@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { explainIssues } from '../issues'
 import { fieldTypes } from './fields'
 import { byId, defineKind, localId, uniqueIds } from './kind'
 
@@ -17,6 +18,17 @@ const recipeField = z.discriminatedUnion('type', [fieldTypes.text, fieldTypes.nu
     return `${named}的类型 ${String(type)} 不能作为参数字段，只能是 ${kinds.join('、')}`
   },
 })
+
+export type RecipeField = z.infer<typeof recipeField>
+
+/**
+ * Why `field` cannot be a recipe's, in the app's words (`explainIssues`); undefined when it can. For a field that comes
+ * from outside a manifest, as a model's own fields come in its backend's catalog.
+ */
+export function recipeFieldProblem(field: unknown): string | undefined {
+  const parsed = recipeField.safeParse(field)
+  return parsed.success ? undefined : explainIssues(parsed.error)
+}
 
 /** More fields on the recipe bar, after the app's own, in `order`. */
 export const recipeFields = defineKind({

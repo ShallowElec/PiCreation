@@ -1,0 +1,14 @@
+{
+  "comfyui": "v0.45.0",
+  "comfyuiArchiveSha256": "408670ede5da641b30a2b3f1e39e5b84d75c12357e75695416a6e6cc5bcbc4bb",
+  "frontend": "comfyui-frontend-package 1.58.5 (GET /system_stats required_frontend_version and installed)",
+  "workflowTemplates": "comfyui-workflow-templates 0.11.105 (comfyui_workflow_templates_json 0.1.131, MIT, Comfy-Org/workflow_templates)",
+  "capturedOn": "2026-12-18",
+  "capture": "ComfyUI --cpu --disable-all-custom-nodes, Chrome in an agent-ws desktop: template opened from the templates browser, then Menu > File > Export (API); the page's output is stored unmodified apart from pretty-printing. object_info.json is GET /object_info from the same server, cut to the classes the templates use.",
+  "templates": {
+    "image_z_image_turbo": "editor schema 0.4, one subgraph",
+    "video_wan2_2_14B_i2v": "editor schema 0.4, one subgraph",
+    "template_qwen_multiangle.app": "editor schema 0.4, one subgraph (App mode); title in the page is template_qwen_multiangle",
+    "image_netayume_lumina_t2i": "editor schema 0.4, nested subgraphs (execution ids with two colons); the substitute for the nested-subgraph template"
+  }
+}

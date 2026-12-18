@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -11,6 +12,11 @@ const sh = promisify(execFile)
 const COMMIT = 'a'.repeat(40)
 const VIDEO = { source: 'registry', id: 'comfyui-videohelpersuite', version: '1.7.9' } as const
 const OTHER = { source: 'registry', id: 'comfyui-kjnodes', version: '1.1.0' } as const
+const FRAMES = { source: 'registry', id: 'comfyui-frame-interpolation', version: '1.0.11' } as const
+/** Frame Interpolation's install.py at the version reviewed (MIT, Fannovel16; its licence is beside it). */
+const FRAMES_SCRIPT = readFileSync(new URL('../test/fixtures/frame-interpolation/install.py', import.meta.url), 'utf8')
+/** What that script installs from requirements-no-cupy.txt. */
+const FRAMES_REQUIREMENTS = ['torch', 'numpy', 'einops', 'opencv-contrib-python', 'kornia', 'scipy', 'Pillow', 'torchvision', 'tqdm']
 /** Where the fake Registry says a pack's archive is. */
 const urlOf = (id: string, version: string) => `https://cdn.comfy.org/${id}/${version}/node.zip`
 
@@ -35,13 +41,22 @@ async function archive(files: Record<string, string>, top?: string): Promise<str
 
 /**
  * Node packs on a fake Registry and network, which serve the archive `served` has for each URL; `dropped` names derived
- * environments the kernel no longer has until they are derived again.
+ * environments the kernel no longer has until they are derived again. `cuda` is the CUDA version the PyTorch of
+ * ComfyUI's environment says it is built for, null for a CPU build.
  */
-function setup(options: { github?: boolean; conflict?: string } = {}) {
+function setup(options: { github?: boolean; conflict?: string; cuda?: string | null } = {}) {
   const served = new Map<string, string>()
   const derived: { name: string; requirements: string[]; keep?: string[] }[] = []
   const dropped = new Set<string>()
   const data = join(dir, 'data')
+  const python = (id: string) => join(dir, 'envs', id, 'bin', 'python')
+  const torch = join(dir, 'envs', 'comfyui', 'lib', 'python3.12', 'site-packages', 'torch')
+  /** Writes the CUDA version of ComfyUI's PyTorch, as a replaced environment would. */
+  const cuda = async (version: string | null) => {
+    await mkdir(torch, { recursive: true })
+    await writeFile(join(torch, 'version.py'), `cuda: Optional[str] = ${version === null ? 'None' : `'${version}'`}\n`)
+  }
+  const written = options.cuda !== undefined && cuda(options.cuda)
   const services: NodeServices = {
     dataDir: data,
     log: () => {},
@@ -52,7 +67,8 @@ function setup(options: { github?: boolean; conflict?: string } = {}) {
     python: {
       ready: async (id) => {
         if (dropped.has(id)) throw new Error(`未安装运行环境：${id}`)
-        return `/envs/${id}/bin/python`
+        await written
+        return python(id)
       },
       install: async () => {},
       derive: async (base, extra) => {
@@ -84,7 +100,7 @@ function setup(options: { github?: boolean; conflict?: string } = {}) {
     () => ({ tag: 'v0.45.0', requirements: [] }),
     () => undefined,
   )
-  return { nodes, served, derived, dropped, lock, root: join(data, 'comfyui', 'nodes') }
+  return { nodes, served, derived, dropped, lock, python, cuda, root: join(data, 'comfyui', 'nodes') }
 }
 
 it('adds a Registry pack at its version, recording its archive’s SHA-256 and requirements, and derives their environment', async () => {
@@ -127,7 +143,11 @@ it.each([
 })
 
 it.each([
-  ['an install script of its own', { 'install.py': 'import subprocess' }, 'PiCreation 不运行安装脚本'],
+  [
+    'an install script of its own',
+    { 'install.py': 'import subprocess' },
+    `不支持：${VIDEO.id} 需要运行安装脚本，PiCreation 不运行安装脚本`,
+  ],
   ['a requirement from git', { 'requirements.txt': 'git+https://github.com/o/r.git' }, '无法按校验值锁定'],
   ['a requirement from a URL', { 'requirements.txt': 'pkg @ https://example.com/pkg-1.0-py3-none-any.whl' }, '无法按校验值锁定'],
   ['an editable requirement', { 'requirements.txt': '-e ./vendor/pkg' }, '无法按校验值锁定'],
@@ -190,12 +210,54 @@ it('goes back to the profile a set of packs had when a removed pack is added aga
 })
 
 it('derives the packs’ environment again before giving its Python when the kernel has dropped it', async () => {
-  const { nodes, served, derived, dropped } = setup()
+  const { nodes, served, derived, dropped, python } = setup()
   served.set(urlOf(VIDEO.id, VIDEO.version), await archive({ 'requirements.txt': 'imageio' }))
   await nodes.add(VIDEO)
   dropped.add(nodes.env())
-  expect(await nodes.python()).toBe(`/envs/${nodes.env()}/bin/python`)
+  expect(await nodes.python()).toBe(python(nodes.env()))
   expect(derived.map((d) => d.name)).toEqual([nodes.state().profile, nodes.state().profile])
+})
+
+it('installs a listed pack with install.py by its declared steps and never runs install.py', async () => {
+  const { nodes, served, derived, lock } = setup({ cuda: null })
+  served.set(urlOf(FRAMES.id, FRAMES.version), await archive({ 'install.py': FRAMES_SCRIPT, 'requirements.txt': 'einops' }))
+  await nodes.add(FRAMES)
+  expect((await lock()).packs).toMatchObject([
+    { id: FRAMES.id, requirements: ['einops', ...FRAMES_REQUIREMENTS.filter((r) => r !== 'einops')] },
+  ])
+  expect(derived.map((d) => d.requirements)).toEqual([(await lock()).packs[0]!.requirements])
+  // The script is unpacked with the pack, as it came, and nothing in the services can run it.
+  expect(await readFile(join(nodes.folder(), FRAMES.id, 'install.py'), 'utf8')).toBe(FRAMES_SCRIPT)
+})
+
+it.each([
+  ['12.8', ['cupy-cuda12x']],
+  ['13.0', ['cupy-cuda13x']],
+  [null, []],
+])('gives Frame Interpolation the CuPy build of the CUDA the environment’s PyTorch is built for (%s)', async (cuda, cupy) => {
+  const { nodes, served, derived } = setup({ cuda })
+  served.set(urlOf(FRAMES.id, FRAMES.version), await archive({ 'install.py': FRAMES_SCRIPT }))
+  await nodes.add(FRAMES)
+  expect(derived.at(-1)!.requirements).toEqual([...FRAMES_REQUIREMENTS, ...cupy])
+})
+
+it('gives Frame Interpolation the CuPy build of the CUDA of a replaced ComfyUI environment when it derives the packs’ again', async () => {
+  const { nodes, served, derived, dropped, cuda } = setup({ cuda: '12.8' })
+  served.set(urlOf(FRAMES.id, FRAMES.version), await archive({ 'install.py': FRAMES_SCRIPT }))
+  await nodes.add(FRAMES)
+  await cuda('13.0')
+  dropped.add(nodes.env())
+  await nodes.python()
+  expect(derived.at(-1)!.requirements).toEqual([...FRAMES_REQUIREMENTS, 'cupy-cuda13x'])
+})
+
+it('refuses a listed pack whose install.py changed since it was reviewed', async () => {
+  const { nodes, served, derived, root } = setup({ cuda: '12.8' })
+  served.set(urlOf(FRAMES.id, FRAMES.version), await archive({ 'install.py': `${FRAMES_SCRIPT}\nimport os\n` }))
+  await expect(nodes.add(FRAMES)).rejects.toThrow(`不支持：${FRAMES.id} 的安装脚本已改变，等待 PiCreation 审查`)
+  expect(nodes.state().packs).toEqual([])
+  expect(derived).toEqual([])
+  expect(await readdir(root)).toEqual([])
 })
 
 /**

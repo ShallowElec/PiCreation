@@ -1,7 +1,7 @@
 /**
  * What a paste or a drop brings to the canvas, read from its data in this order: a model dragged from the 模型库;
  * pictures copied in PiCreation; a project file, imported as a project of its own; picture files (a screenshot, an image copied in a browser or another
- * app, files from the file manager); the images of a copied or dragged part of a web page, or an image's address; a
+ * app, files from the file manager), among which a JSON file, such as a workflow, is a card with the recipe it carries; the images of a copied or dragged part of a web page, or an image's address; a
  * recipe file's text; any other text, as the description of a new picture.
  */
 import type { ModelRef } from '@picreation/plugin-api'

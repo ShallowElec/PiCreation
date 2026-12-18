@@ -1,16 +1,19 @@
 {
   "schemaVersion": 2,
   "id": "picreation.comfyui",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "license": "Apache-2.0",
   "name": "ComfyUI",
   "description": "用 ComfyUI 生成：连接已在运行的 ComfyUI，或由 PiCreation 安装并运行一份。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-comfyui",
-  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "engines": { "@picreation/plugin-api": "^0.7.1" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "comfyui", "name": "ComfyUI", "components": ["uv", "python", "ffmpeg"] }],
+    "importers": [
+      { "id": "comfyui-workflow", "name": "ComfyUI 工作流", "mime": ["image/png", "image/webp", "application/json"], "order": 2.5 }
+    ],
     "pythonEnvs": [
       {
         "id": "comfyui",
@@ -44,7 +47,7 @@
       "workflows": {
         "type": "folders",
         "title": "工作流文件夹",
-        "description": "文件夹中每个以「导出（API）」保存的 ComfyUI 工作流（.json）都会成为一个可选的模型；提示词、尺寸、种子、步数、CFG 和输入图片按插件说明中的约定填入。"
+        "description": "文件夹中每个 ComfyUI 工作流（.json，保存的或「导出（API）」的都可以）都会成为一个可选的模型；作者在 App 模式或子图里标出的输入会成为参数。"
       }
     },
     "credentials": {

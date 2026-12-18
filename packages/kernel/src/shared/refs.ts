@@ -4,7 +4,7 @@
  */
 import type { Choice, ModelRef } from '@picreation/plugin-api'
 import { offersFor, type Offering, type Recipe, type RecipeRef } from './image'
-import { autoV2, entryOf, familyOf, type LibraryEntry } from './models'
+import { autoV2, entryOf, familyOf, renamedOrigins, type LibraryEntry } from './models'
 
 export interface Resolved {
   model?: string
@@ -71,10 +71,13 @@ export function resolveRefs(refs: ModelRef[], info: Offering, models: LibraryEnt
 /**
  * The recipe with each of its refs that a choice here answers to put in place, and only the others left in `refs`.
  * A model no choice answers to keeps its name, so the recipe shows it as unavailable. A LoRA the recipe already has
- * keeps its strength: it was picked since, as while the file downloaded.
+ * keeps its strength: it was picked since, as while the file downloaded. The field values set for the model the ref
+ * stood for go with it to the choice, or they would count as another model's (`currentValues`).
  */
 export function applyRefs(recipe: Recipe, info: Offering, models: LibraryEntry[]): Recipe {
   const r = resolveRefs(recipe.refs, info, models, recipe.model)
+  const model = r.model ?? recipe.model
   const loras = [...recipe.loras, ...r.loras.filter((l) => !recipe.loras.some((had) => had.id === l.id))]
-  return { ...recipe, model: r.model ?? recipe.model, loras, vae: r.vae ?? recipe.vae, refs: r.unresolved }
+  const modelFields = renamedOrigins(recipe.modelFields, (id) => (id === recipe.model ? model : id))
+  return { ...recipe, model, loras, vae: r.vae ?? recipe.vae, refs: r.unresolved, ...(modelFields ? { modelFields } : {}) }
 }

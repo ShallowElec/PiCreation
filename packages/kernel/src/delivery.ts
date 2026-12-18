@@ -9,7 +9,7 @@
  */
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
-import type { ExportMeta, MediaKind } from '@picreation/plugin-api'
+import type { ExportMeta, MediaKind, RequestDescription } from '@picreation/plugin-api'
 import type { ProjectDocument } from '@picreation/core'
 import type { OverlayOptions, Sharp } from 'sharp'
 import {
@@ -23,7 +23,17 @@ import {
   type SheetOptions,
 } from './shared/delivery'
 import { loadSharp } from './loadSharp'
-import { ASSET_TYPES, currentResult, kindOf, readImage, shownResult, stepChain, type Provenance, type Recipe } from './shared/image'
+import {
+  ASSET_TYPES,
+  currentResult,
+  kindOf,
+  readImage,
+  shownResult,
+  stepChain,
+  type Provenance,
+  type Recipe,
+  type Result,
+} from './shared/image'
 import { exportedMade, exportedStep, type StepFields } from './shared/exported'
 import { pathFree } from './shared/models'
 import { callOf, type StepCallRecord } from './shared/steps'
@@ -50,7 +60,12 @@ export interface Picture {
   edits: StepCallRecord[]
   /** What made it, when the app recorded that, with no path in it. */
   provenance?: Provenance
+  /** The ComfyUI graph its backend ran for it, with the seed it used and no path in it, when asked for. */
+  request?: RequestDescription
 }
+
+/** How a result was made, as the document keeps it. */
+export type MadeRecord = NonNullable<Result['made']>
 
 /** Writes a picture's recipe into its encoded file, as `ImageFormats.embed` does. */
 export type Embed = (bytes: Uint8Array, mime: string, meta: ExportMeta) => Promise<Uint8Array>
@@ -59,6 +74,7 @@ export type Embed = (bytes: Uint8Array, mime: string, meta: ExportMeta) => Promi
  * The pictures picked, as files of the project. A pick whose picture is gone or shows nothing is skipped; a picture's
  * file that is missing from the project is an error, since the export would silently lack it. `fields` gives the
  * settings of each step kind: those that name a project's file, such as a painted mask, a picture's recipe leaves out.
+ * With `describe`, a picture made by a backend that describes what it ran as a ComfyUI graph gets that graph.
  */
 export async function resolvePictures(
   doc: ProjectDocument,
@@ -66,6 +82,7 @@ export async function resolvePictures(
   assetPath: (asset: string) => string | null,
   modelName: (recipe: Recipe) => string,
   fields: StepFields,
+  describe?: (made: MadeRecord, node: string) => Promise<RequestDescription | null>,
 ): Promise<Picture[]> {
   const found: Picture[] = []
   for (const pick of picks) {
@@ -90,9 +107,12 @@ export async function resolvePictures(
       if (!link.fresh) break
       edits.push(callOf(exportedStep(link.step, fields, p)))
     }
+    const kind = kindOf(file)
+    const made = result?.made
+    const described = describe && made && kind === 'image' ? await describe(made, pick.node) : null
     found.push({
       name: p.name,
-      kind: kindOf(file),
+      kind,
       asset: file.asset,
       path,
       ...(poster ? { poster } : {}),
@@ -104,6 +124,8 @@ export async function resolvePictures(
       // A model nothing names but its id goes by that, which may hold a path.
       ...(recipe ? { modelName: pathFree('model', modelName(recipe), p) } : {}),
       edits,
+      // ComfyUI's graph is what another tool reopens from a picture; a platform's request body is of use to no reader of it.
+      ...(described?.format === 'comfy-api' ? { request: described } : {}),
     })
   }
   return found
@@ -164,6 +186,7 @@ const metaOf = (p: Picture): ExportMeta => ({
   ...(p.modelName ? { modelName: p.modelName } : {}),
   edits: p.edits,
   ...(p.provenance ? { provenance: p.provenance } : {}),
+  ...(p.request ? { request: p.request } : {}),
 })
 
 /** One picture as a file, in the format, size and with the metadata asked for; a video or sound as it is. */

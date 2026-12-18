@@ -12,7 +12,7 @@ import { NodeTypes } from '../nodeTypes'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
-import type { Contribution } from '../shared/api'
+import type { BackendInfo, Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
@@ -62,7 +62,21 @@ const catalog: Offering = {
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'local' },
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'fake@m-aaaaaaaaaa' },
     { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
+    // A workflow of plugin acme.flow, whose author marked its length as an input.
+    {
+      id: 'flow',
+      name: 'Flow',
+      tiers: ['high'],
+      backend: 'local',
+      fields: [{ id: '7.length', title: '时长', field: { type: 'number', title: '时长', min: 1, max: 10, integer: true } }],
+    },
   ],
+}
+/** The backends as the read tools see them: the catalog's models, each with its backend. */
+const info: BackendInfo = {
+  models: catalog.models.map((m) => ({ ...m, backend: m.backend ?? 'local', capabilities: m.capabilities ?? [] })),
+  runsOn: {},
+  backends: [],
 }
 const settings = { model: 'm1', tier: 'high', width: 1024, height: 1024, count: 1 }
 /** The edit steps a plugin offers: an upscale by a factor of 1 to 4, and a tone change. */
@@ -124,6 +138,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
     catalog: () => catalog,
     newRecipe: (prompt) => defaultRecipe(settings, catalog, prompt),
     runOn: async (model, backend) => void placed.push([model, backend]),
+    pluginOf: (backend) => (backend === 'local' ? 'acme.flow' : undefined),
     // The remote machine 机房 is rented by the hour.
     billed: (backend) => (backend === 'fake@m-aaaaaaaaaa' ? '演示后端（机房）' : undefined),
     newId,
@@ -149,7 +164,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
       return { text: outcome.ok ? 'noted' : outcome.message, ...(outcome.ok ? {} : { isError: true }) }
     },
   })
-  registerReadTools(registry, { views, backends: unused, budget: () => null, spend: { spent: () => [] }, thumbnailAt: unused })
+  registerReadTools(registry, { views, backends: () => info, budget: () => null, spend: { spent: () => [] }, thumbnailAt: unused })
   const plans = new Plans()
   const dispatcher = new Dispatcher({
     registry,
@@ -391,6 +406,34 @@ describe('edit tools', () => {
     const [first] = pictureIds()
     expect(Object.values(doc().edges).flatMap((e) => (e.to.node === first ? [e.to.port] : []))).toEqual(ports)
     expect(Object.values(doc().edges).some((e) => e.to.node !== first)).toBe(!('disconnect' in links[0]!))
+  })
+
+  it('the agent can set a model field', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'flow' }] })
+    const shown = await call('inspect_item', { item: 'p1' })
+    const set = await call('edit_recipes', { items: ['p1'], fields: { '7.length': 6 } })
+    const [first] = pictureIds()
+    expect({ shown: shown.text, error: set.isError ?? false, recipe: picture(first!)?.recipe }).toMatchObject({
+      shown: expect.stringContaining('7.length 「时长」 an integer from 1 up to 10'),
+      error: false,
+      recipe: {
+        plugins: { 'acme.flow': { '7.length': 6 } },
+        modelFields: { 'acme.flow': { '7.length': { model: 'flow', title: '时长' } } },
+      },
+    })
+  })
+
+  it('refuses a model field value its field does not take, naming the field', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔', model: 'flow' }] })
+    const refused = await call('edit_recipes', { items: ['p1'], fields: { '7.length': 20 } })
+    const [first] = pictureIds()
+    expect({ error: refused.isError, text: refused.text, plugins: picture(first!)?.recipe?.plugins }).toEqual({
+      error: true,
+      text: expect.stringMatching(/7\.length/),
+      plugins: undefined,
+    })
   })
 
   it('drops the ref to the model a recipe had when the agent picks another', async () => {

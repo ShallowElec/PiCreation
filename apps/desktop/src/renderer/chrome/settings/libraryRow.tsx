@@ -35,7 +35,8 @@ const STATE_TONE: Record<LibraryItem['state'], Tone> = {
  * fill the disk and fail. `recommended` tags it 推荐, by default where its backend recommends it. On the page of a
  * `member` of a server, whose owner manages the library, what it would do next downloads it, as a request to the owner
  * when `asks` (请求下载), and nothing else is done to it; one `asked` already reads 等待批准 with nothing to do until the
- * owner decides, or 已拒绝, which may be asked again.
+ * owner decides, or 已拒绝, which may be asked again. One the backend `removes` is a model it holds itself, which the model
+ * library's list does not: the row says no state, and 移除 deletes it.
  */
 export function LibraryRow({
   item,
@@ -44,6 +45,7 @@ export function LibraryRow({
   short,
   recommended = item.recommended,
   member,
+  removes = false,
 }: {
   item: LibraryItem
   backend: string
@@ -51,6 +53,7 @@ export function LibraryRow({
   short?: number | undefined
   recommended?: boolean | undefined
   member?: { asks: boolean; asked?: 'waiting' | 'declined' | undefined } | undefined
+  removes?: boolean
 }) {
   const lib = act.library
   const progress = item.progress
@@ -70,7 +73,7 @@ export function LibraryRow({
           {item.active && <Status tone="ok">使用中</Status>}
           {recommended && !item.active && <Chip>推荐</Chip>}
         </span>
-        {downloading && !pack ? (
+        {removes ? null : downloading && !pack ? (
           <Meter value={fraction} progress label={states.downloading} valueText={`${Math.round(fraction * 100)}%`} />
         ) : (
           <span className="library-state">
@@ -159,9 +162,9 @@ export function LibraryRow({
               使用
             </button>
           )}
-          {removable && (
+          {(removable || removes) && (
             <button className="link quiet-link" onClick={() => void lib.remove(item.id, backend)}>
-              删除
+              {removes ? '移除' : '删除'}
             </button>
           )}
         </span>

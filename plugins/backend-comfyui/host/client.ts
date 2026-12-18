@@ -1,6 +1,6 @@
 /**
  * ComfyUI's HTTP and websocket API (its `server.py`): which nodes it has and what one takes (`/object_info`), the
- * workflow templates it serves (`/templates`), uploading an input picture,
+ * workflow templates it serves (`/templates`), the workflows its user saved (`/api/userdata`), uploading an input picture,
  * queueing a workflow (`/prompt`) under an id of our own, following it on the websocket of the client that queued it,
  * reading what it made (`/history`, `/view`), and calling it off (`/queue`, `/interrupt`).
  */
@@ -10,6 +10,13 @@ import { basename } from 'node:path'
 import type { CancelSignal, Progress } from '@picreation/plugin-api'
 import { choicesOf, type NodeInfo, type ObjectInfo } from './editor.ts'
 import type { Graph } from './workflows.ts'
+
+/** A workflow the user saved in ComfyUI: its path inside the `workflows` folder, its size and when it last changed. */
+export interface SavedFile {
+  path: string
+  size: number
+  modified: number
+}
 
 /** A file a workflow made, a picture or a video, where the server keeps it. */
 export interface Image {
@@ -95,6 +102,26 @@ export class Comfy {
     const text = await response.text()
     if (!response.ok) throw failure(response.status, text)
     return JSON.parse(text) as unknown
+  }
+
+  /** The workflows the user saved, at any depth of the `workflows` folder; none while that folder does not exist yet. */
+  async savedWorkflows(signal?: AbortSignal): Promise<SavedFile[]> {
+    const response = await this.#fetch('/api/userdata?dir=workflows&recurse=true&full_info=true', undefined, signal)
+    // The folder is made by the first workflow saved.
+    if (response.status === 404) return []
+    const text = await response.text()
+    if (!response.ok) throw failure(response.status, text)
+    return JSON.parse(text) as SavedFile[]
+  }
+
+  /** A workflow the user saved, by its path inside the `workflows` folder. */
+  savedWorkflow(path: string, signal?: AbortSignal): Promise<unknown> {
+    return this.json(`/api/userdata/${encodeURIComponent(`workflows/${path}`)}`, undefined, signal)
+  }
+
+  /** Saves `workflow` at `path` inside the `workflows` folder, in place of one there, as the editor's 保存 does. */
+  async saveWorkflow(path: string, workflow: unknown): Promise<void> {
+    await this.json(`/api/userdata/${encodeURIComponent(`workflows/${path}`)}?overwrite=true`, workflow)
   }
 
   /** Uploads an input picture under a name of its own; resolves with the name LoadImage takes. */

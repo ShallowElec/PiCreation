@@ -484,7 +484,7 @@ async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit'
 }
 
 /** Picture `n`'s card on `store`'s page, with its list of what it lacks open. */
-async function lacksOpen(store: Store) {
+async function lacksOpen(store: Store, lacks = 1) {
   const none = () => undefined
   const page = mount(
     <PictureCard
@@ -508,7 +508,7 @@ async function lacksOpen(store: Store) {
     />,
   )
   await page.settle()
-  await page.click('缺 1 项')
+  await page.click(`缺 ${lacks} 项`)
   return page
 }
 
@@ -563,6 +563,71 @@ it('a picture whose model is missing where no model can run greys 换成默认�
     sent: [],
     place: placeAt('engine'),
   })
+})
+
+it('a card whose dropped workflow its engine does not list yet names it by its file and offers only 去引擎与平台, which opens that engine', async () => {
+  const store = firstRun()
+  const backend = reported(true)
+  const id = `workflow:${'e3b0c442'.repeat(8)}`
+  const recipe = {
+    ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, backend),
+    model: id,
+    refs: [{ kind: 'model' as const, name: id, backend: 'local', title: '雨夜' }],
+  }
+  const params = { name: '雨夜', recipe, results: [], current: 0, size: 260 }
+  store.set({ backend, doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  const page = await lacksOpen(store)
+  const tips = page.tagged('span').map((s) => s['data-tip'])
+  const words = page.text()
+  const ways = page.said().filter((s) => [...GONE, '换成默认模型', '去引擎与平台'].includes(s) || s.startsWith('改到'))
+  await page.click('去引擎与平台')
+  expect({
+    named: words.includes('工作流「雨夜」'),
+    id: words.includes(id),
+    tip: tips.includes('缺少：工作流需要的节点包或模型文件'),
+    ways,
+    place: store.state.place,
+  }).toEqual({
+    named: true,
+    id: false,
+    tip: true,
+    ways: ['去引擎与平台'],
+    place: placeAt('engine', 'p'),
+  })
+})
+
+it('a card on a model its engine lists as lacking two things counts both, names each, and offers only 去引擎与平台', async () => {
+  const store = firstRun()
+  const backend = reported(true)
+  const lacking = ['节点包 ComfyUI-KJNodes', '模型文件 umt5_xxl_fp8.safetensors']
+  const flow = { ...model('flow', 'local'), name: '雨夜', lacking }
+  const listed = { ...backend, models: [...backend.models, flow] } as BackendInfo
+  const recipe = { ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, listed), model: 'flow' }
+  const params = { name: '雨夜', recipe, results: [], current: 0, size: 260 }
+  store.set({ backend: listed, doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  const page = await lacksOpen(store, 2)
+  const words = page.text()
+  const ways = page.said().filter((s) => [...GONE, '换成默认模型', '去引擎与平台'].includes(s) || s.startsWith('改到'))
+  await page.click('去引擎与平台')
+  expect({
+    rows: lacking.map((what) => words.includes(`缺少：${what}`)),
+    ways,
+    place: store.state.place,
+  }).toEqual({ rows: [true, true], ways: ['去引擎与平台', '去引擎与平台'], place: placeAt('engine', 'p') })
+})
+
+it('a row of what a model lacks shows the model’s note on hover, as on a ComfyUI of the user’s own', async () => {
+  const store = firstRun()
+  const backend = reported(true)
+  const note = '缺少节点：SetNode — 在 http://192.168.1.5:8188 上的 ComfyUI 中安装'
+  const flow = { ...model('flow', 'local'), name: '雨夜', note, lacking: ['节点包 ComfyUI-KJNodes'] }
+  const listed = { ...backend, models: [...backend.models, flow] } as BackendInfo
+  const recipe = { ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, listed), model: 'flow' }
+  const params = { name: '雨夜', recipe, results: [], current: 0, size: 260 }
+  store.set({ backend: listed, doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  const page = await lacksOpen(store)
+  const tips = page.tagged('span').flatMap((a) => (a['data-tip'] ? [a['data-tip']] : []))
+  expect({ row: page.text().includes('缺少：节点包 ComfyUI-KJNodes'), tip: tips.includes(note) }).toEqual({ row: true, tip: true })
 })
 
 it.each<[string, string[], boolean]>([

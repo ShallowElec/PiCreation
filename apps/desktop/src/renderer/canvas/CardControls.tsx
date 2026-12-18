@@ -23,6 +23,7 @@ import {
   type Provenance,
   type Recipe,
 } from '@picreation/kernel/shared/image'
+import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { readText } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
@@ -244,11 +245,15 @@ function lacksOf(state: State, id: string): number {
 }
 
 /**
- * Why the model `recipe` runs on cannot make it as it stands (`fitBlocker`), as a run button says it: 不支持, which another
- * model or value fixes; null when it can, and while the backends are starting, as the kernel then waits to tell.
+ * Why the model `recipe` runs on cannot make it as it stands (`fitBlocker`), or take its values for the model's own
+ * fields (`fieldsProblem`), as a run button says it: 不支持, which another model or value fixes; null when it can, and
+ * while the backends are starting, as the kernel then waits to tell.
  */
 export function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
-  const why = info.starting ? null : fitBlocker(info, recipe)
+  const listed = listedModel(info, recipe.model)
+  const why = info.starting
+    ? null
+    : (fitBlocker(info, recipe) ?? fieldsProblem(listed?.model, listed && currentValues(recipe)?.[listed.plugin]))
   return why === null ? null : { reason: blockedTip('unsupported', why), label: BLOCKED.unsupported, fix: 'model' }
 }
 

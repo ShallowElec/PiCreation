@@ -2,22 +2,38 @@
  * The kernel's side of the `exporters` and `importers` contributions: writing a picture's recipe into its file through
  * the first exporter of a plugin turned on that takes the file's type, and reading it back through the importers that
  * take it (the built-in ones are `plugins/formats-basic`). Writers and readers run in their plugin's process and
- * exchange files by path; the kernel only picks them and puts a written file in place.
+ * exchange files by path; the kernel only picks them and puts a written file in place. A file brought in without a
+ * picture, such as a workflow, is read the same way, from a copy the kernel writes for each importer.
  */
 import { copyFile, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import type { ExportMeta } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
 import type { RequestFolders } from './requestFolders'
 import type { Contribution } from './shared/api'
+import { KernelError } from './shared/rpc'
+
+/**
+ * `name`, as a page sent it, as the name of a file the kernel writes on any system it runs on: without its folders, so it
+ * stays in the folder it is written to, with `_` for what Windows refuses in a name, and from its end, which holds its
+ * type, short enough for any file system.
+ */
+function fileName(name: string): string {
+  // Characters are swapped before folders are cut, and the cut spans lines, so none of them can hide a folder from it.
+  const swapped = [...name].map((c) => ('<>:"|?*'.includes(c) || c.charCodeAt(0) < 32 ? '_' : c)).join('')
+  const chars = [...swapped.replace(/^[\s\S]*[\\/]/, '')]
+  while (Buffer.byteLength(chars.join('')) > 200) chars.shift()
+  const named = chars.join('')
+  return named === '' || named === '.' || named === '..' ? 'imported' : named
+}
 
 export interface ImageFormatsDeps {
   contributions: Pick<Contributions, 'list'>
   /** Calls `method` of a target that plugin `plugin` registered in its process. */
   invoke(plugin: string, target: string, method: string, args: unknown[]): Promise<unknown>
   warn(message: string): void
-  /** Where an exporter's call gets its folder, in its plugin's folder of calls. */
-  requests: Pick<RequestFolders, 'folder'>
+  /** Where an exporter's or importer's call gets its folder, in its plugin's folder of calls under `root`. */
+  requests: Pick<RequestFolders, 'folder' | 'root'>
 }
 
 export class ImageFormats {
@@ -50,20 +66,57 @@ export class ImageFormats {
   }
 
   /**
-   * What `use` makes of the first answer it takes from the importers for `mime`, asked in their order, and the `name`
-   * its plugin gives the importer that answered; null when none has one. `use` throws for an answer that is not well
-   * formed. An importer that fails or answers so is passed over, since a picture without its recipe still imports; the
-   * log says why.
+   * What `use` makes of the first answer it takes from the importers for `mime`, asked in their order, with the id of
+   * the plugin that answered, and the `name` that plugin gives the importer; null when none has one. `use` throws for
+   * an answer that is not well formed. An importer that fails or answers so is passed over, since a picture without its
+   * recipe still imports; the log says why.
    */
-  async read<T>(file: string, mime: string, use: (found: unknown) => T | null): Promise<{ value: T; by: string } | null> {
+  read<T>(file: string, mime: string, use: (found: unknown, plugin: string) => T | null): Promise<{ value: T; by: string } | null> {
+    return this.#first(mime, use, (_, ask) => ask(file))
+  }
+
+  /**
+   * `read` for `text`, a file brought in without a picture, such as a workflow, which came named `name`: each importer
+   * reads a copy in a folder of its plugin's calls, under that name, which may be all that tells what the file is.
+   */
+  async readText<T>(
+    text: string,
+    name: string,
+    mime: string,
+    use: (found: unknown, plugin: string) => T | null,
+  ): Promise<{ value: T; by: string } | null> {
+    const named = fileName(name)
+    const root = resolve(this.#d.requests.root)
+    // What a page names is never written outside the call's folder, should fileName ever let a folder through.
+    if (dirname(resolve(root, named)) !== root) throw new KernelError('invalid', `not a file name: ${JSON.stringify(name)}`)
+    return this.#first(mime, use, async (plugin, ask) => {
+      const dir = await this.#d.requests.folder(plugin, 'import')
+      try {
+        const file = join(dir, named)
+        await writeFile(file, text)
+        return await ask(file)
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    })
+  }
+
+  /** `read`'s turn through the importers, each asked to read the file `reading` gives it with `ask`. */
+  async #first<T>(
+    mime: string,
+    use: (found: unknown, plugin: string) => T | null,
+    reading: (plugin: string, ask: (file: string) => Promise<unknown>) => Promise<unknown>,
+  ): Promise<{ value: T; by: string } | null> {
     const importers = this.#d.contributions
       .list('importers', { enabled: true })
       .filter((i) => i.data.mime.includes(mime))
       .sort((a, b) => (a.data.order ?? Infinity) - (b.data.order ?? Infinity) || 0)
     for (const importer of importers) {
       try {
-        const found = await this.#d.invoke(importer.plugin, `importer:${importer.id}`, 'read', [file, mime])
-        const used = found === null ? null : use(found)
+        const found = await reading(importer.plugin, (file) =>
+          this.#d.invoke(importer.plugin, `importer:${importer.id}`, 'read', [file, mime]),
+        )
+        const used = found === null ? null : use(found, importer.plugin)
         if (used !== null) return { value: used, by: importer.data.name }
       } catch (error) {
         this.#d.warn(`importer ${importer.id} of ${importer.plugin} failed: ${error instanceof Error ? error.message : String(error)}`)

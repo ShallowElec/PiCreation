@@ -284,9 +284,9 @@ const need = async (id: ComponentId) => (await request('components.need', id)) a
 const componentsEnv = async (ids: ComponentId[]) => libraryEnv(await Promise.all(ids.map(need)), process.env)
 
 /**
- * Target `backend:<id>`: `check(request, credentials)`, `describe(request)`, `balance(credentials)`,
+ * Target `backend:<id>`: `check(request, credentials)`, `describe(request)`, `edit(request)`, `balance(credentials)`,
  * `checkKey(credentials)`, `generate(request, credentials)` and `resume(request, credentials, state)`. `describe` answers
- * null for a backend without it, `checkKey` false.
+ * null for a backend without it, `checkKey` false; `edit` is refused, as the kernel offers it only where it is.
  */
 function backendTarget(target: string, backend: Backend): TargetHandler {
   return async (method, args, { signal, progress }) => {
@@ -303,6 +303,10 @@ function backendTarget(target: string, backend: Backend): TargetHandler {
     const [request, given, state] = args as [GenerateRequest, Credentials, JobState]
     if (method === 'check') return backend.check ? backend.check(request, given) : { ok: true }
     if (method === 'describe') return backend.describe ? backend.describe(request) : null
+    if (method === 'edit') {
+      if (!backend.edit) throw unsupported(target, method)
+      return backend.edit(request)
+    }
     const job = {
       signal,
       credentials: given,
@@ -523,7 +527,9 @@ function contextFor(plugin: HostedPlugin): PluginContext {
         const target = `backend:${backend.id}`
         if (targets.has(target)) throw new Error(`backend ${backend.id} is already registered`)
         targets.set(target, backendTarget(target, backend))
-        const report = () => notify('backends.catalog', backend.id, backend.catalog())
+        // Whether it has `edit` goes with each catalog, so the page offers to open a picture's request in the engine's
+        // own editor only where the backend can put it there.
+        const report = () => notify('backends.catalog', backend.id, backend.catalog(), backend.edit !== undefined)
         backend.onCatalog(report)
         report()
         const library = backend.library

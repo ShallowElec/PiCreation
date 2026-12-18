@@ -8,22 +8,24 @@ import { constants } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import type {
-  BackendCatalog,
-  Capability,
-  CheckResult,
-  Choice,
-  Cost,
-  Credentials,
-  GenerateRequest,
-  JobState,
-  LibraryState,
-  Made,
-  MediaKind,
-  ModelChoice,
-  Output,
-  Progress,
-  RequestDescription,
+import {
+  type BackendCatalog,
+  type Capability,
+  type CheckResult,
+  type Choice,
+  type Cost,
+  type Credentials,
+  type GenerateRequest,
+  type JobState,
+  type LibraryState,
+  type Made,
+  type MediaKind,
+  type ModelChoice,
+  type ModelField,
+  type Output,
+  type Progress,
+  recipeFieldProblem,
+  type RequestDescription,
 } from '@picreation/plugin-api'
 import { QUALITY_LEVEL_IDS, unmappedTier } from '@picreation/plugin-api/quality'
 import { outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
@@ -53,6 +55,7 @@ import {
   type ChoiceKind,
   type LibraryEntry,
 } from './shared/models'
+import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
@@ -178,6 +181,11 @@ export interface BackendCalls {
   check(backend: string, request: GenerateRequest, credentials: Credentials): Promise<CheckResult>
   /** The backend's own form of `request`; null when it has none. */
   describe(backend: string, request: GenerateRequest): Promise<RequestDescription | null>
+  /**
+   * Puts `request` into the engine's own editor and answers the address of its page; see Backend.edit. Absent where
+   * nothing reaches a backend's `edit`, as in tests.
+   */
+  edit?(backend: string, request: GenerateRequest): Promise<{ url: string }>
   generate(backend: string, request: GenerateRequest, call: Call): Promise<Made>
   balance(backend: string, credentials: Credentials): Promise<Cost | null>
   /** Whether the backend could ask its provider about `credentials` and was told they are taken; see Backend.checkKey. */
@@ -195,6 +203,9 @@ export interface BackendCalls {
   lacking?(backend: string, model: string): Error
 }
 
+/** Why a backend without `edit` is asked to put a request into its engine's editor. */
+const NO_EDITOR = '不支持：这个引擎没有可以打开的编辑器'
+
 /** A backend a plugin's manifest declares. */
 export interface DeclaredBackend {
   id: string
@@ -210,6 +221,8 @@ export interface DeclaredBackend {
   ownName?: string
   /** Runs on it are paid for by the time, so none lands there unless the person chose it. */
   billed?: boolean
+  /** The ids of its plugin's recipe fields, which its models' own fields may not take (`accepted`). */
+  recipeFields?: string[]
 }
 
 /** A recipe's model, with the refs that name the file it stands for, which name it in a message where nothing else does. */
@@ -244,19 +257,44 @@ export const nothing = (problem: string): BackendCatalog => ({
 })
 
 /**
- * `catalog`, or, when one of its models has a tier that is no 质量 level (`unmappedTier`), one that offers nothing and
- * names it: the app could neither name that tier nor compare it, so the plugin is told at once rather than its users later.
- * The card says what a person can do about it; `fix`, for the log, tells the plugin's author how to map the tier.
+ * Why model field `f` cannot be a recipe's beside `taken`, the ids of the fields before it, and `recipeFields`, those of
+ * its plugin's recipe fields; undefined when it can.
  */
-function leveled(catalog: BackendCatalog): { kept: BackendCatalog; fix?: string } {
+function fieldClash(f: ModelField, taken: ReadonlySet<string>, recipeFields: readonly string[]): string | undefined {
+  // A plugin's host code is not held to the types, and the inspector labels the field's control with its title.
+  if (typeof f.title !== 'string') return 'its title is not text'
+  if (recipeFields.includes(f.id))
+    return `a recipe field of the plugin has its id, and their values share recipe.plugins[<plugin>]: rename one`
+  if (taken.has(f.id)) return 'another field of the model has its id: give each its own'
+  return recipeFieldProblem(f.field)
+}
+
+/**
+ * `catalog`, or, when one of its models has a tier that is no 质量 level (`unmappedTier`) or a field of its own that no
+ * recipe can hold (`fieldClash`), one that offers nothing and names it: the app could neither name that tier nor
+ * compare it, nor show that field, so the plugin is told at once rather than its users later. A model's fields keep
+ * their values beside each other and beside its plugin's `recipeFields` (by their ids, `recipeFields`), so no two may
+ * share an id. The card says what a person can do about it; `fix`, for the log, tells the plugin's author what to change.
+ */
+function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { kept: BackendCatalog; fix?: string } {
+  const refused = (problem: string, fix: string) => ({ kept: { ...catalog, ...nothing(problem) }, fix })
   for (const m of catalog.models) {
     const tier = unmappedTier(m)
     if (tier !== undefined) {
       const to = `${QUALITY_LEVEL_IDS.slice(0, -1).join(', ')} or ${QUALITY_LEVEL_IDS.at(-1)}`
-      return {
-        kept: { ...catalog, ...nothing(`模型「${m.name}」的质量「${tier}」无法识别：需要更新插件`) },
-        fix: `the tier "${tier}" of model "${m.name}" is no 质量 level: map it in levels to ${to}`,
-      }
+      return refused(
+        `模型「${m.name}」的质量「${tier}」无法识别：需要更新插件`,
+        `the tier "${tier}" of model "${m.name}" is no 质量 level: map it in levels to ${to}`,
+      )
+    }
+    const taken = new Set<string>()
+    for (const f of m.fields ?? []) {
+      const problem = fieldClash(f, taken, recipeFields)
+      taken.add(f.id)
+      // A title that is not text names nothing, so the field is named by its id.
+      const title = typeof f.title === 'string' ? f.title : f.id
+      if (problem !== undefined)
+        return refused(`模型「${m.name}」的参数「${title}」无法识别：需要更新插件`, `the field "${f.id}" of model "${m.name}": ${problem}`)
     }
   }
   return { kept: catalog }
@@ -299,6 +337,7 @@ export function requestFor(
   const references = job.inputs.filter((i) => i.role === 'reference')
   const adapter = r.control.adapter || catalog.controls[0]?.id
   if (control && !adapter) throw new Error('当前引擎没有可用的 ControlNet')
+  const plugins = currentValues(r)
   return {
     kind: r.output,
     ...sampling(r),
@@ -323,7 +362,7 @@ export function requestFor(
       : {}),
     ...(first ? { firstFrame: path(first) } : {}),
     ...(last ? { lastFrame: path(last) } : {}),
-    ...(r.plugins && Object.keys(r.plugins).length ? { plugins: r.plugins } : {}),
+    ...(plugins && Object.keys(plugins).length ? { plugins } : {}),
     dir,
   }
 }
@@ -506,6 +545,8 @@ export class Backends {
   readonly #reported = new Set<string>()
   /** Each backend's library as it reported it, before its update policy is applied (`#shownLibrary`). */
   readonly #libraries = new Map<string, LibraryState>()
+  /** The backends whose catalog came with an `edit` (`catalog`), which a page offers to open a request in. */
+  readonly #edits = new Set<string>()
   /** The engine builds an `auto` policy has started updating, by backend and item, so each is started once. */
   readonly #autoUpdated = new Set<string>()
   /** The key checks under way, by account, backend and key (`checkKey`). */
@@ -543,7 +584,7 @@ export class Backends {
   readonly #requests: Pick<RequestFolders, 'root' | 'folder'>
   readonly #health: Pick<ProviderHealth, 'record'> | undefined
   readonly #logWarning: (plugin: string, message: string) => void
-  /** Why each backend's catalog was refused, as last logged (`leveled`). */
+  /** Why each backend's catalog was refused, as last logged (`accepted`). */
   readonly #refusals = new Map<string, string>()
   /** The id a worker's clients know a choice of no file by whose own id holds a path (constructor). */
   readonly #naming: ((backend: string, id: string) => string) | undefined
@@ -602,10 +643,10 @@ export class Backends {
    * Adds, or replaces, a backend of a remote machine, reached through `calls`, its machine's proxy, with what it offers
    * now: the proxy declares it with its last known catalog at once, so no run waits for it as for one starting.
    */
-  declare(backend: DeclaredBackend & { machine: string }, calls: BackendCalls, catalog: BackendCatalog): void {
+  declare(backend: DeclaredBackend & { machine: string }, calls: BackendCalls, catalog: BackendCatalog, edits = false): void {
     this.#declared = [...this.#declared.filter((d) => d.id !== backend.id), backend]
     this.#proxies.set(backend.id, calls)
-    this.catalog(backend.id, catalog)
+    this.catalog(backend.id, catalog, edits)
   }
 
   /**
@@ -616,6 +657,7 @@ export class Backends {
     this.#declared = this.#declared.filter((d) => d.id !== backend)
     this.#proxies.delete(backend)
     this.#reportedCatalogs.delete(backend)
+    this.#edits.delete(backend)
     this.#unify(backend)
     this.#reported.delete(backend)
     this.#libraries.delete(backend)
@@ -723,11 +765,14 @@ export class Backends {
     await this.#runsOn.save(account, person.choices)
   }
 
-  /** A backend's catalog changed; `null` when it is gone. */
-  catalog(backend: string, catalog: BackendCatalog | null): void {
-    const { kept, fix } = catalog ? leveled(catalog) : { kept: null }
+  /** A backend's catalog changed; `null` when it is gone. `edits`: the backend has `edit`. */
+  catalog(backend: string, catalog: BackendCatalog | null, edits = false): void {
+    const recipeFields = this.#declared.find((d) => d.id === backend)?.recipeFields ?? []
+    const { kept, fix } = catalog ? accepted(catalog, recipeFields) : { kept: null }
     if (kept) this.#reportedCatalogs.set(backend, kept)
     else this.#reportedCatalogs.delete(backend)
+    if (kept && edits) this.#edits.add(backend)
+    else this.#edits.delete(backend)
     this.#refused(backend, fix)
     // One whose plugin failed before it reported is not starting either, or the app would wait for it for ever.
     this.#reported.add(backend)
@@ -767,12 +812,20 @@ export class Backends {
         // The own id stays a former one, so a request or a recipe naming it still reaches the backend.
         const opaque = c.file === undefined && c.fileName === undefined && ref === c.id && pathIn(ref) !== undefined
         const id = opaque && this.#naming ? this.#naming(backend, ref) : ref
-        for (const former of formerRefs(backend, !!reported.cloud, c, this.#files)) if (!current.has(former)) current.set(former, id)
+        // A former id of a choice of no file that held a path is the one this worker listed it by then, which its clients'
+        // recipes hold: a path-free id, such as a workflow's `workflow:a.json` for `workflow:/home/…/a.json`, is listed as it is.
+        const naming = this.#naming
+        const listedBefore =
+          naming && c.file === undefined && c.fileName === undefined
+            ? (c.formerIds ?? []).filter((f) => pathIn(f) !== undefined).map((f) => naming(backend, f))
+            : []
+        for (const former of [...formerRefs(backend, !!reported.cloud, c, this.#files), ...listedBefore])
+          if (!current.has(former)) current.set(former, id)
         current.set(id, id)
         // Copies of one file that a backend lists apart are one model, run as the first it lists.
         if (own.has(id)) return []
         own.set(id, c.id)
-        return [{ ...c, id }]
+        return [listedBefore.length > 0 ? { ...c, id, formerIds: [...(c.formerIds ?? []), ...listedBefore] } : { ...c, id }]
       })
     this.#catalogs.set(backend, {
       ...reported,
@@ -1057,6 +1110,7 @@ export class Backends {
           ...(!c?.ready && c?.noModels ? { noModels: true as const } : {}),
           ...(!this.#reported.has(d.id) ? { starting: true as const } : {}),
           ...(c?.engine ? { engine: c.engine } : {}),
+          ...(this.#edits.has(d.id) ? { edits: true as const } : {}),
           // A platform runs nothing without a key it takes, whatever its catalog lists.
           ...(c && !missing && key?.state !== 'invalid' ? { modelCount: c.models.length } : {}),
           ...(shown ? { library: shown } : {}),
@@ -1133,6 +1187,27 @@ export class Backends {
     }
     // A model's id can hold a path too, such as an imported ComfyUI workflow's.
     return redacted(info, secrets, new Set([request.prompt, request.negative])) as typeof info
+  }
+
+  /**
+   * `backend`'s own form of what it ran for `job`'s first picture with `seed`, for an exported picture to carry; null
+   * when the backend describes no requests or is no longer there. As for `pipeline`, paths are cut to file names and the
+   * plugin's credentials masked: the file leaves the machine.
+   */
+  async described(
+    job: Job,
+    seed: number | undefined,
+    backend: string,
+    assetPath: (asset: string) => string | null,
+  ): Promise<RequestDescription | null> {
+    const declared = this.#declared.find((d) => d.id === backend)
+    if (!declared || !this.#reachable(backend)) return null
+    const asked = requestFor(job, 0, this.#catalogOf(backend), assetPath, join(this.#requests.root, 'run'))
+    // The seed the result was made with, where the recipe may leave it to each run.
+    const request = seed === undefined ? asked : { ...asked, seed }
+    const description = await this.#calls.describe(backend, request)
+    const secrets = Object.values(this.#credentialsOf(declared, job.account).values)
+    return description && (redacted(description, secrets, new Set([request.prompt, request.negative])) as RequestDescription)
   }
 
   /**
@@ -1509,6 +1584,31 @@ export class Backends {
     return this.#reach(backend, undefined).calls.describe(backend, request)
   }
 
+  /** Puts `request` into `backend`'s engine's own editor, for a worker's client; see `edit`. */
+  editOn(backend: string, request: GenerateRequest): Promise<{ url: string }> {
+    this.#reach(backend, undefined)
+    return this.#edit(backend, request)
+  }
+
+  /**
+   * Puts what `job`'s first picture would be sent as into the engine's own editor, on the backend its model runs on,
+   * and answers the address of the page that shows it. The request is built as `pipeline` builds it: nothing is
+   * uploaded and nothing is paid for.
+   */
+  edit(job: Job, assetPath: (asset: string) => string | null): Promise<{ url: string }> {
+    const owner = this.#placeOf(job.recipe.model, job.account)
+    if (owner === undefined) throw new KernelError('unavailable', '没有可运行此模型的引擎或平台')
+    if (!this.#edits.has(owner)) throw new KernelError('invalid', NO_EDITOR)
+    const { catalog } = this.#reach(owner, job.account)
+    return this.#edit(owner, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'run')))
+  }
+
+  #edit(backend: string, request: GenerateRequest): Promise<{ url: string }> {
+    const to = this.#to(backend)
+    if (!to.edit || !this.#edits.has(backend)) throw new KernelError('invalid', NO_EDITOR)
+    return to.edit(backend, this.#inOwnIds(backend, request))
+  }
+
   /** The plugin that declares `backend`; none until the plugins are found. */
   pluginOf(backend: string): string | undefined {
     return this.#declared.find((d) => d.id === backend)?.plugin
@@ -1602,12 +1702,28 @@ export class Backends {
     return ready
   }
 
-  /** Why the place `recipe`'s model runs on for `account` cannot make it as it stands (`fitBlocker`); null when it can. */
+  /**
+   * Why the place `recipe`'s model runs on for `account` cannot make it as it stands (`fitBlocker`), or its values for
+   * the model's own fields do not fit them (`fieldsProblem`); null when it can.
+   */
   #unfit(recipe: Recipe, account: string | undefined): string | null {
     const r = this.currentRecipe(recipe)
     const place = this.#placeOf(r.model, account)
     const catalog = place === undefined ? undefined : this.#catalogs.get(place)
-    return catalog ? fitBlocker(catalog, r) : null
+    return place !== undefined && catalog ? this.#unfitOn(place, catalog, r) : null
+  }
+
+  /** Why `catalog`, of backend `backend`, cannot make `recipe` as it stands (`#unfit`); null when it can. */
+  #unfitOn(backend: string, catalog: BackendCatalog, recipe: Recipe): string | null {
+    const plugin = this.pluginOf(backend)
+    const values = plugin === undefined ? undefined : currentValues(recipe)?.[plugin]
+    return (
+      fitBlocker(catalog, recipe) ??
+      fieldsProblem(
+        catalog.models.find((m) => m.id === recipe.model),
+        values,
+      )
+    )
   }
 
   /** Why `place`, chosen for `recipe`'s model, cannot run it: it does not have it now. */
@@ -1633,8 +1749,14 @@ export class Backends {
     const needs = ready && 'needs' in ready ? ready.needs.filter((n) => n.kind !== 'plugin') : []
     const first = needs[0]
     if (!first) return this.#unfit(recipe, account)
-    const kind = NEED_KIND[first.kind]
     const more = needs.length > 1 ? `等 ${needs.length} 项` : ''
+    if (first.kind === 'field') return `${droppedWords(first.title)}${more}：移除后才能生成`
+    // The model's note says how to get what it lacks where the 引擎与平台 cannot, such as on a ComfyUI of the user's own.
+    if (first.kind === 'engine' && first.note) return first.note
+    // The words the card's row says, as the plugin wrote them.
+    if (first.kind === 'engine')
+      return `缺少：${first.what}${more && /[A-Za-z0-9]$/.test(first.what) ? ' ' : ''}${more}，在「引擎与平台」中补齐后才能生成`
+    const kind = NEED_KIND[first.kind]
     // A Latin name such as LoRA stands a space apart from the Chinese before it, as the app writes it elsewhere.
     return `缺少${/^[A-Z]/.test(kind) ? ' ' : ''}${kind}「${first.ref.name}」${more}：补齐后才能生成`
   }
@@ -1715,7 +1837,7 @@ export class Backends {
     const job = { ...asked, recipe: this.currentRecipe(asked.recipe) }
     // Here too, as a run asked for while the backends started, or kept over a restart, was never refused before it was
     // queued (`blocked`). One handed over was sent already: what it made is fetched, whatever its recipe.
-    const unfit = handed ? null : fitBlocker(catalog, job.recipe)
+    const unfit = handed ? null : this.#unfitOn(backend, catalog, job.recipe)
     if (unfit) throw new Error(unfit)
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds

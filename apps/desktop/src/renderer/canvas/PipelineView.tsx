@@ -1,19 +1,25 @@
 /**
  * The 流程 detail section: what a picture would run as now, from its inputs to what it makes, as the kernel would send
  * it to the backend (`pipeline`). Nothing in it can be changed; the request itself, or the backend's own form of it
- * such as a ComfyUI workflow, can be read in full and copied.
+ * such as a ComfyUI workflow, can be read in full and copied, or opened in the engine's own editor.
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
-import type { PipelineInfo } from '@picreation/kernel/shared/api'
-import { currentInputs, outputName, readImage, takes } from '@picreation/kernel/shared/image'
+import type { BackendSummary, PipelineInfo } from '@picreation/kernel/shared/api'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import { currentInputs, outputName, placeOf, readImage, takes } from '@picreation/kernel/shared/image'
+import { placeBlocker } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { loopback } from '../chrome/LanShare'
+import { Engine, IconButton } from '../icons'
 import { modelTitle, tierName } from '../labels'
+import { placeAt } from '../places/places'
 import { useEditSteps } from '../registry'
+import { serverShell, shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { Chip, Stat } from '../ui/labels'
+import { blockedTip, Chip, OnServer, Stat, Unavailable } from '../ui/labels'
 import { RoleTag } from './EdgeChip'
 import type { StepKinds } from './EditLayer'
 import { placesKey } from './hooks/useCheck'
@@ -193,6 +199,75 @@ function Stages({
   )
 }
 
+/**
+ * Why `page`, the address of backend `b`'s engine's page, cannot be opened from this page, as a state and why; null
+ * when it can. One on a loopback address is only on the kernel's machine (仅本机), and so out of reach of a page on a
+ * server, of an engine on a remote machine, and of a browser on another device. The gateway does not pass it on: it would hand
+ * people an engine that runs any code. The desktop app opens no plain http address but its own machine's
+ * (`opensExternally`).
+ */
+function pageBlocked(b: BackendSummary, page: string, server: boolean): { state: 'localOnly' | 'unsupported'; why: string } | null {
+  const { protocol, hostname } = URL.canParse(page) ? new URL(page) : { protocol: '', hostname: '' }
+  if (protocol === 'http:' || protocol === 'https:') {
+    if (loopback(hostname)) {
+      const here = shell !== undefined || (serverShell === undefined && loopback())
+      const onServer = b.machine === SERVER_MACHINE || (b.machine === undefined && server)
+      const at = onServer ? '服务器上' : b.machine !== undefined ? '远程机器上' : here ? undefined : '另一台电脑上'
+      return at === undefined ? null : { state: 'localOnly', why: `${b.engine?.name ?? b.name} 在${at}运行，这台设备打不开它的页面` }
+    }
+    if (protocol === 'https:' || (!shell && !serverShell)) return null
+  }
+  return { state: 'unsupported', why: '只能打开本机或 https 地址' }
+}
+
+/**
+ * 在 {engine} 中打开, for a picture whose model runs on a backend with `edit`: puts what it would run as into the engine's
+ * own editor, such as a workflow into ComfyUI's list, and opens the engine's page in a browser. Greyed where that page
+ * cannot be opened from here (`pageBlocked`), which starting the engine does not change, and while the engine is not
+ * installed or not running (`placeBlocker`), beside the way to install or start it.
+ */
+function OpenInEngine({ store, id, model }: { store: Store; id: string; model: string }) {
+  const info = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
+  const server = useContext(OnServer)
+  const at = placeOf(info, model)
+  const b = info.backends.find((x) => x.id === at)
+  if (!b?.edits) return null
+  const engine = b.engine?.name ?? b.name
+  const label = `在 ${engine} 中打开`
+  const blocked = b.engine?.page === undefined ? null : pageBlocked(b, b.engine.page, server)
+  if (blocked)
+    return (
+      <Unavailable look="icon-button small" label={label} reason={blocked.state} why={blocked.why}>
+        <Engine />
+      </Unavailable>
+    )
+  const standing = b.ready ? null : placeBlocker(info, envs, model, b.id)
+  if (standing && standing.state !== 'elsewhere')
+    return (
+      <span className="need-ways">
+        <Unavailable look="icon-button small" label={label} reason={standing.refused ? 'invalidKey' : standing.state} why={standing.why}>
+          <Engine />
+        </Unavailable>
+        <button className="link" onClick={() => store.set({ place: placeAt('engine', b.plugin) })}>
+          去引擎与平台
+        </button>
+      </span>
+    )
+  const open = () =>
+    void api.engineEdit(id).then(({ url }) => {
+      const refused = pageBlocked(b, url, server)
+      if (refused) return void toast(blockedTip(refused.state, refused.why))
+      window.open(url, '_blank', 'noopener')
+      toast(`已在 ${engine} 中打开`)
+    }, act.failed)
+  return (
+    <IconButton label={label} small onClick={open}>
+      <Engine />
+    </IconButton>
+  )
+}
+
 /** Picture `id`'s pipeline, asked of the kernel again whenever what it depends on changes. */
 export function PipelineView({ store, id }: { store: Store; id: string }) {
   const doc = useStore(store, (s) => s.doc)
@@ -244,6 +319,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
         <button className="show-all" aria-description={`复制${data.title}的 JSON`} data-tip={`复制${data.title}的 JSON`} onClick={copy}>
           复制
         </button>
+        <OpenInEngine store={store} id={id} model={recipe.model} />
       </div>
       {raw && (
         <pre className="flow-json" aria-label={data.title}>

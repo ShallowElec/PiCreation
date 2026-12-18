@@ -26,6 +26,7 @@ import {
   type Role,
   unfitWords,
 } from '@picreation/kernel/shared/image'
+import { droppedWords, withoutField } from '@picreation/kernel/shared/modelFields'
 import { autoV2 } from '@picreation/kernel/shared/models'
 import { NEED_KIND, type Need, type Readiness } from '@picreation/kernel/shared/readiness'
 import { addTriggers, dropTriggers, hasTrigger } from '@picreation/kernel/shared/triggers'
@@ -409,7 +410,15 @@ export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boole
   )
 }
 
-const needName = (need: Need) => `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
+// A model its backend names by an id goes by its workflow's name, as the id means nothing to anyone.
+const needName = (need: Need) =>
+  need.kind === 'field'
+    ? `缺少：${droppedWords(need.title)}`
+    : need.kind === 'engine'
+      ? `缺少：${need.what}`
+      : need.kind !== 'plugin' && need.ref.backend !== undefined
+        ? `工作流「${need.ref.title ?? need.ref.name}」`
+        : `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
 /** The short hash A1111 and Civitai show, which tells the user which file is meant. */
 const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha256) : undefined)
 
@@ -477,7 +486,7 @@ export function ModelWays({
   close?: () => void
 }) {
   const backend = useStore(store, (s) => s.backend)
-  const remote = need.kind !== 'plugin' && need.here === 'remote' ? need : null
+  const remote = 'here' in need && need.here === 'remote' ? need : null
   const { machines } = useMachines(store, remote !== null)
   if (!remote) return <SwapModel store={store} ids={pictures} close={close} />
   /** A remote place by its machine's name, or by its backend's where that machine has two that offer the model. */
@@ -505,11 +514,37 @@ export function ModelWays({
   )
 }
 
-/** A LoRA or VAE pictures lack: by its ref while no file here answers to it, or by the id their recipes name it by. */
-type MissingPart = { kind: 'lora' | 'vae' } & ({ ref: ModelRef } | { id: string })
+/**
+ * The one way forward for a model that backend `backend` here names but does not list, such as a workflow brought in
+ * while its engine, node packs or their model files are not set up, or lists as still lacking some: that engine in
+ * the 引擎与平台, unfolded where its
+ * node packs are. Never a download from the card, nor another model in its place, as the workflow is what the picture
+ * is. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
+ */
+function EngineWay({ store, backend, close }: { store: Store; backend: string | undefined; close: () => void }) {
+  const plugin = useStore(store, (s) => s.backend.backends.find((b) => b.id === backend)?.plugin)
+  return (
+    <button
+      className="link"
+      onClick={() => {
+        close()
+        store.set({ place: placeAt('engine', plugin) })
+      }}
+    >
+      去引擎与平台
+    </button>
+  )
+}
+
+/**
+ * A LoRA or VAE pictures lack: by its ref while no file here answers to it, or by the id their recipes name it by; or
+ * the value of a field their model no longer has.
+ */
+type MissingPart = ({ kind: 'lora' | 'vae' } & ({ ref: ModelRef } | { id: string })) | { kind: 'field'; plugin: string; id: string }
 
 /** `recipe` without `part`; a recipe with no VAE of its own uses the model's. */
 function without(recipe: Recipe, part: MissingPart): Recipe {
+  if (part.kind === 'field') return { ...recipe, ...withoutField(recipe, part) }
   if ('ref' in part) {
     const refs = recipe.refs.filter((r) => JSON.stringify(r) !== JSON.stringify(part.ref))
     return { ...recipe, refs, ...(part.kind === 'vae' ? { vae: '' } : {}) }
@@ -521,8 +556,9 @@ function without(recipe: Recipe, part: MissingPart): Recipe {
 
 /**
  * The one way forward for a LoRA or VAE pictures `ids` lack: taken out of their recipes, as one step to undo. Never a
- * download, as a missing model gets none (SwapModel), and a LoRA or VAE has no default to put in its place. A page
- * that may not edit shows it greyed. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
+ * download, as a missing model gets none (SwapModel), and a LoRA or VAE has no default to put in its place. So is a
+ * field's value their model no longer has a field for. A page that may not edit shows it greyed. It first closes the
+ * menu it is in (`close`), for the reasons SwapModel's ways do.
  */
 export function RemovePart({
   store,
@@ -536,7 +572,7 @@ export function RemovePart({
   close?: () => void
 }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const label = `移除这个 ${NEED_KIND[part.kind]}`
+  const label = part.kind === 'field' ? '移除' : `移除这个 ${NEED_KIND[part.kind]}`
   if (!mayEdit)
     return (
       <Unavailable look="link" reason="viewer" why="不能修改参数">
@@ -561,9 +597,12 @@ export function RemovePart({
 
 /**
  * One thing recipes lack, with what gets it: a file a backend here offers, the very one the recipe names, taken into it;
- * a model nothing here offers, a remote machine that holds it or the default model in its place in `pictures`, those
- * that lack it (ModelWays); a LoRA or VAE, taken out of them (RemovePart), beside a note when this machine has its file
- * but no engine has loaded it; the plugin installed from the catalog, turned back on or allowed to run.
+ * a model a backend here names but does not list, or what a model it lists still lacks, its engine set up in the
+ * 引擎与平台 (EngineWay); a model nothing here
+ * offers, a remote machine that holds it or the default model in its place in `pictures`, those that lack it
+ * (ModelWays); a LoRA or VAE, taken out of them (RemovePart), beside a note when this machine has its file but no
+ * engine has loaded it; the plugin installed from the catalog, turned back on or allowed to run; the value of a
+ * field their model no longer has, taken out of them too.
  */
 function NeedRow({
   store,
@@ -580,7 +619,10 @@ function NeedRow({
   close: () => void
 }) {
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
-  const hash = need.kind === 'plugin' ? undefined : shortHash(need.ref)
+  const hash = 'ref' in need ? shortHash(need.ref) : undefined
+  // A model its backend names but does not list is set up there, whatever else could stand in for it.
+  const engineSet = need.kind === 'model' && need.here === 'none' ? need.ref.backend : undefined
+  const tip = need.kind === 'engine' ? need.note : engineSet !== undefined ? '缺少：工作流需要的节点包或模型文件' : hash && `AutoV2 ${hash}`
   const link = (label: string, onClick: () => void) => (
     <button className="link" onClick={onClick}>
       {label}
@@ -605,8 +647,14 @@ function NeedRow({
       ) : (
         quiet(PLUGIN_STATE[need.state])
       )
+    ) : need.kind === 'field' ? (
+      <RemovePart store={store} ids={pictures} part={need} close={close} />
+    ) : need.kind === 'engine' ? (
+      <EngineWay store={store} backend={need.backend} close={close} />
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
+    ) : engineSet !== undefined ? (
+      <EngineWay store={store} backend={engineSet} close={close} />
     ) : need.kind === 'model' ? (
       <ModelWays store={store} need={need} pictures={pictures} onUse={onUse} close={close} />
     ) : (
@@ -618,14 +666,15 @@ function NeedRow({
   // The hash tells the file apart only for someone comparing it with another tool's, so it waits in the name's tip.
   return (
     <div className="need-row">
-      <span {...(hash ? { 'data-tip': `AutoV2 ${hash}` } : {})}>{needName(need)}</span>
+      <span {...(tip ? { 'data-tip': tip } : {})}>{needName(need)}</span>
       {action}
     </div>
   )
 }
 
 /** A row's key, new once its need changes. */
-const needKey = (need: Need, i: number) => `${i}:${needName(need)}:${need.kind === 'plugin' ? need.state : need.here}`
+const needKey = (need: Need, i: number) =>
+  `${i}:${needName(need)}:${need.kind === 'plugin' ? need.state : need.kind === 'field' ? need.plugin : need.kind === 'engine' ? need.backend : need.here}`
 
 /**
  * Whether the recipe can run here: 就绪, 检查中 while a plugin starts, or how many things it lacks, each in its menu

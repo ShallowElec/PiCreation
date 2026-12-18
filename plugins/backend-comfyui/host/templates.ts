@@ -5,7 +5,7 @@
  */
 import type { DownloadRequest, LibraryKind, ModelEntry, ModelKind } from '@picreation/plugin-api'
 import type { Comfy } from './client.ts'
-import { BYPASSED, choicesOf, isEditor, MUTED, unsupported, type Editor, type ObjectInfo } from './editor.ts'
+import { BYPASSED, choicesOf, isEditor, MUTED, type Editor, type ObjectInfo } from './editor.ts'
 import { FOLDERS, WORK } from './managed.ts'
 import type { Graph } from './workflows.ts'
 
@@ -64,22 +64,30 @@ export async function templatesOf(comfy: Comfy, skip: (name: string, why: string
         return undefined
       })
       if (workflow === undefined) return []
-      const why = !isEditor(workflow) ? '不是 ComfyUI 编辑器保存的工作流' : unsupported(workflow)
-      if (why) skip(name, why)
-      return why ? [] : [{ name, title, video, workflow: workflow as Editor, files: filesOf(workflow as Editor, (why) => skip(name, why)) }]
+      if (!isEditor(workflow)) skip(name, '不是 ComfyUI 编辑器保存的工作流')
+      return isEditor(workflow) ? [{ name, title, video, workflow, files: filesOf(workflow, (why) => skip(name, why)) }] : []
     }),
   )
   return found.flat()
 }
 
 /**
- * The model files a workflow's nodes load; a muted or bypassed node loads none. A file that is no safetensors, or not
- * an https address, or whose name would leave its folder, is passed to `skip` and left out.
+ * The model files a workflow's nodes load, those inside its subgraphs included; a muted or bypassed node loads none,
+ * nor does any node of a muted or bypassed subgraph node. A file that is no safetensors, or not an https address, or
+ * whose name would leave its folder, is passed to `skip` and left out.
  */
 export function filesOf(workflow: Editor, skip: (why: string) => void): ModelFile[] {
   const files = new Map<string, ModelFile>()
-  for (const { type, mode, properties } of workflow.nodes) {
-    if (mode === MUTED || mode === BYPASSED || !Array.isArray(properties?.['models'])) continue
+  const subgraphs = new Map((workflow.definitions?.subgraphs ?? []).map((s) => [s.id, s]))
+  const running = (nodes: Editor['nodes'], within: Set<string>): Editor['nodes'] =>
+    nodes.flatMap((node) => {
+      const subgraph = subgraphs.get(node.type)
+      if (node.mode === MUTED || node.mode === BYPASSED) return []
+      if (!subgraph) return [node]
+      return within.has(subgraph.id) ? [] : running(subgraph.nodes ?? [], new Set([...within, subgraph.id]))
+    })
+  for (const { type, properties } of running(workflow.nodes, new Set())) {
+    if (!Array.isArray(properties?.['models'])) continue
     for (const { name, url, directory, hash, hash_type } of properties['models'] as Record<string, unknown>[]) {
       if (typeof name !== 'string' || typeof url !== 'string' || typeof directory !== 'string') continue
       const inside = /^[\w-]+$/.test(directory) && !name.startsWith('/') && !name.split(/[\\/]/).includes('..')

@@ -575,12 +575,18 @@ export class Session {
   async pipeline(node: string, account: string | undefined): Promise<PipelineInfo> {
     const doc = this.bus.document
     const p = readImage(doc.nodes[node])
-    if (!p?.recipe) throw new Error(p ? '导入的图片没有生成流程' : '这不是图片')
-    const inputs = usedInputs(doc, node)
+    const job = this.runJob(node, account)
     const blocker = runBlocker(doc, node)
-    const job = forAccount({ node, recipe: runRecipe(doc, node, p.recipe), inputs }, account)
     const sent = await this.#backends.pipeline(job, (asset) => this.project.assetPath(asset))
-    return { ...sent, ...(blocker ? { blocker } : {}), inputs, steps: p.steps.filter((s) => s.on) }
+    return { ...sent, ...(blocker ? { blocker } : {}), inputs: job.inputs, steps: p?.steps.filter((s) => s.on) ?? [] }
+  }
+
+  /** What picture `node` would run as now for `account`, with the inputs that have a picture, as `pipeline` shows it. */
+  runJob(node: string, account: string | undefined): Job {
+    const doc = this.bus.document
+    const p = readImage(doc.nodes[node])
+    if (!p?.recipe) throw new Error(p ? '导入的图片没有生成流程' : '这不是图片')
+    return forAccount({ node, recipe: runRecipe(doc, node, p.recipe), inputs: usedInputs(doc, node) }, account)
   }
 
   /**

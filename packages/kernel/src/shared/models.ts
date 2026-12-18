@@ -83,14 +83,14 @@ export const modelRef = (backend: string, cloud: boolean, choice: Choice, models
   entryOf(choice, models)?.id ?? (cloud ? platformRef(backend, choice) : choice.id)
 
 /**
- * The other ids a recipe made before may name a choice by: the backend's own, the library's ids of its file before it
- * was hashed, which the entry's `sha256:` id replaces, and a platform's own 模型库 id of a model before it was given
- * an identity.
+ * The other ids a recipe made before may name a choice by: the backend's own, those it says the choice went by before
+ * (`formerIds`), the library's ids of its file before it was hashed, which the entry's `sha256:` id replaces, and a
+ * platform's own 模型库 id of a model before it was given an identity.
  */
 export function formerRefs(backend: string, cloud: boolean, choice: Choice, models: LibraryEntry[]): string[] {
   const entry = entryOf(choice, models)
   const paths = [...(choice.file === undefined ? [] : [choice.file]), ...(entry ? pathsOf(entry) : [])]
-  return [choice.id, ...paths.map((p) => `path:${p}`), ...(cloud ? [cloudModelId(backend, choice.id)] : [])]
+  return [choice.id, ...(choice.formerIds ?? []), ...paths.map((p) => `path:${p}`), ...(cloud ? [cloudModelId(backend, choice.id)] : [])]
 }
 
 /** The kinds of a backend's choices that recipes name by `modelRef`, as a result's provenance lists them. */
@@ -109,8 +109,33 @@ export function renamedRecipe(r: Recipe, current: CurrentIds): Recipe {
   const loras = r.loras.map((l) => ({ ...l, id: now('lora', l.id) }))
   const vae = now('vae', r.vae)
   const adapter = now('control', r.control.adapter)
-  if (model === r.model && loras.every((l, i) => l.id === r.loras[i]?.id) && vae === r.vae && adapter === r.control.adapter) return r
-  return { ...r, model, loras, vae, control: adapter === r.control.adapter ? r.control : { ...r.control, adapter } }
+  const modelFields = renamedOrigins(r.modelFields, (id) => now('model', id))
+  const same = loras.every((l, i) => l.id === r.loras[i]?.id) && modelFields === r.modelFields
+  if (same && model === r.model && vae === r.vae && adapter === r.control.adapter) return r
+  const control = adapter === r.control.adapter ? r.control : { ...r.control, adapter }
+  return { ...r, model, loras, vae, control, ...(modelFields ? { modelFields } : {}) }
+}
+
+/**
+ * `origins`, the models a recipe's field values were set for (`Recipe.modelFields`), each named by `rename`; `origins`
+ * itself when that names none anew, so a recipe's values stay its model's as the model's id changes.
+ */
+export function renamedOrigins(origins: Recipe['modelFields'], rename: (id: string) => string): Recipe['modelFields'] {
+  if (!origins) return origins
+  let changed = false
+  const renamed = Object.fromEntries(
+    Object.entries(origins).map(([plugin, set]) => [
+      plugin,
+      Object.fromEntries(
+        Object.entries(set).map(([id, origin]) => {
+          const model = rename(origin.model)
+          changed ||= model !== origin.model
+          return [id, model === origin.model ? origin : { ...origin, model }]
+        }),
+      ),
+    ]),
+  )
+  return changed ? renamed : origins
 }
 
 /** A path on a machine: POSIX, in the home folder, on a Windows drive, or on a share. */
@@ -182,11 +207,12 @@ export function pathFreeRecipe(r: Recipe, p: FileFacts, kept: (kind: ChoiceKind,
   })
   const vae = free('vae', r.vae)
   const adapter = free('control', r.control.adapter)
-  const same = loras.length === r.loras.length && loras.every((l, i) => l === r.loras[i])
+  const modelFields = renamedOrigins(r.modelFields, (id) => free('model', id))
+  const same = loras.length === r.loras.length && loras.every((l, i) => l === r.loras[i]) && modelFields === r.modelFields
   if (same && model === r.model && vae === r.vae && adapter === r.control.adapter) return r
   toRef('model', r.model, model)
   const control = adapter === r.control.adapter ? r.control : { ...r.control, adapter }
-  return { ...r, model, loras, vae: toRef('vae', r.vae, vae) ? '' : vae, control, refs }
+  return { ...r, model, loras, vae: toRef('vae', r.vae, vae) ? '' : vae, control, refs, ...(modelFields ? { modelFields } : {}) }
 }
 
 /** The SHA-256 a model id names, when it is a library entry's id of a hashed file. */
@@ -198,7 +224,7 @@ export const autoV2 = (sha256: string): string => sha256.slice(0, 10).toLowerCas
 /**
  * What a recipe's model is called wherever the app names it, the kernel's messages too: as a backend in `offered`
  * names it; else as the model library has it, by its file's name unless given another; else by the name the recipe
- * brought along for it. Never by its full hash: a hashed file nothing else names goes by the short one other tools show;
+ * brought along for it, such as a workflow's that its backend does not list yet. Never by its full hash: a hashed file nothing else names goes by the short one other tools show;
  * nor by a path, which a recipe pasted from another machine may hold: a file nothing names goes by its file's name.
  */
 export function modelTitle(
@@ -212,6 +238,7 @@ export function modelTitle(
   return (
     offered.find((m) => m.id === model)?.name ??
     library.find((m) => m.id === model)?.card.name ??
+    refs.find((r) => r.kind === 'model' && r.name === model)?.title ??
     refs.find((r) => r.kind === 'model' && sha256 !== undefined && r.sha256 === sha256)?.name ??
     (sha256 !== undefined ? `AutoV2 ${autoV2(sha256)}` : held ? fileNamed(held.path).name : model)
   )

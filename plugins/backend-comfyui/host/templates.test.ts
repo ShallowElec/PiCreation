@@ -56,6 +56,15 @@ describe('the model files a template names', () => {
     ).toEqual([])
   })
 
+  it.each<[string, number, string[]]>([
+    ['a subgraph node that runs', 0, ['qwen_3_4b.safetensors', 'ae.safetensors', 'z_image_turbo_bf16.safetensors']],
+    ['a muted subgraph node', 2, []],
+  ])('are read from the nodes inside %s', (_, mode, names) => {
+    const workflow = fixture<Editor>('editor/image_z_image_turbo')
+    workflow.nodes.find((n) => n.id === 57)!.mode = mode
+    expect(filesOf(workflow, () => {}).map((f) => f.name)).toEqual(names)
+  })
+
   it.each<[string, ModelEntry[], ObjectInfo, ModelFile[], [string, string][]]>([
     // The fixture's server lists the checkpoint as SDXL/sd_xl_base_1.0.safetensors.
     ['ComfyUI lists by the same name in a subfolder', [], INFO, [], []],

@@ -384,9 +384,11 @@ const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
 /**
  * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, and its one
- * machine is the server, which only its owner sets up.
+ * machine is the server, which only its owner sets up. A workflow brought in is refused too: the engine that would run
+ * it is the worker's, while an importer here would keep it on the kernel's side, where that engine never finds it.
  */
 const SERVER_OWNED = {
+  jsonRecipe: '不支持：服务器上还不能导入 ComfyUI 工作流',
   componentInstall: RUNTIMES_OWNED,
   componentRemove: RUNTIMES_OWNED,
   componentCheck: RUNTIMES_OWNED,
@@ -563,7 +565,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const backends = new Backends(
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
-      emit('backend', options.worker ? listedByWorker(info, library.list()) : info)
+      emit('backend', options.worker ? listedByWorker(info, library.list(), told) : info)
       // Where each engine stands is in what the server's people see of it.
       serverNews?.changed()
       // A plugin's backends say they run in the cloud only once its process reports.
@@ -1069,6 +1071,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     catalog: (account) => backends.info(account),
     newRecipe: (prompt, account) => newPictureRecipe(settings(account), backends.info(account), prompt),
     runOn: (model, backend, account) => backends.runOn(model, backend, account),
+    pluginOf: (backend) => backends.pluginOf(backend),
     billed: (backend) => backends.info(OWNER).backends.find((b) => b.id === backend && b.billed)?.name,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
@@ -1384,7 +1387,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               floor: options.worker ? (options.diskFloor ?? 0) : 0,
               told,
               state: () => ({
-                backend: listedByWorker(backends.info(OWNER), library.list()),
+                backend: listedByWorker(backends.info(OWNER), library.list(), told),
                 models: { ...library.state(), updates: updates.current() },
                 downloads: downloads(),
                 components: components.list(),

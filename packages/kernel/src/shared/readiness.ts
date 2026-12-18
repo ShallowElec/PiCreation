@@ -1,15 +1,17 @@
 /**
- * Whether a recipe can run here, and if not, what it lacks: model files no backend offers yet, and the plugin whose
- * backend made it when that plugin is not installed, turned off or not running. Each need says what gets it, so a
- * picture brought in from elsewhere says what it takes instead of failing when it runs.
+ * Whether a recipe can run here, and if not, what it lacks: model files no backend offers yet, the plugin whose
+ * backend made it when that plugin is not installed, turned off or not running, what its model's backend says the
+ * model still needs, and the fields of its model it holds values for that the model no longer has. Each need says what gets it, so a picture brought in from elsewhere says
+ * what it takes instead of failing when it runs.
  */
 import type { ModelRef } from '@picreation/plugin-api'
 import type { PluginInfo } from './api'
+import { droppedFields, type DroppedField } from './modelFields'
 import { pathsOf, refHash, type LibraryEntry } from './models'
 import { applyRefs, libraryFile, resolveRefs } from './refs'
-import type { Offering, Provenance, Recipe } from './image'
+import type { Offering, Provenance, Recipe, RecipeRef } from './image'
 
-export type Need = FileNeed | PluginNeed
+export type Need = FileNeed | PluginNeed | EngineNeed | FieldNeed
 
 /**
  * A file the recipe names that it does not use yet. `here` is `offered` when a backend here offers it, for the recipe
@@ -17,7 +19,7 @@ export type Need = FileNeed | PluginNeed
  * takes as it is sent to run on one of `machines`; `library` when this machine has the file but no running backend
  * offers it, so it is not fetched again; `none` when only a site or a remote machine may have it, found by its hashes.
  */
-type FileNeed = { kind: ModelRef['kind']; ref: ModelRef } & (
+type FileNeed = { kind: ModelRef['kind']; ref: RecipeRef } & (
   { here: 'offered' | 'library' | 'none' } | { here: 'remote'; model: string; machines: { machine: string; backend: string }[] }
 )
 /** The plugin whose backend made the picture, as it is on this machine: `missing` when it is not installed. */
@@ -28,8 +30,19 @@ type PluginNeed = {
   state: Exclude<PluginInfo['state'], 'starting' | 'active' | 'idle'> | 'missing'
 }
 
-/** The recipe's fields that take the files a backend here offers. */
-type Fill = Pick<Recipe, 'model' | 'loras' | 'vae' | 'refs'>
+/**
+ * One thing the model's backend lists the model as still needing (`ModelChoice.lacking`), such as a node pack: set up
+ * in that backend's engine in the 引擎与平台, never fetched from the card. `backend` is the one listing it, when known;
+ * `note` is the model's note, where the plugin says how to get what it lacks, as on an engine the user runs themselves,
+ * which the 引擎与平台 cannot set up.
+ */
+type EngineNeed = { kind: 'engine'; what: string; backend?: string; note?: string }
+
+/** A value the recipe holds for a field its model no longer has (`droppedFields`), which only removing it meets. */
+type FieldNeed = { kind: 'field' } & DroppedField
+
+/** The recipe's fields that take the files a backend here offers, and the models its field values were set for. */
+type Fill = Pick<Recipe, 'model' | 'loras' | 'vae' | 'refs' | 'modelFields'>
 
 /**
  * `checking` while a plugin starts, as its backend may be about to offer what the recipe names; `fill` is the recipe
@@ -40,7 +53,14 @@ export type Readiness = { ready: true } | { checking: true } | { needs: Need[]; 
 type PluginState = Pick<PluginInfo, 'id' | 'name' | 'enabled' | 'state'>
 
 /** What a need is, as the page and the kernel's messages say before its name. */
-export const NEED_KIND: Record<Need['kind'], string> = { model: '模型', lora: 'LoRA', vae: 'VAE', plugin: '插件' }
+export const NEED_KIND: Record<Need['kind'], string> = {
+  model: '模型',
+  lora: 'LoRA',
+  vae: 'VAE',
+  plugin: '插件',
+  engine: '引擎',
+  field: '参数',
+}
 
 const offered = (info: Offering, model: string) => info.models.some((m) => m.id === model)
 
@@ -100,12 +120,27 @@ export function readiness(
   const taken = (f: FileNeed) => f.here === 'offered' || f.here === 'remote'
   // Until every plugin has started, a file no backend offers yet may be one a backend is about to.
   if (plugins.some((p) => p.state === 'starting') && files.some((f) => !taken(f))) return { checking: true }
-  const needs: Need[] = owner ? [owner, ...files] : files
+  // The model as the backend it runs on lists it, which comes first among those listing it.
+  const listed = lacking ? undefined : info.models.find((m) => m.id === recipe.model)
+  const engine = (listed?.lacking ?? []).map((what): EngineNeed => ({
+    kind: 'engine',
+    what,
+    ...(listed?.backend !== undefined ? { backend: listed.backend } : {}),
+    ...(listed?.note ? { note: listed.note } : {}),
+  }))
+  const fields = droppedFields(recipe, info.models).map((f): FieldNeed => ({ kind: 'field', ...f }))
+  const needs: Need[] = [...(owner ? [owner] : []), ...files, ...engine, ...fields]
   if (!needs.length) return recipe.model ? { ready: true } : null
   if (!files.some(taken)) return { needs }
   const filled = applyRefs({ ...recipe, refs }, info, models)
   // The recipe keeps the refs it had that are still not in place; the file a picture made here used never was one.
   const kept = recipe.refs.filter((r) => !refs.includes(r) || filled.refs.includes(r))
-  const fill = { model: filled.model, loras: filled.loras, vae: filled.vae, refs: kept }
+  const fill = {
+    model: filled.model,
+    loras: filled.loras,
+    vae: filled.vae,
+    refs: kept,
+    ...(filled.modelFields ? { modelFields: filled.modelFields } : {}),
+  }
   return { needs, fill }
 }

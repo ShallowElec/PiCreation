@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Choice, ModelEntry } from '@picreation/plugin-api'
-import { autoV2, entryFor, entryOf, type LibraryEntry } from './models'
+import type { Recipe } from './image'
+import { autoV2, entryFor, entryOf, pathFreeRecipe, renamedRecipe, type LibraryEntry } from './models'
 
 const entry = (path: string, copies: string[] = []): ModelEntry => ({
   id: `path:${path}`,
@@ -49,5 +50,47 @@ describe('entryOf', () => {
 describe('autoV2', () => {
   it('is the first ten hex digits of the SHA-256, lowercase', () => {
     expect(autoV2('31E35C80FC4829D14F90153F4C74CD59C90B779F6AFE05A74CD6FFD4BFFDDC3A')).toBe('31e35c80fc')
+  })
+})
+
+describe('the models a recipe’s field values were set for', () => {
+  const flow = 'workflow:/home/a/flows/山水.json'
+  const recipe: Recipe = {
+    output: 'image',
+    prompt: '',
+    negative: '',
+    model: flow,
+    tier: 'high',
+    vae: '',
+    loras: [],
+    sampler: 'euler',
+    scheduler: 'normal',
+    steps: 20,
+    cfg: 3,
+    shift: 5,
+    seed: null,
+    width: 1024,
+    height: 1024,
+    count: 1,
+    duration: 5,
+    fps: 24,
+    strength: 0.6,
+    control: { adapter: '', kind: 'depth', strength: 0.8, start: 0, end: 1 },
+    refs: [],
+    plugins: { 'acme.flow': { '6.text': '山', '3.seed': 7 } },
+    modelFields: { 'acme.flow': { '6.text': { model: flow, title: '提示' }, '3.seed': { model: 'other', title: '种子' } } },
+  }
+  const origins = (r: Recipe) => Object.values(r.modelFields?.['acme.flow'] ?? {}).map((o) => o.model)
+
+  it.each<[string, (r: Recipe) => Recipe, string]>([
+    [
+      'are named by the current id, as the recipe’s model is',
+      (r) => renamedRecipe(r, (kind, id) => (kind === 'model' && id === flow ? 'flow:山水' : undefined)),
+      'flow:山水',
+    ],
+    ['lose the path an id holds, as the recipe’s model does', (r) => pathFreeRecipe(r, { recipe: null, results: [] }), '山水'],
+  ])('%s', (_, rename, now) => {
+    const renamed = rename(recipe)
+    expect({ model: renamed.model, origins: origins(renamed) }).toEqual({ model: now, origins: [now, 'other'] })
   })
 })

@@ -95,7 +95,7 @@ describe('pluginApi', () => {
   })
 
   it.each([
-    ['test.a', 'taken', [['a', CATALOG]]],
+    ['test.a', 'taken', [['a', CATALOG, false]]],
     ['test.b', 'refused', []],
   ])('a catalog for backend a from %s is %s, since a plugin reports only the backends it declares', async (id, outcome, taken) => {
     const catalog = vi.fn()

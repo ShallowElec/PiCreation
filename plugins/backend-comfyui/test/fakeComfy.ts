@@ -39,6 +39,14 @@ export interface FakeComfy {
    * found, as on a ComfyUI without templates.
    */
   templates: Record<string, unknown>
+  /**
+   * The workflows saved in its user's `workflows` folder, by path inside it, as `/api/userdata` lists and serves them
+   * and as a POST saves one; with none the folder does not exist, which the listing answers with 404 as ComfyUI does.
+   * A file's size is its JSON's length, and all were modified at the same time, so one changed must change in length.
+   */
+  saved: Record<string, unknown>
+  /** The HTTP status reading a saved workflow fails with, by its path, though the listing still lists it. */
+  unreadable: Record<string, number>
   /** Called with every request before it is answered, so a test can change what the answer will be. */
   before(received: Received): void
   /** Called once a workflow is queued; plays it out. */
@@ -79,9 +87,11 @@ export async function fakeComfy(): Promise<FakeComfy> {
     history: {},
     queue: { queue_running: [], queue_pending: [] },
     nodes: {},
-    stats: { devices: [{ type: 'cuda', torch_vram_total: 0 }] },
+    stats: { system: { comfyui_version: '0.45.0' }, devices: [{ type: 'cuda', torch_vram_total: 0 }] },
     files: {},
     templates: {},
+    saved: {},
+    unreadable: {},
     before: () => {},
     play: () => {},
     send: (client, message) => {
@@ -99,7 +109,8 @@ export async function fakeComfy(): Promise<FakeComfy> {
       fake.received.push(r)
       fake.before(r)
       const json = (value: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value))
-      const [, route, rest] = /^\/([^/]+)\/?(.*)$/.exec(r.path) ?? []
+      // ComfyUI serves every route under /api too.
+      const [, route, rest] = /^(?:\/api)?\/([^/]+)\/?(.*)$/.exec(r.path) ?? []
       if (r.method === 'GET' && route === 'object_info') return json(rest ? { [rest]: fake.nodes[rest] } : fake.nodes)
       if (r.method === 'GET' && route === 'history') return json(fake.history[rest!] ? { [rest!]: fake.history[rest!] } : {})
       if (r.method === 'GET' && route === 'queue') return json(fake.queue)
@@ -107,6 +118,20 @@ export async function fakeComfy(): Promise<FakeComfy> {
       if (r.method === 'GET' && route === 'templates') {
         const answer = fake.templates[decodeURIComponent(rest!)]
         return answer === undefined ? res.writeHead(404).end() : typeof answer === 'number' ? res.writeHead(answer).end() : json(answer)
+      }
+      if (route === 'userdata') {
+        const saved = Object.keys(fake.saved)
+        if (!rest && r.query.get('dir') === 'workflows')
+          return saved.length
+            ? json(saved.map((path) => ({ path, size: JSON.stringify(fake.saved[path]).length, modified: 1 })))
+            : res.writeHead(404).end()
+        const path = decodeURIComponent(rest!).replace(/^workflows\//, '')
+        if (r.method === 'POST') {
+          fake.saved[path] = r.json
+          return json(`workflows/${path}`)
+        }
+        if (fake.unreadable[path]) return res.writeHead(fake.unreadable[path]).end()
+        return fake.saved[path] === undefined ? res.writeHead(404).end() : json(fake.saved[path])
       }
       if (r.method === 'GET' && route === 'view') return res.writeHead(200).end(fake.files[r.query.get('filename')!])
       if (r.method === 'POST' && route === 'upload') {

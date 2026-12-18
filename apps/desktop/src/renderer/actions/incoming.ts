@@ -1,4 +1,7 @@
-/** Bringing pictures in from files, the clipboard or the web, each with the recipe its file carries. */
+/**
+ * Bringing pictures in from files, the clipboard or the web, each with the recipe its file carries, and workflow files,
+ * each a card with the recipe it carries and nothing made yet.
+ */
 import { IMAGE, nameFromPrompt, readImage, type ImageParams, type Role } from '@picreation/kernel/shared/image'
 import type { PictureInfo } from '@picreation/kernel/shared/api'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
@@ -45,6 +48,27 @@ async function bring(source: Source): Promise<{ asset: string; name: string }> {
   return { asset: await api.importUrl(url), name: file || '网页图片' }
 }
 
+/** Whether `source` is a JSON file, such as a workflow: by its type, or by its name where the system gives it none. */
+const isJson = (source: Source): source is { file: File } =>
+  'file' in source && (source.file.type === 'application/json' || source.file.name.toLowerCase().endsWith('.json'))
+
+/**
+ * The card a JSON file brings: the recipe its importer reads, named as the importer says, else as the file is; null,
+ * said, when no importer reads one.
+ */
+async function workflow(file: File): Promise<{ name: string; info: PictureInfo } | null> {
+  const found = await api.jsonRecipe(file.name, await file.text())
+  if (!found) {
+    toast('不是 ComfyUI 工作流')
+    return null
+  }
+  const { recipe, importer, name } = found
+  return {
+    name: name ?? (file.name.replace(/\.[^.]+$/, '') || nameFromPrompt(recipe.prompt)),
+    info: { width: recipe.width, height: recipe.height, recipe, importer },
+  }
+}
+
 /** Where pictures brought in go: around a point, or beside picture `into`, feeding it in `role`. */
 export type Landing = { at: { x: number; y: number } } | { into: string; role: Role }
 
@@ -64,12 +88,18 @@ export function placeIncoming(store: Store, sizes: { w: number; h: number }[], l
 /**
  * Brings pictures in, side by side where `landing` says, clear of the pictures there and inside `view` when there is
  * room, as one undo step. A picture whose file carries its recipe gets it, so it can be made again; one that fails is
- * named and skipped. Returns the new pictures' ids.
+ * named and skipped. A JSON file, such as a workflow, is a card with the recipe it carries, still to be made. Returns
+ * the new cards' ids.
  */
 export async function importPictures(store: Store, sources: Source[], landing: Landing, view?: Rect): Promise<string[]> {
-  const brought: { asset: string; name: string; info: PictureInfo }[] = []
+  const brought: { asset?: string; name: string; info: PictureInfo }[] = []
   for (const source of sources) {
     try {
+      if (isJson(source)) {
+        const card = await workflow(source.file)
+        if (card) brought.push(card)
+        continue
+      }
       const { asset, name } = await bring(source)
       brought.push({ asset, name, info: await api.pictureInfo(asset) })
     } catch (error) {
@@ -85,9 +115,9 @@ export async function importPictures(store: Store, sources: Source[], landing: L
     // Made with a known seed: the picture is what its recipe gives, until the recipe changes.
     const made = recipe && recipe.seed !== null ? { made: { recipe, inputs: [], seed: recipe.seed } } : {}
     const params: ImageParams = {
-      name: info.name ?? (recipe ? nameFromPrompt(recipe.prompt) : name),
+      name: info.name ?? (recipe && asset !== undefined ? nameFromPrompt(recipe.prompt) : name),
       recipe,
-      results: [{ asset, width, height, ...made }],
+      results: asset === undefined ? [] : [{ asset, width, height, ...made }],
       current: 0,
       size: NODE_SIZE,
       steps: [],
