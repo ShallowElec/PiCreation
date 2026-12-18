@@ -102,6 +102,25 @@ describe('writing the recipe into a picture', () => {
     expect(fields['VAE']).toBe(name)
   })
 
+  const graph = { '3': { class_type: 'KSampler', inputs: { seed: 11 } } }
+  it.each([
+    ['a ComfyUI graph', 'comfy-api', graph],
+    ['a platform’s request body', 'json', null],
+  ] as const)('a PNG made from %s carries it as ComfyUI’s prompt only when it is a graph', async (_, format, prompt) => {
+    const png = pngText(await picture().png().toBuffer(), meta({ request: { title: '请求', format, body: graph } }))
+    const text = Object.fromEntries(((await sharp(png).metadata()).comments ?? []).map((c) => [c.keyword, c.text]))
+    expect(JSON.parse(text['prompt'] ?? 'null')).toEqual(prompt)
+    expect((await readBack(png)).own['name']).toBe('灯塔')
+  })
+
+  it.each([
+    ['JPEG', () => picture().jpeg().toBuffer(), jpegXmp],
+    ['WebP', () => picture().webp().toBuffer(), webpXmp],
+  ])('a %s carries no ComfyUI graph', async (_, make, write) => {
+    const written = write(await make(), meta({ request: { title: '请求', format: 'comfy-api', body: graph } }))
+    expect(written.includes(Buffer.from('KSampler'))).toBe(false)
+  })
+
   it('splices XMP into a JPEG without changing a pixel', async () => {
     const noise = Buffer.from(Array.from({ length: 96 * 64 * 3 }, (_, i) => (i * 7919) % 251))
     const jpeg = await sharp(noise, { raw: { width: 96, height: 64, channels: 3 } })

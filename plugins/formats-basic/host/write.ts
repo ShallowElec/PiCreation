@@ -5,7 +5,8 @@
  *   `parameters` is the recipe in A1111's text form (the description, `Negative prompt: …`, then `Steps, Sampler,
  *   Schedule type, CFG scale, Shift, Seed, Size, Model hash, Model, Model id, Tier`, and `VAE hash`, `VAE`, `LoRAs`,
  *   `Lora hashes` and `Version` when known); `picreation` is JSON `{ app, name, recipe, seed, edits, provenance }`, the
- *   edits being the edit steps' settings as in a recipe file.
+ *   edits being the edit steps' settings as in a recipe file. A picture whose backend ran a ComfyUI graph also gets
+ *   `prompt`, that graph as JSON, which ComfyUI opens as a workflow.
  * - JPEG and WebP: one XMP packet, in place of any there was, with the name as `dc:title`, the `parameters` text as
  *   `dc:description` and the same JSON as `picreation:recipe`. A JPEG gets it as an APP1 segment after its JFIF and
  *   EXIF ones, a WebP as an `XMP ` chunk of the extended format.
@@ -86,7 +87,11 @@ const TEXT_CHUNKS = new Set(['tEXt', 'iTXt', 'zTXt'])
 export function pngText(png: Buffer, m: ExportMeta): Buffer {
   if (!png.subarray(0, 8).equals(PNG_SIGNATURE) || png.toString('latin1', 12, 16) !== 'IHDR') throw new Error('这不是 PNG 图片')
   const text = parameters(m)
-  const entries: [string, string][] = [...(text ? [['parameters', text] as [string, string]] : []), ['picreation', recipeJson(m)]]
+  const entries: [string, string][] = [
+    ...(text ? [['parameters', text] as [string, string]] : []),
+    ['picreation', recipeJson(m)],
+    ...(m.request?.format === 'comfy-api' ? [['prompt', JSON.stringify(m.request.body)] as [string, string]] : []),
+  ]
   const keys = new Set(entries.map(([key]) => key))
   const rest: Buffer[] = []
   for (let at = PNG_HEAD; at + 12 <= png.length;) {

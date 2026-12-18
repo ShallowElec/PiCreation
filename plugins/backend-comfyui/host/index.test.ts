@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { DownloadInfo, DownloadRequest, JobContext, JobState, ModelEntry, PluginContext, Progress } from '@picreation/plugin-api'
@@ -474,6 +474,19 @@ describe('the ComfyUI backend', () => {
     expect(nodes(graph, 'LoadImageMask')[0]?.inputs).toEqual({ image: uploads[1], channel: 'red' })
     expect(nodes(graph, 'SetLatentNoiseMask')).toHaveLength(1)
     expect(nodes(graph, 'KSampler')[0]?.inputs).toMatchObject({ denoise: 0.55 })
+  })
+
+  it('describes the input pictures by their file names in the folder a run uploads them to', async () => {
+    const backend = await backendOn(fake.url)
+    const [picture, mask] = [await inputPicture(), await inputPicture()]
+    const request = await requestFor({ model: 'sd_xl_base_1.0.safetensors', init: { path: picture, strength: 0.55 }, mask })
+    const graph = (await backend.describe(request)).body as Graph
+    const name = (path: string) => `picreation/${basename(path)}`
+    expect([nodes(graph, 'LoadImage')[0]?.inputs['image'], nodes(graph, 'LoadImageMask')[0]?.inputs['image']]).toEqual([
+      name(picture),
+      name(mask),
+    ])
+    expect(fake.received.some((r) => r.path === '/upload/image')).toBe(false)
   })
 
   it('fills an imported workflow from the request and keeps what it saved, not its previews', async () => {

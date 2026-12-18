@@ -1176,6 +1176,27 @@ export class Backends {
   }
 
   /**
+   * `backend`'s own form of what it ran for `job`'s first picture with `seed`, for an exported picture to carry; null
+   * when the backend describes no requests or is no longer there. As for `pipeline`, paths are cut to file names and the
+   * plugin's credentials masked: the file leaves the machine.
+   */
+  async described(
+    job: Job,
+    seed: number | undefined,
+    backend: string,
+    assetPath: (asset: string) => string | null,
+  ): Promise<RequestDescription | null> {
+    const declared = this.#declared.find((d) => d.id === backend)
+    if (!declared || !this.#reachable(backend)) return null
+    const asked = requestFor(job, 0, this.#catalogOf(backend), assetPath, join(this.#requests.root, 'run'))
+    // The seed the result was made with, where the recipe may leave it to each run.
+    const request = seed === undefined ? asked : { ...asked, seed }
+    const description = await this.#calls.describe(backend, request)
+    const secrets = Object.values(this.#credentialsOf(declared, job.account).values)
+    return description && (redacted(description, secrets, new Set([request.prompt, request.negative])) as RequestDescription)
+  }
+
+  /**
    * Asks `backend`'s platform whether it takes the key `account` saved for its plugin, through the balance call or,
    * where the platform does not tell the balance, its key check, both of which spend nothing; what it found shows with the backend on their pages until their credentials change. Only the
    * platform refusing the key makes it invalid: no connection, too many requests or an empty account say nothing of the

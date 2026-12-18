@@ -831,15 +831,17 @@ export class ComfyBackend implements Backend {
   }
 
   /**
-   * The workflow `generate` would queue for `r`. Nothing is uploaded, so its pictures go by their own file names where
-   * ComfyUI would have the uploaded copies' names, and a seed left to the run stays null.
+   * The workflow `generate` would queue for `r`. Nothing is uploaded, so its pictures go by their own file names in the
+   * folder a run uploads them to, where ComfyUI would have the uploaded copies' names, and a seed left to the run stays
+   * null.
    */
   async describe(r: GenerateRequest): Promise<RequestDescription> {
+    const uploaded = (path: string) => `picreation/${basename(path)}`
     const named = async ({ init, mask, firstFrame, lastFrame }: GenerateRequest): Promise<Uploaded> => ({
-      ...(init ? { image: basename(init.path) } : {}),
-      ...(mask ? { mask: basename(mask) } : {}),
-      ...(firstFrame ? { first: basename(firstFrame) } : {}),
-      ...(lastFrame ? { last: basename(lastFrame) } : {}),
+      ...(init ? { image: uploaded(init.path) } : {}),
+      ...(mask ? { mask: uploaded(mask) } : {}),
+      ...(firstFrame ? { first: uploaded(firstFrame) } : {}),
+      ...(lastFrame ? { last: uploaded(lastFrame) } : {}),
     })
     return { title: 'ComfyUI 工作流（API 格式）', format: 'comfy-api', body: await this.#graph(r, r.seed, named) }
   }
