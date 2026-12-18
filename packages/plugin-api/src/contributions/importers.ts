@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { JobState } from '../backend'
 import { byId, defineKind, uniqueIds } from './kind'
 
 /**
@@ -56,6 +57,13 @@ export interface ImportedSettings {
   /** As the ids backends list them, the ComfyUI way: `dpmpp_2m`, and `karras` for its schedule. */
   sampler?: string
   scheduler?: string
+  /**
+   * The model it was made with as a backend lists it, such as a workflow the importer's own plugin keeps: the recipe's
+   * model when that backend lists it now, else the model goes by `refs` as another tool's does.
+   */
+  model?: { backend: string; id: string }
+  /** Values of the importer's plugin's own fields, which become the recipe's `plugins[<that plugin's id>]`. */
+  plugins?: Record<string, JobState>
 }
 
 /**

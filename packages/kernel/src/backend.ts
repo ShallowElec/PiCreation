@@ -8,22 +8,23 @@ import { constants } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import type {
-  BackendCatalog,
-  Capability,
-  CheckResult,
-  Choice,
-  Cost,
-  Credentials,
-  GenerateRequest,
-  JobState,
-  LibraryState,
-  Made,
-  MediaKind,
-  ModelChoice,
-  Output,
-  Progress,
-  RequestDescription,
+import {
+  type BackendCatalog,
+  type Capability,
+  type CheckResult,
+  type Choice,
+  type Cost,
+  type Credentials,
+  type GenerateRequest,
+  type JobState,
+  type LibraryState,
+  type Made,
+  type MediaKind,
+  type ModelChoice,
+  type Output,
+  type Progress,
+  recipeFieldProblem,
+  type RequestDescription,
 } from '@picreation/plugin-api'
 import { QUALITY_LEVEL_IDS, unmappedTier } from '@picreation/plugin-api/quality'
 import { outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
@@ -244,19 +245,29 @@ export const nothing = (problem: string): BackendCatalog => ({
 })
 
 /**
- * `catalog`, or, when one of its models has a tier that is no 质量 level (`unmappedTier`), one that offers nothing and
- * names it: the app could neither name that tier nor compare it, so the plugin is told at once rather than its users later.
- * The card says what a person can do about it; `fix`, for the log, tells the plugin's author how to map the tier.
+ * `catalog`, or, when one of its models has a tier that is no 质量 level (`unmappedTier`) or a field of its own that no
+ * recipe can hold (`recipeFieldProblem`), one that offers nothing and names it: the app could neither name that tier
+ * nor compare it, nor show that field, so the plugin is told at once rather than its users later. The card says what a
+ * person can do about it; `fix`, for the log, tells the plugin's author what to change.
  */
-function leveled(catalog: BackendCatalog): { kept: BackendCatalog; fix?: string } {
+function accepted(catalog: BackendCatalog): { kept: BackendCatalog; fix?: string } {
+  const refused = (problem: string, fix: string) => ({ kept: { ...catalog, ...nothing(problem) }, fix })
   for (const m of catalog.models) {
     const tier = unmappedTier(m)
     if (tier !== undefined) {
       const to = `${QUALITY_LEVEL_IDS.slice(0, -1).join(', ')} or ${QUALITY_LEVEL_IDS.at(-1)}`
-      return {
-        kept: { ...catalog, ...nothing(`模型「${m.name}」的质量「${tier}」无法识别：需要更新插件`) },
-        fix: `the tier "${tier}" of model "${m.name}" is no 质量 level: map it in levels to ${to}`,
-      }
+      return refused(
+        `模型「${m.name}」的质量「${tier}」无法识别：需要更新插件`,
+        `the tier "${tier}" of model "${m.name}" is no 质量 level: map it in levels to ${to}`,
+      )
+    }
+    for (const f of m.fields ?? []) {
+      const problem = recipeFieldProblem(f.field)
+      if (problem !== undefined)
+        return refused(
+          `模型「${m.name}」的参数「${f.title}」无法识别：需要更新插件`,
+          `the field "${f.id}" of model "${m.name}": ${problem}`,
+        )
     }
   }
   return { kept: catalog }
@@ -543,7 +554,7 @@ export class Backends {
   readonly #requests: Pick<RequestFolders, 'root' | 'folder'>
   readonly #health: Pick<ProviderHealth, 'record'> | undefined
   readonly #logWarning: (plugin: string, message: string) => void
-  /** Why each backend's catalog was refused, as last logged (`leveled`). */
+  /** Why each backend's catalog was refused, as last logged (`accepted`). */
   readonly #refusals = new Map<string, string>()
   /** The id a worker's clients know a choice of no file by whose own id holds a path (constructor). */
   readonly #naming: ((backend: string, id: string) => string) | undefined
@@ -725,7 +736,7 @@ export class Backends {
 
   /** A backend's catalog changed; `null` when it is gone. */
   catalog(backend: string, catalog: BackendCatalog | null): void {
-    const { kept, fix } = catalog ? leveled(catalog) : { kept: null }
+    const { kept, fix } = catalog ? accepted(catalog) : { kept: null }
     if (kept) this.#reportedCatalogs.set(backend, kept)
     else this.#reportedCatalogs.delete(backend)
     this.#refused(backend, fix)

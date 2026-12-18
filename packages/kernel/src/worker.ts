@@ -285,14 +285,15 @@ export function personPlugins({
  * `info` as a worker lists it to its client: each choice of a file carries the SHA-256 its model library worked out,
  * which the client knows the model by wherever its copies are, and not the file, which is a path of the worker's; one
  * whose file the library has not hashed, or does not hold, is left out until it has, as that path would otherwise name
- * the model in the client's recipes.
+ * the model in the client's recipes. No choice carries the ids it went by before (`formerIds`), which may hold the
+ * worker's paths: the server's projects were renamed from them when its ids became path-free.
  */
 export function listedByWorker(info: BackendInfo, models: ModelEntry[]): BackendInfo {
   const listed = <C extends Choice>(choices: C[]): C[] =>
     choices.flatMap((c) => {
-      if (c.file === undefined && c.fileName === undefined) return [c]
+      const { file: _file, fileName: _fileName, formerIds: _formerIds, ...choice } = c
+      if (c.file === undefined && c.fileName === undefined) return [choice as C]
       const sha256 = entryOf(c, models)?.sha256
-      const { file: _file, fileName: _fileName, ...choice } = c
       return sha256 === undefined ? [] : [{ ...choice, sha256 } as C]
     })
   return {

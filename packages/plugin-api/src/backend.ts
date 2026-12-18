@@ -8,6 +8,7 @@
  * restart asks the backend to `resume` it rather than pay for it twice. The app owns the project, the queue, the files
  * and the secrets; a backend only reads the input files it is given and writes into the folder it is told to.
  */
+import type { RecipeField } from './contributions/recipeFields'
 import type { Library } from './library'
 import type { QualityLevel } from './quality'
 
@@ -83,6 +84,11 @@ export interface Choice {
   identity?: string
   /** The base-model family it is or is made for (sd1, sdxl, flux, moss-image…), when the plugin knows without a file. */
   family?: string
+  /**
+   * Ids it went by before, which recipes made then may still name it by, such as a workflow's id before it was given
+   * one without a path: the app renames them to `id` when a project opens and whenever the catalog changes.
+   */
+  formerIds?: string[]
 }
 
 /** The values a model takes, so the app offers only those. A field left out has no limit beyond the app's own. */
@@ -101,6 +107,19 @@ export interface Limits {
   side?: number
 }
 
+/**
+ * A field of a model's own on the recipe, such as an input a workflow's author marked: its value is the recipe's
+ * `plugins[<plugin id>][<id>]`, as a recipe field's is, and a request gets it the same way (`GenerateRequest.plugins`).
+ */
+export interface ModelField {
+  id: string
+  title: string
+  /** Text, a number, on or off, or one of some options, as `recipeFields` takes them. */
+  field: RecipeField
+  /** The heading it is shown under among the model's fields. */
+  group?: string
+}
+
 /** A model the user can pick, with the quality tiers it can run at, best first. */
 export interface ModelChoice extends Choice {
   /**
@@ -117,6 +136,8 @@ export interface ModelChoice extends Choice {
   seconds?: number
   /** What a run usually costs, per tier, when the provider charges a known price. */
   prices?: Price[]
+  /** More fields of its own; a catalog with a field of a type `recipeFields` does not take is refused, naming it. */
+  fields?: ModelField[]
 }
 
 /**
@@ -156,8 +177,11 @@ export interface BackendCatalog {
   schedulers: string[]
   /** The control adapters `control` can use. */
   controls: ControlChoice[]
-  /** The program that runs the models, such as ComfyUI v0.45.0, when the backend knows its version. */
-  engine?: { name: string; version: string }
+  /**
+   * The program that runs the models, such as ComfyUI v0.45.0, when the backend knows its version, and the address of
+   * its own page, when it has one a browser opens.
+   */
+  engine?: { name: string; version: string; page?: string }
 }
 
 /** One run to make. Paths are absolute; input files are only read. */
@@ -367,4 +391,9 @@ export interface Backend {
    * A backend whose requests are no more than the request itself leaves it out.
    */
   describe?(request: GenerateRequest): Promise<RequestDescription>
+  /**
+   * Puts what `request` would run into the engine's own editor, without running it, and resolves to the address of the
+   * page that shows it, which the app opens in a browser.
+   */
+  edit?(request: GenerateRequest): Promise<{ url: string }>
 }

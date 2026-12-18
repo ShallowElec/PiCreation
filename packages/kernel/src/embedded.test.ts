@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { recipeFromFields } from './embedded'
+import { embeddedRecipe, recipeFromFields } from './embedded'
 import { createKernel, type Kernel } from './kernel'
 import { defaultRecipe, IMAGE, type ImageParams } from './shared/image'
 
@@ -50,6 +50,44 @@ describe('a recipe from what another tool says', () => {
     )
     expect(recipe).toMatchObject({ sampler: base.sampler, scheduler: 'karras', steps: 200, model: 'flux1-dev', loras: [] })
     expect(recipe.refs).toHaveLength(2)
+  })
+})
+
+describe('a recipe from settings that name a backend’s model', () => {
+  /** What plugin `test.flows` reads from a picture: settings on its workflow `workflow:<id>`, with the workflow’s values. */
+  const read = (id: string) => ({
+    read: async <T>(_file: string, _mime: string, use: (found: unknown, plugin: string) => T | null) => {
+      const answer = {
+        settings: { prompt: '灯塔', seed: 7, model: { backend: 'comfyui', id: `workflow:${id}` }, plugins: { '12.text': '雾' } },
+        refs: [{ kind: 'model', name: 'flux1-dev' }],
+      }
+      const value = use(answer, 'test.flows')
+      return value && { value, by: 'ComfyUI 工作流' }
+    },
+  })
+  const flow = { id: 'workflow:flow', name: 'flow', tiers: ['standard'], backend: 'comfyui', capabilities: [] }
+  const here = {
+    info: {
+      models: [flow],
+      backends: [{ id: 'comfyui', offers: { vaes: [], loras: [], samplers: ['euler'], schedulers: [], controls: [] } }],
+    },
+    current: (id: string) => (id === flow.id ? id : undefined),
+  }
+
+  it('an imported picture whose settings name a listed backend model gets that model and its plugin values', async () => {
+    const found = await embeddedRecipe(read('flow'), 'a.png', 'image/png', base, here)
+    expect(found?.recipe).toMatchObject({
+      prompt: '灯塔',
+      seed: 7,
+      model: flow.id,
+      plugins: { 'test.flows': { '12.text': '雾' } },
+      refs: [],
+    })
+  })
+
+  it('an imported picture whose settings name a model no backend lists goes by its refs', async () => {
+    const found = await embeddedRecipe(read('gone'), 'a.png', 'image/png', base, here)
+    expect(found?.recipe).toMatchObject({ model: 'flux1-dev', refs: [{ kind: 'model', name: 'flux1-dev' }] })
   })
 })
 

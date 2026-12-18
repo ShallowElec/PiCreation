@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { RequestDescription } from '../backend'
 import { byId, defineKind, uniqueIds } from './kind'
 
 /**
@@ -67,6 +68,8 @@ export interface ExportMeta {
   /** The settings of the edit steps it went through, as in a recipe file. */
   edits: unknown[]
   provenance?: ExportProvenance
+  /** What its backend ran for it in its own terms, with the seed it used, when the backend describes requests. */
+  request?: RequestDescription
 }
 
 /**

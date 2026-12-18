@@ -3,12 +3,13 @@
  * importers of the plugins turned on read the file (`imageFormats.ts`; the built-in ones are `plugins/formats-basic`);
  * here what they found becomes a recipe. Another tool's settings replace those fields of a recipe the backend would
  * start from: a sampler or scheduler the backend does not offer keeps the backend's, and the models the picture names
- * go into `refs`, for `applyRefs` to put the ones this machine has in place.
+ * go into `refs`, for `applyRefs` to put the ones this machine has in place, unless the settings name a model a
+ * backend here lists, such as a workflow the importer's own plugin keeps.
  */
 import type { ImportedSettings, ModelRef } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { ImageFormats } from './imageFormats'
-import { modelRefSchema, recipeSchema, type Recipe } from './shared/image'
+import { modelRefSchema, offersFor, recipeSchema, type Offering, type Recipe } from './shared/image'
 
 export interface FoundRecipe {
   /** The importer that read it, by the name its plugin gives it. */
@@ -31,6 +32,8 @@ const settingsSchema = z.object({
   height: z.number().optional(),
   sampler: z.string().optional(),
   scheduler: z.string().optional(),
+  model: z.object({ backend: z.string(), id: z.string() }).optional(),
+  plugins: z.record(z.string(), z.json()).optional(),
 }) satisfies z.ZodType<ImportedSettings>
 const importedSchema = z.union([
   z.object({ name, settings: settingsSchema, refs: z.array(modelRefSchema) }),
@@ -70,9 +73,17 @@ export function recipeFromFields(
   })
 }
 
+/** The models the backends here list, which an imported recipe is fitted to. */
+export interface Listed {
+  /** Every backend's models, each with the backend it is listed for, and what each offers (`offersFor`). */
+  info: Offering
+  /** The id recipes name model `id` by now, for any id it may have gone by; undefined when no backend has it. */
+  current(id: string): string | undefined
+}
+
 /**
- * The recipe the picture in `file`, of type `mime`, carries, as a whole recipe built on `base` with what the backend
- * `offers`; null when no importer finds one. PiCreation's own recipe that this version cannot read is passed over, so
+ * The recipe the picture in `file`, of type `mime`, carries, as a whole recipe built on `base` with what the backends
+ * here list; null when no importer finds one. PiCreation's own recipe that this version cannot read is passed over, so
  * the next importer can read the same picture's `parameters` instead.
  */
 export async function embeddedRecipe(
@@ -80,12 +91,21 @@ export async function embeddedRecipe(
   file: string,
   mime: string,
   base: Recipe,
-  offers: { samplers: string[]; schedulers: string[] },
+  here: Listed,
 ): Promise<FoundRecipe | null> {
-  const read = await formats.read(file, mime, (answer) => {
+  const read = await formats.read(file, mime, (answer, plugin) => {
     const found = importedSchema.parse(answer)
     const named = found.name === undefined ? {} : { name: found.name }
-    if ('settings' in found) return { recipe: recipeFromFields(found.settings, found.refs, base, offers), ...named }
+    if ('settings' in found) {
+      const { model, plugins } = found.settings
+      const now = model && here.current(model.id)
+      const listed = now !== undefined && here.info.models.some((m) => m.id === now && m.backend === model?.backend) ? now : undefined
+      // A model a backend lists is the one it was made with, so what the refs name for it stands for nothing more.
+      const refs = listed === undefined ? found.refs : found.refs.filter((r) => r.kind !== 'model')
+      const on = listed === undefined ? base : { ...base, model: listed }
+      const recipe = recipeFromFields(found.settings, refs, on, offersFor(here.info, on.model))
+      return { recipe: plugins ? { ...recipe, plugins: { ...recipe.plugins, [plugin]: plugins } } : recipe, ...named }
+    }
     const own = recipeSchema.safeParse(found.recipe)
     if (!own.success) return null
     // The seed the picture was made with, so making it again gives the same picture even if the recipe drew a new one.

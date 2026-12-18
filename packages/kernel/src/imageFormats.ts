@@ -50,12 +50,12 @@ export class ImageFormats {
   }
 
   /**
-   * What `use` makes of the first answer it takes from the importers for `mime`, asked in their order, and the `name`
-   * its plugin gives the importer that answered; null when none has one. `use` throws for an answer that is not well
-   * formed. An importer that fails or answers so is passed over, since a picture without its recipe still imports; the
-   * log says why.
+   * What `use` makes of the first answer it takes from the importers for `mime`, asked in their order, with the id of
+   * the plugin that answered, and the `name` that plugin gives the importer; null when none has one. `use` throws for
+   * an answer that is not well formed. An importer that fails or answers so is passed over, since a picture without its
+   * recipe still imports; the log says why.
    */
-  async read<T>(file: string, mime: string, use: (found: unknown) => T | null): Promise<{ value: T; by: string } | null> {
+  async read<T>(file: string, mime: string, use: (found: unknown, plugin: string) => T | null): Promise<{ value: T; by: string } | null> {
     const importers = this.#d.contributions
       .list('importers', { enabled: true })
       .filter((i) => i.data.mime.includes(mime))
@@ -63,7 +63,7 @@ export class ImageFormats {
     for (const importer of importers) {
       try {
         const found = await this.#d.invoke(importer.plugin, `importer:${importer.id}`, 'read', [file, mime])
-        const used = found === null ? null : use(found)
+        const used = found === null ? null : use(found, importer.plugin)
         if (used !== null) return { value: used, by: importer.data.name }
       } catch (error) {
         this.#d.warn(`importer ${importer.id} of ${importer.plugin} failed: ${error instanceof Error ? error.message : String(error)}`)

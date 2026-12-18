@@ -923,6 +923,32 @@ it.each<[string, Pick<Choice, 'file' | 'fileName'>, string | null]>([
   expect([seen(listed.models), seen(offers?.vaes), seen(offers?.loras), seen(offers?.controls)]).toEqual([shown, shown, shown, shown])
 })
 
+it('a worker lists no former ids', () => {
+  const choice = { id: 'flow', name: 'flow', formerIds: ['workflow:/w/flows/flow.json'] }
+  const info = {
+    models: [{ ...choice, tiers: [], backend: 'b', capabilities: [] }],
+    runsOn: {},
+    backends: [
+      {
+        id: 'b',
+        name: 'b',
+        plugin: 'p',
+        ready: true,
+        offers: { vaes: [choice], loras: [choice], controls: [{ ...choice, kinds: ['depth'] }], samplers: [], schedulers: [] },
+      },
+    ],
+  } satisfies BackendInfo
+  const listed = listedByWorker(info, [])
+  const offers = listed.backends[0]?.offers
+  const former = (choices: Choice[] = []) => choices.map((c) => c.formerIds)
+  expect([former(listed.models), former(offers?.vaes), former(offers?.loras), former(offers?.controls)]).toEqual([
+    [undefined],
+    [undefined],
+    [undefined],
+    [undefined],
+  ])
+})
+
 it('lists to its client a choice of no file, such as a workflow, as it is', () => {
   const info = {
     models: [{ id: 'flow', name: 'flow', tiers: [], backend: 'b', capabilities: [] }],

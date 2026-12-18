@@ -8,9 +8,11 @@ import { explainIssues } from './issues'
  * caret range pins the minor (`satisfiesCaret`), so an additive change bumps the patch and a breaking one the minor.
  *
  * 0.7.0 is a minor because it refuses what 0.6.0 took: a model tier id mapped to no quality level, a tool folder at
- * the root, and a recipe field of a type other than text, number, boolean and choice.
+ * the root, and a recipe field of a type other than text, number, boolean and choice. 0.7.1 adds a model's own
+ * fields and former ids, an imported recipe's model and plugin values, the request an export carries, and an engine's
+ * page and editor.
  */
-export const API_VERSION = '0.7.0'
+export const API_VERSION = '0.7.1'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

@@ -11,6 +11,7 @@ import type {
   LibraryState,
   ModelChoice,
   ModelEntry,
+  ModelField,
 } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
@@ -806,6 +807,29 @@ describe('Backends', () => {
     expect({ problem: info.backends[0]?.problem, level: offered && levelOf('fast', offered) }).toEqual({
       problem,
       level: problem ? undefined : '极速',
+    })
+  })
+
+  it('a catalog model field of a type other than the four is refused, naming it', () => {
+    const logged: string[] = []
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+      undefined,
+      undefined,
+      OWNER,
+      (_plugin, message) => logged.push(message),
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
+    // A plugin's host code is not held to the types, so a field may come of any type.
+    const image = { id: 'image', title: '输入图', field: { type: 'file', title: '输入图' } } as unknown as ModelField
+    const model = { id: 'flow', name: '流程', tiers: ['standard'], fields: [image] }
+    const empty = { capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    backends.catalog('local', { ready: true, models: [model], ...empty })
+    expect({ problem: backends.info(OWNER).backends[0]?.problem, logged }).toEqual({
+      problem: '模型「流程」的参数「输入图」无法识别：需要更新插件',
+      logged: [expect.stringContaining('「输入图」的类型 file 不能作为参数字段')],
     })
   })
 

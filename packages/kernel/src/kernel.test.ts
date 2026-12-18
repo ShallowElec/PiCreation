@@ -957,6 +957,56 @@ describe('a picture waiting on the models it names', () => {
   })
 })
 
+it('a recipe naming a choice’s former id is renamed when the project opens', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.flows',
+    version: '0.1.0',
+    name: 'Flows',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id: 'flows', name: 'Flows' }] },
+  }
+  // A workflow once known by its path, now by its name in the folder.
+  const host = `export function activate(context) {
+    context.backends.register({
+      id: 'flows',
+      catalog: () => ({
+        ready: true,
+        models: [{ id: 'workflow:flux.json', name: 'Flux', tiers: ['high'], formerIds: ['workflow:/home/u/flows/flux.json'] }],
+        capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [],
+      }),
+      onCatalog: () => () => {},
+      generate: async () => { throw new Error('不出图') },
+    })
+  }`
+  await mkdir(join(dir, 'plugins/flows'), { recursive: true })
+  await writeFile(join(dir, 'plugins/flows/manifest.json'), JSON.stringify(manifest))
+  await writeFile(join(dir, 'plugins/flows/host.mjs'), host)
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  try {
+    await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0 && !backend.starting)
+    const first = (await kernel.session()).project.dir
+    const recipe = { ...newPictureRecipe(defaultSettings([]), (await kernel.session()).backend), model: 'workflow:/home/u/flows/flux.json' }
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const id = (outcome.result as { id: string }).id
+    await kernel.newProject()
+    await kernel.openProject(first)
+    expect(readImage((await kernel.session()).document.nodes[id])?.recipe?.model).toBe('workflow:flux.json')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 describe('a plugin command', () => {
   /** Resolves once plugin test.notes runs. */
   const notesRunning = (kernel: Kernel) =>

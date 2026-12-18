@@ -8,7 +8,7 @@ import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
 import { Project } from '../project'
 import type { assetsCalls } from '../shared/calls/assets'
-import { defaultRecipe, offersFor } from '../shared/image'
+import { defaultRecipe } from '../shared/image'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type Handlers } from '../shared/rpc'
 
@@ -47,7 +47,7 @@ export function assetsRoutes({
       const fit = (v: number) => Math.min(4096, Math.max(64, v))
       const base = { ...defaultRecipe(settings(accountOf(ctx.principal)), backend), width: fit(width), height: fit(height) }
       const type = PICTURE_TYPES[asset.split('.').pop() ?? ''] ?? ''
-      const found = await embeddedRecipe(formats, path, type, base, offersFor(backend, base.model))
+      const found = await embeddedRecipe(formats, path, type, base, { info: backend, current: (id) => backends.current('model', id) })
       if (!found) return { width, height, recipe: null }
       return { width, height, ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
     },

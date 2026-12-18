@@ -9,6 +9,9 @@
  * Its video model behaves like a provider's: a request is submitted as a job that takes 30 steps' time, polled until it
  * is done and charged for, and can be picked up from its state after a restart. The pretend provider keeps nothing, so
  * the state says when the job is ready and with which seed; the video is drawn when it is collected.
+ *
+ * Its workflow model has fields of its own, and its importer reads workflow files that name it (`workflow.ts`); its
+ * pretend engine has a page of its own, which `edit` hands back.
  */
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
@@ -30,6 +33,7 @@ import { paint } from './paint.ts'
 import { encodePng } from './png.ts'
 import { runTask, TASKS } from './tasks.ts'
 import { runVideoTask, sweep, VIDEO_TASKS } from './video.ts'
+import { FLOW_MODEL, readWorkflow } from './workflow.ts'
 
 /** Megapixels per picture the stand-in accepts. */
 const BUDGET_MP = 4
@@ -40,6 +44,8 @@ const POLL_MS = 200
 /** What a second of video costs at the pretend provider. */
 const PRICE = { perSecond: 0.25, currency: 'CNY' }
 const VIDEO = 'fake-video'
+/** The address its pretend engine's own page would have; nothing listens there. */
+const PAGE = 'http://127.0.0.1:8188/'
 
 const catalog = (jobSeconds: number): BackendCatalog => ({
   ready: true,
@@ -65,6 +71,7 @@ const catalog = (jobSeconds: number): BackendCatalog => ({
       seconds: jobSeconds,
       prices: ['high', 'turbo'].map((tier) => ({ tier, per: 'second' as const, amount: PRICE.perSecond, currency: PRICE.currency })),
     },
+    FLOW_MODEL,
   ],
   capabilities: ['text-to-image', 'image-to-image', 'inpaint', 'references', 'control', ...TASKS, ...VIDEO_TASKS],
   vaes: [{ id: 'clear', name: '清透' }],
@@ -76,6 +83,7 @@ const catalog = (jobSeconds: number): BackendCatalog => ({
   samplers: ['euler', 'ab2', 'dpmpp_2m'],
   schedulers: ['moss', 'normal', 'karras', 'exponential'],
   controls: [{ id: 'color-depth', name: '颜色和深度', kinds: ['depth', 'color'] }],
+  engine: { name: '演示引擎', version: '1.0.0', page: PAGE },
 })
 
 const overBudget = (r: GenerateRequest) => (r.width * r.height) / 1e6 > BUDGET_MP
@@ -134,6 +142,8 @@ export function activate(context: PluginContext): void {
       return { amount: 100, currency: PRICE.currency }
     },
     resume: (r, state, job) => collect(r, videoJob(state), job),
+    // As an engine with an editor of its own would save the request there first; the pretend one keeps nothing.
+    edit: async () => ({ url: PAGE }),
     async generate(r, job) {
       if (r.task && TASKS.includes(r.task)) return runTask(r)
       if (r.task && VIDEO_TASKS.includes(r.task)) return runVideoTask(r)
@@ -169,6 +179,7 @@ export function activate(context: PluginContext): void {
     },
   }
   context.backends.register(backend)
+  context.importers.register('fake-workflow', { read: (file) => readWorkflow(file) })
 
   // A tool for agents, so the app's tests reach a plugin's agent tool through its process.
   context.agentTools.register('name_pictures', async (args, { document }) => {

@@ -421,7 +421,10 @@ describe('a plugin tool through the plugin host', () => {
     const plugin = fileURLToPath(new URL('../../../../plugins/fake-backend/', import.meta.url))
     const manifest = JSON.parse(await readFile(join(plugin, 'manifest.json'), 'utf8')) as {
       id: string
-      contributes: { agentTools: { name: string; title: string; description: string; effect: Effect; input: Record<string, never> }[] }
+      contributes: {
+        agentTools: { name: string; title: string; description: string; effect: Effect; input: Record<string, never> }[]
+        importers: { id: string }[]
+      }
     }
     const [tool] = manifest.contributes.agentTools.map(({ name, ...data }) => ({ ...declared(name, data.effect, manifest.id), data }))
     // The facade as the kernel runs it, for the one method a tool's writes take.
@@ -447,7 +450,7 @@ describe('a plugin tool through the plugin host', () => {
         backends: [{ id: 'fake', name: 'Fake' }],
         editSteps: [],
         exporters: [],
-        importers: [],
+        importers: manifest.contributes.importers.map((i) => i.id),
         commands: [],
         agentTools: [tool!.id],
         components: [],

@@ -45,6 +45,11 @@ describe('readManifest', () => {
     expect(readManifest(valid)).toEqual({ ok: true, manifest: valid })
   })
 
+  it('a plugin asking for ^0.7.0 loads on 0.7.1', () => {
+    const asking = { ...valid, engines: { '@picreation/plugin-api': '^0.7.0' } }
+    expect([API_VERSION, readManifest(asking)]).toEqual(['0.7.1', { ok: true, manifest: asking }])
+  })
+
   it('loads a manifest that still declares capabilities, which it leaves out', () => {
     const old = { ...valid, capabilities: { net: { hosts: ['api.example.com'], reason: '调用平台的接口' }, camera: {} } }
     expect(readManifest(old)).toEqual({ ok: true, manifest: valid })

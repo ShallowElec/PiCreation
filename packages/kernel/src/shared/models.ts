@@ -83,14 +83,14 @@ export const modelRef = (backend: string, cloud: boolean, choice: Choice, models
   entryOf(choice, models)?.id ?? (cloud ? platformRef(backend, choice) : choice.id)
 
 /**
- * The other ids a recipe made before may name a choice by: the backend's own, the library's ids of its file before it
- * was hashed, which the entry's `sha256:` id replaces, and a platform's own 模型库 id of a model before it was given
- * an identity.
+ * The other ids a recipe made before may name a choice by: the backend's own, those it says the choice went by before
+ * (`formerIds`), the library's ids of its file before it was hashed, which the entry's `sha256:` id replaces, and a
+ * platform's own 模型库 id of a model before it was given an identity.
  */
 export function formerRefs(backend: string, cloud: boolean, choice: Choice, models: LibraryEntry[]): string[] {
   const entry = entryOf(choice, models)
   const paths = [...(choice.file === undefined ? [] : [choice.file]), ...(entry ? pathsOf(entry) : [])]
-  return [choice.id, ...paths.map((p) => `path:${p}`), ...(cloud ? [cloudModelId(backend, choice.id)] : [])]
+  return [choice.id, ...(choice.formerIds ?? []), ...paths.map((p) => `path:${p}`), ...(cloud ? [cloudModelId(backend, choice.id)] : [])]
 }
 
 /** The kinds of a backend's choices that recipes name by `modelRef`, as a result's provenance lists them. */
