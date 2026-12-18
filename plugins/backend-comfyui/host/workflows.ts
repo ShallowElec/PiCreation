@@ -4,6 +4,7 @@
  * and the node classes a workflow in that format or in the editor's needs.
  */
 import type { Capability, GenerateRequest, JobState } from '@picreation/plugin-api'
+import { VIRTUAL } from './editor.ts'
 import type { Marks } from './marks.ts'
 
 export type Graph = Record<string, { class_type: string; inputs: Record<string, unknown> }>
@@ -46,8 +47,6 @@ export interface Use {
   pack?: { id: string; version: string }
 }
 
-/** Node types of ComfyUI's editor that run in it and never reach the server, so `/object_info` has none of them. */
-const EDITOR_ONLY = new Set(['Note', 'MarkdownNote', 'Reroute', 'PrimitiveNode'])
 /** The editor's modes of a node that the server never runs: muted (2) and bypassed (4). */
 const NOT_RUN = new Set([2, 4])
 /** The Registry id the editor gives ComfyUI's own nodes, which come with ComfyUI and no pack. */
@@ -73,7 +72,7 @@ export function usesOf(json: unknown): Use[] | null {
     const inner = new Set(subgraphs.map((s) => s.id))
     const nodes = [editor.nodes, ...subgraphs.map((s) => s.nodes)].flatMap((list) => (Array.isArray(list) ? (list as EditorNode[]) : []))
     for (const { type, mode, properties } of nodes) {
-      if (typeof type !== 'string' || EDITOR_ONLY.has(type) || inner.has(type) || NOT_RUN.has(mode as number)) continue
+      if (typeof type !== 'string' || VIRTUAL.has(type) || inner.has(type) || NOT_RUN.has(mode as number)) continue
       const { cnr_id: id, ver: version } = properties ?? {}
       const pack = typeof id === 'string' && id !== CORE && typeof version === 'string' ? { id, version } : undefined
       if (!found.get(type)?.pack) found.set(type, { type, ...(pack ? { pack } : {}) })

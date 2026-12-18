@@ -66,8 +66,11 @@ export const BYPASSED = 4
 /** Inside a subgraph, the ids the editor gives the subgraph's inputs and outputs. */
 export const SUBGRAPH_INPUTS = -10
 const SUBGRAPH_OUTPUTS = -20
-/** Nodes the editor resolves itself and never sends to the server. */
-const VIRTUAL = new Set(['Note', 'MarkdownNote', 'Reroute', 'PrimitiveNode'])
+/**
+ * Nodes the editor resolves itself and never sends to the server, KJNodes' SetNode and GetNode included: the pack's
+ * page draws them, and its Python has no class of either.
+ */
+export const VIRTUAL = new Set(['Note', 'MarkdownNote', 'Reroute', 'PrimitiveNode', 'SetNode', 'GetNode'])
 /** The editor saves one of these after a seed's value: what to do with the seed after a run. */
 const CONTROL = new Set(['fixed', 'increment', 'decrement', 'randomize'])
 const DYNAMIC_COMBO = 'COMFY_DYNAMICCOMBO_V3'
@@ -84,6 +87,7 @@ const pageOnly = (type: string) => `不支持：用到只在 ComfyUI 网页里�
 const changing = (type: string) => `不支持：用到参数随选项变化的节点 ${type}`
 const unknownType = (type: string, name: string, input: unknown) => `不支持：节点 ${type} 的参数 ${name} 类型未知（${String(input)}）`
 const noValue = (type: string, name: string) => `不支持：节点 ${type} 的必填参数 ${name} 没有值`
+const noSet = (name: string) => `不支持：Get 节点「${name}」没有对应的 Set 节点`
 const mismatched = (subgraph: Subgraph) => `不支持：子图 ${subgraph.name ?? subgraph.id} 保存的参数和它的输入对不上`
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -146,14 +150,22 @@ interface Scope {
 /** Where an input's value comes from: another node's output, a value, or nothing, when it is fed from no node that runs. */
 type Source = { link: [string, number] } | { value: unknown } | undefined
 
+/** The name a SetNode or GetNode is saved with, its one widget value. */
+const nameOf = (node: EditorNode): string => (Array.isArray(node.widgets_values) ? String(node.widgets_values[0] ?? '') : '')
+
+/** The SetNode whose name GetNode `get` takes, in `get`'s own graph, as a Get never reaches into another. */
+const setOf = (scope: Scope, get: EditorNode): EditorNode | undefined =>
+  [...scope.nodes.values()].find((node) => node.type === 'SetNode' && nameOf(node) === nameOf(get))
+
 /** An array value goes to the server wrapped, as it would otherwise read it as a link. */
 const sent = (value: unknown) => (Array.isArray(value) ? { __value__: value } : value)
 
 /**
  * `workflow` in the API format, or why it cannot be converted. Subgraphs are flattened: a node inside one gets the id
  * `<subgraph node id>:<its id>`, at every depth. Notes, muted and bypassed nodes are left out; what a muted node feeds
- * gets nothing, and a bypassed one hands on its input of the same type. Reroutes are followed, and a PrimitiveNode's
- * value goes to the input it is linked to. Each node's widget values are named by the order `/object_info` gives.
+ * gets nothing, and a bypassed one hands on its input of the same type. Reroutes are followed, a GetNode takes what
+ * feeds the SetNode of its name, and a PrimitiveNode's value goes to the input it is linked to. Each node's widget
+ * values are named by the order `/object_info` gives.
  */
 export function toApi(workflow: Editor, info: ObjectInfo): Graph | { problem: string } {
   const subgraphs = new Map((workflow.definitions?.subgraphs ?? []).map((s) => [s.id, s]))
@@ -224,7 +236,11 @@ export function toApi(workflow: Editor, info: ObjectInfo): Graph | { problem: st
     if (!node || node.mode === MUTED || seen.has(key)) return undefined
     seen.add(key)
     try {
-      if (node.type === 'Reroute') return fromInput(scope, node.inputs?.[0])
+      if (node.type === 'Reroute' || node.type === 'SetNode') return fromInput(scope, node.inputs?.[0])
+      if (node.type === 'GetNode') {
+        const set = setOf(scope, node)
+        return set && fromOutput(scope, String(set.id), 0)
+      }
       if (node.type === 'PrimitiveNode') return Array.isArray(node.widgets_values) ? { value: node.widgets_values[0] } : undefined
       if (node.mode === BYPASSED) return fromInput(scope, handedOn(node, slot))
       const subgraph = subgraphs.get(node.type)
@@ -241,6 +257,7 @@ export function toApi(workflow: Editor, info: ObjectInfo): Graph | { problem: st
   /** Adds the nodes of `scope` that run to `graph`; why not, if one cannot be converted. */
   const add = (scope: Scope): string | undefined => {
     for (const node of scope.nodes.values()) {
+      if (node.type === 'GetNode' && node.mode !== MUTED && !setOf(scope, node)) return noSet(nameOf(node))
       if (node.mode === MUTED || node.mode === BYPASSED || VIRTUAL.has(node.type)) continue
       const subgraph = subgraphs.get(node.type)
       if (subgraph) {

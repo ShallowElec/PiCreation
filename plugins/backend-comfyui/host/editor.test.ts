@@ -274,3 +274,53 @@ describe('converting a workflow with subgraphs', () => {
     expect(toApi(workflow, SUBGRAPH_INFO)).toEqual({ problem: '不支持：子图 Text to Image (Z-Image-Turbo) 保存的参数和它的输入对不上' })
   })
 })
+
+/**
+ * KJNodes' SetNode and GetNode, saved as ComfyUI's editor saves them with the pack installed: the name is the one
+ * widget value, a Set takes one input and a Get gives one output.
+ */
+describe('converting a workflow with SetNode and GetNode', () => {
+  const setGet = () => fixture<Editor>('editor-setget')
+  const virtual = (type: 'SetNode' | 'GetNode', id: number, name: string, socket: { type: string; link: number }): Node => ({
+    id,
+    type,
+    mode: 0,
+    inputs: type === 'SetNode' ? [{ name: socket.type, ...socket }] : [],
+    outputs: [{ name: socket.type, type: socket.type, links: type === 'GetNode' ? [socket.link] : null }],
+    properties: type === 'SetNode' ? { previousName: name } : {},
+    widgets_values: [name],
+  })
+
+  it('a GetNode takes the link of the SetNode of its name', () => {
+    expect(toApi(setGet(), INFO)).toEqual(toApi(txt2img(), INFO))
+  })
+
+  it('Set and Get inside a subgraph resolve within it', () => {
+    const SUBGRAPH_INFO = fixture<ObjectInfo>('editor/object_info')
+    const workflow = fixture<Editor>('editor/image_z_image_turbo')
+    // A Set of the same name outside the subgraph, which the Get inside must not take.
+    workflow.nodes.push(virtual('SetNode', 200, 'model', { type: 'IMAGE', link: 63 }))
+    workflow.links!.push([63, 57, 0, 200, 0, 'IMAGE'])
+    const subgraph = workflow.definitions!.subgraphs![0]!
+    subgraph.nodes!.push(
+      virtual('SetNode', 100, 'model', { type: 'MODEL', link: 13 }),
+      virtual('GetNode', 101, 'model', { type: 'MODEL', link: 90 }),
+    )
+    const links = subgraph.links as { id: number; origin_id: number; origin_slot: number; target_id: number; target_slot: number }[]
+    Object.assign(
+      links.find((l) => l.id === 13)!,
+      { target_id: 100, target_slot: 0 },
+    )
+    links.push({ id: 90, origin_id: 101, origin_slot: 0, target_id: 3, target_slot: 0 })
+    subgraph.nodes!.find((n) => n.id === 3)!.inputs!.find((i) => i.name === 'model')!.link = 90
+    const graph = toApi(workflow, SUBGRAPH_INFO)
+    expect(graph).toHaveProperty(['57:3', 'inputs', 'model'], ['57:11', 0])
+    expect(Object.keys(graph).filter((id) => /(^|:)(100|101|200)$/.test(id))).toEqual([])
+  })
+
+  it('a GetNode with no SetNode refuses the workflow by name', () => {
+    const workflow = setGet()
+    workflow.nodes.find((n) => n.id === 12)!.widgets_values = ['decoder']
+    expect(toApi(workflow, INFO)).toEqual({ problem: '不支持：Get 节点「vae」没有对应的 Set 节点' })
+  })
+})
