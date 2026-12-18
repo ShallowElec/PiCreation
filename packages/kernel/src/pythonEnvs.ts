@@ -133,6 +133,8 @@ const UNITS: Record<string, number> = { B: 1, KiB: 2 ** 10, MiB: 2 ** 20, GiB: 2
 
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+/** Why a build asked for failed, for its caller, which would otherwise take it for done. */
+const unbuilt = (env: Env) => new KernelError('unavailable', `运行环境「${env.spec.name}」没有装好：${env.problem}`)
 const isEnvDir = (id: string, name: string) => name.startsWith(`${id}-`) && /^[0-9a-f]{12}$/.test(name.slice(id.length + 1))
 const pythonIn = (dir: string) => (process.platform === 'win32' ? join(dir, 'Scripts', 'python.exe') : join(dir, 'bin', 'python'))
 
@@ -631,8 +633,7 @@ export class PythonEnvs {
   async install(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
     env.installing ??= this.#queue(env, async () => {
-      if ((await this.#start(env, false)) === 'failed')
-        throw new KernelError('unavailable', `运行环境「${env.spec.name}」没有装好：${env.problem}`)
+      if ((await this.#start(env, false)) === 'failed') throw unbuilt(env)
     }).finally(() => delete env.installing)
     await env.installing
   }
@@ -678,7 +679,7 @@ export class PythonEnvs {
   /**
    * Deletes the active environment and builds it again, keeping the previous one. When that fails it tries once more
    * with uv's cache refreshed: a stale or damaged cache entry is the known cause of an install that fails again where
-   * it worked before.
+   * it worked before. Rejects when that fails too, as `install` does.
    */
   async repair(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
@@ -693,7 +694,7 @@ export class PythonEnvs {
       await this.#prune(env)
       if ((await this.#start(env, false)) !== 'failed') return
       console.warn(`[envs] ${plugin}/${id} did not install again; trying once more with --refresh, past uv's cache`)
-      await this.#start(env, true)
+      if ((await this.#start(env, true)) === 'failed') throw unbuilt(env)
     })
   }
 

@@ -182,10 +182,13 @@ it('tries the next index when a mirror fails, the canonical one last', async () 
   expect(state(envs)).toBe('ready')
 })
 
-it('rejects an install whose build failed with why, so that its caller does not take it for done', async () => {
+it.each([
+  { call: 'an install', ask: (envs: PythonEnvs) => envs.install(PLUGIN, 'diffusers') },
+  { call: 'a repair, whose second attempt fails too', ask: (envs: PythonEnvs) => envs.repair(PLUGIN, 'diffusers') },
+])('rejects $call with why when the build fails, so that its caller does not take it for done', async ({ ask }) => {
   const { envs, declare } = make({ fail: [PYPI] })
   await declare()
-  await expect(envs.install(PLUGIN, 'diffusers')).rejects.toMatchObject({
+  await expect(ask(envs)).rejects.toMatchObject({
     code: 'unavailable',
     message: expect.stringMatching(/^运行环境「Diffusers 运行环境」没有装好：uv pip 失败/) as unknown,
   })

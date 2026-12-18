@@ -3,14 +3,14 @@
  * its miniature, and the trash a project in the projects folder goes to before it is gone for good.
  */
 import { createHash } from 'node:crypto'
-import { lstat, readdir, readFile, rename, rm, rmdir, stat } from 'node:fs/promises'
+import { lstat, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { OWNER } from './auth'
 import { migrate, type RawProject } from './formats'
 import { refuseInUse } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
-import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project } from './project'
+import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile } from './project'
 import type { ProjectSummary } from './shared/api'
 import { TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
@@ -109,7 +109,7 @@ export async function deleteEmpty(at: string): Promise<boolean> {
     if (!plain) return false
   }
   if (!entries.some((e) => e.name === FILE)) return false
-  const { document } = parseProjectFile(JSON.parse(await readFile(join(at, FILE), 'utf8')) as RawProject)
+  const { document } = parseProjectFile(JSON.parse(await readProjectFile(at)) as RawProject)
   if (Object.keys(document.nodes).length > 0) return false
   // project.json goes last and no delete is recursive: a file that lands in a folder meanwhile stops the delete with
   // the project still whole, rather than leaving a folder that has dropped out of the listing.
@@ -244,10 +244,7 @@ export class Projects {
             this.#o.warn(`could not read ${dir} for the project library: ${messageOf(error)}`)
             return null
           }
-          // Node names the path in most failures, but not in a failed read (EISDIR, EIO), so the file is named here then.
-          const said = messageOf(error)
-          const problem = said.includes(dir) ? said : `${join(dir, FILE)}: ${said}`
-          return { ...blank, ...(opened >= 0 ? { opened } : {}), problem }
+          return { ...blank, ...(opened >= 0 ? { opened } : {}), problem: messageOf(error) }
         }
       }),
     )
@@ -285,7 +282,7 @@ export class Projects {
    * instead: it may pass, so it must not be kept as what the file says.
    */
   async #contents(dir: string): Promise<Contents> {
-    const text = await readFile(join(dir, FILE), 'utf8')
+    const text = await readProjectFile(dir)
     let file: RawProject | undefined
     let pictures: Pick<Contents, 'pictures' | 'videos' | 'bounds' | 'layout'>
     try {
