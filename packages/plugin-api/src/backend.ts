@@ -138,6 +138,12 @@ export interface ModelChoice extends Choice {
   prices?: Price[]
   /** More fields of its own; a catalog with a field of a type `recipeFields` does not take is refused, naming it. */
   fields?: ModelField[]
+  /**
+   * What it still needs before it can run, each a short phrase for the user such as 节点包 ComfyUI-KJNodes or 模型文件
+   * umt5_xxl_fp8.safetensors. Absent or empty, nothing. Unlike `note`, which only remarks on it, the app counts each
+   * as a need on the cards that use the model, points to the 引擎与平台 for it, and runs nothing until it is gone.
+   */
+  lacking?: string[]
 }
 
 /**

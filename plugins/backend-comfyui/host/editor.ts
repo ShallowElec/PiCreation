@@ -256,8 +256,10 @@ export function toApi(workflow: Editor, info: ObjectInfo): Graph | { problem: st
 
   /** Adds the nodes of `scope` that run to `graph`; why not, if one cannot be converted. */
   const add = (scope: Scope): string | undefined => {
+    // Before any node: one listed ahead of the Get it takes a value from would otherwise be refused for that value.
+    const orphan = [...scope.nodes.values()].find((node) => node.type === 'GetNode' && node.mode !== MUTED && !setOf(scope, node))
+    if (orphan) return noSet(nameOf(orphan))
     for (const node of scope.nodes.values()) {
-      if (node.type === 'GetNode' && node.mode !== MUTED && !setOf(scope, node)) return noSet(nameOf(node))
       if (node.mode === MUTED || node.mode === BYPASSED || VIRTUAL.has(node.type)) continue
       const subgraph = subgraphs.get(node.type)
       if (subgraph) {

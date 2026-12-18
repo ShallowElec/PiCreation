@@ -1013,6 +1013,17 @@ describe('the templates ComfyUI serves', () => {
     expect(templates).toEqual([{ id: MODEL, name: 'SDXL 文生图', note: 'ComfyUI 模板', tiers: [], capabilities: ['text-to-image'] }])
   })
 
+  it('lists what a template lacks on its model, each node pack and each model file', async () => {
+    serving(['v1-5-pruned-emaonly.safetensors'])
+    const video = { id: 99, type: 'VHS_VideoCombine', mode: 0, properties: { cnr_id: 'comfyui-videohelpersuite', ver: '1.7.4' } }
+    fake.templates = { ...fake.templates, 'image_sdxl.json': { ...TXT2IMG, nodes: [...TXT2IMG.nodes, video] } }
+    const backend = await backendOn(fake.url)
+    expect(backend.catalog().models.find((m) => m.id === MODEL)?.lacking).toEqual([
+      '节点包 comfyui-videohelpersuite',
+      '模型文件 sd_xl_base_1.0.safetensors',
+    ])
+  })
+
   it('offers a template with a subgraph, and runs the nodes inside it', async () => {
     const info = fixture('editor/object_info') as Record<string, { input: { required: Record<string, unknown[]> } }>
     // The server has the model files the template names.

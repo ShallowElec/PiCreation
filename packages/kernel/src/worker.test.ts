@@ -53,6 +53,7 @@ import {
   workerRefusal,
 } from './worker'
 import { WorkerClients } from './workerClients'
+import { withoutPaths } from './withoutPaths'
 
 // A worker's machine may have no sharp that loads, so starting one must not load it.
 const sharp = vi.hoisted(() => ({ loaded: false }))
@@ -970,7 +971,7 @@ it.each<[string, Pick<Choice, 'file' | 'fileName'>, string | null]>([
       },
     ],
   } satisfies BackendInfo
-  const listed = listedByWorker(info, library)
+  const listed = listedByWorker(info, library, String)
   const offers = listed.backends[0]?.offers
   const seen = (choices: Choice[] = []) => choices.map((c) => [c.sha256, c.file, c.fileName])
   const shown = sha256 === null ? [] : [[sha256, undefined, undefined]]
@@ -992,7 +993,7 @@ it('a worker lists of a choice’s former ids only those that hold no path', () 
       },
     ],
   } satisfies BackendInfo
-  const listed = listedByWorker(info, [])
+  const listed = listedByWorker(info, [], String)
   const offers = listed.backends[0]?.offers
   const former = (choices: Choice[] = []) => choices.map((c) => c.formerIds)
   const kept = [['worker:0123456789abcdef01234567']]
@@ -1005,7 +1006,18 @@ it('lists to its client a choice of no file, such as a workflow, as it is', () =
     runsOn: {},
     backends: [],
   } satisfies BackendInfo
-  expect(listedByWorker(info, []).models).toEqual(info.models)
+  expect(listedByWorker(info, [], String).models).toEqual(info.models)
+})
+
+it('lists what a model still lacks to its client without the worker’s paths', () => {
+  const lacking = ['模型文件 /home/ann/ComfyUI/models/text_encoders/umt5_xxl_fp8.safetensors', '节点包 ComfyUI-KJNodes']
+  const info = {
+    models: [{ id: 'flow', name: 'flow', tiers: [], backend: 'b', capabilities: [], lacking }],
+    runsOn: {},
+    backends: [],
+  } satisfies BackendInfo
+  const listed = listedByWorker(info, [], (text) => withoutPaths(text, ['/home/ann']))
+  expect(listed.models[0]?.lacking).toEqual(['模型文件 umt5_xxl_fp8.safetensors', '节点包 ComfyUI-KJNodes'])
 })
 
 it.each(['/', '/s/share?k=key', '/mcp', '/thumbs/64/a.png'])('serves nothing at %s', async (path) => {

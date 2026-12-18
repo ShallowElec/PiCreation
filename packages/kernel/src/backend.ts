@@ -1751,6 +1751,9 @@ export class Backends {
     if (!first) return this.#unfit(recipe, account)
     const more = needs.length > 1 ? `等 ${needs.length} 项` : ''
     if (first.kind === 'field') return `${droppedWords(first.title)}${more}：移除后才能生成`
+    // The words the card's row says, as the plugin wrote them.
+    if (first.kind === 'engine')
+      return `缺少：${first.what}${more && /[A-Za-z0-9]$/.test(first.what) ? ' ' : ''}${more}，在「引擎与平台」中补齐后才能生成`
     const kind = NEED_KIND[first.kind]
     // A Latin name such as LoRA stands a space apart from the Chinese before it, as the app writes it elsewhere.
     return `缺少${/^[A-Z]/.test(kind) ? ' ' : ''}${kind}「${first.ref.name}」${more}：补齐后才能生成`

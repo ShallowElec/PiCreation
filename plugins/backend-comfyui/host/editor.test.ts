@@ -323,4 +323,15 @@ describe('converting a workflow with SetNode and GetNode', () => {
     workflow.nodes.find((n) => n.id === 12)!.widgets_values = ['decoder']
     expect(toApi(workflow, INFO)).toEqual({ problem: '不支持：Get 节点「vae」没有对应的 Set 节点' })
   })
+
+  it('a GetNode with no SetNode refuses the workflow by name though a node that takes its value comes first', () => {
+    const workflow = setGet()
+    const negative = workflow.nodes.find((n) => n.id === 7)!
+    // The text comes in from the Get alone, so the node has no value of its own for it.
+    negative.widgets_values = []
+    negative.inputs!.push({ name: 'text', type: 'STRING', widget: { name: 'text' }, link: 30 })
+    workflow.nodes.push(virtual('GetNode', 15, 'negative', { type: 'STRING', link: 30 }))
+    workflow.links!.push([30, 15, 0, 7, 1, 'STRING'])
+    expect(toApi(workflow, INFO)).toEqual({ problem: '不支持：Get 节点「negative」没有对应的 Set 节点' })
+  })
 })

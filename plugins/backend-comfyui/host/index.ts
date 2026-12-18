@@ -317,21 +317,24 @@ export class ComfyBackend implements Backend {
         tiers: [],
         ...file('checkpoints', name),
       })),
-      ...(offers ? this.#workflows : []).flatMap((w) =>
-        w.capabilities
+      ...(offers ? this.#workflows : []).flatMap((w) => {
+        // One that cannot be converted never runs, so nothing set up would make it.
+        const lacking = w.unsupported ? [] : this.#lacks(w, this.#needs)
+        return w.capabilities
           ? [
               {
                 id: w.id,
                 ...(w.formerIds ? { formerIds: w.formerIds } : {}),
                 name: w.name,
                 note: w.unsupported ? '不支持' : (this.#lacking(w, this.#needs) ?? (w.template ? 'ComfyUI 模板' : '工作流')),
+                ...(lacking.length ? { lacking } : {}),
                 tiers: [],
                 capabilities: w.capabilities,
                 ...(w.marks?.fields.length ? { fields: w.marks.fields.map((f) => f.field) } : {}),
               },
             ]
-          : [],
-      ),
+          : []
+      }),
     ]
     const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在插件设置中添加工作流文件夹'
     return {
@@ -627,6 +630,22 @@ export class ComfyBackend implements Backend {
             ? '节点包已安装，ComfyUI 重新启动后可用'
             : '在「引擎与平台」中安装'
     return `缺少节点：${types.join('、')} — ${hint}`
+  }
+
+  /**
+   * What `workflow` lacks on the ComfyUI `needs` is about, as the user reads each: the node packs it needs, or a node
+   * class no pack was found for, and the model files of a template. Unlike `#lacking`, it names every one of them, as
+   * the app counts each as something still to set up.
+   */
+  #lacks(workflow: Workflow, needs: Needs | null): string[] {
+    if (!needs) return []
+    const types = needs.missing.get(workflow.id) ?? []
+    const nodes = types.map((type) => {
+      const pack = needs.packs.get(type)
+      return pack ? `节点包 ${pack.name}` : `节点 ${type}`
+    })
+    const files = (workflow.template?.missing ?? []).map((file) => `模型文件 ${basename(file.name)}`)
+    return [...new Set(nodes), ...files]
   }
 
   #items(): LibraryItem[] {

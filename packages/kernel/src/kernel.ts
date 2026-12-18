@@ -565,7 +565,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const backends = new Backends(
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
-      emit('backend', options.worker ? listedByWorker(info, library.list()) : info)
+      emit('backend', options.worker ? listedByWorker(info, library.list(), told) : info)
       // Where each engine stands is in what the server's people see of it.
       serverNews?.changed()
       // A plugin's backends say they run in the cloud only once its process reports.
@@ -1387,7 +1387,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               floor: options.worker ? (options.diskFloor ?? 0) : 0,
               told,
               state: () => ({
-                backend: listedByWorker(backends.info(OWNER), library.list()),
+                backend: listedByWorker(backends.info(OWNER), library.list(), told),
                 models: { ...library.state(), updates: updates.current() },
                 downloads: downloads(),
                 components: components.list(),

@@ -68,6 +68,15 @@ const withMachine: Offering = {
   backends: [{ id: 'fake@m-a', offers: nothing, machine: 'm-a' }],
 }
 const remote: ModelRef = { kind: 'model', name: 'Remote', sha256: REMOTE }
+const KJ = '节点包 ComfyUI-KJNodes'
+const UMT5 = '模型文件 umt5_xxl_fp8.safetensors'
+/** `local:base` listed as still lacking a node pack and a model file. */
+const lacks: Offering = {
+  capabilities: ['text-to-image'],
+  ...nothing,
+  models: [{ id: 'local:base', name: 'Base', tiers: [], backend: 'local', lacking: [KJ, UMT5] }],
+  backends: [{ id: 'local', offers: nothing }],
+}
 
 describe('readiness', () => {
   it.each<[string, Recipe, Offering, Provenance | undefined, Plugin[], Readiness]>([
@@ -228,6 +237,19 @@ describe('readiness', () => {
       undefined,
       plugins,
       { ready: true },
+    ],
+    [
+      'one need for each thing its model’s backend says the model still lacks',
+      recipe({}),
+      lacks,
+      undefined,
+      plugins,
+      {
+        needs: [
+          { kind: 'engine', what: KJ, backend: 'local' },
+          { kind: 'engine', what: UMT5, backend: 'local' },
+        ],
+      },
     ],
   ])('says %s', (_, r, offering, provenance, on, expected) => {
     expect(readiness(r, offering, library, on, provenance)).toEqual(expected)

@@ -287,9 +287,10 @@ export function personPlugins({
  * whose file the library has not hashed, or does not hold, is left out until it has, as that path would otherwise name
  * the model in the client's recipes. Of the ids a choice went by before (`formerIds`), it carries only those that hold
  * no path of the worker's, such as the `worker:` id it was listed by while its own id held one: the server's projects
- * were renamed from the ids with paths when its ids became path-free.
+ * were renamed from the ids with paths when its ids became path-free. What a model still lacks is an engine's words,
+ * so each goes as `told` cuts them.
  */
-export function listedByWorker(info: BackendInfo, models: ModelEntry[]): BackendInfo {
+export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (text: string) => string): BackendInfo {
   const listed = <C extends Choice>(choices: C[]): C[] =>
     choices.flatMap((c) => {
       const { file: _file, fileName: _fileName, formerIds, ...rest } = c
@@ -301,7 +302,7 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[]): Backend
     })
   return {
     ...info,
-    models: listed(info.models),
+    models: listed(info.models).map((m) => (m.lacking ? { ...m, lacking: m.lacking.map(told) } : m)),
     backends: info.backends.map((b) => ({
       ...b,
       offers: { ...b.offers, vaes: listed(b.offers.vaes), loras: listed(b.offers.loras), controls: listed(b.offers.controls) },

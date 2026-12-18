@@ -1050,6 +1050,15 @@ describe('Backends', () => {
       expect(backends.blocked(asked.recipe, OWNER)).toBe('工作流已没有输入「第二种子」：移除后才能生成')
     })
 
+    it('refuses a run whose model its backend lists as still lacking things, naming the first', () => {
+      const { backends } = places({ a: [], b: [] })
+      const lacking = ['节点包 ComfyUI-KJNodes', '模型文件 umt5_xxl_fp8.safetensors']
+      backends.catalog('a', { ...catalogOf([]), models: [{ id: 'm', name: 'M', tiers: ['high'], lacking }] })
+      expect(backends.blocked(job([], { model: 'm' }).recipe, OWNER)).toBe(
+        '缺少：节点包 ComfyUI-KJNodes 等 2 项，在「引擎与平台」中补齐后才能生成',
+      )
+    })
+
     it.each<[string, Pick<Recipe, 'plugins' | 'modelFields'>, string | null]>([
       [
         'refuses a run, and the run once started, at a value its model’s field does not take',

@@ -414,9 +414,11 @@ export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boole
 const needName = (need: Need) =>
   need.kind === 'field'
     ? `缺少：${droppedWords(need.title)}`
-    : need.kind !== 'plugin' && need.ref.backend !== undefined
-      ? `工作流「${need.ref.title ?? need.ref.name}」`
-      : `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
+    : need.kind === 'engine'
+      ? `缺少：${need.what}`
+      : need.kind !== 'plugin' && need.ref.backend !== undefined
+        ? `工作流「${need.ref.title ?? need.ref.name}」`
+        : `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
 /** The short hash A1111 and Civitai show, which tells the user which file is meant. */
 const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha256) : undefined)
 
@@ -514,11 +516,12 @@ export function ModelWays({
 
 /**
  * The one way forward for a model that backend `backend` here names but does not list, such as a workflow brought in
- * while its engine, node packs or their model files are not set up: that engine in the 引擎与平台, unfolded where its
+ * while its engine, node packs or their model files are not set up, or lists as still lacking some: that engine in
+ * the 引擎与平台, unfolded where its
  * node packs are. Never a download from the card, nor another model in its place, as the workflow is what the picture
  * is. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
  */
-function EngineWay({ store, backend, close }: { store: Store; backend: string; close: () => void }) {
+function EngineWay({ store, backend, close }: { store: Store; backend: string | undefined; close: () => void }) {
   const plugin = useStore(store, (s) => s.backend.backends.find((b) => b.id === backend)?.plugin)
   return (
     <button
@@ -594,7 +597,8 @@ export function RemovePart({
 
 /**
  * One thing recipes lack, with what gets it: a file a backend here offers, the very one the recipe names, taken into it;
- * a model a backend here names but does not list, its engine set up in the 引擎与平台 (EngineWay); a model nothing here
+ * a model a backend here names but does not list, or what a model it lists still lacks, its engine set up in the
+ * 引擎与平台 (EngineWay); a model nothing here
  * offers, a remote machine that holds it or the default model in its place in `pictures`, those that lack it
  * (ModelWays); a LoRA or VAE, taken out of them (RemovePart), beside a note when this machine has its file but no
  * engine has loaded it; the plugin installed from the catalog, turned back on or allowed to run; the value of a
@@ -645,6 +649,8 @@ function NeedRow({
       )
     ) : need.kind === 'field' ? (
       <RemovePart store={store} ids={pictures} part={need} close={close} />
+    ) : need.kind === 'engine' ? (
+      <EngineWay store={store} backend={need.backend} close={close} />
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
     ) : engineSet !== undefined ? (
@@ -668,7 +674,7 @@ function NeedRow({
 
 /** A row's key, new once its need changes. */
 const needKey = (need: Need, i: number) =>
-  `${i}:${needName(need)}:${need.kind === 'plugin' ? need.state : need.kind === 'field' ? need.plugin : need.here}`
+  `${i}:${needName(need)}:${need.kind === 'plugin' ? need.state : need.kind === 'field' ? need.plugin : need.kind === 'engine' ? need.backend : need.here}`
 
 /**
  * Whether the recipe can run here: 就绪, 检查中 while a plugin starts, or how many things it lacks, each in its menu

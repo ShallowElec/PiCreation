@@ -2490,9 +2490,9 @@ describe('Session.renameModels', () => {
         controls: [],
       }
       const ready = readiness(readImage(session.bus.document.nodes[id])!.recipe!, offering, [], [])
-      expect(ready && 'needs' in ready ? ready.needs.map((n) => ('ref' in n ? `${n.kind} ${n.ref.name}` : n.id)) : ready).toEqual([
-        'lora l',
-      ])
+      expect(
+        ready && 'needs' in ready ? ready.needs.map((n) => ('ref' in n ? `${n.kind} ${n.ref.name}` : JSON.stringify(n))) : ready,
+      ).toEqual(['lora l'])
     })
   })
 })
