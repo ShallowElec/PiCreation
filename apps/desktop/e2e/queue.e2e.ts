@@ -4,9 +4,15 @@ import { draftAt, launch, makePicture, newHome, test } from './app'
 /** A minute a sampling step: no run in these tests ends by itself, so whatever leaves the queue was cancelled. */
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
 
-/** Opens the queue from the tool rail. */
+/**
+ * Opens the queue from the tool rail and waits until it has unfolded. It drops in by 4 px over 300 ms, so a box read
+ * meanwhile sits above where the panel stays, by more than a pixel for its first 80 ms.
+ */
 async function openQueue(window: Page) {
   await window.getByRole('button', { name: /^队列/ }).click()
+  await window
+    .locator('.flyout', { has: window.locator('.queue-head') })
+    .evaluate((panel) => Promise.all(panel.getAnimations().map((a) => a.finished)).then(() => undefined))
 }
 
 /** The run button on the card of the picture made from `prompt`, which shows only while it is neither queued nor running. */
