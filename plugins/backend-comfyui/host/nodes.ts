@@ -6,13 +6,15 @@
  * `comfyui/nodes/<profile>/`, the folder ComfyUI is given for custom nodes, and their Python requirements go into an
  * environment the kernel derives from ComfyUI's, so a pack never changes the environment ComfyUI runs in and cannot
  * move one of its pins. The lock records the one before the last change, whose profile is kept to go back to, as is
- * the profile a running ComfyUI loaded, until it starts again. A pack's install script is never run, so a pack that
- * needs one is refused, as is a requirement that is not a package of an index, since it cannot be pinned by hash.
+ * the profile a running ComfyUI loaded, until it starts again. A pack's install script is never run: a pack that has one
+ * is installed only when it is on the reviewed list (packSteps.ts), whose steps are done instead, and refused otherwise,
+ * as is a requirement that is not a package of an index, since it cannot be pinned by hash.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { LogLevel, PluginContext } from '@picreation/plugin-api'
+import { stepsOf } from './packSteps.ts'
 
 export interface NodePack {
   /** The Registry's id of the pack, or the repository's name for one from GitHub; the folder it is unpacked into. */
@@ -202,6 +204,35 @@ export async function requirementsOf(dir: string, what: string): Promise<string[
   return requirements
 }
 
+/**
+ * The CUDA major version the PyTorch of the environment of `python` is built for; undefined for a CPU or Metal build. It
+ * is read from the `version.py` PyTorch's build writes, as importing PyTorch would load its CUDA libraries.
+ */
+async function torchCuda(python: string): Promise<string | undefined> {
+  // A venv has its Python in bin/ and its packages in lib/python3.x/site-packages; on Windows in Scripts\ and Lib\site-packages.
+  const venv = dirname(dirname(python))
+  const sites =
+    process.platform === 'win32'
+      ? [join(venv, 'Lib', 'site-packages')]
+      : (await readdir(join(venv, 'lib'))).filter((d) => d.startsWith('python')).map((d) => join(venv, 'lib', d, 'site-packages'))
+  for (const site of sites) {
+    const version = await readOptional(join(site, 'torch', 'version.py'))
+    if (version !== undefined) return /^cuda\b[^=\n]*=\s*['"](\d+)\./m.exec(version)?.[1]
+  }
+  throw new Error('ComfyUI 的运行环境里没有 PyTorch')
+}
+
+/**
+ * An environment derived for packs: `requirements` are added to ComfyUI's, and for each of `byCuda`, the package it
+ * names for the CUDA major version of ComfyUI's PyTorch.
+ */
+interface Derivation {
+  name: string
+  requirements: string[]
+  unpin: string[]
+  byCuda: Record<string, string>[]
+}
+
 export class Nodes {
   readonly #services: NodeServices
   /** The Python environment the packs' environments are derived from. */
@@ -378,14 +409,19 @@ export class Nodes {
    * The environment derived for `lock`'s packs with `release`, named after the profile alone while the release requires
    * nothing of its own; undefined when neither requires anything.
    */
-  #derivation(lock: NodeLock, release: Release): { name: string; requirements: string[]; unpin: string[] } | undefined {
+  #derivation(lock: NodeLock, release: Release): Derivation | undefined {
     const packs = lock.packs.flatMap((pack) => pack.requirements)
-    if (!packs.length && !release.requirements.length) return undefined
+    const byCuda = lock.packs.flatMap((pack) => {
+      const packages = stepsOf(pack)?.byCuda
+      return packages ? [packages] : []
+    })
+    if (!packs.length && !release.requirements.length && !byCuda.length) return undefined
     const profile = profileOf(lock)
     return {
       name: release.requirements.length ? sha256(`${release.tag}\n${profile}`).slice(0, 12) : profile,
       requirements: [...new Set([...release.requirements, ...packs])],
       unpin: named(release.requirements),
+      byCuda,
     }
   }
 
@@ -447,10 +483,18 @@ export class Nodes {
     }
   }
 
-  async #derive({ name, requirements, unpin }: { name: string; requirements: string[]; unpin: string[] }): Promise<void> {
+  /**
+   * Builds `derivation`, with the package each reviewed install script installs for the CUDA the PyTorch of ComfyUI's
+   * environment is built for. That is read on each build, as a replaced environment may have another CUDA, and the
+   * kernel drops the derived ones when it is replaced.
+   */
+  async #derive({ name, requirements, unpin, byCuda }: Derivation): Promise<void> {
     const running = this.#running()?.env
     const keep = running?.startsWith(`${this.#env}+`) ? [running.slice(this.#env.length + 1)] : []
-    const extra = { name, requirements, keep, ...(unpin.length ? { unpin } : {}) }
+    const cuda = byCuda.length ? await torchCuda(await this.#services.python.ready(this.#env)) : undefined
+    const forCuda = cuda ? byCuda.flatMap((packages) => packages[cuda] ?? []) : []
+    const all = [...new Set([...requirements, ...forCuda])]
+    const extra = { name, requirements: all, keep, ...(unpin.length ? { unpin } : {}) }
     const derived = await this.#services.python.derive(this.#env, extra)
     if ('conflict' in derived) throw new Error(`依赖与 ComfyUI 运行环境冲突，没有安装：${derived.conflict}`)
   }
@@ -470,9 +514,13 @@ export class Nodes {
     const top = await readdir(unpacked)
     const only = top.length === 1 ? join(unpacked, top[0]!) : undefined
     const root = only && (await stat(only)).isDirectory() ? only : unpacked
-    if (await exists(join(root, 'install.py')))
-      throw new Error(`节点包「${pack.name}」：这个节点包需要运行它自己的安装脚本，PiCreation 不运行安装脚本`)
-    const requirements = await requirementsOf(root, `节点包「${pack.name}」`)
+    const script = (await exists(join(root, 'install.py'))) ? await readFile(join(root, 'install.py')) : undefined
+    const steps = script && stepsOf(pack)
+    if (script && !steps) throw new Error(`不支持：${pack.name} 需要运行安装脚本，PiCreation 不运行安装脚本`)
+    if (script && steps && sha256(script) !== steps.script) throw new Error(`不支持：${pack.name} 的安装脚本已改变，等待 PiCreation 审查`)
+    const own = await requirementsOf(root, `节点包「${pack.name}」`)
+    // The package a script installs by CUDA is left out, as that is chosen when the environment is derived.
+    const requirements = steps?.requirements ? [...new Set([...own, ...steps.requirements])] : own
     await rename(root, into)
     await rm(unpacked, { recursive: true, force: true })
     return { ...pack, sha256: hash, requirements }

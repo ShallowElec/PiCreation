@@ -364,6 +364,20 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     expect(await readFile(join(work, 'paths.yaml'), 'utf8')).toContain(join(data, 'comfyui', 'nodes', profile))
   })
 
+  it('makes the folders the reviewed install script of a pack installed would make before ComfyUI starts', async () => {
+    const { managed, work, data } = await installed()
+    const pack = { id: 'comfyui-impact-subpack', name: 'comfyui-impact-subpack', source: 'registry', version: '1.3.6' }
+    const lock = {
+      schemaVersion: 1,
+      comfyui: RELEASE.tag,
+      packs: [{ ...pack, url: 'https://cdn.comfy.org/pack/node.zip', sha256: 'a', requirements: [] }],
+    }
+    await writeFile(join(data, 'comfyui', 'nodes.lock.json'), JSON.stringify(lock))
+    await managed.nodes.start()
+    await managed.url(true)
+    expect((await readdir(join(work, 'models', 'ultralytics'))).sort()).toEqual(['bbox', 'segm'])
+  })
+
   it('keeps the node packs and their environment a busy ComfyUI runs from through two more changes', async () => {
     const { managed, env } = await installed()
     await managed.nodes.add({ source: 'registry', id: 'comfyui-videohelpersuite', version: '1.7.9' })

@@ -603,6 +603,34 @@ describe('the node packs a workflow lacks', () => {
   })
 })
 
+it('offers the detector files a reviewed pack’s install script downloads once it is installed, each pinned to its SHA-256', async () => {
+  const { nodes } = packsOn()
+  await nodes.add({ source: 'registry', id: 'comfyui-impact-subpack', version: '1.3.6' })
+  const backend = await backendOn(undefined, [], ownComfy(nodes).managed)
+  const items = () => backend.library!.state().items.filter((i) => i.id.startsWith('file:'))
+  const FACE = 'file:ultralytics/bbox/face_yolov8m.pt'
+  expect(items().map(({ id, note, state }) => ({ id, note, state }))).toEqual(
+    [FACE, 'file:ultralytics/bbox/hand_yolov8s.pt', 'file:ultralytics/segm/person_yolov8m-seg.pt'].map((id) => ({
+      id,
+      note: '节点包「comfyui-impact-subpack」需要',
+      state: 'available',
+    })),
+  )
+  backend.library!.download('file:ultralytics/bbox/face_yolov8n.pt')
+  backend.library!.download(FACE)
+  await vi.waitFor(() => expect(enqueued).toHaveLength(1))
+  expect(enqueued[0]).toEqual({
+    urls: ['https://huggingface.co/Bingsu/adetailer/resolve/53cc19de382014514d9d4038601d261a7faa9b7b/face_yolov8m.pt'],
+    name: 'face_yolov8m.pt',
+    sha256: '717923c19b3f4bbf5250b728f1fa6b2cb72a33aed1d236ea9caf0e21ad943e5f',
+    into: 'data',
+    file: 'work/models/ultralytics/bbox/face_yolov8m.pt',
+  })
+  fake.nodes = { ...fake.nodes, UltralyticsDetectorProvider: { input: { required: { model_name: [['bbox/face_yolov8m.pt'], {}] } } } }
+  await backend.refresh()
+  expect(items().map((i) => i.id)).not.toContain(FACE)
+})
+
 describe('a workflow that saves a video', () => {
   const fixture = async (name: string) =>
     JSON.parse(await readFile(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8')) as Graph

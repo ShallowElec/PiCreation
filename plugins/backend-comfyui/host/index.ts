@@ -38,6 +38,7 @@ import { Comfy, type Image, type Queued } from './client.ts'
 import { toApi, type ObjectInfo } from './editor.ts'
 import { ENV, Managed } from './managed.ts'
 import type { Nodes } from './nodes.ts'
+import { stepsOf } from './packSteps.ts'
 import { downloadOf, lacking, libraryKindOf, listedFiles, relocate, templatesOf, type ModelFile, type Template } from './templates.ts'
 import {
   builtIn,
@@ -346,7 +347,8 @@ export class ComfyBackend implements Backend {
       }
       needs = await this.#need(comfy, [...files, ...made], managed).catch(failed)
       // Asked every time, as a file put into ComfyUI's folders is listed by them from then on.
-      const classes = [...new Set(templates.flatMap((t) => t.files.map((f) => f.loader)))]
+      const loaded = [...templates.flatMap((t) => t.files), ...this.#packFiles().map(({ file }) => file)]
+      const classes = [...new Set(loaded.map((f) => f.loader))]
       loaders = (await comfy.objectInfo(AbortSignal.timeout(LIST_TIMEOUT_MS), classes).catch(failed)) ?? {}
     }
     if (refresh !== this.#refreshes) return
@@ -476,38 +478,55 @@ export class ComfyBackend implements Backend {
     return [...this.#packItems(), ...[...this.#lackingFiles().values()].map(({ item }) => item)]
   }
 
-  /** On the plugin's own ComfyUI, by library item id, the model files its templates lack, with the templates that need each. */
+  /**
+   * On the plugin's own ComfyUI, by library item id, the model files its templates lack, with the templates that need
+   * each, and those the reviewed install scripts of the packs installed download, which it does not list.
+   */
   #lackingFiles(): Map<string, Lacking> {
     const files = new Map<string, Lacking>()
     if (!this.#needs?.managed) return files
     const downloads = this.#host.downloads.list()
+    const lack = (file: ModelFile, video: boolean, note: string) => {
+      const request = downloadOf(file, video)
+      const target = join(request.into === 'models' ? this.#host.models.dir : this.#host.dataDir, request.file)
+      const download = downloads.find((d) => d.file === target && d.state !== 'done' && d.state !== 'cancelled')
+      const item: LibraryItem = {
+        id: `${FILE}${file.directory}/${file.name}`,
+        kind: libraryKindOf(file),
+        name: basename(file.name),
+        note,
+        state: 'available',
+      }
+      if (download?.state === 'failed') Object.assign(item, { state: 'failed', problem: download.problem ?? '下载失败' })
+      else if (download) {
+        const { bytes, size, bytesPerSecond, etaSeconds } = download
+        const speed = { ...(bytesPerSecond === undefined ? {} : { bytesPerSecond }), ...(etaSeconds === undefined ? {} : { etaSeconds }) }
+        Object.assign(item, { state: 'downloading', progress: { fraction: size ? bytes / size : 0, ...speed } })
+      }
+      files.set(item.id, { item, request, target, ...(download ? { download } : {}) })
+    }
     for (const { template } of this.#workflows)
       for (const file of template?.missing ?? []) {
-        const id = `${FILE}${file.directory}/${file.name}`
-        const known = files.get(id)
-        if (known) {
-          known.item.note = known.item.note!.replace(/需要$/, `「${template!.title}」需要`)
-          continue
-        }
-        const request = downloadOf(file, template!.video)
-        const target = join(request.into === 'models' ? this.#host.models.dir : this.#host.dataDir, request.file)
-        const download = downloads.find((d) => d.file === target && d.state !== 'done' && d.state !== 'cancelled')
-        const item: LibraryItem = {
-          id,
-          kind: libraryKindOf(file),
-          name: basename(file.name),
-          note: `模板「${template!.title}」需要`,
-          state: 'available',
-        }
-        if (download?.state === 'failed') Object.assign(item, { state: 'failed', problem: download.problem ?? '下载失败' })
-        else if (download) {
-          const { bytes, size, bytesPerSecond, etaSeconds } = download
-          const speed = { ...(bytesPerSecond === undefined ? {} : { bytesPerSecond }), ...(etaSeconds === undefined ? {} : { etaSeconds }) }
-          Object.assign(item, { state: 'downloading', progress: { fraction: size ? bytes / size : 0, ...speed } })
-        }
-        files.set(id, { item, request, target, ...(download ? { download } : {}) })
+        const known = files.get(`${FILE}${file.directory}/${file.name}`)
+        if (known) known.item.note = known.item.note!.replace(/需要$/, `「${template!.title}」需要`)
+        else lack(file, template!.video, `模板「${template!.title}」需要`)
       }
+    const packFiles = this.#packFiles()
+    const { missing } = lacking(
+      packFiles.map(({ file }) => file),
+      this.#host.models.list(),
+      listedFiles(this.#loaders),
+    )
+    for (const { file, pack } of packFiles)
+      if (missing.includes(file) && !files.has(`${FILE}${file.directory}/${file.name}`)) lack(file, false, `节点包「${pack}」需要`)
     return files
+  }
+
+  /** The model files the reviewed install scripts of the packs installed download, with the name of the pack of each. */
+  #packFiles(): { file: ModelFile; pack: string }[] {
+    return (this.#runner?.nodes.state().packs ?? []).flatMap((pack) =>
+      (stepsOf(pack)?.files ?? []).map((file) => ({ file, pack: pack.name })),
+    )
   }
 
   /** Queues the download of a model file a template lacks, which lands in the library or in the ComfyUI's own folder. */

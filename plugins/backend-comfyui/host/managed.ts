@@ -17,6 +17,7 @@ import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs
 import { dirname, join, sep } from 'node:path'
 import type { Library, LibraryItem, LibraryState, LogLevel, ModelEntry, ModelKind, PluginContext, Supervised } from '@picreation/plugin-api'
 import { Nodes, requirementsOf, type Release } from './nodes.ts'
+import { stepsOf } from './packSteps.ts'
 
 /** The release installed, its archive's address and SHA-256; `python/pyproject.toml` names the same tag. */
 export const RELEASE = {
@@ -649,8 +650,12 @@ export class Managed implements Library {
       if (this.#server?.program === program && program.state() !== 'idle') this.#wentDown(tag, error.message)
     })
     // ComfyUI reads custom_nodes under its base folder at start and stops when there is none. The paths file is read
-    // only at start, so a server still running keeps the folders it started with.
-    const folders = [join(work, 'custom_nodes'), this.nodes.folder()].map((dir) => mkdir(dir, { recursive: true }))
+    // only at start, so a server still running keeps the folders it started with. The folders the packs' reviewed
+    // install scripts make are made in their place, such as a model folder a pack lists.
+    const made = this.nodes.state().packs.flatMap((pack) => stepsOf(pack)?.folders ?? [])
+    const folders = [join(work, 'custom_nodes'), this.nodes.folder(), ...made.map((dir) => join(work, dir))].map((dir) =>
+      mkdir(dir, { recursive: true }),
+    )
     const prepared = Promise.all(folders).then(() => writeFile(yaml, paths))
     return { tag, env, profile, python, paths, program, prepared }
   }
