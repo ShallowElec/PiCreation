@@ -3,7 +3,8 @@
  * output as `[node id, output index]`): the built-in one a checkpoint runs with, and filling in one the user imported;
  * and the node classes a workflow in that format or in the editor's needs.
  */
-import type { Capability, GenerateRequest } from '@picreation/plugin-api'
+import type { Capability, GenerateRequest, JobState } from '@picreation/plugin-api'
+import type { Marks } from './marks.ts'
 
 export type Graph = Record<string, { class_type: string; inputs: Record<string, unknown> }>
 type Link = [string, number]
@@ -14,11 +15,16 @@ export interface Uploaded {
   mask?: string
   first?: string
   last?: string
+  references?: string[]
 }
 
-/** What a request asks of a workflow besides its pictures. The seed is null only in a description: the run picks it. */
+/**
+ * What a request asks of a workflow besides its pictures, with the values of the model's own fields by id. The seed is
+ * null only in a description: the run picks it.
+ */
 export type Asked = Pick<GenerateRequest, 'prompt' | 'negative' | 'steps' | 'cfg' | 'width' | 'height' | 'init' | 'duration' | 'fps'> & {
   seed: number | null
+  values?: Record<string, JobState>
 }
 
 /** Whether `json` is a workflow in API format; the format ComfyUI saves its editor's graph in has `nodes` and `links`. */
@@ -133,7 +139,7 @@ export function builtIn(
   return graph
 }
 
-const isLink = (value: unknown): value is Link => Array.isArray(value) && typeof value[0] === 'string'
+export const isLink = (value: unknown): value is Link => Array.isArray(value) && typeof value[0] === 'string'
 const byId = (graph: Graph) => Object.keys(graph).sort((a, b) => Number(a) - Number(b) || a.localeCompare(b))
 /** Samplers: the nodes that take a positive and a negative conditioning, such as KSampler and KSamplerAdvanced. */
 const samplers = (graph: Graph) => Object.values(graph).filter((n) => isLink(n.inputs['positive']) && isLink(n.inputs['negative']))
@@ -168,8 +174,8 @@ export function whyNotOffered(graph: Graph): string | undefined {
  * The inputs a video's first picture goes to, and its last: by name, or by class and name where a node names it otherwise
  * (WanImageToVideo and WanFirstLastFrameToVideo `start_image` and `end_image`, LTXVImgToVideo `image`).
  */
-const FIRST_FRAME = ['start_image', 'LTXVImgToVideo.image']
-const LAST_FRAME = ['end_image']
+export const FIRST_FRAME = ['start_image', 'LTXVImgToVideo.image']
+export const LAST_FRAME = ['end_image']
 
 /** The LoadImage a picture input of `inputs` comes from, directly or through nodes such as ImageScale. */
 function loaderOf(graph: Graph, inputs: string[]): string | undefined {
@@ -213,9 +219,20 @@ const FRAME_RATES = ['fps', 'frame_rate']
 /**
  * What an imported workflow can do: a video from text when it saves one, from a first frame when a LoadImage feeds its
  * start image, ending on a last one when another feeds its end image; else redraw when it loads a picture, inpaint when
- * it also loads a mask.
+ * it also loads a mask. With marks, only the pictures marked count, and those taken as references add `references`; a
+ * marked mask adds `inpaint` to a picture to redraw.
  */
-export function capabilitiesOf(graph: Graph): Capability[] {
+export function capabilitiesOf(graph: Graph, marks?: Marks): Capability[] {
+  if (marks) {
+    const takes = (picture: Marks['pictures'][number]['picture']) => marks.pictures.some((p) => p.picture === picture)
+    const references: Capability[] = takes('reference') ? ['references'] : []
+    if (!savesVideo(graph)) {
+      if (!takes('init')) return ['text-to-image', ...references]
+      return [takes('mask') ? 'inpaint' : 'image-to-image', ...references]
+    }
+    if (!takes('first')) return ['text-to-video', ...references]
+    return [...(takes('last') ? ['image-to-video', 'last-frame'] : ['image-to-video']), ...references]
+  }
   if (savesVideo(graph)) {
     if (!loaderOf(graph, FIRST_FRAME)) return ['text-to-video']
     return loaderOf(graph, LAST_FRAME) ? ['image-to-video', 'last-frame'] : ['image-to-video']
@@ -232,7 +249,8 @@ export function capabilitiesOf(graph: Graph): Capability[] {
  * nodes feeding its start and end images the first and last frames. Everything else, the model and the sampler's name
  * included, stays as the workflow has it.
  */
-export function fill(workflow: Graph, r: Asked, uploaded: Uploaded): Graph {
+export function fill(workflow: Graph, r: Asked, uploaded: Uploaded, marks?: Marks): Graph {
+  if (marks) return fillMarked(workflow, r, uploaded, marks)
   const graph = structuredClone(workflow)
   const text = (link: unknown, value: string) => {
     const node = isLink(link) ? graph[link[0]] : undefined
@@ -265,4 +283,47 @@ export function fill(workflow: Graph, r: Asked, uploaded: Uploaded): Graph {
     if (loader) graph[loader]!.inputs['image'] = file
   }
   return graph
+}
+
+/**
+ * A workflow with marks filled in from a request: only the inputs marked are, each with the request's value it is bound
+ * to, its field's value when the request has one, or the picture it takes, the references in the order marked. A picture
+ * to redraw also sets the `denoise` of the samplers its latent goes to. The request's mask goes to a marked LoadImageMask,
+ * or, for a LoadImage whose mask output is used, to a LoadImageMask added in place of that output, since the request's
+ * mask is a picture of its own and not the alpha of the one to redraw. Everything else stays as the workflow has it.
+ */
+function fillMarked(workflow: Graph, r: Asked, uploaded: Uploaded, marks: Marks): Graph {
+  const graph = structuredClone(workflow)
+  const set = (places: { node: string; input: string }[], value: unknown) => {
+    for (const { node, input } of places) graph[node]!.inputs[input] = value
+  }
+  for (const { to, places } of marks.bound) if (r[to] !== undefined) set(places, r[to])
+  for (const { field, places } of marks.fields) if (r.values?.[field.id] !== undefined) set(places, r.values[field.id])
+  const references = [...(uploaded.references ?? [])]
+  for (const { node, picture, samplers } of marks.pictures) {
+    if (picture === 'mask') {
+      if (uploaded.mask) maskInto(graph, node, uploaded.mask)
+      continue
+    }
+    const file =
+      picture === 'reference' ? references.shift() : { init: uploaded.image, first: uploaded.first, last: uploaded.last }[picture]
+    if (file) graph[node]!.inputs['image'] = file
+    if (picture !== 'init' || !file || !r.init) continue
+    for (const sampler of samplers ?? [])
+      if (typeof graph[sampler]!.inputs['denoise'] === 'number') graph[sampler]!.inputs['denoise'] = r.init.strength
+  }
+  return graph
+}
+
+/** Puts `mask` into the LoadImageMask `node`, or in place of the mask output of the LoadImage `node`. */
+function maskInto(graph: Graph, node: string, mask: string): void {
+  // The app's mask is a grayscale picture, white where to draw again, which LoadImageMask reads from any colour channel.
+  const loads = { image: mask, channel: 'red' }
+  if (graph[node]!.class_type === 'LoadImageMask') return void Object.assign(graph[node]!.inputs, loads)
+  let id = Object.keys(graph).length + 1
+  while (graph[String(id)]) id++
+  graph[String(id)] = { class_type: 'LoadImageMask', inputs: loads }
+  for (const { inputs } of Object.values(graph))
+    for (const [name, value] of Object.entries(inputs))
+      if (isLink(value) && value[0] === node && value[1] === 1) inputs[name] = [String(id), 0]
 }

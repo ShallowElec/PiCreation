@@ -303,6 +303,112 @@ describe('the ComfyUI backend', () => {
     expect(backend.catalog().models.filter((m) => m.id.startsWith('workflow:'))).toEqual([])
   })
 
+  it('the second LoadImage of an edit workflow takes the second reference', async () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('editor/object_info') as object) }
+    const app = fixture('editor/template_qwen_multiangle.app') as {
+      nodes: { id: number; inputs?: { link: number | null }[] }[]
+      links: unknown[][]
+      extra: object
+    }
+    // A second picture into the subgraph's second image input, which its edit encoder takes as its image2.
+    app.nodes.push({
+      id: 300,
+      type: 'LoadImage',
+      mode: 0,
+      inputs: [],
+      outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [900] }],
+      widgets_values: ['side.png', 'image'],
+    } as never)
+    app.nodes.find((n) => n.id === 219)!.inputs![1]!.link = 900
+    app.links.push([900, 300, 0, 219, 1, 'IMAGE'])
+    fake.saved['Angles.app.json'] = {
+      ...app,
+      extra: {
+        ...app.extra,
+        linearData: {
+          inputs: [
+            [1, 'image'],
+            [300, 'image'],
+          ],
+        },
+      },
+    }
+    const backend = await backendOn(fake.url)
+    const model = 'workflow:saved/Angles.app.json'
+    expect(backend.catalog().models.find((m) => m.id === model)?.capabilities).toEqual(['text-to-image', 'references'])
+    const { body } = await backend.describe(await requestFor({ model, references: ['/pictures/front.png', '/pictures/back.png'] }))
+    expect([(body as Graph)['1']!.inputs['image'], (body as Graph)['300']!.inputs['image']]).toEqual([
+      'picreation/front.png',
+      'picreation/back.png',
+    ])
+  })
+
+  it.each([
+    ['without its reference', [], '这个工作流需要 1 张参考图'],
+    ['with more references than it marks', ['/pictures/front.png', '/pictures/back.png'], '这个工作流最多用 1 张参考图'],
+  ])('a marked edit workflow %s is refused before upload', async (_, references, reason) => {
+    fake.nodes = { ...fake.nodes, ...(fixture('editor/object_info') as object) }
+    fake.saved['Angles.app.json'] = fixture('editor/template_qwen_multiangle.app')
+    const backend = await backendOn(fake.url)
+    const request = await requestFor({ model: 'workflow:saved/Angles.app.json', references })
+    expect(await backend.check(request)).toEqual({ ok: false, reason })
+    await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
+    expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
+  /** The txt2img workflow saved as an App whose author marked its text, its sampler's denoise and its checkpoint. */
+  const markedApp = () => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Marked.app.json'] = {
+      ...editor,
+      extra: {
+        ...editor.extra,
+        linearData: {
+          inputs: [
+            [6, 'text'],
+            [3, 'denoise'],
+            [4, 'ckpt_name'],
+          ],
+        },
+      },
+    }
+    return 'workflow:saved/Marked.app.json'
+  }
+
+  it('offers a marked workflow’s other inputs as its model’s fields, and fills them with their values', async () => {
+    const model = markedApp()
+    fake.play = playsOut(fake, OUTPUT)
+    const backend = await backendOn(fake.url)
+    expect(
+      backend
+        .catalog()
+        .models.find((m) => m.id === model)
+        ?.fields?.map((f) => [f.id, f.field.type]),
+    ).toEqual([
+      ['3.denoise', 'number'],
+      ['4.ckpt_name', 'choice'],
+    ])
+    const values = { '3.denoise': 0.6, '4.ckpt_name': 'v1-5-pruned-emaonly.safetensors' }
+    await backend.generate(await requestFor({ model, plugins: { 'picreation.comfyui': values } }), job().context)
+    const graph = fake.queued[0]!.graph
+    expect([graph['3']!.inputs['denoise'], graph['4']!.inputs['ckpt_name']]).toEqual([0.6, 'v1-5-pruned-emaonly.safetensors'])
+  })
+
+  it('a choice the server no longer lists is refused before upload', async () => {
+    const model = markedApp()
+    const backend = await backendOn(fake.url)
+    const request = await requestFor({
+      model,
+      init: { path: await inputPicture(), strength: 0.5 },
+      plugins: { 'picreation.comfyui': { '4.ckpt_name': 'SDXL/gone.safetensors' } },
+    })
+    const reason = '未安装：ComfyUI 中没有 gone.safetensors'
+    expect(await backend.check(request)).toEqual({ ok: false, reason })
+    await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
+    expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
   it('reads a saved workflow again only once it changed', async () => {
     fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
     const editor = fixture('editor-txt2img') as { extra: object }

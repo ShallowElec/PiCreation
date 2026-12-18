@@ -40,6 +40,7 @@ import type {
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
 import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
 import { ENV, Managed } from './managed.ts'
+import { marksOf, picturesLacking, type Marks } from './marks.ts'
 import type { Nodes } from './nodes.ts'
 import { stepsOf } from './packSteps.ts'
 import { downloadOf, lacking, libraryKindOf, listedFiles, relocate, templatesOf, type ModelFile, type Template } from './templates.ts'
@@ -58,6 +59,8 @@ import {
 } from './workflows.ts'
 
 const DEFAULT_URL = 'http://127.0.0.1:8188'
+/** The plugin's id, under which a request carries the values of its models' fields (`GenerateRequest.plugins`). */
+const PLUGIN = 'picreation.comfyui'
 /** How often ComfyUI is asked what it offers, so one started or given new models after the app is noticed. */
 const REFRESH_MS = 30_000
 const LIST_TIMEOUT_MS = 10_000
@@ -118,6 +121,8 @@ interface Workflow {
   editor?: Editor
   /** The API format `editor` converts to. */
   graph?: Graph
+  /** The inputs its author marked, which its fields and the request's values fill alone. */
+  marks?: Marks
   /** It is saved in ComfyUI, so it is in the editor's list already. */
   saved?: boolean
   /** Why it cannot run (不支持：…). It is a model all the same, so that it is not hidden. */
@@ -305,6 +310,7 @@ export class ComfyBackend implements Backend {
                 note: w.unsupported ? '不支持' : (this.#lacking(w, this.#needs) ?? (w.template ? 'ComfyUI 模板' : '工作流')),
                 tiers: [],
                 capabilities: w.capabilities,
+                ...(w.marks?.fields.length ? { fields: w.marks.fields.map((f) => f.field) } : {}),
               },
             ]
           : [],
@@ -393,9 +399,11 @@ export class ComfyBackend implements Backend {
         return null
       }
       needs = await this.#need(comfy, [...files, ...made], managed).catch(failed)
-      // Asked every time, as a file put into ComfyUI's folders is listed by them from then on.
+      // Asked every time, as a file put into ComfyUI's folders is listed by them from then on, and so is a choice that
+      // a workflow's field offers.
       const loaded = [...templates.flatMap((t) => t.files), ...this.#packFiles().map(({ file }) => file)]
-      const classes = [...new Set(loaded.map((f) => f.loader))]
+      const chosen = this.#workflows.flatMap((w) => w.marks?.fields.filter((f) => f.field.field.type === 'choice') ?? [])
+      const classes = [...new Set([...loaded.map((f) => f.loader), ...chosen.map((f) => f.type)])]
       loaders = (await comfy.objectInfo(AbortSignal.timeout(LIST_TIMEOUT_MS), classes).catch(failed)) ?? {}
     }
     if (refresh !== this.#refreshes) return
@@ -503,7 +511,9 @@ export class ComfyBackend implements Backend {
       if (why) this.#skip(workflow.id, why)
       // A workflow file that is no model still says what it needs, as its packs may be installed already.
       if (why) return template ? [] : [workflow]
-      return [{ ...guess, capabilities: capabilitiesOf(graph), graph }]
+      const marks = marksOf(editor, graph, { ...needs.info, ...loaders })
+      if (marks?.skipped.length) this.#skip(`the marked inputs of ${workflow.id}`, marks.skipped.join('; '))
+      return [{ ...guess, capabilities: capabilitiesOf(graph, marks), graph, ...(marks ? { marks } : {}) }]
     })
   }
 
@@ -823,10 +833,13 @@ export class ComfyBackend implements Backend {
    */
   async #graph(r: GenerateRequest, seed: Asked['seed'], upload: (r: GenerateRequest) => Promise<Uploaded>): Promise<Graph> {
     const workflow = this.#named(r.model)
-    const uploaded = await upload(r)
-    const asked = { ...r, seed }
+    // Only a workflow with LoadImage nodes marked as references takes them; check() refuses a marked one given more.
+    const taken = workflow?.marks?.pictures.filter((p) => p.picture === 'reference').length ?? 0
+    const uploaded = await upload({ ...r, references: r.references?.slice(0, taken) ?? [] })
+    const values = r.plugins?.[PLUGIN]
+    const asked = { ...r, seed, ...(values ? { values } : {}) }
     return workflow
-      ? fill(await this.#apiOf(workflow), asked, uploaded)
+      ? fill(await this.#apiOf(workflow), asked, uploaded, workflow.marks)
       : builtIn(asked, uploaded, this.#offers ?? { samplers: [], schedulers: [] })
   }
 
@@ -837,11 +850,12 @@ export class ComfyBackend implements Backend {
    */
   async describe(r: GenerateRequest): Promise<RequestDescription> {
     const uploaded = (path: string) => `picreation/${basename(path)}`
-    const named = async ({ init, mask, firstFrame, lastFrame }: GenerateRequest): Promise<Uploaded> => ({
+    const named = async ({ init, mask, firstFrame, lastFrame, references }: GenerateRequest): Promise<Uploaded> => ({
       ...(init ? { image: uploaded(init.path) } : {}),
       ...(mask ? { mask: uploaded(mask) } : {}),
       ...(firstFrame ? { first: uploaded(firstFrame) } : {}),
       ...(lastFrame ? { last: uploaded(lastFrame) } : {}),
+      ...(references?.length ? { references: references.map(uploaded) } : {}),
     })
     return { title: 'ComfyUI 工作流（API 格式）', format: 'comfy-api', body: await this.#graph(r, r.seed, named) }
   }
@@ -906,8 +920,27 @@ export class ComfyBackend implements Backend {
   }
 
   async check(r: GenerateRequest): Promise<CheckResult> {
-    const unsupported = this.#workflowOf(r.model)?.unsupported
-    return unsupported ? { ok: false, reason: unsupported } : { ok: true }
+    const refused = this.#refused(r)
+    return refused ? { ok: false, reason: refused } : { ok: true }
+  }
+
+  /**
+   * Why a run of `r` cannot start, before anything is uploaded: its workflow cannot run, the request lacks a picture it
+   * marks or brings more references than it marks, or a field's choice is one the server no longer lists, such as a
+   * model file removed since.
+   */
+  #refused(r: GenerateRequest): string | undefined {
+    const workflow = this.#workflowOf(r.model)
+    if (workflow?.unsupported) return workflow.unsupported
+    const lacking = workflow?.marks && picturesLacking(workflow.marks, r)
+    if (lacking) return lacking
+    const values = r.plugins?.[PLUGIN] ?? {}
+    for (const { field } of workflow?.marks?.fields ?? []) {
+      const value = values[field.id]
+      if (field.field.type === 'choice' && value !== undefined && !field.field.options.some((o) => o.value === value))
+        return `未安装：ComfyUI 中没有 ${String(value).replace(/^.*[\\/]/, '')}`
+    }
+    return undefined
   }
 
   generate(r: GenerateRequest, job: JobContext): Promise<Made> {
@@ -923,8 +956,8 @@ export class ComfyBackend implements Backend {
     if (r.kind === 'video' && !r.model.startsWith(WORKFLOW) && !r.model.startsWith(TEMPLATE))
       throw new Error('ComfyUI 的大模型只能生成图片：视频要用保存视频的工作流或模板')
     if (r.kind === 'video' && (r.duration === undefined || r.fps === undefined)) throw new Error('视频请求缺少时长或帧率')
-    const unsupported = this.#workflowOf(r.model)?.unsupported
-    if (unsupported) throw new Error(unsupported)
+    const refused = this.#refused(r)
+    if (refused) throw new Error(refused)
     this.#runs++
     try {
       return await this.#make(r, job, kept)
@@ -948,7 +981,9 @@ export class ComfyBackend implements Backend {
       const lacking = this.#lacking(workflow, await this.#need(this.#comfy(address.url), this.#workflows, address.managed))
       if (lacking) throw new Error(lacking)
     }
-    const lacksFrame = workflow && r.kind === 'video' ? frameLacking(await this.#apiOf(workflow), r) : undefined
+    // A workflow with marks has its frames checked by #refused, by the LoadImage nodes marked: one its author left
+    // unmarked keeps the picture it was saved with.
+    const lacksFrame = workflow && !workflow.marks && r.kind === 'video' ? frameLacking(await this.#apiOf(workflow), r) : undefined
     if (lacksFrame) throw new Error(lacksFrame)
     // What a workflow needs is not known before ComfyUI runs it, so every runtime that used the GPU before frees its memory.
     const lease = await this.#host.gpu.acquire({ label: basename(r.model), signal: job.signal })
@@ -957,11 +992,12 @@ export class ComfyBackend implements Backend {
       images = kept && !gone ? await comfy.resume(kept, follow) : null
       if (!images) {
         comfy = this.#comfy(address.url)
-        const graph = await this.#graph(r, seed, async ({ init, mask, firstFrame, lastFrame }) => ({
+        const graph = await this.#graph(r, seed, async ({ init, mask, firstFrame, lastFrame, references }) => ({
           ...(init ? { image: await comfy.upload(init.path) } : {}),
           ...(mask ? { mask: await comfy.upload(mask) } : {}),
           ...(firstFrame ? { first: await comfy.upload(firstFrame) } : {}),
           ...(lastFrame ? { last: await comfy.upload(lastFrame) } : {}),
+          ...(references?.length ? { references: await Promise.all(references.map((file) => comfy.upload(file))) } : {}),
         }))
         images = await comfy.run(graph, follow, (queued) =>
           job.submitted({ ...queued, server: address.url, managed: address.managed, seed }),

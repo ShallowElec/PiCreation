@@ -13,6 +13,8 @@ export interface NodeInfo {
   output?: unknown[]
   /** Where the server loaded the class from: `custom_nodes.<folder>` for a node pack's. */
   python_module?: string
+  /** It is an output of a workflow, such as SaveImage, which the server runs a workflow for. */
+  output_node?: boolean
 }
 export type ObjectInfo = Record<string, NodeInfo>
 
@@ -25,7 +27,7 @@ interface InputSlot {
   label?: string
 }
 
-interface EditorNode {
+export interface EditorNode {
   id: number | string
   type: string
   mode?: number
@@ -42,7 +44,7 @@ type SavedLink =
   | unknown[]
   | { id: number; origin_id: number | string; origin_slot: number; target_id: number | string; target_slot: number; type?: string }
 
-interface Subgraph {
+export interface Subgraph {
   id: string
   name?: string
   inputs?: { name?: string; type?: string; label?: string }[]
@@ -62,7 +64,7 @@ export interface Editor {
 export const MUTED = 2
 export const BYPASSED = 4
 /** Inside a subgraph, the ids the editor gives the subgraph's inputs and outputs. */
-const SUBGRAPH_INPUTS = -10
+export const SUBGRAPH_INPUTS = -10
 const SUBGRAPH_OUTPUTS = -20
 /** Nodes the editor resolves itself and never sends to the server. */
 const VIRTUAL = new Set(['Note', 'MarkdownNote', 'Reroute', 'PrimitiveNode'])
@@ -116,7 +118,7 @@ interface Link {
   targetSlot: number
 }
 
-function linksOf(saved: SavedLink[] | undefined): Map<number, Link> {
+export function linksOf(saved: SavedLink[] | undefined): Map<number, Link> {
   const links = new Map<number, Link>()
   for (const link of saved ?? []) {
     const [id, origin, slot, target, targetSlot] = Array.isArray(link)
