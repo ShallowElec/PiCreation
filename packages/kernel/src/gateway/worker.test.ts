@@ -20,7 +20,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-it('opens no second stream of events on the worker started again after the last one’s stream broke off just before it crashed', async () => {
+it('hears each event of the worker started again once, after the last one’s stream broke off just before it crashed', async () => {
   const streams = vi.spyOn(WorkerClient.prototype, 'stream')
   // Every stream of events asked for so far was opened or refused, and what the gateway does next was done.
   const settled = async () => {
@@ -30,7 +30,7 @@ it('opens no second stream of events on the worker started again after the last 
   const waits: { pattern: RegExp; resolve(): void }[] = []
   const logged = (pattern: RegExp) => new Promise<void>((resolve) => waits.push({ pattern, resolve }))
   let started = Promise.withResolvers<void>()
-  const reopened = vi.fn()
+  const heard: string[] = []
   const worker = new GatewayWorker({
     root,
     entry: ENTRY,
@@ -41,8 +41,8 @@ it('opens no second stream of events on the worker started again after the last 
       for (const wait of waits) if (wait.pattern.test(line)) wait.resolve()
     },
     started: () => started.resolve(),
-    reopened,
-    heard: () => undefined,
+    reopened: () => undefined,
+    heard: (type) => heard.push(type),
   })
   await worker.start()
   await started.promise
@@ -71,8 +71,19 @@ it('opens no second stream of events on the worker started again after the last 
     // When a stream of the last worker would try again, the next one listens on the same port.
     await vi.advanceTimersByTimeAsync(500)
     await settled()
+    vi.useRealTimers()
+    // Each stream has the worker's events in the order sent: once `marker` is heard, an `after` on a second stream was.
+    const emit = (type: string) =>
+      fetch(`http://127.0.0.1:${port}/emit`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({ type, data: null }),
+      })
+    await emit('after')
+    await emit('marker')
+    await vi.waitFor(() => expect(heard).toContain('marker'))
 
-    expect(reopened).not.toHaveBeenCalled()
+    expect(heard.filter((type) => type === 'after')).toHaveLength(1)
   } finally {
     vi.useRealTimers()
     await worker.close()

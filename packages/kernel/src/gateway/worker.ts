@@ -174,6 +174,8 @@ export class GatewayWorker {
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     })
     this.#child = child
+    // This start's connection, taken now: a `ready` heard only after the worker exited must not take the next start's.
+    const signal = this.#connection.signal
     const startedAt = Date.now()
     let lastLine = ''
     for (const stream of [child.stdout, child.stderr])
@@ -192,7 +194,7 @@ export class GatewayWorker {
       const url = `http://127.0.0.1:${report.port}`
       this.#o.log(`started the server's worker on port ${report.port}`)
       const ready = this.#ready
-      void this.#follow(url, child, this.#connection.signal).then(() => {
+      void this.#follow(url, child, signal).then(() => {
         // A worker that exited meanwhile is not ready: the next start resolves the next wait.
         if (this.#child !== child || child.exitCode !== null || child.signalCode !== null) return
         ready.resolve(url)
@@ -222,8 +224,11 @@ export class GatewayWorker {
    * opened again after its exit started the next connection, which must not reach the next worker on the same port.
    */
   async #follow(url: string, child: ChildProcess, signal: AbortSignal, again = false): Promise<void> {
-    const running = () => !signal.aborted && this.#child === child
+    // Checked before each connect, as the stream `child` broke off as it crashed may end before its `exit` is handled,
+    // and the next worker listens on its port.
+    const running = () => !signal.aborted && this.#child === child && child.exitCode === null && child.signalCode === null
     for (;;) {
+      if (!running()) return
       try {
         const events = await new WorkerClient(url, this.#token, signal).stream('/events')
         void (async () => {
