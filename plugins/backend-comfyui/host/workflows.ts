@@ -284,6 +284,48 @@ export function fill(workflow: Graph, r: Asked, uploaded: Uploaded, marks?: Mark
   return graph
 }
 
+/** The request's own values `fill` writes, as a workflow has them; the model's fields' values by field id. */
+export type Values = Partial<Record<'prompt' | 'negative', string> & Record<'seed' | 'steps' | 'cfg' | 'width' | 'height', number>> & {
+  fields?: Record<string, JobState>
+}
+
+/**
+ * What `graph` is set to, read where `fill` writes the request's values, so a run of it with them changes nothing: at
+ * the inputs marked, with the marked fields' values; else at the first sampler, its text nodes and the first empty latent.
+ */
+export function valuesIn(graph: Graph, marks?: Marks): Values {
+  const values: Values = {}
+  const at = (place: { node: string; input: string } | undefined) => (place ? graph[place.node]?.inputs[place.input] : undefined)
+  if (marks) {
+    for (const { to, places } of marks.bound) {
+      const value = at(places[0])
+      if (to === 'prompt' || to === 'negative') {
+        if (typeof value === 'string') values[to] = value
+      } else if (to !== 'duration' && typeof value === 'number') values[to] = value
+    }
+    const fields = marks.fields.flatMap(({ field, places }) => {
+      const value = at(places[0])
+      return value === undefined || isLink(value) ? [] : [[field.id, value as JobState] as const]
+    })
+    return { ...values, fields: Object.fromEntries(fields) }
+  }
+  const sampler = samplers(graph)[0]?.inputs ?? {}
+  const text = (link: unknown) => (isLink(link) ? at({ node: link[0], input: 'text' }) : undefined)
+  const size = sizes(graph)[0]?.inputs ?? {}
+  const found: [keyof Values, unknown][] = [
+    ['prompt', text(sampler['positive'])],
+    ['negative', text(sampler['negative'])],
+    ['seed', typeof sampler['seed'] === 'number' ? sampler['seed'] : sampler['noise_seed']],
+    ['steps', sampler['steps']],
+    ['cfg', sampler['cfg']],
+    ['width', size['width']],
+    ['height', size['height']],
+  ]
+  for (const [key, value] of found)
+    if (typeof value === (key === 'prompt' || key === 'negative' ? 'string' : 'number')) Object.assign(values, { [key]: value })
+  return values
+}
+
 /**
  * A workflow with marks filled in from a request: only the inputs marked are, each with the request's value it is bound
  * to, its field's value when the request has one, or the picture it takes, the references in the order marked. A picture

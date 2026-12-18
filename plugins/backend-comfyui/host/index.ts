@@ -9,7 +9,8 @@
  * A queued workflow outlives the app, so a run cut off by a restart is picked up from ComfyUI's queue or history.
  * The node classes a workflow uses that ComfyUI lacks are named on its model; for the plugin's own ComfyUI, the Comfy
  * Registry packs that provide them are items of its library, installed once the user said yes to it. `edit` saves a
- * model's workflow into that ComfyUI's own list, for its editor.
+ * model's workflow into that ComfyUI's own list, for its editor. A workflow dropped onto the canvas, as a file or in a
+ * picture ComfyUI made, is kept and is a model too (importer.ts).
  */
 import { randomInt } from 'node:crypto'
 import { open, readdir, readFile } from 'node:fs/promises'
@@ -22,6 +23,7 @@ import type {
   Capability,
   CheckResult,
   GenerateRequest,
+  ImportedSettings,
   JobContext,
   DownloadInfo,
   DownloadQueue,
@@ -33,12 +35,14 @@ import type {
   Made,
   ModelChoice,
   ModelLibrary,
+  ModelRef,
   Output,
   PluginContext,
   RequestDescription,
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
 import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
+import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
 import { marksOf, picturesLacking, type Marks } from './marks.ts'
 import type { Nodes } from './nodes.ts'
@@ -51,6 +55,7 @@ import {
   frameLacking,
   isGraph,
   usesOf,
+  valuesIn,
   whyNotOffered,
   type Asked,
   type Graph,
@@ -69,6 +74,8 @@ const LIST_TIMEOUT_MS = 10_000
  * machine, which a server's members would see.
  */
 const WORKFLOW = 'workflow:'
+/** A workflow dropped onto the canvas is this, then the SHA-256 of its text, which names it in its folder. */
+const DROPPED = /^workflow:[0-9a-f]{64}$/
 /** A workflow saved in ComfyUI is this, then its path inside ComfyUI's `workflows` folder. */
 const SAVED = `${WORKFLOW}saved/`
 /** Where `edit` saves a workflow, inside ComfyUI's `workflows` folder, which its editor lists as a folder of that name. */
@@ -239,10 +246,13 @@ export class ComfyBackend implements Backend {
   #loaders: ObjectInfo = {}
   readonly #freePollMs: number
   readonly #freeWaitMs: number
+  /** The workflows dropped onto the canvas, kept in the plugin's data folder. */
+  readonly #dropped: Dropped
 
   constructor(host: Host, managed?: Runner, options: { freePollMs?: number; freeWaitMs?: number } = {}) {
     this.#host = host
     this.#runner = managed
+    this.#dropped = new Dropped(join(host.dataDir, 'workflows', 'dropped'))
     this.library = managed && {
       state: () => {
         const own = managed.state()
@@ -264,9 +274,16 @@ export class ComfyBackend implements Backend {
         if (download) host.downloads.cancel(download.id)
         else if (!id.startsWith(PACK) && !id.startsWith(FILE)) managed.cancel(id)
       },
-      // A file is listed only while it is not in the library, which is where it is removed.
+      // A file is listed only while it is not in the library, which is where it is removed. A dropped workflow is
+      // removed by its model's id.
       remove: (id) =>
-        id.startsWith(PACK) ? this.#uninstall(id.slice(PACK.length)) : id.startsWith(FILE) ? Promise.resolve() : managed.remove(id),
+        id.startsWith(PACK)
+          ? this.#uninstall(id.slice(PACK.length))
+          : id.startsWith(FILE)
+            ? Promise.resolve()
+            : DROPPED.test(id)
+              ? this.#forget(id)
+              : managed.remove(id),
       ...(managed.use ? { use: (id: string) => managed.use!(id) } : {}),
       // Asks the Registry again about the classes it could not be asked about.
       refresh: async () => {
@@ -407,15 +424,22 @@ export class ComfyBackend implements Backend {
       loaders = (await comfy.objectInfo(AbortSignal.timeout(LIST_TIMEOUT_MS), classes).catch(failed)) ?? {}
     }
     if (refresh !== this.#refreshes) return
+    this.#update(() => {
+      this.#base = comfy.base
+      this.#offers = offers
+      this.#managed = managed
+      this.#problem = problem
+      this.#workflows = this.#converted([...files, ...made], needs, loaders)
+      this.#needs = needs
+      this.#loaders = loaders
+    })
+  }
+
+  /** Makes `change`, then tells the listeners of the catalog and of the library if it changed what they show. */
+  #update(change: () => void): void {
     const before = JSON.stringify(this.catalog())
     const items = JSON.stringify(this.#items())
-    this.#base = comfy.base
-    this.#offers = offers
-    this.#managed = managed
-    this.#problem = problem
-    this.#workflows = this.#converted([...files, ...made], needs, loaders)
-    this.#needs = needs
-    this.#loaders = loaders
+    change()
     if (JSON.stringify(this.catalog()) !== before) for (const listener of this.#listeners) listener()
     if (JSON.stringify(this.#items()) !== items) this.#libraryChanged()
   }
@@ -535,6 +559,20 @@ export class ComfyBackend implements Backend {
     const before = this.#needs?.key === key ? this.#needs : null
     if (before && !before.missing.size) return before
     const info = await comfy.objectInfo(AbortSignal.timeout(LIST_TIMEOUT_MS))
+    return this.#needsOf(info, workflows, { key, base: comfy.base, managed }, before)
+  }
+
+  /**
+   * What `workflows` need of the ComfyUI `at` is about, whose node classes `info` says, as `#need` works it out; the
+   * classes `before` lacked keep the packs found for them, and are not asked about again.
+   */
+  async #needsOf(
+    info: ObjectInfo,
+    workflows: Workflow[],
+    at: Pick<Needs, 'key' | 'base' | 'managed'>,
+    before: Needs | null,
+  ): Promise<Needs> {
+    const { managed } = at
     const missing = new Map<string, string[]>()
     const packs = new Map<string, { id: string; name: string; version: string }>()
     for (const { id, uses } of workflows) {
@@ -562,7 +600,7 @@ export class ComfyBackend implements Backend {
         if (found) packs.set(type, found)
       }),
     )
-    return { key, base: comfy.base, managed, info, missing, packs, unreached }
+    return { ...at, info, missing, packs, unreached }
   }
 
   /**
@@ -754,8 +792,9 @@ export class ComfyBackend implements Backend {
   }
 
   /**
-   * The workflow files in the folders the settings name: those in API format as models, those of the editor's to be
-   * converted, and those that are neither, or cannot be read, as models that cannot run.
+   * The workflow files in the folders the settings name, then those dropped (see importer.ts): those in API format as
+   * models, those of the editor's to be converted, and those that are neither, or cannot be read, as models that cannot
+   * run.
    */
   async #readWorkflows(): Promise<Workflow[]> {
     const folders = this.#host.settings.get('workflows')
@@ -775,23 +814,89 @@ export class ComfyBackend implements Backend {
           continue
         }
         ids.add(id)
-        const json = await readFile(path, 'utf8')
-          .then((text) => JSON.parse(text) as unknown)
-          .catch((error: unknown) => {
-            this.#skip(path, message(error))
-            return undefined
-          })
-        const workflow = { id, formerIds: [`${WORKFLOW}${path}`], path, name: name.replace(/\.json$/i, ''), uses: usesOf(json) ?? [] }
-        if (isEditor(json)) found.push({ ...workflow, editor: json })
-        else if (!isGraph(json)) found.push({ ...workflow, capabilities: ['text-to-image'], unsupported: UNREADABLE })
-        else if (whyNotOffered(json)) {
-          this.#skip(path, whyNotOffered(json)!)
-          // One that is no model can still have its packs installed already.
-          found.push(workflow)
-        } else found.push({ ...workflow, capabilities: capabilitiesOf(json) })
+        found.push(await this.#workflowFile(path, { id, formerIds: [`${WORKFLOW}${path}`], name: name.replace(/\.json$/i, '') }))
       }
     }
+    const dropped = await this.#dropped.list().catch((error: unknown) => {
+      this.#skip(this.#dropped.dir, message(error))
+      return []
+    })
+    for (const { sha, path, name } of dropped) found.push(await this.#workflowFile(path, { id: `${WORKFLOW}${sha}`, name }))
     return found
+  }
+
+  /** The workflow file at `path` as the model `model` names. */
+  async #workflowFile(path: string, model: Pick<Workflow, 'id' | 'formerIds' | 'name'>): Promise<Workflow> {
+    const json = await readFile(path, 'utf8')
+      .then((text) => JSON.parse(text) as unknown)
+      .catch((error: unknown) => {
+        this.#skip(path, message(error))
+        return undefined
+      })
+    const workflow = { ...model, path, uses: usesOf(json) ?? [] }
+    if (isEditor(json)) return { ...workflow, editor: json }
+    if (!isGraph(json)) return { ...workflow, capabilities: ['text-to-image'], unsupported: UNREADABLE }
+    const why = whyNotOffered(json)
+    if (!why) return { ...workflow, capabilities: capabilitiesOf(json) }
+    this.#skip(path, why)
+    // One that is no model can still have its packs installed already.
+    return workflow
+  }
+
+  /**
+   * The settings of the workflow the dropped file `file` of type `mime` is or carries, on that workflow as a model of its
+   * own, kept first (see importer.ts); null when it carries none. The catalog lists it before this answers, so a card made
+   * from it is not shown lacking its model meanwhile, without waiting on ComfyUI, which may still be starting. Its values
+   * are read from it as converted, at its marked inputs; one that cannot be converted yet, as ComfyUI is not reached or
+   * lacks its nodes, is read at its core nodes. Nothing it lacks is installed or downloaded from here.
+   */
+  async importWorkflow(file: string, mime: string): Promise<{ settings: ImportedSettings; refs: ModelRef[] } | null> {
+    const found = await carried(file, mime)
+    if (!found) return null
+    // A picture is passed by the name the app keeps it under, which tells nothing; a workflow file by the name it came with.
+    const name = mime === 'application/json' ? basename(file).replace(/\.[^.]*$/, '') : ''
+    const kept = await this.#dropped.keep(found.text, name || undefined)
+    const id = `${WORKFLOW}${kept.sha}`
+    // A refresh under way may have read the folder before the workflow was kept; this one, which it gives way to, has not.
+    void this.refresh()
+    await this.#adopt(id, kept)
+    const workflow = this.#workflowOf(id)
+    const graph = workflow?.graph ?? (isGraph(found.json) ? found.json : rough(found.json))
+    const { fields, ...values } = valuesIn(graph, workflow?.marks)
+    const plugins = fields && Object.keys(fields).length ? { plugins: fields } : {}
+    return { settings: { prompt: '', ...values, model: { backend: this.id, id }, ...plugins }, refs: refsIn(graph) }
+  }
+
+  /**
+   * Lists the dropped workflow `kept` as the model `id`, with what ComfyUI said of its nodes when last asked, unless a
+   * refresh has listed it already. ComfyUI is not asked again here; the refresh started once it was kept does that.
+   */
+  async #adopt(id: string, kept: Stored): Promise<void> {
+    const workflow = await this.#workflowFile(kept.path, { id, name: kept.name })
+    for (;;) {
+      if (this.#workflows.some((w) => w.id === id)) return
+      const before = this.#needs
+      const others = this.#workflows
+      const needs =
+        before && (await this.#needsOf(before.info, [...others, workflow], { key: '', base: before.base, managed: before.managed }, before))
+      // A refresh that applied meanwhile may have listed it, or said what ComfyUI has anew.
+      if (this.#needs !== before || this.#workflows !== others) continue
+      this.#update(() => {
+        this.#workflows = [...others, ...this.#converted([workflow], needs, this.#loaders)]
+        this.#needs = needs
+      })
+      return
+    }
+  }
+
+  /** Deletes the dropped workflow that is model `id`; a card that still names it shows it lacking. */
+  async #forget(id: string): Promise<void> {
+    await this.#dropped.remove(id.slice(WORKFLOW.length))
+    // A refresh under way may have read the folder before; this one, which it gives way to, has not.
+    void this.refresh()
+    this.#update(() => {
+      this.#workflows = this.#workflows.filter((w) => w.id !== id)
+    })
   }
 
   async #read(path: string): Promise<Graph> {
@@ -810,6 +915,7 @@ export class ComfyBackend implements Backend {
     const workflow = this.#workflowOf(model)
     if (workflow) return workflow
     if (model.startsWith(SAVED)) throw new Error('找不到这个工作流：ComfyUI 里已没有保存它')
+    if (DROPPED.test(model)) throw new Error('找不到这个工作流：拖入的工作流已被移除')
     if (model.startsWith(WORKFLOW)) throw new Error('找不到这个工作流：它的文件夹已不在插件设置中')
     if (model.startsWith(TEMPLATE)) throw new Error('找不到这个模板：ComfyUI 已不提供它')
     return undefined
@@ -1079,6 +1185,7 @@ export function activate(context: PluginContext): void {
     managed,
   )
   context.backends.register(backend)
+  context.importers.register('comfyui-workflow', { read: (file, mime) => backend.importWorkflow(file, mime) })
   context.credentials.onChange(() => void backend.refresh())
   context.settings.onChange(() => void backend.refresh())
   // A template's model file that landed in the library is no longer lacking.

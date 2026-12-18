@@ -11,6 +11,9 @@
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "comfyui", "name": "ComfyUI", "components": ["uv", "python", "ffmpeg"] }],
+    "importers": [
+      { "id": "comfyui-workflow", "name": "ComfyUI 工作流", "mime": ["image/png", "image/webp", "application/json"], "order": 2.5 }
+    ],
     "pythonEnvs": [
       {
         "id": "comfyui",

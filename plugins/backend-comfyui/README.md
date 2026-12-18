@@ -1,6 +1,6 @@
 # ComfyUI
 
-A backend for [ComfyUI](https://github.com/Comfy-Org/ComfyUI): the one at the address in the plugin's credentials, else the one the plugin installs and runs itself, else one at `http://127.0.0.1:8188`. Every 30 s, and when the credentials or settings change, it asks ComfyUI what `CheckpointLoaderSimple`, `KSampler`, `LoraLoader` and `VAELoader` offer (`GET /object_info/<node>`), which version it is (`comfyui_version` of `GET /system_stats`), and reads the workflow folders and the workflows saved in it again. The catalog names the engine ComfyUI with that version and its page, the server's address.
+A backend for [ComfyUI](https://github.com/Comfy-Org/ComfyUI): the one at the address in the plugin's credentials, else the one the plugin installs and runs itself, else one at `http://127.0.0.1:8188`. Every 30 s, and when the credentials or settings change, it asks ComfyUI what `CheckpointLoaderSimple`, `KSampler`, `LoraLoader` and `VAELoader` offer (`GET /object_info/<node>`), which version it is (`comfyui_version` of `GET /system_stats`), and reads the workflow folders, the workflows dropped onto the canvas and the workflows saved in it again. The catalog names the engine ComfyUI with that version and its page, the server's address.
 
 ## The ComfyUI the plugin runs
 
@@ -54,6 +54,16 @@ A workflow with marks is filled in from the request only at the inputs marked, s
 - A field of the model's own (`ModelChoice.fields`), whose value a request carries under the plugin's id in `plugins`: by the type `/object_info` gives, an INT is a whole number and a FLOAT a number, each with its `min`, `max` and `step`, a BOOLEAN on or off, a STRING text, and a COMBO one of what the server lists now, each named by its file's name without its folder. Its id is `<execution id>.<input>` (`129.unet_name` for a subgraph node's input), its title the label its author gave, else the input's name, and its default the value saved. The choices are asked again at every refresh. A choice the server no longer lists is refused before anything is uploaded, with 未安装：ComfyUI 中没有 <file name>.
 
 A marked input that is none of these, as one of another type, one that takes another node's output, one with no choice listed, or one no longer in the workflow, is left out, and the log says so once per workflow.
+
+## 拖入的工作流
+
+The plugin's importer `comfyui-workflow` (order 2.5, so before formats-basic's `comfyui`) takes a ComfyUI workflow dropped onto the canvas: a `.json` file in either format, a PNG ComfyUI made, whose text `workflow` holds the editor's workflow and `prompt` the API graph that ran, or a WebP ComfyUI made, whose EXIF holds them as the strings `workflow:<json>` and `prompt:<json>` (tags 0x010F and 0x0110 of the first directory, read by their prefix). The editor's workflow is taken before the API graph. A file that holds neither in a form the plugin reads (a non-empty `nodes`, each with an `id` and a `type`, beside `links`; or nodes with `class_type` and `inputs`) is not taken, so the next importer may read it: another tool's node graph, such as n8n's, is not a workflow. The text chunks of a PNG may inflate to 16 MiB together; a chunk past that is not read.
+
+The workflow's text is kept once, by its SHA-256, as `workflows/dropped/<sha>.json` in the plugin's data folder, and its name beside it in `<sha>.name`: a file's name without its extension, the one it first came by; a picture brings none, so its workflow goes by 工作流 and the first 8 digits of the hash. Each is a model of its own, `workflow:<sha>`, listed and run like a file in 工作流文件夹, its packs listed as 工作流「<name>」需要. The catalog lists the model before the importer answers: the workflow is converted with what ComfyUI last said of its nodes, without waiting on ComfyUI, which may still be starting, and a refresh then asks ComfyUI again. Nothing is installed or downloaded because of a drop.
+
+What comes back is settings on that model: the description, what must not appear, seed, steps, CFG and size, read where a run would write them (above), so a run of the card changes none of them; for a workflow with marks, only those marked, and the values of its fields as `plugins`. A workflow in the editor's format that cannot be converted yet, as ComfyUI cannot be reached or lacks some of its nodes, is read at its core nodes instead (KSampler, KSamplerAdvanced, CLIPTextEncode, the empty latents, the checkpoint, UNet and LoRA loaders), inside its subgraphs too. `refs` name the checkpoint or diffusion model the first sampler's model comes from and the LoRAs on the way, so that a picture's settings still find a model where ComfyUI does not list the workflow.
+
+`library.remove('workflow:<sha>')` deletes the kept file and its name; a card that still names the model shows it lacking, and a run of it fails with 找不到这个工作流：拖入的工作流已被移除. A dropped workflow is kept only on the machine that imported it, so a remote machine's ComfyUI does not list it.
 
 ## 在 ComfyUI 中打开
 
