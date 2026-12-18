@@ -76,7 +76,7 @@ function appInputs(editor: Editor, subgraphs: Map<string, Subgraph>): Marked[] {
 }
 
 /** The editor's node at execution path `at`, through the subgraphs it names. */
-function nodeAt(editor: Editor, subgraphs: Map<string, Subgraph>, at: string): EditorNode | undefined {
+export function nodeAt(editor: Editor, subgraphs: Map<string, Subgraph>, at: string): EditorNode | undefined {
   let nodes = editor.nodes
   let node: EditorNode | undefined
   for (const id of at.split(':')) {

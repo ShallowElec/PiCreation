@@ -12,7 +12,7 @@
  * model's workflow into that ComfyUI's own list, for its editor. A workflow dropped onto the canvas, as a file or in a
  * picture ComfyUI made, is kept and is a model too (importer.ts).
  */
-import { randomInt } from 'node:crypto'
+import { createHash, randomInt } from 'node:crypto'
 import { open, readdir, readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { basename, extname, join, posix } from 'node:path'
@@ -74,7 +74,7 @@ const LIST_TIMEOUT_MS = 10_000
  * machine, which a server's members would see.
  */
 const WORKFLOW = 'workflow:'
-/** A workflow dropped onto the canvas is this, then the SHA-256 of its text, which names it in its folder. */
+/** A workflow dropped onto the canvas is this, then the SHA-256 it is kept by in its folder (`identityOf` in importer.ts). */
 const DROPPED = /^workflow:[0-9a-f]{64}$/
 /** A workflow saved in ComfyUI is this, then its path inside ComfyUI's `workflows` folder. */
 const SAVED = `${WORKFLOW}saved/`
@@ -194,6 +194,20 @@ export type Host = Pick<PluginContext, 'credentials' | 'settings' | 'gpu' | 'ask
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/**
+ * `marks` of the workflow that is model `model`, each field's id led by a short hash of what the workflow is: its SHA-256
+ * for one dropped, of its model id for any other. A request holds the values of all the plugin's models' fields in one
+ * place (`GenerateRequest.plugins`), where two workflows' fields would otherwise share ids such as `6.text`, and a value
+ * set on one would be another's.
+ */
+function scoped(marks: Marks | undefined, model: string): Marks | undefined {
+  if (!marks) return undefined
+  const scope = DROPPED.test(model)
+    ? model.slice(WORKFLOW.length, WORKFLOW.length + 8)
+    : createHash('sha256').update(model).digest('hex').slice(0, 8)
+  return { ...marks, fields: marks.fields.map((f) => ({ ...f, field: { ...f.field, id: `${scope}.${f.field.id}` } })) }
+}
 
 /** An editor-format workflow its user made into an App, as ComfyUI marks one in `extra`. */
 function isApp({ extra }: Editor): boolean {
@@ -538,7 +552,7 @@ export class ComfyBackend implements Backend {
       if (why) this.#skip(workflow.id, why)
       // A workflow file that is no model still says what it needs, as its packs may be installed already.
       if (why) return template ? [] : [workflow]
-      const marks = marksOf(editor, graph, { ...needs.info, ...loaders })
+      const marks = scoped(marksOf(editor, graph, { ...needs.info, ...loaders }), workflow.id)
       if (marks?.skipped.length) this.#skip(`the marked inputs of ${workflow.id}`, marks.skipped.join('; '))
       return [{ ...guess, capabilities: capabilitiesOf(graph, marks), graph, ...(marks ? { marks } : {}) }]
     })
@@ -649,7 +663,11 @@ export class ComfyBackend implements Backend {
   }
 
   #items(): LibraryItem[] {
-    return [...this.#packItems(), ...[...this.#lackingFiles().values()].map(({ item }) => item)]
+    // A dropped workflow is a model the library holds no file of, so its row in the 模型库 is where it is removed.
+    const dropped = this.#workflows.flatMap((w): LibraryItem[] =>
+      DROPPED.test(w.id) ? [{ id: w.id, kind: 'model', name: w.name, note: '拖入的工作流', state: 'installed' }] : [],
+    )
+    return [...this.#packItems(), ...[...this.#lackingFiles().values()].map(({ item }) => item), ...dropped]
   }
 
   /**
@@ -874,14 +892,18 @@ export class ComfyBackend implements Backend {
     if (!found) return null
     // A picture is passed by the name the app keeps it under, which tells nothing; a workflow file by the name it came with.
     const name = mime === 'application/json' ? basename(file).replace(/\.[^.]*$/, '') : ''
-    const kept = await this.#dropped.keep(found.text, name || undefined)
+    const kept = await this.#dropped.keep(found, name || undefined)
     const id = `${WORKFLOW}${kept.sha}`
     // A refresh under way may have read the folder before the workflow was kept; this one, which it gives way to, has not.
     void this.refresh()
     await this.#adopt(id, kept)
     const workflow = this.#workflowOf(id)
-    const graph = workflow?.graph ?? (isGraph(found.json) ? found.json : rough(found.json))
-    const { fields, ...values } = valuesIn(graph, workflow?.marks)
+    // The values are this file's, which the one kept may differ from in what a run fills in; converted as the kept one was.
+    const made = workflow?.graph && isEditor(found.json) && this.#needs ? toApi(found.json, this.#needs.info) : undefined
+    const converted = made && !('problem' in made) ? (made as Graph) : undefined
+    const graph = isGraph(found.json) ? found.json : (converted ?? rough(found.json))
+    // Marks name the inputs of the workflow as converted, which a rough reading has not.
+    const { fields, ...values } = valuesIn(graph, converted && workflow?.marks)
     const plugins = fields && Object.keys(fields).length ? { plugins: fields } : {}
     return { settings: { prompt: '', ...values, model: { backend: this.id, id }, ...plugins }, refs: refsIn(graph) }
   }

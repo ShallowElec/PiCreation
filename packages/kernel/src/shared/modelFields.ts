@@ -52,9 +52,9 @@ export function fieldsProblemInEnglish(model: Pick<ModelChoice, 'fields'>, value
 }
 
 /**
- * `recipe`'s values by plugin (`plugins`) without those set for another model's fields (`modelFields`): two workflows of
- * one plugin often share a field id, such as ComfyUI's `6.text`, that means another thing in each, so a value set on one
- * model is unset on the other, which takes its default. Values set for no model's field, such as a plugin's recipe
+ * `recipe`'s values by plugin (`plugins`) without those set for another model's fields (`modelFields`): two models of
+ * one plugin may share a field id that means another thing in each, so a value set on one model is unset on the other,
+ * which takes its default. Values set for no model's field, such as a plugin's recipe
  * fields' or an import's, are kept.
  */
 export function currentValues(recipe: Pick<Recipe, 'model' | 'plugins' | 'modelFields'>): Recipe['plugins'] {

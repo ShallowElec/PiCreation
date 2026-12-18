@@ -2,16 +2,17 @@
  * ComfyUI workflows brought in by dropping a file: a workflow `.json` in either of ComfyUI's formats, or a picture
  * ComfyUI made, which carries the workflow it ran. A PNG holds it as the text `workflow`, else `prompt`; a WebP as
  * strings of the EXIF's first directory, `workflow:<json>` and `prompt:<json>` (tags 0x010F and 0x0110 as the pinned
- * ComfyUI writes them, found by their prefix). Each workflow is kept once, by the SHA-256 of its text, in the plugin's
- * data folder, with the name it came by beside it.
+ * ComfyUI writes them, found by their prefix). Each workflow is kept once in the plugin's data folder, by the SHA-256 of
+ * what it is without what a run fills in (`identityOf`), as its text the first time it came and the name it came by.
  */
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import type { ModelRef } from '@picreation/plugin-api'
-import { isEditor, linksOf, type Editor } from './editor.ts'
-import { isGraph, isLink, type Graph } from './workflows.ts'
+import { isEditor, isRecord, linksOf, originOf, SUBGRAPH_INPUTS, type Editor, type EditorNode } from './editor.ts'
+import { nodeAt } from './marks.ts'
+import { capabilitiesOf, fill, isGraph, isLink, type Asked, type Graph, type Uploaded } from './workflows.ts'
 
 /** A workflow a file carries: its text as kept, and what it parses to. */
 export interface Carried {
@@ -164,11 +165,13 @@ export class Dropped {
   }
 
   /**
-   * Keeps `text`, a workflow that came named `name`, unless it is kept already, and resolves to it as `list` gives it.
-   * One kept keeps the name it first came by, which the cards made from it show.
+   * Keeps workflow `found`, that came named `name`, unless one that differs only in what a run fills in is kept already,
+   * and resolves to it as `list` gives it. One kept keeps the text and the name it first came by: the values in it are
+   * those of the card made from it, not the model's.
    */
-  async keep(text: string, name: string | undefined): Promise<Stored> {
-    const sha = createHash('sha256').update(text).digest('hex')
+  async keep(found: Carried, name: string | undefined): Promise<Stored> {
+    const { text } = found
+    const sha = createHash('sha256').update(identityOf(found.json)).digest('hex')
     const file = join(this.dir, `${sha}.json`)
     const known = await stat(file).then(
       () => true,
@@ -242,30 +245,49 @@ export function refsIn(graph: Graph): ModelRef[] {
   return refs
 }
 
-/** The widgets of the core nodes `rough` reads, in the order the editor saves their values. */
+/**
+ * The widgets of the core nodes `rough` reads, in the order the editor saves their values; `null` is the value it saves
+ * after a seed, what to do with the seed after a run. The video savers it reads none of, only that they are there, which
+ * tells a video workflow, whose request brings no picture to redraw.
+ */
 const WIDGETS: Record<string, (string | null)[]> = {
   KSampler: ['seed', null, 'steps', 'cfg', 'sampler_name', 'scheduler', 'denoise'],
   KSamplerAdvanced: ['add_noise', 'noise_seed', null, 'steps', 'cfg', 'sampler_name', 'scheduler'],
   CLIPTextEncode: ['text'],
   EmptyLatentImage: ['width', 'height', 'batch_size'],
   EmptySD3LatentImage: ['width', 'height', 'batch_size'],
+  EmptyHunyuanLatentVideo: ['width', 'height', 'length', 'batch_size'],
+  WanImageToVideo: ['width', 'height', 'length', 'batch_size'],
+  WanFirstLastFrameToVideo: ['width', 'height', 'length', 'batch_size'],
+  CreateVideo: ['fps'],
+  LoadImage: ['image'],
+  LoadImageMask: ['image', 'channel'],
   CheckpointLoaderSimple: ['ckpt_name'],
   UNETLoader: ['unet_name'],
   LoraLoader: ['lora_name', 'strength_model', 'strength_clip'],
   LoraLoaderModelOnly: ['lora_name', 'strength_model'],
+  SaveVideo: [],
+  SaveWEBM: [],
+  VHS_VideoCombine: [],
 }
+
+/** The graphs of `editor`: the workflow itself, then each subgraph's definition, whose nodes' ids `prefix` starts. */
+const scopesOf = (editor: Editor) => [
+  { prefix: '', nodes: editor.nodes, links: editor.links },
+  ...(editor.definitions?.subgraphs ?? []).map((s) => ({ prefix: `${s.id}:`, nodes: s.nodes ?? [], links: s.links })),
+]
 
 /**
  * The core nodes of an editor workflow that cannot be converted yet, as ComfyUI is not reached or lacks some of its
- * nodes, in the API format: each with its widgets' values by name and its links, those inside a subgraph under ids that
- * start with the subgraph's. Enough to read the settings a workflow was saved with, as the picture importers do.
+ * nodes, in the API format: each with its widgets' values by name and its links, followed through Reroutes, Set and Get
+ * nodes and bypassed nodes as a run follows them, those inside a subgraph under ids that start with the subgraph's.
+ * Enough to read the settings a workflow was saved with, as the picture importers do.
  */
 export function rough(editor: Editor): Graph {
   const graph: Graph = {}
-  const scopes = [{ prefix: '', nodes: editor.nodes, links: editor.links }]
-  for (const s of editor.definitions?.subgraphs ?? []) scopes.push({ prefix: `${s.id}:`, nodes: s.nodes ?? [], links: s.links })
-  for (const { prefix, nodes, links } of scopes) {
+  for (const { prefix, nodes, links } of scopesOf(editor)) {
     const byId = linksOf(links)
+    const nodesById = new Map(nodes.map((n) => [String(n.id), n]))
     for (const node of nodes) {
       const names = WIDGETS[node.type]
       if (!names) continue
@@ -277,10 +299,134 @@ export function rough(editor: Editor): Graph {
       })
       for (const input of node.inputs ?? []) {
         const link = typeof input.link === 'number' ? byId.get(input.link) : undefined
-        if (link && input.name) inputs[input.name] = [`${prefix}${link.origin}`, link.slot]
+        const origin = link && originOf(nodesById, byId, link.origin, link.slot)
+        if (origin && input.name) inputs[input.name] = [`${prefix}${origin[0]}`, origin[1]]
       }
       graph[`${prefix}${node.id}`] = { class_type: node.type, inputs }
     }
   }
   return graph
+}
+
+/**
+ * What `identityOf` fills a workflow in from: a request with nothing in it, its pictures under a name no upload has. The
+ * picture to redraw, which sets each sampler's denoise, only for a workflow that redraws one, as only its requests bring
+ * one; its first LoadImage is blanked either way, as a video workflow's start frame may reach it through nodes `rough`
+ * does not keep.
+ */
+const BLANK: Asked = {
+  prompt: '',
+  negative: '',
+  seed: 0,
+  steps: 0,
+  cfg: 0,
+  width: 0,
+  height: 0,
+  init: { path: '', strength: 0 },
+  duration: 0,
+  fps: 0,
+}
+const UPLOADED: Uploaded = { image: '-', mask: '-', first: '-', last: '-' }
+const { init: _init, ...UNREDRAWN } = BLANK
+const blanked = (graph: Graph) => fill(graph, capabilitiesOf(graph).includes('image-to-image') ? BLANK : UNREDRAWN, UPLOADED)
+
+/**
+ * The keys of an editor workflow that say only how the editor showed it or which save it was: where its nodes, groups
+ * and a subgraph's ends are, their size, folding and colours, the view, the revision. Two pictures ComfyUI made of one
+ * workflow differ in these once its canvas was moved between the runs.
+ */
+const SHOWN = new Set([
+  'pos',
+  'size',
+  'flags',
+  'order',
+  'color',
+  'bgcolor',
+  'shape',
+  'groups',
+  'bounding',
+  'boundingRect',
+  'ds',
+  'revision',
+  'frontendVersion',
+  'workflowRendererVersion',
+  'last_node_id',
+  'last_link_id',
+])
+/** A node's own values, kept whatever their keys are, as a node pack may name one `size`. */
+const OWN = new Set(['widgets_values', 'widgets_values_named', 'properties'])
+
+const unshown = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(unshown)
+    : isRecord(value)
+      ? Object.fromEntries(Object.entries(value).flatMap(([key, v]) => (SHOWN.has(key) ? [] : [[key, OWN.has(key) ? v : unshown(v)]])))
+      : value
+
+/**
+ * Puts `value` in place of widget `name` of `node`, where the editor saved its values by name or `rough` knows its
+ * place; false where neither, as without the server which value is that widget's is not known.
+ */
+function put(node: EditorNode, name: string, value: unknown): boolean {
+  if (node.widgets_values_named && name in node.widgets_values_named) node.widgets_values_named[name] = value
+  const values = node.widgets_values
+  const at = WIDGETS[node.type]?.indexOf(name) ?? -1
+  if (isRecord(values)) values[name] = value
+  else if (Array.isArray(values) && at >= 0) values[at] = value
+  else return false
+  return true
+}
+
+/** Sets aside the value of widget `name` of `node`, or every value of the node where that one's place is not known. */
+const setAside = (node: EditorNode, name: string) => {
+  if (!put(node, name, null)) node.widgets_values = null
+}
+
+/**
+ * What workflow `json` is apart from what a run fills in, as text: two drops alike in it are one model, whatever prompt,
+ * seed, step count, CFG, size, batch, frame count or rate and input picture each was saved with, and the denoise of one
+ * that redraws a picture. One in the API format
+ * is filled in from a blank request, as `fill` fills it. One in the editor's is read without the server, which may not
+ * be reached: without its layout; its core nodes filled in so (`rough`), a PrimitiveNode's value as that of the input
+ * it feeds; and with the values of the inputs its author marked set aside, those App Mode chose and those a subgraph's inputs feed,
+ * and every value a subgraph's node saved, which are its inputs'.
+ */
+function identityOf(json: Editor | Graph): string {
+  if (!isEditor(json)) return JSON.stringify(blanked(json))
+  // The workflow's own id is that of the editor's tab, which a copy of it does not keep.
+  const { id: _id, ...editor } = structuredClone(json) as Editor & { id?: unknown }
+  const graph = rough(editor)
+  const primitives = new Map(
+    scopesOf(editor).flatMap(({ prefix, nodes }) =>
+      nodes.flatMap((n) => (n.type === 'PrimitiveNode' ? [[`${prefix}${n.id}`, n] as const] : [])),
+    ),
+  )
+  const fed: [node: string, input: string, primitive: unknown[]][] = []
+  for (const [id, { inputs }] of Object.entries(graph))
+    for (const [input, value] of Object.entries(inputs)) {
+      const values = isLink(value) ? primitives.get(value[0])?.widgets_values : undefined
+      if (!Array.isArray(values)) continue
+      inputs[input] = values[0]
+      fed.push([id, input, values])
+    }
+  // Each value `rough` read goes back where it was read as `fill` left it, blank where a run fills it in.
+  const filled = blanked(graph)
+  for (const [id, input, values] of fed) values[0] = filled[id]!.inputs[input]
+  for (const { prefix, nodes } of scopesOf(editor))
+    for (const node of nodes)
+      for (const [input, value] of Object.entries(filled[`${prefix}${node.id}`]?.inputs ?? {})) if (!isLink(value)) put(node, input, value)
+  const subgraphs = new Map((editor.definitions?.subgraphs ?? []).map((s) => [s.id, s]))
+  const chosen = (editor.extra?.['linearData'] as { inputs?: unknown } | null | undefined)?.inputs
+  for (const entry of Array.isArray(chosen) ? chosen : []) {
+    const node = Array.isArray(entry) && typeof entry[1] === 'string' ? nodeAt(editor, subgraphs, String(entry[0])) : undefined
+    if (node) setAside(node, entry[1] as string)
+  }
+  for (const subgraph of subgraphs.values())
+    for (const link of linksOf(subgraph.links).values()) {
+      const node = link.origin === String(SUBGRAPH_INPUTS) ? subgraph.nodes?.find((n) => String(n.id) === link.target) : undefined
+      const input = node?.inputs?.[link.targetSlot]?.name
+      if (node && input) setAside(node, input)
+    }
+  for (const { nodes } of scopesOf(editor)) for (const node of nodes) if (subgraphs.has(node.type)) node.widgets_values = null
+  return JSON.stringify(unshown(editor))
 }

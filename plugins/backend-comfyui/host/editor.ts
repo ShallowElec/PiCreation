@@ -90,7 +90,8 @@ const noValue = (type: string, name: string) => `不支持：节点 ${type} 的�
 const noSet = (name: string) => `不支持：Get 节点「${name}」没有对应的 Set 节点`
 const mismatched = (subgraph: Subgraph) => `不支持：子图 ${subgraph.name ?? subgraph.id} 保存的参数和它的输入对不上`
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** Whether `json` is a workflow as ComfyUI's editor saves it. */
 export function isEditor(json: unknown): json is Editor {
@@ -153,9 +154,48 @@ type Source = { link: [string, number] } | { value: unknown } | undefined
 /** The name a SetNode or GetNode is saved with, its one widget value. */
 const nameOf = (node: EditorNode): string => (Array.isArray(node.widgets_values) ? String(node.widgets_values[0] ?? '') : '')
 
-/** The SetNode whose name GetNode `get` takes, in `get`'s own graph, as a Get never reaches into another. */
-const setOf = (scope: Scope, get: EditorNode): EditorNode | undefined =>
-  [...scope.nodes.values()].find((node) => node.type === 'SetNode' && nameOf(node) === nameOf(get))
+/** The SetNode whose name GetNode `get` takes, among `nodes`, `get`'s own graph, as a Get never reaches into another. */
+const setOf = (nodes: Map<string, EditorNode>, get: EditorNode): EditorNode | undefined =>
+  [...nodes.values()].find((node) => node.type === 'SetNode' && nameOf(node) === nameOf(get))
+
+/** The input of bypassed `node` that its output `slot` hands on: the same slot when the types fit, else the first of its type. */
+function handedOn(node: EditorNode, slot: number): InputSlot | undefined {
+  const type = node.outputs?.[slot]?.type
+  const fits = (input: InputSlot | undefined) => !!input && (input.type === type || input.type === '*' || type === '*')
+  const same = node.inputs?.[slot]
+  return fits(same) ? same : node.inputs?.find((input) => input.type === type)
+}
+
+/**
+ * Where output `slot` of node `id` comes from within its own graph (`nodes`, `links`), following what the editor resolves
+ * itself: a Reroute or SetNode hands on its input, a GetNode what feeds the SetNode of its name, and a bypassed node its
+ * input of the same type. Ends at a node that runs, a PrimitiveNode, a subgraph node or the subgraph's inputs, whatever
+ * lies beyond the graph; nothing when it is a muted node, a missing one or a loop.
+ */
+export function originOf(
+  nodes: Map<string, EditorNode>,
+  links: Map<number, Link>,
+  id: string,
+  slot: number,
+  seen = new Set<string>(),
+): [string, number] | undefined {
+  if (id === String(SUBGRAPH_INPUTS)) return [id, slot]
+  const node = nodes.get(id)
+  const key = `${id}:${slot}`
+  if (!node || node.mode === MUTED || seen.has(key)) return undefined
+  seen.add(key)
+  const from = (input: InputSlot | undefined) => {
+    const link = input?.link === null || input?.link === undefined ? undefined : links.get(input.link)
+    return link && originOf(nodes, links, link.origin, link.slot, seen)
+  }
+  if (node.type === 'Reroute' || node.type === 'SetNode') return from(node.inputs?.[0])
+  if (node.type === 'GetNode') {
+    const set = setOf(nodes, node)
+    return set && originOf(nodes, links, String(set.id), 0, seen)
+  }
+  if (node.type !== 'PrimitiveNode' && node.mode === BYPASSED) return from(handedOn(node, slot))
+  return [id, slot]
+}
 
 /** An array value goes to the server wrapped, as it would otherwise read it as a link. */
 const sent = (value: unknown) => (Array.isArray(value) ? { __value__: value } : value)
@@ -201,16 +241,8 @@ export function toApi(workflow: Editor, info: ObjectInfo): Graph | { problem: st
     return { ...inner, outer: { scope, node, subgraph, values } }
   }
 
-  /** The outputs being followed, which are not followed again, so a loop of reroutes ends. */
+  /** The subgraph nodes' outputs being followed, which are not followed again, so a loop through a subgraph ends. */
   const seen = new Set<string>()
-
-  /** The input of bypassed `node` that its output `slot` hands on: the same slot when the types fit, else the first of its type. */
-  const handedOn = (node: EditorNode, slot: number): InputSlot | undefined => {
-    const type = node.outputs?.[slot]?.type
-    const fits = (input: InputSlot | undefined) => !!input && (input.type === type || input.type === '*' || type === '*')
-    const same = node.inputs?.[slot]
-    return fits(same) ? same : node.inputs?.find((input) => input.type === type)
-  }
 
   const fromInput = (scope: Scope, input: InputSlot | undefined): Source => {
     const link = input?.link === null || input?.link === undefined ? undefined : scope.links.get(input.link)
@@ -230,25 +262,21 @@ export function toApi(workflow: Editor, info: ObjectInfo): Graph | { problem: st
   }
 
   const fromOutput = (scope: Scope, id: string, slot: number): Source => {
-    if (id === String(SUBGRAPH_INPUTS)) return fromSubgraphInput(scope, slot)
-    const key = `${scope.prefix}${id}:${slot}`
-    const node = scope.nodes.get(id)
-    if (!node || node.mode === MUTED || seen.has(key)) return undefined
+    const origin = originOf(scope.nodes, scope.links, id, slot)
+    if (!origin) return undefined
+    const [at, out] = origin
+    if (at === String(SUBGRAPH_INPUTS)) return fromSubgraphInput(scope, out)
+    const node = scope.nodes.get(at)!
+    if (node.type === 'PrimitiveNode') return Array.isArray(node.widgets_values) ? { value: node.widgets_values[0] } : undefined
+    const subgraph = subgraphs.get(node.type)
+    if (!subgraph) return { link: [`${scope.prefix}${at}`, out] }
+    const key = `${scope.prefix}${at}:${out}`
+    if (scope.within.has(subgraph.id) || seen.has(key)) return undefined
     seen.add(key)
     try {
-      if (node.type === 'Reroute' || node.type === 'SetNode') return fromInput(scope, node.inputs?.[0])
-      if (node.type === 'GetNode') {
-        const set = setOf(scope, node)
-        return set && fromOutput(scope, String(set.id), 0)
-      }
-      if (node.type === 'PrimitiveNode') return Array.isArray(node.widgets_values) ? { value: node.widgets_values[0] } : undefined
-      if (node.mode === BYPASSED) return fromInput(scope, handedOn(node, slot))
-      const subgraph = subgraphs.get(node.type)
-      if (!subgraph) return { link: [`${scope.prefix}${node.id}`, slot] }
-      if (scope.within.has(subgraph.id)) return undefined
       const inner = inside(scope, node, subgraph)
-      const out = [...inner.links.values()].find((l) => l.target === String(SUBGRAPH_OUTPUTS) && l.targetSlot === slot)
-      return out && fromOutput(inner, out.origin, out.slot)
+      const link = [...inner.links.values()].find((l) => l.target === String(SUBGRAPH_OUTPUTS) && l.targetSlot === out)
+      return link && fromOutput(inner, link.origin, link.slot)
     } finally {
       seen.delete(key)
     }
@@ -257,7 +285,7 @@ export function toApi(workflow: Editor, info: ObjectInfo): Graph | { problem: st
   /** Adds the nodes of `scope` that run to `graph`; why not, if one cannot be converted. */
   const add = (scope: Scope): string | undefined => {
     // Before any node: one listed ahead of the Get it takes a value from would otherwise be refused for that value.
-    const orphan = [...scope.nodes.values()].find((node) => node.type === 'GetNode' && node.mode !== MUTED && !setOf(scope, node))
+    const orphan = [...scope.nodes.values()].find((node) => node.type === 'GetNode' && node.mode !== MUTED && !setOf(scope.nodes, node))
     if (orphan) return noSet(nameOf(orphan))
     for (const node of scope.nodes.values()) {
       if (node.mode === MUTED || node.mode === BYPASSED || VIRTUAL.has(node.type)) continue

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -63,6 +64,10 @@ afterEach(async () => {
 })
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8')) as unknown
+
+/** The id of the field of model `model` at input `input` of the node of execution id `node`. */
+const fieldOf = (model: string, node: string, input: string) =>
+  `${createHash('sha256').update(model).digest('hex').slice(0, 8)}.${node}.${input}`
 
 const OUTPUT = { '9': { images: [{ filename: 'ComfyUI_temp_00001_.png', subfolder: '', type: 'temp' }] } }
 
@@ -386,10 +391,10 @@ describe('the ComfyUI backend', () => {
         .models.find((m) => m.id === model)
         ?.fields?.map((f) => [f.id, f.field.type]),
     ).toEqual([
-      ['3.denoise', 'number'],
-      ['4.ckpt_name', 'choice'],
+      [fieldOf(model, '3', 'denoise'), 'number'],
+      [fieldOf(model, '4', 'ckpt_name'), 'choice'],
     ])
-    const values = { '3.denoise': 0.6, '4.ckpt_name': 'v1-5-pruned-emaonly.safetensors' }
+    const values = { [fieldOf(model, '3', 'denoise')]: 0.6, [fieldOf(model, '4', 'ckpt_name')]: 'v1-5-pruned-emaonly.safetensors' }
     await backend.generate(await requestFor({ model, plugins: { 'picreation.comfyui': values } }), job().context)
     const graph = fake.queued[0]!.graph
     expect([graph['3']!.inputs['denoise'], graph['4']!.inputs['ckpt_name']]).toEqual([0.6, 'v1-5-pruned-emaonly.safetensors'])
@@ -401,12 +406,25 @@ describe('the ComfyUI backend', () => {
     const request = await requestFor({
       model,
       init: { path: await inputPicture(), strength: 0.5 },
-      plugins: { 'picreation.comfyui': { '4.ckpt_name': 'SDXL/gone.safetensors' } },
+      plugins: { 'picreation.comfyui': { [fieldOf(model, '4', 'ckpt_name')]: 'SDXL/gone.safetensors' } },
     })
     const reason = '未安装：ComfyUI 中没有 gone.safetensors'
     expect(await backend.check(request)).toEqual({ ok: false, reason })
     await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
     expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
+  it('two workflows marking the same node’s input have fields of their own, and a run of one takes only its value', async () => {
+    const one = markedApp()
+    const other = 'workflow:saved/Copy.app.json'
+    fake.saved['Copy.app.json'] = fake.saved['Marked.app.json']
+    fake.play = playsOut(fake, OUTPUT)
+    const backend = await backendOn(fake.url)
+    const [mine, theirs] = [one, other].map((model) => backend.catalog().models.find((m) => m.id === model)?.fields?.[0]?.id)
+    expect(mine).not.toBe(theirs)
+    const values = { [mine!]: 0.6, [theirs!]: 0.3 }
+    await backend.generate(await requestFor({ model: one, plugins: { 'picreation.comfyui': values } }), job().context)
+    expect(fake.queued[0]!.graph['3']!.inputs['denoise']).toBe(0.6)
   })
 
   it('reads a saved workflow again only once it changed', async () => {

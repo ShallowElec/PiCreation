@@ -23,7 +23,7 @@ let started: () => Promise<string>
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8')) as unknown
 /** ComfyUI's txt2img workflow as its editor saves it, unmarked. */
-const TXT2IMG = fixture('editor-txt2img') as { nodes: object[]; extra: object }
+const TXT2IMG = fixture('editor-txt2img') as { nodes: object[]; links: unknown[][]; extra: object }
 
 beforeEach(async () => {
   fake = await fakeComfy()
@@ -132,6 +132,9 @@ function webpWith(texts: Record<string, string>): Buffer {
   return riff
 }
 
+/** The id of the field at `input`, `<node>.<input>`, of the dropped workflow `read` is on: led by the start of its hash. */
+const fieldOf = (read: { settings: { model?: { id: string } } }, input: string) => `${read.settings.model!.id.slice(9, 17)}.${input}`
+
 const inFolder = async () => (await readdir(join(dataDir, 'workflows', 'dropped'))).filter((f) => f.endsWith('.json'))
 
 /** `text` deflated in a zTXt chunk keyed `workflow`. */
@@ -187,7 +190,7 @@ describe('a dropped ComfyUI workflow', () => {
     expect(read?.settings).toMatchObject({
       prompt: 'a lighthouse on a cliff at dawn, mist over the sea',
       width: 1024,
-      plugins: { '3.denoise': 1 },
+      plugins: { [fieldOf(read!, '3.denoise')]: 1 },
     })
     expect(read?.settings).not.toHaveProperty('steps')
   })
@@ -200,7 +203,7 @@ describe('a dropped ComfyUI workflow', () => {
     const refreshing = comfy.refresh()
     const app = { ...TXT2IMG, extra: { linearData: { inputs: [[3, 'denoise']] } } }
     const read = await comfy.importWorkflow(await dropped(app), 'application/json')
-    expect(read?.settings.plugins).toEqual({ '3.denoise': 1 })
+    expect(read?.settings.plugins).toEqual({ [fieldOf(read!, '3.denoise')]: 1 })
     expect(comfy.catalog().models.find((m) => m.id === read?.settings.model?.id)).toMatchObject({ name: 'Lighthouse' })
     start(fake.url)
     await refreshing
@@ -226,6 +229,147 @@ describe('a dropped ComfyUI workflow', () => {
     await comfy.library!.remove(id)
     expect(await inFolder()).toEqual([])
     expect(comfy.catalog().models.some((m) => m.id === id)).toBe(false)
+  })
+
+  it('is a model of the library, whose row removes it', async () => {
+    const comfy = await backend()
+    const id = (await comfy.importWorkflow(await dropped(TXT2IMG), 'application/json'))!.settings.model!.id
+    const row = { id, kind: 'model', name: 'Lighthouse', note: '拖入的工作流', state: 'installed' }
+    expect(comfy.library!.state().items).toContainEqual(row)
+    await comfy.library!.remove(id)
+    expect(comfy.library!.state().items).not.toContainEqual(row)
+  })
+
+  /** `editor` with the widget values of its nodes by id replaced by `values`, and its canvas moved. */
+  const withValues = (editor: typeof TXT2IMG, values: Record<number, unknown[]>, extra: object = {}) => ({
+    ...editor,
+    nodes: editor.nodes.map((node) => {
+      const { id, pos } = node as { id: number; pos: [number, number] }
+      return id in values ? { ...node, widgets_values: values[id], pos: [pos[0] + 40, pos[1]] } : node
+    }),
+    extra: { ds: { scale: 0.8, offset: [120, -40] }, ...extra },
+  })
+  const KSAMPLER = (seed: number, sampler = 'dpmpp_2m', denoise = 1) => [seed, 'randomize', 25, 7, sampler, 'karras', denoise]
+  /** `editor` with its prompt reaching the sampler through a Reroute, as community workflows often have it. */
+  const rerouted = (editor: typeof TXT2IMG) => ({
+    ...editor,
+    nodes: [
+      ...editor.nodes.map((node) => {
+        const { id, inputs } = node as { id: number; inputs?: { name: string; link: number }[] }
+        return id === 3 ? { ...node, inputs: inputs!.map((i) => (i.name === 'positive' ? { ...i, link: 10 } : i)) } : node
+      }),
+      {
+        id: 11,
+        type: 'Reroute',
+        mode: 0,
+        inputs: [{ name: '', type: '*', link: 4 }],
+        outputs: [{ name: '', type: 'CONDITIONING', links: [10] }],
+      },
+    ],
+    links: [...editor.links.map((l) => (l[0] === 4 ? [4, 6, 0, 11, 0, 'CONDITIONING'] : l)), [10, 11, 0, 3, 1, 'CONDITIONING']],
+  })
+  /**
+   * `editor` made a Wan video starting on picture `frame`, which a node pack's node resizes on its way to the start
+   * image, as Wan's image-to-video workflows often have it.
+   */
+  const startingOn = (editor: typeof TXT2IMG, frame: string) => ({
+    ...editor,
+    nodes: [
+      ...editor.nodes,
+      { id: 12, type: 'LoadImage', mode: 0, widgets_values: [frame, 'image'], outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [11] }] },
+      {
+        id: 13,
+        type: 'ImageResizeKJ',
+        mode: 0,
+        inputs: [{ name: 'image', type: 'IMAGE', link: 11 }],
+        outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [12] }],
+        widgets_values: [832, 480, 'lanczos'],
+      },
+      {
+        id: 14,
+        type: 'WanImageToVideo',
+        mode: 0,
+        inputs: [{ name: 'start_image', type: 'IMAGE', link: 12 }],
+        widgets_values: [832, 480, 81, 1],
+      },
+      { id: 15, type: 'SaveVideo', mode: 0, widgets_values: ['video/ComfyUI', 'auto', 'auto'] },
+    ],
+    links: [...editor.links, [11, 12, 0, 13, 0, 'IMAGE'], [12, 13, 0, 14, 0, 'IMAGE']],
+  })
+  /** TXT2IMG in the API format, as a picture's `prompt` holds it, with the prompt `text` and the seed `seed`. */
+  const api = (text: string, seed: number) => ({
+    '3': {
+      class_type: 'KSampler',
+      inputs: {
+        seed,
+        steps: 25,
+        cfg: 7,
+        sampler_name: 'dpmpp_2m',
+        scheduler: 'karras',
+        denoise: 1,
+        model: ['4', 0],
+        positive: ['6', 0],
+        negative: ['7', 0],
+        latent_image: ['5', 0],
+      },
+    },
+    '4': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'sd_xl_base_1.0.safetensors' } },
+    '5': { class_type: 'EmptyLatentImage', inputs: { width: 1024, height: 1024, batch_size: 1 } },
+    '6': { class_type: 'CLIPTextEncode', inputs: { text, clip: ['4', 1] } },
+    '7': { class_type: 'CLIPTextEncode', inputs: { text: 'blurry', clip: ['4', 1] } },
+    '8': { class_type: 'VAEDecode', inputs: { samples: ['3', 0], vae: ['4', 2] } },
+    '9': { class_type: 'SaveImage', inputs: { filename_prefix: 'ComfyUI', images: ['8', 0] } },
+  })
+  const APP = {
+    linearData: {
+      inputs: [
+        [6, 'text'],
+        [3, 'denoise'],
+      ],
+    },
+  }
+
+  it.each([
+    ['in the editor’s format', TXT2IMG, withValues(TXT2IMG, { 6: ['a fox in the snow'], 3: KSAMPLER(42), 5: [768, 512, 4] })],
+    ['in the API format', api('a lighthouse', 7), api('a fox in the snow', 42)],
+    ['with the prompt through a Reroute', rerouted(TXT2IMG), rerouted(withValues(TXT2IMG, { 6: ['a fox in the snow'] }))],
+    [
+      'of a video whose start frame is resized',
+      startingOn(TXT2IMG, 'a.png'),
+      startingOn(withValues(TXT2IMG, { 6: ['a fox in the snow'] }), 'b.png'),
+    ],
+    [
+      'an App, with another value of a marked input',
+      { ...TXT2IMG, extra: APP },
+      withValues(TXT2IMG, { 6: ['a fox in the snow'], 3: [42, 'randomize', 25, 7, 'dpmpp_2m', 'karras', 0.4] }, APP),
+    ],
+  ])('two drops %s that differ only in what a run fills in are one model, and each card has its own values', async (_, one, other) => {
+    const comfy = await backend()
+    const first = await comfy.importWorkflow(await dropped(one), 'application/json')
+    const second = await comfy.importWorkflow(await dropped(other, 'Fox.json'), 'application/json')
+    expect(second?.settings.model).toEqual(first?.settings.model)
+    expect(await inFolder()).toHaveLength(1)
+    expect(second?.settings.prompt).toBe('a fox in the snow')
+    expect(first?.settings.prompt).not.toBe('a fox in the snow')
+  })
+
+  it.each([
+    ['another sampler', TXT2IMG, withValues(TXT2IMG, { 3: KSAMPLER(42, 'euler') })],
+    ['another denoise of a workflow that redraws no picture', TXT2IMG, withValues(TXT2IMG, { 3: KSAMPLER(42, 'dpmpp_2m', 0.5) })],
+    [
+      'another denoise in the API format, without a picture to redraw',
+      api('a lighthouse', 7),
+      {
+        ...api('a lighthouse', 7),
+        '3': { ...api('a lighthouse', 7)['3'], inputs: { ...api('a lighthouse', 7)['3'].inputs, denoise: 0.5 } },
+      },
+    ],
+  ])('a drop that differs in a value no run fills in, %s, is a second model', async (_, one, other) => {
+    const comfy = await backend()
+    const first = await comfy.importWorkflow(await dropped(one), 'application/json')
+    const second = await comfy.importWorkflow(await dropped(other, 'Other.json'), 'application/json')
+    expect(second?.settings.model).not.toEqual(first?.settings.model)
+    expect(await inFolder()).toHaveLength(2)
   })
 
   /** TXT2IMG saving through VideoHelperSuite's node too, which the fake ComfyUI has not. */

@@ -15,6 +15,7 @@ import { Ledger } from './ledger'
 import { Session } from './session'
 import type { Channel, Session as SessionInfo } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
 import type { Person } from './workspace'
@@ -1047,6 +1048,48 @@ it('a recipe naming a workflow by its old absolute id is renamed on open', async
     await kernel.newProject()
     await kernel.openProject(first)
     expect(readImage((await kernel.session()).document.nodes[id])?.recipe?.model).toBe('workflow:flux.json')
+  } finally {
+    await kernel.close()
+    await comfy.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('a value set on one ComfyUI workflow’s field stays once the same input of another workflow is set', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const comfy = await fakeComfy()
+  const fixture = async (name: string) =>
+    JSON.parse(await readFile(new URL(`../../../plugins/backend-comfyui/test/fixtures/${name}.json`, import.meta.url), 'utf8')) as object
+  comfy.nodes = { ...comfy.nodes, ...(await fixture('object_info')) }
+  // Two Apps of one workflow, whose author marked the sampler's denoise in each.
+  const app = { ...(await fixture('editor-txt2img')), extra: { linearData: { inputs: [[3, 'denoise']] } } }
+  const flows = join(dir, 'flows')
+  await mkdir(flows)
+  await writeFile(join(flows, 'One.json'), JSON.stringify(app))
+  await writeFile(join(flows, 'Two.json'), JSON.stringify(app))
+  await mkdir(join(dir, 'plugins'))
+  await symlink(fileURLToPath(new URL('../../../plugins/backend-comfyui', import.meta.url)), join(dir, 'plugins', 'backend-comfyui'))
+  await mkdir(join(dir, 'data'))
+  await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ plugins: { 'picreation.comfyui': { workflows: [flows] } } }))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    builtInPlugins: join(dir, 'plugins'),
+    secrets: { load: async () => ({ 'picreation.comfyui': { url: comfy.url } }), save: async () => undefined },
+    version: '1.2.3',
+  })
+  try {
+    const marked = (id: string, info: SessionInfo['backend']) => info.models.find((m) => m.id === id && m.fields?.length)
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) =>
+      ['workflow:One.json', 'workflow:Two.json'].every((id) => marked(id, backend)),
+    )
+    const [one, two] = ['workflow:One.json', 'workflow:Two.json'].map((id) => marked(id, backend)!)
+    const plugin = 'picreation.comfyui'
+    let recipe = { ...newPictureRecipe(defaultSettings([]), backend), model: one!.id }
+    recipe = { ...recipe, ...fieldPatch(recipe, plugin, one!.id, one!.fields![0]!, 0.6) }
+    recipe = { ...recipe, model: two!.id }
+    recipe = { ...recipe, ...fieldPatch(recipe, plugin, two!.id, two!.fields![0]!, 0.3) }
+    expect(currentValues({ ...recipe, model: one!.id })?.[plugin]).toEqual({ [one!.fields![0]!.id]: 0.6 })
   } finally {
     await kernel.close()
     await comfy.close()
