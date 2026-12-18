@@ -616,6 +616,20 @@ it('a card on a model its engine lists as lacking two things counts both, names 
   }).toEqual({ rows: [true, true], ways: ['去引擎与平台', '去引擎与平台'], place: placeAt('engine', 'p') })
 })
 
+it('a row of what a model lacks shows the model’s note on hover, as on a ComfyUI of the user’s own', async () => {
+  const store = firstRun()
+  const backend = reported(true)
+  const note = '缺少节点：SetNode — 在 http://192.168.1.5:8188 上的 ComfyUI 中安装'
+  const flow = { ...model('flow', 'local'), name: '雨夜', note, lacking: ['节点包 ComfyUI-KJNodes'] }
+  const listed = { ...backend, models: [...backend.models, flow] } as BackendInfo
+  const recipe = { ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, listed), model: 'flow' }
+  const params = { name: '雨夜', recipe, results: [], current: 0, size: 260 }
+  store.set({ backend: listed, doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  const page = await lacksOpen(store)
+  const tips = page.tagged('span').flatMap((a) => (a['data-tip'] ? [a['data-tip']] : []))
+  expect({ row: page.text().includes('缺少：节点包 ComfyUI-KJNodes'), tip: tips.includes(note) }).toEqual({ row: true, tip: true })
+})
+
 it.each<[string, string[], boolean]>([
   ['换成默认模型', [], true],
   ['去引擎与平台', [], false],

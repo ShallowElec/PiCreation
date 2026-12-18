@@ -1751,6 +1751,8 @@ export class Backends {
     if (!first) return this.#unfit(recipe, account)
     const more = needs.length > 1 ? `等 ${needs.length} 项` : ''
     if (first.kind === 'field') return `${droppedWords(first.title)}${more}：移除后才能生成`
+    // The model's note says how to get what it lacks where the 引擎与平台 cannot, such as on a ComfyUI of the user's own.
+    if (first.kind === 'engine' && first.note) return first.note
     // The words the card's row says, as the plugin wrote them.
     if (first.kind === 'engine')
       return `缺少：${first.what}${more && /[A-Za-z0-9]$/.test(first.what) ? ' ' : ''}${more}，在「引擎与平台」中补齐后才能生成`

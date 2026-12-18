@@ -151,6 +151,22 @@ it('a model that cannot run shows its state as a badge, and why only in its tip'
   expect({ tip: badge?.['data-tip'], said: page.text().includes('需要「引擎」') }).toEqual({ tip: '未安装：需要「引擎」', said: false })
 })
 
+it('a model its engine lists as lacking things is folded away, counting them, with the first as why', async () => {
+  const info = offeredBy({})
+  const lacking = ['节点包 ComfyUI-KJNodes', '模型文件 umt5_xxl_fp8.safetensors']
+  const flow = { id: 'f', name: '雨夜', backend: 'b', tiers: [''], capabilities: ['text-to-image'], lacking }
+  const page = modelMenu({ ...info, models: [...info.models, flow] } as BackendInfo, 'm')
+  const folded = !page.text().includes('雨夜')
+  await page.click('显示不可用的 1 个')
+  const row = page.tagged('button').find((b) => b['aria-label'] === '雨夜')
+  expect({ folded, tip: row?.['data-tip'], greyed: row?.['aria-disabled'], counted: page.text().includes('缺 2 项') }).toEqual({
+    folded: true,
+    tip: '缺少：节点包 ComfyUI-KJNodes',
+    greyed: 'true',
+    counted: true,
+  })
+})
+
 it('a search finds a model that cannot run, greyed with its state, not 没有找到', async () => {
   const info = offeredBy({ cloud: true, missing: 'API 密钥' })
   const second = { id: 'n', name: 'Nimbus', backend: 'c', tiers: [''], capabilities: ['text-to-image'] }

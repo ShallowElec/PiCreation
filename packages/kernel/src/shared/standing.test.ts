@@ -192,6 +192,12 @@ describe('newPictureRecipe', () => {
     ],
     ['the first that can run when the default is offered by none', all, 'gone', 'sketch'],
     [
+      'the first that can run when its backend lists the default as lacking a node pack',
+      { ...all, models: all.models.map((m) => (m.id === 'paint' ? { ...m, lacking: ['节点包 ComfyUI-KJNodes'] } : m)) },
+      'paint',
+      'sketch',
+    ],
+    [
       'none when no model can run, rather than the default',
       info(backend('cloud', true, 'API 密钥'), backend('starting', false)),
       'slow-a',

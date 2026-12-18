@@ -1059,6 +1059,16 @@ describe('Backends', () => {
       )
     })
 
+    it('refuses a run whose model lacks things with the model’s note, which says where to get them', () => {
+      const { backends } = places({ a: [], b: [] })
+      const note = '缺少节点：SetNode — 在 http://192.168.1.5:8188 上的 ComfyUI 中安装'
+      backends.catalog('a', {
+        ...catalogOf([]),
+        models: [{ id: 'm', name: 'M', tiers: ['high'], note, lacking: ['节点包 ComfyUI-KJNodes'] }],
+      })
+      expect(backends.blocked(job([], { model: 'm' }).recipe, OWNER)).toBe(note)
+    })
+
     it.each<[string, Pick<Recipe, 'plugins' | 'modelFields'>, string | null]>([
       [
         'refuses a run, and the run once started, at a value its model’s field does not take',

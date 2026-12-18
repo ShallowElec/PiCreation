@@ -622,7 +622,7 @@ function NeedRow({
   const hash = 'ref' in need ? shortHash(need.ref) : undefined
   // A model its backend names but does not list is set up there, whatever else could stand in for it.
   const engineSet = need.kind === 'model' && need.here === 'none' ? need.ref.backend : undefined
-  const tip = engineSet !== undefined ? '缺少：工作流需要的节点包或模型文件' : hash && `AutoV2 ${hash}`
+  const tip = need.kind === 'engine' ? need.note : engineSet !== undefined ? '缺少：工作流需要的节点包或模型文件' : hash && `AutoV2 ${hash}`
   const link = (label: string, onClick: () => void) => (
     <button className="link" onClick={onClick}>
       {label}

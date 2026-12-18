@@ -659,9 +659,13 @@ export function defaultRecipe(
 /** Whether a backend can run now: it is ready and has every credential it needs, and its platform did not refuse the key. */
 const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean => b.ready && !b.missing && b.key?.state !== 'invalid'
 
-/** The models of `info` that can run now: the backend that runs each can. */
-export const runnableModels = <M extends { backend: string }>(info: { models: M[] } & Pick<BackendInfo, 'backends'>): M[] =>
-  info.models.filter((m) => info.backends.some((b) => b.id === m.backend && canRun(b)))
+/**
+ * The models of `info` that can run now: the backend that runs each can, and lists nothing the model still lacks
+ * (`ModelChoice.lacking`), such as a workflow's node pack.
+ */
+export const runnableModels = <M extends { backend: string; lacking?: readonly string[] }>(
+  info: { models: M[] } & Pick<BackendInfo, 'backends'>,
+): M[] => info.models.filter((m) => !m.lacking?.length && info.backends.some((b) => b.id === m.backend && canRun(b)))
 
 /** The model a new video starts with, wherever one is started: the first that makes videos and can run now; undefined when none can. */
 export const videoModel = (info: BackendInfo): string | undefined => runnableModels(info).find((m) => canMake(info, m.id, 'video'))?.id

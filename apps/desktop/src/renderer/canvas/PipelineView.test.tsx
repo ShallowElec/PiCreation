@@ -118,14 +118,14 @@ it('a page on the kernel’s machine opens the engine’s page once the workflow
 const BUILT: EnvInfo[] = [{ plugin: 'picreation.backend-comfyui', id: 'comfyui', name: 'ComfyUI', state: 'ready', previous: false }]
 
 it.each<[string, Partial<BackendSummary>, boolean, EnvInfo[], string]>([
-  ['on a server', { machine: SERVER_MACHINE }, true, [], '不支持：ComfyUI 在服务器上运行，这台设备打不开它的页面'],
-  ['for a remote machine’s engine', { machine: 'm1' }, false, [], '不支持：ComfyUI 在远程机器上运行，这台设备打不开它的页面'],
+  ['on a server', { machine: SERVER_MACHINE }, true, [], '仅本机：ComfyUI 在服务器上运行，这台设备打不开它的页面'],
+  ['for a remote machine’s engine', { machine: 'm1' }, false, [], '仅本机：ComfyUI 在远程机器上运行，这台设备打不开它的页面'],
   [
     'for a remote machine’s engine not running',
     { machine: 'm1', ready: false },
     false,
     [],
-    '不支持：ComfyUI 在远程机器上运行，这台设备打不开它的页面',
+    '仅本机：ComfyUI 在远程机器上运行，这台设备打不开它的页面',
   ],
   ['while the engine is not installed', { ready: false }, false, [], '未安装：需要「ComfyUI」'],
   ['while the engine is not running', { ready: false }, false, BUILT, '未启动：「ComfyUI」没有运行'],

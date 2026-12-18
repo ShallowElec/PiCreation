@@ -58,7 +58,7 @@ export type Capability = KnownCapability | (string & {})
 export interface Choice {
   id: string
   name: string
-  /** A short remark, such as a file's precision or size. */
+  /** A short remark, such as a file's precision or size; for a model that lists `lacking`, see there. */
   note?: string
   /**
    * The absolute path of the file or folder it is, when it is one on this machine, so the app can match it to its model
@@ -140,8 +140,10 @@ export interface ModelChoice extends Choice {
   fields?: ModelField[]
   /**
    * What it still needs before it can run, each a short phrase for the user such as 节点包 ComfyUI-KJNodes or 模型文件
-   * umt5_xxl_fp8.safetensors. Absent or empty, nothing. Unlike `note`, which only remarks on it, the app counts each
-   * as a need on the cards that use the model, points to the 引擎与平台 for it, and runs nothing until it is gone.
+   * umt5_xxl_fp8.safetensors. Absent or empty, nothing. The app counts each as a need on the cards that use the model,
+   * points to the 引擎与平台 for it, and runs nothing until it is gone. While it is not empty, `note` is no remark: the
+   * app shows it as what is missing and where to get it, on each of those needs and as the whole reason a run is
+   * refused, so a model that lists `lacking` words `note` that way, or leaves it out for the app's own words.
    */
   lacking?: string[]
 }
