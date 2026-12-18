@@ -2332,6 +2332,14 @@ body,
   border: 0;
 }
 
+/* A group of a model's own fields: a heading under the section's, above the labels of the fields it holds. */
+.inspector-subhead {
+  margin: 4px 0 0;
+  color: var(--sr-t2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .inspector-fields .card2d-field {
   min-height: 60px;
   padding: 8px 10px;

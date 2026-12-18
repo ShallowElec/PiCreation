@@ -22,6 +22,7 @@ import {
   type ImageParams,
   type Offering,
 } from './shared/image'
+import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, type Step } from './shared/steps'
@@ -2127,6 +2128,24 @@ describe('Session.fillRefs', () => {
     expect(session.history()).toEqual(history)
   })
 
+  it("keeps a recipe's field values its model's once the model's ref is put in place", async () => {
+    // An exported recipe names a workflow model whose file has no hash by its name alone, and its values' model with it.
+    const workflow = { id: 'workflow:/home/b/flows/山水.json', name: '山水', tiers: [], backend: 'local' }
+    const { session, create } = await open()
+    const id = create(
+      params({
+        model: '山水',
+        refs: [{ kind: 'model', name: '山水' }],
+        plugins: { comfyui: { '6.text': '远山' } },
+        modelFields: { comfyui: { '6.text': { model: '山水', title: '正向提示词' } } },
+      }),
+    )
+    session.fillRefs({ capabilities: ['text-to-image'], ...none, models: [workflow], backends: [{ id: 'local', offers: none }] }, [])
+    const recipe = readImage(session.bus.document.nodes[id])?.recipe
+    expect(recipe?.model).toBe(workflow.id)
+    expect(recipe && currentValues(recipe)).toEqual({ comfyui: { '6.text': '远山' } })
+  })
+
   it('keeps a model picked while the files downloaded, and adds only the LoRAs the recipe lacks', async () => {
     const { session, create } = await open()
     const id = create(params({ model: 'V5.1 (VAE)', refs }))
@@ -2471,7 +2490,7 @@ describe('Session.renameModels', () => {
         controls: [],
       }
       const ready = readiness(readImage(session.bus.document.nodes[id])!.recipe!, offering, [], [])
-      expect(ready && 'needs' in ready ? ready.needs.map((n) => (n.kind === 'plugin' ? n.id : `${n.kind} ${n.ref.name}`)) : ready).toEqual([
+      expect(ready && 'needs' in ready ? ready.needs.map((n) => ('ref' in n ? `${n.kind} ${n.ref.name}` : n.id)) : ready).toEqual([
         'lora l',
       ])
     })

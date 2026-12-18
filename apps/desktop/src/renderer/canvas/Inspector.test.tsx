@@ -1178,6 +1178,123 @@ it('a plugin turned off keeps its values in the recipe, shown as missing with it
   ])
 })
 
+/** The workflow 山水 of plugin acme.flow, with a field of each type, two of them under 画面, beside the model m. */
+const flowing = {
+  models: [
+    {
+      id: 'flow',
+      name: '山水',
+      tiers: [''],
+      capabilities: ['text-to-image'],
+      backend: 'local',
+      fields: [
+        { id: 'style', title: '风格', group: '画面', field: STYLE },
+        { id: 'caption', title: '题字', group: '画面', field: { type: 'text', title: '题字' } },
+        { id: 'duration', title: '时长', field: { type: 'number', title: '时长', min: 1, max: 10, integer: true, default: 4 } },
+        { id: 'grain', title: '颗粒', field: { type: 'boolean', title: '颗粒' } },
+      ],
+    },
+    { id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image'], backend: 'local' },
+  ],
+  backends: [{ id: 'local', name: '本机', plugin: 'acme.flow', ready: true }],
+  runsOn: {},
+} as unknown as BackendInfo
+
+/** Picture `n1` of `recipe` in the inspector, with 山水 offered and its plugin turned on. */
+function flowed(recipe: Partial<Recipe>) {
+  const store = storeWith([picture('n1', made(recipe))], [], flowing)
+  store.set({ plugins: { plugins: [{ id: 'acme.flow', name: '流程插件', enabled: true, state: 'active' }], problems: [] } as never })
+  return { store, page: mount(inspector(store, { kind: 'picture', id: 'n1' })) }
+}
+
+it('a model’s fields show in their own section of the inspector', async () => {
+  const { page } = flowed({ model: 'flow' })
+  await page.settle()
+  const said = page.said()
+  // The model chip in 模型设置 says its name too; the section's is the last.
+  const section = said.lastIndexOf('山水')
+  expect({
+    order: said.indexOf('输出') < section && section < said.indexOf('对比与网格'),
+    controls: ['水墨', '油画', '开', '关'].every((b) => said.includes(b)) && ['题字', '时长'].every((t) => page.text().includes(t)),
+    headings: page.headings(),
+    plugin: page.text().includes('流程插件'),
+  }).toEqual({ order: true, controls: true, headings: ['画面'], plugin: false })
+})
+
+it('changing a model field is one undoable step', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { page } = flowed({ model: 'flow' })
+  await page.settle()
+  await page.click('油画')
+  expect(execute.mock.calls.map(([request]) => request)).toEqual([
+    {
+      command: 'image.setRecipe',
+      args: {
+        id: 'n1',
+        recipe: {
+          plugins: { 'acme.flow': { style: 'oil' } },
+          modelFields: { 'acme.flow': { style: { model: 'flow', title: '风格' } } },
+        },
+      },
+    },
+  ])
+})
+
+it('switching models keeps the other model’s field values hidden', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const kept = { plugins: { 'acme.flow': { style: 'oil' } } }
+  const { store, page } = flowed({ model: 'm', ...kept })
+  await page.settle()
+  const hidden = !page.said().includes('油画') && !page.text().includes('oil')
+  await page.settle(() => store.set({ doc: { nodes: { n1: picture('n1', made({ model: 'flow', ...kept })) }, edges: {} } }))
+  // 油画 is the value already, so a click on it changes nothing.
+  await page.click('油画')
+  expect({ hidden, shown: page.said().includes('油画'), sent: execute.mock.calls }).toEqual({ hidden: true, shown: true, sent: [] })
+})
+
+it('a value for a field the model no longer has counts as missing and can be removed', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const gone = {
+    plugins: { 'acme.flow': { '9.seed': 7 } },
+    modelFields: { 'acme.flow': { '9.seed': { model: 'flow', title: '第二种子' } } },
+  }
+  const { page } = flowed({ model: 'flow', ...gone })
+  await page.settle()
+  await page.click('缺 1 项')
+  const row = page.text().includes('缺少：工作流已没有输入「第二种子」')
+  await page.click('移除')
+  expect({ row, sent: execute.mock.calls.map(([request]) => request) }).toEqual({
+    row: true,
+    sent: [
+      {
+        command: 'image.setRecipes',
+        args: {
+          items: [{ id: 'n1', recipe: expect.objectContaining({ plugins: { 'acme.flow': {} }, modelFields: { 'acme.flow': {} } }) }],
+        },
+      },
+    ],
+  })
+})
+
+it('a model field’s value out of its range says so in the field’s words and keeps the picture from running', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const { page } = flowed({ model: 'flow', plugins: { 'acme.flow': { duration: 20 } } })
+  await page.settle()
+  expect([page.text().includes('「时长」不能大于 10'), page.said().includes('不支持')]).toEqual([true, true])
+})
+
+it('a value set for another model’s field of the same id is unset for this model, so neither checked nor blocking', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const { page } = flowed({
+    model: 'flow',
+    plugins: { 'acme.flow': { duration: 20 } },
+    modelFields: { 'acme.flow': { duration: { model: 'm', title: '时长' } } },
+  })
+  await page.settle()
+  expect([page.text().includes('不能大于'), page.said().includes('不支持')]).toEqual([false, false])
+})
+
 it('采样 shows the recipe’s sampler and scheduler for a model no backend here offers, as one not installed', async () => {
   const recipe = made({ model: 'sdxl', sampler: 'dpmpp_2m', scheduler: 'karras' })
   const page = mount(inspector(storeWith([picture('n1', recipe)], [], offered), { kind: 'picture', id: 'n1' }))

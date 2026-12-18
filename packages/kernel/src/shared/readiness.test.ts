@@ -207,6 +207,28 @@ describe('readiness', () => {
       },
     ],
     ['nothing with no backend to offer a model', recipe({ model: '' }), empty, undefined, plugins, null],
+    [
+      'a value set for a field its model no longer has',
+      recipe({
+        plugins: { 'acme.flow': { '7.length': 6 } },
+        modelFields: { 'acme.flow': { '7.length': { model: 'local:base', title: '时长' } } },
+      }),
+      info,
+      undefined,
+      plugins,
+      { needs: [{ kind: 'field', plugin: 'acme.flow', id: '7.length', title: '时长' }] },
+    ],
+    [
+      'ready with a value set for another model’s field',
+      recipe({
+        plugins: { 'acme.flow': { '7.length': 6 } },
+        modelFields: { 'acme.flow': { '7.length': { model: 'other:xl', title: '时长' } } },
+      }),
+      info,
+      undefined,
+      plugins,
+      { ready: true },
+    ],
   ])('says %s', (_, r, offering, provenance, on, expected) => {
     expect(readiness(r, offering, library, on, provenance)).toEqual(expected)
   })

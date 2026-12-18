@@ -21,6 +21,7 @@ import {
   type Made,
   type MediaKind,
   type ModelChoice,
+  type ModelField,
   type Output,
   type Progress,
   recipeFieldProblem,
@@ -54,6 +55,7 @@ import {
   type ChoiceKind,
   type LibraryEntry,
 } from './shared/models'
+import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
@@ -211,6 +213,8 @@ export interface DeclaredBackend {
   ownName?: string
   /** Runs on it are paid for by the time, so none lands there unless the person chose it. */
   billed?: boolean
+  /** The ids of its plugin's recipe fields, which its models' own fields may not take (`accepted`). */
+  recipeFields?: string[]
 }
 
 /** A recipe's model, with the refs that name the file it stands for, which name it in a message where nothing else does. */
@@ -245,12 +249,26 @@ export const nothing = (problem: string): BackendCatalog => ({
 })
 
 /**
- * `catalog`, or, when one of its models has a tier that is no 质量 level (`unmappedTier`) or a field of its own that no
- * recipe can hold (`recipeFieldProblem`), one that offers nothing and names it: the app could neither name that tier
- * nor compare it, nor show that field, so the plugin is told at once rather than its users later. The card says what a
- * person can do about it; `fix`, for the log, tells the plugin's author what to change.
+ * Why model field `f` cannot be a recipe's beside `taken`, the ids of the fields before it, and `recipeFields`, those of
+ * its plugin's recipe fields; undefined when it can.
  */
-function accepted(catalog: BackendCatalog): { kept: BackendCatalog; fix?: string } {
+function fieldClash(f: ModelField, taken: ReadonlySet<string>, recipeFields: readonly string[]): string | undefined {
+  // A plugin's host code is not held to the types, and the inspector labels the field's control with its title.
+  if (typeof f.title !== 'string') return 'its title is not text'
+  if (recipeFields.includes(f.id))
+    return `a recipe field of the plugin has its id, and their values share recipe.plugins[<plugin>]: rename one`
+  if (taken.has(f.id)) return 'another field of the model has its id: give each its own'
+  return recipeFieldProblem(f.field)
+}
+
+/**
+ * `catalog`, or, when one of its models has a tier that is no 质量 level (`unmappedTier`) or a field of its own that no
+ * recipe can hold (`fieldClash`), one that offers nothing and names it: the app could neither name that tier nor
+ * compare it, nor show that field, so the plugin is told at once rather than its users later. A model's fields keep
+ * their values beside each other and beside its plugin's `recipeFields` (by their ids, `recipeFields`), so no two may
+ * share an id. The card says what a person can do about it; `fix`, for the log, tells the plugin's author what to change.
+ */
+function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { kept: BackendCatalog; fix?: string } {
   const refused = (problem: string, fix: string) => ({ kept: { ...catalog, ...nothing(problem) }, fix })
   for (const m of catalog.models) {
     const tier = unmappedTier(m)
@@ -261,13 +279,14 @@ function accepted(catalog: BackendCatalog): { kept: BackendCatalog; fix?: string
         `the tier "${tier}" of model "${m.name}" is no 质量 level: map it in levels to ${to}`,
       )
     }
+    const taken = new Set<string>()
     for (const f of m.fields ?? []) {
-      const problem = recipeFieldProblem(f.field)
+      const problem = fieldClash(f, taken, recipeFields)
+      taken.add(f.id)
+      // A title that is not text names nothing, so the field is named by its id.
+      const title = typeof f.title === 'string' ? f.title : f.id
       if (problem !== undefined)
-        return refused(
-          `模型「${m.name}」的参数「${f.title}」无法识别：需要更新插件`,
-          `the field "${f.id}" of model "${m.name}": ${problem}`,
-        )
+        return refused(`模型「${m.name}」的参数「${title}」无法识别：需要更新插件`, `the field "${f.id}" of model "${m.name}": ${problem}`)
     }
   }
   return { kept: catalog }
@@ -310,6 +329,7 @@ export function requestFor(
   const references = job.inputs.filter((i) => i.role === 'reference')
   const adapter = r.control.adapter || catalog.controls[0]?.id
   if (control && !adapter) throw new Error('当前引擎没有可用的 ControlNet')
+  const plugins = currentValues(r)
   return {
     kind: r.output,
     ...sampling(r),
@@ -334,7 +354,7 @@ export function requestFor(
       : {}),
     ...(first ? { firstFrame: path(first) } : {}),
     ...(last ? { lastFrame: path(last) } : {}),
-    ...(r.plugins && Object.keys(r.plugins).length ? { plugins: r.plugins } : {}),
+    ...(plugins && Object.keys(plugins).length ? { plugins } : {}),
     dir,
   }
 }
@@ -736,7 +756,8 @@ export class Backends {
 
   /** A backend's catalog changed; `null` when it is gone. */
   catalog(backend: string, catalog: BackendCatalog | null): void {
-    const { kept, fix } = catalog ? accepted(catalog) : { kept: null }
+    const recipeFields = this.#declared.find((d) => d.id === backend)?.recipeFields ?? []
+    const { kept, fix } = catalog ? accepted(catalog, recipeFields) : { kept: null }
     if (kept) this.#reportedCatalogs.set(backend, kept)
     else this.#reportedCatalogs.delete(backend)
     this.#refused(backend, fix)
@@ -1621,12 +1642,28 @@ export class Backends {
     return ready
   }
 
-  /** Why the place `recipe`'s model runs on for `account` cannot make it as it stands (`fitBlocker`); null when it can. */
+  /**
+   * Why the place `recipe`'s model runs on for `account` cannot make it as it stands (`fitBlocker`), or its values for
+   * the model's own fields do not fit them (`fieldsProblem`); null when it can.
+   */
   #unfit(recipe: Recipe, account: string | undefined): string | null {
     const r = this.currentRecipe(recipe)
     const place = this.#placeOf(r.model, account)
     const catalog = place === undefined ? undefined : this.#catalogs.get(place)
-    return catalog ? fitBlocker(catalog, r) : null
+    return place !== undefined && catalog ? this.#unfitOn(place, catalog, r) : null
+  }
+
+  /** Why `catalog`, of backend `backend`, cannot make `recipe` as it stands (`#unfit`); null when it can. */
+  #unfitOn(backend: string, catalog: BackendCatalog, recipe: Recipe): string | null {
+    const plugin = this.pluginOf(backend)
+    const values = plugin === undefined ? undefined : currentValues(recipe)?.[plugin]
+    return (
+      fitBlocker(catalog, recipe) ??
+      fieldsProblem(
+        catalog.models.find((m) => m.id === recipe.model),
+        values,
+      )
+    )
   }
 
   /** Why `place`, chosen for `recipe`'s model, cannot run it: it does not have it now. */
@@ -1652,8 +1689,9 @@ export class Backends {
     const needs = ready && 'needs' in ready ? ready.needs.filter((n) => n.kind !== 'plugin') : []
     const first = needs[0]
     if (!first) return this.#unfit(recipe, account)
-    const kind = NEED_KIND[first.kind]
     const more = needs.length > 1 ? `等 ${needs.length} 项` : ''
+    if (first.kind === 'field') return `${droppedWords(first.title)}${more}：移除后才能生成`
+    const kind = NEED_KIND[first.kind]
     // A Latin name such as LoRA stands a space apart from the Chinese before it, as the app writes it elsewhere.
     return `缺少${/^[A-Z]/.test(kind) ? ' ' : ''}${kind}「${first.ref.name}」${more}：补齐后才能生成`
   }
@@ -1734,7 +1772,7 @@ export class Backends {
     const job = { ...asked, recipe: this.currentRecipe(asked.recipe) }
     // Here too, as a run asked for while the backends started, or kept over a restart, was never refused before it was
     // queued (`blocked`). One handed over was sent already: what it made is fetched, whatever its recipe.
-    const unfit = handed ? null : fitBlocker(catalog, job.recipe)
+    const unfit = handed ? null : this.#unfitOn(backend, catalog, job.recipe)
     if (unfit) throw new Error(unfit)
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds

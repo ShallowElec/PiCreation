@@ -102,11 +102,23 @@ describe('requestFor', () => {
     expect(requestFor(job([], { seed }), index, catalog, files, '/tmp/run').seed).toBe(expected)
   })
 
-  it.each([
-    ['hands the values of plugins’ recipe fields to the backend', { 'acme.style': { style: 'ink' } }, { 'acme.style': { style: 'ink' } }],
-    ['leaves them out when the recipe has none', undefined, undefined],
-  ])('%s', (_, plugins, sent) => {
-    expect(requestFor(job([], plugins ? { plugins } : {}), 0, catalog, files, '/tmp/run').plugins).toEqual(sent)
+  it.each<[string, Partial<Recipe>, Recipe['plugins']]>([
+    [
+      'hands the values of plugins’ recipe fields to the backend',
+      { plugins: { 'acme.style': { style: 'ink' } } },
+      { 'acme.style': { style: 'ink' } },
+    ],
+    ['leaves them out when the recipe has none', {}, undefined],
+    [
+      'hands a value of its model’s field over, but not one set for another model’s field of the same id',
+      {
+        plugins: { 'acme.flow': { '6.text': '山水', '3.seed': 7 } },
+        modelFields: { 'acme.flow': { '6.text': { model: 'other', title: '提示' }, '3.seed': { model: 'm', title: '种子' } } },
+      },
+      { 'acme.flow': { '3.seed': 7 } },
+    ],
+  ])('%s', (_, overrides, sent) => {
+    expect(requestFor(job([], overrides), 0, catalog, files, '/tmp/run').plugins).toEqual(sent)
   })
 
   it('refuses a layout input when the backend has no control adapter', () => {
@@ -833,6 +845,23 @@ describe('Backends', () => {
     })
   })
 
+  const text = (id: string, title: unknown) => ({ id, title, field: { type: 'text', title: 'x' } }) as unknown as ModelField
+  it.each<[string, ModelField[], string]>([
+    ['two fields of one id', [text('caption', '题字'), text('caption', '落款')], '模型「流程」的参数「落款」无法识别：需要更新插件'],
+    ['a field of the id of its plugin’s recipe field', [text('style', '风格')], '模型「流程」的参数「风格」无法识别：需要更新插件'],
+    ['a field whose title is no text, by its id', [text('duration', 3)], '模型「流程」的参数「duration」无法识别：需要更新插件'],
+  ])('refuses a catalog with %s', (_, fields, problem) => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0', recipeFields: ['style'] }], {} as BackendCalls)
+    const empty = { capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    backends.catalog('local', { ready: true, models: [{ id: 'flow', name: '流程', tiers: ['standard'], fields }], ...empty })
+    expect(backends.info(OWNER).backends[0]?.problem).toBe(problem)
+  })
+
   it('logs why a catalog was refused under its plugin once, however often the plugin reports it again', () => {
     const logged: [string, string][] = []
     const backends = new Backends(
@@ -991,6 +1020,53 @@ describe('Backends', () => {
           (error: Error) => error.message,
         )
       expect({ queued, ran, asked: generate.mock.calls.length }).toEqual({ queued: null, ran: 'M 没有质量「极速」', asked: 0 })
+    })
+
+    /** `places` whose backend `a` offers m with a field 时长 of 1 to 10, the recipe of m holding `values` for plugin pa. */
+    function timed(values: Pick<Recipe, 'plugins' | 'modelFields'>) {
+      const at = places({ a: ['m'], b: [] })
+      const duration: ModelField = { id: 'duration', title: '时长', field: { type: 'number', title: '时长', min: 1, max: 10 } }
+      at.backends.catalog('a', { ...catalogOf([]), models: [{ id: 'm', name: 'M', tiers: ['high'], fields: [duration] }] })
+      return { ...at, asked: job([], { model: 'm', ...values }) }
+    }
+    const hooks = () => ({
+      signal: new AbortController().signal,
+      progress: () => {},
+      preview: () => {},
+      submitted: () => {},
+      made: async () => {},
+    })
+    const ranOf = (run: Promise<void>) =>
+      run.then(
+        () => null,
+        (error: Error) => error.message,
+      )
+
+    it('refuses a run whose recipe holds a value for a field its model no longer has, naming the field', () => {
+      const { backends, asked } = timed({
+        plugins: { pa: { '9.seed': 7 } },
+        modelFields: { pa: { '9.seed': { model: 'm', title: '第二种子' } } },
+      })
+      expect(backends.blocked(asked.recipe, OWNER)).toBe('工作流已没有输入「第二种子」：移除后才能生成')
+    })
+
+    it.each<[string, Pick<Recipe, 'plugins' | 'modelFields'>, string | null]>([
+      [
+        'refuses a run, and the run once started, at a value its model’s field does not take',
+        { plugins: { pa: { duration: 20 } } },
+        '「时长」不能大于 10',
+      ],
+      [
+        'lets a run go at a value set for another model’s field of the same id',
+        { plugins: { pa: { duration: 20 } }, modelFields: { pa: { duration: { model: 'other', title: '时长' } } } },
+        null,
+      ],
+    ])('%s', async (_, values, reason) => {
+      const { backends, asked, generate } = timed(values)
+      const queued = backends.blocked(asked.recipe, OWNER)
+      const ran = await ranOf(backends.runner(files).generate({ ...asked, recipe: { ...asked.recipe, count: 1 } }, hooks()))
+      // A run the backend was asked for went past the check; what the fake backend made of it is no matter here.
+      expect({ queued, refused: generate.mock.calls.length ? null : ran }).toEqual({ queued: reason, refused: reason })
     })
 
     it('lets a run be queued once its model has a place, and while the backends are still starting', () => {

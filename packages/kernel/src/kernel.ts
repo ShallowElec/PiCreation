@@ -1069,6 +1069,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     catalog: (account) => backends.info(account),
     newRecipe: (prompt, account) => newPictureRecipe(settings(account), backends.info(account), prompt),
     runOn: (model, backend, account) => backends.runOn(model, backend, account),
+    pluginOf: (backend) => backends.pluginOf(backend),
     billed: (backend) => backends.info(OWNER).backends.find((b) => b.id === backend && b.billed)?.name,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),

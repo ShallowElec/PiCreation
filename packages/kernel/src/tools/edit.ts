@@ -33,6 +33,7 @@ import {
   type Socket,
 } from '../shared/image'
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
+import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
 import { KernelError } from '../shared/rpc'
 import type { Step } from '../shared/steps'
 import { nextTextName, readText, TEXT, TEXT_ROOM, textBox, TEXT_OUT, type TextParams } from '../shared/text'
@@ -47,6 +48,8 @@ export interface EditToolsOptions {
   catalog(account: string): Offering
   /** The recipe a new picture with `prompt` starts from: `account`'s defaults where the backend offers them. */
   newRecipe(prompt: string, account: string): Recipe
+  /** The plugin of `backend`, under whose id a recipe keeps the values of its models' own fields; undefined when unknown. */
+  pluginOf(backend: string): string | undefined
   /** Runs `model` on `backend` from now on for `account`, as their 运行于 control does. */
   runOn(model: string, backend: string, account: string): Promise<void>
   /** The name of `backend` when it runs on a machine billed by the time; undefined for any other. */
@@ -200,6 +203,10 @@ const editInput = z.object({
   ...recipeFields,
   runsOn: runsOnField,
   strength: z.number().optional().describe('How far a redraw may move from its init picture, 0–1.'),
+  fields: z
+    .record(z.string(), z.json())
+    .optional()
+    .describe("Values for the fields of the picture's model's own, by id, as inspect_item lists them; a field left out keeps its value."),
 })
 
 const connectInput = z.object({
@@ -366,7 +373,28 @@ export function write(
 
 /** The tools that change the canvas, for the registry. */
 export function editTools(options: EditToolsOptions): ToolDef[] {
-  const { views, catalog, newRecipe, newId, steps: offered } = options
+  const { views, catalog, newRecipe, newId, steps: offered, pluginOf } = options
+
+  /**
+   * `recipe` with `values` set for fields of its model's own (`ModelChoice.fields`), as its inspector section sets them;
+   * refused, in words that name the field, when the model has no such field or one does not take its value.
+   */
+  function withFields(recipe: Recipe, values: Record<string, FieldValue>, offering: Offering): Recipe {
+    const model = offering.models.find((m) => m.id === recipe.model)
+    const own = model?.fields ?? []
+    const plugin = model?.backend === undefined ? undefined : pluginOf(model.backend)
+    if (!model || plugin === undefined || !own.length)
+      throw new KernelError('invalid', `Model ${recipe.model} has no fields of its own here; leave fields out.`)
+    const unknown = Object.keys(values).filter((id) => !own.some((f) => f.id === id))
+    if (unknown.length)
+      throw new KernelError(
+        'invalid',
+        `Model ${recipe.model} has no field ${unknown.join(', ')}; its fields are ${own.map((f) => f.id).join(', ')}.`,
+      )
+    const problem = fieldsProblemInEnglish(model, values)
+    if (problem) throw new KernelError('invalid', `A field of model ${recipe.model} does not take its value: ${problem}`)
+    return own.reduce((r, f) => (Object.hasOwn(values, f.id) ? { ...r, ...fieldPatch(r, plugin, model.id, f, values[f.id]!) } : r), recipe)
+  }
   /**
    * Runs `ops` one after another, each saying what it did. One that fails stops the rest and the result says what was
    * done before it, which stays done.
@@ -490,7 +518,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     targets: ({ items }) => items,
     confirm: ({ runsOn }) => billedPlaces([runsOn]),
-    async run({ items, prompt, runsOn, ...fields }, ctx) {
+    async run({ items, prompt, runsOn, fields: own, ...fields }, ctx) {
       const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
       const result = each(items, (id) => {
@@ -499,7 +527,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const patch = { ...given(fields), prompt: patched(ctx, id, p.recipe.prompt, prompt) }
         // Fitted only when what it is fitted to changes, as the recipe bar does: a new description keeps every LoRA.
         const refit = [fields.model, fields.output, fields.width, fields.height].some((v) => v !== undefined)
-        const next = refit ? fitted(p.recipe, patch, offering) : { ...p.recipe, ...patch }
+        const fit = refit ? fitted(p.recipe, patch, offering) : { ...p.recipe, ...patch }
+        const next = own ? withFields(fit, own, offering) : fit
         if (runsOn) {
           offers(offering, next.model, runsOn)
           placed.set(next.model, runsOn)

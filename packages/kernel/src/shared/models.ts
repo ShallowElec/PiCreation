@@ -109,8 +109,33 @@ export function renamedRecipe(r: Recipe, current: CurrentIds): Recipe {
   const loras = r.loras.map((l) => ({ ...l, id: now('lora', l.id) }))
   const vae = now('vae', r.vae)
   const adapter = now('control', r.control.adapter)
-  if (model === r.model && loras.every((l, i) => l.id === r.loras[i]?.id) && vae === r.vae && adapter === r.control.adapter) return r
-  return { ...r, model, loras, vae, control: adapter === r.control.adapter ? r.control : { ...r.control, adapter } }
+  const modelFields = renamedOrigins(r.modelFields, (id) => now('model', id))
+  const same = loras.every((l, i) => l.id === r.loras[i]?.id) && modelFields === r.modelFields
+  if (same && model === r.model && vae === r.vae && adapter === r.control.adapter) return r
+  const control = adapter === r.control.adapter ? r.control : { ...r.control, adapter }
+  return { ...r, model, loras, vae, control, ...(modelFields ? { modelFields } : {}) }
+}
+
+/**
+ * `origins`, the models a recipe's field values were set for (`Recipe.modelFields`), each named by `rename`; `origins`
+ * itself when that names none anew, so a recipe's values stay its model's as the model's id changes.
+ */
+export function renamedOrigins(origins: Recipe['modelFields'], rename: (id: string) => string): Recipe['modelFields'] {
+  if (!origins) return origins
+  let changed = false
+  const renamed = Object.fromEntries(
+    Object.entries(origins).map(([plugin, set]) => [
+      plugin,
+      Object.fromEntries(
+        Object.entries(set).map(([id, origin]) => {
+          const model = rename(origin.model)
+          changed ||= model !== origin.model
+          return [id, model === origin.model ? origin : { ...origin, model }]
+        }),
+      ),
+    ]),
+  )
+  return changed ? renamed : origins
 }
 
 /** A path on a machine: POSIX, in the home folder, on a Windows drive, or on a share. */
@@ -182,11 +207,12 @@ export function pathFreeRecipe(r: Recipe, p: FileFacts, kept: (kind: ChoiceKind,
   })
   const vae = free('vae', r.vae)
   const adapter = free('control', r.control.adapter)
-  const same = loras.length === r.loras.length && loras.every((l, i) => l === r.loras[i])
+  const modelFields = renamedOrigins(r.modelFields, (id) => free('model', id))
+  const same = loras.length === r.loras.length && loras.every((l, i) => l === r.loras[i]) && modelFields === r.modelFields
   if (same && model === r.model && vae === r.vae && adapter === r.control.adapter) return r
   toRef('model', r.model, model)
   const control = adapter === r.control.adapter ? r.control : { ...r.control, adapter }
-  return { ...r, model, loras, vae: toRef('vae', r.vae, vae) ? '' : vae, control, refs }
+  return { ...r, model, loras, vae: toRef('vae', r.vae, vae) ? '' : vae, control, refs, ...(modelFields ? { modelFields } : {}) }
 }
 
 /** The SHA-256 a model id names, when it is a library entry's id of a hashed file. */

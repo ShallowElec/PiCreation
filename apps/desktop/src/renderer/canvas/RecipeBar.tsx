@@ -26,6 +26,7 @@ import {
   type Role,
   unfitWords,
 } from '@picreation/kernel/shared/image'
+import { droppedWords, withoutField } from '@picreation/kernel/shared/modelFields'
 import { autoV2 } from '@picreation/kernel/shared/models'
 import { NEED_KIND, type Need, type Readiness } from '@picreation/kernel/shared/readiness'
 import { addTriggers, dropTriggers, hasTrigger } from '@picreation/kernel/shared/triggers'
@@ -409,7 +410,10 @@ export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boole
   )
 }
 
-const needName = (need: Need) => `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
+const needName = (need: Need) =>
+  need.kind === 'field'
+    ? `缺少：${droppedWords(need.title)}`
+    : `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
 /** The short hash A1111 and Civitai show, which tells the user which file is meant. */
 const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha256) : undefined)
 
@@ -477,7 +481,7 @@ export function ModelWays({
   close?: () => void
 }) {
   const backend = useStore(store, (s) => s.backend)
-  const remote = need.kind !== 'plugin' && need.here === 'remote' ? need : null
+  const remote = 'here' in need && need.here === 'remote' ? need : null
   const { machines } = useMachines(store, remote !== null)
   if (!remote) return <SwapModel store={store} ids={pictures} close={close} />
   /** A remote place by its machine's name, or by its backend's where that machine has two that offer the model. */
@@ -505,11 +509,15 @@ export function ModelWays({
   )
 }
 
-/** A LoRA or VAE pictures lack: by its ref while no file here answers to it, or by the id their recipes name it by. */
-type MissingPart = { kind: 'lora' | 'vae' } & ({ ref: ModelRef } | { id: string })
+/**
+ * A LoRA or VAE pictures lack: by its ref while no file here answers to it, or by the id their recipes name it by; or
+ * the value of a field their model no longer has.
+ */
+type MissingPart = ({ kind: 'lora' | 'vae' } & ({ ref: ModelRef } | { id: string })) | { kind: 'field'; plugin: string; id: string }
 
 /** `recipe` without `part`; a recipe with no VAE of its own uses the model's. */
 function without(recipe: Recipe, part: MissingPart): Recipe {
+  if (part.kind === 'field') return { ...recipe, ...withoutField(recipe, part) }
   if ('ref' in part) {
     const refs = recipe.refs.filter((r) => JSON.stringify(r) !== JSON.stringify(part.ref))
     return { ...recipe, refs, ...(part.kind === 'vae' ? { vae: '' } : {}) }
@@ -521,8 +529,9 @@ function without(recipe: Recipe, part: MissingPart): Recipe {
 
 /**
  * The one way forward for a LoRA or VAE pictures `ids` lack: taken out of their recipes, as one step to undo. Never a
- * download, as a missing model gets none (SwapModel), and a LoRA or VAE has no default to put in its place. A page
- * that may not edit shows it greyed. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
+ * download, as a missing model gets none (SwapModel), and a LoRA or VAE has no default to put in its place. So is a
+ * field's value their model no longer has a field for. A page that may not edit shows it greyed. It first closes the
+ * menu it is in (`close`), for the reasons SwapModel's ways do.
  */
 export function RemovePart({
   store,
@@ -536,7 +545,7 @@ export function RemovePart({
   close?: () => void
 }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const label = `移除这个 ${NEED_KIND[part.kind]}`
+  const label = part.kind === 'field' ? '移除' : `移除这个 ${NEED_KIND[part.kind]}`
   if (!mayEdit)
     return (
       <Unavailable look="link" reason="viewer" why="不能修改参数">
@@ -563,7 +572,8 @@ export function RemovePart({
  * One thing recipes lack, with what gets it: a file a backend here offers, the very one the recipe names, taken into it;
  * a model nothing here offers, a remote machine that holds it or the default model in its place in `pictures`, those
  * that lack it (ModelWays); a LoRA or VAE, taken out of them (RemovePart), beside a note when this machine has its file
- * but no engine has loaded it; the plugin installed from the catalog, turned back on or allowed to run.
+ * but no engine has loaded it; the plugin installed from the catalog, turned back on or allowed to run; the value of a
+ * field their model no longer has, taken out of them too.
  */
 function NeedRow({
   store,
@@ -580,7 +590,7 @@ function NeedRow({
   close: () => void
 }) {
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
-  const hash = need.kind === 'plugin' ? undefined : shortHash(need.ref)
+  const hash = 'ref' in need ? shortHash(need.ref) : undefined
   const link = (label: string, onClick: () => void) => (
     <button className="link" onClick={onClick}>
       {label}
@@ -605,6 +615,8 @@ function NeedRow({
       ) : (
         quiet(PLUGIN_STATE[need.state])
       )
+    ) : need.kind === 'field' ? (
+      <RemovePart store={store} ids={pictures} part={need} close={close} />
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
     ) : need.kind === 'model' ? (
@@ -625,7 +637,8 @@ function NeedRow({
 }
 
 /** A row's key, new once its need changes. */
-const needKey = (need: Need, i: number) => `${i}:${needName(need)}:${need.kind === 'plugin' ? need.state : need.here}`
+const needKey = (need: Need, i: number) =>
+  `${i}:${needName(need)}:${need.kind === 'plugin' ? need.state : need.kind === 'field' ? need.plugin : need.here}`
 
 /**
  * Whether the recipe can run here: 就绪, 检查中 while a plugin starts, or how many things it lacks, each in its menu

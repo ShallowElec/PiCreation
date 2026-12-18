@@ -151,6 +151,11 @@ export const recipeSchema = z.object({
    * plugin is off or missing, so turning it on again finds them.
    */
   plugins: z.record(z.string(), z.record(z.string(), z.json())).optional(),
+  /**
+   * Of the values in `plugins` set for a model's own fields (`ModelChoice.fields`), the model and the field's title each
+   * was set for, by plugin id and field id: a value whose field that model has since dropped is named by it (modelFields.ts).
+   */
+  modelFields: z.record(z.string(), z.record(z.string(), z.object({ model: z.string(), title: z.string() }))).optional(),
 })
 export type Recipe = z.infer<typeof recipeSchema>
 
@@ -181,6 +186,7 @@ export const RECIPE_TITLES = {
   },
   refs: '缺少的模型',
   plugins: '插件参数',
+  modelFields: '模型参数',
 } satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
 
 /**

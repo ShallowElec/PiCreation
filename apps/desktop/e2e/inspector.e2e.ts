@@ -283,3 +283,24 @@ test('a LoRA with a long name keeps to its own column in the inspector, cut shor
     await app.close()
   }
 })
+
+test('a model’s own fields show in a section under its name, and a change to one is one step to undo', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '雾中灯塔')
+    const panel = window.getByRole('complementary', { name: '参数面板' })
+    await panel.locator('[data-tip^="模型："]').click()
+    await window.getByRole('menuitemradio', { name: '演示工作流' }).click()
+    const section = panel.locator('.inspector-section', { has: window.locator('.inspector-section-name', { hasText: '演示工作流' }) })
+    await expect(section.locator('.inspector-subhead')).toHaveText(['画面'])
+    await expect(section.locator('.field .label')).toHaveText(['风格', '题字', '时长', '颗粒'])
+    const oil = section.getByRole('radio', { name: '油画' })
+    await oil.click()
+    await expect(oil).toHaveAttribute('aria-checked', 'true')
+    await window.keyboard.press('Control+z')
+    await expect(oil).toHaveAttribute('aria-checked', 'false')
+  } finally {
+    await app.close()
+  }
+})

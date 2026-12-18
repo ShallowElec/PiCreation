@@ -634,11 +634,13 @@ export class PluginManager {
 
   async #start(restart?: string): Promise<void> {
     const { dataDir, backends, contributions } = this.#o
+    const recipeFields = contributions.list('recipeFields', { enabled: true })
     this.#declared = contributions.list('backends', { enabled: true }).map(({ id, data, plugin, version }) => ({
       id,
       name: data.name,
       plugin,
       version,
+      recipeFields: recipeFields.filter((f) => f.plugin === plugin).map((f) => f.id),
       ...(this.#found.some((p) => p.manifest.id === plugin && p.manifest.meta) ? { generated: true } : {}),
     }))
     const wanted = new Map(
