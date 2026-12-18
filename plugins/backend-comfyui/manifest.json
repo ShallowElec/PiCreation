@@ -44,7 +44,7 @@
       "workflows": {
         "type": "folders",
         "title": "工作流文件夹",
-        "description": "文件夹中每个以「导出（API）」保存的 ComfyUI 工作流（.json）都会成为一个可选的模型；提示词、尺寸、种子、步数、CFG 和输入图片按插件说明中的约定填入。"
+        "description": "文件夹中每个 ComfyUI 工作流（.json，保存的或「导出（API）」的都可以）都会成为一个可选的模型；作者在 App 模式或子图里标出的输入会成为参数。"
       }
     },
     "credentials": {

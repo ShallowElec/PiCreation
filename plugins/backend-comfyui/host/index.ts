@@ -1,10 +1,10 @@
 /**
  * Makes pictures and videos with ComfyUI: one the user runs, at the address in the plugin's credentials, else the one PiCreation
  * installed and runs itself (see managed.ts), else one at ComfyUI's usual http://127.0.0.1:8188. Each checkpoint it can
- * load is a model that runs in a built-in picture workflow; each workflow the user exported in API format into one of
- * the folders in the settings is a model of its own, filled in from the request, which makes a video when it saves one;
- * so is each picture and video template the ComfyUI serves, converted from the editor's format, whose model files the
- * plugin's own ComfyUI downloads through the app's queue.
+ * load is a model that runs in a built-in picture workflow; each workflow file in one of the folders in the settings
+ * is a model of its own, converted from the editor's format when saved in it and filled in from the request, which
+ * makes a video when it saves one; so is each picture and video template the ComfyUI serves, whose model files the
+ * plugin's own ComfyUI downloads through the app's queue. One that cannot be converted is listed as 不支持, and refused.
  * A queued workflow outlives the app, so a run cut off by a restart is picked up from ComfyUI's queue or history.
  * The node classes a workflow uses that ComfyUI lacks are named on its model; for the plugin's own ComfyUI, the Comfy
  * Registry packs that provide them are items of its library, installed once the user said yes to it.
@@ -18,6 +18,7 @@ import type {
   BackendCatalog,
   CancelSignal,
   Capability,
+  CheckResult,
   GenerateRequest,
   JobContext,
   DownloadInfo,
@@ -35,7 +36,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued } from './client.ts'
-import { toApi, type ObjectInfo } from './editor.ts'
+import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
 import { ENV, Managed } from './managed.ts'
 import type { Nodes } from './nodes.ts'
 import { stepsOf } from './packSteps.ts'
@@ -66,7 +67,6 @@ const TEMPLATE = 'template:'
 const PACK = 'node:'
 /** A template's model file's library item id is this, then its ComfyUI folder and name. */
 const FILE = 'file:'
-const notApi = (path: string) => `${basename(path)} 不是 API 格式的 ComfyUI 工作流：请在 ComfyUI 中用「导出（API）」保存`
 /**
  * The device types whose `torch_vram_total` in `/system_stats` is what torch reserves there; for `cpu` and `mps` it is
  * the machine's RAM, and under DirectML always 1 GiB, which measures nothing.
@@ -90,8 +90,8 @@ interface Offers {
 }
 
 /**
- * A workflow file in the folders, a model when it is in API format (with its capabilities), else only what it needs;
- * or a template, converted once the server says what its nodes take, with the model files it lacks.
+ * A workflow file in the folders or a template, a model when it has its capabilities. One in the editor's format is
+ * converted once the server says what its nodes take; a template comes with the model files it lacks.
  */
 interface Workflow {
   /** Its model's id. */
@@ -100,7 +100,12 @@ interface Workflow {
   uses: Use[]
   capabilities?: Capability[]
   path?: string
-  template?: Template & { graph?: Graph; missing: ModelFile[]; renamed: Map<string, string> }
+  editor?: Editor
+  /** The API format `editor` converts to. */
+  graph?: Graph
+  /** Why it cannot run (不支持：…). It is a model all the same, so that it is not hidden. */
+  unsupported?: string
+  template?: Template & { missing: ModelFile[]; renamed: Map<string, string> }
 }
 
 /** A model file a template lacks, as a library item, with how the queue fetches it, where to, and its download if queued. */
@@ -271,7 +276,7 @@ export class ComfyBackend implements Backend {
               {
                 id: w.id,
                 name: w.name,
-                note: this.#lacking(w, this.#needs) ?? (w.template ? 'ComfyUI 模板' : '工作流'),
+                note: w.unsupported ? '不支持' : (this.#lacking(w, this.#needs) ?? (w.template ? 'ComfyUI 模板' : '工作流')),
                 tiers: [],
                 capabilities: w.capabilities,
               },
@@ -337,7 +342,13 @@ export class ComfyBackend implements Backend {
     }
     const files = await this.#readWorkflows()
     const templates = offers ? await this.#templatesOf(comfy) : []
-    const made = templates.map((t) => ({ id: `${TEMPLATE}${t.name}`, name: t.title, uses: usesOf(t.workflow) ?? [] }))
+    const made = templates.map((t) => ({
+      id: `${TEMPLATE}${t.name}`,
+      name: t.title,
+      uses: usesOf(t.workflow) ?? [],
+      editor: t.workflow,
+      template: { ...t, missing: [], renamed: new Map<string, string>() },
+    }))
     let needs: Needs | null = null
     let loaders: ObjectInfo = {}
     if (offers) {
@@ -358,7 +369,7 @@ export class ComfyBackend implements Backend {
     this.#offers = offers
     this.#managed = managed
     this.#problem = problem
-    this.#workflows = [...files, ...this.#converted(templates, made, needs, loaders)]
+    this.#workflows = this.#converted([...files, ...made], needs, loaders)
     this.#needs = needs
     this.#loaders = loaders
     if (JSON.stringify(this.catalog()) !== before) for (const listener of this.#listeners) listener()
@@ -383,29 +394,45 @@ export class ComfyBackend implements Backend {
   }
 
   /**
-   * The templates as workflows (`made` for each), converted with what the server says of their nodes and each with the
+   * The workflows in the editor's format converted with what the server says of their nodes, the templates each with the
    * model files it lacks, which neither the `loaders` nor the library have. One lacking nodes is offered by the kind of
-   * template it is, to name them; one that cannot be converted is logged and left out.
+   * template it is, to name them; one that cannot be converted is 不支持. Without what the server says they are no models.
    */
-  #converted(templates: Template[], made: Workflow[], needs: Needs | null, loaders: ObjectInfo): Workflow[] {
-    if (!needs) return []
+  #converted(workflows: Workflow[], needs: Needs | null, loaders: ObjectInfo): Workflow[] {
     // Another ComfyUI is not given the library's folders, so it has only what it lists.
-    const models = needs.managed ? this.#host.models.list() : []
+    const models = needs?.managed ? this.#host.models.list() : []
     const listed = listedFiles(loaders)
-    return templates.flatMap((template, i): Workflow[] => {
-      const workflow = made[i]!
-      const files = { ...template, ...lacking(template.files, models, listed) }
-      if (needs.missing.has(workflow.id))
-        return [{ ...workflow, capabilities: [template.video ? 'text-to-video' : 'text-to-image'], template: files }]
-      const graph = toApi(template.workflow, needs.info)
-      const why = 'problem' in graph ? graph.problem : whyNotOffered(graph)
-      if (why) {
-        if (!this.#skipped.has(workflow.id)) this.#host.log(`skipped ComfyUI template ${template.name}: ${why}`, 'warn')
-        this.#skipped.add(workflow.id)
-        return []
+    return workflows.flatMap((workflow): Workflow[] => {
+      const { editor, template } = workflow
+      if (!editor) return [workflow]
+      if (!needs) return template ? [] : [workflow]
+      const files = template && { ...template, ...lacking(template.files, models, listed) }
+      const guess: Workflow = {
+        ...workflow,
+        ...(files ? { template: files } : {}),
+        capabilities: [files?.video ? 'text-to-video' : 'text-to-image'],
       }
-      return [{ ...workflow, capabilities: capabilitiesOf(graph as Graph), template: { ...files, graph: graph as Graph } }]
+      if (needs.missing.has(workflow.id)) return [guess]
+      const converted = toApi(editor, needs.info)
+      if ('problem' in converted) {
+        const problem = converted.problem as string
+        this.#skip(workflow.id, problem)
+        return [{ ...guess, unsupported: problem }]
+      }
+      const graph = converted as Graph
+      const why = whyNotOffered(graph)
+      if (why) this.#skip(workflow.id, why)
+      // A workflow file that is no model still says what it needs, as its packs may be installed already.
+      if (why) return template ? [] : [workflow]
+      return [{ ...guess, capabilities: capabilitiesOf(graph), graph }]
     })
+  }
+
+  /** Logs once why workflow or template `id` is no model or cannot run, and not on every refresh. */
+  #skip(id: string, why: string): void {
+    if (this.#skipped.has(id)) return
+    this.#skipped.add(id)
+    this.#host.log(`skipped ${id}: ${why}`, 'warn')
   }
 
   /**
@@ -422,7 +449,8 @@ export class ComfyBackend implements Backend {
     const missing = new Map<string, string[]>()
     const packs = new Map<string, { id: string; name: string; version: string }>()
     for (const { id, uses } of workflows) {
-      const lacks = uses.filter((use) => !info[use.type])
+      // A class of a pack the server loaded is one its page runs, which no install brings: conversion refuses it.
+      const lacks = uses.filter((use) => !info[use.type] && !onlyInPage(use.type, use.pack?.id, info))
       if (lacks.length)
         missing.set(
           id,
@@ -637,20 +665,15 @@ export class ComfyBackend implements Backend {
   }
 
   /**
-   * The workflow files in the folders the settings name: those in API format as models, those of the editor's for what
-   * they need only, which is logged; files that are neither are logged and left out.
+   * The workflow files in the folders the settings name: those in API format as models, those of the editor's to be
+   * converted, and those that are neither, or cannot be read, as models that cannot run.
    */
   async #readWorkflows(): Promise<Workflow[]> {
-    const skip = (path: string, why: string) => {
-      if (this.#skipped.has(path)) return
-      this.#skipped.add(path)
-      this.#host.log(`skipped workflow ${path}: ${why}`, 'warn')
-    }
     const folders = this.#host.settings.get('workflows')
     const found: Workflow[] = []
     for (const folder of Array.isArray(folders) ? (folders as string[]) : []) {
       const names = await readdir(folder).catch((error: unknown) => {
-        skip(folder, String(error))
+        this.#skip(folder, String(error))
         return []
       })
       for (const name of names.filter((n) => n.toLowerCase().endsWith('.json')).sort()) {
@@ -658,19 +681,17 @@ export class ComfyBackend implements Backend {
         const json = await readFile(path, 'utf8')
           .then((text) => JSON.parse(text) as unknown)
           .catch((error: unknown) => {
-            skip(path, message(error))
+            this.#skip(path, message(error))
             return undefined
           })
-        if (json === undefined) continue
         const workflow = { id: `${WORKFLOW}${path}`, path, name: name.replace(/\.json$/i, ''), uses: usesOf(json) ?? [] }
-        const why = isGraph(json) ? whyNotOffered(json) : notApi(path)
-        if (isGraph(json) && !why) {
-          found.push({ ...workflow, capabilities: capabilitiesOf(json) })
-          continue
-        }
-        skip(path, why!)
-        // One that is no model, such as one saved from the editor, can still have its packs installed already.
-        if (workflow.uses.length) found.push(workflow)
+        if (isEditor(json)) found.push({ ...workflow, editor: json })
+        else if (!isGraph(json)) found.push({ ...workflow, capabilities: ['text-to-image'], unsupported: UNREADABLE })
+        else if (whyNotOffered(json)) {
+          this.#skip(path, whyNotOffered(json)!)
+          // One that is no model can still have its packs installed already.
+          found.push(workflow)
+        } else found.push({ ...workflow, capabilities: capabilitiesOf(json) })
       }
     }
     return found
@@ -678,7 +699,7 @@ export class ComfyBackend implements Backend {
 
   async #read(path: string): Promise<Graph> {
     const graph: unknown = JSON.parse(await readFile(path, 'utf8'))
-    if (!isGraph(graph)) throw new Error(notApi(path))
+    if (!isGraph(graph)) throw new Error(UNREADABLE)
     return graph
   }
 
@@ -687,12 +708,16 @@ export class ComfyBackend implements Backend {
     return this.#workflows.find((w) => w.capabilities && w.id === model)
   }
 
-  /** The API format `workflow` runs in: its file's, or its template's with its files named as the server lists them. */
+  /**
+   * The API format `workflow` runs in: its file's, or the one it was converted to, a template's with its files named as
+   * the server lists them.
+   */
   async #apiOf(workflow: Workflow): Promise<Graph> {
-    const { template } = workflow
-    if (!template) return this.#read(workflow.path!)
-    if (!template.graph) throw new Error(this.#lacking(workflow, this.#needs) ?? '这个模板无法转换')
-    return relocate(template.graph, { ...this.#needs?.info, ...this.#loaders }, template.renamed)
+    const { template, graph } = workflow
+    if (workflow.unsupported) throw new Error(workflow.unsupported)
+    if (!workflow.editor) return this.#read(workflow.path!)
+    if (!graph) throw new Error(this.#lacking(workflow, this.#needs) ?? '这个工作流无法转换')
+    return template ? relocate(graph, { ...this.#needs?.info, ...this.#loaders }, template.renamed) : graph
   }
 
   /**
@@ -766,6 +791,11 @@ export class ComfyBackend implements Backend {
     if (bytes !== undefined) this.#host.gpu.holding(bytes)
   }
 
+  async check(r: GenerateRequest): Promise<CheckResult> {
+    const unsupported = this.#workflowOf(r.model)?.unsupported
+    return unsupported ? { ok: false, reason: unsupported } : { ok: true }
+  }
+
   generate(r: GenerateRequest, job: JobContext): Promise<Made> {
     return this.#run(r, job, null)
   }
@@ -779,6 +809,8 @@ export class ComfyBackend implements Backend {
     if (r.kind === 'video' && !r.model.startsWith(WORKFLOW) && !r.model.startsWith(TEMPLATE))
       throw new Error('ComfyUI 的大模型只能生成图片：视频要用保存视频的工作流或模板')
     if (r.kind === 'video' && (r.duration === undefined || r.fps === undefined)) throw new Error('视频请求缺少时长或帧率')
+    const unsupported = this.#workflowOf(r.model)?.unsupported
+    if (unsupported) throw new Error(unsupported)
     this.#runs++
     try {
       return await this.#make(r, job, kept)

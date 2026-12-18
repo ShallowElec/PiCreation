@@ -156,7 +156,6 @@ describe('converting a workflow saved by ComfyUI’s editor', () => {
   })
 
   it.each<[string, Editor, ObjectInfo, string]>([
-    ['with subgraphs', { ...txt2img(), definitions: { subgraphs: [{ id: 'a' }] } }, INFO, '暂不支持带子图的工作流'],
     [
       'with a node class the server lacks',
       txt2img({ nodes: [{ id: 14, type: 'ImpactWildcardEncode', mode: 0 }] }),
@@ -167,9 +166,111 @@ describe('converting a workflow saved by ComfyUI’s editor', () => {
       'with a node whose options add widgets of their own',
       txt2img(),
       { ...INFO, EmptyLatentImage: { input: { required: { size: ['COMFY_DYNAMICCOMBO_V3', {}] } } } },
-      '暂不支持节点 EmptyLatentImage：它的参数随选项变化',
+      '不支持：用到参数随选项变化的节点 EmptyLatentImage',
+    ],
+    [
+      'with an input of a type that is no widget’s and no node’s output, saved with no socket',
+      txt2img({ nodes: [{ id: 14, type: 'ColorThenSize', mode: 0, widgets_values: ['#ff0000', 640] }] }),
+      { ...INFO, ColorThenSize: { input: { required: { color: ['COLOR', {}], size: ['INT', {}] } } } },
+      '不支持：节点 ColorThenSize 的参数 color 类型未知（COLOR）',
+    ],
+    [
+      'with a required widget that has no value saved and no default',
+      txt2img({ nodes: [{ id: 14, type: 'Caption', mode: 0, widgets_values: [] }] }),
+      { ...INFO, Caption: { input: { required: { text: ['STRING', {}] } } } },
+      '不支持：节点 Caption 的必填参数 text 没有值',
     ],
   ])('refuses a workflow %s, saying why', (_, editor, info, problem) => {
     expect(toApi(editor, info)).toEqual({ problem })
+  })
+
+  it.each<[string, Partial<Node>['inputs'], ObjectInfo[string]['output'], Record<string, unknown>]>([
+    [
+      'saved as a widget’s socket takes the first value, and the widget after it the next',
+      [{ name: 'color', type: 'COLOR', widget: { name: 'color' }, link: null }],
+      [],
+      { color: '#ff0000', size: 640 },
+    ],
+    ['of a type a node outputs takes a link, so the widget after it takes the first value', [], ['COLOR'], { size: '#ff0000' }],
+  ])('names the widget values of a node whose input of a type not listed as a widget’s is %s', (_, inputs, output, expected) => {
+    const info: ObjectInfo = {
+      ...INFO,
+      ColorThenSize: { input: { required: { color: ['COLOR', {}], size: ['INT', {}] } } },
+      ColorSource: { output },
+    }
+    const graph = toApi(txt2img({ nodes: [{ id: 14, type: 'ColorThenSize', mode: 0, inputs, widgets_values: ['#ff0000', 640] }] }), info)
+    expect(graph).toHaveProperty(['14', 'inputs'], expected)
+  })
+
+  it('sends a required widget the page draws itself, as the node needs its value', () => {
+    const info: ObjectInfo = {
+      ...INFO,
+      Painter: { input: { required: { mask: ['STRING', { widgetType: 'PAINTER' }], width: ['INT', {}], height: ['INT', {}] } } },
+    }
+    const graph = toApi(txt2img({ nodes: [{ id: 14, type: 'Painter', mode: 0, widgets_values: ['painter/mask.png', 768, 512] }] }), info)
+    expect(graph).toHaveProperty(['14', 'inputs'], { mask: 'painter/mask.png', width: 768, height: 512 })
+  })
+
+  it('refuses a node only the editor’s page understands, by name, when the server has its pack', () => {
+    // The pack's other nodes are on the server, so it is loaded and the node is one of its page's.
+    const info: ObjectInfo = { ...INFO, 'Prompts Everywhere': { python_module: 'custom_nodes.cg-use-everywhere' } }
+    const editor = txt2img({ nodes: [{ id: 14, type: 'Anything Everywhere', mode: 0, properties: { cnr_id: 'cg-use-everywhere' } }] })
+    expect(toApi(editor, info)).toEqual({ problem: '不支持：用到只在 ComfyUI 网页里起作用的节点 Anything Everywhere' })
+  })
+})
+
+/**
+ * Templates of Comfy-Org/workflow_templates (MIT), each with the API workflow the pinned ComfyUI's page exported for
+ * it with 导出（API）: ComfyUI v0.45.0 with frontend 1.58.5 (test/fixtures/editor/provenance.json).
+ */
+describe('converting a workflow with subgraphs', () => {
+  const editor = <T>(name: string) => fixture<T>(`editor/${name}`)
+  const SUBGRAPH_INFO = editor<ObjectInfo>('object_info')
+  const turbo = () => editor<Editor>('image_z_image_turbo')
+  const converted = (workflow: Editor) => {
+    const graph = toApi(workflow, SUBGRAPH_INFO)
+    if ('problem' in graph) throw new Error(String(graph.problem))
+    return graph
+  }
+  /** The z-image template's subgraph, whose nodes are changed in place. */
+  const inner = (workflow: Editor) => workflow.definitions!.subgraphs![0]!.nodes!
+
+  it.each(['image_z_image_turbo', 'video_wan2_2_14B_i2v', 'template_qwen_multiangle.app', 'image_netayume_lumina_t2i'])(
+    'gives for %s what ComfyUI’s export gives',
+    (name) => {
+      const exported = editor<Record<string, { class_type: string; inputs: Record<string, unknown> }>>(`${name}.api`)
+      const expected = Object.fromEntries(Object.entries(exported).map(([id, { class_type, inputs }]) => [id, { class_type, inputs }]))
+      expect(converted(editor<Editor>(name))).toEqual(expected)
+    },
+  )
+
+  it('hands on the input of a bypassed node inside a subgraph', () => {
+    const workflow = turbo()
+    inner(workflow).find((n) => n.id === 11)!.mode = 4
+    const graph = converted(workflow)
+    expect(graph['57:3']!.inputs['model']).toEqual(['57:28', 0])
+    expect(graph['57:11']).toBeUndefined()
+  })
+
+  it('runs none of the nodes of a muted subgraph node', () => {
+    const workflow = turbo()
+    workflow.nodes.find((n) => n.id === 57)!.mode = 2
+    expect(converted(workflow)).toEqual({ '9': { class_type: 'SaveImage', inputs: { filename_prefix: 'z-image-turbo' } } })
+  })
+
+  it('gives a widget inside a subgraph the value the subgraph node saved for its input', () => {
+    const workflow = turbo()
+    const values = ['a red fox', 768, 512, 42, 4, 'z.safetensors', 'qwen.safetensors', 'ae.safetensors']
+    workflow.nodes.find((n) => n.id === 57)!.widgets_values = values
+    const graph = converted(workflow)
+    expect(graph['57:27']!.inputs['text']).toBe('a red fox')
+    expect(graph['57:13']!.inputs).toMatchObject({ width: 768, height: 512 })
+    expect(graph['57:3']!.inputs).toMatchObject({ seed: 42, steps: 4 })
+  })
+
+  it('refuses a subgraph node whose saved values do not match the inputs that feed widgets, rather than guess whose is whose', () => {
+    const workflow = turbo()
+    workflow.nodes.find((n) => n.id === 57)!.widgets_values = ['a red fox']
+    expect(toApi(workflow, SUBGRAPH_INFO)).toEqual({ problem: '不支持：子图 Text to Image (Z-Image-Turbo) 保存的参数和它的输入对不上' })
   })
 })
