@@ -34,6 +34,15 @@ const importedSchema = z.union([
   z.object({ name, recipe: z.unknown(), seed: z.number().optional() }),
 ])
 
+/**
+ * The model an importer's answer names in its settings, as its plugin lists it; undefined for an answer that names none.
+ * Throws for an answer that is not well formed.
+ */
+export function importedModel(answer: unknown): string | undefined {
+  const found = importedSchema.parse(answer)
+  return 'settings' in found ? found.settings.model?.id : undefined
+}
+
 const within = (v: number | undefined, min: number, max: number, whole = false) =>
   v === undefined ? undefined : Math.min(max, Math.max(min, whole ? Math.round(v) : v))
 

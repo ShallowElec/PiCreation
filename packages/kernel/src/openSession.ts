@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { OWNER } from './auth'
+import { bringsSource } from './carried'
 import { gpuRunner } from './gpu/fixes'
 import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
@@ -112,7 +113,11 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
           ),
     },
     {
-      update: (update) => emit('update', update),
+      update: (update) => {
+        emit('update', update)
+        // A card pasted, or brought back by an undo, may carry a model a backend here lacks.
+        if (update.broadcast.changes.some(bringsSource)) void parts.carried.ensure()
+      },
       runs: (runs) => {
         for (const r of runs) {
           // A run the app was closed on did not fail.

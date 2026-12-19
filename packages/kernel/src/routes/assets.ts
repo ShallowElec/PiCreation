@@ -26,6 +26,7 @@ export function assetsRoutes({
   settings,
   shares,
   formats,
+  carried,
   library,
   projects,
   logs,
@@ -51,6 +52,8 @@ export function assetsRoutes({
       const here = { info: backend, current: (id: string) => backends.current('model', id) }
       const found = await embeddedRecipe(formats, path, type, asset, base, here)
       if (!found) return { width, height, recipe: null }
+      // Brought in again, a model removed before is the person's again, wherever a project carries it.
+      if (found.recipe.source) await carried.restore(found.recipe.source.model)
       return { width, height, ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
     },
     async jsonRecipe(name, text, ctx) {
@@ -60,7 +63,10 @@ export function assetsRoutes({
       const found = await textRecipe(formats, text, name, 'application/json', sourceId(text), base, here)
       if (!found) return null
       // Kept only once a recipe names it, so a file no importer took leaves nothing behind.
-      if (found.recipe.source) await current().project.putSource(text)
+      if (found.recipe.source) {
+        await current().project.putSource(text)
+        await carried.restore(found.recipe.source.model)
+      }
       return { ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
     },
     async adoptAssets(assets, ctx) {

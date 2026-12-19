@@ -3,6 +3,7 @@ import type { DownloadRequest } from '@picreation/plugin-api'
 import type { Ask } from './ask'
 import type { Principals } from './auth'
 import type { Backends } from './backend'
+import type { Carried } from './carried'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
@@ -95,6 +96,8 @@ export interface KernelParts {
   steps: EditSteps
   /** Writes recipes into picture files through the plugins' exporters, and reads them through their importers. */
   formats: ImageFormats
+  /** The models the open project carries the file of, read again where they run, and those removed from a library. */
+  carried: Carried
   /** What each node type holds; every session checks its writes against it. */
   nodeTypes: NodeTypes
   /** Who holds a token, and what it may do. */

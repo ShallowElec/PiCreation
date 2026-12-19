@@ -17,6 +17,7 @@ import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { accountOf, actorOf, namedAccount, OWNER, Principals } from './auth'
 import { Backends } from './backend'
+import { Carried } from './carried'
 import { Clients } from './clients'
 import { codec } from './codec'
 import { Components } from './components'
@@ -575,6 +576,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       renameDefaultModel()
       // A download that finished shows here once the library has its file and a backend offers it.
       session?.fillRefs(info, library.list())
+      // A backend that now says what it offers may lack a model the open project carries the file of.
+      void carried.ensure()
     },
     requests,
     health,
@@ -732,6 +735,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     invoke: (plugin, target, method, args) => plugins.invoke(plugin, target, method, args),
     warn: (message) => logs.add('kernel', 'warn', message),
     requests,
+  })
+  const carried = new Carried(join(dataDir, 'carried.json'), {
+    open: () => {
+      const open = session
+      return open && { document: open.bus.document, assetPath: (asset) => open.project.assetPath(asset) }
+    },
+    backendsOf: (plugin) => contributions.list('backends', { enabled: true }).flatMap((b) => (b.plugin === plugin ? [b.id] : [])),
+    lists: (backend, model) => backends.reported(backend)?.models.some((m) => m.id === model),
+    formats,
+    warn: (message) => logs.add('kernel', 'warn', message),
   })
   const processes = new ProcessSupervisor({
     log: (source, level, message) => logs.add(source, level, message),
@@ -1170,6 +1183,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
     opened.renameModels()
     opened.fillRefs(backends.info(OWNER), library.list())
+    void carried.ensure()
     await other?.close()
     if (unlock) await before?.unlock()
     await projects.opened(dir, account)
@@ -1249,6 +1263,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     contributions,
     steps,
     formats,
+    carried,
     nodeTypes,
     asks,
     views,
@@ -1568,6 +1583,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await shares.load()
   await principals.load()
   await prefs.load()
+  await carried.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
   notice = await plugins.loadSecrets()
   const { projects: folder, lastProject: last } = persons.get(OWNER)

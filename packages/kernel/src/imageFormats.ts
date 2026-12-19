@@ -69,10 +69,15 @@ export class ImageFormats {
    * What `use` makes of the first answer it takes from the importers for `mime`, asked in their order, with the id of
    * the plugin that answered, and the `name` that plugin gives the importer; null when none has one. `use` throws for
    * an answer that is not well formed. An importer that fails or answers so is passed over, since a picture without its
-   * recipe still imports; the log says why.
+   * recipe still imports; the log says why. With `plugin`, only that plugin's importers are asked.
    */
-  read<T>(file: string, mime: string, use: (found: unknown, plugin: string) => T | null): Promise<{ value: T; by: string } | null> {
-    return this.#first(mime, use, (_, ask) => ask(file))
+  read<T>(
+    file: string,
+    mime: string,
+    use: (found: unknown, plugin: string) => T | null,
+    plugin?: string,
+  ): Promise<{ value: T; by: string } | null> {
+    return this.#first(mime, use, (_, ask) => ask(file), plugin)
   }
 
   /**
@@ -84,32 +89,42 @@ export class ImageFormats {
     name: string,
     mime: string,
     use: (found: unknown, plugin: string) => T | null,
+    plugin?: string,
   ): Promise<{ value: T; by: string } | null> {
     const named = fileName(name)
     const root = resolve(this.#d.requests.root)
     // What a page names is never written outside the call's folder, should fileName ever let a folder through.
     if (dirname(resolve(root, named)) !== root) throw new KernelError('invalid', `not a file name: ${JSON.stringify(name)}`)
-    return this.#first(mime, use, async (plugin, ask) => {
-      const dir = await this.#d.requests.folder(plugin, 'import')
-      try {
-        const file = join(dir, named)
-        await writeFile(file, text)
-        return await ask(file)
-      } finally {
-        await rm(dir, { recursive: true, force: true })
-      }
-    })
+    return this.#first(
+      mime,
+      use,
+      async (plugin, ask) => {
+        const dir = await this.#d.requests.folder(plugin, 'import')
+        try {
+          const file = join(dir, named)
+          await writeFile(file, text)
+          return await ask(file)
+        } finally {
+          await rm(dir, { recursive: true, force: true })
+        }
+      },
+      plugin,
+    )
   }
 
-  /** `read`'s turn through the importers, each asked to read the file `reading` gives it with `ask`. */
+  /**
+   * `read`'s turn through the importers, of plugin `of` alone when given, each asked to read the file `reading` gives it
+   * with `ask`.
+   */
   async #first<T>(
     mime: string,
     use: (found: unknown, plugin: string) => T | null,
     reading: (plugin: string, ask: (file: string) => Promise<unknown>) => Promise<unknown>,
+    of?: string,
   ): Promise<{ value: T; by: string } | null> {
     const importers = this.#d.contributions
       .list('importers', { enabled: true })
-      .filter((i) => i.data.mime.includes(mime))
+      .filter((i) => i.data.mime.includes(mime) && (of === undefined || i.plugin === of))
       .sort((a, b) => (a.data.order ?? Infinity) - (b.data.order ?? Infinity) || 0)
     for (const importer of importers) {
       try {
