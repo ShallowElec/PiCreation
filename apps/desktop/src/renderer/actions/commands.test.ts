@@ -9,7 +9,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { connect, latestPrompt, setRecipe, setSteps, tidy } from './commands'
+import { connect, latestPrompt, paste, setRecipe, setSteps, tidy } from './commands'
 import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -196,4 +196,30 @@ it('a tidy of a board already tidy moves nothing and says so', async () => {
   const store = new Store(session as unknown as Session, { state: 'idle' })
   await tidy(store, 'canvas')
   expect({ sent: execute.mock.calls.length, said: vi.mocked(toast).mock.calls }).toEqual({ sent: 0, said: [['已经整齐']] })
+})
+
+it.each([
+  ['only its workflow file is', ['json'], []],
+  ['its picture and its workflow file are', ['png', 'json'], [['有 1 张图在原来的项目里找不到了，粘贴过来会是空的']]],
+])('pasting a card when %s in no project warns of the missing pictures alone', async (_, missing, said) => {
+  const file = (ext: string) => `${'a'.repeat(64)}.${ext}`
+  vi.spyOn(api, 'adoptAssets').mockResolvedValue(missing.map(file))
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['q'] }, rev: 1 })
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  store.set({ contributions: { entries: [] }, backend: { models: [], backends: [] } as unknown as BackendInfo })
+  const params = picture('灯塔').params as ImageParams
+  const card = {
+    ...params,
+    recipe: { ...params.recipe!, source: { model: 'workflow:a', plugin: 'flows', asset: file('json') } },
+    results: [{ asset: file('png'), width: 64, height: 64 }],
+  }
+  await paste(
+    store,
+    { kind: 'picreation/pictures', nodes: [{ key: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: card }], edges: [] },
+    {
+      x: 0,
+      y: 0,
+    },
+  )
+  expect(vi.mocked(toast).mock.calls).toEqual(said)
 })

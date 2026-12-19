@@ -10,6 +10,17 @@ import { call, type CallTable } from '../rpc'
 /** A batch of a project's trash of unused files: `<yyyymmddHHMMss>` in UTC, with `-<n>` when two were made in one second. */
 export const UNUSED_BATCH = /^(\d{14})(?:-\d+)?$/
 
+/** The most bytes of a workflow's JSON a project keeps (`Recipe.source`): as much as an importer inflates from a picture. */
+export const SOURCE_BYTES = 16 * 1024 * 1024
+/** Said when a workflow's JSON is over `SOURCE_BYTES`. */
+export const SOURCE_TOO_LARGE = '无法导入：工作流文件超过 16 MB'
+
+// Characters are counted first, as no text over the limit in them is under it in bytes, so no long text is encoded.
+const sourceText = z
+  .string()
+  .max(SOURCE_BYTES, { abort: true, error: SOURCE_TOO_LARGE })
+  .refine((text) => new TextEncoder().encode(text).length <= SOURCE_BYTES, SOURCE_TOO_LARGE)
+
 export const assetsCalls = {
   /**
    * Fetches the picture at an http or https address on the kernel's machine and stores it like `importImage`; refuses
@@ -21,9 +32,10 @@ export const assetsCalls = {
   /**
    * The recipe a JSON file brought in without a picture carries, such as a workflow, read by the importers for
    * `application/json` from its text under the name `name` it came with; null when none reads one. Its importer may
-   * keep the file, as a workflow becomes a model of its plugin's, hence an edit.
+   * keep the file, as a workflow becomes a model of its plugin's, and the project then keeps it too, as the recipe's
+   * `source`; hence an edit. Refused over `SOURCE_BYTES`.
    */
-  jsonRecipe: call('edit', z.string().max(1000), z.string()).returns<FoundRecipe | null>(),
+  jsonRecipe: call('edit', z.string().max(1000), sourceText).returns<FoundRecipe | null>(),
   /**
    * Copies the pictures of `assets` this project lacks from another of the caller's projects, as when they are pasted
    * from one; returns the ids found in none.

@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { referencedAssets, type AssetFile } from './assetUsage'
-import { UNUSED_BATCH } from './shared/calls/assets'
+import { SOURCE_BYTES, SOURCE_TOO_LARGE, UNUSED_BATCH } from './shared/calls/assets'
 import { ASSET_ID } from './shared/image'
 import { KernelError } from './shared/rpc'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
@@ -48,6 +48,25 @@ const fileSchema = z.object({
 /** A project file brought up to the current format and checked; throws for a damaged one or one of a newer format. */
 export const parseProjectFile = (raw: RawProject) => fileSchema.parse(migrate(raw))
 
+/** Whether `text` is JSON for an object, not for a list, a string or a number. */
+function isObject(text: string): boolean {
+  try {
+    const value: unknown = JSON.parse(text)
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Why `text` cannot be kept as a workflow's JSON a recipe came from (`Recipe.source`), or null when it can: it is over
+ * `SOURCE_BYTES`, or not a JSON object, which no workflow is. Whatever stores one checks it, a dropped file or a pack's.
+ */
+export function sourceProblem(text: string): string | null {
+  if (Buffer.byteLength(text) > SOURCE_BYTES) return SOURCE_TOO_LARGE
+  return isObject(text) ? null : '无法导入：工作流文件不是 JSON 对象'
+}
+
 /** The image format from the file's first bytes; anything else is not accepted as a picture. */
 function extension(bytes: Uint8Array): string | null {
   const starts = (...sig: number[]) => sig.every((b, i) => bytes[i] === b)
@@ -67,6 +86,9 @@ function mediaExtension(bytes: Uint8Array): string | null {
   if (at(0, 'ID3') || (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0)) return 'mp3'
   return extension(bytes)
 }
+
+/** The asset id a workflow's JSON `text` is kept under (`Project.putSource`): the SHA-256 of its UTF-8 bytes. */
+export const sourceId = (text: string): string => `${createHash('sha256').update(text).digest('hex')}.json`
 
 /**
  * Writes through a temporary file, so a crash mid-write leaves the old file whole. The temporary name is unique, so two
@@ -236,6 +258,19 @@ export class Project {
     const id = `${createHash('sha256').update(bytes).digest('hex')}.${ext}`
     const path = join(this.dir, ASSETS, id)
     if (!(await exists(path))) await writeAtomic(path, bytes)
+    return id
+  }
+
+  /**
+   * Stores a workflow's JSON a recipe came from (`Recipe.source`) as it came, and returns its asset id; refuses text
+   * `sourceProblem` finds fault with.
+   */
+  async putSource(text: string): Promise<string> {
+    const problem = sourceProblem(text)
+    if (problem) throw new KernelError('invalid', problem)
+    const id = sourceId(text)
+    const path = join(this.dir, ASSETS, id)
+    if (!(await exists(path))) await writeAtomic(path, text)
     return id
   }
 

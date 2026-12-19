@@ -108,6 +108,17 @@ export const modelRefSchema = z.object({
 }) satisfies z.ZodType<ModelRef>
 export type RecipeRef = z.infer<typeof modelRefSchema>
 
+/**
+ * A picture, video or sound in the project's assets/ folder: the SHA-256 of its bytes and its format. What a card shows,
+ * takes as an input or hands out, as on a share link, is one of these and never another file of the folder.
+ */
+export const MEDIA_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3)$/
+/**
+ * Any file in the project's assets/ folder: a `MEDIA_ID`, or a workflow's JSON a recipe came from (`Recipe.source`).
+ * Checked here too, so an id from a damaged project file can never become a path outside that folder.
+ */
+export const ASSET_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3|json)$/
+
 export const recipeSchema = z.object({
   /** What a run makes. Recipes from before videos read as pictures. */
   output: z.enum(mediaKinds).default('image'),
@@ -161,6 +172,12 @@ export const recipeSchema = z.object({
    * was set for, by plugin id and field id: a value whose field that model has since dropped is named by it (modelFields.ts).
    */
   modelFields: z.record(z.string(), z.record(z.string(), z.object({ model: z.string(), title: z.string() }))).optional(),
+  /**
+   * The file the recipe's model came from, kept while the recipe keeps the model an importer named for it: a dropped
+   * workflow's JSON or the picture that carried one, by asset, with the model and the plugin whose importer read it. The
+   * project holds the file, so the model can be read from it again wherever the project goes.
+   */
+  source: z.object({ model: z.string(), plugin: z.string(), asset: z.string().regex(ASSET_ID) }).optional(),
 })
 export type Recipe = z.infer<typeof recipeSchema>
 
@@ -192,6 +209,7 @@ export const RECIPE_TITLES = {
   refs: '缺少的模型',
   plugins: '插件参数',
   modelFields: '模型参数',
+  source: { title: '来源文件', fields: { model: '模型', plugin: '插件', asset: '文件' } },
 } satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
 
 /**
@@ -244,11 +262,6 @@ export function fitBlocker(catalog: Offering, recipe: Recipe): string | null {
   return unfitWords.lora(offersFor(catalog, model.id).loras.find((c) => c.id === dropped.id)?.name ?? dropped.id)
 }
 
-/**
- * A picture in the project's assets/ folder: the SHA-256 of its bytes and its format. Checked here too, so an id from a
- * damaged project file can never become a path outside that folder.
- */
-export const ASSET_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3)$/
 /** The media type of an asset, by the extension its id ends in. */
 export const ASSET_TYPES = {
   '.png': 'image/png',
@@ -258,10 +271,11 @@ export const ASSET_TYPES = {
   '.webm': 'video/webm',
   '.wav': 'audio/wav',
   '.mp3': 'audio/mpeg',
+  '.json': 'application/json',
 } as const
 /** Whether an asset is a still picture, by its file type. */
 export const isPictureAsset = (asset: string): boolean => /\.(png|jpg|webp)$/.test(asset)
-const asset = z.string().regex(ASSET_ID)
+const asset = z.string().regex(MEDIA_ID)
 
 export const inputSchema = z.object({ role: z.enum(roles), node: z.string(), asset })
 export type Input = z.infer<typeof inputSchema>

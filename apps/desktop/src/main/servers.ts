@@ -16,7 +16,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { session, type Session } from 'electron'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
-import { ASSET_ID } from '@picreation/kernel/shared/image'
+import { MEDIA_ID } from '@picreation/kernel/shared/image'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import type { TokenRequest } from '@picreation/kernel/shared/admin'
 import { SHELL_HEADER, type AgentMcp, type AgentTokenInfo } from '@picreation/kernel/shared/gateway'
@@ -421,7 +421,7 @@ export class Servers {
   /** Fetches picture `path` of server `entry` to a file named `name`, for `fetched` to drag out. */
   async prefetch(entry: ServerEntry, path: string, name: string): Promise<void> {
     const asset = PICTURE.exec(path)?.[1]
-    if (!asset || !ASSET_ID.test(asset)) throw new Error('expected a picture of a project')
+    if (!asset || !MEDIA_ID.test(asset)) throw new Error('expected a picture of a project')
     const res = await this.#fetch(entry, path)
     if (!res.ok) throw new Error(`服务器出错（状态码 ${res.status}）`)
     // A dropped file keeps the name it is dragged with, and an asset's own name is the hash of its bytes; pictures share

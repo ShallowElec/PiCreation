@@ -38,6 +38,11 @@ describe('the files a copied picture brings along', () => {
       },
       [file('6', 'mp4'), file('7'), file('8', 'mp4'), file('9')],
     ],
+    [
+      'the workflow file its recipe came from',
+      { recipe: { source: { model: 'workflow:b', plugin: 'flows', asset: file('b', 'json') } } },
+      [file('b', 'json')],
+    ],
   ])('include %s', (_, params, files) => {
     expect(assetsOf(copied(params)).sort()).toEqual(files.sort())
   })

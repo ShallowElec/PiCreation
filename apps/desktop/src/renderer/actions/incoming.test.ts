@@ -1,4 +1,5 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import { SOURCE_BYTES } from '@picreation/kernel/shared/calls/assets'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -42,4 +43,13 @@ it('a dropped file no importer reads adds nothing and says so', async () => {
 
   expect(await importPictures(page(), dropped('{"notes":[]}'), { at: { x: 0, y: 0 } })).toEqual([])
   expect({ sent: execute.mock.calls, said: vi.mocked(toast).mock.calls }).toEqual({ sent: [], said: [['不是 ComfyUI 工作流']] })
+})
+
+it('a workflow file over 16 MB adds nothing and says it is too large, without sending it', async () => {
+  const read = vi.spyOn(api, 'jsonRecipe')
+  const [source] = dropped('{"kind":"fake-workflow"}')
+  Object.defineProperty(source!.file, 'size', { value: SOURCE_BYTES + 1 })
+
+  expect(await importPictures(page(), [source!], { at: { x: 0, y: 0 } })).toEqual([])
+  expect({ sent: read.mock.calls, said: vi.mocked(toast).mock.calls }).toEqual({ sent: [], said: [['无法导入：工作流文件超过 16 MB']] })
 })

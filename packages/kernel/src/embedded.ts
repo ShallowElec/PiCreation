@@ -76,13 +76,14 @@ export interface Listed {
 }
 
 /**
- * The recipe an importer's answer gives, read by plugin `plugin`, built on `base` with what the backends `here` list;
- * null for PiCreation's own recipe that this version cannot read, so the next importer can read the same picture's
- * `parameters` instead. A model the settings name that its backend does not list goes by the refs, unless the file is
- * `alone`, with no picture, named so without its type: it stays the recipe's then, for what it lacks to show until its
- * backend lists it, under the name the importer gives, else the file's.
+ * The recipe an importer's answer gives, read by plugin `plugin` from the file the project keeps as `asset`, built on
+ * `base` with what the backends `here` list; null for PiCreation's own recipe that this version cannot read, so the next
+ * importer can read the same picture's `parameters` instead. A model the settings name that its backend does not list
+ * goes by the refs, unless the file is `alone`, with no picture, named so without its type: it stays the recipe's then,
+ * for what it lacks to show until its backend lists it, under the name the importer gives, else the file's. A recipe
+ * that keeps the model names the file as its `source`, which that model can be read from again.
  */
-function fromAnswer(base: Recipe, here: Listed, alone?: string) {
+function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
   return (answer: unknown, plugin: string): Omit<FoundRecipe, 'importer'> | null => {
     const found = importedSchema.parse(answer)
     const named = found.name === undefined ? {} : { name: found.name }
@@ -98,7 +99,9 @@ function fromAnswer(base: Recipe, here: Listed, alone?: string) {
       const unlisted = kept && alone !== undefined ? [kept, ...others] : found.refs
       const refs = listed === undefined ? unlisted : others
       const on = listed === undefined ? base : { ...base, model: listed }
-      const recipe = recipeFromFields(found.settings, refs, on, offersFor(here.info, on.model))
+      const made = recipeFromFields(found.settings, refs, on, offersFor(here.info, on.model))
+      const keeps = model && (listed !== undefined || alone !== undefined)
+      const recipe = keeps ? { ...made, source: { model: model.id, plugin, asset } } : made
       return { recipe: plugins ? { ...recipe, plugins: { ...recipe.plugins, [plugin]: plugins } } : recipe, ...named }
     }
     const own = recipeSchema.safeParse(found.recipe)
@@ -108,30 +111,36 @@ function fromAnswer(base: Recipe, here: Listed, alone?: string) {
   }
 }
 
-/** The recipe the picture in `file`, of type `mime`, carries (`fromAnswer`); null when no importer finds one. */
+/**
+ * The recipe the picture in `file`, of type `mime`, the project keeps as `asset`, carries (`fromAnswer`); null when no
+ * importer finds one.
+ */
 export async function embeddedRecipe(
   formats: Pick<ImageFormats, 'read'>,
   file: string,
   mime: string,
+  asset: string,
   base: Recipe,
   here: Listed,
 ): Promise<FoundRecipe | null> {
-  const read = await formats.read(file, mime, fromAnswer(base, here))
+  const read = await formats.read(file, mime, fromAnswer(base, here, asset))
   return read && { importer: read.by, ...read.value }
 }
 
 /**
  * The recipe `text`, a file of type `mime` brought in without a picture and named `name`, carries, such as a workflow
- * (`fromAnswer`, `alone`); null when no importer finds one.
+ * (`fromAnswer`, `alone`), as the project would keep it as `asset`; null when no importer finds one.
  */
 export async function textRecipe(
   formats: Pick<ImageFormats, 'readText'>,
   text: string,
   name: string,
   mime: string,
+  asset: string,
   base: Recipe,
   here: Listed,
 ): Promise<FoundRecipe | null> {
-  const read = await formats.readText(text, name, mime, fromAnswer(base, here, name.replace(/^[\s\S]*[\\/]/, '').replace(/\.[^.]+$/, '')))
+  const stem = name.replace(/^[\s\S]*[\\/]/, '').replace(/\.[^.]+$/, '')
+  const read = await formats.readText(text, name, mime, fromAnswer(base, here, asset, stem))
   return read && { importer: read.by, ...read.value }
 }

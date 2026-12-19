@@ -12,6 +12,7 @@ import { FORMAT } from './formats'
 import { serve } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { RequestFolders } from './requestFolders'
+import { SOURCE_BYTES } from './shared/calls/assets'
 import type { BackendInfo, ImportReport } from './shared/api'
 import { ROLES, type Principal } from './shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, readImage, type ImageParams, type Recipe } from './shared/image'
@@ -83,10 +84,12 @@ async function bundleOf(entries: { name: string; data: Uint8Array | string }[]):
   return path
 }
 
-/** The entries of a small, valid bundle of one picture, with `change` applied. */
-function entries(change: { manifest?: object; project?: object; asset?: Uint8Array; bytes?: number; extra?: string } = {}) {
-  const bytes = png(1)
-  const asset = `${sha(bytes)}.png`
+/** The entries of a small, valid bundle of one picture, or of the workflow's JSON `source`, with `change` applied. */
+function entries(
+  change: { manifest?: object; project?: object; asset?: Uint8Array; bytes?: number; extra?: string; source?: string } = {},
+) {
+  const bytes = change.source === undefined ? png(1) : Buffer.from(change.source)
+  const asset = `${sha(bytes)}.${change.source === undefined ? 'png' : 'json'}`
   const document = { nodes: {}, edges: {} }
   const manifest = {
     bundle: 1,
@@ -189,6 +192,12 @@ describe('a project bundle', () => {
     ['an asset whose bytes are not the hash of its name', () => bundleOf(entries({ asset: png(2) })), /内容和名字对不上/],
     ['an asset whose size is not the one listed', () => bundleOf(entries({ bytes: 1 })), /大小和清单上的不一样/],
     ['a project of a newer format', () => bundleOf(entries({ project: { version: FORMAT + 1 } })), /更新应用后再打开/],
+    ['a workflow file that is no JSON object', () => bundleOf(entries({ source: '["节点"]' })), /不是 JSON 对象/],
+    [
+      'a workflow file over 16 MiB',
+      () => bundleOf(entries({ source: JSON.stringify({ prompt: 'x'.repeat(SOURCE_BYTES) }) })),
+      /超过 16 MB/,
+    ],
     [
       'bytes that are no zip',
       async () => {

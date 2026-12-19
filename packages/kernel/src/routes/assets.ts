@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { AssetFile } from '../assetUsage'
 import { accountOf } from '../auth'
@@ -6,7 +7,7 @@ import { fetchPicture } from '../fetchPicture'
 import { jailed } from '../jail'
 import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
-import { Project } from '../project'
+import { Project, sourceId } from '../project'
 import type { assetsCalls } from '../shared/calls/assets'
 import { defaultRecipe } from '../shared/image'
 import { applyRefs } from '../shared/refs'
@@ -47,7 +48,8 @@ export function assetsRoutes({
       const fit = (v: number) => Math.min(4096, Math.max(64, v))
       const base = { ...defaultRecipe(settings(accountOf(ctx.principal)), backend), width: fit(width), height: fit(height) }
       const type = PICTURE_TYPES[asset.split('.').pop() ?? ''] ?? ''
-      const found = await embeddedRecipe(formats, path, type, base, { info: backend, current: (id) => backends.current('model', id) })
+      const here = { info: backend, current: (id: string) => backends.current('model', id) }
+      const found = await embeddedRecipe(formats, path, type, asset, base, here)
       if (!found) return { width, height, recipe: null }
       return { width, height, ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
     },
@@ -55,8 +57,11 @@ export function assetsRoutes({
       const backend = backends.info(accountOf(ctx.principal))
       const base = defaultRecipe(settings(accountOf(ctx.principal)), backend)
       const here = { info: backend, current: (id: string) => backends.current('model', id) }
-      const found = await textRecipe(formats, text, name, 'application/json', base, here)
-      return found && { ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
+      const found = await textRecipe(formats, text, name, 'application/json', sourceId(text), base, here)
+      if (!found) return null
+      // Kept only once a recipe names it, so a file no importer took leaves nothing behind.
+      if (found.recipe.source) await current().project.putSource(text)
+      return { ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
     },
     async adoptAssets(assets, ctx) {
       const s = current()
@@ -67,7 +72,10 @@ export function assetsRoutes({
       /** Whether `file` is asset `id`, copied into the open project; one a link leads outside the person's folders is not. */
       const adopt = async (file: string, id: string) => {
         try {
-          return (await s.project.putFile(await jailed(ctx.principal, file, true))) === id
+          const at = await jailed(ctx.principal, file, true)
+          // A workflow's JSON has no first bytes that tell its type, as a picture's do, so it is checked as one instead.
+          const put = id.endsWith('.json') ? s.project.putSource(await readFile(at, 'utf8')) : s.project.putFile(at)
+          return (await put) === id
         } catch (error) {
           // Another project may hold a good copy; the id is missing only when none does.
           warn(`could not take ${file} for a pasted picture: ${messageOf(error)}`)

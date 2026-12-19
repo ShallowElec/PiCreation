@@ -3,6 +3,7 @@ import type { Actor, Outcome, Undone } from '@picreation/core'
 import {
   cardRects,
   connectBlocker,
+  MEDIA_ID,
   nameFromPrompt,
   OUT,
   readImage,
@@ -276,7 +277,9 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
     return null
   })
   if (missing === null) return []
-  if (missing.length) toast(`有 ${missing.length} 张图在原来的项目里找不到了，粘贴过来会是空的`)
+  // A missing workflow file leaves every picture whole: the card then lacks its model, as an imported recipe may.
+  const pictures = missing.filter((id) => MEDIA_ID.test(id)).length
+  if (pictures) toast(`有 ${pictures} 张图在原来的项目里找不到了，粘贴过来会是空的`)
   const nodes = namedHere(
     placed(copied, at, cardRects(store.state.doc), view),
     store.state.backend,

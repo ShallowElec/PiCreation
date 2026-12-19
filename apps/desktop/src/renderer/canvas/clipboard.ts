@@ -107,7 +107,10 @@ export function placed(copied: Copied, at: Point, others: Rect[], view?: Rect): 
   return copied.nodes.map((n) => ({ ...n, position: { x: n.position.x + dx, y: n.position.y + dy } }))
 }
 
-/** Every picture file the copied pictures refer to, so they can be brought over from another project. */
+/**
+ * Every file the copied pictures refer to, so they can be brought over from another project: their pictures and the
+ * workflow file a recipe's model came from.
+ */
 export function assetsOf(copied: Copied): string[] {
   const found = new Set<string>()
   // A video's poster is a file of its own beside the video.
@@ -116,8 +119,12 @@ export function assetsOf(copied: Copied): string[] {
     for (const v of [m.asset, m.poster]) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   for (const n of copied.nodes) {
-    const results = (n.params as { results?: { asset?: unknown; poster?: unknown }[] }).results ?? []
+    const { results = [], recipe } = n.params as {
+      results?: { asset?: unknown; poster?: unknown }[]
+      recipe?: { source?: { asset?: unknown } } | null
+    }
     for (const r of results) add(r)
+    if (recipe?.source) add(recipe.source)
     // Edit steps keep files of their own: each step's output and every variant its run made, which can be chosen as the
     // output later, and those their settings name, such as a painted mask.
     const { outputs = {}, steps = [] } = n.params as {

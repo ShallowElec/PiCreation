@@ -4,6 +4,7 @@
  */
 import { IMAGE, nameFromPrompt, readImage, type ImageParams, type Role } from '@picreation/kernel/shared/image'
 import type { PictureInfo } from '@picreation/kernel/shared/api'
+import { SOURCE_BYTES, SOURCE_TOO_LARGE } from '@picreation/kernel/shared/calls/assets'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
@@ -54,9 +55,14 @@ const isJson = (source: Source): source is { file: File } =>
 
 /**
  * The card a JSON file brings: the recipe its importer reads, named as the importer says, else as the file is; null,
- * said, when no importer reads one.
+ * said, when no importer reads one or the file is too large to keep.
  */
 async function workflow(file: File): Promise<{ name: string; info: PictureInfo } | null> {
+  // Said before the file is read, since the kernel refuses it anyway.
+  if (file.size > SOURCE_BYTES) {
+    toast(SOURCE_TOO_LARGE)
+    return null
+  }
   const found = await api.jsonRecipe(file.name, await file.text())
   if (!found) {
     toast('不是 ComfyUI 工作流')

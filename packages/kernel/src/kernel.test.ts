@@ -827,6 +827,15 @@ describe('unused files', () => {
     expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(bytes))
   })
 
+  it('a pasted card brings its workflow source', async () => {
+    const text = JSON.stringify({ kind: 'fake-workflow', prompt: '灯塔', fields: {} })
+    const asset = `${createHash('sha256').update(text).digest('hex')}.json`
+    await mkdir(join(dir, 'projects', 'flows', 'assets'), { recursive: true })
+    await writeFile(join(dir, 'projects', 'flows', 'assets', asset), text)
+    expect(await kernel.adoptAssets([asset])).toEqual([])
+    expect(await readFile(kernel.assetPath(asset)!, 'utf8')).toBe(text)
+  })
+
   it('counts a pasted picture as missing when the file under its name is not it', async () => {
     const asset = `${createHash('sha256').update(png(7)).digest('hex')}.png`
     await mkdir(join(dir, 'projects', 'changed', 'assets'), { recursive: true })
