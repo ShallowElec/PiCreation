@@ -447,8 +447,6 @@ export const workerCalls = {
   backendCheck: call('run', z.string().min(1), askedRequestSchema).returns<CheckResult>(),
   /** Backend `backend`'s own form of `request`; null when it has none. */
   backendDescribe: call('run', z.string().min(1), askedRequestSchema).returns<RequestDescription | null>(),
-  /** Puts `request` into backend `backend`'s engine's own editor; the address of the page that shows it. */
-  backendEdit: call('run', z.string().min(1), askedRequestSchema).returns<{ url: string }>(),
   /**
    * Queues a download into the worker's own model library, a `DownloadRequest` its client made from a model of its
    * library (checked by the worker as a plugin's is, `into` the models only), for `account` as `jobsSubmit` names it;

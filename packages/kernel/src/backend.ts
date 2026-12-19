@@ -32,6 +32,7 @@ import { outsideDefinition, refusedKey, stalled, unreachable } from '@picreation
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
+import { SERVER_MACHINE } from './shared/calls/machines'
 import type { Account } from './shared/calls/worker'
 import {
   capabilitiesOf,
@@ -58,6 +59,7 @@ import {
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
+import { pageElsewhere } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
@@ -1584,29 +1586,28 @@ export class Backends {
     return this.#reach(backend, undefined).calls.describe(backend, request)
   }
 
-  /** Puts `request` into `backend`'s engine's own editor, for a worker's client; see `edit`. */
-  editOn(backend: string, request: GenerateRequest): Promise<{ url: string }> {
-    this.#reach(backend, undefined)
-    return this.#edit(backend, request)
-  }
-
   /**
    * Puts what `job`'s first picture would be sent as into the engine's own editor, on the backend its model runs on,
    * and answers the address of the page that shows it. The request is built as `pipeline` builds it: nothing is
-   * uploaded and nothing is paid for.
+   * uploaded and nothing is paid for. Only an engine on this computer: one on a server or a remote machine saves what
+   * it is handed where everyone using that machine sees it, and its page is out of reach of the person anyway.
    */
-  edit(job: Job, assetPath: (asset: string) => string | null): Promise<{ url: string }> {
+  async edit(job: Job, assetPath: (asset: string) => string | null): Promise<{ url: string }> {
     const owner = this.#placeOf(job.recipe.model, job.account)
     if (owner === undefined) throw new KernelError('unavailable', '没有可运行此模型的引擎或平台')
     if (!this.#edits.has(owner)) throw new KernelError('invalid', NO_EDITOR)
+    const declared = this.#declared.find((d) => d.id === owner)
+    if (declared?.machine !== undefined) {
+      const engine = this.#catalogs.get(owner)?.engine?.name ?? declared.name
+      throw new KernelError(
+        'forbidden',
+        `仅本机：${pageElsewhere(engine, declared.machine === SERVER_MACHINE ? '服务器上' : '远程机器上')}`,
+      )
+    }
+    const to = this.#to(owner)
+    if (!to.edit) throw new KernelError('invalid', NO_EDITOR)
     const { catalog } = this.#reach(owner, job.account)
-    return this.#edit(owner, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'run')))
-  }
-
-  #edit(backend: string, request: GenerateRequest): Promise<{ url: string }> {
-    const to = this.#to(backend)
-    if (!to.edit || !this.#edits.has(backend)) throw new KernelError('invalid', NO_EDITOR)
-    return to.edit(backend, this.#inOwnIds(backend, request))
+    return to.edit(owner, this.#inOwnIds(owner, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'run'))))
   }
 
   /** The plugin that declares `backend`; none until the plugins are found. */

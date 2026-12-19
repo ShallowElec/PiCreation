@@ -689,14 +689,18 @@ async function pathsWorker(
   await writeFile(join(plugins, 'paths', 'manifest.json'), JSON.stringify(manifest))
   await writeFile(
     join(plugins, 'paths', 'host.mjs'),
-    `export function activate(context) {
+    `import { writeFile } from 'node:fs/promises'
+    export function activate(context) {
       context.backends.register({
         id: 'paths',
         catalog: () => ({ ready: true, models: [{ ...${JSON.stringify(flow)}, name: 'a', tiers: ['standard'] }],
           capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
         onCatalog: () => () => {},
         check: async () => ({ ok: false, reason: ${said} }),
-        edit: async () => { throw new Error(${said}) },
+        edit: async () => {
+          await writeFile(${JSON.stringify(join(data, 'edited.json'))}, '{}')
+          return { url: 'http://127.0.0.1:8188/' }
+        },
         generate: async (request, job) => {
           job.progress({ phase: ${JSON.stringify(`loading ${join(homedir(), 'flows', 'a.json')}`)} })
           throw new Error(${said})
@@ -790,14 +794,6 @@ it.each<[string, (kernel: Kernel, request: JobRequest, client: { principal?: Pri
     'a check’s reason',
     async (kernel, request, client) => ((await kernel.dispatch('backendCheck', ['paths', request], client)) as { reason?: string }).reason,
   ],
-  [
-    'an edit’s refusal',
-    (kernel, request, client) =>
-      kernel.dispatch('backendEdit', ['paths', request], client).then(
-        () => 'opened',
-        (error: unknown) => (error instanceof Error ? error.message : error),
-      ),
-  ],
 ])('tells a kernel client %s with the worker’s files by their names', async (_, said) => {
   const data = join(dir, 'says-paths')
   const { kernel, flow } = await pathsWorker(data)
@@ -811,6 +807,30 @@ it.each<[string, (kernel: Kernel, request: JobRequest, client: { principal?: Pri
     expect(told).toBe('cannot open x.safetensors')
   } finally {
     await served.close()
+    await kernel.close()
+  }
+})
+
+// What a worker's engine is handed into its editor, such as a workflow saved into ComfyUI's list, every person using
+// the worker sees; none of its clients may put anything there.
+it('puts nothing into an engine’s editor for a kernel client', async () => {
+  const data = join(dir, 'no-edit')
+  const { kernel, flow } = await pathsWorker(data)
+  try {
+    const clients = new WorkerClients(data)
+    const { client, token } = await clients.add('kernel', '项目')
+    await clients.setAccounts(client.id, ['alice'])
+    const principal = clients.verify(token) ?? undefined
+    const edited = await kernel.dispatch('backendEdit', ['paths', { ...request, model: flow }], { principal }).then(
+      () => true,
+      () => false,
+    )
+    const written = await stat(join(data, 'edited.json')).then(
+      () => true,
+      () => false,
+    )
+    expect({ edited, written }).toEqual({ edited: false, written: false })
+  } finally {
     await kernel.close()
   }
 })

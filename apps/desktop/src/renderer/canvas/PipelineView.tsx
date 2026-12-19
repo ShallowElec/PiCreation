@@ -8,7 +8,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, PipelineInfo } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { currentInputs, outputName, placeOf, readImage, takes } from '@picreation/kernel/shared/image'
-import { placeBlocker } from '@picreation/kernel/shared/standing'
+import { pageElsewhere, placeBlocker } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { loopback } from '../chrome/LanShare'
@@ -213,7 +213,7 @@ function pageBlocked(b: BackendSummary, page: string, server: boolean): { state:
       const here = shell !== undefined || (serverShell === undefined && loopback())
       const onServer = b.machine === SERVER_MACHINE || (b.machine === undefined && server)
       const at = onServer ? '服务器上' : b.machine !== undefined ? '远程机器上' : here ? undefined : '另一台电脑上'
-      return at === undefined ? null : { state: 'localOnly', why: `${b.engine?.name ?? b.name} 在${at}运行，这台设备打不开它的页面` }
+      return at === undefined ? null : { state: 'localOnly', why: pageElsewhere(b.engine?.name ?? b.name, at) }
     }
     if (protocol === 'https:' || (!shell && !serverShell)) return null
   }

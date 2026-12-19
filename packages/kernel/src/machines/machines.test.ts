@@ -625,7 +625,8 @@ it('offers each backend of a worker on its machine and runs a picture there, inp
   expect(await listed(await ran.handed)).toBeUndefined()
 })
 
-it('puts a picture into the editor of a worker’s engine, which its machine offers as one that edits', async () => {
+// The page shows 在 ComfyUI 中打开 greyed for it, as 仅本机, from `edits`; the kernel puts nothing there either.
+it('offers a worker’s engine as one that edits, and refuses to put a picture into its editor', async () => {
   relay = await startRelay(server.port)
   const c = await client()
   const machine = await added(c)
@@ -634,7 +635,7 @@ it('puts a picture into the editor of a worker’s engine, which its machine off
     edits: true,
     engine: { page: 'http://127.0.0.1:8188/' },
   })
-  expect(await c.backends.edit(job(2), () => null)).toEqual({ url: 'http://127.0.0.1:8188/' })
+  await expect(c.backends.edit(job(2), () => null)).rejects.toThrow('仅本机：')
 })
 
 it.each([
