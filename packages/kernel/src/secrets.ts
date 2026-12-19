@@ -147,11 +147,12 @@ const VAULT_WAIT_MS = 5000
 const VAULT_RETRY_MS = 20
 
 /**
- * What the server keeps for a person at the top of their folder: their vault and its key (`personVault`) and their
- * preferences (`People`). They are the gateway's and the kernels', never the person's files, so `jailed` refuses them
- * to the person and `listFolder` leaves them out: moved or exported, the vault would take their keys with it.
+ * What the server keeps for a person at the top of their folder: their vault and its key (`personVault`), their
+ * preferences (`People`) and their copies of the files they brought models in by (`KeptSources`). They are the gateway's
+ * and the kernels', never the person's files, so `jailed` refuses them to the person and `listFolder` leaves them out:
+ * moved or exported, the vault would take their keys with it.
  */
-export const PERSON_FILES = { vault: 'vault', key: 'vault.key', prefs: 'prefs.json' } as const
+export const PERSON_FILES = { vault: 'vault', key: 'vault.key', prefs: 'prefs.json', sources: 'sources' } as const
 
 /**
  * The vault of one person on a server, in their folder `dir`: `vault/credentials.bin`, keyed by `vault.key` beside it
@@ -210,6 +211,12 @@ export function personVault(dir: string): Vault {
   }
 }
 
+/** The folder of `account` under `people`; null for an account that is not one plain folder name there. */
+export function personFolder(people: string, account: string): string | null {
+  if (!account || basename(account) !== account || account === '.' || account === '..') return null
+  return join(people, account)
+}
+
 /**
  * The vault of each account on a server, in its folder under `people` (`<people>/<account>/`, `personVault`); null for
  * an account that is not one plain folder name there, so none reaches another's folder or one outside.
@@ -217,8 +224,9 @@ export function personVault(dir: string): Vault {
 export function peopleVaults(people: string): (account: string) => Vault | null {
   const vaults = new Map<string, Vault>()
   return (account) => {
-    if (!account || basename(account) !== account || account === '.' || account === '..') return null
-    const vault = vaults.get(account) ?? personVault(join(people, account))
+    const dir = personFolder(people, account)
+    if (dir === null) return null
+    const vault = vaults.get(account) ?? personVault(dir)
     vaults.set(account, vault)
     return vault
   }

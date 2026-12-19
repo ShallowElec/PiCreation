@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { ShareInfo, ShareView } from './shared/delivery'
-import { ASSET_ID } from './shared/image'
+import { MEDIA_ID } from './shared/image'
 import { KernelError } from './shared/rpc'
 
 const recordSchema = z.object({
@@ -19,7 +19,7 @@ const recordSchema = z.object({
   title: z.string(),
   created: z.number(),
   views: z.number(),
-  pictures: z.array(z.object({ name: z.string(), asset: z.string().regex(ASSET_ID), width: z.number(), height: z.number() })),
+  pictures: z.array(z.object({ name: z.string(), asset: z.string().regex(MEDIA_ID), width: z.number(), height: z.number() })),
   /** By picture index, then by viewer id: the viewer's name, if they gave one, and when they liked it. */
   likes: z.record(z.string(), z.record(z.string(), z.object({ name: z.string().optional(), at: z.number() }))),
 })

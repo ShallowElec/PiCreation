@@ -37,6 +37,7 @@ it('hears each event of the worker started again once, after the last one’s st
     args: [],
     halt: false,
     floor: 0,
+    owner: () => undefined,
     log: (line) => {
       for (const wait of waits) if (wait.pattern.test(line)) wait.resolve()
     },

@@ -38,6 +38,16 @@ describe('the files a copied picture brings along', () => {
       },
       [file('6', 'mp4'), file('7'), file('8', 'mp4'), file('9')],
     ],
+    [
+      'the workflow file its recipe came from',
+      { recipe: { source: { model: 'workflow:b', plugin: 'flows', asset: file('b', 'json') } } },
+      [file('b', 'json')],
+    ],
+    [
+      'the workflow file a result was made with, once the card’s model changed',
+      { results: [{ asset: file('c'), made: { recipe: { source: { model: 'workflow:d', plugin: 'flows', asset: file('d', 'json') } } } }] },
+      [file('c'), file('d', 'json')],
+    ],
   ])('include %s', (_, params, files) => {
     expect(assetsOf(copied(params)).sort()).toEqual(files.sort())
   })

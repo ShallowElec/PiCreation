@@ -860,6 +860,28 @@ it('what several pictures lack is listed once, and 使用本机文件 puts it in
   })
 })
 
+it('全部重新生成 of pictures whose workflow its server’s owner declined changes no recipe, and offers 换成默认模型, which puts the default model into them', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const declined = {
+    ...offered,
+    models: [...offered.models, { ...offered.models[0], id: 'flow', name: '雨夜', approval: 'declined' }],
+  } as unknown as BackendInfo
+  const flow = made({ model: 'flow' })
+  const page = mount(
+    inspector(storeWith([picture('a', flow), picture('b', flow)], [], declined), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }),
+  )
+  await page.settle()
+  await page.click('全部重新生成')
+  const clicked = execute.mock.calls.length
+  await page.click('换成默认模型')
+  const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'm' }) })
+  expect({ clicked, sent: execute.mock.calls }).toEqual({
+    clicked: 0,
+    sent: [[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]],
+  })
+})
+
 it('a model nothing here offers, which several pictures lack, is listed once, and 换成默认模型 puts the default model into all of them in one step', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)

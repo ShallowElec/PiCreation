@@ -107,17 +107,31 @@ export function placed(copied: Copied, at: Point, others: Rect[], view?: Rect): 
   return copied.nodes.map((n) => ({ ...n, position: { x: n.position.x + dx, y: n.position.y + dy } }))
 }
 
-/** Every picture file the copied pictures refer to, so they can be brought over from another project. */
+type Media = { asset?: unknown; poster?: unknown }
+/** A recipe as a copied card may hold it, naming the workflow file its model came from. */
+type Sourced = { source?: { asset?: unknown } }
+
+/**
+ * Every file the copied pictures refer to, so they can be brought over from another project: their pictures and the
+ * workflow file a recipe's model came from, the card's own or the one a result was made with, which 套用参数 sends back.
+ */
 export function assetsOf(copied: Copied): string[] {
   const found = new Set<string>()
   // A video's poster is a file of its own beside the video.
-  const add = (m: { asset?: unknown; poster?: unknown }) => {
+  const add = (m: Media) => {
     // A plugin's node type keeps params nothing checks, and the kernel refuses a paste naming anything but asset ids.
     for (const v of [m.asset, m.poster]) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   for (const n of copied.nodes) {
-    const results = (n.params as { results?: { asset?: unknown; poster?: unknown }[] }).results ?? []
-    for (const r of results) add(r)
+    const { results = [], recipe } = n.params as {
+      results?: (Media & { made?: { recipe?: Sourced | null } })[]
+      recipe?: Sourced | null
+    }
+    for (const r of results) {
+      add(r)
+      if (r.made?.recipe?.source) add(r.made.recipe.source)
+    }
+    if (recipe?.source) add(recipe.source)
     // Edit steps keep files of their own: each step's output and every variant its run made, which can be chosen as the
     // output later, and those their settings name, such as a painted mask.
     const { outputs = {}, steps = [] } = n.params as {
@@ -128,4 +142,26 @@ export function assetsOf(copied: Copied): string[] {
     for (const st of steps) for (const v of Object.values(st.settings ?? {})) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   return [...found]
+}
+
+/**
+ * `copied` with no recipe naming a workflow file of `missing`, which no project had to bring over: the card then lacks
+ * its model, as an imported recipe may, where the kernel would refuse a paste naming a file the project does not hold.
+ * A result's recipe loses it too, so 套用参数 on it is not refused, and the result stays as fresh as the card's recipe.
+ */
+export function withoutSources(copied: Copied, missing: readonly string[]): Copied {
+  const strip = <R extends Sourced | null | undefined>(recipe: R): R => {
+    if (!recipe?.source || !missing.some((id) => id === recipe.source?.asset)) return recipe
+    const { source: _source, ...rest } = recipe
+    return rest as R
+  }
+  const nodes = copied.nodes.map((n) => {
+    const { recipe, results } = n.params as { recipe?: Sourced | null; results?: { made?: { recipe?: Sourced | null } }[] }
+    const params: Record<string, unknown> = { ...n.params }
+    if (recipe !== undefined) params.recipe = strip(recipe)
+    if (Array.isArray(results))
+      params.results = results.map((r) => (r.made?.recipe ? { ...r, made: { ...r.made, recipe: strip(r.made.recipe) } } : r))
+    return { ...n, params }
+  })
+  return { ...copied, nodes }
 }

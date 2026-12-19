@@ -25,6 +25,7 @@ import { createWhole, Held, sweepTakeovers as sweepLockTakeovers, takeLock } fro
 import { toldSchema, type ModelLibrary } from './modelLibrary'
 import { writeAtomic } from './project'
 import type { BackendInfo, BackendSummary, EnvInfo, PluginInfo } from './shared/api'
+import type { Principal } from './shared/auth'
 import { backendsCalls } from './shared/calls/backends'
 import { componentsCalls } from './shared/calls/components'
 import { downloadsCalls } from './shared/calls/downloads'
@@ -34,10 +35,12 @@ import {
   mapInputs,
   OWNER,
   pickleFormat,
+  STORED as STORED_FILE,
   workerCalls,
   type Account,
   type AskedRequest,
   type PersonPlugin,
+  type ServerImporter,
   type ServerView,
   type WorkerState,
 } from './shared/calls/worker'
@@ -46,6 +49,7 @@ import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { engineState } from './shared/standing'
 import type { WorkerClients } from './workerClients'
 import { callerOf, type WorkerJobs } from './workerJobs'
+import { carriedTo, type CarriedModels, type Viewer } from './workerCarried'
 import type { Asked, DownloadRequests } from './workerRequests'
 import type { GpuRate } from './workerRate'
 import type { WorkerUsage } from './workerUsage'
@@ -134,6 +138,12 @@ const downloadSchema = requestSchema.refine((r) => r.into === 'models', {
   path: ['into'],
 })
 
+/** The model an importer's answer names, as `ImportedSettings.model` does; undefined when it names none. */
+const modelOf = (found: unknown): { backend: string; id: string } | undefined => {
+  const named = z.object({ settings: z.object({ model: z.object({ backend: z.string(), id: z.string() }) }) }).safeParse(found)
+  return named.success ? named.data.settings.model : undefined
+}
+
 /** `value`, what the client sent, as `schema` reads it; refused as invalid otherwise. */
 function read<T>(schema: z.ZodType<T>, value: unknown): T {
   const read = schema.safeParse(value)
@@ -181,6 +191,12 @@ type Dispatch = (name: string, args: unknown, ctx: CallContext) => Promise<unkno
 const mayName = (clients: Pick<WorkerClients, 'accountsOf'>, ctx: CallContext, account: string): boolean =>
   callerOf(ctx.principal).admin || clients.accountsOf(ctx.principal?.id ?? '').includes(account)
 
+/** Who `principal`, a client of the worker's, is to a listing of the models people brought (`carriedTo`). */
+export const viewerOf = (clients: Pick<WorkerClients, 'accountsOf'>, principal: Principal | undefined): Viewer => ({
+  admin: callerOf(principal).admin,
+  names: (account) => mayName(clients, { principal }, account),
+})
+
 /**
  * Refuses the caller of `ctx` account `id` (`forbidden`) unless it may act for it: a kernel client must name one of its
  * accounts; the admin's are the owner's, named or not.
@@ -208,12 +224,14 @@ export function workerDispatch(
     requests,
     files,
     views,
+    carried,
   }: {
     clients: Pick<WorkerClients, 'accountsOf'>
     queue: Pick<Downloads, 'list'>
     requests: DownloadRequests
     files: Pick<FileStore, 'has' | 'path'>
     views: Pick<ServerViews, 'cancelledByOwner'>
+    carried: Pick<CarriedModels, 'remove'>
   },
 ): Dispatch {
   return async (name, args, ctx) => {
@@ -225,11 +243,24 @@ export function workerDispatch(
       requireScope(ctx.principal, 'admin')
       return kernel(name, [await stored(files, args)], ctx)
     }
+    if (name === 'libraryCall') {
+      const answer = await kernel(name, args, ctx)
+      // Once removed, a model someone brought is no longer brought back by a project that carries it, nor asked about.
+      const [method, [model] = [], backend] = args as [string, unknown[] | undefined, string]
+      if (method === 'remove' && typeof model === 'string') {
+        await carried.remove(backend, model)
+        await requests.dropCarried({ backend, model })
+      }
+      return answer
+    }
     const id: unknown = REQUESTER_CALLS.has(name) && Array.isArray(args) ? args[0] : undefined
     if (typeof id !== 'string') return kernel(name, args, ctx)
     const requested = requests.whose(id)
     if (requested !== undefined) {
       if (name !== 'cancelDownload' || !mayName(clients, ctx, requested)) throw new KernelError('not-found', '没有这个下载')
+      // A workflow's request is the workflow's, whoever brought it: withdrawn, its cards would wait for an approval no one
+      // is asked for. Only one declined, which waits for nothing, goes.
+      if (requests.find(id)?.carried) throw new KernelError('refused', '无法撤回：工作流请求只能由所有者批准或拒绝')
       await requests.remove(id)
       return null
     }
@@ -517,20 +548,22 @@ export function workerRoutes({
   persons,
   floor,
   told,
+  importers,
+  carried,
 }: {
   version: string
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
   files: Pick<FileStore, 'has' | 'path'>
   jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
-  backends: Pick<Backends, 'checkOn' | 'describeOn' | 'libraryCall'>
+  backends: Pick<Backends, 'checkOn' | 'describeOn' | 'libraryCall' | 'pluginOf'>
   /** A folder no request is made in, which a request only asked about names as its own. */
   checks: string
   state: () => WorkerState
   library: Pick<ModelLibrary, 'dir' | 'list' | 'downloaded'>
   queue: Pick<Downloads, 'add'>
   idle: Pick<IdleShutdown, 'set' | 'keep' | 'soon'>
-  clients: Pick<WorkerClients, 'accountsOf' | 'setAccounts' | 'add' | 'revoke'>
+  clients: Pick<WorkerClients, 'accountsOf' | 'ownerOf' | 'setAccounts' | 'add' | 'revoke'>
   requests: DownloadRequests
   usage: Pick<WorkerUsage, 'totals' | 'estimate'>
   rate: Pick<GpuRate, 'get' | 'set'>
@@ -540,6 +573,13 @@ export function workerRoutes({
   floor: number
   /** An engine's words as the worker tells them to a client, its paths cut out (`withoutPaths`). */
   told: (text: string) => string
+  importers: {
+    /** Those of the plugins the worker runs and its kernel clients do not (`ServerState.importers`). */
+    list(): ServerImporter[]
+    /** What importer `importer` of plugin `plugin` answers for a copy of `file`, of type `mime`, named `name`. */
+    read(plugin: string, importer: string, file: string, name: string, mime: string): Promise<unknown>
+  }
+  carried: CarriedModels
 }): Handlers<typeof workerCalls> {
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
   const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
@@ -558,6 +598,11 @@ export function workerRoutes({
     if (bavail * bsize < floor) throw new KernelError('refused', DISK_FULL)
   }
   const held = (sha256: string | undefined) => sha256 !== undefined && library.list().some((m) => m.sha256 === sha256)
+  /** Why a kernel client may not run model `model` of backend `backend`, one someone brought that the admin has not let run. */
+  const unapproved = (backend: string, model: string, ctx: CallContext): string | undefined =>
+    callerOf(ctx.principal).admin ? undefined : carried.refusal(backend, model)
+  /** The worker's backends, as the caller of `ctx` is listed them. */
+  const listed = (ctx: CallContext) => carriedTo(state().backend, carried, viewerOf(clients, ctx.principal))
   /** Where the client's `file` goes in the models folder; refused when a file is there, which may be the person's own. */
   const target = async (file: string) => {
     const to = within(library.dir, file)
@@ -586,15 +631,19 @@ export function workerRoutes({
         rate: rate.get(),
       }
     },
-    workerState: state,
+    workerState(ctx) {
+      const now = state()
+      return { ...now, backend: carriedTo(now.backend, carried, viewerOf(clients, ctx.principal)) }
+    },
     async serverState(ctx) {
-      const { backend, models, plugins } = state()
+      const { models, plugins } = state()
       return {
-        backend,
+        backend: listed(ctx),
         models: models.models,
         versions: Object.fromEntries(plugins.plugins.map((plugin) => [plugin.id, plugin.version])),
         view: await views.view((account) => mayName(clients, ctx, account)),
         rate: rate.get(),
+        importers: importers.list(),
       }
     },
     personPlugins: persons,
@@ -602,6 +651,8 @@ export function workerRoutes({
     async jobsSubmit(backend, request, key, account, ctx) {
       const caller = callerOf(ctx.principal)
       const named = accountFor(account, ctx)
+      const refused = unapproved(backend, request.model, ctx)
+      if (refused !== undefined) throw new KernelError('refused', refused)
       await roomLeft()
       return { job: await jobs.submit(backend, request, key, caller, named) }
     },
@@ -620,15 +671,60 @@ export function workerRoutes({
       return { id: client.id, token }
     },
     clientRevoke: (id) => clients.revoke(id),
-    clientAccounts: (id, list) => clients.setAccounts(id, list),
+    clientAccounts: (id, list, owner) => clients.setAccounts(id, list, owner),
     usage: ({ since }, ctx) => usage.totals(since ?? 0, (account) => mayName(clients, ctx, account)),
     setGpuRate: (to) => rate.set(to),
     estimateGpuSeconds: (model) => usage.estimate(model),
-    async backendCheck(backend, request) {
+    async backendCheck(backend, request, ctx) {
+      const refused = unapproved(backend, request.model, ctx)
+      if (refused !== undefined) return { ok: false, reason: refused }
       const checked = await backends.checkOn(backend, asked(request))
       return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
     },
-    backendDescribe: (backend, request) => backends.describeOn(backend, asked(request)),
+    backendDescribe(backend, request, ctx) {
+      const refused = unapproved(backend, request.model, ctx)
+      if (refused !== undefined) throw new KernelError('refused', refused)
+      return backends.describeOn(backend, asked(request))
+    },
+    async importerRead(plugin, importer, source, mime, name, given, again, ctx) {
+      const account = accountFor(given, ctx)
+      await roomLeft()
+      if (!importers.list().some((i) => i.plugin === plugin && i.id === importer && i.mime.includes(mime)))
+        throw new KernelError('not-found', '远程机器没有能读这种文件的导入方式')
+      const sha256 = STORED_FILE.exec(source)?.[1] ?? ''
+      if (!(await files.has([sha256])).length) throw new KernelError('not-found', '远程机器没有收到这个文件')
+      const ours = (backend: string) => backends.pluginOf(backend) === plugin
+      // Read again, the importer would keep the file anew and list what the owner removed.
+      if (again && carried.removed(again.model, ours)) return { found: null, models: [] }
+      // The importer lists what it read before it answers: until then, what it lists is no one's to see or run.
+      const reading = carried.reading(ours, state().backend.models)
+      try {
+        const found = await importers.read(plugin, importer, files.path(sha256), name, mime).catch((error: unknown) => {
+          throw new KernelError('invalid', told(error instanceof Error ? error.message : String(error)))
+        })
+        const model = modelOf(found)
+        // A model listed before that no one brought is one the worker offers everyone, such as one in an engine's own folder.
+        if (!model || !ours(model.backend) || (reading.listedBefore(model.backend, model.id) && !carried.of(model.backend, model.id)))
+          return { found, models: [] }
+        // The server's owner's project kernel names the owner by their account, as the admin does by `OWNER`.
+        const owner = callerOf(ctx.principal).admin || clients.ownerOf(ctx.principal?.id ?? '') === account.id
+        const brought = await carried.brought(model.backend, model.id, account.id, { dropped: again === undefined, owner })
+        const asked = { backend: model.backend, model: model.id }
+        const models = listed(ctx).models.filter((m) => m.backend === model.backend && m.id === model.id)
+        if (brought === 'approved') await requests.dropCarried(asked)
+        else if (brought === 'waiting') {
+          const engine = state().backend.backends.find((b) => b.id === model.backend)?.name ?? model.backend
+          await requests.addCarried(account, asked, { name: models[0]?.name ?? name.replace(/\.[^.]*$/, ''), engine })
+        }
+        return { found, models }
+      } catch (error) {
+        // What it listed before it failed is someone's, unrecorded: listed to everyone, it would run as theirs.
+        reading.failed(state().backend.models)
+        throw error
+      } finally {
+        reading.done()
+      }
+    },
     async downloadsStart(request, given, ctx) {
       const { into: _into, ...wanted } = read(downloadSchema, request)
       const account = accountFor(given, ctx)
@@ -659,20 +755,27 @@ export function workerRoutes({
     async downloadsApprove(id, given) {
       const found = requests.find(id)
       if (!found) throw new KernelError('not-found', '没有这个下载请求')
-      const { file, asked, item } = found
+      const { file, asked, item, carried: brought } = found
       if (found.pickle && file !== undefined && !given?.pickle)
         throw new KernelError('refused', `「${basename(file)}」是 ${pickleFormat(file)} 格式，可能含有可执行代码，批准时要确认`)
       // Removed once queued, so a request refused here, as for a file there meanwhile, still waits.
       if (item) await backends.libraryCall('download', [item.item], item.backend)
+      else if (brought) await carried.decide(brought.backend, brought.model, 'approved')
       else if (asked) await download(found.account, asked, id)
       await requests.remove(id)
     },
     async downloadsDecline(id) {
+      const brought = requests.find(id)?.carried
+      if (brought) await carried.decide(brought.backend, brought.model, 'declined')
       if (!(await requests.decline(id))) throw new KernelError('not-found', '没有这个下载请求')
     },
     async downloadsAnyone(anyone) {
       if (anyone !== undefined) await requests.setAnyone(anyone)
       return requests.anyone
+    },
+    async carriedAnyone(anyone) {
+      if (anyone !== undefined) await carried.setAnyone(anyone)
+      return carried.anyone
     },
     async libraryFromStore(sha256, file, told) {
       const model = read(toldSchema, told)

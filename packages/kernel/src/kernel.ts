@@ -15,8 +15,9 @@ import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
-import { accountOf, actorOf, namedAccount, OWNER, Principals } from './auth'
+import { accountOf, actorOf, namedAccount, OWNER, Principals, refusal } from './auth'
 import { Backends } from './backend'
+import { Carried, sourceModels } from './carried'
 import { Clients } from './clients'
 import { codec } from './codec'
 import { Components } from './components'
@@ -30,6 +31,7 @@ import { GpuArbiter } from './gpu/arbiter'
 import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
+import { KeptSources } from './keptSources'
 import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
 import { makeBundle, serverRelease, type Bundle } from './machines/bundle'
@@ -91,7 +93,17 @@ import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
-import { keyFile, keychainVault, peopleVaults, vaultWithoutKeychain, type Keychain, type SecretStore, type Vault } from './secrets'
+import {
+  keyFile,
+  keychainVault,
+  peopleVaults,
+  personFolder,
+  PERSON_FILES,
+  vaultWithoutKeychain,
+  type Keychain,
+  type SecretStore,
+  type Vault,
+} from './secrets'
 import type { Session } from './session'
 import { ServerAdmin } from './serverAdmin'
 import { Shares, type Access } from './shares'
@@ -104,6 +116,7 @@ import type { AskAnswer, AskRequest } from './shared/ask'
 import {
   CALLS,
   type Api,
+  type BackendInfo,
   type Channel,
   type Events,
   type History,
@@ -141,8 +154,10 @@ import {
   workerDispatch,
   workerNaming,
   workerRoutes,
+  viewerOf,
 } from './worker'
 import { withoutPaths } from './withoutPaths'
+import { CarriedModels, carriedTo } from './workerCarried'
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
 import { DownloadRequests } from './workerRequests'
@@ -384,11 +399,9 @@ const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
 /**
  * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, and its one
- * machine is the server, which only its owner sets up. A workflow brought in is refused too: the engine that would run
- * it is the worker's, while an importer here would keep it on the kernel's side, where that engine never finds it.
+ * machine is the server, which only its owner sets up.
  */
 const SERVER_OWNED = {
-  jsonRecipe: '不支持：服务器上还不能导入 ComfyUI 工作流',
   componentInstall: RUNTIMES_OWNED,
   componentRemove: RUNTIMES_OWNED,
   componentCheck: RUNTIMES_OWNED,
@@ -468,6 +481,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const workerClients = options.worker ? new WorkerClients(dataDir) : null
   // Its clients ask again what their people asked for once told the server's state changed.
   const requested = options.worker ? new DownloadRequests(join(dataDir, 'download-requests.json'), () => serverNews?.changed()) : null
+  // Its clients hear the backends again once someone brings a model, or the owner decides on one, as it is listed anew to each.
+  const carriedModels = options.worker
+    ? new CarriedModels(join(dataDir, 'carried-models.json'), () =>
+        emit('backend', listedByWorker(backends.info(OWNER), library.list(), told)),
+      )
+    : null
   // A worker's clients know a choice of no file by an id that holds none of its paths, the same after a restart.
   const naming = options.worker ? workerNaming(await idsKey(dataDir)) : undefined
   /**
@@ -488,6 +507,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         dir: join(dataDir, 'jobs'),
         store: files,
         run: (backend, request, call, take) => backends.run(backend, request, call, take),
+        // The owner's own jobs, the admin's, run any model; a kernel client's as the owner decided on its workflow.
+        refused: (backend, model, account) => (account.id === OWNER ? undefined : carriedModels?.refusal(backend, model)),
         pluginOf: (backend) => backends.pluginOf(backend),
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
@@ -575,6 +596,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       renameDefaultModel()
       // A download that finished shows here once the library has its file and a backend offers it.
       session?.fillRefs(info, library.list())
+      // A backend that now says what it offers may lack a model the open project carries the file of.
+      void carried.ensure()
     },
     requests,
     health,
@@ -732,7 +755,41 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     invoke: (plugin, target, method, args) => plugins.invoke(plugin, target, method, args),
     warn: (message) => logs.add('kernel', 'warn', message),
     requests,
+    // A workflow's reader, an engine's plugin, runs on the server's worker, which keeps what it reads where its engine finds it.
+    ...(clientOf ? { remote: () => machines.serverImporters() } : {}),
   })
+  const carried = new Carried(join(dataDir, 'carried.json'), {
+    open: () => {
+      const open = session
+      return open && { document: open.bus.document, assetPath: (asset) => open.project.assetPath(asset) }
+    },
+    backendsOf: (plugin) => backends.ofPlugin(plugin),
+    reported: (backend) => backends.reported(backend),
+    on: (id, model, by) => {
+      const machine = machines.reachable(id)
+      // A server's worker records a file as brought by the person it is read for: a pass no one's request led to, as on a
+      // backend's change, reads nothing there, and the next page to connect has it read for its person.
+      if (!machine || (clientOf && !by)) return null
+      return (importer, file, name, mime) => machine.importerRead(importer, file, name, mime, by, { model })
+    },
+    formats,
+    warn: (message) => logs.add('kernel', 'warn', message),
+  })
+  backends.carriedIn(() => (session ? sourceModels(session.bus.document) : new Set()))
+  const keptSources = new KeptSources(
+    (account) => {
+      if (account === OWNER) return join(dataDir, PERSON_FILES.sources)
+      // On a server, in the person's own folder, which every project kernel of theirs reaches and which goes where they go.
+      const folder = options.people === undefined ? null : personFolder(options.people, account)
+      return folder && join(folder, PERSON_FILES.sources)
+    },
+    (message) => logs.add('kernel', 'warn', message),
+  )
+  /** The source of model `model` from `account`'s kept copy, put into the open project (`KeptSources.into`). */
+  const keptSource = (model: string, account: string) => {
+    const plugins = backends.info(account).models.flatMap((m) => (m.id === model ? [backends.pluginOf(m.backend) ?? ''] : []))
+    return keptSources.into(current().project, account, model, plugins)
+  }
   const processes = new ProcessSupervisor({
     log: (source, level, message) => logs.add(source, level, message),
     net: network,
@@ -974,7 +1031,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   // Built before the agent, whose state is read only once a stream is heard.
   const personal = personalViews({
-    backend: (account) => backends.info(account),
+    backend: (account, runsMachine) => backends.info(account, runsMachine),
     credentials: (plugin, account) =>
       (serverAdmin && machineCredentials(plugin) ? serverAdmin.credentials(plugin) : undefined) ?? plugins.credentialsInfo(plugin, account),
     personal: (plugin) => !machineCredentials(plugin),
@@ -1072,6 +1129,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     newRecipe: (prompt, account) => newPictureRecipe(settings(account), backends.info(account), prompt),
     runOn: (model, backend, account) => backends.runOn(model, backend, account),
     pluginOf: (backend) => backends.pluginOf(backend),
+    keptSource,
     billed: (backend) => backends.info(OWNER).backends.find((b) => b.id === backend && b.billed)?.name,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
@@ -1170,6 +1228,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
     opened.renameModels()
     opened.fillRefs(backends.info(OWNER), library.list())
+    void carried.ensure()
     await other?.close()
     if (unlock) await before?.unlock()
     await projects.opened(dir, account)
@@ -1249,6 +1308,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     contributions,
     steps,
     formats,
+    carried,
+    keptSources,
+    keptSource,
+    personAt: (actor) => {
+      const principal = clients.principalOf(actor)
+      return principal && namedAccount(principal)
+    },
     nodeTypes,
     asks,
     views,
@@ -1363,7 +1429,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       )
     : null
   const answer =
-    files && jobs && idle && usage && gpuRate && workerClients && requested && servedViews
+    files && jobs && idle && usage && gpuRate && workerClients && requested && servedViews && carriedModels
       ? workerDispatch(
           bindCalls(
             workerCalls,
@@ -1386,6 +1452,23 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               persons: personsNow,
               floor: options.worker ? (options.diskFloor ?? 0) : 0,
               told,
+              importers: {
+                list: () => {
+                  const own = new Set(personsNow().map((p) => p.id))
+                  return contributions
+                    .list('importers', { enabled: true })
+                    .filter((i) => !own.has(i.plugin))
+                    .map(({ plugin, id, data: { name, mime, order } }) => ({
+                      plugin,
+                      id,
+                      name,
+                      mime,
+                      ...(order === undefined ? {} : { order }),
+                    }))
+                },
+                read: (plugin, importer, file, name, mime) => formats.readCopy(plugin, importer, file, name, mime),
+              },
+              carried: carriedModels,
               state: () => ({
                 backend: listedByWorker(backends.info(OWNER), library.list(), told),
                 models: { ...library.state(), updates: updates.current() },
@@ -1399,7 +1482,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
             }),
           ).dispatch,
           dispatch,
-          { clients: workerClients, queue, requests: requested, files, views: servedViews },
+          { clients: workerClients, queue, requests: requested, files, views: servedViews, carried: carriedModels },
         )
       : dispatch
   // A member's page names paths from their own folder, and is answered so (`ownFolder.ts`).
@@ -1448,10 +1531,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       if (!serverAdmin) return Promise.reject(new KernelError('not-found', '不在服务器上：从本机文件安装插件包'))
       return serverAdmin.putArchive(body, ctx)
     },
-    connect: (client, principal) => clients.connect(client, principal),
+    connect: (client, principal) => {
+      // A person opening the project on a server has what it carries read on the server's worker for them, if they may
+      // change it: what the worker reads it keeps, as their request (`ReadOptions`).
+      if (clientOf && refusal(principal, 'edit') === null) void carried.ensure(namedAccount(principal))
+      return clients.connect(client, principal)
+    },
     // While another project opens, none is, and nothing is there to undo.
     historyOf: (principal) => session?.history(actorOf(principal), accountOf(principal)) ?? {},
-    personal,
+    // A worker's clients are each listed only the models people brought that are of an account the client may name.
+    personal: (channel, payload, hearer) =>
+      channel === 'backend' && carriedModels && workerClients
+        ? (carriedTo(payload as BackendInfo, carriedModels, viewerOf(workerClients, hearer.principal)) as typeof payload)
+        : personal(channel, payload, hearer),
     loadPerson: (account) => persons.load(account),
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
@@ -1568,6 +1660,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await shares.load()
   await principals.load()
   await prefs.load()
+  await carried.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
   notice = await plugins.loadSecrets()
   const { projects: folder, lastProject: last } = persons.get(OWNER)
@@ -1659,6 +1752,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await usage?.load()
   await gpuRate?.load()
   await requested?.load()
+  await carriedModels?.load()
   // Its queued jobs wait for their backends to start.
   await jobs?.open()
   const sweep = () =>

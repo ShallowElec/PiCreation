@@ -167,6 +167,12 @@ describe('reading the recipe in a picture', () => {
     expect(r.asked).toEqual(asked)
   })
 
+  it('asks only the importers of the plugin named', async () => {
+    const r = readers([importer('p', 'a', ['image/png'], 1), importer('q', 'b', ['image/png'], 2)], { a: 'a', b: 'b' })
+    expect(await r.f.read('/pictures/a.png', 'image/png', use, { plugin: 'q' })).toEqual({ value: 'b', by: '读取 b' })
+    expect(r.asked).toEqual(['b'])
+  })
+
   it('passes over an importer that fails, and says so in the log', async () => {
     const r = readers([importer('p', 'a', ['image/png'], 1), importer('p', 'b', ['image/png'], 2)], { a: new Error('crashed'), b: 'b' })
     expect(await r.f.read('/pictures/a.png', 'image/png', use)).toEqual({ value: 'b', by: '读取 b' })

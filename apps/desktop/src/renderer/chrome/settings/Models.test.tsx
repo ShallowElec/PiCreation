@@ -480,15 +480,18 @@ it('offers the model files of every backend, and with no machine to take one, �
   expect(call).toHaveBeenCalledExactlyOnceWith('download', ['Wan 2.2'], 'comfyui')
 })
 
-it('a model a backend holds itself is listed apart from 可下载, and 移除 deletes it from that backend', async () => {
+it.each([
+  ['', false],
+  [', also one a member brought that is not offered here, which the owner manages', true],
+])('a model a backend holds itself is listed apart from 可下载%s, and 移除 deletes it from that backend', async (_, unoffered) => {
   const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
   vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 100e9, total: 500e9 })
-  const b = backend('comfyui', 'Wan 2.2')
+  const b = { ...backend('comfyui', 'Wan 2.2'), ...(unoffered ? { unoffered: ['workflow:abc'] } : {}) }
   b.library.items.push({ id: 'workflow:abc', kind: 'model', name: 'Lighthouse', note: '拖入的工作流', state: 'installed' })
   const store = offering(
     [b],
     [],
-    [{ id: 'workflow:abc', name: 'Lighthouse', backend: 'comfyui', tiers: [], capabilities: ['text-to-image'] }],
+    unoffered ? [] : [{ id: 'workflow:abc', name: 'Lighthouse', backend: 'comfyui', tiers: [], capabilities: ['text-to-image'] }],
   )
   expect(mount(<Offered store={store} />).text()).not.toContain('Lighthouse')
   const held = mount(<Held store={store} />)

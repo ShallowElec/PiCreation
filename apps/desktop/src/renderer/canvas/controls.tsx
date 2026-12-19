@@ -2,7 +2,7 @@
  * The small controls the recipe bar and the depth layers are made of. Each sends its value once the user is done with
  * it (leaves the field, lets go of the slider), so one edit is one undo step.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { ChevronDown, Off } from '../icons'
 import { isEnter } from '../keys'
 import { place, Popover, type Box, type Placement, type Size } from '../popover'
@@ -349,6 +349,34 @@ export function Chip({
         </Popover>
       )}
     </span>
+  )
+}
+
+/**
+ * The menu a run button opens itself, for what keeps its run from going that no chip beside it holds, as a workflow its
+ * server's owner declined: open while `shown` says, off the button in `anchor` as a chip's `ofRun` menu opens off it.
+ */
+export function RunMenu({
+  anchor,
+  shown: [open, setOpen],
+  children,
+}: {
+  anchor: RefObject<HTMLElement | null>
+  shown: readonly [boolean, (open: boolean) => void]
+  children: (close: () => void) => ReactNode
+}) {
+  const where = (at: Box, menu: Size, screen: Size) => {
+    const card = anchor.current?.closest('.card2d')
+    return card
+      ? offRun(at, card.getBoundingClientRect(), menu, clearOfInspector(card, screen))
+      : place(at, menu, screen, 'above', 'start', 6)
+  }
+  return (
+    open && (
+      <Popover anchor={anchor} where={where} className="menu lacks" close={() => setOpen(false)}>
+        {children(() => setOpen(false))}
+      </Popover>
+    )
   )
 }
 

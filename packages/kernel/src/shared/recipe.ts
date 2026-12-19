@@ -179,12 +179,16 @@ export function importRecipes(
   if (!parsed.success) return `这不是可用的参数文件：${explainIssues({ issues: parsed.error.issues.slice(0, 1) }, FILE_TITLES)}`
   const { pictures } = parsed.data
   return {
-    nodes: pictures.map((p, i) => ({
-      key: String(i),
-      type: IMAGE,
-      position: { x: at.x + p.position.x, y: at.y + p.position.y },
-      params: { name: p.name, recipe: named(p.recipe, p.model.name), results: [], current: 0, size: p.size, steps: p.edits, outputs: {} },
-    })),
+    nodes: pictures.map((p, i) => {
+      // A recipe file holds no project's files, so the file a recipe's model came from is not in the project it comes into.
+      const { source: _source, ...recipe } = p.recipe
+      return {
+        key: String(i),
+        type: IMAGE,
+        position: { x: at.x + p.position.x, y: at.y + p.position.y },
+        params: { name: p.name, recipe: named(recipe, p.model.name), results: [], current: 0, size: p.size, steps: p.edits, outputs: {} },
+      }
+    }),
     edges: pictures.flatMap((p, i) =>
       p.inputs.flatMap((input) =>
         input.from === undefined ? [] : [{ from: String(input.from), to: String(i), port: input.role, fromPort: OUT }],

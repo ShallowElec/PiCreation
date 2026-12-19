@@ -827,6 +827,15 @@ describe('unused files', () => {
     expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(bytes))
   })
 
+  it('a pasted card brings its workflow source', async () => {
+    const text = JSON.stringify({ kind: 'fake-workflow', prompt: '灯塔', fields: {} })
+    const asset = `${createHash('sha256').update(text).digest('hex')}.json`
+    await mkdir(join(dir, 'projects', 'flows', 'assets'), { recursive: true })
+    await writeFile(join(dir, 'projects', 'flows', 'assets', asset), text)
+    expect(await kernel.adoptAssets([asset])).toEqual([])
+    expect(await readFile(kernel.assetPath(asset)!, 'utf8')).toBe(text)
+  })
+
   it('counts a pasted picture as missing when the file under its name is not it', async () => {
     const asset = `${createHash('sha256').update(png(7)).digest('hex')}.png`
     await mkdir(join(dir, 'projects', 'changed', 'assets'), { recursive: true })
@@ -849,6 +858,47 @@ describe('unused files', () => {
     } finally {
       await chmod(locked, 0o755)
     }
+  })
+})
+
+describe('a recipe’s workflow source', () => {
+  let dir = ''
+  let kernel: Kernel
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  })
+  afterEach(async () => {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const text = JSON.stringify({ kind: 'fake-workflow', prompt: '灯塔', fields: {} })
+  /** The workflow file the open project holds, brought over from another project as a paste brings it. */
+  const held = `${createHash('sha256').update(text).digest('hex')}.json`
+  const catalog = { models: [], capabilities: ['text-to-image' as const], samplers: [], schedulers: [], controls: [] }
+
+  it.each([
+    [
+      'a file the project lacks',
+      `${'0'.repeat(64)}.json`,
+      'flow',
+      { code: 'invalid', message: '这个项目里没有参数的来源文件，请重新拖入这个工作流' },
+    ],
+    ['a file read for another model', held, 'other', { code: 'invalid', message: '参数的来源文件属于另一个模型，请重新拖入这个工作流' }],
+    ['a file the project holds for its model', held, 'flow', { ok: true }],
+  ])('a page’s new card names as its source only a file the project holds for its model: %s', async (_, asset, model, expected) => {
+    await mkdir(join(dir, 'projects', 'flows', 'assets'), { recursive: true })
+    await writeFile(join(dir, 'projects', 'flows', 'assets', held), text)
+    expect(await kernel.adoptAssets([held])).toEqual([])
+    const base = defaultRecipe({ model: 'flow', tier: 'high', width: 512, height: 512, count: 1 }, catalog, '灯塔')
+    const recipe = { ...base, source: { model, plugin: 'acme.flow', asset } }
+    const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const answer = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }).then(
+      ({ ok }) => ({ ok }),
+      ({ code, message }: { code: string; message: string }) => ({ code, message }),
+    )
+    expect(answer).toEqual(expected)
   })
 })
 

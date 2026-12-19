@@ -26,7 +26,7 @@ import {
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { readText } from '@picreation/kernel/shared/text'
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
 import { api } from '../bridge'
@@ -54,7 +54,7 @@ import { useKeyOf } from '../registry'
 import { useProjectSpent, useStore, type State, type Store } from '../store'
 import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { Chip, Text } from './controls'
+import { Chip, RunMenu, Text } from './controls'
 import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
 import { ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
@@ -69,6 +69,7 @@ import {
   runsFree,
   shapeOf,
   SizeItems,
+  SwapModel,
   TierItems,
   waiting,
   type Estimated,
@@ -244,6 +245,12 @@ function lacksOf(state: State, id: string): number {
   return p?.recipe ? lacking(state, p.recipe, p.results[p.current]?.made?.provenance) : 0
 }
 
+/** Whether picture `id`'s model is a workflow its server's owner declined, whose way out its run button's menu holds. */
+function declinedOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean {
+  const model = readImage(state.doc.nodes[id])?.recipe?.model
+  return model !== undefined && runBlocker(state.backend, model)?.fix === 'swap'
+}
+
 /**
  * Why the model `recipe` runs on cannot make it as it stands (`fitBlocker`), or take its values for the model's own
  * fields (`fieldsProblem`), as a run button says it: 不支持, which another model or value fixes; null when it can, and
@@ -289,8 +296,8 @@ function stopOf(store: Store, id: string): Stop | null {
 }
 
 /**
- * How a stop is fixed where it shows: the 运行于 chooser opened, the model chooser opened, the 缺 N 项 menu opened, the
- * words asked for.
+ * How a stop is fixed where it shows: the 运行于 chooser opened, the model chooser opened, the run button's menu opened,
+ * its 缺 N 项 or the way out of a declined workflow, the words asked for.
  */
 interface Fix {
   choose(): void
@@ -311,12 +318,16 @@ function openFix(store: Store, stop: Stop, fix: Fix): void {
 }
 
 /**
- * Goes to what fixes `stop`: the 运行于 chooser, which `choose` opens, the model chooser, which `model` opens, or the
- * settings of the platform or engine.
+ * Goes to what fixes `stop`: the 运行于 chooser, which `choose` opens, the model chooser, which `model` opens, the run
+ * button's menu, which `lacking` opens, with the way out of a workflow its server's owner declined (DeclinedMenu), or
+ * the settings of the platform or engine; nowhere for a workflow that waits for its owner, as only the owner's approval
+ * fixes it. Nothing here changes the recipe: that is only ever a way the person picks.
  */
-function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose' | 'model'>): void {
+function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose' | 'model' | 'lacking'>): void {
+  if (stop.fix === 'wait') return
   if (stop.fix === 'choose') open.choose()
   else if (stop.fix === 'model') open.model()
+  else if (stop.fix === 'swap') open.lacking()
   else store.set({ place: placeAt('engine', stop.plugin) })
 }
 
@@ -391,15 +402,16 @@ export function askNeeds(store: Store, id: string): void {
 }
 
 /**
- * Whether the 缺 N 项 menu of the run button of pictures `ids` (one, or several selected) is open, and how to open or
- * close it. `holds` says this is the run button the selection shows, which alone opens as the run key asks
- * (`askNeeds`); every one hears the ask, so none is left over for a button shown later. The menu closes once nothing
- * lacks, so undoing what met the last need does not open it again by itself.
+ * Whether the menu of the run button of pictures `ids` (one, or several selected) is open, its 缺 N 项 or the way out of
+ * a declined workflow (DeclinedMenu), and how to open or close it. `holds` says this is the run button the selection
+ * shows, which alone opens as the run key asks (`askNeeds`); every one hears the ask, so none is left over for a button
+ * shown later. The menu closes once nothing lacks and none is declined, so undoing what met the last need does not open
+ * it again by itself.
  */
 export function useNeeding(store: Store, ids: readonly string[], holds: boolean): readonly [boolean, (open: boolean) => void] {
   const [open, setOpen] = useState(false)
   const asked = useStore(store, (s) => s.needsAsked !== null && ids.includes(s.needsAsked))
-  const lacks = useStore(store, (s) => open && ids.some((id) => lacksOf(s, id) > 0))
+  const lacks = useStore(store, (s) => open && ids.some((id) => lacksOf(s, id) > 0 || declinedOf(s, id)))
   useEffect(() => {
     if (!asked) return
     store.set({ needsAsked: null })
@@ -996,16 +1008,28 @@ export function RunSummary({
   const { blocked, needs, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
   const backend = useStore(store, (s) => s.backend)
   const free = runsFree(backend, [recipe.model, ...others.map((o) => o.model)])
+  const warning = useRef<HTMLSpanElement>(null)
   return (
     <span className="inspector-summary">
       {blocked ? (
-        <button
-          className="card2d-warn"
-          data-tip={blocked.reason}
-          onClick={() => openPlaceFix(store, blocked, { choose: () => choosePlace(store, id), model: () => chooseModel(store, id) })}
-        >
-          {blocked.label}
-        </button>
+        <span ref={warning}>
+          <button
+            className="card2d-warn"
+            data-tip={blocked.reason}
+            onClick={() =>
+              openPlaceFix(store, blocked, {
+                choose: () => choosePlace(store, id),
+                model: () => chooseModel(store, id),
+                lacking: () => needing[1](true),
+              })
+            }
+          >
+            {blocked.label}
+          </button>
+          {blocked.fix === 'swap' && (
+            <DeclinedMenu store={store} anchor={warning} shown={needing} rows={[{ model: recipe.model, ids: [id] }]} />
+          )}
+        </span>
       ) : (
         refusal && (
           <span className="card2d-warn" data-tip={refusal}>
@@ -1172,6 +1196,17 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
   // With none that can run, the tip says what keeps the first from running, which a click goes to fix.
   const first = runnable.length ? undefined : blocked[0]
   const stop = first === undefined ? null : stopOf(store, first)
+  // A first one whose workflow its server's owner declined opens the way out of each declined one in place of 缺 N 项.
+  const declined = stop !== null && stop !== 'lacking' && stop !== 'prompt' && stop.fix === 'swap'
+  const at = useRef<HTMLSpanElement>(null)
+  const rows = declined
+    ? [
+        ...Map.groupBy(
+          blocked.filter((id) => declinedOf(store.state, id)),
+          (id) => readImage(doc.nodes[id])?.recipe?.model ?? '',
+        ),
+      ].map(([model, of]) => ({ model, ids: of }))
+    : []
   const tip =
     first !== undefined && stop
       ? stop === 'lacking'
@@ -1188,14 +1223,14 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           <ReadinessChip
             store={store}
             state={{ needs }}
-            shown={needing}
+            shown={[needing[0] && !declined, needing[1]]}
             pictures={(need) => lacking.filter((l) => l.needs.some((n) => JSON.stringify(n) === JSON.stringify(need))).map((l) => l.id)}
             onUse={() => void act.setRecipes(store, fills)}
           />
         )}
         <BudgetLeft store={store} />
       </span>
-      <span className={`card2d-go${runnable.length ? '' : ' blocked'}`}>
+      <span className={`card2d-go${runnable.length ? '' : ' blocked'}`} ref={at}>
         <button
           className="card2d-run"
           aria-description={tip}
@@ -1205,6 +1240,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           {again ? <Again /> : <Generate />}
           <span className="card2d-value">{label}</span>
         </button>
+        {declined && <DeclinedMenu store={store} anchor={at} shown={needing} rows={rows} />}
       </span>
     </>
   )
@@ -1286,14 +1322,17 @@ function RunButton({
   const own = useState(false)
   const shown = needing ?? own
   const key = useKeyOf(store)
+  const at = useRef<HTMLSpanElement>(null)
+  const model = useStore(store, (s) => readImage(s.doc.nodes[id])?.recipe?.model)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
+  const declined = blocked?.fix === 'swap'
   // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
   const tip = blocked?.reason ?? lacking ?? refusal ?? `${label}${estimateTip(estimated)}${stops} ${key('run')}`
   return busy ? null : (
-    <span className={`card2d-go${blocked || needs ? ' blocked' : ''}`}>
-      <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={needs ? () => shown[1](true) : go}>
+    <span className={`card2d-go${blocked || needs ? ' blocked' : ''}`} ref={at}>
+      <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={needs || declined ? () => shown[1](true) : go}>
         {label === '生成' ? <Generate /> : <Again />}
         {!blocked && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
@@ -1308,7 +1347,42 @@ function RunButton({
           onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
         />
       )}
+      {declined && model !== undefined && <DeclinedMenu store={store} anchor={at} shown={shown} rows={[{ model, ids: [id] }]} />}
     </span>
+  )
+}
+
+/**
+ * What the run button of a picture whose workflow its server's owner declined (无权限) opens: each such workflow by its
+ * name, with its one way out, the default model in its place (SwapModel) in pictures `ids`, or, for a new picture not
+ * made yet, by `put`. The recipe changes only once that is picked.
+ */
+function DeclinedMenu({
+  store,
+  anchor,
+  shown,
+  rows,
+  put,
+}: {
+  store: Store
+  anchor: RefObject<HTMLElement | null>
+  shown: readonly [boolean, (open: boolean) => void]
+  rows: readonly { model: string; ids: readonly string[] }[]
+  put?: (model: string) => void
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  return (
+    <RunMenu anchor={anchor} shown={shown}>
+      {(close) =>
+        rows.map(({ model, ids }) => (
+          <div key={model} className="need-row">
+            <span>工作流「{modelTitle(backend, library, { model, refs: [] })}」</span>
+            <SwapModel store={store} ids={ids} close={close} {...(put ? { put } : {})} />
+          </div>
+        ))
+      }
+    </RunMenu>
   )
 }
 
@@ -1330,22 +1404,41 @@ export function draftText(info: BackendInfo, doc: ProjectDocument, recipe: Recip
 
 /**
  * The run button of a new picture not made yet: 生成 with what a run of `recipe` is declared to take and cost, or, while
- * `blocked`, what fixes it in the estimate's place. `go` makes it, or goes to the fix.
+ * `blocked`, what fixes it in the estimate's place. `go` makes it, or goes to the fix. For a workflow its server's owner
+ * declined, that is its menu (DeclinedMenu), open while `declined` says, whose 换成默认模型 puts the model in by `put`.
  */
-export function DraftGo({ store, recipe, blocked, go }: { store: Store; recipe: Recipe; blocked: PlaceBlocker | null; go(): void }) {
+export function DraftGo({
+  store,
+  recipe,
+  blocked,
+  go,
+  declined,
+  put,
+}: {
+  store: Store
+  recipe: Recipe
+  blocked: PlaceBlocker | null
+  go(): void
+  declined: readonly [boolean, (open: boolean) => void]
+  put(model: string): void
+}) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
   const key = useKeyOf(store)
+  const at = useRef<HTMLSpanElement>(null)
   const estimated = blocked ? null : declared(backend, doc, recipe)
   const estimate = estimateText(estimated)
   const tip = blocked?.reason ?? `生成${estimateTip(estimated)} ${key('run')}`
   return (
-    <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
+    <span className={`card2d-go${blocked ? ' blocked' : ''}`} ref={at}>
       <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} aria-description={tip} data-tip={tip} onClick={go}>
         <Generate />
         {blocked ? <span className="card2d-warn">{blocked.label}</span> : <span className="card2d-value">生成</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
       </button>
+      {blocked?.fix === 'swap' && (
+        <DeclinedMenu store={store} anchor={at} shown={declined} rows={[{ model: recipe.model, ids: [] }]} put={put} />
+      )}
     </span>
   )
 }

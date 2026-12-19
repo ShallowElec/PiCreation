@@ -2,9 +2,9 @@
  * 成员, the server's owner's: everyone on the server with whether they are online, their devices, their GPU time this
  * month and, at a rate, what it comes to, their jobs waiting, what their folder holds and their agent tokens, each of
  * which the owner may revoke; inviting someone, inviting a member again, disabling one, and deleting one into the
- * archive, from where they come back or go for good; and the downloads members asked for (`Requests`). Who they are
- * comes from the gateway (`members.list`); their time and jobs from the worker, through the project's kernel
- * (`onWorker`), and stay out when it cannot be reached.
+ * archive, from where they come back or go for good; and the downloads and dropped workflows members asked for
+ * (`Requests`). Who they are comes from the gateway (`members.list`); their time and jobs from the worker, through the
+ * project's kernel (`onWorker`), and stay out when it cannot be reached.
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Cost } from '@picreation/plugin-api'

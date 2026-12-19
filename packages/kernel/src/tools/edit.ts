@@ -50,6 +50,11 @@ export interface EditToolsOptions {
   newRecipe(prompt: string, account: string): Recipe
   /** The plugin of `backend`, under whose id a recipe keeps the values of its models' own fields; undefined when unknown. */
   pluginOf(backend: string): string | undefined
+  /**
+   * The source of model `model` from `account`'s copy of its file, put into the open project, which a recipe set to it
+   * carries, as a page's change does (`withKeptSources`); undefined when they keep none.
+   */
+  keptSource(model: string, account: string): Promise<Recipe['source']>
   /** Runs `model` on `backend` from now on for `account`, as their 运行于 control does. */
   runOn(model: string, backend: string, account: string): Promise<void>
   /** The name of `backend` when it runs on a machine billed by the time; undefined for any other. */
@@ -412,6 +417,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     return { text: done.join('\n') }
   }
 
+  /**
+   * `recipe` carrying `kept`, the file its person brought its model in by, when it names that model without its file.
+   * Never written by the agent itself: the file is the one its person brought, as on their page (`withKeptSources`).
+   */
+  const carrying = (recipe: Recipe, kept: Recipe['source']): Recipe =>
+    kept && recipe.model === kept.model && recipe.source?.model !== kept.model ? { ...recipe, source: kept } : recipe
+
   const createPictures: ToolDef<z.infer<typeof createInput>> = {
     name: 'create_pictures',
     title: '添加图片',
@@ -423,15 +435,22 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     targets: ({ beside }) => beside ?? [],
     confirm: ({ pictures: wanted }) => billedPlaces(wanted.map((p) => p.runsOn)),
     async run({ pictures: wanted, beside }, ctx) {
-      const doc = ctx.session.bus.document
       const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
-      const made = wanted.map(({ prompt, name, inputs, runsOn, ...fields }) => {
+      const recipes = wanted.map(({ prompt, inputs: _inputs, name: _name, runsOn, ...fields }) => {
         const recipe = fitted(newRecipe(prompt, personOf(ctx)), given(fields), offering)
         if (runsOn) {
           offers(offering, recipe.model, runsOn)
           placed.set(recipe.model, runsOn)
         }
+        return recipe
+      })
+      const models = [...new Set(recipes.map((r) => r.model))]
+      const kept = new Map(await Promise.all(models.map(async (m) => [m, await options.keptSource(m, personOf(ctx))] as const)))
+      // Read once the files are in, so the lines are checked on the canvas the pictures are added to.
+      const doc = ctx.session.bus.document
+      const made = wanted.map(({ prompt, name, inputs }, i) => {
+        const recipe = carrying(recipes[i]!, kept.get(recipes[i]!.model))
         const params: ImageParams = {
           name: name ?? nameFromPrompt(prompt),
           recipe,
@@ -521,6 +540,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     async run({ items, prompt, runsOn, fields: own, ...fields }, ctx) {
       const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
+      const kept = fields.model === undefined ? undefined : await options.keptSource(fields.model, personOf(ctx))
       const result = each(items, (id) => {
         const p = pictureOf(ctx, id)
         if (!p.recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
@@ -528,7 +548,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         // Fitted only when what it is fitted to changes, as the recipe bar does: a new description keeps every LoRA.
         const refit = [fields.model, fields.output, fields.width, fields.height].some((v) => v !== undefined)
         const fit = refit ? fitted(p.recipe, patch, offering) : { ...p.recipe, ...patch }
-        const next = own ? withFields(fit, own, offering) : fit
+        const fielded = own ? withFields(fit, own, offering) : fit
+        const next = carrying(fielded, kept)
         if (runsOn) {
           offers(offering, next.model, runsOn)
           placed.set(next.model, runsOn)

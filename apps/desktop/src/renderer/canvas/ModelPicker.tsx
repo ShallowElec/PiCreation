@@ -37,7 +37,7 @@ import {
 import * as act from '../actions'
 import { api } from '../bridge'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
-import { Again, Download, Engine, IconButton, Key, Link, Models, Off, Spark } from '../icons'
+import { Again, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
 import { capabilityTags, familyName, modelTitle, OWN_MACHINE, priceText, runSeconds } from '../labels'
 import { useStore, type Store } from '../store'
 import { useCheck } from './hooks/useCheck'
@@ -48,19 +48,28 @@ import { Meter } from '../ui/meters'
 /**
  * Why a run cannot go now, as its tip says it (`blockedTip` where a state of the app's set names it), what a blocked run
  * button says in its estimate's place (`label`), and what fixes it: a credential to fill in, an engine or platform to
- * set up, another backend, or another model or value of the recipe.
+ * set up, another backend, or another model or value of the recipe, or the default model in its place, which the run
+ * button's menu offers (`swap`), as for a workflow its server's owner declined; or nothing the person does, as for one
+ * that waits for the owner (`wait`).
  */
 export interface PlaceBlocker {
   reason: string
   label: string
-  fix: 'choose' | 'key' | 'engine' | 'model'
+  fix: 'choose' | 'key' | 'engine' | 'model' | 'swap' | 'wait'
   /** The plugin whose credential or engine it is. */
   plugin?: string
 }
 
 const CHOOSE = '选择位置'
 
-const FIX: Record<Blocker['state'], PlaceBlocker['fix']> = { uninstalled: 'engine', stopped: 'engine', key: 'key', elsewhere: 'choose' }
+const FIX: Record<Blocker['state'], PlaceBlocker['fix']> = {
+  uninstalled: 'engine',
+  stopped: 'engine',
+  key: 'key',
+  elsewhere: 'choose',
+  pending: 'wait',
+  denied: 'swap',
+}
 
 /** Why `model` cannot run on `backend` now (`standing`'s `placeBlocker`), as a run button and its tip say it; null when it can. */
 function placeBlocker(info: BackendInfo, envs: readonly EnvInfo[], model: string, backend: string): PlaceBlocker | null {
@@ -139,7 +148,7 @@ interface Row {
  * `lacking` when its backend lists things it still lacks, `why` being the first.
  */
 interface RowBlocker {
-  state: 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'lacking'
+  state: 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'pending' | 'denied' | 'lacking'
   why: string
   plugin?: string
 }
@@ -330,6 +339,8 @@ const BLOCKED_ICON: Record<Exclude<RowBlocker['state'], 'lacking'>, ReactNode> =
   stopped: <Engine />,
   key: <Key />,
   invalidKey: <Key />,
+  pending: <Clock />,
+  denied: <Lock />,
 }
 
 /**

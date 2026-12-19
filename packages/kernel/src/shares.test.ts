@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { ShareInfo, ShareView } from './shared/delivery'
-import { IMAGE, readImage, type ImageParams } from './shared/image'
+import { defaultRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 
 const TOKEN = 'owner-token'
 let dir = ''
@@ -128,6 +128,32 @@ describe('share links', () => {
     expect(gone.status).toBe(404)
     expect(await gone.text()).toContain('无效或已被撤销')
     expect((await kernel.listShares()).map((s) => s.id)).toEqual([share.id])
+  })
+
+  const workflow = `${'b'.repeat(64)}.json`
+  const recipe = defaultRecipe(
+    { model: 'm', tier: 'high', width: 64, height: 64, count: 1 },
+    { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+  )
+  it.each([
+    ['as its picture', { asset: workflow }],
+    ['as its video’s poster', { kind: 'video', asset: `${'c'.repeat(64)}.mp4`, poster: workflow }],
+    [
+      'as an input of its run',
+      { asset: `${'d'.repeat(64)}.png`, made: { recipe, inputs: [{ role: 'reference', node: 'n', asset: workflow }] } },
+    ],
+  ])('never serve a project’s workflow file, as no card may name one %s', async (_, result) => {
+    const params = {
+      name: '工作流',
+      recipe: null,
+      results: [{ width: 40, height: 30, ...result }],
+      current: 0,
+      size: 260,
+      steps: [],
+      outputs: {},
+    }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    expect(outcome.ok).toBe(false)
   })
 })
 

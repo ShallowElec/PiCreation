@@ -6,8 +6,20 @@
  * checks the window for a focused iframe on each commit) and `IS_REACT_ACT_ENVIRONMENT` as true (`act` warns otherwise).
  */
 import { act, type ReactNode } from 'react'
-import { createRoot } from 'react-dom/client'
-import { vi } from 'vitest'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, vi } from 'vitest'
+
+/**
+ * The roots the running test mounted, unmounted as it ends. One left mounted keeps rendering as its timers fire, and
+ * what it opens in the window's top layer then lands in `document.body`, which by then is a later test's.
+ */
+const mounted = new Set<Root>()
+afterEach(() => {
+  act(() => {
+    for (const root of mounted) root.unmount()
+  })
+  mounted.clear()
+})
 
 /** The element `focus` was last called on. */
 const keyboard: { focused: FakeNode | null } = { focused: null }
@@ -59,6 +71,9 @@ class FakeNode {
   }
   addEventListener(type: string, listener: (event: object) => void) {
     ;(this.listeners[type] ??= []).push(listener)
+  }
+  removeEventListener(type: string, listener: (event: object) => void) {
+    this.listeners[type] = this.listeners[type]?.filter((l) => l !== listener) ?? []
   }
   get children(): FakeNode[] {
     return this.childNodes.filter((n) => n.nodeType === 1)
@@ -142,6 +157,7 @@ export function mount(first: ReactNode) {
   if (!('cancelAnimationFrame' in globalThis)) vi.stubGlobal('cancelAnimationFrame', () => undefined)
   const page = new FakeNode('DIV')
   const root = createRoot(page as unknown as HTMLElement)
+  mounted.add(root)
   const show = (node: ReactNode) => act(() => root.render(node))
   const under = (node: FakeNode): FakeNode[] => [node, ...node.childNodes.flatMap(under)]
   const elements = () => [...under(page), ...under(body)]

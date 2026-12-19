@@ -19,12 +19,13 @@ import { referencedAssets } from './assetUsage'
 import { extract } from './extract'
 import { LEDGER } from './ledger'
 import { FORMAT, type RawProject } from './formats'
-import { parseProjectFile } from './project'
+import { parseProjectFile, sourceProblem } from './project'
 import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
 import { cleanName } from './shared/delivery'
 import { pathFreeChanges, type StepFields } from './shared/exported'
 import { ASSET_ID, offersFor, readImage } from './shared/image'
 import { autoV2, entryFor, entryOf, pathFree, pathIn, refHash, type FileFacts } from './shared/models'
+import { SOURCE_BYTES, SOURCE_TOO_LARGE } from './shared/calls/assets'
 import { BUNDLE_EXTENSION } from './shared/calls/bundle'
 import { APP, pluginOf } from './shared/nodeTypes'
 import { KernelError } from './shared/rpc'
@@ -296,6 +297,9 @@ async function checkAsset(path: string, id: string): Promise<void> {
   const hash = createHash('sha256')
   for await (const piece of createReadStream(path)) hash.update(piece as Buffer)
   if (hash.digest('hex') !== id.slice(0, 64)) throw refused(`项目文件里的 assets/${id} 已损坏：内容和名字对不上`)
+  // A workflow's JSON is read as one later, so it is held to what a dropped one is.
+  const problem = id.endsWith('.json') ? sourceProblem(await readFile(path, 'utf8')) : null
+  if (problem) throw refused(problem)
 }
 
 /** Refuses a ledger with a line that is not JSON. */
@@ -354,6 +358,8 @@ export async function unpackBundle(
     const manifestFits = atMost(MANIFEST, DOCUMENT_LIMIT)
     await unpackChecked(archive, temp, (path, size) => path === MANIFEST && manifestFits(size))
     const manifest = await readManifest(join(temp, MANIFEST))
+    // Before any of it is unpacked, as a workflow's JSON is read whole to be checked.
+    if (manifest.assets.some(({ id, bytes }) => id.endsWith('.json') && bytes > SOURCE_BYTES)) throw refused(SOURCE_TOO_LARGE)
     const listed = new Map<string, SizeCheck>([
       [MANIFEST, manifestFits],
       [PROJECT, atMost(PROJECT, DOCUMENT_LIMIT)],

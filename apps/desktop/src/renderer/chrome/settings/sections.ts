@@ -245,7 +245,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'server',
     group: '服务器',
     name: '服务器',
-    intro: '服务器的磁盘、显卡费率、成员下载要不要批准，以及无人使用的项目何时停止。',
+    intro: '服务器的磁盘、显卡费率、成员的下载和工作流要不要批准，以及无人使用的项目何时停止。',
     Component: ServerSection,
     needs: 'admin',
     serverOnly: true,

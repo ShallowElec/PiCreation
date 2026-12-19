@@ -67,7 +67,7 @@ import { useStepChecks } from './EditLayer'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
-import { runBlocker } from './ModelPicker'
+import { runBlocker, type PlaceBlocker } from './ModelPicker'
 import {
   CompareMenu,
   DurationItems,
@@ -418,6 +418,11 @@ function PictureCardView(props: CardProps) {
   // That its model cannot make its recipe as it stands shows the same way, as a grid's cell the model cannot make.
   const backend = useStore(store, (s) => s.backend)
   const unfit = useMemo(() => (p?.recipe ? (unsupported(backend, p.recipe)?.reason ?? null) : null), [backend, p])
+  // And that its server's owner holds its workflow back, 待批准 or 无权限, which no other card's state says.
+  const held = useMemo(() => {
+    const blocked = p?.recipe ? runBlocker(backend, p.recipe.model) : null
+    return blocked && (blocked.fix === 'wait' || blocked.fix === 'swap') ? blocked : null
+  }, [backend, p])
   // A text that gives the picture its description shows in place of its own, which stays under it.
   const from = readInputs(wired).get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
@@ -461,6 +466,8 @@ function PictureCardView(props: CardProps) {
   const lacksInRow = controls && (solo ? mayRun : lacks > 0)
   // 不支持 is said in the row only by the one selected's run button, when nothing before it in `recipeStop`'s order is.
   const unfitInRow = controls && solo && mayRun && !lacks && !runBlocker(backend, p.recipe?.model ?? '')
+  // Held back is said by the one selected's run button, which comes first in `recipeStop`'s order.
+  const heldInRow = controls && solo && mayRun
   const prompt = <Prompt p={p} />
   const go = () => runOrFix(store, id, actions, { choose: () => choosing[1](true), lacking: () => needing[1](true) })
   // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
@@ -489,6 +496,7 @@ function PictureCardView(props: CardProps) {
           liked={liked}
           lacks={lacksInRow ? 0 : lacks}
           unfit={unfitInRow ? null : unfit}
+          held={heldInRow ? null : held}
           compact={tier === 'compact'}
         />
       </TitleRow>
@@ -631,8 +639,8 @@ function PictureCardView(props: CardProps) {
 
 /**
  * What the title row says about picture `id` besides its name, each as its own badge: `stale` says why it is stale,
- * `lacks` how many files and plugins it lacks to run here, and `unfit` why its model cannot make its recipe as it stands
- * (`unsupported`). While it runs (`busy`), neither its recipe nor its steps are said to be behind: the run is making them
+ * `lacks` how many files and plugins it lacks to run here, `unfit` why its model cannot make its recipe as it stands
+ * (`unsupported`), and `held` that its server's owner has not approved its workflow, or declined it. While it runs (`busy`), neither its recipe nor its steps are said to be behind: the run is making them
  * again. At `compact`, where the title row is drawn twice as large, the name keeps its room: a warning is a dot and the edit
  * steps lose their count, each saying it in its tip.
  */
@@ -645,6 +653,7 @@ function Badges({
   liked,
   lacks,
   unfit,
+  held,
   compact,
 }: {
   store: Store
@@ -655,6 +664,7 @@ function Badges({
   liked: boolean
   lacks: number
   unfit: string | null
+  held: PlaceBlocker | null
   compact: boolean
 }) {
   const cost = p.results[p.current]?.made?.cost
@@ -674,6 +684,7 @@ function Badges({
       <StepsTag store={store} id={id} p={p} busy={busy} compact={compact} />
       {lacks > 0 && warn(`缺 ${lacks} 项`, `缺 ${lacks} 项：缺少的模型和插件`, '缺少的模型和插件')}
       {unfit && warn(BLOCKED.unsupported, unfit)}
+      {held && warn(held.label, held.reason)}
       {stale && warn('已改动', `已改动：${stale}`, stale)}
       {liked && (
         <span className="card2d-liked" role="img" aria-label="喜欢">
@@ -780,10 +791,15 @@ export function DraftCard({
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
   const blocked = draftBlocker(backend, recipe)
+  // The way out of a workflow its server's owner declined, which its run button opens: nothing changes the recipe
+  // until 换成默认模型 there is picked.
+  const declined = useState(false)
   const go = () => {
     if (!blocked) create(true, others)
     else if (blocked.fix === 'choose') choosing[1](true)
-    else store.set({ place: placeAt('engine', blocked.plugin) })
+    else if (blocked.fix === 'swap') declined[1](true)
+    // A workflow that waits for its server's owner has nothing for the person to do.
+    else if (blocked.fix !== 'wait') store.set({ place: placeAt('engine', blocked.plugin) })
   }
   useEffect(() => {
     if (!runKey) return
@@ -935,7 +951,16 @@ export function DraftCard({
                 edit={edit}
                 recipe={recipe}
                 w={rect.w}
-                run={<DraftGo store={store} recipe={recipe} blocked={blocked} go={go} />}
+                run={
+                  <DraftGo
+                    store={store}
+                    recipe={recipe}
+                    blocked={blocked}
+                    go={go}
+                    declined={declined}
+                    put={(model) => edit.set(fitChange(recipe, { model }, backend))}
+                  />
+                }
                 runText={draftText(backend, doc, recipe, blocked)}
                 choosing={choosing}
                 settings={settings}

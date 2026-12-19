@@ -11,6 +11,7 @@ import type { ImportedSettings } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { ImageFormats } from './imageFormats'
 import type { FoundRecipe } from './shared/api'
+import type { Account } from './shared/calls/worker'
 import { modelRefSchema, offersFor, recipeSchema, type Offering, type Recipe, type RecipeRef } from './shared/image'
 
 // An importer runs in a plugin's process, so what it answers is checked before the kernel builds on it.
@@ -33,6 +34,15 @@ const importedSchema = z.union([
   z.object({ name, settings: settingsSchema, refs: z.array(modelRefSchema) }),
   z.object({ name, recipe: z.unknown(), seed: z.number().optional() }),
 ])
+
+/**
+ * The model an importer's answer names in its settings, as its plugin lists it; undefined for an answer that names none.
+ * Throws for an answer that is not well formed.
+ */
+export function importedModel(answer: unknown): string | undefined {
+  const found = importedSchema.parse(answer)
+  return 'settings' in found ? found.settings.model?.id : undefined
+}
 
 const within = (v: number | undefined, min: number, max: number, whole = false) =>
   v === undefined ? undefined : Math.min(max, Math.max(min, whole ? Math.round(v) : v))
@@ -69,20 +79,24 @@ export function recipeFromFields(
 
 /** The models the backends here list, which an imported recipe is fitted to. */
 export interface Listed {
-  /** Every backend's models, each with the backend it is listed for, and what each offers (`offersFor`). */
-  info: Offering
+  /**
+   * Every backend's models, each with the backend it is listed for, and what each offers (`offersFor`), as they are
+   * once the importer answered, which may have had a backend list the model it read.
+   */
+  readonly info: Offering
   /** The id recipes name model `id` by now, for any id it may have gone by; undefined when no backend has it. */
   current(id: string): string | undefined
 }
 
 /**
- * The recipe an importer's answer gives, read by plugin `plugin`, built on `base` with what the backends `here` list;
- * null for PiCreation's own recipe that this version cannot read, so the next importer can read the same picture's
- * `parameters` instead. A model the settings name that its backend does not list goes by the refs, unless the file is
- * `alone`, with no picture, named so without its type: it stays the recipe's then, for what it lacks to show until its
- * backend lists it, under the name the importer gives, else the file's.
+ * The recipe an importer's answer gives, read by plugin `plugin` from the file the project keeps as `asset`, built on
+ * `base` with what the backends `here` list; null for PiCreation's own recipe that this version cannot read, so the next
+ * importer can read the same picture's `parameters` instead. A model the settings name that its backend does not list
+ * goes by the refs, unless the file is `alone`, with no picture, named so without its type: it stays the recipe's then,
+ * for what it lacks to show until its backend lists it, under the name the importer gives, else the file's. A recipe
+ * that keeps the model names the file as its `source`, which that model can be read from again.
  */
-function fromAnswer(base: Recipe, here: Listed, alone?: string) {
+function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
   return (answer: unknown, plugin: string): Omit<FoundRecipe, 'importer'> | null => {
     const found = importedSchema.parse(answer)
     const named = found.name === undefined ? {} : { name: found.name }
@@ -98,40 +112,54 @@ function fromAnswer(base: Recipe, here: Listed, alone?: string) {
       const unlisted = kept && alone !== undefined ? [kept, ...others] : found.refs
       const refs = listed === undefined ? unlisted : others
       const on = listed === undefined ? base : { ...base, model: listed }
-      const recipe = recipeFromFields(found.settings, refs, on, offersFor(here.info, on.model))
+      const made = recipeFromFields(found.settings, refs, on, offersFor(here.info, on.model))
+      const keeps = model && (listed !== undefined || alone !== undefined)
+      const recipe = keeps ? { ...made, source: { model: model.id, plugin, asset } } : made
       return { recipe: plugins ? { ...recipe, plugins: { ...recipe.plugins, [plugin]: plugins } } : recipe, ...named }
     }
     const own = recipeSchema.safeParse(found.recipe)
     if (!own.success) return null
+    // The file the recipe's model came from is in the project it was exported from, not in the file read here.
+    const { source: _source, ...recipe } = own.data
     // The seed the picture was made with, so making it again gives the same picture even if the recipe drew a new one.
-    return { recipe: { ...own.data, seed: found.seed ?? own.data.seed }, ...named }
+    return { recipe: { ...recipe, seed: found.seed ?? own.data.seed }, ...named }
   }
 }
 
-/** The recipe the picture in `file`, of type `mime`, carries (`fromAnswer`); null when no importer finds one. */
+/**
+ * The recipe the picture in `file`, of type `mime`, the project keeps as `asset`, carries (`fromAnswer`); null when no
+ * importer finds one. `account` is the person it is read for, as an importer on a server's worker is told; without one,
+ * only the importers here read it (`ReadOptions`).
+ */
 export async function embeddedRecipe(
   formats: Pick<ImageFormats, 'read'>,
   file: string,
   mime: string,
+  asset: string,
   base: Recipe,
   here: Listed,
+  account?: Account,
 ): Promise<FoundRecipe | null> {
-  const read = await formats.read(file, mime, fromAnswer(base, here))
+  const read = await formats.read(file, mime, fromAnswer(base, here, asset), account ? { account } : {})
   return read && { importer: read.by, ...read.value }
 }
 
 /**
  * The recipe `text`, a file of type `mime` brought in without a picture and named `name`, carries, such as a workflow
- * (`fromAnswer`, `alone`); null when no importer finds one.
+ * (`fromAnswer`, `alone`), as the project would keep it as `asset`, for `account` (`embeddedRecipe`); null when no
+ * importer finds one.
  */
 export async function textRecipe(
   formats: Pick<ImageFormats, 'readText'>,
   text: string,
   name: string,
   mime: string,
+  asset: string,
   base: Recipe,
   here: Listed,
+  account?: Account,
 ): Promise<FoundRecipe | null> {
-  const read = await formats.readText(text, name, mime, fromAnswer(base, here, name.replace(/^[\s\S]*[\\/]/, '').replace(/\.[^.]+$/, '')))
+  const stem = name.replace(/^[\s\S]*[\\/]/, '').replace(/\.[^.]+$/, '')
+  const read = await formats.readText(text, name, mime, fromAnswer(base, here, asset, stem), account ? { account } : {})
   return read && { importer: read.by, ...read.value }
 }

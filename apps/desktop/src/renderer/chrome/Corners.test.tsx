@@ -346,7 +346,7 @@ it('a member’s ✦ row opens 引擎与平台, for their own cloud keys, and th
   expect(['引擎与平台', '模型库', '插件'].map((place) => said.some((name) => name.startsWith(place)))).toEqual([true, true, false])
 })
 
-it('a server owner’s ✦ 成员 icon counts the downloads members asked for that wait for them', () => {
+it('a server owner’s ✦ 成员 icon counts the downloads and workflows members asked for that wait for them', () => {
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
   const said = rail('canvas', {
     contributions: {
@@ -359,7 +359,7 @@ it('a server owner’s ✦ 成员 icon counts the downloads members asked for th
     server: { name: '书房', role: 'owner' },
     serverState: { online: true, view: { waiting: 2 } },
   }).said()
-  expect(said).toContain('成员：2 个下载请求等待批准')
+  expect(said).toContain('成员：2 个请求等待批准')
 })
 
 it('a server owner’s folded ✦ is marked while downloads members asked for wait, and says so on its tip', () => {
@@ -369,7 +369,7 @@ it('a server owner’s folded ✦ is marked while downloads members asked for wa
     serverState: { online: true, view: { waiting: 2 } },
   })
   const star = page.tagged('button').find((b) => b.class?.split(' ').includes('star'))
-  expect([star?.class?.split(' ').includes('marked'), star?.['data-tip']]).toEqual([true, '页面：2 个下载请求等待批准'])
+  expect([star?.class?.split(' ').includes('marked'), star?.['data-tip']]).toEqual([true, '页面：2 个请求等待批准'])
 })
 
 it('a page started after the 模型库 was left at 发现 opens it at 发现 again', async () => {

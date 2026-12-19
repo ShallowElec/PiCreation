@@ -243,7 +243,8 @@ function OpenInEngine({ store, id, model }: { store: Store; id: string; model: s
       </Unavailable>
     )
   const standing = b.ready ? null : placeBlocker(info, envs, model, b.id)
-  if (standing && standing.state !== 'elsewhere')
+  // What the 引擎与平台 fixes: a backend that is not ready is never one holding a model back for its server's owner.
+  if (standing && (standing.state === 'uninstalled' || standing.state === 'stopped' || standing.state === 'key'))
     return (
       <span className="need-ways">
         <Unavailable look="icon-button small" label={label} reason={standing.refused ? 'invalidKey' : standing.state} why={standing.why}>

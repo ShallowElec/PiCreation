@@ -3,7 +3,7 @@ import type { KernelParts } from '../parts'
 import type { backendsCalls } from '../shared/calls/backends'
 import type { Handlers } from '../shared/rpc'
 
-export function backendsRoutes({ backends, prefs, serverLibrary }: KernelParts): Handlers<typeof backendsCalls> {
+export function backendsRoutes({ backends, carried, prefs, serverLibrary }: KernelParts): Handlers<typeof backendsCalls> {
   return {
     runOn: (model, backend, ctx) => backends.runOn(model, backend, accountOf(ctx.principal)),
     checkKey: (id, ctx) => backends.checkKey(id, accountOf(ctx.principal)),
@@ -20,7 +20,16 @@ export function backendsRoutes({ backends, prefs, serverLibrary }: KernelParts):
       if (serverLibrary && method === 'download' && typeof item === 'string' && refusal(ctx.principal, 'admin'))
         return serverLibrary(item, backend, ctx.principal)
       requireScope(ctx.principal, 'admin')
-      return backends.libraryCall(method, args, backend)
+      if (method !== 'remove' || typeof item !== 'string') return backends.libraryCall(method, args, backend)
+      // Recorded first: once the backend stops listing it, the open project would have it read back in. A removal that
+      // fails takes the record back, so a model the backend still has is brought back where it is later lost.
+      const undo = await carried.remove(backend, item)
+      try {
+        return await backends.libraryCall(method, args, backend)
+      } catch (error) {
+        await undo()
+        throw error
+      }
     },
   }
 }

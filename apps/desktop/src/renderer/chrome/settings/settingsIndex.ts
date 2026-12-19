@@ -259,6 +259,12 @@ export const SETTINGS = {
     note: '关闭时，成员下载模型要等你批准。',
     synonyms: ['下载', '批准', '审批', '模型'],
   },
+  carriedAnyone: {
+    section: 'server',
+    label: '免批准工作流',
+    note: '关闭时，成员拖入的工作流要等你批准才能生成。',
+    synonyms: ['工作流', 'ComfyUI', '拖入', '批准', '审批'],
+  },
   idleProjects: {
     section: 'server',
     label: '空闲停止项目',

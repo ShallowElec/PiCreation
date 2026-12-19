@@ -1,11 +1,13 @@
+import { existsSync } from 'node:fs'
 import type { ProjectDocument } from '@picreation/core'
 import { accountOf, actorOf, EFFECT_SCOPE, namedAccount, originOf, OWNER, requireScope } from '../auth'
+import { sourceRefusal, withKeptSources } from '../keptSources'
 import type { KernelParts } from '../parts'
 import { EVENTS, type Channel, type Request, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
 import type { Principal } from '../shared/auth'
 import { readImage } from '../shared/image'
-import type { Handlers } from '../shared/rpc'
+import { KernelError, type Handlers } from '../shared/rpc'
 import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
 
@@ -56,7 +58,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         rev: s.bus.rev,
         history: s.history(actorOf(ctx.principal), account),
         saved: s.saved,
-        backend: backends.info(account),
+        backend: personal('backend', backends.info(OWNER, true), hearer),
         runs: s.runs.states(),
         llmSpent: personal('llmSpent', parts.spend.outsideRuns(OWNER, s), hearer),
         spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
@@ -85,6 +87,13 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       requireScope(ctx.principal, EFFECT_SCOPE[current().effectOf(request.command) ?? 'edit'])
       const s = current()
       const account = accountOf(ctx.principal)
+      // A file cleaned into the trash is still the project's: `assetPath` moves it back, as a paste or an undo does.
+      const holds = (asset: string) => {
+        const path = s.project.assetPath(asset)
+        return path !== null && existsSync(path)
+      }
+      const refused = sourceRefusal(request, s.bus.document, holds)
+      if (refused !== undefined) throw new KernelError('invalid', refused)
       const theirs = accountNeeded ? othersPictures(s.bus.document, request, account) : []
       if (theirs.length > 0) {
         // The person who made a picture cannot undo its deletion by someone else (undo is by person), so the deleter
@@ -106,7 +115,13 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         // The person agreed to delete pictures of the project they were shown, not of one opened meanwhile.
         if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while the person was asked', rev: now.bus.rev }
       }
-      return s.execute(request, ctx.principal)
+      // A recipe set to a model the person brought in a file of theirs carries that file, as the card made of it does.
+      const kept = withKeptSources(request, s.bus.document, (model) => parts.keptSource(model, account))
+      if (!(kept instanceof Promise)) return s.execute(kept, ctx.principal)
+      const sent = await kept
+      const now = current()
+      if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while its file was taken', rev: now.bus.rev }
+      return s.execute(sent, ctx.principal)
     },
     undo: (baseRev, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev),
     redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal)),

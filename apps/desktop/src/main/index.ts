@@ -30,7 +30,7 @@ import type { Calls, Install } from '@picreation/kernel/shared/api'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
-import { ASSET_ID } from '@picreation/kernel/shared/image'
+import { MEDIA_ID } from '@picreation/kernel/shared/image'
 import { opensExternally } from '../shared/external'
 import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
@@ -383,7 +383,7 @@ function handleShellRequests(): void {
     },
     dragOut: (event, project: unknown, asset: unknown, name: unknown) => {
       // Only a picture file of a project, by the name the kernel gives assets: the page cannot hand out any other file.
-      if (typeof project !== 'string' || !isAbsolute(project) || typeof asset !== 'string' || !ASSET_ID.test(asset)) {
+      if (typeof project !== 'string' || !isAbsolute(project) || typeof asset !== 'string' || !MEDIA_ID.test(asset)) {
         throw new Error('expected a project folder and an asset id')
       }
       const source = join(project, 'assets', asset)

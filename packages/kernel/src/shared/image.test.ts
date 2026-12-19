@@ -293,6 +293,14 @@ describe('fitChange', () => {
   ])('%s', (_, patch, refs) => {
     expect(fitChange(imported, patch, two).refs).toEqual(refs)
   })
+
+  const source = { model: 'xl', plugin: 'acme.flow', asset: `${'f'.repeat(64)}.json` }
+  it.each<[string, Partial<Recipe>, Recipe['source']]>([
+    ['another model is picked', { model: 'flux' }, undefined],
+    ['the model stays', { model: 'xl', width: 768 }, source],
+  ])('keeps the file the model was brought in by only while it keeps the model: %s', (_, patch, kept) => {
+    expect(fitChange({ ...recipe, model: 'xl', source }, patch, two).source).toEqual(kept)
+  })
 })
 
 describe('fitChange keeps the 质量 level across models', () => {

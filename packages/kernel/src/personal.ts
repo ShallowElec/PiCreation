@@ -43,7 +43,8 @@ export const isFor = (channel: Channel, payload: unknown, principal: Principal |
 
 /** Where each person's part of the person channels comes from, by account. */
 export interface PersonViews {
-  backend(account: string): BackendInfo
+  /** The backends as `account` sees them, as someone who may run the machine when `runsMachine` (`Backends.info`). */
+  backend(account: string, runsMachine: boolean): BackendInfo
   credentials(plugin: string, account: string): CredentialInfo[]
   /** Whether plugin `plugin`'s credentials are each person's (`personalCredentials`), not the machine's. */
   personal(plugin: string): boolean
@@ -102,7 +103,7 @@ export function personalViews(of: PersonViews) {
             problems: [],
             plugins: state.plugins.filter((plugin) => of.personal(plugin.id)).map((p) => machineFree(p, of.credentials(p.id, account))),
           },
-    backend: (_info, _hearer, account) => of.backend(account),
+    backend: (_info, { principal }, account) => of.backend(account, runsMachine(principal)),
     agent: (_state, _hearer, account) => of.agent(account),
     llmSpent: (_total, _hearer, account) => of.llmSpent(account),
     spent: (_total, _hearer, account) => of.spent(account),

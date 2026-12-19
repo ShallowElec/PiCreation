@@ -1,4 +1,5 @@
-import { accountOf } from './auth'
+import type { Actor } from '@picreation/core'
+import { accountOf, actorOf } from './auth'
 import type { Presence, Principal, Scope } from './shared/auth'
 
 interface Page {
@@ -74,6 +75,12 @@ export class Clients {
       (scope === undefined || page.principal.scopes.includes(scope)) &&
       (account === undefined || accountOf(page.principal) === account)
     return client === undefined ? [...this.#pages.values()].some(counts) : counts(this.#pages.get(client))
+  }
+
+  /** The principal of a page there whose steps are `actor`'s (`actorOf`); undefined when no such page is there. */
+  principalOf(actor: Actor): Principal | undefined {
+    for (const { principal } of this.#pages.values()) if (actorOf(principal) === actor) return principal
+    return undefined
   }
 
   /** Keeps `selected` as what the page `client` has selected; who is there changes only when it differs from before. */

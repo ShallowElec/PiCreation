@@ -531,6 +531,23 @@ describe('recipe files', () => {
     expect(importRecipes(text, { x: 0, y: 0 })).toMatch(message)
   })
 
+  it('bring no workflow file a recipe’s model came from, as the file holds none', () => {
+    const source = { model: 'moss-image', plugin: 'acme.flow', asset: `${'f'.repeat(64)}.json` }
+    const picture = {
+      name: 'a',
+      size: 1,
+      position: { x: 0, y: 0 },
+      model: { id: 'moss-image' },
+      recipe: { ...recipe('a', 1), source },
+      edits: [],
+      inputs: [],
+    }
+    const text = JSON.stringify({ app: 'PiCreation', kind: 'recipes', version: 2, exported: '', pictures: [picture] })
+    const plan = importRecipes(text, { x: 0, y: 0 })
+    if (typeof plan === 'string') throw new Error(plan)
+    expect(plan.nodes[0]?.params.recipe).not.toHaveProperty('source')
+  })
+
   it('of version 1 import with their edits, as steps of steps-basic', () => {
     const edit = { id: 's1', on: true, kind: 'upscale', factor: 3, strength: 0.2, seed: 4 }
     const picture = { name: 'a', size: 1, position: { x: 0, y: 0 }, model: { id: 'm' }, recipe: recipe('a', 1), edits: [edit], inputs: [] }

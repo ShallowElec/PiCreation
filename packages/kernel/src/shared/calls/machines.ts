@@ -296,7 +296,7 @@ const remoteFolder = z
 
 /**
  * The calls of the server's worker its owner makes from 成员 (`serverWorker`): the queue, usage, the GPU rate, the
- * downloads people asked for and who downloads without asking. `downloadsApprove` asks the owner's page first about a
+ * downloads and workflows people asked for, and who downloads, and whose workflows run, without asking. `downloadsApprove` asks the owner's page first about a
  * file that may run code (`ServerAdmin.approve`).
  */
 export const SERVER_WORKER_CALLS = [
@@ -311,6 +311,7 @@ export const SERVER_WORKER_CALLS = [
   'downloadsApprove',
   'downloadsDecline',
   'downloadsAnyone',
+  'carriedAnyone',
 ] as const satisfies readonly (keyof typeof workerCalls)[]
 
 /**

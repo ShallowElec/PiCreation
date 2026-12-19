@@ -1245,7 +1245,7 @@ describe("the server's worker", () => {
     expect(await workerArgs()).not.toContain('--sample-board')
   })
 
-  it("makes each project's kernel a client of the worker that may name the project's people only", async () => {
+  it("makes each project's kernel a client of the worker that may name the project's people only, the server's owner as such", async () => {
     const { url, cookie, ids } = await serverWith(1)
     const [id] = ids as [string]
     await opened(url, id, cookie)
@@ -1254,7 +1254,7 @@ describe("the server's worker", () => {
     const client = /^pcw_([0-9a-f]{16})_/.exec(workerToken)?.[1]
     expect(worker).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
     expect((await stat(join(root, 'kernels', id, 'worker-token'))).mode & 0o777).toBe(0o600)
-    expect(await workerCalls()).toContainEqual({ name: 'clientAccounts', args: [client, [await ownerId()]] })
+    expect(await workerCalls()).toContainEqual({ name: 'clientAccounts', args: [client, [await ownerId()], await ownerId()] })
   })
 
   it("gives no project's kernel the worker's admin token, and removes the file a gateway before it kept the token in", async () => {

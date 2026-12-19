@@ -108,6 +108,17 @@ export const modelRefSchema = z.object({
 }) satisfies z.ZodType<ModelRef>
 export type RecipeRef = z.infer<typeof modelRefSchema>
 
+/**
+ * A picture, video or sound in the project's assets/ folder: the SHA-256 of its bytes and its format. What a card shows,
+ * takes as an input or hands out, as on a share link, is one of these and never another file of the folder.
+ */
+export const MEDIA_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3)$/
+/**
+ * Any file in the project's assets/ folder: a `MEDIA_ID`, or a workflow's JSON a recipe came from (`Recipe.source`).
+ * Checked here too, so an id from a damaged project file can never become a path outside that folder.
+ */
+export const ASSET_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3|json)$/
+
 export const recipeSchema = z.object({
   /** What a run makes. Recipes from before videos read as pictures. */
   output: z.enum(mediaKinds).default('image'),
@@ -161,6 +172,12 @@ export const recipeSchema = z.object({
    * was set for, by plugin id and field id: a value whose field that model has since dropped is named by it (modelFields.ts).
    */
   modelFields: z.record(z.string(), z.record(z.string(), z.object({ model: z.string(), title: z.string() }))).optional(),
+  /**
+   * The file the recipe's model came from, kept while the recipe keeps the model an importer named for it: a dropped
+   * workflow's JSON or the picture that carried one, by asset, with the model and the plugin whose importer read it. The
+   * project holds the file, so the model can be read from it again wherever the project goes.
+   */
+  source: z.object({ model: z.string(), plugin: z.string(), asset: z.string().regex(ASSET_ID) }).optional(),
 })
 export type Recipe = z.infer<typeof recipeSchema>
 
@@ -192,6 +209,7 @@ export const RECIPE_TITLES = {
   refs: '缺少的模型',
   plugins: '插件参数',
   modelFields: '模型参数',
+  source: { title: '来源文件', fields: { model: '模型', plugin: '插件', asset: '文件' } },
 } satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
 
 /**
@@ -244,11 +262,6 @@ export function fitBlocker(catalog: Offering, recipe: Recipe): string | null {
   return unfitWords.lora(offersFor(catalog, model.id).loras.find((c) => c.id === dropped.id)?.name ?? dropped.id)
 }
 
-/**
- * A picture in the project's assets/ folder: the SHA-256 of its bytes and its format. Checked here too, so an id from a
- * damaged project file can never become a path outside that folder.
- */
-export const ASSET_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3)$/
 /** The media type of an asset, by the extension its id ends in. */
 export const ASSET_TYPES = {
   '.png': 'image/png',
@@ -258,10 +271,11 @@ export const ASSET_TYPES = {
   '.webm': 'video/webm',
   '.wav': 'audio/wav',
   '.mp3': 'audio/mpeg',
+  '.json': 'application/json',
 } as const
 /** Whether an asset is a still picture, by its file type. */
 export const isPictureAsset = (asset: string): boolean => /\.(png|jpg|webp)$/.test(asset)
-const asset = z.string().regex(ASSET_ID)
+const asset = z.string().regex(MEDIA_ID)
 
 export const inputSchema = z.object({ role: z.enum(roles), node: z.string(), asset })
 export type Input = z.infer<typeof inputSchema>
@@ -661,11 +675,11 @@ const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean =
 
 /**
  * The models of `info` that can run now: the backend that runs each can, and lists nothing the model still lacks
- * (`ModelChoice.lacking`), such as a workflow's node pack.
+ * (`ModelChoice.lacking`), such as a workflow's node pack, nor holds it back for its server's owner (`approval`).
  */
-export const runnableModels = <M extends { backend: string; lacking?: readonly string[] }>(
+export const runnableModels = <M extends { backend: string; lacking?: readonly string[]; approval?: string }>(
   info: { models: M[] } & Pick<BackendInfo, 'backends'>,
-): M[] => info.models.filter((m) => !m.lacking?.length && info.backends.some((b) => b.id === m.backend && canRun(b)))
+): M[] => info.models.filter((m) => !m.lacking?.length && !m.approval && info.backends.some((b) => b.id === m.backend && canRun(b)))
 
 /** The model a new video starts with, wherever one is started: the first that makes videos and can run now; undefined when none can. */
 export const videoModel = (info: BackendInfo): string | undefined => runnableModels(info).find((m) => canMake(info, m.id, 'video'))?.id
@@ -796,14 +810,17 @@ export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model
  * `recipe` with `patch`, fitted to its model. Its 质量 keeps the level it had on the model it had, unless `patch` sets
  * the tier, which is then the new model's own. Once that makes it another model's, as when the person picks one, the
  * refs that stood for the model it had go: its model ref, which readiness, a fill and an exported recipe would still
- * take for the model, and the LoRA and VAE refs made for another family than the new model's.
+ * take for the model, and the LoRA and VAE refs made for another family than the new model's; and so does the file
+ * that model was brought in by (`source`), which the kernel refuses on a recipe of another model.
  */
 export function fitChange(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Recipe {
   const changed = { ...recipe, ...patch }
   const fitted = fitRecipe(changed, catalog, 'tier' in patch ? changed.model : recipe.model)
   if (fitted.model === recipe.model) return fitted
   const family = catalog.models.find((m) => m.id === fitted.model)?.family
-  return { ...fitted, refs: fitted.refs.filter((r) => r.kind !== 'model' && sameFamily(r.family, family)) }
+  const { source, ...rest } = fitted
+  const own = source?.model === fitted.model ? fitted : rest
+  return { ...own, refs: fitted.refs.filter((r) => r.kind !== 'model' && sameFamily(r.family, family)) }
 }
 
 /**

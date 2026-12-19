@@ -24,9 +24,10 @@ import type {
 } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendCalls, Backends, Call } from '../backend'
+import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
 import { RunFailure } from '../runs'
-import type { BackendInfo, GpuState, Plugins, ServerInfo } from '../shared/api'
+import type { BackendInfo, BackendModel, GpuState, Plugins, ServerInfo } from '../shared/api'
 import {
   AWAY,
   AWAY_SUBMITTING,
@@ -40,7 +41,9 @@ import {
 import {
   inputsOf,
   mapInputs,
+  OWNER,
   type Account,
+  type ImporterRead,
   type IdleState,
   type JobList,
   type JobSummary,
@@ -396,6 +399,35 @@ const serverViewSchema = z.object({
 }) satisfies z.ZodType<ServerView>
 /** What a server's worker says an hour of its GPU costs its people (`ServerState.rate`). */
 const rateSchema = costSchema.nullable()
+
+/** An importer a server's worker reads files with for its kernel clients (`ServerState.importers`). */
+const importerSchema = z.object({
+  plugin: remoteBackend.shape.plugin,
+  id: z.string().min(1).max(200),
+  name: z.string().max(200),
+  mime: z.array(z.string().max(200)).max(50),
+  order: z.number().optional(),
+})
+
+/** What an importer found on the worker, with the backend of the model it names as `offered` names it here. */
+function offeredFound(found: unknown, offered: (backend: string) => string): unknown {
+  const named = z
+    .object({ settings: z.object({ model: z.object({ backend: z.string(), id: z.string() }).loose() }).loose() })
+    .loose()
+    .safeParse(found)
+  if (!named.success) return found
+  const { settings } = named.data
+  return { ...named.data, settings: { ...settings, model: { ...settings.model, backend: offered(settings.model.backend) } } }
+}
+
+/**
+ * The store's name for `file`, by its SHA-256: the extension tells the worker what to name its copy, as a backend or an
+ * importer may know a format by it.
+ */
+function storedAs(sha256: string, file: string): string {
+  const extension = extname(file).toLowerCase()
+  return `store:${sha256}${/^\.[a-z0-9]{1,10}$/.test(extension) ? extension : ''}`
+}
 /** The worker's GPUs, which pages show as they are: names and figures only. */
 const gpuDevices = z.array(
   z.object({
@@ -552,6 +584,13 @@ export class Machine {
   #view: ServerView | null = null
   /** What an hour of a server's worker's GPU costs the kernel's people, as last heard (`kernelClient`); null while free. */
   #serverRate: Cost | null = null
+  /**
+   * The importers a server's worker reads files with, as last heard (`kernelClient`): null from an older worker, which
+   * reads none; undefined before it was heard.
+   */
+  #importers: z.infer<typeof importerSchema>[] | null | undefined
+  /** Why importers the worker told were left out, as last logged; empty while none was. */
+  #importersRefused = ''
   /** The view being asked for, which is asked for again once that answers. */
   #looking: Promise<void> | null = null
   #lookAgain = false
@@ -1008,6 +1047,7 @@ export class Machine {
         this.#hold(served.models, true)
         this.#view = checked(serverViewSchema, served.view)
         this.#serverRate = checked(rateSchema, served.rate)
+        this.#importersHeard(served.importers)
         // Each connection, as they may have changed while there was none.
         void this.#plugins(client)
       } else if (!incompatible) {
@@ -1226,8 +1266,9 @@ export class Machine {
       try {
         do {
           this.#lookAgain = false
-          const { view, rate } = await client.call<ServerState>('serverState', [])
+          const { view, rate, importers } = await client.call<ServerState>('serverState', [])
           this.#view = checked(serverViewSchema, view)
+          this.#importersHeard(importers)
           const priced = checked(rateSchema, rate)
           if (JSON.stringify(priced) === JSON.stringify(this.#serverRate)) this.#d.shown()
           else {
@@ -1247,6 +1288,80 @@ export class Machine {
         this.#log(`could not read the server's state: ${error instanceof Error ? error.message : String(error)}`)
     })
     return this.#looking
+  }
+
+  /** Keeps the importers a server's worker says it reads files with; an older worker, which says none, is logged once. */
+  #importersHeard(importers: unknown): void {
+    if (importers === undefined) {
+      if (this.#importers !== null)
+        this.#log(
+          'its worker is of a version that reads no file brought here: a dropped workflow imports as its parameters only, until the server is updated',
+        )
+      this.#importers = null
+      return
+    }
+    // A manifest may give an importer what this kernel does not take, such as a longer name: that importer alone is left
+    // out, and logged once, rather than the connection failing for every project. The first 200 alone are kept, so a
+    // worker cannot have the kernel hold a list of any length.
+    const read = (Array.isArray(importers) ? importers : [importers]).slice(0, 200).map((i) => importerSchema.safeParse(i))
+    const refused = read.flatMap((r) => (r.success ? [] : [z.prettifyError(r.error)])).join('; ')
+    if (refused && refused !== this.#importersRefused) this.#log(`leaves out importers its worker told it cannot take: ${refused}`)
+    this.#importersRefused = refused
+    this.#importers = read.flatMap((r) => (r.success ? [r.data] : []))
+  }
+
+  /**
+   * The importers of a server's worker that this kernel does not run, each reading a file there (`importerRead`); none
+   * from an older worker, or before it told them.
+   */
+  importers(): RemoteImporter[] {
+    return (this.#importers ?? []).map((importer) => ({
+      ...importer,
+      read: (file, name, mime, account) => this.importerRead(importer, file, name, mime, account),
+    }))
+  }
+
+  /**
+   * Has importer `importer` on the worker read `file`, of type `mime`, under the name `name`, for `account`, once the file
+   * is in the worker's store (`importerRead`); `again` for a project that carries model `again.model`. Answers what the
+   * importer found, the model it names as offered here (`<backend>@<machine>`), and offers that model here before it
+   * answers, so a card made of it does not first show it missing. Refused while the machine is not connected, which
+   * this never connects.
+   */
+  async importerRead(
+    importer: { plugin: string; id: string },
+    file: string,
+    name: string,
+    mime: string,
+    account: Account | undefined,
+    again?: { model: string },
+  ): Promise<unknown> {
+    const client = this.#connected()
+    // Another machine's worker takes everything as its owner's, whom it is named for.
+    const [named = OWNER] = this.#named(account)
+    const { sha256, size } = await hashOf(file)
+    if (!(await client.call<string[]>('storeHas', [[sha256]])).length)
+      await this.put(client, sha256, file, size, undefined, undefined, named)
+    const args = [importer.plugin, importer.id, storedAs(sha256, file), mime, name, named, ...(again ? [again] : [])]
+    const { found, models } = await client.call<ImporterRead>('importerRead', args)
+    this.#offer(models)
+    return offeredFound(found, (backend) => `${backend}@${this.id}`)
+  }
+
+  /**
+   * Offers `models`, of the worker's backends as it lists them now, among what those backends offer here, until the
+   * worker next tells its backends.
+   */
+  #offer(models: BackendModel[]): void {
+    if (!models.length) return
+    const known = (this.#record.known ?? []).map((b) => {
+      const theirs = models.filter((m) => m.backend === b.id).map(({ backend: _backend, ...m }) => here(m))
+      if (!theirs.length) return b
+      const ids = new Set(theirs.map((m) => m.id))
+      return { ...b, catalog: { ...b.catalog, models: [...b.catalog.models.filter((m) => !ids.has(m.id)), ...theirs] } }
+    })
+    this.#record = { ...this.#record, known }
+    this.#declare()
   }
 
   /** Asks the worker what it lists for this kernel to run, and hands that on (`personPlugins`); a failure is logged. */
@@ -1839,12 +1954,7 @@ export class Machine {
       await this.put(client, sha256, file, size, signal, undefined, named[0])
       held.add(sha256)
     }
-    // The extension tells the worker what to name its copy, as a backend may know a format by it.
-    const stored = (file: string) => {
-      const extension = extname(file).toLowerCase()
-      return `store:${files.get(file)?.sha256}${/^\.[a-z0-9]{1,10}$/.test(extension) ? extension : ''}`
-    }
-    const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, stored)
+    const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, (file) => storedAs(files.get(file)?.sha256 ?? '', file))
     const { job } = await client.call<{ job: string }>('jobsSubmit', [remote, asked, key, ...named])
     return job
   }
