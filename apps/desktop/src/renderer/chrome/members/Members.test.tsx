@@ -89,7 +89,7 @@ it('counts the owner’s GPU time, cost and jobs waiting with those of their des
   expect(member).toContain('本月显卡时长2 小时本月花费¥4.00排队任务1')
 })
 
-it('lists a member’s requested download with its format, who asked and where from, and approves it through the worker', async () => {
+it('lists a member’s requested download with its format, that it waits, who asked and where from, and approves it through the worker', async () => {
   vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), person(MEMBER_ID, '小红', 'member')])
   const asked: RequestedDownload = {
     id: 'r1',
@@ -104,7 +104,7 @@ it('lists a member’s requested download with its format, who asked and where f
   const calls = vi.spyOn(api, 'serverWorker').mockImplementation((name) => Promise.resolve(answers[name]))
   const page = mount(<Members store={ownerStore()} />)
   await page.settle()
-  expect(page.text()).toContain('像素CKPT请求者小红')
+  expect(page.text()).toContain('像素CKPT等待批准请求者小红')
   expect(page.text()).toContain('hub.example')
   await page.click('批准')
   expect(calls).toHaveBeenCalledWith('downloadsApprove', ['r1'])
@@ -113,7 +113,7 @@ it('lists a member’s requested download with its format, who asked and where f
 it.each([
   ['批准', 'downloadsApprove'],
   ['拒绝', 'downloadsDecline'],
-])('the owner %s a member’s workflow from the request list, named as a workflow with its engine', async (action, call) => {
+])('the owner %s a member’s workflow from the request list, named as a waiting workflow with its engine', async (action, call) => {
   vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), person(MEMBER_ID, '小红', 'member')])
   const asked: RequestedDownload = {
     id: 'w1',
@@ -129,7 +129,7 @@ it.each([
   const calls = vi.spyOn(api, 'serverWorker').mockImplementation((name) => Promise.resolve(answers[name]))
   const page = mount(<Members store={ownerStore()} />)
   await page.settle()
-  expect(page.text()).toContain('线稿上色工作流请求者小红引擎ComfyUI')
+  expect(page.text()).toContain('线稿上色工作流等待批准请求者小红引擎ComfyUI')
   await page.click(action)
   expect(calls).toHaveBeenCalledWith(call, ['w1'])
 })

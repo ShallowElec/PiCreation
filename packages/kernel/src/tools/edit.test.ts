@@ -79,6 +79,8 @@ const info: BackendInfo = {
   backends: [],
 }
 const settings = { model: 'm1', tier: 'high', width: 1024, height: 1024, count: 1 }
+/** The file the workflow `flow` was brought in by, which a recipe set to it carries. */
+const FLOW_FILE = { model: 'flow', plugin: 'acme.flow', asset: `${'f'.repeat(64)}.json` }
 /** The edit steps a plugin offers: an upscale by a factor of 1 to 4, and a tone change. */
 const steps: Contribution<'editSteps'>[] = [
   { id: 'upscale', name: '放大', settings: { factor: { type: 'number', title: '倍数', min: 1, max: 4 } }, defaults: { factor: 2 } },
@@ -139,6 +141,8 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
     newRecipe: (prompt) => defaultRecipe(settings, catalog, prompt),
     runOn: async (model, backend) => void placed.push([model, backend]),
     pluginOf: (backend) => (backend === 'local' ? 'acme.flow' : undefined),
+    // The person brought the workflow in a file, of which they keep a copy.
+    keptSource: async (model) => (model === 'flow' ? FLOW_FILE : undefined),
     // The remote machine 机房 is rented by the hour.
     billed: (backend) => (backend === 'fake@m-aaaaaaaaaa' ? '演示后端（机房）' : undefined),
     newId,
@@ -444,6 +448,19 @@ describe('edit tools', () => {
     await call('inspect_item', { item: 'p1' })
     await call('edit_recipes', { items: ['p1'], model: 'plain' })
     expect(picture(first!)?.recipe).toMatchObject({ model: 'plain', refs: [] })
+  })
+
+  it.each([
+    ['adds a picture on it', [{ prompt: '灯塔', model: 'flow' }], false],
+    ['switches a picture to it', [{ prompt: '灯塔' }], true],
+  ])('carries the file of a workflow its person brought when the agent %s', async (_, pictures, switched) => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures })
+    if (switched) {
+      await call('inspect_item', { item: 'p1' })
+      await call('edit_recipes', { items: ['p1'], model: 'flow' })
+    }
+    expect(picture(pictureIds()[0]!)?.recipe).toMatchObject({ model: 'flow', source: FLOW_FILE })
   })
 
   const recipeEdit = { items: ['p1'], prompt: { append: '，夜景' } }

@@ -13,6 +13,7 @@ import type { GatewayLink } from './gatewayLink'
 import type { GpuArbiter } from './gpu/arbiter'
 import type { GpuMonitor } from './gpu/monitor'
 import type { ImageFormats } from './imageFormats'
+import type { KeptSources } from './keptSources'
 import type { Logs } from './logs'
 import type { MachineDrafts } from './machines/adding'
 import type { Machines } from './machines/machines'
@@ -41,6 +42,7 @@ import type { Channel, Events, Navigation, Preferences, Settings } from './share
 import type { Principal } from './shared/auth'
 import type { Account } from './shared/calls/worker'
 import type { CallContext } from './shared/rpc'
+import type { Recipe } from './shared/image'
 import type { DownloadsState, NetSettings } from './shared/models'
 import type { Views } from './views'
 import type { Workspace } from './workspace'
@@ -100,6 +102,13 @@ export interface KernelParts {
   formats: ImageFormats
   /** The models the open project carries the file of, read again where they run, and those removed from a library. */
   carried: Carried
+  /** Each person's copies of the files they brought models in by. */
+  keptSources: KeptSources
+  /**
+   * The source of model `model` from `account`'s copy of its file, put into the open project, for a recipe set to it;
+   * undefined when they keep none (`KeptSources.into`).
+   */
+  keptSource(model: string, account: string): Promise<Recipe['source']>
   /**
    * The person, with their name, at a page there whose steps are `actor`'s, as a paste or an undo of theirs is; undefined
    * when no page of theirs is.

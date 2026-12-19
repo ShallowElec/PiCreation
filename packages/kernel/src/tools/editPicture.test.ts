@@ -177,6 +177,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
     newRecipe: unused,
     runOn: unused,
     pluginOf: unused,
+    keptSource: unused,
     billed: unused,
     newId,
     steps: () => steps,

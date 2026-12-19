@@ -1,5 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import { accountOf, actorOf, EFFECT_SCOPE, namedAccount, originOf, OWNER, requireScope } from '../auth'
+import { withKeptSources } from '../keptSources'
 import type { KernelParts } from '../parts'
 import { EVENTS, type Channel, type Request, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
@@ -106,7 +107,13 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         // The person agreed to delete pictures of the project they were shown, not of one opened meanwhile.
         if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while the person was asked', rev: now.bus.rev }
       }
-      return s.execute(request, ctx.principal)
+      // A recipe set to a model the person brought in a file of theirs carries that file, as the card made of it does.
+      const kept = withKeptSources(request, s.bus.document, (model) => parts.keptSource(model, account))
+      if (!(kept instanceof Promise)) return s.execute(kept, ctx.principal)
+      const sent = await kept
+      const now = current()
+      if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while its file was taken', rev: now.bus.rev }
+      return s.execute(sent, ctx.principal)
     },
     undo: (baseRev, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev),
     redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal)),

@@ -1027,6 +1027,17 @@ describe('a workflow a kernel client brings', () => {
     expect([waiting, await submit(alice, 'mill', 'mill-2')]).toEqual(['待批准：所有者批准这个工作流后才能生成', 'queued'])
   })
 
+  it('refuses its member withdrawing its request, which stays for the owner', async () => {
+    const alice = await flows.as(['alice'])
+    await flows.read(alice, ALICE, 'pier')
+    const asked = await askedFor('pier')
+    const withdrawn = await flows.kernel.dispatch('cancelDownload', [asked?.id], alice).then(
+      () => 'withdrawn',
+      (error: Error) => error.message,
+    )
+    expect([withdrawn, (await askedFor('pier'))?.id]).toEqual(['无法撤回：工作流请求只能由所有者批准或拒绝', asked?.id])
+  })
+
   it('fails a job queued before its workflow was brought as the job starts, while the owner has not approved it', async () => {
     const alice = await flows.as(['alice'])
     await flows.kernel.dispatch('queuePause', [], {})
@@ -1191,6 +1202,8 @@ describe('a workflow dropped on a kernel that runs on a server, or carried to a 
       pluginDirs: [engine.plugins],
       allowUnlistedPlugins: true,
       clientOf: { url: engine.url, token: await engine.token(accounts, owner) },
+      // Each person's own folder, as a server's gateway keeps them.
+      people: join(dir, name, 'people'),
       ...(project === undefined ? {} : { project }),
     })
     kernels.push(kernel)
@@ -1427,6 +1440,21 @@ describe('a workflow dropped on a kernel that runs on a server, or carried to a 
     await kernel.execute({ command: 'node.delete', args: { ids: [(made.result as { id: string }).id] } })
     await gone
     expect({ ...before, carried: shown, deleted: await seen(other) }).toEqual({ alice: true, bob: false, carried: true, deleted: false })
+  })
+
+  it('offers a workflow a member picked for a card to someone else in the project, who may run it once it is approved', async () => {
+    const other: Principal = { ...MEMBER, id: 'bob', name: '乙', account: 'bob' }
+    const kernel = await onServer('picked-shared', { accounts: ['alice', 'bob'] })
+    const found = await drop(kernel, 'elm', { principal: MEMBER })
+    // A card on another model, which alice then sets to the workflow from the model picker.
+    const { source: _source, ...recipe } = found!.recipe
+    await card(kernel, 'elm', { ...recipe, prompt: '榆树', model: 'flow:none', tier: 'standard' })
+    const id = Object.keys((await kernel.session()).document.nodes)[0]!
+    const request = { command: 'image.setRecipe', args: { id, recipe: { model: 'flow:elm' } } }
+    expect(await kernel.dispatch('execute', [request], { principal: MEMBER })).toMatchObject({ ok: true })
+    await vi.waitFor(async () => expect(await lists(kernel, 'flows@server', 'elm', other)).toBe(true))
+    await engine.kernel.dispatch('downloadsApprove', [(await requested('elm')).id], {})
+    expect(await kernel.dispatch('check', [id], { principal: other })).toEqual({ ok: true })
   })
 
   it('does not read a picture on the server’s worker for a person who may only view the project', async () => {

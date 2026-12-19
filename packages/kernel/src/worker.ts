@@ -258,6 +258,9 @@ export function workerDispatch(
     const requested = requests.whose(id)
     if (requested !== undefined) {
       if (name !== 'cancelDownload' || !mayName(clients, ctx, requested)) throw new KernelError('not-found', '没有这个下载')
+      // A workflow's request is the workflow's, whoever brought it: withdrawn, its cards would wait for an approval no one
+      // is asked for. Only one declined, which waits for nothing, goes.
+      if (requests.find(id)?.carried) throw new KernelError('refused', '无法撤回：工作流请求只能由所有者批准或拒绝')
       await requests.remove(id)
       return null
     }

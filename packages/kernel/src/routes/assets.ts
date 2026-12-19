@@ -9,7 +9,7 @@ import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
 import { Project, sourceId } from '../project'
 import type { assetsCalls } from '../shared/calls/assets'
-import { defaultRecipe } from '../shared/image'
+import { defaultRecipe, type Recipe } from '../shared/image'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 
@@ -27,6 +27,7 @@ export function assetsRoutes({
   shares,
   formats,
   carried,
+  keptSources,
   library,
   projects,
   logs,
@@ -41,6 +42,19 @@ export function assetsRoutes({
     },
     current: (id: string) => backends.current('model', id),
   })
+
+  /**
+   * Brought in again, a model removed before is the person's again, wherever a project carries it; and they keep a copy
+   * of its file, which a card of theirs set to the model later carries (`KeptSources`).
+   */
+  async function brought(source: NonNullable<Recipe['source']>, file: string | null, ctx: CallContext): Promise<void> {
+    await carried.restore(source.model)
+    // The card is made all the same: without the copy, only a card set to the model later goes without its file.
+    if (file)
+      await keptSources
+        .keep(accountOf(ctx.principal), source, file)
+        .catch((error: unknown) => logs.add('kernel', 'warn', `could not keep a copy of ${source.asset}: ${messageOf(error)}`))
+  }
 
   /** The open project and the files of it nothing uses. */
   async function unused() {
@@ -64,8 +78,7 @@ export function assetsRoutes({
       const account = refusal(ctx.principal, 'edit') === null ? namedAccount(ctx.principal) : undefined
       const found = await embeddedRecipe(formats, path, type, asset, base, listed(ctx), account)
       if (!found) return { width, height, recipe: null }
-      // Brought in again, a model removed before is the person's again, wherever a project carries it.
-      if (found.recipe.source) await carried.restore(found.recipe.source.model)
+      if (found.recipe.source) await brought(found.recipe.source, path, ctx)
       return { width, height, ...found, recipe: applyRefs(found.recipe, backends.info(accountOf(ctx.principal)), library.list()) }
     },
     async jsonRecipe(name, text, ctx) {
@@ -83,8 +96,8 @@ export function assetsRoutes({
       if (!found) return null
       // Kept only once a recipe names it, so a file no importer took leaves nothing behind.
       if (found.recipe.source) {
-        await current().project.putSource(text)
-        await carried.restore(found.recipe.source.model)
+        const { project } = current()
+        await brought(found.recipe.source, project.assetPath(await project.putSource(text)), ctx)
       }
       return { ...found, recipe: applyRefs(found.recipe, backends.info(accountOf(ctx.principal)), library.list()) }
     },

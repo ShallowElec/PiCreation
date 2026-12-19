@@ -10,7 +10,7 @@ import { pickleFormat, type RequestedDownload } from '@picreation/kernel/shared/
 import * as act from '../../actions'
 import { reason } from '../../actions/commands'
 import { Alert } from '../../icons'
-import { Chip, CountBadge, Stat } from '../../ui/labels'
+import { Chip, CountBadge, Stat, Status } from '../../ui/labels'
 import { bytes, Foot, Group } from '../settings/primitives'
 import { onWorker } from './worker'
 
@@ -75,6 +75,7 @@ export function Requests() {
                   {r.name}
                   {r.file !== undefined && formatChip(r.file)}
                   {r.workflow && <Chip>工作流</Chip>}
+                  <Status tone="warn">等待批准</Status>
                 </span>
                 <span className="library-facts">
                   <Stat label="请求者">{r.account.name}</Stat>

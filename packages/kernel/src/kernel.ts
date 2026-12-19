@@ -31,6 +31,7 @@ import { GpuArbiter } from './gpu/arbiter'
 import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
+import { KeptSources } from './keptSources'
 import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
 import { makeBundle, serverRelease, type Bundle } from './machines/bundle'
@@ -92,7 +93,17 @@ import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
-import { keyFile, keychainVault, peopleVaults, vaultWithoutKeychain, type Keychain, type SecretStore, type Vault } from './secrets'
+import {
+  keyFile,
+  keychainVault,
+  peopleVaults,
+  personFolder,
+  PERSON_FILES,
+  vaultWithoutKeychain,
+  type Keychain,
+  type SecretStore,
+  type Vault,
+} from './secrets'
 import type { Session } from './session'
 import { ServerAdmin } from './serverAdmin'
 import { Shares, type Access } from './shares'
@@ -765,6 +776,20 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     warn: (message) => logs.add('kernel', 'warn', message),
   })
   backends.carriedIn(() => (session ? sourceModels(session.bus.document) : new Set()))
+  const keptSources = new KeptSources(
+    (account) => {
+      if (account === OWNER) return join(dataDir, PERSON_FILES.sources)
+      // On a server, in the person's own folder, which every project kernel of theirs reaches and which goes where they go.
+      const folder = options.people === undefined ? null : personFolder(options.people, account)
+      return folder && join(folder, PERSON_FILES.sources)
+    },
+    (message) => logs.add('kernel', 'warn', message),
+  )
+  /** The source of model `model` from `account`'s kept copy, put into the open project (`KeptSources.into`). */
+  const keptSource = (model: string, account: string) => {
+    const plugins = backends.info(account).models.flatMap((m) => (m.id === model ? [backends.pluginOf(m.backend) ?? ''] : []))
+    return keptSources.into(current().project, account, model, plugins)
+  }
   const processes = new ProcessSupervisor({
     log: (source, level, message) => logs.add(source, level, message),
     net: network,
@@ -1104,6 +1129,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     newRecipe: (prompt, account) => newPictureRecipe(settings(account), backends.info(account), prompt),
     runOn: (model, backend, account) => backends.runOn(model, backend, account),
     pluginOf: (backend) => backends.pluginOf(backend),
+    keptSource,
     billed: (backend) => backends.info(OWNER).backends.find((b) => b.id === backend && b.billed)?.name,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
@@ -1283,6 +1309,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     steps,
     formats,
     carried,
+    keptSources,
+    keptSource,
     personAt: (actor) => {
       const principal = clients.principalOf(actor)
       return principal && namedAccount(principal)
