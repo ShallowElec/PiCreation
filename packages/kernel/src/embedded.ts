@@ -119,8 +119,10 @@ function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
     }
     const own = recipeSchema.safeParse(found.recipe)
     if (!own.success) return null
+    // The file the recipe's model came from is in the project it was exported from, not in the file read here.
+    const { source: _source, ...recipe } = own.data
     // The seed the picture was made with, so making it again gives the same picture even if the recipe drew a new one.
-    return { recipe: { ...own.data, seed: found.seed ?? own.data.seed }, ...named }
+    return { recipe: { ...recipe, seed: found.seed ?? own.data.seed }, ...named }
   }
 }
 

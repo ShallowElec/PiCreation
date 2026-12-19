@@ -108,6 +108,47 @@ describe('image.setRecipes', () => {
   })
 })
 
+describe('image.setRecipe', () => {
+  const none = { models: [], backends: [], runsOn: {} } as unknown as Parameters<typeof defaultRecipe>[1]
+  /** The file the workflow `flow` was dropped as, which the card's recipe carries. */
+  const source = { model: 'flow', plugin: 'acme.flow', asset: `${'f'.repeat(64)}.json` }
+
+  /** A bus whose one card `p` is on the dropped workflow `flow`, carrying its file. */
+  function dropped(): CommandBus {
+    const recipe = { ...defaultRecipe({ model: 'flow', tier: 'high', width: 512, height: 512, count: 1 }, none, '灯塔'), source }
+    const params: ImageParams = { name: '图', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+    const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+    return new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+      newId: () => 'x',
+      document,
+      onListenerError: (error) => {
+        throw error
+      },
+    })
+  }
+  const set = (bus: CommandBus, recipe: Record<string, unknown>) =>
+    bus.execute({ command: 'image.setRecipe', args: { id: 'p', recipe }, actor: 'user' })
+  const recipeOf = (bus: CommandBus) => readImage(bus.document.nodes['p'])?.recipe
+
+  it('changing a card’s model away from its workflow drops the source, and one undo brings both back', () => {
+    const bus = dropped()
+    expect(set(bus, { model: 'm' })).toMatchObject({ ok: true })
+    const changed = recipeOf(bus)
+    bus.undo({ actor: 'user' })
+    const undone = recipeOf(bus)
+    expect({ changed: [changed?.model, changed?.source], undone: [undone?.model, undone?.source] }).toEqual({
+      changed: ['m', undefined],
+      undone: ['flow', source],
+    })
+  })
+
+  it('changing a card’s prompt keeps its workflow source', () => {
+    const bus = dropped()
+    set(bus, { prompt: '夜景' })
+    expect(recipeOf(bus)?.source).toEqual(source)
+  })
+})
+
 describe('image.setCurrent', () => {
   it('shows another result as one undo step named 设为当前, and undo shows the one before', () => {
     const results = [0, 1].map((n) => ({ asset: asset(n), width: 64, height: 64 }))

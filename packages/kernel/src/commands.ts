@@ -3,12 +3,19 @@ import { CommandError, defineCommand, removeAt, type Transaction } from '@picrea
 import { z } from 'zod'
 import { readImage } from './shared/image'
 
-/** Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given. */
+/**
+ * Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given.
+ * The file the recipe's model was brought in by (`Recipe.source`) goes once the recipe names another model, in the same
+ * step, so one undo brings back both: kept, it would still offer the old model to everyone in the project.
+ */
 function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown>, name?: string): void {
   const node = tx.node(id)
   const p = readImage(node)
   if (!p?.recipe) throw new CommandError('this picture has no recipe')
-  tx.put('nodes', { ...node, params: { ...node.params, recipe: { ...p.recipe, ...recipe }, ...(name === undefined ? {} : { name }) } })
+  const merged: Record<string, unknown> = { ...p.recipe, ...recipe }
+  const { source, ...rest } = merged
+  const left = typeof source === 'object' && source !== null && (source as { model?: unknown }).model !== merged['model']
+  tx.put('nodes', { ...node, params: { ...node.params, recipe: left ? rest : merged, ...(name === undefined ? {} : { name }) } })
 }
 
 /**

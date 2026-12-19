@@ -810,14 +810,17 @@ export function fitRecipe(recipe: Recipe, catalog: Offering, from = recipe.model
  * `recipe` with `patch`, fitted to its model. Its 质量 keeps the level it had on the model it had, unless `patch` sets
  * the tier, which is then the new model's own. Once that makes it another model's, as when the person picks one, the
  * refs that stood for the model it had go: its model ref, which readiness, a fill and an exported recipe would still
- * take for the model, and the LoRA and VAE refs made for another family than the new model's.
+ * take for the model, and the LoRA and VAE refs made for another family than the new model's; and so does the file
+ * that model was brought in by (`source`), which the kernel refuses on a recipe of another model.
  */
 export function fitChange(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Recipe {
   const changed = { ...recipe, ...patch }
   const fitted = fitRecipe(changed, catalog, 'tier' in patch ? changed.model : recipe.model)
   if (fitted.model === recipe.model) return fitted
   const family = catalog.models.find((m) => m.id === fitted.model)?.family
-  return { ...fitted, refs: fitted.refs.filter((r) => r.kind !== 'model' && sameFamily(r.family, family)) }
+  const { source, ...rest } = fitted
+  const own = source?.model === fitted.model ? fitted : rest
+  return { ...own, refs: fitted.refs.filter((r) => r.kind !== 'model' && sameFamily(r.family, family)) }
 }
 
 /**

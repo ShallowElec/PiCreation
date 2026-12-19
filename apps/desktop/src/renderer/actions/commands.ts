@@ -20,7 +20,7 @@ import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
-import { assetsOf, namedHere, placed, type Copied } from '../canvas/clipboard'
+import { assetsOf, namedHere, placed, withoutSources, type Copied } from '../canvas/clipboard'
 import { gridNames } from '../labels'
 import { stepFieldsOf } from '../registry'
 import { noteSending, type Store } from '../store'
@@ -277,11 +277,10 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
     return null
   })
   if (missing === null) return []
-  // A missing workflow file leaves every picture whole: the card then lacks its model, as an imported recipe may.
   const pictures = missing.filter((id) => MEDIA_ID.test(id)).length
   if (pictures) toast(`有 ${pictures} 张图在原来的项目里找不到了，粘贴过来会是空的`)
   const nodes = namedHere(
-    placed(copied, at, cardRects(store.state.doc), view),
+    placed(withoutSources(copied, missing), at, cardRects(store.state.doc), view),
     store.state.backend,
     stepFieldsOf(store.state.contributions.entries),
   )

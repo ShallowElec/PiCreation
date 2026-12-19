@@ -163,6 +163,24 @@ function mapRecipes(request: Request, doc: ProjectDocument, change: (recipe: Rec
   return request
 }
 
+/**
+ * Why a page's `request` is refused for a recipe it sends with a `source` (`Recipe.source`): a file the project does not
+ * hold (`has`), or one read for another model than the recipe names, as the card's recipe `before` does when the change
+ * names none; undefined when it sends no such recipe. The kernel alone puts a recipe's file into the project, and a recipe
+ * carries it only while it keeps that file's model, so a page that names another sends what no card of its can hold.
+ */
+export function sourceRefusal(request: Request, doc: ProjectDocument, has: (asset: string) => boolean): string | undefined {
+  let refusal: string | undefined
+  mapRecipes(request, doc, (recipe, before) => {
+    const { source } = recipe
+    if (refusal !== undefined || !isObject(source)) return recipe
+    if (typeof source['asset'] === 'string' && !has(source['asset'])) refusal = '这个项目里没有参数的来源文件，请重新拖入这个工作流'
+    else if (source['model'] !== (recipe['model'] ?? before?.model)) refusal = '参数的来源文件属于另一个模型，请重新拖入这个工作流'
+    return recipe
+  })
+  return refusal
+}
+
 /** The model `recipe` sets without that model's file, in its own fields or, failing those, the card's recipe `before`. */
 function wanting(recipe: Named, before?: Named): string | undefined {
   const { model } = recipe

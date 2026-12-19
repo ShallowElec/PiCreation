@@ -223,3 +223,38 @@ it.each([
   )
   expect(vi.mocked(toast).mock.calls).toEqual(said)
 })
+
+it('pasting a card whose workflow file is in no project sends it without that file', async () => {
+  const flow = `${'a'.repeat(64)}.json`
+  vi.spyOn(api, 'adoptAssets').mockResolvedValue([flow])
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['q'] }, rev: 1 })
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  store.set({ contributions: { entries: [] }, backend: { models: [], backends: [] } as unknown as BackendInfo })
+  const params = picture('灯塔').params as ImageParams
+  const card = { ...params, recipe: { ...params.recipe!, source: { model: params.recipe!.model, plugin: 'flows', asset: flow } } }
+  await paste(
+    store,
+    { kind: 'picreation/pictures', nodes: [{ key: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: card }], edges: [] },
+    { x: 0, y: 0 },
+  )
+  const { nodes } = (execute.mock.calls[0]?.[0] as { args: { nodes: { params: ImageParams }[] } }).args
+  expect(nodes[0]?.params.recipe).not.toHaveProperty('source')
+})
+
+it('pasting a card whose result was made from a workflow file in no project sends the result without that file', async () => {
+  const flow = `${'a'.repeat(64)}.json`
+  vi.spyOn(api, 'adoptAssets').mockResolvedValue([flow])
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['q'] }, rev: 1 })
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  store.set({ contributions: { entries: [] }, backend: { models: [], backends: [] } as unknown as BackendInfo })
+  const params = picture('灯塔').params as ImageParams
+  const made = { recipe: { ...params.recipe!, source: { model: params.recipe!.model, plugin: 'flows', asset: flow } }, inputs: [] }
+  const card = { ...params, results: [{ asset: `${'b'.repeat(64)}.png`, width: 64, height: 64, made }] }
+  await paste(
+    store,
+    { kind: 'picreation/pictures', nodes: [{ key: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: card }], edges: [] },
+    { x: 0, y: 0 },
+  )
+  const { nodes } = (execute.mock.calls[0]?.[0] as { args: { nodes: { params: ImageParams }[] } }).args
+  expect(nodes[0]?.params.results[0]?.made?.recipe).not.toHaveProperty('source')
+})

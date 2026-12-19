@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -165,6 +165,40 @@ describe('importing a picture that carries its recipe', () => {
       const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(exported)))
       expect(info).toEqual({ width: 96, height: 64, importer: 'PiCreation 生成参数', name: '灯塔', recipe: { ...recipe, seed: 99 } })
     }
+  })
+
+  it('gets back no workflow file the exported picture’s model came from, as the picture holds none', async () => {
+    // The workflow file the card carries, brought into the project from another one, as a paste brings it.
+    const text = JSON.stringify({ kind: 'flow', prompt: '灯塔' })
+    await mkdir(join(dir, 'projects', 'flows', 'assets'), { recursive: true })
+    await writeFile(join(dir, 'projects', 'flows', 'assets', sourceId(text)), text)
+    expect(await kernel.adoptAssets([sourceId(text)])).toEqual([])
+    const recipe = { ...base, seed: 7, source: { model: base.model, plugin: 'acme.flow', asset: sourceId(text) } }
+    const asset = await kernel.importImage(new Uint8Array(await pixels().png().toBuffer()))
+    const made = { recipe, inputs: [], seed: 7 }
+    const params: ImageParams = {
+      name: '灯塔',
+      recipe,
+      results: [{ asset, width: 96, height: 64, made }],
+      current: 0,
+      size: 260,
+      steps: [],
+      outputs: {},
+    }
+    const created = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!created.ok) throw new Error(created.message)
+    const node = (created.result as { id: string }).id
+    const options = {
+      pictures: [{ node }],
+      format: 'png' as const,
+      quality: 90,
+      size: { kind: 'original' as const },
+      naming: 'flow',
+      metadata: true,
+    }
+    await kernel.exportPictures(options, join(dir, 'flow-out'), 'job')
+    const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(await readFile(join(dir, 'flow-out', 'flow.png')))))
+    expect(info.recipe).not.toHaveProperty('source')
   })
 
   it('builds a recipe from the backend defaults with the size the picture has, when the file names none', async () => {

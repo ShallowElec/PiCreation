@@ -1,12 +1,13 @@
+import { existsSync } from 'node:fs'
 import type { ProjectDocument } from '@picreation/core'
 import { accountOf, actorOf, EFFECT_SCOPE, namedAccount, originOf, OWNER, requireScope } from '../auth'
-import { withKeptSources } from '../keptSources'
+import { sourceRefusal, withKeptSources } from '../keptSources'
 import type { KernelParts } from '../parts'
 import { EVENTS, type Channel, type Request, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
 import type { Principal } from '../shared/auth'
 import { readImage } from '../shared/image'
-import type { Handlers } from '../shared/rpc'
+import { KernelError, type Handlers } from '../shared/rpc'
 import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
 
@@ -86,6 +87,13 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       requireScope(ctx.principal, EFFECT_SCOPE[current().effectOf(request.command) ?? 'edit'])
       const s = current()
       const account = accountOf(ctx.principal)
+      // A file cleaned into the trash is still the project's: `assetPath` moves it back, as a paste or an undo does.
+      const holds = (asset: string) => {
+        const path = s.project.assetPath(asset)
+        return path !== null && existsSync(path)
+      }
+      const refused = sourceRefusal(request, s.bus.document, holds)
+      if (refused !== undefined) throw new KernelError('invalid', refused)
       const theirs = accountNeeded ? othersPictures(s.bus.document, request, account) : []
       if (theirs.length > 0) {
         // The person who made a picture cannot undo its deletion by someone else (undo is by person), so the deleter
