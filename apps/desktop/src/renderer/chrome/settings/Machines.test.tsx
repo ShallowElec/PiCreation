@@ -259,6 +259,19 @@ it('keeps a server’s billing as it was opened with, changing nothing on its ca
   expect(settings).not.toHaveBeenCalled()
 })
 
+it('the owner’s server card counts the waiting downloads and dropped workflows as 请求', async () => {
+  const { store, shown } = place()
+  store.set({
+    server: { name: '书房', role: 'owner' },
+    serverState: {
+      online: true,
+      view: { gpus: [], busy: false, queued: 0, positions: [], disk: { free: 0, size: 0 }, waiting: 3 },
+    } as never,
+  })
+  await shown.settle()
+  expect([shown.text().includes('请求3'), shown.text().includes('下载请求')]).toEqual([true, false])
+})
+
 it.each<[string, number, string | undefined]>([
   ['one that fits its lines has no tip, as it shows whole', 20, undefined],
   ['one its lines cut has the whole of it as its tip', 120, '连不上 192.0.2.1:2222：检查地址和端口'],

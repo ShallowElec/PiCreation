@@ -104,10 +104,34 @@ it('lists a member’s requested download with its format, who asked and where f
   const calls = vi.spyOn(api, 'serverWorker').mockImplementation((name) => Promise.resolve(answers[name]))
   const page = mount(<Members store={ownerStore()} />)
   await page.settle()
-  expect(page.text().split('下载请求')[1]).toContain('像素CKPT请求者小红')
+  expect(page.text()).toContain('像素CKPT请求者小红')
   expect(page.text()).toContain('hub.example')
   await page.click('批准')
   expect(calls).toHaveBeenCalledWith('downloadsApprove', ['r1'])
+})
+
+it.each([
+  ['批准', 'downloadsApprove'],
+  ['拒绝', 'downloadsDecline'],
+])('the owner %s a member’s workflow from the request list, named as a workflow with its engine', async (action, call) => {
+  vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), person(MEMBER_ID, '小红', 'member')])
+  const asked: RequestedDownload = {
+    id: 'w1',
+    account: { id: MEMBER_ID, name: '小红' },
+    name: '线稿上色',
+    sources: [],
+    engine: 'ComfyUI',
+    at: 1,
+    pickle: false,
+    workflow: true,
+  }
+  const answers: Record<string, unknown> = { usage: [], jobsList: { jobs: [], queue: [] }, workerHello: {}, downloadsRequested: [asked] }
+  const calls = vi.spyOn(api, 'serverWorker').mockImplementation((name) => Promise.resolve(answers[name]))
+  const page = mount(<Members store={ownerStore()} />)
+  await page.settle()
+  expect(page.text()).toContain('线稿上色工作流请求者小红引擎ComfyUI')
+  await page.click(action)
+  expect(calls).toHaveBeenCalledWith(call, ['w1'])
 })
 
 it.each([

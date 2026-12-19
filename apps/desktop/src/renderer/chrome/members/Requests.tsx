@@ -1,6 +1,7 @@
 /**
- * 下载请求, in the owner's 成员: the downloads members asked for, each with what it is, how large, where the server would
- * fetch it from (the engine, for a model of an engine's library), its format and who asked, declined or approved here.
+ * 请求, in the owner's 成员: the downloads members asked for, each with what it is, how large, where the server would
+ * fetch it from (the engine, for a model of an engine's library), its format and who asked, and the workflows members
+ * dropped, marked 工作流 with the engine that runs them, which wait to run until approved; declined or approved here.
  * A file that may run code when loaded is marked, and approving it asks again in the ask card, naming its format
  * (`ServerAdmin.approve`). The worker tells no page of its requests, so they are read again every few seconds while shown.
  */
@@ -50,7 +51,7 @@ export function Requests() {
   if (list === null || (Array.isArray(list) && list.length === 0)) return null
   if (typeof list === 'string')
     return (
-      <Foot text={`无法读取下载请求：${list}`} bad>
+      <Foot text={`无法读取请求：${list}`} bad>
         {null}
       </Foot>
     )
@@ -59,7 +60,7 @@ export function Requests() {
     <Group
       title={
         <>
-          下载请求
+          请求
           <CountBadge count={list.length} />
         </>
       }
@@ -73,6 +74,7 @@ export function Requests() {
                 <span className="library-name">
                   {r.name}
                   {r.file !== undefined && formatChip(r.file)}
+                  {r.workflow && <Chip>工作流</Chip>}
                 </span>
                 <span className="library-facts">
                   <Stat label="请求者">{r.account.name}</Stat>
@@ -81,9 +83,10 @@ export function Requests() {
                       {bytes(r.size)}
                     </Stat>
                   )}
-                  {/* An engine's model comes from where its plugin knows, which the owner installed. */}
+                  {/* An engine's model comes from where its plugin knows, which the owner installed; a workflow comes from no
+                      one but runs on its engine. */}
                   {r.engine !== undefined ? (
-                    <Stat label="来源">{r.engine}</Stat>
+                    <Stat label={r.workflow ? '引擎' : '来源'}>{r.engine}</Stat>
                   ) : (
                     host && (
                       <Stat label="来源" mono>

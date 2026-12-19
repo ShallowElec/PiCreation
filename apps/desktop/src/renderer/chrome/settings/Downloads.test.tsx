@@ -248,6 +248,15 @@ it.each([
   expect(cancel).toHaveBeenCalledWith('q1')
 })
 
+it.each([
+  ['waiting', '等待批准', undefined],
+  ['declined', '已拒绝', 1],
+])('on a server, a member’s %s workflow request reads 「%s」 marked as a workflow, and offers no withdrawal', (_, state, declinedAt) => {
+  const request = { id: 'w1', account: { id: 'm', name: '小林' }, name: '线稿上色', at: 0, pickle: false, workflow: true as const }
+  const page = onServer({ requests: [{ ...request, ...(declinedAt === undefined ? {} : { declinedAt }) }] })
+  expect([page.text().includes(`线稿上色工作流${state}`), page.said().includes('撤回请求')]).toEqual([true, false])
+})
+
 it('lists each of the server’s downloads once on its owner’s page, naming the member a download is for and not the owner', () => {
   const page = onServer({
     admin: true,

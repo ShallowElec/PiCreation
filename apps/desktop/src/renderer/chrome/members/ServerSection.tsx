@@ -1,7 +1,8 @@
 /**
  * 服务器, the server's owner's: its disk, what an hour of its GPU costs the people using it (`setGpuRate`, none while it
- * is free), whether a member's download starts without the owner's approval (`downloadsAnyone`), both the worker's,
- * and how long a project's kernel with no one using it runs on before it stops, the gateway's (`server.settings`).
+ * is free), whether a member's download starts without the owner's approval (`downloadsAnyone`) and whether a workflow a
+ * member dropped runs without it (`carriedAnyone`), all three the worker's, and how long a project's kernel with no one
+ * using it runs on before it stops, the gateway's (`server.settings`).
  */
 import { useEffect, useState } from 'react'
 import type { Cost } from '@picreation/plugin-api'
@@ -22,25 +23,32 @@ const CURRENCY = 'CNY'
 const STEP = 5
 const MOST_MINUTES = 240
 
+/** The worker's settings shown here: the GPU rate, and whether members' downloads and dropped workflows skip approval. */
+interface Worker {
+  rate: Cost | null
+  anyone: boolean
+  flows: boolean
+}
+
 export function ServerSection({ store }: { store: Store }) {
   const disk = useStore(store, (s) => s.serverDisk)
-  const [worker, setWorker] = useState<{ rate: Cost | null; anyone: boolean } | string | null>(null)
+  const [worker, setWorker] = useState<Worker | string | null>(null)
   const [settings, setSettings] = useState<ServerSettings | null>(null)
   useEffect(() => {
     void gateway['server.disk']().then((serverDisk) => store.set({ serverDisk }), act.failed)
     void gateway['server.settings']().then(setSettings, act.failed)
-    Promise.all([onWorker('workerHello'), onWorker('downloadsAnyone')]).then(
-      ([hello, anyone]) => setWorker({ rate: hello.rate, anyone }),
+    Promise.all([onWorker('workerHello'), onWorker('downloadsAnyone'), onWorker('carriedAnyone')]).then(
+      ([hello, anyone, flows]) => setWorker({ rate: hello.rate, anyone, flows }),
       (error: unknown) => setWorker(reason(error)),
     )
   }, [store])
-  const told = (change: Partial<{ rate: Cost | null; anyone: boolean }>) =>
-    setWorker((shown) => (typeof shown === 'object' && shown ? { ...shown, ...change } : shown))
+  const told = (change: Partial<Worker>) => setWorker((shown) => (typeof shown === 'object' && shown ? { ...shown, ...change } : shown))
   const setRate = (amount: number | null) => {
     const rate = amount === null ? null : { amount, currency: CURRENCY }
     void onWorker('setGpuRate', rate).then(() => told({ rate }), act.failed)
   }
   const setAnyone = (on: boolean) => void onWorker('downloadsAnyone', on).then((anyone) => told({ anyone }), act.failed)
+  const setFlows = (on: boolean) => void onWorker('carriedAnyone', on).then((flows) => told({ flows }), act.failed)
   const setMinutes = (idleProjectMinutes: number) =>
     void gateway['server.saveSettings']({ idleProjectMinutes }).then(() => setSettings({ idleProjectMinutes }), act.failed)
   const minutes = settings?.idleProjectMinutes
@@ -69,6 +77,9 @@ export function ServerSection({ store }: { store: Store }) {
             </Setting>
             <Setting store={store} id="downloadsAnyone">
               <Switch label="免批准下载" checked={worker.anyone} onChange={setAnyone} />
+            </Setting>
+            <Setting store={store} id="carriedAnyone">
+              <Switch label="免批准工作流" checked={worker.flows} onChange={setFlows} />
             </Setting>
           </>
         ) : (

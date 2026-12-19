@@ -105,7 +105,7 @@ export interface ServerView {
    * among them, with nothing of where from: none in what the worker tells every client.
    */
   requests: ServerRequest[]
-  /** How many downloads wait for the owner to decide, everyone's, as the owner's page counts them on 成员. */
+  /** How many downloads and dropped workflows wait for the owner to decide, everyone's, as the owner's page counts them on 成员. */
   waiting: number
   /** The owner lets anyone download a model at once (`downloadsAnyone`), so a person's 下载 is no request. */
   anyone: boolean

@@ -166,7 +166,8 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
   // The heading already says 服务器: the card is named as the server's owner named it, as its join page is.
   const name = useStore(store, (s) => s.server?.name)
   const account = useStore(store, (s) => s.principal.account)
-  // The owner alone decides the downloads members ask for, so theirs alone is the card that counts them.
+  // The owner alone decides the downloads members ask for and the workflows they drop, so theirs alone is the card that
+  // counts them.
   const waiting = useStore(store, (s) => (holds(s, 'admin') ? (s.serverState?.view?.waiting ?? 0) : 0))
   const { machines, error, again } = useMachines(store, server === undefined)
   // A countdown to the next try, or a session whose time and cost go on.
@@ -216,7 +217,8 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
 
 /**
  * The server, as everyone using it sees it: whether it is reached, its GPUs, whether it generates now, its queue with
- * where the person's own jobs wait, and its disk; for its owner, how many downloads members asked for are `waiting`.
+ * where the person's own jobs wait, and its disk; for its owner, how many requests members made, downloads and dropped
+ * workflows, are `waiting`.
  * Read-only: its owner sets it up.
  */
 function ServerCard({
@@ -284,7 +286,7 @@ function ServerCard({
           {waiting > 0 && (
             <span className="machine-part">
               <span className="machine-label">
-                下载请求
+                请求
                 <CountBadge count={waiting} />
               </span>
             </span>

@@ -396,6 +396,7 @@ function ServerDownloadRow({ d, account }: { d: ServerDownload; account: string 
 /**
  * The downloads the page's person asked the server's owner for: waiting for approval, which they may withdraw, or
  * declined, which the server keeps showing for a week unless they clear it. One approved is among the server's downloads.
+ * The workflows they dropped wait here too, marked 工作流, until the owner lets them run or declines them.
  */
 function Requested({ server, account }: { server: ServerInfo; account: string | undefined }) {
   const mine = (server.view?.requests ?? []).filter((r) => r.account.id === account)
@@ -410,6 +411,7 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
               <div className="download-main">
                 <div className="download-name">
                   <span>{r.name}</span>
+                  {r.workflow && <Chip>工作流</Chip>}
                   {r.declinedAt === undefined ? <Status tone="warn">等待批准</Status> : <Status tone="danger">已拒绝</Status>}
                 </div>
               </div>
@@ -422,9 +424,13 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
               </div>
               <div className="download-actions">
                 {r.declinedAt === undefined ? (
-                  <button className="pill" onClick={() => void act.downloads.cancel(r.id)}>
-                    撤回请求
-                  </button>
+                  // A workflow's request is the workflow's, whoever else dropped it too: withdrawn, it would wait with no
+                  // request for the owner to approve.
+                  !r.workflow && (
+                    <button className="pill" onClick={() => void act.downloads.cancel(r.id)}>
+                      撤回请求
+                    </button>
+                  )
                 ) : (
                   <IconButton label="清除" onClick={() => void act.downloads.cancel(r.id)}>
                     <Close size={16} />
