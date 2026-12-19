@@ -1,7 +1,8 @@
 /**
  * The downloads kernel clients asked a worker for, which wait for the admin to start or decline them, as the owner
  * manages the shared model library; or, when the owner lets anyone download, none wait but those of a file that may run
- * code (`pickle`). A declined one stays a week, so its person sees it was, as its page shows it and no more: its login
+ * code (`pickle`). The models people brought in a file of theirs wait here too, for the admin to let them run
+ * (`workerCarried.ts`). A declined one stays a week, so its person sees it was, as its page shows it and no more: its login
  * and addresses go when it is declined. Kept in `<data>/download-requests.json`, readable by the worker's user only, as a
  * request waiting may carry a site's login.
  */
@@ -26,10 +27,17 @@ export interface AskedItem {
   item: string
 }
 
+/** A model someone brought, which approving lets run (`workerCarried.ts`). */
+export interface AskedModel {
+  backend: string
+  model: string
+}
+
 interface Waiting extends RequestedDownload {
-  /** What to download, or for an item of a backend's library, `item`. */
+  /** What to download, or for an item of a backend's library, `item`, or for a model someone brought, `carried`. */
   asked?: Asked
   item?: AskedItem
+  carried?: AskedModel
   declinedAt?: undefined
 }
 
@@ -100,7 +108,7 @@ export class DownloadRequests {
   list(shown: (account: string) => boolean): RequestedDownload[] {
     return this.#kept.waiting
       .filter((w): w is Waiting => w.declinedAt === undefined && shown(w.account.id))
-      .map(({ asked: _asked, item: _item, ...request }) => request)
+      .map(({ asked: _asked, item: _item, carried: _carried, ...request }) => request)
   }
 
   /** What the accounts `shown` lets through asked for, those waiting and those declined within the week, as their pages show it. */
@@ -114,7 +122,7 @@ export class DownloadRequests {
   }
 
   /** Request `id` while it waits: whose it is and what it asks; undefined when there is no such request. */
-  find(id: string): Pick<Waiting, 'account' | 'asked' | 'item' | 'pickle' | 'file'> | undefined {
+  find(id: string): Pick<Waiting, 'account' | 'asked' | 'item' | 'carried' | 'pickle' | 'file'> | undefined {
     return this.#kept.waiting.find((w): w is Waiting => w.id === id && w.declinedAt === undefined)
   }
 
@@ -180,6 +188,41 @@ export class DownloadRequests {
     return this.#keep(waiting, (w) => w.item?.backend === item.backend && w.item.item === item.item)
   }
 
+  /**
+   * Keeps model `carried`, named `name` and run by engine `engine`, which `account` brought, until the admin lets it run
+   * or not; answers its id. One request stands for the model whoever brings it, as the admin decides on the model.
+   */
+  addCarried(account: Account, carried: AskedModel, { name, engine }: { name: string; engine: string }): Promise<string> {
+    const same = (w: Waiting | Declined): w is Waiting =>
+      w.declinedAt === undefined && w.carried?.backend === carried.backend && w.carried.model === carried.model
+    const waiting: Waiting = {
+      id: randomUUID(),
+      account,
+      name,
+      sources: [],
+      engine,
+      offered: JSON.stringify(['workflow', carried.backend, carried.model]),
+      at: this.#now(),
+      pickle: false,
+      workflow: true,
+      carried,
+    }
+    return this.#change((kept) => {
+      const asked = kept.waiting.find(same)
+      return asked ? [kept, asked.id] : [{ ...kept, waiting: [...kept.waiting, waiting] }, waiting.id]
+    })
+  }
+
+  /** Drops the request waiting for model `carried`, which the admin let run otherwise or removed. */
+  dropCarried(carried: AskedModel): Promise<void> {
+    return this.#change((kept) => {
+      const left = kept.waiting.filter(
+        (w) => w.declinedAt !== undefined || w.carried?.backend !== carried.backend || w.carried.model !== carried.model,
+      )
+      return [left.length === kept.waiting.length ? kept : { ...kept, waiting: left }, undefined]
+    })
+  }
+
   /** Marks request `id` declined, keeping only what its person's page shows; false when there is no such request waiting. */
   decline(id: string): Promise<boolean> {
     return this.#change((kept) => {
@@ -205,7 +248,7 @@ export class DownloadRequests {
 }
 
 /** What a request's person's page shows of it (`asked`): no addresses, file or login. */
-function asShown({ id, account, name, size, offered, at, pickle, declinedAt }: Waiting | Declined): ServerRequest {
+function asShown({ id, account, name, size, offered, at, pickle, declinedAt, workflow }: Waiting | Declined): ServerRequest {
   return {
     id,
     account,
@@ -215,5 +258,6 @@ function asShown({ id, account, name, size, offered, at, pickle, declinedAt }: W
     at,
     pickle,
     ...(declinedAt === undefined ? {} : { declinedAt }),
+    ...(workflow ? { workflow } : {}),
   }
 }

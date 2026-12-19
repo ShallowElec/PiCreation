@@ -94,6 +94,13 @@ export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
 export interface BackendModel extends ModelChoice {
   backend: string
   capabilities: Capability[]
+  /**
+   * On a worker, for a model people brought in a file of theirs, such as a dropped workflow: those of them the listing
+   * may name (`workerCarried.ts`).
+   */
+  carriedBy?: string[]
+  /** On a worker, a model people brought that does not run until its owner approves it, or that its owner declined. */
+  approval?: 'waiting' | 'declined'
 }
 
 /** What a backend offers to go with its models. */

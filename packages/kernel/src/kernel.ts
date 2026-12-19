@@ -105,6 +105,7 @@ import type { AskAnswer, AskRequest } from './shared/ask'
 import {
   CALLS,
   type Api,
+  type BackendInfo,
   type Channel,
   type Events,
   type History,
@@ -142,8 +143,10 @@ import {
   workerDispatch,
   workerNaming,
   workerRoutes,
+  viewerOf,
 } from './worker'
 import { withoutPaths } from './withoutPaths'
+import { CarriedModels, carriedTo } from './workerCarried'
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
 import { DownloadRequests } from './workerRequests'
@@ -469,6 +472,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const workerClients = options.worker ? new WorkerClients(dataDir) : null
   // Its clients ask again what their people asked for once told the server's state changed.
   const requested = options.worker ? new DownloadRequests(join(dataDir, 'download-requests.json'), () => serverNews?.changed()) : null
+  // Its clients hear the backends again once someone brings a model, or the owner decides on one, as it is listed anew to each.
+  const carriedModels = options.worker
+    ? new CarriedModels(join(dataDir, 'carried-models.json'), () =>
+        emit('backend', listedByWorker(backends.info(OWNER), library.list(), told)),
+      )
+    : null
   // A worker's clients know a choice of no file by an id that holds none of its paths, the same after a restart.
   const naming = options.worker ? workerNaming(await idsKey(dataDir)) : undefined
   /**
@@ -489,6 +498,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         dir: join(dataDir, 'jobs'),
         store: files,
         run: (backend, request, call, take) => backends.run(backend, request, call, take),
+        // The owner's own jobs, the admin's, run any model; a kernel client's as the owner decided on its workflow.
+        refused: (backend, model, account) => (account.id === OWNER ? undefined : carriedModels?.refusal(backend, model)),
         pluginOf: (backend) => backends.pluginOf(backend),
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
@@ -1378,7 +1389,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       )
     : null
   const answer =
-    files && jobs && idle && usage && gpuRate && workerClients && requested && servedViews
+    files && jobs && idle && usage && gpuRate && workerClients && requested && servedViews && carriedModels
       ? workerDispatch(
           bindCalls(
             workerCalls,
@@ -1401,6 +1412,23 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               persons: personsNow,
               floor: options.worker ? (options.diskFloor ?? 0) : 0,
               told,
+              importers: {
+                list: () => {
+                  const own = new Set(personsNow().map((p) => p.id))
+                  return contributions
+                    .list('importers', { enabled: true })
+                    .filter((i) => !own.has(i.plugin))
+                    .map(({ plugin, id, data: { name, mime, order } }) => ({
+                      plugin,
+                      id,
+                      name,
+                      mime,
+                      ...(order === undefined ? {} : { order }),
+                    }))
+                },
+                read: (plugin, importer, file, name, mime) => formats.readCopy(plugin, importer, file, name, mime),
+              },
+              carried: carriedModels,
               state: () => ({
                 backend: listedByWorker(backends.info(OWNER), library.list(), told),
                 models: { ...library.state(), updates: updates.current() },
@@ -1414,7 +1442,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
             }),
           ).dispatch,
           dispatch,
-          { clients: workerClients, queue, requests: requested, files, views: servedViews },
+          { clients: workerClients, queue, requests: requested, files, views: servedViews, carried: carriedModels },
         )
       : dispatch
   // A member's page names paths from their own folder, and is answered so (`ownFolder.ts`).
@@ -1466,7 +1494,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     connect: (client, principal) => clients.connect(client, principal),
     // While another project opens, none is, and nothing is there to undo.
     historyOf: (principal) => session?.history(actorOf(principal), accountOf(principal)) ?? {},
-    personal,
+    // A worker's clients are each listed only the models people brought that are of an account the client may name.
+    personal: (channel, payload, hearer) =>
+      channel === 'backend' && carriedModels && workerClients
+        ? (carriedTo(payload as BackendInfo, carriedModels, viewerOf(workerClients, hearer.principal)) as typeof payload)
+        : personal(channel, payload, hearer),
     loadPerson: (account) => persons.load(account),
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
@@ -1675,6 +1707,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await usage?.load()
   await gpuRate?.load()
   await requested?.load()
+  await carriedModels?.load()
   // Its queued jobs wait for their backends to start.
   await jobs?.open()
   const sweep = () =>

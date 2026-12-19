@@ -10,7 +10,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { Session } from '../api'
+import type { BackendModel, Session } from '../api'
 import { mediaKinds } from '../image'
 import type { DownloadStage } from '../models'
 import type { EngineState } from '../standing'
@@ -136,6 +136,26 @@ export interface ServerState extends Pick<WorkerState, 'backend'> {
   view: ServerView
   /** What an hour of the GPU costs the kernel's people, as `setGpuRate` set it; null while it is free. */
   rate: Cost | null
+  /** The importers of the worker's plugins that the kernel does not run, which it reads a file with through `importerRead`; none from an older worker. */
+  importers?: ServerImporter[]
+}
+
+/** An importer contribution of a plugin the worker runs and its kernel clients do not, such as an engine's workflow reader. */
+export interface ServerImporter {
+  plugin: string
+  id: string
+  name: string
+  mime: string[]
+  order?: number
+}
+
+/**
+ * What `importerRead` answers: what the importer found, unchecked, as a kernel checks any importer's answer; and the
+ * model it names as the worker now lists it to the caller, none when it names none or the worker does not list it.
+ */
+export interface ImporterRead {
+  found: unknown
+  models: BackendModel[]
 }
 
 /**
@@ -353,10 +373,18 @@ export interface RequestedDownload {
   pickle: boolean
   /** When the admin declined it; the person who asked sees it so in the server's view for a week (`DECLINED_MS`). */
   declinedAt?: number
+  /**
+   * It is no download but a model the person brought in a file, such as a dropped workflow, which runs once the admin
+   * approves it (`importerRead`); `engine` is the engine it runs on.
+   */
+  workflow?: true
 }
 
 /** A download asked for as its person's page shows it (`ServerView.requests`). */
-export type ServerRequest = Pick<RequestedDownload, 'id' | 'account' | 'name' | 'size' | 'offered' | 'at' | 'pickle' | 'declinedAt'>
+export type ServerRequest = Pick<
+  RequestedDownload,
+  'id' | 'account' | 'name' | 'size' | 'offered' | 'at' | 'pickle' | 'declinedAt' | 'workflow'
+>
 
 /** The file extensions of the model formats that load by unpickling, which can run code: every other is SafeTensors or GGUF. */
 const PICKLE_FORMATS: ReadonlySet<string> = new Set(['.ckpt', '.pt', '.pth', '.bin', '.pkl'])
@@ -397,8 +425,9 @@ export const workerCalls = {
    * Queues `request` on backend `backend` for `account` under `key`, which the client makes once per job: the same key
    * again, as when the answer to the first submit was lost, answers the job the first made. Refused when an input is not
    * in the store, when the client may not name `account` (a kernel client must name one; the admin's are the owner's),
-   * when the account has as many jobs queued as one may, while the worker's disk is below its floor (`--disk-floor`), or
-   * while the queue is closing (`queueClose`).
+   * when the account has as many jobs queued as one may, while the worker's disk is below its floor (`--disk-floor`),
+   * while the queue is closing (`queueClose`), or for a kernel client on a model people brought that the admin has not
+   * approved (`importerRead`).
    */
   jobsSubmit: call('run', z.string().min(1), jobRequestSchema, z.string().min(1).max(100), accountSchema.optional()).returns<{
     job: string
@@ -432,8 +461,16 @@ export const workerCalls = {
   clientAdd: call('admin', z.enum(['admin', 'kernel']), z.string().min(1).max(200)).returns<{ id: string; token: string }>(),
   /** Revokes client `id`: its token works no more. */
   clientRevoke: call('admin', z.string().min(1)).returns(),
-  /** Sets the accounts kernel client `id` may name. */
-  clientAccounts: call('admin', z.string().min(1), z.array(z.string().min(1).max(100)).max(10_000)).returns(),
+  /**
+   * Sets the accounts kernel client `id` may name, and which of them is the server's owner's, if one is, whose bringing a
+   * model approves it as the admin's does (`importerRead`).
+   */
+  clientAccounts: call(
+    'admin',
+    z.string().min(1),
+    z.array(z.string().min(1).max(100)).max(10_000),
+    z.string().min(1).max(100).optional(),
+  ).returns(),
   /** Each account's GPU time and jobs since `since` (ms since the epoch): the caller's accounts', or for the admin every one's. */
   usage: call('view', z.strictObject({ since: z.number().optional() })).returns<UsageTotal[]>(),
   /**
@@ -443,10 +480,36 @@ export const workerCalls = {
   setGpuRate: call('admin', rateSchema.nullable()).returns(),
   /** About how many GPU seconds a job of `model` takes here: the median of its last 20 jobs that made something, else 30. */
   estimateGpuSeconds: call('view', z.string().min(1)).returns<number>(),
-  /** Whether backend `backend` would run `request`, as its `check` says. */
+  /**
+   * Whether backend `backend` would run `request`, as its `check` says; for a kernel client, not on a model people
+   * brought that the admin has not approved.
+   */
   backendCheck: call('run', z.string().min(1), askedRequestSchema).returns<CheckResult>(),
-  /** Backend `backend`'s own form of `request`; null when it has none. */
+  /**
+   * Backend `backend`'s own form of `request`; null when it has none. A kernel client's on a model people brought that
+   * the admin has not approved is refused, as it would show the graph of the file they brought.
+   */
   backendDescribe: call('run', z.string().min(1), askedRequestSchema).returns<RequestDescription | null>(),
+  /**
+   * Reads the store's file `source` with importer `importer` of plugin `plugin`, one of `ServerState.importers` that
+   * takes `mime`, from a copy named `name`, for `account` as `jobsSubmit` names it. The model its answer names, when a
+   * backend of that plugin lists it only since it read the file, is recorded as brought by the account
+   * (`workerCarried.ts`): a kernel client's waits for the admin to approve it (`downloadsApprove`) unless the admin lets
+   * anyone's run (`carriedAnyone`), and is listed only to the clients that may name one of those who brought it.
+   * With `again`, the file is read for a project that carries model `again.model`, which the admin removed when it
+   * answers nothing; read so, a model the admin declined stays declined. Refused while the worker's disk is below its
+   * floor. Nothing is installed or downloaded for it.
+   */
+  importerRead: call(
+    'run',
+    z.string().min(1),
+    z.string().min(1),
+    stored,
+    z.string().regex(/^[a-z]+\/[a-z0-9.+-]+$/),
+    z.string().min(1).max(500),
+    accountSchema.optional(),
+    z.strictObject({ model: z.string().min(1) }).optional(),
+  ).returns<ImporterRead>(),
   /**
    * Queues a download into the worker's own model library, a `DownloadRequest` its client made from a model of its
    * library (checked by the worker as a plugin's is, `into` the models only), for `account` as `jobsSubmit` names it;
@@ -466,16 +529,25 @@ export const workerCalls = {
   downloadsRequested: call('view').returns<RequestedDownload[]>(),
   /**
    * Starts a requested download, under the id it was asked for with; one of a `pickle` file only when `pickle` says the
-   * admin knows it is one.
+   * admin knows it is one. A request of a model someone brought (`workflow`) lets that model run for everyone it is
+   * listed to.
    */
   downloadsApprove: call('admin', z.string().min(1), z.strictObject({ pickle: z.literal(true) }).optional()).returns(),
-  /** Declines a requested download, which its person then sees as declined. */
+  /**
+   * Declines a requested download, which its person then sees as declined; a model someone brought (`workflow`) then
+   * runs for no kernel client.
+   */
   downloadsDecline: call('admin', z.string().min(1)).returns(),
   /**
    * Whether a kernel client's download starts at once rather than waiting for the admin, set first when given; kept on
    * the worker's disk.
    */
   downloadsAnyone: call('admin', z.boolean().optional()).returns<boolean>(),
+  /**
+   * Whether a model a kernel client brings (`importerRead`) runs at once rather than waiting for the admin, set first
+   * when given; kept on the worker's disk.
+   */
+  carriedAnyone: call('admin', z.boolean().optional()).returns<boolean>(),
   /**
    * Lists the store's file `sha256`, which the client sent as a model of its library that has no source to download
    * from, in the worker's library as `file` of its models folder, with what the client's library says of it.

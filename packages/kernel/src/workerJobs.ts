@@ -68,6 +68,11 @@ export interface JobsDeps {
     call: { signal: AbortSignal; progress(progress: Progress): void; preview(png: Uint8Array): void },
     take: (made: Made) => Promise<T>,
   ): Promise<T>
+  /**
+   * Why a job for `account` may not run model `model` of backend `backend` now, such as a workflow the owner has not
+   * approved; undefined when it may. Asked as the job starts, as that may have changed while it waited.
+   */
+  refused?(backend: string, model: string, account: Account): string | undefined
   /** The plugin of a backend, whose turns on the GPU a job on it holds. */
   pluginOf(backend: string): string | undefined
   /** The plugin whose turn on the GPU it is (`GpuArbiter`); `gpuChanged` says when that changes. */
@@ -348,6 +353,8 @@ export class WorkerJobs {
   }
 
   async #run(job: Job): Promise<void> {
+    const refused = this.#deps.refused?.(job.backend, job.request.model, job.account)
+    if (refused !== undefined) return this.#record(job, { type: 'failed', reason: refused, gpuSeconds: 0 })
     const running: Running = { job, stop: new AbortController(), gpuMs: 0 }
     this.#running = running
     this.gpuChanged()

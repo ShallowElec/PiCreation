@@ -28,6 +28,8 @@ const clientSchema = z.strictObject({
   hash: z.string().regex(/^[0-9a-f]{64}$/),
   /** For a kernel client: the accounts it may name (`jobsSubmit`, `downloadsStart`); none until set. */
   accounts: z.array(z.string().min(1).max(100)).optional(),
+  /** For a kernel client: which of `accounts` is the server's owner's, if one is. */
+  owner: z.string().min(1).max(100).optional(),
   createdAt: z.number(),
 })
 type Client = z.infer<typeof clientSchema>
@@ -107,6 +109,11 @@ export class WorkerClients {
     return this.#current().get(id)?.accounts ?? []
   }
 
+  /** The server's owner's account among those client `id` may name; undefined when it names none of the owner's. */
+  ownerOf(id: string): string | undefined {
+    return this.#current().get(id)?.owner
+  }
+
   /** Makes a client and keeps its token's hash; the token itself is in this answer only. */
   async add(kind: ClientKind, name: string): Promise<{ client: ClientInfo; token: string }> {
     const id = randomBytes(8).toString('hex')
@@ -127,12 +134,17 @@ export class WorkerClients {
     })
   }
 
-  /** Sets the accounts kernel client `id` may name, as the gateway keeps them to the people with access to its project. */
-  async setAccounts(id: string, accounts: string[]): Promise<void> {
+  /**
+   * Sets the accounts kernel client `id` may name, as the gateway keeps them to the people with access to its project,
+   * and which of them is the server's owner's (`owner`), if one is.
+   */
+  async setAccounts(id: string, accounts: string[], owner?: string): Promise<void> {
+    if (owner !== undefined && !accounts.includes(owner)) throw new KernelError('invalid', '所有者的账号不在这个客户端的账号里')
     await this.#change((clients) => {
       const client = clients.get(id)
       if (client?.kind !== 'kernel') throw new KernelError('not-found', `没有这个项目内核客户端 ${id}`)
-      clients.set(id, { ...client, accounts: [...new Set(accounts)] })
+      const { owner: _owner, ...rest } = client
+      clients.set(id, { ...rest, accounts: [...new Set(accounts)], ...(owner === undefined ? {} : { owner }) })
     })
   }
 }

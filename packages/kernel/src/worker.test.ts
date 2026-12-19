@@ -8,8 +8,8 @@ import type { AddressInfo } from 'node:net'
 import { homedir, tmpdir, uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Choice, ModelEntry } from '@picreation/plugin-api'
-import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import type { CheckResult, Choice, ModelEntry } from '@picreation/plugin-api'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ShellMessage } from './cli'
 import { useProxy } from './download'
 import { GatewayLink, type WorkerAsk, type WorkerLink } from './gatewayLink'
@@ -20,7 +20,7 @@ import { WorkerClient } from './machines/client'
 import { extract } from './extract'
 import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
-import { CHANNELS, EVENTS, type BackendInfo, type ServerInfo, type Session } from './shared/api'
+import { CHANNELS, EVENTS, type BackendInfo, type BackendModel, type ServerInfo, type Session } from './shared/api'
 import { defaultRecipe, IMAGE, readImage } from './shared/image'
 import type { PendingAsk } from './shared/ask'
 import type { FirstRunInfo } from './shared/firstRun'
@@ -32,6 +32,7 @@ import {
   ACCOUNT_HEADER,
   itemOffered,
   type Account,
+  type ImporterRead,
   type JobEvent,
   type JobList,
   type JobRequest,
@@ -833,6 +834,283 @@ it('puts nothing into an engine’s editor for a kernel client', async () => {
   } finally {
     await kernel.close()
   }
+})
+
+/**
+ * A worker whose engine `flows` lists a workflow once its importer read a file naming it, `{ "flow": "<name>" }`, as
+ * `flow:<name>`, in its models and its library, with a field whose default is the value in that file, as an engine's
+ * dropped workflows are. A file with `"hold": "<key>"` is answered only once one with `"release": "<key>"` is read.
+ */
+async function flowsWorker(data: string) {
+  const plugins = join(dir, `plugins-${basename(data)}`)
+  await mkdir(join(plugins, 'flows'), { recursive: true })
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.flows',
+    version: '0.1.0',
+    name: 'flows',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: {
+      backends: [{ id: 'flows', name: 'flows' }],
+      importers: [{ id: 'flows-file', name: '工作流文件', mime: ['application/json'] }],
+    },
+  }
+  await writeFile(join(plugins, 'flows', 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(
+    join(plugins, 'flows', 'host.mjs'),
+    `import { readFile } from 'node:fs/promises'
+    export function activate(context) {
+      const flows = new Map()
+      const listeners = new Set()
+      const changed = () => listeners.forEach((listener) => listener())
+      context.backends.register({
+        id: 'flows',
+        catalog: () => ({ ready: true, capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [],
+          models: [...flows].map(([id, mood]) => ({ id, name: id, tiers: ['standard'],
+            fields: [{ id: 'mood', title: '气氛', field: { type: 'text', title: '气氛', default: mood } }] })) }),
+        onCatalog: (listener) => { listeners.add(listener); return () => listeners.delete(listener) },
+        library: { state: () => ({ items: [...flows.keys()].map((id) => ({ id, kind: 'model', name: id, state: 'installed' })) }),
+          onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener) },
+          download() {}, cancel() {}, async refresh() {}, async remove(id) { flows.delete(id); changed() } },
+        check: async () => ({ ok: true }),
+        generate: async () => { throw new Error('nothing to draw') },
+      })
+      const holds = new Map()
+      context.importers.register('flows-file', { read: async (file) => {
+        const { flow, mood, hold, release, fail } = JSON.parse(await readFile(file, 'utf8'))
+        if (release !== undefined) {
+          holds.get(release)()
+          return { settings: { prompt: '' }, refs: [] }
+        }
+        flows.set('flow:' + flow, mood)
+        changed()
+        if (hold !== undefined) await new Promise((resolve) => holds.set(hold, resolve))
+        if (fail) throw new Error('cannot read it again')
+        return { settings: { prompt: '', model: { backend: 'flows', id: 'flow:' + flow } }, refs: [] }
+      } })
+    }`,
+  )
+  const kernel = await createKernel({
+    dataDir: data,
+    worker: true,
+    version: '1.2.3',
+    token: TOKEN,
+    pluginDirs: [plugins],
+    fakeBackend: true,
+    allowUnlistedPlugins: true,
+  })
+  // Its importer is registered once its plugin's process started, which its engine reporting tells.
+  await vi.waitFor(async () => {
+    const { backend } = (await kernel.dispatch('workerState', [], {})) as WorkerState
+    if (!backend.backends.some((b) => b.id === 'flows' && b.ready)) throw new Error('the engine has not reported yet')
+  })
+  const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  const clients = new WorkerClients(data)
+  return {
+    kernel,
+    /** The context of a call by a kernel client that may name `accounts`, of which `owner` is the server's owner's. */
+    async as(accounts: string[], owner?: string): Promise<CallContext> {
+      const { client, token } = await clients.add('kernel', accounts.join(' '))
+      await clients.setAccounts(client.id, accounts, owner)
+      return { principal: clients.verify(token) ?? undefined }
+    },
+    /**
+     * Sends the file of workflow `flow` to the store, with `more` in it, and has the client of `ctx` read it for
+     * `account`.
+     */
+    async read(
+      ctx: CallContext,
+      account: Account | undefined,
+      flow: string,
+      again?: { model: string },
+      more: { hold?: string; release?: string; fail?: true } = {},
+    ): Promise<ImporterRead> {
+      const body = Buffer.from(JSON.stringify({ flow, mood: `${account?.name ?? '主'}的晴天`, ...more }))
+      const sha256 = createHash('sha256').update(body).digest('hex')
+      await fetch(`http://127.0.0.1:${served.port}/files/${sha256}`, { method: 'PUT', headers: bearer, body })
+      const args = [`store:${sha256}.json`, 'application/json', `${flow}.json`, account, ...(again ? [again] : [])]
+      return (await kernel.dispatch('importerRead', ['test.flows', 'flows-file', ...args], ctx)) as ImporterRead
+    },
+    /**
+     * Model `flow:<flow>` as the client of `ctx` is listed it, once the worker lists it in its models and its library;
+     * undefined when it is not listed to it.
+     */
+    async listed(ctx: CallContext, flow: string): Promise<BackendModel | undefined> {
+      await vi.waitFor(async () => {
+        const { backend } = (await kernel.dispatch('workerState', [], {})) as WorkerState
+        const rows = backend.backends.find((b) => b.id === 'flows')?.library?.items ?? []
+        if (!backend.models.some((m) => m.id === `flow:${flow}`) || !rows.some((item) => item.id === `flow:${flow}`))
+          throw new Error('the workflow is not listed yet')
+      })
+      const { backend } = (await kernel.dispatch('serverState', [], ctx)) as ServerState
+      return backend.models.find((m) => m.id === `flow:${flow}`)
+    },
+    /** The last event of job `job`, once it ended. */
+    ended: async (job: string) => (await events(job, 0, TOKEN, `http://127.0.0.1:${served.port}`)).at(-1),
+    async close() {
+      await served.close()
+      await kernel.close()
+    },
+  }
+}
+
+let flows: Awaited<ReturnType<typeof flowsWorker>>
+
+describe('a workflow a kernel client brings', () => {
+  beforeAll(async () => {
+    flows = await flowsWorker(join(dir, 'flows'))
+  })
+  afterAll(() => flows.close())
+
+  const job = (ctx: CallContext, flow: string, key: string, account = ALICE) =>
+    flows.kernel.dispatch('jobsSubmit', ['flows', { ...request, model: `flow:${flow}`, tier: 'standard' }, key, account], ctx) as Promise<{
+      job: string
+    }>
+  /** The owner's request of workflow `flow`. */
+  const askedFor = async (flow: string) =>
+    ((await flows.kernel.dispatch('downloadsRequested', [], {})) as RequestedDownload[]).find(
+      (r) => r.workflow && r.name === `flow:${flow}`,
+    )
+  const submit = (ctx: CallContext, flow: string, key: string, account = ALICE) =>
+    job(ctx, flow, key, account).then(
+      () => 'queued',
+      (error: Error) => error.message,
+    )
+
+  it('is refused before it is queued until the owner approves it', async () => {
+    const alice = await flows.as(['alice'])
+    await flows.read(alice, ALICE, 'mill')
+    const waiting = await submit(alice, 'mill', 'mill-1')
+    const asked = await askedFor('mill')
+    await flows.kernel.dispatch('downloadsApprove', [asked?.id], {})
+    expect([waiting, await submit(alice, 'mill', 'mill-2')]).toEqual(['待批准：所有者批准这个工作流后才能生成', 'queued'])
+  })
+
+  it('fails a job queued before its workflow was brought as the job starts, while the owner has not approved it', async () => {
+    const alice = await flows.as(['alice'])
+    await flows.kernel.dispatch('queuePause', [], {})
+    const queued = await (async () => {
+      try {
+        const { job: queued } = await job(alice, 'canal', 'canal-1')
+        await flows.read(alice, ALICE, 'canal')
+        return queued
+      } finally {
+        await flows.kernel.dispatch('queueResume', [], {})
+      }
+    })()
+    expect(await flows.ended(queued)).toMatchObject({ type: 'failed', reason: '待批准：所有者批准这个工作流后才能生成' })
+  })
+
+  it('is listed to no kernel client and run by none while the read that brings it is under way', async () => {
+    const alice = await flows.as(['alice'])
+    const reading = flows.read(alice, ALICE, 'gate', undefined, { hold: 'gate' })
+    const listed = await flows.listed(alice, 'gate')
+    const refused = await submit(alice, 'gate', 'gate-1')
+    await flows.read(alice, ALICE, 'key', undefined, { release: 'gate' })
+    await reading
+    expect([listed, refused]).toEqual([undefined, '待批准：所有者批准这个工作流后才能生成'])
+  })
+
+  it('is listed to no kernel client and run by none once its record could not be kept', async () => {
+    const alice = await flows.as(['alice'])
+    // A folder where the record goes, which no file can replace.
+    const file = join(dir, 'flows', 'carried-models.json')
+    await rm(file, { force: true })
+    await mkdir(file)
+    const read = await flows.read(alice, ALICE, 'leak').then(
+      () => 'read',
+      () => 'failed',
+    )
+    await rm(file, { recursive: true })
+    expect([read, await flows.listed(alice, 'leak'), await submit(alice, 'leak', 'leak-1')]).toEqual([
+      'failed',
+      undefined,
+      '待批准：所有者批准这个工作流后才能生成',
+    ])
+  })
+
+  it('is listed to no kernel client and run by none once the read that listed it failed', async () => {
+    const alice = await flows.as(['alice'])
+    const read = await flows.read(alice, ALICE, 'spill', undefined, { fail: true }).then(
+      () => 'read',
+      (error: { code: string }) => error.code,
+    )
+    expect([read, await flows.listed(alice, 'spill'), await submit(alice, 'spill', 'spill-1')]).toEqual([
+      'invalid',
+      undefined,
+      '待批准：所有者批准这个工作流后才能生成',
+    ])
+  })
+
+  it('runs at once when the server’s owner brings it through a project kernel of theirs', async () => {
+    const boss: Account = { id: 'boss', name: '主' }
+    const own = await flows.as(['boss', 'alice'], 'boss')
+    await flows.read(own, boss, 'lock')
+    expect([(await flows.listed(own, 'lock'))?.approval, await submit(own, 'lock', 'lock-1', boss)]).toEqual([undefined, 'queued'])
+  })
+
+  it('shows its member the owner declined it, and refuses its check', async () => {
+    const alice = await flows.as(['alice'])
+    await flows.read(alice, ALICE, 'weir')
+    const asked = await askedFor('weir')
+    await flows.kernel.dispatch('downloadsDecline', [asked?.id], {})
+    const checked = (await flows.kernel.dispatch('backendCheck', ['flows', { ...request, model: 'flow:weir' }], alice)) as CheckResult
+    expect([(await flows.listed(alice, 'weir'))?.approval, checked]).toEqual([
+      'declined',
+      { ok: false, reason: '无权限：所有者拒绝了这个工作流' },
+    ])
+  })
+
+  it('runs at once while the owner lets anyone’s run', async () => {
+    const alice = await flows.as(['alice'])
+    await flows.kernel.dispatch('carriedAnyone', [true], {})
+    try {
+      await flows.read(alice, ALICE, 'sluice')
+      expect([(await flows.listed(alice, 'sluice'))?.approval, await submit(alice, 'sluice', 'sluice-1')]).toEqual([undefined, 'queued'])
+    } finally {
+      await flows.kernel.dispatch('carriedAnyone', [false], {})
+    }
+  })
+
+  it('is not listed to a client that cannot name an account of those who brought it', async () => {
+    const alice = await flows.as(['alice'])
+    const bob = await flows.as(['bob'])
+    await flows.read(alice, ALICE, 'race')
+    const told = flows.kernel.personal('backend', ((await flows.kernel.dispatch('workerState', [], {})) as WorkerState).backend, {
+      principal: bob.principal,
+      client: undefined,
+    })
+    const alicesOwn = (await flows.listed(alice, 'race'))?.carriedBy
+    const shown = ((await flows.kernel.dispatch('serverState', [], bob)) as ServerState).backend
+    const engine = shown.backends.find((b) => b.id === 'flows')
+    expect({
+      alice: alicesOwn,
+      bob: shown.models.some((m) => m.id === 'flow:race'),
+      heard: told.models.some((m) => m.id === 'flow:race'),
+      row: engine?.library?.items.some((item) => item.id === 'flow:race'),
+      counted: engine?.modelCount === shown.models.filter((m) => m.backend === 'flows').length,
+    }).toEqual({ alice: ['alice'], bob: false, heard: false, row: false, counted: true })
+  })
+
+  it('reaches a kernel client without its fields’ defaults, which are the values in the file of whoever brought it first', async () => {
+    const alice = await flows.as(['alice'])
+    await flows.read({}, undefined, 'flume')
+    await flows.read(alice, ALICE, 'flume')
+    const fields = (await flows.listed(alice, 'flume'))?.fields
+    expect(fields?.map((f) => f.field)).toEqual([{ type: 'text', title: '气氛' }])
+  })
+
+  it('stays removed for a project that carries it once the owner removed it, until someone drops it again', async () => {
+    const alice = await flows.as(['alice'])
+    await flows.read({}, undefined, 'dam')
+    await flows.listed(alice, 'dam')
+    await flows.kernel.dispatch('libraryCall', ['remove', ['flow:dam'], 'flows'], {})
+    const again = await flows.read(alice, ALICE, 'dam', { model: 'flow:dam' })
+    const gone = ((await flows.kernel.dispatch('serverState', [], alice)) as ServerState).backend.models.some((m) => m.id === 'flow:dam')
+    await flows.read(alice, ALICE, 'dam')
+    expect([again.found, gone, (await flows.listed(alice, 'dam'))?.approval]).toEqual([null, false, 'waiting'])
+  })
 })
 
 it('tells a kernel client a job’s phase with the worker’s files by their names', async () => {

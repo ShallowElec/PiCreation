@@ -91,25 +91,42 @@ export class ImageFormats {
     use: (found: unknown, plugin: string) => T | null,
     plugin?: string,
   ): Promise<{ value: T; by: string } | null> {
+    const named = this.#named(name)
+    return this.#first(mime, use, (by, ask) => this.#copied(by, named, (file) => writeFile(file, text), ask), plugin)
+  }
+
+  /**
+   * What importer `importer` of plugin `plugin` answers for `file`, of type `mime`, read from a copy named `name` as
+   * `readText` names one, such as a file a worker's client sent to its store; rejects as the importer does.
+   */
+  async readCopy(plugin: string, importer: string, file: string, name: string, mime: string): Promise<unknown> {
+    return this.#copied(
+      plugin,
+      this.#named(name),
+      (copy) => copyFile(file, copy),
+      (copy) => this.#d.invoke(plugin, `importer:${importer}`, 'read', [copy, mime]),
+    )
+  }
+
+  /** `name` as a file a call's folder holds (`fileName`); refused should it still name a folder. */
+  #named(name: string): string {
     const named = fileName(name)
     const root = resolve(this.#d.requests.root)
     // What a page names is never written outside the call's folder, should fileName ever let a folder through.
     if (dirname(resolve(root, named)) !== root) throw new KernelError('invalid', `not a file name: ${JSON.stringify(name)}`)
-    return this.#first(
-      mime,
-      use,
-      async (plugin, ask) => {
-        const dir = await this.#d.requests.folder(plugin, 'import')
-        try {
-          const file = join(dir, named)
-          await writeFile(file, text)
-          return await ask(file)
-        } finally {
-          await rm(dir, { recursive: true, force: true })
-        }
-      },
-      plugin,
-    )
+    return named
+  }
+
+  /** What `ask` answers of the file `put` writes as `named` in a folder of plugin `plugin`'s calls, which goes after. */
+  async #copied(plugin: string, named: string, put: (file: string) => Promise<void>, ask: (file: string) => Promise<unknown>) {
+    const dir = await this.#d.requests.folder(plugin, 'import')
+    try {
+      const file = join(dir, named)
+      await put(file)
+      return await ask(file)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   }
 
   /**

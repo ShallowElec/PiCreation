@@ -284,6 +284,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The disk's floor (`Disk`), as the worker's jobs fill the same disk as everyone's uploads.
       floor: RESERVE,
       log,
+      owner: () => accounts.owner()?.id,
       started: () => {
         workerAdmin.started()
         void rule

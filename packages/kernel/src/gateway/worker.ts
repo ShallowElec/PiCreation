@@ -46,6 +46,8 @@ export interface GatewayWorkerOptions {
   /** The free bytes below which it takes no new job (`--disk-floor`). */
   floor: number
   log(line: string): void
+  /** The server's owner's account; none before the server first started. */
+  owner(): string | undefined
   /** It started and answers, and its events are heard from now on: again after each start. */
   started(): void
   /** Its events stopped coming while it ran on, and are heard again from now on: those in between were missed. */
@@ -111,13 +113,13 @@ export class GatewayWorker {
     const url = await this.url()
     const dir = join(this.#o.root, 'kernels', project.id)
     const file = join(dir, 'worker-token')
-    const accounts = accountsOf(project)
+    const accounts = this.#named(project)
     const known = project.workerClient
-    const named = known === undefined ? false : await this.call('clientAccounts', [known, accounts]).then(() => true, notFound)
+    const named = known === undefined ? false : await this.call('clientAccounts', [known, ...accounts]).then(() => true, notFound)
     if (!named || !(await present(file))) {
       if (named && known !== undefined) await this.call('clientRevoke', [known])
       const { id, token } = await this.call<{ id: string; token: string }>('clientAdd', ['kernel', `project ${project.id}`])
-      await this.call('clientAccounts', [id, accounts])
+      await this.call('clientAccounts', [id, ...accounts])
       await mkdir(dir, { recursive: true })
       await writeAtomic(file, token, 0o600)
       await projects.setWorkerClient(project, id)
@@ -135,7 +137,15 @@ export class GatewayWorker {
 
   /** Names the people who may open `project` to its kernel's client, once it has one: a client made later names them. */
   async nameAccounts(project: ProjectEntry): Promise<void> {
-    if (project.workerClient !== undefined) await this.call('clientAccounts', [project.workerClient, accountsOf(project)]).catch(notFound)
+    if (project.workerClient !== undefined)
+      await this.call('clientAccounts', [project.workerClient, ...this.#named(project)]).catch(notFound)
+  }
+
+  /** The people who may open `project`, and the server's owner's account when they are one of them (`clientAccounts`). */
+  #named(project: ProjectEntry): [string[]] | [string[], string] {
+    const accounts = accountsOf(project)
+    const owner = this.#o.owner()
+    return owner !== undefined && accounts.includes(owner) ? [accounts, owner] : [accounts]
   }
 
   /** Stops the worker, after it stopped its engines, and waits until it has exited. */
