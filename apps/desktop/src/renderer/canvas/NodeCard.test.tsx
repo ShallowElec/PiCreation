@@ -1019,6 +1019,68 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, boolean, string[]]
   expect(warnings(page, '不支持')).toEqual({ tips, word: true })
 })
 
+/** Model `m` held back by its server's owner as `approval` says, beside model `n`, which runs. */
+const heldBack = (approval: 'waiting' | 'declined') => ({
+  ...backend,
+  models: [
+    { ...backend.models[0], approval },
+    { ...backend.models[0], id: 'n', name: 'Flux' },
+  ],
+})
+
+it.each<[string, 'waiting' | 'declined', string, string, string | undefined]>([
+  [
+    'waits for its owner says 待批准, and its run button does nothing',
+    'waiting',
+    '待批准',
+    '待批准：所有者批准这个工作流后才能生成',
+    undefined,
+  ],
+  [
+    'its owner declined says 无权限, and its run button offers 换成默认模型, which alone puts the default model in',
+    'declined',
+    '无权限',
+    '无权限：所有者拒绝了这个工作流',
+    'n',
+  ],
+])('a picture whose workflow on a server %s', async (_, approval, word, tip, swapped) => {
+  // An open menu fits itself into the window and closes on Escape.
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  actions.run.mockClear()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  execute.mockClear()
+  const scopes: Scope[] = ['view', 'edit', 'run']
+  const rest = mount(card(storeWith(picture(), [], scopes, heldBack(approval))))
+  await rest.settle()
+  const page = mount(soloCard(storeWith(picture(), [], scopes, heldBack(approval))))
+  await page.settle()
+  const run = page.tagged('button').find((b) => b.class === 'card2d-run')
+  await page.fire('click', 'card2d-run')
+  await page.settle()
+  const offered = page.said().includes('换成默认模型')
+  const clicked = execute.mock.calls.length
+  if (offered) await page.click('换成默认模型')
+  const sent = execute.mock.calls.map(
+    ([command]) => (command as { args: { items: { recipe: { model?: string } }[] } }).args.items[0]?.recipe.model,
+  )
+  expect({
+    title: warnings(rest, word),
+    run: [run?.['data-tip'], page.text().includes(word)],
+    ran: actions.run.mock.calls,
+    offered,
+    clicked,
+    sent,
+  }).toEqual({
+    title: { tips: [tip], word: true },
+    run: [tip, true],
+    ran: [],
+    offered: swapped !== undefined,
+    clicked: 0,
+    sent: swapped ? [swapped] : [],
+  })
+})
+
 it.each<[string, object[], string, string]>([
   ['out of date says 待更新', [], '待更新：1 个编辑步骤', '1'],
   [

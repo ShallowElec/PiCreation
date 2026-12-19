@@ -127,6 +127,7 @@ export const BLOCKED = {
   room: '空间不足',
   unset: '待设置',
   localOnly: '仅本机',
+  pending: '待批准',
 } as const
 
 type Blocked = keyof typeof BLOCKED

@@ -142,6 +142,11 @@ export interface BackendSummary {
   modelCount?: number
   /** The engine builds and files it offers to fetch, as its update policy shows them. */
   library?: LibraryState
+  /**
+   * For someone who may run the machine: the models it holds that people brought and that are not offered to them here
+   * (`carriedBy`), which 模型库 › 引擎保存的模型 still lists for them to remove, though no model chooser does.
+   */
+  unoffered?: string[]
   /** Absent for `notify`. */
   update?: UpdatePolicy
   /** The title of the first credential its plugin needs that is not filled in. */

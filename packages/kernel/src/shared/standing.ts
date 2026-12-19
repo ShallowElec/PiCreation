@@ -6,7 +6,7 @@
  * clause of why.
  */
 import type { LibraryItem, ModelKind } from '@picreation/plugin-api'
-import type { BackendInfo, BackendSummary, EnvInfo } from './api'
+import type { BackendInfo, BackendModel, BackendSummary, EnvInfo } from './api'
 import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
 import type { LibraryModel, ModelState } from './models'
 
@@ -67,14 +67,34 @@ export function platformState(b: Pick<BackendSummary, 'missing' | 'key'>): Platf
 
 /**
  * Why a model cannot run on a backend now: a state of the app's set and why, or `elsewhere`, that backend is gone or
- * does not offer it, which choosing another fixes. `plugin` is the one whose engine or key it is.
+ * does not offer it, which choosing another fixes. `plugin` is the one whose engine or key it is. `pending` and
+ * `denied` are a model someone brought to a server that its owner has not approved, or declined (`approvalBlocker`).
  */
 export interface Blocker {
-  state: 'uninstalled' | 'stopped' | 'key' | 'elsewhere'
+  state: 'uninstalled' | 'stopped' | 'key' | 'elsewhere' | 'pending' | 'denied'
   why: string
   plugin?: string
   /** For `key`, the platform refused the key it has, as its card's 密钥无效 says, rather than having none. */
   refused?: true
+}
+
+/** A model someone brought that its server's owner has not approved, or declined (`BackendModel.approval`): its state's word and why. */
+const NOT_APPROVED = {
+  waiting: { state: 'pending', word: '待批准', why: '所有者批准这个工作流后才能生成' },
+  declined: { state: 'denied', word: '无权限', why: '所有者拒绝了这个工作流' },
+} as const
+
+/**
+ * Why a run of a model `approval` holds back is refused, by the worker and by the kernel before it is queued: the words
+ * its card's tip says, 「待批准：所有者批准这个工作流后才能生成」.
+ */
+export const notApproved = (approval: NonNullable<BackendModel['approval']>): string =>
+  `${NOT_APPROVED[approval].word}：${NOT_APPROVED[approval].why}`
+
+/** Why `model` may not run on `backend` as its server's owner has not approved it, or declined it; null when it may. */
+export function approvalBlocker(info: Pick<BackendInfo, 'models'>, model: string, backend: string): Blocker | null {
+  const approval = info.models.find((m) => m.id === model && m.backend === backend)?.approval
+  return approval ? { state: NOT_APPROVED[approval].state, why: NOT_APPROVED[approval].why } : null
 }
 
 /**
@@ -94,7 +114,8 @@ export const keyAction = (b: Pick<BackendSummary, 'missing' | 'key'>): string =>
  * plugins. A key the platform lacks or refused blocks it, since a run there would fail. A platform the last check did
  * not reach does not (`unreached`): the kernel asks only once a session, and the network may be back, so a run tries.
  * An engine of this machine that is not ready is 未安装 until it is `installed`, and 未启动 after. One on a remote
- * machine was set up there, so it is only not running.
+ * machine was set up there, so it is only not running. One that runs it holds it back while its owner has not approved
+ * it (`approvalBlocker`).
  */
 export function placeBlocker(
   info: BackendInfo,
@@ -123,7 +144,7 @@ export function placeBlocker(
   if (!info.models.some((m) => m.id === model && m.backend === backend)) {
     return { state: 'elsewhere', why: `「${b.name}」没有这个模型：在「运行于」中换一个` }
   }
-  return null
+  return approvalBlocker(info, model, backend)
 }
 
 /** Why `model` cannot run where it runs or, not settled yet, on any backend that offers it; null when one can. */

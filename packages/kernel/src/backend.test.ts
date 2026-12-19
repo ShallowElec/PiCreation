@@ -2146,3 +2146,72 @@ describe('each person’s keys and choices', () => {
     ])
   })
 })
+
+describe('a workflow people brought to a server', () => {
+  /**
+   * A server's project kernel's backends, whose server's engine lists workflow `flow:a`, brought by alice and held back
+   * by its server's owner as `approval` says, while the open project carries the files of the models `carried` holds.
+   */
+  function server(approval?: 'waiting' | 'declined') {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+      undefined,
+      () => 'notify',
+      undefined,
+    )
+    const carried = new Set<string>()
+    backends.carriedIn(() => carried)
+    // The kernel's own plugins declare no backend.
+    backends.attach([], {} as BackendCalls)
+    const flow = { id: 'flow:a', name: '雨夜', tiers: ['standard'], carriedBy: ['alice'], ...(approval ? { approval } : {}) }
+    backends.declare({ id: 'flows@server', name: '工作流', plugin: 'p', version: '1.0.0', machine: SERVER_MACHINE }, {} as BackendCalls, {
+      ...{ capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] },
+      ready: true,
+      models: [flow, { id: 'm', name: 'M', tiers: ['standard'] }],
+    })
+    backends.library('flows@server', { items: [{ id: 'flow:a', kind: 'model', name: '雨夜', state: 'installed' }] })
+    return { backends, carried }
+  }
+
+  it('is offered to someone else in a project only once the project carries its file', () => {
+    const { backends, carried } = server()
+    const seen = (account: string) => {
+      const info = backends.info(account)
+      const engine = info.backends.find((b) => b.id === 'flows@server')
+      return {
+        listed: info.models.some((m) => m.id === 'flow:a'),
+        row: engine?.library?.items.some((i) => i.id === 'flow:a'),
+        counted: engine?.modelCount,
+      }
+    }
+    const before = { alice: seen('alice'), bob: seen('bob') }
+    carried.add('flow:a')
+    expect({ ...before, carried: seen('bob') }).toEqual({
+      alice: { listed: true, row: true, counted: 2 },
+      bob: { listed: false, row: false, counted: 1 },
+      carried: { listed: true, row: true, counted: 2 },
+    })
+  })
+
+  it('is still in the library rows and count of someone who runs the machine, to manage, though not offered to them', () => {
+    const { backends } = server()
+    const info = backends.info('owner-of-server', true)
+    const engine = info.backends.find((b) => b.id === 'flows@server')
+    expect({
+      listed: info.models.some((m) => m.id === 'flow:a'),
+      row: engine?.library?.items.some((i) => i.id === 'flow:a'),
+      counted: engine?.modelCount,
+      unoffered: engine?.unoffered,
+    }).toEqual({ listed: false, row: true, counted: 2, unoffered: ['flow:a'] })
+  })
+
+  it.each([
+    ['that waits for its owner', 'waiting', '待批准：所有者批准这个工作流后才能生成'],
+    ['that its owner declined', 'declined', '无权限：所有者拒绝了这个工作流'],
+  ] as const)('refuses a run of one %s before it is queued, in the words its card says', (_, approval, said) => {
+    const { backends } = server(approval)
+    expect(backends.blocked(job([], { model: 'flow:a' }).recipe, 'alice')).toBe(said)
+  })
+})

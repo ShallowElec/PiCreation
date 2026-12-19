@@ -675,11 +675,11 @@ const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean =
 
 /**
  * The models of `info` that can run now: the backend that runs each can, and lists nothing the model still lacks
- * (`ModelChoice.lacking`), such as a workflow's node pack.
+ * (`ModelChoice.lacking`), such as a workflow's node pack, nor holds it back for its server's owner (`approval`).
  */
-export const runnableModels = <M extends { backend: string; lacking?: readonly string[] }>(
+export const runnableModels = <M extends { backend: string; lacking?: readonly string[]; approval?: string }>(
   info: { models: M[] } & Pick<BackendInfo, 'backends'>,
-): M[] => info.models.filter((m) => !m.lacking?.length && info.backends.some((b) => b.id === m.backend && canRun(b)))
+): M[] => info.models.filter((m) => !m.lacking?.length && !m.approval && info.backends.some((b) => b.id === m.backend && canRun(b)))
 
 /** The model a new video starts with, wherever one is started: the first that makes videos and can run now; undefined when none can. */
 export const videoModel = (info: BackendInfo): string | undefined => runnableModels(info).find((m) => canMake(info, m.id, 'video'))?.id

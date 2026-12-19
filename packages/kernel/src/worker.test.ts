@@ -1237,9 +1237,11 @@ describe('a workflow dropped on a kernel that runs on a server, or carried to a 
     return found.recipe
   }
 
-  /** Whether backend `backend` of `kernel` lists model `flow:<flow>`. */
-  const lists = async (kernel: Kernel, backend: string, flow: string) =>
-    (await kernel.session()).backend.models.some((m) => m.id === `flow:${flow}` && m.backend === backend)
+  /** Whether backend `backend` of `kernel` lists model `flow:<flow>`, to person `principal` when given. */
+  async function lists(kernel: Kernel, backend: string, flow: string, principal?: Principal): Promise<boolean> {
+    const { backend: info } = principal ? ((await kernel.dispatch('session', [], { principal })) as Session) : await kernel.session()
+    return info.models.some((m) => m.id === `flow:${flow}` && m.backend === backend)
+  }
 
   /**
    * The folder of a project made on a computer of its own, which carries the files of workflows `flows`, each with a card
@@ -1324,7 +1326,8 @@ describe('a workflow dropped on a kernel that runs on a server, or carried to a 
       const kernel = await onServer('drop-server')
       holding = true
       const found = await drop(kernel, 'mill', { principal: MEMBER })
-      const listed = await lists(kernel, 'flows@server', 'mill')
+      // To the person who dropped it: someone else in the project is offered it once a card there carries its file.
+      const listed = await lists(kernel, 'flows@server', 'mill', MEMBER)
       expect({ model: found?.recipe.model, source: found?.recipe.source?.model, refs: found?.recipe.refs, listed }).toEqual({
         model: 'flow:mill',
         source: 'flow:mill',
@@ -1396,6 +1399,34 @@ describe('a workflow dropped on a kernel that runs on a server, or carried to a 
     const asset = await kernel.importImage(await flowPicture('ford'))
     const info = (await kernel.dispatch('pictureInfo', [asset], { principal: MEMBER })) as PictureInfo
     expect({ model: info.recipe?.model, source: info.recipe?.source?.model }).toEqual({ model: 'flow:ford', source: 'flow:ford' })
+  })
+
+  it('offers a workflow a member dropped to someone else in the project while a card there carries its file, and tells them', async () => {
+    const other: Principal = { ...MEMBER, id: 'bob', name: '乙', account: 'bob' }
+    const kernel = await onServer('drop-shared', { accounts: ['alice', 'bob'] })
+    const found = await drop(kernel, 'ash', { principal: MEMBER })
+    const offered = (backend: BackendInfo) => backend.models.some((m) => m.id === 'flow:ash')
+    const seen = (principal: Principal) => lists(kernel, 'flows@server', 'ash', principal)
+    const before = { alice: await seen(MEMBER), bob: await seen(other) }
+    /** Once the other person's stream says the workflow is offered to them, or that it is not. */
+    const heard = (now: boolean) =>
+      new Promise<void>((resolve) => {
+        const stop = kernel.on('backend', (info) => {
+          if (offered(kernel.personal('backend', info, { principal: other, client: undefined })) !== now) return
+          stop()
+          resolve()
+        })
+      })
+    const carrying = heard(true)
+    const params: ImageParams = { name: 'ash', recipe: found!.recipe, results: [], current: 0, size: 200, steps: [], outputs: {} }
+    const made = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!made.ok) throw new Error(made.message)
+    await carrying
+    const shown = await seen(other)
+    const gone = heard(false)
+    await kernel.execute({ command: 'node.delete', args: { ids: [(made.result as { id: string }).id] } })
+    await gone
+    expect({ ...before, carried: shown, deleted: await seen(other) }).toEqual({ alice: true, bob: false, carried: true, deleted: false })
   })
 
   it('does not read a picture on the server’s worker for a person who may only view the project', async () => {

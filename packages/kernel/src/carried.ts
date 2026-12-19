@@ -41,13 +41,17 @@ function sourcesIn(doc: ProjectDocument): { source: Source; name: string }[] {
   return [...found.values()]
 }
 
+/** The models the cards of `doc` carry the file of, which everyone in the project is offered (`Backends.carriedIn`). */
+export const sourceModels = (doc: ProjectDocument): Set<string> => new Set(sourcesIn(doc).map(({ source }) => source.model))
+
+const sourceOf = (node: Change['after']) =>
+  node && 'params' in node ? JSON.stringify((node.params['recipe'] as { source?: unknown } | null | undefined)?.source) : undefined
+
 /** Whether `change` gives a node a source it did not name before, as a paste, a drop or an undo of a delete does. */
-export function bringsSource({ table, before, after }: Change): boolean {
-  if (table !== 'nodes') return false
-  const sourceOf = (node: Change['after']) =>
-    node && 'params' in node ? JSON.stringify((node.params['recipe'] as { source?: unknown } | null | undefined)?.source) : undefined
-  return sourceOf(after) !== undefined && sourceOf(after) !== sourceOf(before)
-}
+export const bringsSource = (change: Change): boolean => changesSource(change) && sourceOf(change.after) !== undefined
+
+/** Whether `change` gives a node a source, takes it away or changes it. */
+export const changesSource = ({ table, before, after }: Change): boolean => table === 'nodes' && sourceOf(after) !== sourceOf(before)
 
 export interface CarriedDeps {
   /** The open project's document and where its files are; null while none is open. */

@@ -10,12 +10,7 @@ import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { BackendInfo, BackendModel } from './shared/api'
 import { KernelError } from './shared/rpc'
-
-/** Why a kernel client may not run a model someone brought, as its card says it. */
-const NOT_APPROVED = {
-  waiting: '待批准：所有者批准这个工作流后才能生成',
-  declined: '无权限：所有者拒绝了这个工作流',
-} as const
+import { notApproved } from './shared/standing'
 
 const carriedSchema = z.object({
   accounts: z.array(z.string()),
@@ -130,9 +125,10 @@ export class CarriedModels {
 
   /** Why a kernel client may not run model `model` of backend `backend`; undefined when it may. */
   refusal(backend: string, model: string): string | undefined {
-    if (this.pending(backend, model)) return NOT_APPROVED.waiting
+    // In the words its card says it in.
+    if (this.pending(backend, model)) return notApproved('waiting')
     const state = this.of(backend, model)?.state
-    return state === 'waiting' || state === 'declined' ? NOT_APPROVED[state] : undefined
+    return state === 'waiting' || state === 'declined' ? notApproved(state) : undefined
   }
 
   /** Whether the owner removed model `model` of a backend `of` takes, which a project carrying it does not bring back. */

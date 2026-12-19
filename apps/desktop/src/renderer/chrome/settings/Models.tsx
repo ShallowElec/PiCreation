@@ -1010,9 +1010,11 @@ const runsThere = (b: BackendInfo['backends'][number]) =>
 
 /**
  * Whether item `i` of backend `b`'s library is a model its catalog lists with no file, which the library's list
- * therefore does not hold, such as a ComfyUI workflow dropped onto the canvas: its row is where it is removed.
+ * therefore does not hold, such as a ComfyUI workflow dropped onto the canvas: its row is where it is removed. So is one
+ * a member brought that is not offered here (`unoffered`), which the owner manages though no model chooser lists it.
  */
 const heldBy = (b: BackendInfo['backends'][number], models: BackendInfo['models'], i: LibraryItem) =>
+  !!b.unoffered?.includes(i.id) ||
   models.some((m) => m.backend === b.id && m.id === i.id && m.file === undefined && m.fileName === undefined)
 
 /**

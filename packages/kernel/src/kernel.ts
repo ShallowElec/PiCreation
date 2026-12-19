@@ -17,7 +17,7 @@ import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { accountOf, actorOf, namedAccount, OWNER, Principals } from './auth'
 import { Backends } from './backend'
-import { Carried } from './carried'
+import { Carried, sourceModels } from './carried'
 import { Clients } from './clients'
 import { codec } from './codec'
 import { Components } from './components'
@@ -764,6 +764,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     formats,
     warn: (message) => logs.add('kernel', 'warn', message),
   })
+  backends.carriedIn(() => (session ? sourceModels(session.bus.document) : new Set()))
   const processes = new ProcessSupervisor({
     log: (source, level, message) => logs.add(source, level, message),
     net: network,
@@ -1005,7 +1006,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   // Built before the agent, whose state is read only once a stream is heard.
   const personal = personalViews({
-    backend: (account) => backends.info(account),
+    backend: (account, runsMachine) => backends.info(account, runsMachine),
     credentials: (plugin, account) =>
       (serverAdmin && machineCredentials(plugin) ? serverAdmin.credentials(plugin) : undefined) ?? plugins.credentialsInfo(plugin, account),
     personal: (plugin) => !machineCredentials(plugin),

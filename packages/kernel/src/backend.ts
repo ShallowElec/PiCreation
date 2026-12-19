@@ -59,7 +59,7 @@ import {
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
-import { pageElsewhere } from './shared/standing'
+import { notApproved, pageElsewhere } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
@@ -301,6 +301,13 @@ function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { k
   }
   return { kept: catalog }
 }
+
+/**
+ * Of the people who brought model `m` in a file of theirs, those a server's worker names to this kernel
+ * (`BackendModel.carriedBy`), which a machine's catalog carries along with the model; undefined for one no one brought.
+ */
+const carriersOf = (m: ModelChoice): readonly string[] | undefined =>
+  'carriedBy' in m && Array.isArray(m.carriedBy) ? m.carriedBy.filter((a): a is string => typeof a === 'string') : undefined
 
 /** A recipe's model and sampling in a request's terms. */
 const sampling = (r: Recipe) => ({
@@ -556,6 +563,8 @@ export class Backends {
   /** Each person's choices and key checks, by account, read from `#runsOn` when they are first needed. */
   readonly #people = new Map<string, Person>()
   #runsOn: RunsOnStore = { get: () => ({}), save: async () => undefined }
+  /** The models the open project carries the file of (`Recipe.source`), which everyone in it is offered (`carriedIn`). */
+  #carried: () => ReadonlySet<string> = () => new Set()
   /** Whose keys and choices a call that names no account uses (`Backends` constructor). */
   readonly #unnamed: string | undefined
   readonly #updates: (backend: string) => UpdatePolicy
@@ -753,6 +762,11 @@ export class Backends {
     this.#runsOn = runsOn
     this.#people.clear()
     this.#emit()
+  }
+
+  /** How to tell the models the open project carries the file of, such as a dropped workflow's, which `info` offers. */
+  carriedIn(carried: () => ReadonlySet<string>): void {
+    this.#carried = carried
   }
 
   /** Runs `model` on `backend` from now on, for `account`, and keeps that. */
@@ -989,7 +1003,10 @@ export class Backends {
     return this.#calls.libraryCall(backend, method, args)
   }
 
-  /** Re-reads the backends' plugin credentials, after the user saved one. */
+  /**
+   * Tells the backends again as each person sees them, after what that depends on changed outside: a plugin credential
+   * the user saved, or the files the open project carries (`carriedIn`).
+   */
   refresh(): void {
     this.#emit()
   }
@@ -1051,22 +1068,39 @@ export class Backends {
     return place !== undefined && !!this.#catalogOf(place).models.find((m) => m.id === now)?.prices?.length
   }
 
-  /** The backends and their models as `account` sees them: where they chose models to run, their keys and key checks. */
-  info(account: string | undefined): BackendInfo {
+  /**
+   * The backends and their models as `account` sees them: where they chose models to run, their keys and key checks.
+   * Someone who `runsMachine` is offered the models people brought as anyone is, and still has every one in the
+   * backends' library rows and counts, to manage (`BackendSummary.unoffered`).
+   */
+  info(account: string | undefined, runsMachine = false): BackendInfo {
     const person = this.#person(account)
+    const who = account ?? this.#unnamed
+    // A model people brought in a file of theirs, as a server's worker lists a dropped workflow, is theirs, its name and
+    // the values marked in it: offered to them, and in a project that carries its file to everyone in it.
+    let carried: ReadonlySet<string> | undefined
+    const hidden = new Set<string>()
+    const offered = (backend: string, m: ModelChoice) => {
+      const by = carriersOf(m)
+      if (by === undefined || (who !== undefined && by.includes(who)) || (carried ??= this.#carried()).has(m.id)) return true
+      hidden.add(`${backend}\0${m.id}`)
+      return false
+    }
     const models = this.#listed().flatMap((id) => {
       const c = this.#catalogOf(id)
-      return c.models.map((m) => {
-        const sha256 = entryOf(m, this.#files)?.sha256
-        const family = familyOf(m, this.#files)
-        return {
-          ...m,
-          capabilities: m.capabilities ?? c.capabilities,
-          backend: id,
-          ...(sha256 ? { sha256 } : {}),
-          ...(family ? { family } : {}),
-        }
-      })
+      return c.models
+        .filter((m) => offered(id, m))
+        .map((m) => {
+          const sha256 = entryOf(m, this.#files)?.sha256
+          const family = familyOf(m, this.#files)
+          return {
+            ...m,
+            capabilities: m.capabilities ?? c.capabilities,
+            backend: id,
+            ...(sha256 ? { sha256 } : {}),
+            ...(family ? { family } : {}),
+          }
+        })
     })
     // A model several backends offer is listed for each, the one it runs on first, so what is looked up by its id alone,
     // such as the LoRAs it can take, is that backend's. Models keep the order they are first listed in.
@@ -1083,7 +1117,12 @@ export class Backends {
         const c = this.#catalogs.get(d.id)
         const { vaes, loras, samplers, schedulers, controls, problem } = this.#catalogOf(d.id)
         const { missing, values } = this.#credentialsOf(d, account)
-        const shown = this.#shownLibrary(d.id)
+        const library = this.#shownLibrary(d.id)
+        // A model not offered is not counted, nor listed among the library's rows, which go by the models' ids, unless
+        // the person runs the machine, whose 模型库 manages them all.
+        const unlisted = (id: string) => !runsMachine && hidden.has(`${d.id}\0${id}`)
+        const shown = library && { ...library, items: library.items.filter((i) => !unlisted(i.id)) }
+        const unoffered = runsMachine ? [...hidden].flatMap((k) => (k.startsWith(`${d.id}\0`) ? [k.slice(d.id.length + 1)] : [])) : []
         const update = this.#updates(d.id)
         const checked = person.keyChecks.get(d.id)
         const key = checked && checked.of === fingerprint(values) ? checked.check : undefined
@@ -1096,7 +1135,6 @@ export class Backends {
           checked?.of !== fingerprint(values)
         )
           this.#askOnce(d.id, account, person, values)
-        const who = account ?? this.#unnamed
         // After the ask above, so the summary that started a check already says so.
         const checking = who !== undefined && this.#checking.has(checkingKey(who, d.id, fingerprint(values)))
         return {
@@ -1114,8 +1152,9 @@ export class Backends {
           ...(c?.engine ? { engine: c.engine } : {}),
           ...(this.#edits.has(d.id) ? { edits: true as const } : {}),
           // A platform runs nothing without a key it takes, whatever its catalog lists.
-          ...(c && !missing && key?.state !== 'invalid' ? { modelCount: c.models.length } : {}),
+          ...(c && !missing && key?.state !== 'invalid' ? { modelCount: c.models.filter((m) => !unlisted(m.id)).length } : {}),
           ...(shown ? { library: shown } : {}),
+          ...(unoffered.length ? { unoffered } : {}),
           ...(update !== 'notify' ? { update } : {}),
           ...(missing ? { missing } : {}),
           ...(key ? { key } : {}),
@@ -1751,9 +1790,15 @@ export class Backends {
    */
   blocked(recipe: Recipe, account: string | undefined): string | null {
     if (this.starting()) return null
-    if (this.#placeOf(recipe.model, account) === undefined) return this.#unplaced(recipe)
+    const place = this.#placeOf(recipe.model, account)
+    if (place === undefined) return this.#unplaced(recipe)
+    const current = this.currentRecipe(recipe)
+    const info = this.info(account)
+    // The worker would refuse it as well, but only once it is queued, and in the same words.
+    const approval = info.models.find((m) => m.id === current.model && m.backend === place)?.approval
+    if (approval) return notApproved(approval)
     // How the picture was made is the page's to show; a run asks only for the files its recipe names, never a plugin.
-    const ready = readiness(this.currentRecipe(recipe), this.info(account), this.#files, [])
+    const ready = readiness(current, info, this.#files, [])
     const needs = ready && 'needs' in ready ? ready.needs.filter((n) => n.kind !== 'plugin') : []
     const first = needs[0]
     if (!first) return this.#unfit(recipe, account)
@@ -1974,7 +2019,7 @@ export class Backends {
 
   /** Tells of a change, as the owner sees it; every other person's page gets theirs (`personal.ts`). */
   #emit(): void {
-    this.#changed(this.info(OWNER))
+    this.#changed(this.info(OWNER, true))
   }
 }
 

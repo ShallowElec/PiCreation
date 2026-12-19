@@ -424,12 +424,23 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
 
 /**
  * The one way forward for a model pictures `ids` lack: the default model in their recipes in its place, named in the
- * tip, as one step to undo (`act.swapModel`). With no model that can run it stays where it would be, greyed with 未安装,
- * beside the way to the 引擎与平台, where one is set up. Never a download of the model itself, which may be gigabytes for
- * a picture that runs on whatever was set up. Each way first closes the menu it is in (`close`), which would otherwise
- * stay over the place it leads to, or open again by itself once an undo brings the need back.
+ * tip, as one step to undo (`act.swapModel`), or, for a new picture not made yet, in its recipe by `put`. With no model
+ * that can run it stays where it would be, greyed with 未安装, beside the way to the 引擎与平台, where one is set up. Never
+ * a download of the model itself, which may be gigabytes for a picture that runs on whatever was set up. Each way first
+ * closes the menu it is in (`close`), which would otherwise stay over the place it leads to, or open again by itself
+ * once an undo brings the need back.
  */
-export function SwapModel({ store, ids, close = () => undefined }: { store: Store; ids: readonly string[]; close?: () => void }) {
+export function SwapModel({
+  store,
+  ids,
+  put = () => void act.swapModel(store, ids),
+  close = () => undefined,
+}: {
+  store: Store
+  ids: readonly string[]
+  put?: (model: string) => void
+  close?: () => void
+}) {
   const fallback = useStore(store, act.fallbackModel)
   const name = useStore(store, (s) => s.backend.models.find((m) => m.id === fallback)?.name ?? fallback)
   if (fallback !== '')
@@ -439,7 +450,7 @@ export function SwapModel({ store, ids, close = () => undefined }: { store: Stor
         data-tip={`换成「${name}」`}
         onClick={() => {
           close()
-          void act.swapModel(store, ids)
+          put(fallback)
         }}
       >
         换成默认模型
