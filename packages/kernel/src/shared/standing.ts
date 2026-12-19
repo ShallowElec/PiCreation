@@ -10,6 +10,14 @@ import type { BackendInfo, BackendSummary, EnvInfo } from './api'
 import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
 import type { LibraryModel, ModelState } from './models'
 
+/**
+ * Why the page of `engine`, which runs `at` another machine than the page or kernel asking, cannot be opened from there:
+ * an engine's page answers on its own machine's loopback address only. The words after 仅本机, the same on the button
+ * the page greys and in the kernel's refusal to put a request into that engine's editor.
+ */
+export const pageElsewhere = (engine: string, at: '服务器上' | '远程机器上' | '另一台电脑上'): string =>
+  `${engine} 在${at}运行，这台设备打不开它的页面`
+
 /** Where a backend that runs on this machine stands, as its card's pill says it. */
 export type EngineState = 'ready' | 'installing' | 'absent' | 'empty' | 'unset' | 'failed' | 'starting'
 

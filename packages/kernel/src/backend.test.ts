@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
 import type { BackendInfo, KeyCheck, UpdatePolicy } from './shared/api'
+import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { levelOf, placesOf, type Input, type Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
@@ -408,6 +409,34 @@ describe('Backends', () => {
       [`sha256:${sha256}`, 'local', 'sd1'],
       [`sha256:${sha256}`, 'diffusers@m-a', 'sd1'],
     ])
+  })
+
+  it.each([
+    ['a server’s', SERVER_MACHINE, '仅本机：ComfyUI 在服务器上运行，这台设备打不开它的页面'],
+    ['a remote machine’s', 'm-a', '仅本机：ComfyUI 在远程机器上运行，这台设备打不开它的页面'],
+  ])('puts nothing into the editor of %s engine', async (_, machine, refusal) => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    const edit = vi.fn(() => Promise.resolve({ url: 'http://127.0.0.1:8188/' }))
+    backends.declare(
+      { id: `comfy@${machine}`, name: 'ComfyUI', plugin: 'p', version: '1.0.0', machine },
+      { edit } as unknown as BackendCalls,
+      {
+        ...{ capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] },
+        ready: true,
+        models: [{ id: 'workflow:a.json', name: 'a', tiers: ['high'] }],
+        engine: { name: 'ComfyUI', version: '0.45.0', page: 'http://127.0.0.1:8188/' },
+      },
+      true,
+    )
+    const refused = await backends.edit(job([], { model: 'workflow:a.json' }), files).then(
+      () => 'opened',
+      (error: Error) => error.message,
+    )
+    expect({ refused, sent: edit.mock.calls.length }).toEqual({ refused: refusal, sent: 0 })
   })
 
   it('says a job is made by the backend owning its model, with its plugin’s version, its engine and the hashes of the files it uses', () => {

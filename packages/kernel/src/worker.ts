@@ -523,7 +523,7 @@ export function workerRoutes({
   gpu: Pick<Gpu, 'devices'>
   files: Pick<FileStore, 'has' | 'path'>
   jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
-  backends: Pick<Backends, 'checkOn' | 'describeOn' | 'editOn' | 'libraryCall'>
+  backends: Pick<Backends, 'checkOn' | 'describeOn' | 'libraryCall'>
   /** A folder no request is made in, which a request only asked about names as its own. */
   checks: string
   state: () => WorkerState
@@ -629,15 +629,6 @@ export function workerRoutes({
       return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
     },
     backendDescribe: (backend, request) => backends.describeOn(backend, asked(request)),
-    async backendEdit(backend, request) {
-      try {
-        return await backends.editOn(backend, asked(request))
-      } catch (error) {
-        // An engine's refusal names its files (a workflow it cannot read) by their paths on this machine.
-        const said = told(error instanceof Error ? error.message : String(error))
-        throw new KernelError(error instanceof KernelError ? error.code : 'internal', said)
-      }
-    },
     async downloadsStart(request, given, ctx) {
       const { into: _into, ...wanted } = read(downloadSchema, request)
       const account = accountFor(given, ctx)

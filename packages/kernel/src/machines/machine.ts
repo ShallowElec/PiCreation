@@ -1691,7 +1691,6 @@ export class Machine {
       return { ...checked, cost: costOf(rate, seconds) }
     },
     describe: (backend, request) => this.#ask<RequestDescription | null>('backendDescribe', backend, request),
-    edit: (backend, request) => this.#ask<{ url: string }>('backendEdit', backend, request),
     // Only the backends that run on the machine are offered, not its cloud platforms, and none of them keeps an account.
     balance: () => Promise.resolve(null),
     libraryCall: (backend, method, args) => this.#connected().call('libraryCall', [method, args, this.#remote(backend)]),
