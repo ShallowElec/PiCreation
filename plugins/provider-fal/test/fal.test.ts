@@ -100,11 +100,45 @@ describe('fal.ai', () => {
     expect(again.made.outputs[0]).toMatchObject({ kind: 'video', mime: 'video/mp4' })
   })
 
-  it('asks Wan for its length as a frame count', async () => {
-    const backend = await fal(queue('fal-ai/wan/v2.2-a14b/text-to-video', resultVideo))
-    await runOn(backend, { kind: 'video', model: 'fal-ai/wan/v2.2-a14b', width: 854, height: 480, duration: 5, fps: 16 })
-    expect(fake.received[0]?.json).toMatchObject({ resolution: '480p', aspect_ratio: '16:9', num_frames: 81, frames_per_second: 16 })
-  })
+  // The bodies follow https://fal.ai/models/minimax/h3-max/text-to-video/api and image-to-video/api, read on 2026-12-19.
+  const uploaded = uploadInitiate.file_url
+  it.each<[string, string, Partial<GenerateRequest>, ('firstFrame' | 'lastFrame')[], Record<string, unknown>, number]>([
+    [
+      'text',
+      'minimax/h3-max/text-to-video',
+      { width: 832, height: 480, duration: 5 },
+      [],
+      { duration: 5, resolution: '480P', aspect_ratio: '16:9' },
+      0.25,
+    ],
+    [
+      'a first frame',
+      'minimax/h3-max/image-to-video',
+      { width: 768, height: 768, duration: 5 },
+      ['firstFrame'],
+      { duration: 5, resolution: '768P', image_url: uploaded },
+      0.4,
+    ],
+    [
+      'a first and last frame',
+      'minimax/h3-max/image-to-video',
+      { width: 1080, height: 1890, duration: 10 },
+      ['firstFrame', 'lastFrame'],
+      { duration: 10, resolution: '1080P', image_url: uploaded, end_image_url: uploaded },
+      1.6,
+    ],
+  ])(
+    'makes an H3 Max video from %s, naming its resolution in capitals, at the price of its size',
+    async (_, endpoint, size, inputs, body, cost) => {
+      const backend = await fal({ ...queue(endpoint, resultVideo), ...uploads })
+      const frame = await inputPicture()
+      const frames = Object.fromEntries(inputs.map((input) => [input, frame]))
+      const { made } = await runOn(backend, { kind: 'video', model: 'minimax/h3-max', fps: 24, ...size, ...frames })
+      const sent = fake.received.find((r) => r.url.pathname === `/${endpoint}`)
+      expect(sent?.json).toEqual({ prompt: 'a lighthouse at dusk', seed: 7, prompt_expansion_mode: 'disabled', ...body })
+      expect(made.cost).toEqual({ amount: cost, currency: 'USD' })
+    },
+  )
 
   // The bodies follow each endpoint's input schema at https://fal.ai/models/<endpoint>/api, read on 2026-11-26.
   it.each<[string, string, Partial<GenerateRequest>, unknown, 'image' | 'video', Record<string, unknown>, string]>([

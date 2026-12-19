@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "fal",
-  "note": "fal.ai 云端：FLUX 图片模型与 Kling、Wan 视频模型，按用量计费。",
+  "note": "fal.ai 云端：FLUX 图片模型与 Kling、MiniMax H3 Max 视频模型，按用量计费。",
   "baseUrl": "https://queue.fal.run",
   "auth": { "header": "Authorization", "value": "Key {{credentials.apiKey}}" },
   "currency": "USD",
@@ -59,27 +59,34 @@
       }
     },
     {
-      "id": "fal-ai/wan/v2.2-a14b",
-      "name": "Wan 2.2 A14B",
-      "seconds": 120,
+      "id": "minimax/h3-max",
+      "name": "MiniMax H3 Max",
+      "note": "生成带声音的视频；生成结果不得在美国、欧盟、英国和韩国使用，商用须在界面显著标注「MiniMax H3」",
+      "seconds": 15,
       "limits": {
         "sizes": [
-          { "width": 1280, "height": 720 },
-          { "width": 720, "height": 1280 },
-          { "width": 854, "height": 480 },
-          { "width": 480, "height": 854 }
+          { "width": 1344, "height": 768 },
+          { "width": 768, "height": 1344 },
+          { "width": 768, "height": 768 },
+          { "width": 832, "height": 480 },
+          { "width": 480, "height": 832 },
+          { "width": 480, "height": 480 },
+          { "width": 1890, "height": 1080 },
+          { "width": 1080, "height": 1890 },
+          { "width": 1080, "height": 1080 }
         ],
-        "durations": [5, 10],
-        "fps": [16]
+        "durations": [5, 10, 15],
+        "fps": [24]
       },
       "price": [
-        { "amount": 0.04, "per": "second", "when": { "sizes": ["854x480", "480x854"] } },
+        { "amount": 0.05, "per": "second", "when": { "sizes": ["832x480", "480x832", "480x480"] } },
+        { "amount": 0.16, "per": "second", "when": { "sizes": ["1890x1080", "1080x1890", "1080x1080"] } },
         { "amount": 0.08, "per": "second" }
       ],
       "uses": {
-        "text-to-video": { "operation": "wan", "params": { "endpoint": "fal-ai/wan/v2.2-a14b/text-to-video" } },
-        "image-to-video": { "operation": "wan", "params": { "endpoint": "fal-ai/wan/v2.2-a14b/image-to-video" } },
-        "last-frame": { "operation": "wan", "params": { "endpoint": "fal-ai/wan/v2.2-a14b/image-to-video" } }
+        "text-to-video": { "operation": "h3", "params": { "endpoint": "minimax/h3-max/text-to-video", "ratio": true } },
+        "image-to-video": { "operation": "h3", "params": { "endpoint": "minimax/h3-max/image-to-video" } },
+        "last-frame": { "operation": "h3", "params": { "endpoint": "minimax/h3-max/image-to-video" } }
       }
     },
     {
@@ -187,17 +194,16 @@
       "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
       "outputs": { "list": "video", "url": "url", "mime": "content_type" }
     },
-    "wan": {
+    "h3": {
       "submit": {
         "url": "/{{params.endpoint}}",
         "json": {
           "prompt": "{{prompt}}",
-          "negative_prompt": "{{negative}}",
+          "duration": "{{duration}}",
+          "resolution": "{{resolutionUpper}}",
+          "aspect_ratio": { "$if": "params.ratio", "then": "{{aspect}}" },
           "seed": "{{seed}}",
-          "resolution": "{{resolution}}",
-          "aspect_ratio": "{{aspect}}",
-          "num_frames": "{{frames}}",
-          "frames_per_second": "{{fps}}",
+          "prompt_expansion_mode": "disabled",
           "image_url": "{{firstFrame.url}}",
           "end_image_url": "{{lastFrame.url}}"
         }
@@ -205,8 +211,8 @@
       "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
       "poll": {
         "call": { "url": "{{job.status}}" },
-        "every": 5,
-        "max": 15,
+        "every": 2,
+        "max": 5,
         "status": "status",
         "done": ["COMPLETED"],
         "queued": ["IN_QUEUE"],
@@ -214,8 +220,7 @@
       },
       "result": { "url": "{{job.response}}" },
       "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
-      "outputs": { "list": "video", "url": "url", "mime": "content_type" },
-      "seed": "response.seed"
+      "outputs": { "list": "video", "url": "url", "mime": "content_type" }
     },
     "cutout": {
       "submit": {
