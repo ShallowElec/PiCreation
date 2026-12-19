@@ -314,12 +314,19 @@ export class Components {
     const found = [s.ours, s.system].find((f) => f && fits(f)) ?? s.ours
     if (found && !s.job) return found
     if (s.unusable) throw new Error(s.unusable.reason)
-    await this.install(id)
+    // `install` names the runtime for the page that installs it; whoever needs it here names what failed in its own
+    // words, so its failure is passed on bare, not as 「…」没有装好 inside the caller's own.
+    await this.install(id).catch((error: unknown) => {
+      throw new Error(s.problem ?? messageOf(error))
+    })
     if (!s.ours) throw new Error(s.problem ?? `${id} 没有装好`)
     return s.ours
   }
 
-  /** Downloads it (again, for an update); resolves when done, and says why it failed in the state as well. */
+  /**
+   * Downloads it (again, for an update); resolves when done, and rejects when it failed, which the state says too. One
+   * called off resolves: it was removed, which whoever removed it knows, or its plugin is gone and it with it.
+   */
   install(id: ComponentId): Promise<void> {
     if (this.#elsewhere !== undefined) return Promise.reject(new KernelError('unavailable', this.#elsewhere))
     const e = this.#entryOf(id)
@@ -349,6 +356,9 @@ export class Components {
       .catch((error: unknown) => {
         s.problem = messageOf(error)
         console.warn(`[components] ${id} did not install: ${s.problem}`)
+        if (abort.signal.aborted) return
+        const name = this.#plugins.declared().find((d) => d.id === id)?.data.name ?? id
+        throw new KernelError('unavailable', `「${name}」没有装好：${s.problem}`)
       })
       .finally(() => {
         delete s.job

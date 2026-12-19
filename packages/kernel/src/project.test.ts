@@ -46,6 +46,11 @@ describe('Project', () => {
     expect((await Project.open(dir, 'p', '0.1.0')).document.nodes['n']).toEqual(node)
   })
 
+  it('names the project file when it cannot be read, as when it is a folder', async () => {
+    await mkdir(join(dir, 'project.json'))
+    await expect(Project.open(dir, 'p', '0.1.0')).rejects.toThrow(`${join(dir, 'project.json')}: EISDIR`)
+  })
+
   it('stores a picture once however often it is added, under the hash of its bytes', async () => {
     const project = await Project.open(dir, 'p', '0.1.0')
     const first = await project.putAsset(png(10))

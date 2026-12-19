@@ -317,7 +317,7 @@ describe('Components', () => {
         throw new Error('stopped here')
       },
     })
-    await new Components(root, net, () => {}, appOnly, machine([], {})).install('uv')
+    await expect(new Components(root, net, () => {}, appOnly, machine([], {})).install('uv')).rejects.toThrow('stopped here')
     expect(asked).toEqual([{ urls: [UV_URL], target: join(root, 'uv', '.downloads', UV_ASSET), size: 100, sha256: SHA }])
   })
 
@@ -340,7 +340,26 @@ describe('Components', () => {
     await midway
     expect(components.list()[0]?.progress).toEqual({ fraction: 0.25, bytesPerSecond: 50, etaSeconds: 1.5 })
     finish()
-    await installing
+    await expect(installing).rejects.toThrow('stopped here')
+  })
+
+  it('lets a removal call off an install under way, neither of them failing', async () => {
+    let started!: () => void
+    const downloading = new Promise<void>((resolve) => (started = resolve))
+    const net = fakeNet(
+      { [UV_RELEASES]: release({ digest: `sha256:${SHA}` }) },
+      {
+        download: (_request, signal) => {
+          started()
+          return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)))
+        },
+      },
+    )
+    const components = new Components(root, net, () => {}, appOnly, machine([], {}))
+    const installing = components.install('uv')
+    await downloading
+    await expect(components.remove('uv')).resolves.toBeUndefined()
+    await expect(installing).resolves.toBeUndefined()
   })
 
   describe('Python through uv', () => {
@@ -379,7 +398,7 @@ describe('Components', () => {
       expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'installed' })
     })
 
-    it('names the source tried last and the last thing uv said, its paths cut, when no source serves', async () => {
+    it('fails, naming the source tried last and the last thing uv said, its paths cut, when no source serves', async () => {
       const said = [
         'error: Failed to install cpython-3.12.16-linux-x86_64-gnu',
         `  Caused by: failed to rename \`${join(root, 'python/.temp/cpython-3.12.16')}\``,
@@ -387,13 +406,21 @@ describe('Components', () => {
       ].join('\n')
       const net = fakeNet({}, { envs: { 'python-build-standalone': [NJU, ORIGIN] } })
       const components = new Components(root, net, () => {}, appOnly, uvMachine([], said))
-      await components.install('python')
+      const problem = 'uv 无法从「官方」安装 Python 3.12：Caused by: failed to rename `cpython-3.12.16`'
+      await expect(components.install('python')).rejects.toMatchObject({ code: 'unavailable', message: `「Python」没有装好：${problem}` })
       expect(installs()).toEqual([NJU.env, ORIGIN.env])
-      expect(components.list().find((c) => c.id === 'python')).toMatchObject({
-        state: 'failed',
-        problem: 'uv 无法从「官方」安装 Python 3.12：Caused by: failed to rename `cpython-3.12.16`',
-      })
+      expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'failed', problem })
     })
+  })
+
+  it.each<[string, (components: Components) => Promise<unknown>, number]>([
+    ['the page installs Python', (c) => c.install('python'), 1],
+    ['a Python environment needs Python', (c) => c.found('python'), 0],
+  ])('says 没有装好 only where it names the runtime when %s and uv cannot be downloaded', async (_, ask, times) => {
+    const components = new Components(root, fakeNet(), () => {}, appOnly, machine([], {}))
+    const failure: unknown = await ask(components).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message.match(/没有装好/g) ?? []).toHaveLength(times)
   })
 })
 

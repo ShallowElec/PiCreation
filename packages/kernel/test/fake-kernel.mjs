@@ -63,7 +63,7 @@ function fakeWorker() {
         for (const stream of streams) stream.write(`event: ${body.type}\ndata: ${JSON.stringify(body.data)}\n\n`)
         return res.writeHead(204).end()
       }
-      // Ends every stream of its events, as a connection that broke while it ran on.
+      // Breaks off every stream of its events, as a connection that broke while the worker ran on.
       if (req.url === '/drop') {
         for (const stream of streams) stream.destroy()
         return res.writeHead(204).end()

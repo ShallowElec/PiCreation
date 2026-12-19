@@ -245,7 +245,11 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
         // A removal waits for the install, which need not go on to the next source.
         job.signal.throwIfAborted()
         let said = ''
-        if ((await m.run(tool, args, { env, timeout: 15 * 60_000, failed: (stderr) => (said = stderr) })) !== null) return
+        if ((await m.run(tool, args, { env, timeout: 15 * 60_000, failed: (stderr) => (said = stderr) })) !== null) {
+          // Which source served it tells a slow or failing mirror apart when a user sends the log.
+          console.log(`[components] python: uv installed Python 3.12 from ${source.name}`)
+          return
+        }
         // uv ends with what went wrong, after the lines that led to it; its paths are cut as an engine's are.
         const why = said
           .split('\n')

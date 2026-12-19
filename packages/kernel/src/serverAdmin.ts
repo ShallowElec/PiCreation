@@ -36,6 +36,8 @@ const BACKEND_ARG: Partial<Record<keyof typeof CALLS, number>> = { libraryCall: 
 const ON_SERVER = `@${SERVER_MACHINE}`
 
 const NO_REQUEST = '只有服务器所有者打开的页面能管理服务器'
+/** How long the worker's channels wait to be read again once no owner's stream could read them after it started. */
+const REREAD_MS = 1000
 
 export interface ServerAdminDeps {
   /** The kernel's line to the gateway, which makes the calls on the worker as its admin. */
@@ -60,6 +62,10 @@ export class ServerAdmin {
   readonly #streams = new Map<string, number>()
   /** Whether `#state` is what the worker says now: read once followed, until no stream follows or the worker restarts. */
   #read = false
+  /** The one more read of the worker's channels after none could be read once it started, while it waits. */
+  #reread: NodeJS.Timeout | undefined
+  /** Set once the kernel closes: a read still under way then must not wait to read again, nor ask the gateway after. */
+  #stopped = false
   readonly #unlisten: () => void
 
   constructor(deps: ServerAdminDeps) {
@@ -68,7 +74,9 @@ export class ServerAdmin {
   }
 
   stop(): void {
+    this.#stopped = true
     this.#unlisten()
+    clearTimeout(this.#reread)
   }
 
   /**
@@ -271,12 +279,23 @@ export class ServerAdmin {
     if (message.type !== 'worker-started') return
     // What was read is from before; the events from now on are heard once it is read again.
     this.#read = false
-    void this.#readAnew()
+    clearTimeout(this.#reread)
+    void this.#readAnew(true)
   }
 
-  /** Reads the worker's channels through each owner's stream open here in turn, until one may: one may have just ended. */
-  async #readAnew(): Promise<void> {
+  /**
+   * Reads the worker's channels through each owner's stream open here in turn, until one may: one may have just ended.
+   * When none could, as the worker just started may not answer yet, it tries `again` once a moment later: nothing reads
+   * them otherwise before the worker's next start, and the open pages hear none of its news meanwhile.
+   */
+  async #readAnew(again: boolean): Promise<void> {
     for (const request of [...this.#streams.keys()]) if (await this.#readState(request)) return
+    if (!again || this.#stopped || this.#streams.size === 0) return
+    clearTimeout(this.#reread)
+    this.#reread = setTimeout(() => {
+      // A stream opened meanwhile read them already.
+      if (!this.#read) void this.#readAnew(false)
+    }, REREAD_MS)
   }
 
   #hold(request: string): void {

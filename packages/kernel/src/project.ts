@@ -78,8 +78,23 @@ export async function writeAtomic(path: string, data: string | Uint8Array, mode?
   await rename(temp, path)
 }
 
+/**
+ * The text of the project file in `dir`. Node names the path when the file cannot be opened but not when reading it
+ * fails, as for EISDIR where project.json is a folder, so the file is named here then, as a failed save names it.
+ */
+export async function readProjectFile(dir: string): Promise<string> {
+  const path = join(dir, PROJECT_FILE)
+  try {
+    return await readFile(path, 'utf8')
+  } catch (error) {
+    // The error itself, its code kept for whoever tells a missing project from one that cannot be read.
+    if (error instanceof Error && !error.message.includes(path)) error.message = `${path}: ${error.message}`
+    throw error
+  }
+}
+
 async function readDown(dir: string, to: number): Promise<{ text: string; from: number; file: RawProject; lost: string[] }> {
-  const text = await readFile(join(dir, PROJECT_FILE), 'utf8')
+  const text = await readProjectFile(dir)
   const raw = JSON.parse(text) as RawProject
   return { text, from: raw.version, ...downgrade(raw, to) }
 }
@@ -141,7 +156,7 @@ export class Project {
     await mkdir(join(dir, ASSETS), { recursive: true })
     let text: string
     try {
-      text = await readFile(join(dir, PROJECT_FILE), 'utf8')
+      text = await readProjectFile(dir)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       const project = new Project(dir, name, emptyDocument(), app)
