@@ -388,11 +388,9 @@ const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
 /**
  * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, and its one
- * machine is the server, which only its owner sets up. A workflow brought in is refused too: the engine that would run
- * it is the worker's, while an importer here would keep it on the kernel's side, where that engine never finds it.
+ * machine is the server, which only its owner sets up.
  */
 const SERVER_OWNED = {
-  jsonRecipe: '不支持：服务器上还不能导入 ComfyUI 工作流',
   componentInstall: RUNTIMES_OWNED,
   componentRemove: RUNTIMES_OWNED,
   componentCheck: RUNTIMES_OWNED,
@@ -746,14 +744,23 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     invoke: (plugin, target, method, args) => plugins.invoke(plugin, target, method, args),
     warn: (message) => logs.add('kernel', 'warn', message),
     requests,
+    // A workflow's reader, an engine's plugin, runs on the server's worker, which keeps what it reads where its engine finds it.
+    ...(clientOf ? { remote: () => machines.serverImporters() } : {}),
   })
   const carried = new Carried(join(dataDir, 'carried.json'), {
     open: () => {
       const open = session
       return open && { document: open.bus.document, assetPath: (asset) => open.project.assetPath(asset) }
     },
-    backendsOf: (plugin) => contributions.list('backends', { enabled: true }).flatMap((b) => (b.plugin === plugin ? [b.id] : [])),
+    backendsOf: (plugin) => backends.ofPlugin(plugin),
     lists: (backend, model) => backends.reported(backend)?.models.some((m) => m.id === model),
+    on: (id, model, by) => {
+      const machine = machines.reachable(id)
+      // A server's worker records a file as brought by the person it is read for: a pass no one's request led to, as on a
+      // backend's change, reads nothing there, and the next page to connect has it read for its person.
+      if (!machine || (clientOf && !by)) return null
+      return (importer, file, name, mime) => machine.importerRead(importer, file, name, mime, by, { model })
+    },
     formats,
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1275,6 +1282,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     steps,
     formats,
     carried,
+    personAt: (actor) => {
+      const principal = clients.principalOf(actor)
+      return principal && namedAccount(principal)
+    },
     nodeTypes,
     asks,
     views,
@@ -1491,7 +1502,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       if (!serverAdmin) return Promise.reject(new KernelError('not-found', '不在服务器上：从本机文件安装插件包'))
       return serverAdmin.putArchive(body, ctx)
     },
-    connect: (client, principal) => clients.connect(client, principal),
+    connect: (client, principal) => {
+      // A person opening the project on a server has what it carries read on the server's worker for them.
+      if (clientOf) void carried.ensure(namedAccount(principal))
+      return clients.connect(client, principal)
+    },
     // While another project opens, none is, and nothing is there to undo.
     historyOf: (principal) => session?.history(actorOf(principal), accountOf(principal)) ?? {},
     // A worker's clients are each listed only the models people brought that are of an account the client may name.

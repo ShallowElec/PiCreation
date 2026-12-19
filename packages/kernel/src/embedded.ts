@@ -11,6 +11,7 @@ import type { ImportedSettings } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { ImageFormats } from './imageFormats'
 import type { FoundRecipe } from './shared/api'
+import type { Account } from './shared/calls/worker'
 import { modelRefSchema, offersFor, recipeSchema, type Offering, type Recipe, type RecipeRef } from './shared/image'
 
 // An importer runs in a plugin's process, so what it answers is checked before the kernel builds on it.
@@ -78,8 +79,11 @@ export function recipeFromFields(
 
 /** The models the backends here list, which an imported recipe is fitted to. */
 export interface Listed {
-  /** Every backend's models, each with the backend it is listed for, and what each offers (`offersFor`). */
-  info: Offering
+  /**
+   * Every backend's models, each with the backend it is listed for, and what each offers (`offersFor`), as they are
+   * once the importer answered, which may have had a backend list the model it read.
+   */
+  readonly info: Offering
   /** The id recipes name model `id` by now, for any id it may have gone by; undefined when no backend has it. */
   current(id: string): string | undefined
 }
@@ -122,7 +126,8 @@ function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
 
 /**
  * The recipe the picture in `file`, of type `mime`, the project keeps as `asset`, carries (`fromAnswer`); null when no
- * importer finds one.
+ * importer finds one. `account` is the person it is read for, as an importer on a server's worker is told; without one,
+ * only the importers here read it (`ReadOptions`).
  */
 export async function embeddedRecipe(
   formats: Pick<ImageFormats, 'read'>,
@@ -131,14 +136,16 @@ export async function embeddedRecipe(
   asset: string,
   base: Recipe,
   here: Listed,
+  account?: Account,
 ): Promise<FoundRecipe | null> {
-  const read = await formats.read(file, mime, fromAnswer(base, here, asset))
+  const read = await formats.read(file, mime, fromAnswer(base, here, asset), account ? { account } : {})
   return read && { importer: read.by, ...read.value }
 }
 
 /**
  * The recipe `text`, a file of type `mime` brought in without a picture and named `name`, carries, such as a workflow
- * (`fromAnswer`, `alone`), as the project would keep it as `asset`; null when no importer finds one.
+ * (`fromAnswer`, `alone`), as the project would keep it as `asset`, for `account` (`embeddedRecipe`); null when no
+ * importer finds one.
  */
 export async function textRecipe(
   formats: Pick<ImageFormats, 'readText'>,
@@ -148,8 +155,9 @@ export async function textRecipe(
   asset: string,
   base: Recipe,
   here: Listed,
+  account?: Account,
 ): Promise<FoundRecipe | null> {
   const stem = name.replace(/^[\s\S]*[\\/]/, '').replace(/\.[^.]+$/, '')
-  const read = await formats.readText(text, name, mime, fromAnswer(base, here, asset, stem))
+  const read = await formats.readText(text, name, mime, fromAnswer(base, here, asset, stem), account ? { account } : {})
   return read && { importer: read.by, ...read.value }
 }

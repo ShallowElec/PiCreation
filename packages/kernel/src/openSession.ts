@@ -115,8 +115,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     {
       update: (update) => {
         emit('update', update)
-        // A card pasted, or brought back by an undo, may carry a model a backend here lacks.
-        if (update.broadcast.changes.some(bringsSource)) void parts.carried.ensure()
+        // A card pasted, or brought back by an undo, may carry a model a backend here lacks, read for the person who did.
+        if (update.broadcast.changes.some(bringsSource)) void parts.carried.ensure(parts.personAt(update.broadcast.actor))
       },
       runs: (runs) => {
         for (const r of runs) {

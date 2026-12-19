@@ -1615,6 +1615,13 @@ export class Backends {
     return this.#declared.find((d) => d.id === backend)?.plugin
   }
 
+  /** The backends of plugin `plugin` turned on, this computer's and remote machines', each with the machine it runs on, if one. */
+  ofPlugin(plugin: string): { id: string; machine?: string }[] {
+    return this.#declared.flatMap(({ id, plugin: of, machine }) =>
+      of !== plugin ? [] : machine === undefined ? [{ id }] : [{ id, machine }],
+    )
+  }
+
   /** A new folder for one call of `backend`, in its plugin's folder of calls. */
   #folder(backend: string, kind: string): Promise<string> {
     const plugin = this.pluginOf(backend)

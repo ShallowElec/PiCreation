@@ -169,7 +169,7 @@ describe('reading the recipe in a picture', () => {
 
   it('asks only the importers of the plugin named', async () => {
     const r = readers([importer('p', 'a', ['image/png'], 1), importer('q', 'b', ['image/png'], 2)], { a: 'a', b: 'b' })
-    expect(await r.f.read('/pictures/a.png', 'image/png', use, 'q')).toEqual({ value: 'b', by: '读取 b' })
+    expect(await r.f.read('/pictures/a.png', 'image/png', use, { plugin: 'q' })).toEqual({ value: 'b', by: '读取 b' })
     expect(r.asked).toEqual(['b'])
   })
 

@@ -3,15 +3,43 @@
  * the first exporter of a plugin turned on that takes the file's type, and reading it back through the importers that
  * take it (the built-in ones are `plugins/formats-basic`). Writers and readers run in their plugin's process and
  * exchange files by path; the kernel only picks them and puts a written file in place. A file brought in without a
- * picture, such as a workflow, is read the same way, from a copy the kernel writes for each importer.
+ * picture, such as a workflow, is read the same way, from a copy the kernel writes for each importer. On a server, the
+ * importers of the plugins only its worker runs, such as an engine's workflow reader, take their turn in the same order,
+ * reading the file on the worker (`RemoteImporter`).
  */
 import { copyFile, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import type { ExportMeta } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
 import type { RequestFolders } from './requestFolders'
 import type { Contribution } from './shared/api'
+import type { Account, ServerImporter } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
+
+/**
+ * An importer of a plugin that runs elsewhere, such as on a server's worker, which reads a copy of `file` there, named
+ * `name`, for `account`, the person it is read for.
+ */
+export interface RemoteImporter extends ServerImporter {
+  read(file: string, name: string, mime: string, account: Account): Promise<unknown>
+}
+
+/**
+ * How an importer is asked to read `file`, named `name`, instead of where it runs, such as on a remote machine's worker
+ * that lacks the model the file names.
+ */
+export type ImporterVia = (importer: { plugin: string; id: string }, file: string, name: string, mime: string) => Promise<unknown>
+
+/**
+ * Which importers `read` asks and how: those of `plugin` alone, `via` another way, for `account`. The importers elsewhere
+ * are asked only for a person named, or `via`: what they read they keep, which only someone who may change the project
+ * may cause.
+ */
+export interface ReadOptions {
+  plugin?: string
+  account?: Account
+  via?: ImporterVia
+}
 
 /**
  * `name`, as a page sent it, as the name of a file the kernel writes on any system it runs on: without its folders, so it
@@ -34,6 +62,17 @@ export interface ImageFormatsDeps {
   warn(message: string): void
   /** Where an exporter's or importer's call gets its folder, in its plugin's folder of calls under `root`. */
   requests: Pick<RequestFolders, 'folder' | 'root'>
+  /** The importers of plugins that run elsewhere, as on a server's worker; none when left out. */
+  remote?(): RemoteImporter[]
+}
+
+/** An importer `#first` asks, with how it reads a file when it runs elsewhere. */
+interface Asked {
+  plugin: string
+  id: string
+  name: string
+  order: number
+  remote?: RemoteImporter
 }
 
 export class ImageFormats {
@@ -69,15 +108,16 @@ export class ImageFormats {
    * What `use` makes of the first answer it takes from the importers for `mime`, asked in their order, with the id of
    * the plugin that answered, and the `name` that plugin gives the importer; null when none has one. `use` throws for
    * an answer that is not well formed. An importer that fails or answers so is passed over, since a picture without its
-   * recipe still imports; the log says why. With `plugin`, only that plugin's importers are asked.
+   * recipe still imports; the log says why. With `plugin`, only that plugin's importers are asked; `account` is whom
+   * an importer elsewhere reads it for, and `via` how each is asked instead (`ReadOptions`).
    */
   read<T>(
     file: string,
     mime: string,
     use: (found: unknown, plugin: string) => T | null,
-    plugin?: string,
+    options: ReadOptions = {},
   ): Promise<{ value: T; by: string } | null> {
-    return this.#first(mime, use, (_, ask) => ask(file), plugin)
+    return this.#first(mime, use, (_, ask) => ask(file), options)
   }
 
   /**
@@ -89,10 +129,10 @@ export class ImageFormats {
     name: string,
     mime: string,
     use: (found: unknown, plugin: string) => T | null,
-    plugin?: string,
+    options: ReadOptions = {},
   ): Promise<{ value: T; by: string } | null> {
     const named = this.#named(name)
-    return this.#first(mime, use, (by, ask) => this.#copied(by, named, (file) => writeFile(file, text), ask), plugin)
+    return this.#first(mime, use, (by, ask) => this.#copied(by, named, (file) => writeFile(file, text), ask), options)
   }
 
   /**
@@ -130,26 +170,34 @@ export class ImageFormats {
   }
 
   /**
-   * `read`'s turn through the importers, of plugin `of` alone when given, each asked to read the file `reading` gives it
-   * with `ask`.
+   * `read`'s turn through the importers here and elsewhere, in their order, each asked to read the file `reading` gives
+   * it with `ask` (`ReadOptions`).
    */
   async #first<T>(
     mime: string,
     use: (found: unknown, plugin: string) => T | null,
     reading: (plugin: string, ask: (file: string) => Promise<unknown>) => Promise<unknown>,
-    of?: string,
+    { plugin: of, account, via }: ReadOptions,
   ): Promise<{ value: T; by: string } | null> {
-    const importers = this.#d.contributions
+    const here: Asked[] = this.#d.contributions
       .list('importers', { enabled: true })
-      .filter((i) => i.data.mime.includes(mime) && (of === undefined || i.plugin === of))
-      .sort((a, b) => (a.data.order ?? Infinity) - (b.data.order ?? Infinity) || 0)
+      .filter((i) => i.data.mime.includes(mime))
+      .map((i) => ({ plugin: i.plugin, id: i.id, name: i.data.name, order: i.data.order ?? Infinity }))
+    const elsewhere: Asked[] = (account || via ? (this.#d.remote?.() ?? []) : [])
+      .filter((i) => i.mime.includes(mime))
+      .map((i) => ({ plugin: i.plugin, id: i.id, name: i.name, order: i.order ?? Infinity, remote: i }))
+    const importers = [...here, ...elsewhere].filter((i) => of === undefined || i.plugin === of).sort((a, b) => a.order - b.order || 0)
     for (const importer of importers) {
+      const ask = (file: string) =>
+        via
+          ? via(importer, file, basename(file), mime)
+          : importer.remote && account
+            ? importer.remote.read(file, basename(file), mime, account)
+            : this.#d.invoke(importer.plugin, `importer:${importer.id}`, 'read', [file, mime])
       try {
-        const found = await reading(importer.plugin, (file) =>
-          this.#d.invoke(importer.plugin, `importer:${importer.id}`, 'read', [file, mime]),
-        )
+        const found = await reading(importer.plugin, ask)
         const used = found === null ? null : use(found, importer.plugin)
-        if (used !== null) return { value: used, by: importer.data.name }
+        if (used !== null) return { value: used, by: importer.name }
       } catch (error) {
         this.#d.warn(`importer ${importer.id} of ${importer.plugin} failed: ${error instanceof Error ? error.message : String(error)}`)
       }

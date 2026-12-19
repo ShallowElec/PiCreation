@@ -7,6 +7,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import type { Backends } from '../backend'
+import type { RemoteImporter } from '../imageFormats'
 import { writeAtomic } from '../project'
 import type { Cost } from '@picreation/plugin-api'
 import type { ServerInfo } from '../shared/api'
@@ -246,6 +247,17 @@ export class Machines {
   /** Machine `id`; refused while machines are off, or when there is none. */
   machine(id: string): Machine {
     return this.#get(id)
+  }
+
+  /** Machine `id` while it is connected; undefined otherwise, which this leaves as it is. */
+  reachable(id: string): Machine | undefined {
+    const machine = this.#on ? this.#machines.get(id) : undefined
+    return machine?.connected ? machine : undefined
+  }
+
+  /** The importers of the server's worker that this kernel does not run, for a kernel that runs on one (`Machine.importers`). */
+  serverImporters(): RemoteImporter[] {
+    return this.#d.server ? (this.#machines.get(SERVER_MACHINE)?.importers() ?? []) : []
   }
 
   /** The machines' downloads, each saying whose; none while machines are off. */

@@ -2,7 +2,9 @@
  * The models a project carries the file of (`Recipe.source`), such as a dropped workflow, made available where they run:
  * a backend of the plugin that read the file, which does not list the model, has that plugin's importers read the file
  * from the project again, as a project opened on another computer, or a card pasted from one, needs. The importer is
- * the only code that understands the file, and keeping the model it names is its plugin's.
+ * the only code that understands the file, and keeping the model it names is its plugin's. A backend of a remote
+ * machine, or of a server's worker, has the file read there (`importerRead`) while the machine is connected, and as
+ * soon as it connects: nothing here connects, wakes or starts a machine.
  *
  * A model removed from a backend's library stays removed: the project that carries it does not bring it back, until the
  * file is brought in again. That is recorded per backend in `<data>/carried.json`.
@@ -10,8 +12,9 @@
 import { readFile } from 'node:fs/promises'
 import type { Change, ProjectDocument } from '@picreation/core'
 import { importedModel } from './embedded'
-import type { ImageFormats } from './imageFormats'
+import type { ImageFormats, ImporterVia } from './imageFormats'
 import { writeAtomic } from './project'
+import type { Account } from './shared/calls/worker'
 import { ASSET_TYPES, readImage, type Recipe } from './shared/image'
 
 type Source = NonNullable<Recipe['source']>
@@ -49,13 +52,19 @@ export function bringsSource({ table, before, after }: Change): boolean {
 export interface CarriedDeps {
   /** The open project's document and where its files are; null while none is open. */
   open(): { document: ProjectDocument; assetPath(asset: string): string | null } | null
-  /** This machine's backends of plugin `plugin`. */
-  backendsOf(plugin: string): string[]
+  /** The backends of plugin `plugin`, this computer's and its remote machines', each with the machine it runs on, if one. */
+  backendsOf(plugin: string): { id: string; machine?: string }[]
   /**
    * Whether backend `backend` lists model `model`, in its own ids; undefined before it first says what it offers, as
    * while its plugin starts, when it may well have the model.
    */
   lists(backend: string, model: string): boolean | undefined
+  /**
+   * How importers read a file on machine `machine` for a project that carries model `model`, for `by`, the person whose
+   * request led to it, if one did; null while it cannot, as while the machine is not connected, or for no one's request
+   * on a server's worker, which records whom a file was read for.
+   */
+  on(machine: string, model: string, by: Account | undefined): ImporterVia | null
   formats: Pick<ImageFormats, 'read' | 'readText'>
   warn(message: string): void
 }
@@ -66,15 +75,17 @@ export class Carried {
   #kept: Kept = { models: {} }
   /** Changes to the record, one after the other, so none is lost to another made meanwhile. */
   #writing: Promise<unknown> = Promise.resolve()
-  /** The pass under way, and the one asked for after it, which every ask meanwhile shares. */
+  /**
+   * The pass under way, and those asked for after it, one per person whose request led to it (none for no one's), which
+   * every ask for that person meanwhile shares.
+   */
   #running: Promise<void> = Promise.resolve()
-  #next: Promise<void> | null = null
+  readonly #next = new Map<string | undefined, Promise<void>>()
   /**
    * The files read for a backend since the kernel started, by backend, model and file: one read whose model the backend
    * still does not list is not read again on each change of what it offers.
    */
   readonly #tried = new Set<string>()
-
   constructor(file: string, deps: CarriedDeps) {
     this.#file = file
     this.#d = deps
@@ -116,37 +127,42 @@ export class Carried {
   }
 
   /**
-   * Has each backend of this machine that does not list a model the open project carries read it from the project's
-   * file, unless it was removed there; resolves once done. Asks while a pass runs share the next one.
+   * Has each backend that does not list a model the open project carries read it from the project's file, unless it
+   * was removed there; resolves once done. `by` is the person whose request, such as opening the project or pasting a
+   * card, led to it, whom a machine reads the file for; asks for the same person while a pass runs share their next one.
    */
-  ensure(): Promise<void> {
-    if (this.#next) return this.#next
+  ensure(by?: Account): Promise<void> {
+    const asked = this.#next.get(by?.id)
+    if (asked) return asked
     const next = this.#running
       .then(() => {
-        this.#next = null
-        return this.#pass()
+        this.#next.delete(by?.id)
+        return this.#pass(by)
       })
       // A pass that fails leaves the models as they were, and the next ask tries again.
       .catch((error: unknown) => this.#d.warn(`could not read carried files again: ${messageOf(error)}`))
-    this.#next = next
+    this.#next.set(by?.id, next)
     this.#running = next
     return next
   }
 
-  async #pass(): Promise<void> {
+  async #pass(by: Account | undefined): Promise<void> {
     const open = this.#d.open()
     if (!open) return
     for (const { source, name } of sourcesIn(open.document))
-      for (const backend of this.#d.backendsOf(source.plugin)) {
+      for (const { id: backend, machine } of this.#d.backendsOf(source.plugin)) {
         const tried = `${keyOf(backend, source.model)}\0${source.asset}`
         if (this.#tried.has(tried) || this.#kept.models[keyOf(backend, source.model)]?.removed) continue
         if (this.#d.lists(backend, source.model) !== false) continue
+        const via = machine === undefined ? undefined : this.#d.on(machine, source.model, by)
+        // Not tried yet: the pass after the machine connects reads it there.
+        if (via === null) continue
         this.#tried.add(tried)
         const file = open.assetPath(source.asset)
         // A file cleared from the project leaves its card without its model, as a missing model file does.
         if (!file) continue
         try {
-          const named = await this.#read(source, file, name)
+          const named = await this.#read(source, file, name, via)
           if (named !== source.model)
             this.#d.warn(`${source.plugin} read ${source.asset} as ${named ?? 'nothing'}, not as ${source.model} that cards name`)
         } catch (error) {
@@ -158,15 +174,16 @@ export class Carried {
   /**
    * The model the importers of the source's plugin, alone, name for its `file`: a workflow's JSON is read under the name
    * of the card it made, which is the name the file came with unless the card was renamed since, as the importer may
-   * name the model after it.
+   * name the model after it. A machine's importers read it `via` the machine, and name the model as offered here.
    */
-  async #read(source: Source, file: string, card: string): Promise<string | null> {
+  async #read(source: Source, file: string, card: string, via: ImporterVia | undefined): Promise<string | null> {
     const mime = ASSET_TYPES[source.asset.slice(source.asset.lastIndexOf('.')) as keyof typeof ASSET_TYPES]
     const named = (answer: unknown) => importedModel(answer) ?? null
+    const options = { plugin: source.plugin, ...(via ? { via } : {}) }
     const read =
       mime === 'application/json'
-        ? await this.#d.formats.readText(await readFile(file, 'utf8'), `${card}.json`, mime, named, source.plugin)
-        : await this.#d.formats.read(file, mime, named, source.plugin)
+        ? await this.#d.formats.readText(await readFile(file, 'utf8'), `${card}.json`, mime, named, options)
+        : await this.#d.formats.read(file, mime, named, options)
     return read?.value ?? null
   }
 }

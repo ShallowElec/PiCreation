@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net'
 import { homedir, tmpdir, uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { crc32 } from 'node:zlib'
 import type { CheckResult, Choice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ShellMessage } from './cli'
@@ -20,14 +21,23 @@ import { WorkerClient } from './machines/client'
 import { extract } from './extract'
 import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
-import { CHANNELS, EVENTS, type BackendInfo, type BackendModel, type ServerInfo, type Session } from './shared/api'
-import { defaultRecipe, IMAGE, readImage } from './shared/image'
+import {
+  CHANNELS,
+  EVENTS,
+  type BackendInfo,
+  type BackendModel,
+  type FoundRecipe,
+  type PictureInfo,
+  type ServerInfo,
+  type Session,
+} from './shared/api'
+import { defaultRecipe, IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
 import type { PendingAsk } from './shared/ask'
 import type { FirstRunInfo } from './shared/firstRun'
 import type { ModelDownloadResult, SiteOffer, SiteStep } from './shared/sites'
 import type { ModelsPage, ModelsState } from './shared/models'
 import { ROLES, type Principal } from './shared/auth'
-import type { CallContext } from './shared/rpc'
+import { KernelError, type CallContext } from './shared/rpc'
 import {
   ACCOUNT_HEADER,
   itemOffered,
@@ -56,11 +66,11 @@ import {
 import { WorkerClients } from './workerClients'
 import { withoutPaths } from './withoutPaths'
 
-// A worker's machine may have no sharp that loads, so starting one must not load it.
+// A worker's machine may have no sharp that loads, so starting one must not load it; a kernel on a server reads pictures with it.
 const sharp = vi.hoisted(() => ({ loaded: false }))
-vi.mock('sharp', () => {
+vi.mock('sharp', async (importOriginal) => {
   sharp.loaded = true
-  return { default: () => undefined }
+  return importOriginal()
 })
 
 // Lets a test hold a removal back, to run two workers' steps in a chosen order, and stand in for a write or a link.
@@ -837,9 +847,11 @@ it('puts nothing into an engine’s editor for a kernel client', async () => {
 })
 
 /**
- * A worker whose engine `flows` lists a workflow once its importer read a file naming it, `{ "flow": "<name>" }`, as
- * `flow:<name>`, in its models and its library, with a field whose default is the value in that file, as an engine's
+ * A worker whose engine `flows` lists a workflow once its importer read a file naming it, `{ "flow": "<name>" }`, or a
+ * PNG with that JSON in its tEXt chunk `flow` (`flowPicture`), as `flow:<name>`, in its models and its library, with a field whose default is the value in that file, as an engine's
  * dropped workflows are. A file with `"hold": "<key>"` is answered only once one with `"release": "<key>"` is read.
+ * Its plugin `test.notes`, with no engine, which a kernel on its server runs itself, reads such a file after it as
+ * parameters alone, its name the prompt, as a picture's parameters are read where no engine keeps its workflow.
  */
 async function flowsWorker(data: string) {
   const plugins = join(dir, `plugins-${basename(data)}`)
@@ -853,10 +865,28 @@ async function flowsWorker(data: string) {
     host: 'host.mjs',
     contributes: {
       backends: [{ id: 'flows', name: 'flows' }],
-      importers: [{ id: 'flows-file', name: '工作流文件', mime: ['application/json'] }],
+      importers: [{ id: 'flows-file', name: '工作流文件', mime: ['application/json', 'image/png'], order: 1 }],
     },
   }
   await writeFile(join(plugins, 'flows', 'manifest.json'), JSON.stringify(manifest))
+  await mkdir(join(plugins, 'notes'), { recursive: true })
+  const notes = {
+    ...manifest,
+    id: 'test.notes',
+    name: 'notes',
+    contributes: { importers: [{ id: 'notes-file', name: '参数文件', mime: ['application/json'], order: 2 }] },
+  }
+  await writeFile(join(plugins, 'notes', 'manifest.json'), JSON.stringify(notes))
+  await writeFile(
+    join(plugins, 'notes', 'host.mjs'),
+    `import { readFile } from 'node:fs/promises'
+    export function activate(context) {
+      context.importers.register('notes-file', { read: async (file) => {
+        const { flow } = JSON.parse(await readFile(file, 'utf8'))
+        return { settings: { prompt: flow }, refs: [] }
+      } })
+    }`,
+  )
   await writeFile(
     join(plugins, 'flows', 'host.mjs'),
     `import { readFile } from 'node:fs/promises'
@@ -877,8 +907,11 @@ async function flowsWorker(data: string) {
         generate: async () => { throw new Error('nothing to draw') },
       })
       const holds = new Map()
-      context.importers.register('flows-file', { read: async (file) => {
-        const { flow, mood, hold, release, fail } = JSON.parse(await readFile(file, 'utf8'))
+      context.importers.register('flows-file', { read: async (file, mime) => {
+        const bytes = await readFile(file)
+        const at = mime === 'image/png' ? bytes.indexOf('tEXtflow\\0') : -1
+        const text = at < 0 ? bytes.toString('utf8') : bytes.subarray(at + 9, at + 4 + bytes.readUInt32BE(at - 4)).toString('latin1')
+        const { flow, mood, hold, release, fail } = JSON.parse(text)
         if (release !== undefined) {
           holds.get(release)()
           return { settings: { prompt: '' }, refs: [] }
@@ -907,13 +940,20 @@ async function flowsWorker(data: string) {
   })
   const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
   const clients = new WorkerClients(data)
+  /** A new kernel client's token, which may name `accounts`, of which `owner` is the server's owner's. */
+  const token = async (accounts: string[], owner?: string) => {
+    const { client, token } = await clients.add('kernel', accounts.join(' '))
+    await clients.setAccounts(client.id, accounts, owner)
+    return token
+  }
   return {
     kernel,
+    plugins,
+    url: `http://127.0.0.1:${served.port}`,
+    token,
     /** The context of a call by a kernel client that may name `accounts`, of which `owner` is the server's owner's. */
     async as(accounts: string[], owner?: string): Promise<CallContext> {
-      const { client, token } = await clients.add('kernel', accounts.join(' '))
-      await clients.setAccounts(client.id, accounts, owner)
-      return { principal: clients.verify(token) ?? undefined }
+      return { principal: clients.verify(await token(accounts, owner)) ?? undefined }
     },
     /**
      * Sends the file of workflow `flow` to the store, with `more` in it, and has the client of `ctx` read it for
@@ -1110,6 +1150,297 @@ describe('a workflow a kernel client brings', () => {
     const gone = ((await flows.kernel.dispatch('serverState', [], alice)) as ServerState).backend.models.some((m) => m.id === 'flow:dam')
     await flows.read(alice, ALICE, 'dam')
     expect([again.found, gone, (await flows.listed(alice, 'dam'))?.approval]).toEqual([null, false, 'waiting'])
+  })
+})
+
+describe('a workflow dropped on a kernel that runs on a server, or carried to a remote machine', () => {
+  const MEMBER: Principal = {
+    id: 'alice',
+    name: '甲',
+    kind: 'person',
+    scopes: ['view', 'edit', 'run'],
+    account: 'alice',
+    createdAt: 0,
+    expiresAt: null,
+  }
+  const kernels: Kernel[] = []
+  let engine: Awaited<ReturnType<typeof flowsWorker>>
+
+  beforeAll(async () => {
+    engine = await flowsWorker(join(dir, 'flows-drop'))
+  })
+  afterAll(async () => {
+    await Promise.all(kernels.splice(0).map((k) => k.close()))
+    await engine.close()
+  })
+
+  /**
+   * A kernel on the server of the flows worker, as a project of alice's, or of the people `accounts` of whom `owner` is
+   * the server's owner, which runs the plugins its worker lists for it, once the worker told it its engine. With
+   * `project`, the kernel serves that project alone.
+   */
+  async function onServer(
+    name: string,
+    { accounts = ['alice'], owner, project }: { accounts?: string[]; owner?: string; project?: string } = {},
+  ) {
+    const kernel = await createKernel({
+      dataDir: join(dir, name, 'data'),
+      projectsDir: join(dir, name, 'projects'),
+      version: '1.2.3',
+      principalHeader: true,
+      pluginDirs: [engine.plugins],
+      allowUnlistedPlugins: true,
+      clientOf: { url: engine.url, token: await engine.token(accounts, owner) },
+      ...(project === undefined ? {} : { project }),
+    })
+    kernels.push(kernel)
+    await vi.waitFor(async () => {
+      const { serverState, backend } = await kernel.session()
+      expect({ online: serverState?.online, flows: backend.backends.some((b) => b.id === 'flows@server') }).toEqual({
+        online: true,
+        flows: true,
+      })
+    })
+    return kernel
+  }
+
+  /** A kernel of a computer of its own, which runs the flows engine too, once that engine reported. */
+  async function desktop(name: string): Promise<Kernel> {
+    const kernel = await createKernel({
+      dataDir: join(dir, name, 'data'),
+      projectsDir: join(dir, name, 'projects'),
+      version: '1.2.3',
+      pluginDirs: [engine.plugins],
+      allowUnlistedPlugins: true,
+    })
+    kernels.push(kernel)
+    await vi.waitFor(async () => expect((await kernel.session()).backend.backends.find((b) => b.id === 'flows')?.ready).toBe(true))
+    return kernel
+  }
+
+  /** The recipe `kernel` reads of the file of workflow `flow` dropped by the person of `ctx`. */
+  const drop = async (kernel: Kernel, flow: string, ctx: CallContext = {}) =>
+    (await kernel.dispatch('jsonRecipe', [`${flow}.json`, JSON.stringify({ flow, mood: '雾' })], ctx)) as FoundRecipe | null
+
+  /** Makes a card of `recipe` on `kernel`'s open project, as a page does. */
+  async function card(kernel: Kernel, name: string, recipe: Recipe): Promise<void> {
+    const params: ImageParams = { name, recipe, results: [], current: 0, size: 200, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+  }
+
+  /** Drops the file of workflow `flow` on `kernel`'s open project and makes a card of it; answers its recipe. */
+  async function dropped(kernel: Kernel, flow: string): Promise<Recipe> {
+    const found = await drop(kernel, flow)
+    if (!found) throw new Error('no importer read the workflow')
+    await card(kernel, flow, found.recipe)
+    return found.recipe
+  }
+
+  /** Whether backend `backend` of `kernel` lists model `flow:<flow>`. */
+  const lists = async (kernel: Kernel, backend: string, flow: string) =>
+    (await kernel.session()).backend.models.some((m) => m.id === `flow:${flow}` && m.backend === backend)
+
+  /**
+   * The folder of a project made on a computer of its own, which carries the files of workflows `flows`, each with a card
+   * of it unless `cards` is false, and their recipes; the server's worker never read them.
+   */
+  async function madeElsewhere(name: string, flows: string[], cards = true): Promise<{ project: string; recipes: Recipe[] }> {
+    const kernel = await desktop(name)
+    try {
+      const recipes: Recipe[] = []
+      for (const flow of flows) {
+        const found = await drop(kernel, flow)
+        if (!found) throw new Error('no importer read the workflow')
+        if (cards) await card(kernel, flow, found.recipe)
+        recipes.push(found.recipe)
+      }
+      return { project: (await kernel.session()).project.dir, recipes }
+    } finally {
+      kernels.splice(kernels.indexOf(kernel), 1)
+      await kernel.close()
+    }
+  }
+
+  /** The accounts the worker is asked to read files for (`importerRead`), in the order asked, until `stop`. */
+  function readsOnWorker(): { accounts: (string | undefined)[]; stop(): void } {
+    const answer = engine.kernel.dispatch.bind(engine.kernel)
+    const accounts: (string | undefined)[] = []
+    const spy = vi.spyOn(engine.kernel, 'dispatch').mockImplementation((name, args, ctx) => {
+      if (name === 'importerRead') accounts.push((args as unknown[])[5] === undefined ? undefined : ((args as unknown[])[5] as Account).id)
+      return answer(name, args, ctx)
+    })
+    return { accounts, stop: () => spy.mockRestore() }
+  }
+
+  /** The worker's request to its owner for workflow `flow:<flow>`, once it is there. */
+  const requested = (flow: string) =>
+    vi.waitFor(async () => {
+      const found = ((await engine.kernel.dispatch('downloadsRequested', [], {})) as RequestedDownload[]).find(
+        (r) => r.workflow && r.name === `flow:${flow}`,
+      )
+      if (!found) throw new Error('the worker has no request for the workflow')
+      return found
+    })
+
+  /** A PNG with `{ "flow": "<flow>" }` in its tEXt chunk `flow`, which the flows engine reads as that workflow. */
+  async function flowPicture(flow: string): Promise<Uint8Array> {
+    const { default: sharpOf } = await import('sharp')
+    const png = await sharpOf({ create: { width: 96, height: 64, channels: 3, background: '#3a60c0' } })
+      .png()
+      .toBuffer()
+    const body = Buffer.from(`tEXtflow\0${JSON.stringify({ flow, mood: 'mist' })}`, 'latin1')
+    const head = Buffer.alloc(4)
+    head.writeUInt32BE(body.length - 4, 0)
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32(body), 0)
+    // Before IEND, its last 12 bytes.
+    return new Uint8Array(Buffer.concat([png.subarray(0, -12), head, body, crc, png.subarray(-12)]))
+  }
+
+  /** Adds the flows worker to `kernel` as a remote machine; answers its id once it is connected. */
+  async function machine(kernel: Kernel): Promise<string> {
+    const { id } = await kernel.machinesAdd({ name: '机房', transport: { kind: 'direct', url: engine.url, token: TOKEN }, billed: false })
+    await vi.waitFor(async () => expect((await kernel.machinesList()).machines.find((m) => m.id === id)?.state.state).toBe('connected'))
+    return id
+  }
+
+  it('makes a card on the model the server’s engine lists for it by the time the drop is answered', async () => {
+    // The worker's news of its backends is held back, as it may come after the answer on a network.
+    let holding = false
+    const held: (() => void)[] = []
+    const on = engine.kernel.on.bind(engine.kernel) as (
+      channel: string,
+      listener: (payload: unknown) => void,
+      ...rest: unknown[]
+    ) => () => void
+    vi.spyOn(engine.kernel, 'on').mockImplementation(((channel: string, listener: (payload: unknown) => void, ...rest: unknown[]) =>
+      on(
+        channel,
+        (payload) => (holding && channel === 'backend' ? held.push(() => listener(payload)) : listener(payload)),
+        ...rest,
+      )) as never)
+    try {
+      const kernel = await onServer('drop-server')
+      holding = true
+      const found = await drop(kernel, 'mill', { principal: MEMBER })
+      const listed = await lists(kernel, 'flows@server', 'mill')
+      expect({ model: found?.recipe.model, source: found?.recipe.source?.model, refs: found?.recipe.refs, listed }).toEqual({
+        model: 'flow:mill',
+        source: 'flow:mill',
+        refs: [],
+        listed: true,
+      })
+    } finally {
+      holding = false
+      for (const send of held.splice(0)) send()
+      vi.mocked(engine.kernel.on).mockRestore()
+    }
+  })
+
+  it('has a connected remote machine read the workflows of the open project, so it lists them', async () => {
+    const kernel = await desktop('drop-machine')
+    await dropped(kernel, 'weir')
+    const id = await machine(kernel)
+    await vi.waitFor(async () => expect(await lists(kernel, `flows@${id}`, 'weir')).toBe(true))
+  })
+
+  it('does not connect a machine that is not connected to read a workflow there', async () => {
+    const kernel = await desktop('drop-away')
+    const id = await machine(kernel)
+    await kernel.machinesDisconnect(id)
+    const states: string[] = []
+    kernel.on('machines', ({ machines }) => states.push(...machines.flatMap((m) => (m.id === id ? [m.state.state] : []))))
+    const recipe = await dropped(kernel, 'lock')
+    // A card after it names a model its file is not of, which no backend lists, so the same pass reads that file on this
+    // computer once it is past the machine for the first card, and logs what it read.
+    await card(kernel, 'mark', { ...recipe, model: 'flow:mark', source: { ...recipe.source!, model: 'flow:mark' } })
+    await vi.waitFor(async () => expect((await kernel.logs()).entries.some((e) => e.message.includes('not as flow:mark'))).toBe(true))
+    const { machines } = await kernel.machinesList()
+    expect({ now: machines.find((m) => m.id === id)?.state.state, connecting: states.includes('connecting') }).toEqual({
+      now: 'disconnected',
+      connecting: false,
+    })
+  })
+
+  it('leaves a workflow dropped on a server whose worker is older, without importerRead, as its parameters, and logs why', async () => {
+    const answer = engine.kernel.dispatch.bind(engine.kernel)
+    // A worker of the version before tells no importers in its state, and knows no importerRead.
+    vi.spyOn(engine.kernel, 'dispatch').mockImplementation(async (name, args, ctx) => {
+      if (name === 'importerRead') throw new KernelError('not-found', 'no call importerRead')
+      const answered = await answer(name, args, ctx)
+      if (name !== 'serverState') return answered
+      const { importers: _importers, ...older } = answered as ServerState
+      return older
+    })
+    try {
+      const kernel = await onServer('drop-older')
+      const found = await vi.waitFor(async () => {
+        const read = await drop(kernel, 'sluice', { principal: MEMBER })
+        if (!read) throw new Error('the plugin that reads parameters has not started yet')
+        return read
+      })
+      const { entries } = await kernel.logs()
+      expect({
+        prompt: found.recipe.prompt,
+        source: found.recipe.source,
+        logged: entries.some((e) => e.message.includes('reads no file brought here')),
+      }).toEqual({ prompt: 'sluice', source: undefined, logged: true })
+    } finally {
+      vi.mocked(engine.kernel.dispatch).mockRestore()
+    }
+  })
+
+  it('makes a card of a picture dropped on a server on the workflow the server’s engine reads in it', async () => {
+    const kernel = await onServer('picture-server')
+    const asset = await kernel.importImage(await flowPicture('ford'))
+    const info = (await kernel.dispatch('pictureInfo', [asset], { principal: MEMBER })) as PictureInfo
+    expect({ model: info.recipe?.model, source: info.recipe?.source?.model }).toEqual({ model: 'flow:ford', source: 'flow:ford' })
+  })
+
+  it('does not read a picture on the server’s worker for a person who may only view the project', async () => {
+    const kernel = await onServer('picture-viewer')
+    const asset = await kernel.importImage(await flowPicture('shoal'))
+    const reads = readsOnWorker()
+    try {
+      const info = (await kernel.dispatch('pictureInfo', [asset], { principal: { ...MEMBER, scopes: ['view'] } })) as PictureInfo
+      expect({ recipe: info.recipe, reads: reads.accounts }).toEqual({ recipe: null, reads: [] })
+    } finally {
+      reads.stop()
+    }
+  })
+
+  it('reads the workflows of a project on the server’s worker for the first person whose page connects, not before', async () => {
+    const { project } = await madeElsewhere('opened-elsewhere', ['dam'])
+    const reads = readsOnWorker()
+    try {
+      const kernel = await onServer('opened-server', { project })
+      const before = [...reads.accounts]
+      const page = kernel.connect('alice-page', MEMBER)
+      try {
+        const asked = await requested('dam')
+        expect({ before, by: asked.account.id, reads: reads.accounts }).toEqual({ before: [], by: 'alice', reads: ['alice'] })
+      } finally {
+        page()
+      }
+    } finally {
+      reads.stop()
+    }
+  })
+
+  it('reads a card a member pastes on a server for them, not for the person whose page connected last', async () => {
+    const { project, recipes } = await madeElsewhere('pasted-elsewhere', ['pond'], false)
+    const kernel = await onServer('pasted-server', { project, accounts: ['alice', 'boss'], owner: 'boss' })
+    const boss: Principal = { ...MEMBER, id: 'boss', name: '主', scopes: [...ROLES.owner], account: 'boss', serverOwner: true }
+    const pages = [kernel.connect('alice-page', MEMBER), kernel.connect('boss-page', boss)]
+    try {
+      const params: ImageParams = { name: 'pond', recipe: recipes[0]!, results: [], current: 0, size: 200, steps: [], outputs: {} }
+      const create = { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }
+      expect(await kernel.dispatch('execute', [create], { principal: MEMBER })).toMatchObject({ ok: true })
+      expect((await requested('pond')).account.id).toBe('alice')
+    } finally {
+      for (const leave of pages) leave()
+    }
   })
 })
 
@@ -1379,26 +1710,6 @@ it('runs a kernel on a server’s worker with nothing of its own machine: no mac
     expect((await kernel.session()).models.models.map((m) => m.card.name)).not.toContain('here')
     expect((await kernel.session()).components).toEqual([])
     await expect(stat(join(other, 'data', 'machines.json'))).rejects.toMatchObject({ code: 'ENOENT' })
-  } finally {
-    await kernel.close()
-    await rm(other, { recursive: true, force: true })
-  }
-})
-
-it('on a server a dropped JSON workflow is refused, as the engine that would run it is the worker’s', async () => {
-  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  const kernel = await createKernel({
-    dataDir: join(other, 'data'),
-    projectsDir: join(other, 'projects'),
-    version: '1.2.3',
-    principalHeader: true,
-    clientOf: { url: base, token: await kernelClient(['alice']) },
-  })
-  try {
-    await expect(kernel.dispatch('jsonRecipe', ['流程.json', '{}'], {})).rejects.toMatchObject({
-      code: 'unavailable',
-      message: '不支持：服务器上还不能导入 ComfyUI 工作流',
-    })
   } finally {
     await kernel.close()
     await rm(other, { recursive: true, force: true })

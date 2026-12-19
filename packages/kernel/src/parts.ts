@@ -1,4 +1,5 @@
 /** What the kernel's route modules share: its parts, built once by `createKernel`. */
+import type { Actor } from '@picreation/core'
 import type { DownloadRequest } from '@picreation/plugin-api'
 import type { Ask } from './ask'
 import type { Principals } from './auth'
@@ -38,6 +39,7 @@ import type { Dispatcher } from './tools/dispatcher'
 import type { ToolRegistry } from './tools/registry'
 import type { Channel, Events, Navigation, Preferences, Settings } from './shared/api'
 import type { Principal } from './shared/auth'
+import type { Account } from './shared/calls/worker'
 import type { CallContext } from './shared/rpc'
 import type { DownloadsState, NetSettings } from './shared/models'
 import type { Views } from './views'
@@ -98,6 +100,11 @@ export interface KernelParts {
   formats: ImageFormats
   /** The models the open project carries the file of, read again where they run, and those removed from a library. */
   carried: Carried
+  /**
+   * The person, with their name, at a page there whose steps are `actor`'s, as a paste or an undo of theirs is; undefined
+   * when no page of theirs is.
+   */
+  personAt(actor: Actor): Account | undefined
   /** What each node type holds; every session checks its writes against it. */
   nodeTypes: NodeTypes
   /** Who holds a token, and what it may do. */
