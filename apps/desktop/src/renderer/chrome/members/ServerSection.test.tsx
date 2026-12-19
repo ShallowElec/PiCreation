@@ -13,7 +13,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-it('turns 免批准工作流 on through the worker, so a member’s next dropped workflow runs at once', async () => {
+it('turns 免批准工作流 on through the worker and shows it on', async () => {
   vi.spyOn(gateway, 'server.disk').mockResolvedValue({ total: 2, free: 1, floor: 0, low: false })
   vi.spyOn(gateway, 'server.settings').mockResolvedValue({ idleProjectMinutes: 30 })
   let flows = false

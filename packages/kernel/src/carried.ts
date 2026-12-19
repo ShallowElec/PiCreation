@@ -20,7 +20,11 @@ import { ASSET_TYPES, readImage, type Recipe } from './shared/image'
 type Source = NonNullable<Recipe['source']>
 
 interface Kept {
-  /** By `<backend>\0<model>`. */
+  /**
+   * By `<backend>\0<model>`. Every model removed from a library is recorded, a checkpoint's too, as no project here says
+   * which models some project elsewhere carries; only a drop of its file takes a record away, so the file grows by one
+   * short entry for each model removed and not brought in again.
+   */
   models: Record<string, { removed?: true }>
 }
 
@@ -59,10 +63,10 @@ export interface CarriedDeps {
   /** The backends of plugin `plugin`, this computer's and its remote machines', each with the machine it runs on, if one. */
   backendsOf(plugin: string): { id: string; machine?: string }[]
   /**
-   * Whether backend `backend` lists model `model`, in its own ids; undefined before it first says what it offers, as
-   * while its plugin starts, when it may well have the model.
+   * What backend `backend` last said it offers, in its own ids, a new object each time it says so; undefined before it
+   * first did, as while its plugin starts, when it may well have the model.
    */
-  lists(backend: string, model: string): boolean | undefined
+  reported(backend: string): { models: readonly { id: string }[] } | undefined
   /**
    * How importers read a file on machine `machine` for a project that carries model `model`, for `by`, the person whose
    * request led to it, if one did; null while it cannot, as while the machine is not connected, or for no one's request
@@ -90,6 +94,12 @@ export class Carried {
    * still does not list is not read again on each change of what it offers.
    */
   readonly #tried = new Set<string>()
+  /**
+   * The reads that failed, as while the plugin's process restarted or the machine went, by the same key, with what the
+   * backend had said it offers then: each is tried again once the backend says it anew, as it does once it is back, and
+   * not on every change of its library, such as each tick of a download.
+   */
+  readonly #failed = new Map<string, unknown>()
   constructor(file: string, deps: CarriedDeps) {
     this.#file = file
     this.#d = deps
@@ -105,10 +115,16 @@ export class Carried {
 
   /**
    * Records that model `model` was removed from backend `backend`'s library, before it is, so the open project does not
-   * read it back in as soon as the backend stops listing it.
+   * read it back in as soon as the backend stops listing it. Answers how to take the record back, should the removal fail.
    */
-  remove(backend: string, model: string): Promise<void> {
-    return this.#change((models) => ({ ...models, [keyOf(backend, model)]: { removed: true } }))
+  async remove(backend: string, model: string): Promise<() => Promise<void>> {
+    const key = keyOf(backend, model)
+    let was: Kept['models'][string] | undefined
+    await this.#change((models) => {
+      was = models[key]
+      return { ...models, [key]: { removed: true } }
+    })
+    return () => this.#change(({ [key]: _removed, ...models }) => (was ? { ...models, [key]: was } : models))
   }
 
   /** Model `model`'s file was brought in again: projects that carry it bring it back wherever it was removed. */
@@ -157,19 +173,23 @@ export class Carried {
       for (const { id: backend, machine } of this.#d.backendsOf(source.plugin)) {
         const tried = `${keyOf(backend, source.model)}\0${source.asset}`
         if (this.#tried.has(tried) || this.#kept.models[keyOf(backend, source.model)]?.removed) continue
-        if (this.#d.lists(backend, source.model) !== false) continue
+        const offered = this.#d.reported(backend)
+        if (!offered || offered.models.some((m) => m.id === source.model)) continue
+        if (this.#failed.get(tried) === offered) continue
         const via = machine === undefined ? undefined : this.#d.on(machine, source.model, by)
         // Not tried yet: the pass after the machine connects reads it there.
         if (via === null) continue
-        this.#tried.add(tried)
         const file = open.assetPath(source.asset)
         // A file cleared from the project leaves its card without its model, as a missing model file does.
         if (!file) continue
         try {
           const named = await this.#read(source, file, name, via)
+          this.#tried.add(tried)
+          this.#failed.delete(tried)
           if (named !== source.model)
             this.#d.warn(`${source.plugin} read ${source.asset} as ${named ?? 'nothing'}, not as ${source.model} that cards name`)
         } catch (error) {
+          this.#failed.set(tried, offered)
           this.#d.warn(`could not read ${source.asset} again for ${backend}: ${messageOf(error)}`)
         }
       }
@@ -183,7 +203,8 @@ export class Carried {
   async #read(source: Source, file: string, card: string, via: ImporterVia | undefined): Promise<string | null> {
     const mime = ASSET_TYPES[source.asset.slice(source.asset.lastIndexOf('.')) as keyof typeof ASSET_TYPES]
     const named = (answer: unknown) => importedModel(answer) ?? null
-    const options = { plugin: source.plugin, ...(via ? { via } : {}) }
+    // An importer that fails is told apart from one that read the file as no model, so the read is tried again (`#failed`).
+    const options = { plugin: source.plugin, rejects: true, ...(via ? { via } : {}) }
     const read =
       mime === 'application/json'
         ? await this.#d.formats.readText(await readFile(file, 'utf8'), `${card}.json`, mime, named, options)

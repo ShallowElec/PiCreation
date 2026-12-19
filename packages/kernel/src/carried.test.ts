@@ -8,10 +8,12 @@ import { IMAGE, type ImageParams } from './shared/image'
 
 /**
  * An engine that keeps the workflows its importer reads, as ComfyUI's plugin keeps a dropped one, and lists each as a
- * model it can remove from its library. It keeps them in its process alone, so a kernel started again is a computer
- * whose plugin never saw them.
+ * model it can remove from its library, except `flow:held`, whose removal fails. It keeps them in its process alone, so a
+ * kernel started again is a computer whose plugin never saw them. Its importer fails while a file `down` is beside it, as
+ * one does while its process restarts.
  */
-const KEEPER = `import { readFile } from 'node:fs/promises'
+const KEEPER = `import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 export function activate(context) {
   const kept = new Map()
   const listeners = new Set()
@@ -28,11 +30,12 @@ export function activate(context) {
       onChange: listen,
       download: () => {},
       cancel: () => {},
-      remove: async (id) => { kept.delete(id); changed() },
+      remove: async (id) => { if (id === 'flow:held') throw new Error('删不掉'); kept.delete(id); changed() },
       refresh: async () => {},
     },
   })
   context.importers.register('kept', { read: async (file) => {
+    if (existsSync(new URL('./down', import.meta.url))) throw new Error('进程正在重启')
     const json = JSON.parse(await readFile(file, 'utf8'))
     if (json.kind !== 'kept') return null
     kept.set('flow:' + json.id, json.id)
@@ -43,6 +46,8 @@ export function activate(context) {
 
 let dir = ''
 let kernel: Kernel | undefined
+/** The file beside the plugin that makes its importer fail (`KEEPER`). */
+const down = () => join(dir, 'plugins', 'keeper', 'down')
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-carried-'))
@@ -122,5 +127,28 @@ it('dropping a removed workflow again restores it', async () => {
   await kernel!.libraryCall('remove', ['flow:a'], 'keeper')
   await drop('a')
   await restart()
+  await vi.waitFor(async () => expect(await listed()).toContain('flow:a'), { timeout: 15_000 })
+}, 30_000)
+
+it('a removal the plugin refuses leaves the workflow to come back on open once the plugin has lost it', async () => {
+  await restart()
+  await drop('held')
+  await expect(kernel!.libraryCall('remove', ['flow:held'], 'keeper')).rejects.toThrow('删不掉')
+  await restart()
+  await vi.waitFor(async () => expect(await listed()).toContain('flow:held'), { timeout: 15_000 })
+}, 30_000)
+
+it('a carried file whose read failed is read again once its backend says anew what it offers', async () => {
+  await restart()
+  await drop('a')
+  await writeFile(down(), '')
+  await restart()
+  await vi.waitFor(async () => {
+    const { entries } = await kernel!.logs()
+    expect(entries.some((e) => e.message.includes('could not read') && e.message.includes('进程正在重启'))).toBe(true)
+  })
+  await rm(down())
+  // Its importer keeps workflow b, so the backend lists anew what it offers.
+  await drop('b')
   await vi.waitFor(async () => expect(await listed()).toContain('flow:a'), { timeout: 15_000 })
 }, 30_000)

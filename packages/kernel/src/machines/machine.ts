@@ -400,19 +400,14 @@ const serverViewSchema = z.object({
 /** What a server's worker says an hour of its GPU costs its people (`ServerState.rate`). */
 const rateSchema = costSchema.nullable()
 
-/** The importers a server's worker reads files with for its kernel clients (`ServerState.importers`); none from an older worker. */
-const importersSchema = z
-  .array(
-    z.object({
-      plugin: remoteBackend.shape.plugin,
-      id: z.string().min(1).max(200),
-      name: z.string().max(200),
-      mime: z.array(z.string().max(200)).max(50),
-      order: z.number().optional(),
-    }),
-  )
-  .max(200)
-  .optional()
+/** An importer a server's worker reads files with for its kernel clients (`ServerState.importers`). */
+const importerSchema = z.object({
+  plugin: remoteBackend.shape.plugin,
+  id: z.string().min(1).max(200),
+  name: z.string().max(200),
+  mime: z.array(z.string().max(200)).max(50),
+  order: z.number().optional(),
+})
 
 /** What an importer found on the worker, with the backend of the model it names as `offered` names it here. */
 function offeredFound(found: unknown, offered: (backend: string) => string): unknown {
@@ -593,7 +588,9 @@ export class Machine {
    * The importers a server's worker reads files with, as last heard (`kernelClient`): null from an older worker, which
    * reads none; undefined before it was heard.
    */
-  #importers: z.infer<typeof importersSchema> | null | undefined
+  #importers: z.infer<typeof importerSchema>[] | null | undefined
+  /** Why importers the worker told were left out, as last logged; empty while none was. */
+  #importersRefused = ''
   /** The view being asked for, which is asked for again once that answers. */
   #looking: Promise<void> | null = null
   #lookAgain = false
@@ -1295,12 +1292,22 @@ export class Machine {
 
   /** Keeps the importers a server's worker says it reads files with; an older worker, which says none, is logged once. */
   #importersHeard(importers: unknown): void {
-    const heard = checked(importersSchema, importers) ?? null
-    if (heard === null && this.#importers !== null)
-      this.#log(
-        'its worker is of a version that reads no file brought here: a dropped workflow imports as its parameters only, until the server is updated',
-      )
-    this.#importers = heard
+    if (importers === undefined) {
+      if (this.#importers !== null)
+        this.#log(
+          'its worker is of a version that reads no file brought here: a dropped workflow imports as its parameters only, until the server is updated',
+        )
+      this.#importers = null
+      return
+    }
+    // A manifest may give an importer what this kernel does not take, such as a longer name: that importer alone is left
+    // out, and logged once, rather than the connection failing for every project. The first 200 alone are kept, so a
+    // worker cannot have the kernel hold a list of any length.
+    const read = (Array.isArray(importers) ? importers : [importers]).slice(0, 200).map((i) => importerSchema.safeParse(i))
+    const refused = read.flatMap((r) => (r.success ? [] : [z.prettifyError(r.error)])).join('; ')
+    if (refused && refused !== this.#importersRefused) this.#log(`leaves out importers its worker told it cannot take: ${refused}`)
+    this.#importersRefused = refused
+    this.#importers = read.flatMap((r) => (r.success ? [r.data] : []))
   }
 
   /**

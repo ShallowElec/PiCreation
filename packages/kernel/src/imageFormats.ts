@@ -33,12 +33,14 @@ export type ImporterVia = (importer: { plugin: string; id: string }, file: strin
 /**
  * Which importers `read` asks and how: those of `plugin` alone, `via` another way, for `account`. The importers elsewhere
  * are asked only for a person named, or `via`: what they read they keep, which only someone who may change the project
- * may cause.
+ * may cause. With `rejects`, a read that no importer answered, where one failed, rejects with the first failure instead
+ * of answering null, for a caller that tries again later rather than does without a recipe.
  */
 export interface ReadOptions {
   plugin?: string
   account?: Account
   via?: ImporterVia
+  rejects?: boolean
 }
 
 /**
@@ -177,7 +179,7 @@ export class ImageFormats {
     mime: string,
     use: (found: unknown, plugin: string) => T | null,
     reading: (plugin: string, ask: (file: string) => Promise<unknown>) => Promise<unknown>,
-    { plugin: of, account, via }: ReadOptions,
+    { plugin: of, account, via, rejects }: ReadOptions,
   ): Promise<{ value: T; by: string } | null> {
     const here: Asked[] = this.#d.contributions
       .list('importers', { enabled: true })
@@ -187,6 +189,7 @@ export class ImageFormats {
       .filter((i) => i.mime.includes(mime))
       .map((i) => ({ plugin: i.plugin, id: i.id, name: i.name, order: i.order ?? Infinity, remote: i }))
     const importers = [...here, ...elsewhere].filter((i) => of === undefined || i.plugin === of).sort((a, b) => a.order - b.order || 0)
+    const failures: unknown[] = []
     for (const importer of importers) {
       const ask = (file: string) =>
         via
@@ -200,8 +203,10 @@ export class ImageFormats {
         if (used !== null) return { value: used, by: importer.name }
       } catch (error) {
         this.#d.warn(`importer ${importer.id} of ${importer.plugin} failed: ${error instanceof Error ? error.message : String(error)}`)
+        failures.push(error)
       }
     }
+    if (rejects && failures.length) throw failures[0]
     return null
   }
 

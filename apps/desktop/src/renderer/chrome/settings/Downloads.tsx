@@ -402,7 +402,7 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
   const mine = (server.view?.requests ?? []).filter((r) => r.account.id === account)
   if (!mine.length) return null
   return (
-    <section className="downloads-queue" aria-label="下载请求">
+    <section className="downloads-queue" aria-label="请求">
       <ul className="downloads">
         {mine.map((r) => (
           <li key={r.id}>

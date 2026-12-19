@@ -15,7 +15,7 @@ import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
-import { accountOf, actorOf, namedAccount, OWNER, Principals } from './auth'
+import { accountOf, actorOf, namedAccount, OWNER, Principals, refusal } from './auth'
 import { Backends } from './backend'
 import { Carried, sourceModels } from './carried'
 import { Clients } from './clients'
@@ -753,7 +753,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       return open && { document: open.bus.document, assetPath: (asset) => open.project.assetPath(asset) }
     },
     backendsOf: (plugin) => backends.ofPlugin(plugin),
-    lists: (backend, model) => backends.reported(backend)?.models.some((m) => m.id === model),
+    reported: (backend) => backends.reported(backend),
     on: (id, model, by) => {
       const machine = machines.reachable(id)
       // A server's worker records a file as brought by the person it is read for: a pass no one's request led to, as on a
@@ -1504,8 +1504,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       return serverAdmin.putArchive(body, ctx)
     },
     connect: (client, principal) => {
-      // A person opening the project on a server has what it carries read on the server's worker for them.
-      if (clientOf) void carried.ensure(namedAccount(principal))
+      // A person opening the project on a server has what it carries read on the server's worker for them, if they may
+      // change it: what the worker reads it keeps, as their request (`ReadOptions`).
+      if (clientOf && refusal(principal, 'edit') === null) void carried.ensure(namedAccount(principal))
       return clients.connect(client, principal)
     },
     // While another project opens, none is, and nothing is there to undo.

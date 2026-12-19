@@ -1459,6 +1459,45 @@ describe('a workflow dropped on a kernel that runs on a server, or carried to a 
     }
   })
 
+  it('reads the workflows of a project on the server’s worker for no one whose page may only view it', async () => {
+    const { project } = await madeElsewhere('viewed-elsewhere', ['reed'])
+    const reads = readsOnWorker()
+    const pages: (() => void)[] = []
+    try {
+      const kernel = await onServer('viewed-server', { project, accounts: ['alice', 'bob'] })
+      const viewer: Principal = { ...MEMBER, id: 'bob', name: '乙', scopes: ['view'], account: 'bob' }
+      pages.push(kernel.connect('bob-page', viewer), kernel.connect('alice-page', MEMBER))
+      const asked = await requested('reed')
+      expect({ by: asked.account.id, reads: reads.accounts }).toEqual({ by: 'alice', reads: ['alice'] })
+    } finally {
+      for (const leave of pages) leave()
+      reads.stop()
+    }
+  })
+
+  it('connects to a server whose worker tells an importer of a name longer than it takes, leaving that importer out', async () => {
+    const answer = engine.kernel.dispatch.bind(engine.kernel)
+    // A manifest sets no length for an importer's name.
+    vi.spyOn(engine.kernel, 'dispatch').mockImplementation(async (name, args, ctx) => {
+      const answered = await answer(name, args, ctx)
+      if (name !== 'serverState') return answered
+      const state = answered as ServerState
+      const long = { plugin: 'test.long', id: 'long', name: '长'.repeat(201), mime: ['application/json'] }
+      return { ...state, importers: [...(state.importers ?? []), long] }
+    })
+    try {
+      const kernel = await onServer('importer-long')
+      const found = await drop(kernel, 'quay', { principal: MEMBER })
+      const { entries } = await kernel.logs()
+      expect({ source: found?.recipe.source?.model, logged: entries.some((e) => e.message.includes('cannot take')) }).toEqual({
+        source: 'flow:quay',
+        logged: true,
+      })
+    } finally {
+      vi.mocked(engine.kernel.dispatch).mockRestore()
+    }
+  })
+
   it('reads a card a member pastes on a server for them, not for the person whose page connected last', async () => {
     const { project, recipes } = await madeElsewhere('pasted-elsewhere', ['pond'], false)
     const kernel = await onServer('pasted-server', { project, accounts: ['alice', 'boss'], owner: 'boss' })
