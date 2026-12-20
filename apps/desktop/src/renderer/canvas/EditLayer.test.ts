@@ -645,6 +645,40 @@ it.each([
   expect({ hint: page.text().includes('先运行前面的步骤，才能在图上调整'), ran: run.mock.calls }).toEqual({ hint, ran })
 })
 
+it.each<[string, StepCheck, RunState[], { look?: string; tip?: string; disabled: boolean }, string[][]]>([
+  [
+    'says what the steps before cost in its tip, and runs them',
+    { id: 'pad', costs: [{ amount: 0.04, currency: 'USD' }] },
+    [],
+    { look: 'chip', tip: '预计花费 US$0.04', disabled: false },
+    [['p', 'pad']],
+  ],
+  [
+    'is greyed, saying why, while a step before cannot run, and runs nothing',
+    { id: 'pad', costs: [], blocker: '先设置「裁剪」' },
+    [],
+    { look: 'chip unavailable', tip: '待设置：先设置「裁剪」', disabled: false },
+    [],
+  ],
+  [
+    'is greyed while a run is under way',
+    { id: 'pad', costs: [] },
+    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.2 }],
+    { look: 'chip', disabled: true },
+    [],
+  ],
+])('运行前面的步骤 in the panel of a step whose picture is not made yet %s', async (_, before, runs, chip, ran) => {
+  const page = await timeline([before, { id: 's', costs: [] }], runs, 's', { crop: { type: 'crop', title: '裁剪' } })
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const button = page.tagged('button').find((b) => b['aria-label'] === '运行前面的步骤')
+  await page.click('运行前面的步骤')
+  await page.settle()
+  expect({ look: button?.class, tip: button?.['data-tip'], disabled: !!button && 'disabled' in button, ran: run.mock.calls }).toEqual({
+    ...chip,
+    ran,
+  })
+})
+
 it.each([
   ['the latest picture a step before it made, though out of date', true, file(5)],
   ['the picture as made, when no step before it made one', false, file(1)],

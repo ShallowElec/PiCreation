@@ -19,6 +19,7 @@ import {
   remakesSame,
   shownResult,
   stillOf,
+  sumCosts,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
 import {
@@ -511,7 +512,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       running={runningStep(links, run) === step ? run : undefined}
       queued={queuedSteps(links, run, same).has(step)}
       unmade={!link.in && toolOf(kinds, link.step.kind) !== null}
-      before={p.steps[p.steps.findIndex((x) => x.id === step) - 1]?.id}
+      before={runBefore(links, checks, step, run)}
       media={mediaOf(p)}
       check={checks.get(step)}
       problem={problem}
@@ -724,6 +725,19 @@ function runTo(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: stri
   if (!link || link.fresh || !link.step.on || isBusy(run)) return undefined
   const blocked = blockerWords(checks.get(step)) ?? blockedBy(staleUpTo(links, step), checks)
   return blocked === undefined ? {} : { blocked }
+}
+
+/**
+ * What 运行前面的步骤 on step `step` runs while the picture its tool works on is not made yet: the steps out of date
+ * before it, as 运行到这一步 on the last step before it that is on runs them (`runTo`), with why they cannot run yet and
+ * what they cost; greyed (`busy`) while run `run` is under way. Undefined when no step before it is on.
+ */
+function runBefore(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: string, run: RunState | undefined) {
+  const at = links.findIndex((l) => l.step.id === step)
+  const last = links.slice(0, at).findLast((l) => l.step.on)
+  if (!last) return undefined
+  const costs = sumCosts(staleUpTo(links, last.step.id).flatMap((l) => checks.get(l.step.id)?.costs ?? []))
+  return { step: last.step.id, busy: isBusy(run), costs, blocked: runTo(links, checks, last.step.id, run)?.blocked }
 }
 
 /**
@@ -1001,7 +1015,7 @@ function Timeline({
           running={running === chosen.step.id ? run : undefined}
           queued={queued.has(chosen.step.id)}
           unmade={!chosen.in && toolOf(kinds, chosen.step.kind) !== null}
-          before={p.steps[p.steps.findIndex((x) => x.id === chosen.step.id) - 1]?.id}
+          before={runBefore(links, checks, chosen.step.id, run)}
           media={media}
           check={checks.get(chosen.step.id)}
           problem={problem}
@@ -1244,8 +1258,8 @@ function StepPanel({
   queued: boolean
   /** The step's tool works on the picture it reads, which the step before it has not made yet. */
   unmade: boolean
-  /** The step before it, which 运行前面的步骤 runs the steps up to while it is `unmade`. */
-  before: string | undefined
+  /** What 运行前面的步骤 runs while it is `unmade` (`runBefore`). */
+  before: ReturnType<typeof runBefore>
   /** What the picture is, and so what each of its steps reads. */
   media: 'image' | 'video'
   check: StepCheck | undefined
@@ -1278,6 +1292,7 @@ function StepPanel({
   const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && ((link.fresh && !behind) || !step.on)
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
+  const beforeTip = before && (before.blocked?.tip ?? (before.costs.length ? `预计花费 ${before.costs.map(money).join(' + ')}` : undefined))
   const variants = link.output?.variants ?? []
   // Content-addressed: two variants alike share a file, and the first of them counts as the one shown.
   const shownVariant = variants.findIndex((v) => v.asset === link.output?.asset)
@@ -1308,9 +1323,22 @@ function StepPanel({
         {unmade && (
           <p className="step-unmade">
             {!masked && <span className="quiet">先运行前面的步骤，才能在图上调整</span>}
-            {before !== undefined && (
-              <button className="chip" onClick={() => void act.runSteps(id, before)}>
+            {/* Checked as 运行到这一步 is, and greyed as it is while the steps cannot run (`runUpTo`). */}
+            {before && (
+              <button
+                className={`chip${before.blocked ? ' unavailable' : ''}`}
+                aria-label="运行前面的步骤"
+                disabled={before.busy}
+                aria-disabled={before.blocked === undefined ? undefined : 'true'}
+                {...(beforeTip === undefined ? {} : { 'data-tip': beforeTip, 'aria-description': beforeTip })}
+                onClick={() => void runUpTo(store, id, before.step, before.blocked !== undefined, sending.current).catch(act.failed)}
+              >
                 运行前面的步骤
+                {before.blocked && (
+                  <span className="unavailable-badge" aria-hidden="true">
+                    <span className="unavailable-word">{before.blocked.word}</span>
+                  </span>
+                )}
               </button>
             )}
           </p>
