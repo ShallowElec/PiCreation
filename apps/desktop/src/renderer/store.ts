@@ -118,6 +118,11 @@ export interface State {
   saved: SaveState
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
   onlyLiked: boolean
+  /**
+   * The person moved round the canvas at a page that may not save that in their preferences (`own`), such as a guest's:
+   * the hint of how to move round it stays gone while the page is open, whatever preferences the page takes again.
+   */
+  navNoticedHere: boolean
   /** The first run's star map is on the canvas. */
   firstRun: boolean
   /**
@@ -245,6 +250,12 @@ export interface State {
   pickTool: { tool: RailTool; kind?: string } | null
   /** An edit tool asked for that several kinds of step could be added for: the rail offers them beside it. */
   offerTool: RailTool | null
+  /**
+   * Each picture whose run the person just stopped or took out of the queue, by id, with what its run buttons say in
+   * their place for a moment once it has (`act.stopRun`), so the stop confirms itself and a second click lands on no new
+   * run; gone once that has shown. Each stop is an object of its own, which only it takes away.
+   */
+  stopped: ReadonlyMap<string, { said: string }>
 }
 
 /** The edit tools of the tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
@@ -366,6 +377,7 @@ export class Store {
       serverDisk: null,
       closed: null,
       onlyLiked: false,
+      navNoticedHere: false,
       firstRun: false,
       search: '',
       openSearch: false,
@@ -405,6 +417,7 @@ export class Store {
       edited: null,
       pickTool: null,
       offerTool: null,
+      stopped: new Map(),
     }
   }
 

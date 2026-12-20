@@ -44,6 +44,11 @@ const PAD = 120
 const READABLE = 0.5
 /** No margin of its own beside the inspector: a fit's padding already keeps what it shows off the panel. */
 const FLUSH = { left: 0, top: 0, right: 0, bottom: 0, gap: 0 }
+/**
+ * Screen px from the window's left edge that the tool rail takes, with the input ports hanging off the left side of a
+ * card beside it (canvas2d.css `.rail`, `.port2d`): what a fit shows starts right of it, so the rail covers no port.
+ */
+const RAIL_CLEAR = 96
 
 /**
  * Whether the camera moved far enough from `from` to `to` to be a different place: by half the window or more, or
@@ -175,7 +180,10 @@ export class Navigation {
     // such as the room above a narrow window's inspector sheet, would leave what it shows a speck.
     const fitted = (area: Rect): Camera => {
       const camera = fit(rect, area, Math.max(0, Math.min(o.pad ?? PAD, area.w / 4, area.h / 4)), o.maxZoom ?? 1)
-      return { ...camera, x: camera.x + area.x, y: camera.y + area.y }
+      const placed = { ...camera, x: camera.x + area.x, y: camera.y + area.y }
+      // Padding that the room cut short leaves what is shown under the rail: it is shown right of the rail instead.
+      const railed = !o.whole && area.x < RAIL_CLEAR && rect.x * placed.z + placed.x < RAIL_CLEAR && area.w > RAIL_CLEAR - area.x
+      return railed ? fitted({ ...area, x: RAIL_CLEAR, w: area.w - (RAIL_CLEAR - area.x) }) : placed
     }
     // The corner steps left of the inspector with it (canvas2d.css), so it stands at the foot of the room's right edge;
     // a narrow window's inspector is a sheet the room ends above, which the corner is under.

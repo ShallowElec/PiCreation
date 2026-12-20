@@ -35,6 +35,9 @@ test('cancelling a queued picture leaves the running one going', async () => {
     await openQueue(window)
     await expect(line(window, '海边的小屋')).toContainText('排队中')
     await line(window, '海边的小屋').getByRole('button', { name: '取消' }).click()
+    // Its row keeps its place while the pointer is over the queue, so the next one does not move under it.
+    await expect(line(window, '海边的小屋')).toContainText('已结束')
+    await window.mouse.move(8, 8)
     await expect(line(window, '海边的小屋')).toHaveCount(0)
     await expect(line(window, '雾中灯塔').getByRole('progressbar')).toBeVisible()
     // The cancelled picture is not made yet: its card offers to make it again.
@@ -82,7 +85,10 @@ test('cancelling the running picture stops it', async () => {
 
     await openQueue(window)
     await line(window, '雾中灯塔').getByRole('button', { name: '取消' }).click()
-    // A running picture leaves the queue only once the backend has stopped and answered; the emptied queue closes.
+    // A running picture's run ends once the backend has stopped and answered; its row stays in its place while the
+    // pointer is over the queue, and the emptied queue closes once the pointer leaves.
+    await expect(line(window, '雾中灯塔')).toContainText('已结束')
+    await window.mouse.move(8, 8)
     await expect(line(window, '雾中灯塔')).toHaveCount(0)
     await expect(window.locator('.queue-head')).toHaveCount(0)
     await expect(runButton(window, '雾中灯塔')).toHaveText(/^生成/)
@@ -145,7 +151,7 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
   }
 })
 
-test('after a restart the queue’s head keeps 继续全部 and 全部取消 together at its end, and stays put as a held run goes on', async () => {
+test('after a restart the queue’s head keeps 继续全部 and 全部取消 together at its end, and it and the held run’s row stay put as that run goes on', async () => {
   const home = newHome()
   const first = await launch(home, SLOW)
   try {
@@ -172,10 +178,14 @@ test('after a restart the queue’s head keeps 继续全部 and 全部取消 tog
       together: c.x - (r.x + r.width) < 24,
     }).toEqual({ titleAtStart: true, cancelAtEnd: true, together: true })
 
-    await line(window, '海边的小屋').getByRole('button', { name: '继续' }).click()
-    await expect(line(window, '海边的小屋').getByRole('progressbar')).toBeVisible()
-    const after = await head.boundingBox()
-    expect(Math.abs((after?.y ?? 0) - h.y)).toBeLessThan(1)
+    const held = line(window, '海边的小屋')
+    const waited = await held.boundingBox()
+    await held.getByRole('button', { name: '继续' }).click()
+    await expect(held.getByRole('progressbar')).toBeVisible()
+    // Its row gains its meter under the pointer and grows by nothing, so no row under it moves.
+    const [after, going] = await Promise.all([head.boundingBox(), held.boundingBox()])
+    if (!waited || !after || !going) throw new Error('the queue is not laid out')
+    expect({ head: Math.abs(after.y - h.y) < 1, row: Math.abs(going.height - waited.height) < 1 }).toEqual({ head: true, row: true })
   } finally {
     await app.close()
   }

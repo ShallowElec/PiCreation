@@ -385,12 +385,6 @@ export function readImage(node: NodeRecord | undefined): ImageParams | null {
 
 export const currentResult = (p: ImageParams): Result | undefined => p.results[p.current]
 
-/**
- * What the undo history names a removal of a picture's results (`image.removeResults`) by: the page's 撤销 on its notice
- * checks with it that the person's newest step is still that removal.
- */
-export const RESULTS_REMOVED = '删除结果'
-
 /** What a result or an edit step's output is: a picture unless it says otherwise. */
 export const kindOf = (r: Result | Output): MediaKind => ('kind' in r && r.kind) || 'image'
 

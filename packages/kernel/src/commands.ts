@@ -2,7 +2,7 @@
 import { CommandError, defineCommand, equal, removeAt, type Transaction } from '@picreation/core'
 import { z } from 'zod'
 import { readFrame } from './shared/frame'
-import { PROMPT, readImage, RESULTS_REMOVED, storedTextMode } from './shared/image'
+import { PROMPT, readImage, storedTextMode } from './shared/image'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 
 /**
@@ -156,7 +156,7 @@ const setCurrent = defineCommand({
  */
 const removeResults = defineCommand({
   id: 'image.removeResults',
-  title: RESULTS_REMOVED,
+  title: '删除结果',
   effect: 'destructive',
   args: z.strictObject({ id: z.string(), assets: z.array(z.string()).min(1) }),
   run(tx, { id, assets }) {

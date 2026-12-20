@@ -538,6 +538,59 @@ describe('CommandBus', () => {
     expect(bus.document).toEqual(emptyDocument())
   })
 
+  /**
+   * The person edits a picture's prompt (revision 3) and then removes one of its results (4); a run lands its result in
+   * the field the removal wrote (5), so the removal has nothing left to take back.
+   */
+  function overwritten() {
+    const { bus, run, create } = setup()
+    const a = create()
+    run('node.setParams', { id: a, params: { results: ['old', 'kept'] } }, { actor: 'system' })
+    run('node.setParams', { id: a, params: { prompt: 'fox' } })
+    run('node.setParams', { id: a, params: { results: ['kept'] } })
+    run('node.setParams', { id: a, params: { results: ['kept', 'new'] } }, { actor: 'system' })
+    return { bus, a }
+  }
+
+  it('names as the step undo takes back the one it would take, not a newer one with nothing left to take back', () => {
+    const { bus, run, create } = setup()
+    const a = create()
+    run('node.setParams', { id: a, params: { prompt: 'fox' } })
+    run('node.setParams', { id: a, params: { prompt: 'cat' } }, { actor: 'system' })
+    expect([bus.undoLabel, bus.undoRevOf(undefined)]).toEqual(['添加节点', 1])
+  })
+
+  it('names no step to redo when the undone one has nothing left to bring back', () => {
+    const { bus, run, create } = setup()
+    const a = create()
+    run('node.setParams', { id: a, params: { prompt: 'fox' } })
+    bus.undo({ actor: 'user' })
+    run('node.setParams', { id: a, params: { prompt: 'cat' } }, { actor: 'system' })
+    expect(bus.redoLabel).toBeUndefined()
+  })
+
+  it('refuses an undo naming a step with nothing left to take back, and leaves the older step to undo', () => {
+    const { bus, a } = overwritten()
+    expect(bus.undo({ actor: 'user', baseRev: 5, step: 4 })).toMatchObject({ ok: false, code: 'other_step', rev: 5 })
+    expect(bus.document.nodes[a]?.params).toEqual({ results: ['kept', 'new'], prompt: 'fox' })
+    expect(bus.undo({ actor: 'user', baseRev: 5, step: 3 })).toMatchObject({ ok: true, rev: 6 })
+    expect(bus.document.nodes[a]?.params).toEqual({ results: ['kept', 'new'] })
+  })
+
+  it('refuses an undo naming a step that dropping a newer one with nothing left to take back leaves with nothing left too', () => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    const a = create()
+    run('node.setParams', { id: a, params: { prompt: 'a' } }, { actor: 'system' })
+    run('node.setParams', { id: a, params: { prompt: 'b' } }, agent)
+    // The person puts back the prompt the turn changed, which the turn's step, once dropped, no longer counts as changed.
+    run('node.setParams', { id: a, params: { prompt: 'a' } })
+    run('node.setParams', { id: a, params: { steps: 20 } }, agent)
+    run('node.setParams', { id: a, params: { steps: 30 } }, { actor: 'system' })
+    expect(bus.undo({ actor: 'user', baseRev: 6, step: 4 })).toMatchObject({ ok: false, code: 'other_step' })
+    expect(bus.document.nodes[a]).toBeDefined()
+  })
+
   it('refuses an undo based on an older revision', () => {
     const { bus, create } = setup()
     create()

@@ -22,15 +22,16 @@ import {
   type SetStateAction,
 } from 'react'
 import * as act from '../../actions'
-import { api } from '../../bridge'
 import { motionOff } from '../../motion'
 import { isNarrow, isSheet } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
 import { snippetDifference } from '../differences'
 import {
+  applyStep,
   editable,
   editShown,
+  insertStep,
   masking,
   moveStep,
   newStep,
@@ -203,7 +204,7 @@ export function useEditMode(m: EditMode) {
   const actions: NodeActions = useMemo(
     () => ({
       run: (id) => void act.run(store, [id]),
-      cancel: (id) => void api.cancel(id),
+      cancel: (id) => act.stopRun(store, id),
       fix: (id, index) => void act.applyFix(id, index),
     }),
     [store],
@@ -241,8 +242,9 @@ export function useEditMode(m: EditMode) {
       // own 编辑 does: that step is what there is to fix.
       const links = chain(currentResult(item.p)?.asset ?? null, item.p.steps, item.p.outputs)
       const step = asked ?? failedStep(links, store.state.runs.get(id))?.step ?? null
-      // The picture as the editor shows it at `step`, whose shape its steps may have changed.
-      const shown = editShown(item.p, { step, held: false, inHand: false }, steps, item.rect)?.rect ?? item.rect
+      // The picture as the editor shows it at `step`, whose shape its steps may have changed. With no tool in hand it
+      // shows no tool's input, which is all the step checks decide, so none are read.
+      const shown = editShown(item.p, { step, held: false, inHand: false }, steps, new Map(), item.rect)?.rect ?? item.rect
       const target = fitInto(shown, editArea(view.viewport))
       // A step chosen along with this, as the add panel's new step is, reshapes the picture before the framing below
       // first looks: it sees the change and frames the picture again, where it had taken that shape for the one framed.
@@ -297,6 +299,11 @@ export function useEditMode(m: EditMode) {
     },
     [store, editingRef, chooseStep],
   )
+  /** Runs the edited picture's steps up to the chosen one, as Enter asks: what its 运行到这一步 does. */
+  const applyChosen = useCallback(() => {
+    const e = editingRef.current
+    if (e?.step) void applyStep(store, e.node, e.step).catch(act.failed)
+  }, [store, editingRef])
   /** Moves the chosen step one place earlier (-1) or later (1) on the timeline. */
   const moveChosen = useCallback(
     (by: -1 | 1) => {
@@ -332,7 +339,7 @@ export function useEditMode(m: EditMode) {
     }
     if ('add' in to) {
       const created = newStep(to.add)
-      void act.setSteps(store, e.node, [...p.steps, created])
+      void act.setSteps(store, e.node, insertStep(p.steps, e.step, created))
       chooseStep(created.id)
     } else chooseStep(to.choose)
     if (asked.tool === 'brush' || asked.tool === 'lasso' || asked.tool === 'object') {
@@ -577,6 +584,7 @@ export function useEditMode(m: EditMode) {
     exitEdit,
     chooseStep,
     chooseStepBy,
+    applyChosen,
     holdCompare,
     moveChosen,
     drawFrom,

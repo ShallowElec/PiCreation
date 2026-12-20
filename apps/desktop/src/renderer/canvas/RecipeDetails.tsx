@@ -177,6 +177,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       {taken.steps && (
         <Field label="步数">
           <Slider
+            name="步数"
             value={recipe.steps}
             min={limits?.steps?.min ?? 1}
             max={limits?.steps?.max ?? 60}
@@ -187,12 +188,12 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       )}
       {taken.cfg && (
         <Field label="CFG">
-          <Slider value={recipe.cfg} min={0} max={12} step={0.5} format={fixed(1)} onCommit={(cfg) => set({ cfg })} />
+          <Slider name="CFG" value={recipe.cfg} min={0} max={12} step={0.5} format={fixed(1)} onCommit={(cfg) => set({ cfg })} />
         </Field>
       )}
       {taken.sampler && (
         <Field label="偏移">
-          <Slider value={recipe.shift} min={1} max={12} step={0.5} format={fixed(1)} onCommit={(shift) => set({ shift })} />
+          <Slider name="偏移" value={recipe.shift} min={1} max={12} step={0.5} format={fixed(1)} onCommit={(shift) => set({ shift })} />
         </Field>
       )}
     </>,
@@ -204,6 +205,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
             {loraName(offers, lora.id)}
           </span>
           <Slider
+            name={`${loraName(offers, lora.id)} 权重`}
             value={lora.strength}
             min={0}
             max={1.5}
@@ -287,7 +289,15 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
             </div>
             {role === 'init' && (
               <Field label="重绘幅度">
-                <Slider value={recipe.strength} min={0} max={1} step={0.05} format={fixed(2)} onCommit={(strength) => set({ strength })} />
+                <Slider
+                  name="重绘幅度"
+                  value={recipe.strength}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  format={fixed(2)}
+                  onCommit={(strength) => set({ strength })}
+                />
               </Field>
             )}
             {role === 'control' && (
@@ -374,6 +384,7 @@ function ControlFields({
       </Field>
       <Field label="构图权重">
         <Slider
+          name="构图权重"
           value={recipe.control.strength}
           min={0}
           max={2}
@@ -384,6 +395,7 @@ function ControlFields({
       </Field>
       <Field label="介入时机">
         <Slider
+          name="介入时机"
           value={recipe.control.start}
           min={0}
           max={1}
@@ -394,6 +406,7 @@ function ControlFields({
       </Field>
       <Field label="终止时机">
         <Slider
+          name="终止时机"
           value={recipe.control.end}
           min={0}
           max={1}

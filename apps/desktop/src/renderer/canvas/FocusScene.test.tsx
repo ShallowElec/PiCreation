@@ -5,6 +5,8 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import * as toasts from '../toast'
+import { ASK_TO_EDIT } from '../ui/labels'
 import type { FocusChoice } from './focus'
 import type { CardActions } from './CardControls'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView, type FocusView } from './FocusScene'
@@ -89,7 +91,7 @@ it('a focus view left and opened again opens on the picture, with no card chosen
   expect(shown().choice).toBeNull()
 })
 
-it.each([
+it.each<[string, FocusChoice, object[], string[][], boolean?, string[]?]>([
   [
     'an older result chosen makes it the current one',
     { group: 1, card: 2 },
@@ -97,18 +99,49 @@ it.each([
     [],
   ],
   ['a step chosen opens it in the editor', { group: 2, card: 1 }, [], [['p', 's2']]],
-])('in a focus view, Enter on %s', async (_, choice, commands, edited) => {
+  ['a step chosen, on a page that may only look, says to ask the owner', { group: 2, card: 1 }, [], [], false, [ASK_TO_EDIT]],
+])('in a focus view, Enter on %s', async (_, choice, commands, edited, mayEdit = true, said = []) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const notices = vi.spyOn(toasts, 'toast')
   const { store, shown } = await focused(docOf(4, 3, ['s1', 's2']), choice)
   const edit = vi.fn()
   const { handlers } = keyHandlers({
     store,
     scene: {},
-    focus: focusKeysOf(shown(), { mayEdit: true, edit }),
+    focus: focusKeysOf(shown(), { mayEdit, edit, open: undefined }),
   } as unknown as Parameters<typeof keyHandlers>[0])
   handlers.focusUse({ preventDefault: () => undefined } as unknown as KeyboardEvent)
-  expect({ commands: execute.mock.calls.map(([sent]) => sent), edited: edit.mock.calls }).toEqual({ commands, edited })
+  expect({
+    commands: execute.mock.calls.map(([sent]) => sent),
+    edited: edit.mock.calls,
+    said: notices.mock.calls.map(([text]) => text),
+  }).toEqual({ commands, edited, said })
 })
+
+it.each<[string, string, ProjectDocument, FocusChoice | null, number, string[], boolean?]>([
+  ['2 chooses 历史’s first card', 'Digit2', docOf(3, 2), { group: 1, card: 0 }, 0, []],
+  ['3 on an empty 编辑 opens the editor, as its button does', 'Digit3', docOf(1, 0), null, 1, []],
+  ['2 on an empty 历史 says why, as its button’s tip does', 'Digit2', docOf(1, 0), null, 0, ['暂无历史：再生成一次']],
+  ['3 on an empty 编辑, on a page that may only look, says to ask the owner', 'Digit3', docOf(1, 0), null, 0, [ASK_TO_EDIT], false],
+])(
+  'in a focus view, the key on a group’s button does what the button does: %s',
+  async (_, code, doc, chosen, opened, said, mayEdit = true) => {
+    const notices = vi.spyOn(toasts, 'toast')
+    const { store, shown, settle } = await focused(doc)
+    const open = vi.fn()
+    const { handlers } = keyHandlers({
+      store,
+      scene: {},
+      focus: focusKeysOf(shown(), { mayEdit, edit: vi.fn(), open }),
+    } as unknown as Parameters<typeof keyHandlers>[0])
+    await settle(() => handlers.layer({ code, preventDefault: () => undefined } as unknown as KeyboardEvent))
+    expect({ chosen: shown().choice, opened: open.mock.calls.length, said: notices.mock.calls.map(([text]) => text) }).toEqual({
+      chosen,
+      opened,
+      said,
+    })
+  },
+)
 
 it('a card chosen in a focus view gives way to the picture as a run asks for the picture’s prompt', async () => {
   const { store, shown, settle } = await focused(docOf(4, 3), { group: 1, card: 0 })
@@ -213,6 +246,20 @@ it('in a focus view with nothing around the picture, 编辑 opens the editor as 
     opened: 1,
     greyed: 'true',
     tip: '暂无输入：把别的图连进来',
+  })
+})
+
+it('in a focus view on a page that may only look, an empty 编辑 is greyed as 仅查看, says to ask the owner and opens nothing', async () => {
+  const { store, shown } = await focused(docOf(1, 0))
+  store.set({ principal: { ...store.state.principal, scopes: ['view'] } })
+  const edit = vi.fn()
+  const page = mount(<FocusBar store={store} focus={shown()} edit={edit} />)
+  const button = page.tagged('button').find((b) => b['data-tip'] === ASK_TO_EDIT)
+  await page.click('3编辑仅查看')
+  expect({ greyed: button?.['aria-disabled'], badge: page.text().includes('编辑仅查看'), opened: edit.mock.calls.length }).toEqual({
+    greyed: 'true',
+    badge: true,
+    opened: 0,
   })
 })
 

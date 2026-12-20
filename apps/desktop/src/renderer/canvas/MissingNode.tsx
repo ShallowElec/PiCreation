@@ -60,7 +60,7 @@ export function MissingWhy({ id, view, store }: { id: string; view: NodeTypeView
       <span>{say(view)}</span>
       <span className="missing-actions">
         {(view.kind === 'missing' || view.kind === 'off') && <PluginOffer store={store} plugin={view.plugin} />}
-        <button className="link" onClick={() => void act.remove([id])}>
+        <button className="link" onClick={() => void act.removeCards(store, [id])}>
           删除
         </button>
       </span>

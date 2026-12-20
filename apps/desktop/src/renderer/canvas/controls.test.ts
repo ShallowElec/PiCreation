@@ -7,7 +7,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { Chip as Tag } from '../ui/labels'
-import { besideBar, Chip, Choice, MenuAction, MenuItem, offRun } from './controls'
+import { besideBar, Chip, Choice, MenuAction, MenuItem, NumberField, offRun, Slider } from './controls'
 import { ModelMenu, recipeRows } from './ModelPicker'
 import { CompareMenu } from './RecipeBar'
 
@@ -314,4 +314,208 @@ it('of a menu’s choices, the picked one shows ✓ in a column the others keep 
     check: true,
     same: row(false),
   })
+})
+
+it.each([
+  ['sends a number typed in with Enter, which stays in the field', '28', 'Enter', 28],
+  ['keeps a number typed past the slider’s end at its end', '99', 'Enter', 60],
+  ['puts a number typed between steps on the nearest one', '7.3', 'Enter', 7],
+  ['moves it a step with ↑', null, 'ArrowUp', 21],
+])('a slider’s value %s', async (_, typed, key, sent) => {
+  const commit = vi.fn()
+  const page = mount(createElement(Slider, { name: '步数', value: 20, min: 1, max: 60, step: 1, onCommit: commit }))
+  if (typed !== null) await page.type('步数数值', typed)
+  const kept = await page.press('步数数值', key)
+  expect({ sent: commit.mock.calls, kept }).toEqual({ sent: [[sent]], kept: true })
+})
+
+/** Turns the wheel over the slider value read out as `name`, as `turns` say; counts the turns kept from scrolling the panel. */
+async function turnWheel(page: ReturnType<typeof mount>, name: string, turns: { deltaY: number; deltaMode: number }[]) {
+  let held = 0
+  for (const turn of turns) await page.fire('wheel', name, { ...turn, preventDefault: () => held++ })
+  return held
+}
+
+const swipe = Array.from({ length: 30 }, () => ({ deltaY: -10, deltaMode: 0 }))
+const notches = (deltaY: number, deltaMode: number, n = 3) => Array.from({ length: n }, () => ({ deltaY, deltaMode }))
+
+it.each([
+  ['a trackpad’s swipe, in many small turns', swipe],
+  ['a mouse wheel’s notches, in px', notches(-100, 0)],
+  ['a mouse wheel’s notches, in lines', notches(-3, 1)],
+])('a slider’s value moves at once by how far the wheel turns, and is sent once the wheel rests: %s', async (_, turns) => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(createElement(Slider, { name: '步数', value: 20, min: 1, max: 60, step: 1, onCommit: commit }))
+  await page.fire('focusin', '步数数值')
+  await turnWheel(page, '步数数值', turns)
+  const turning = { shown: page.valueOf('步数数值'), sent: commit.mock.calls.length }
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ turning, sent: commit.mock.calls }).toEqual({ turning: { shown: '23', sent: 0 }, sent: [[23]] })
+})
+
+it('each turn of the wheel moves a slider’s value a step at least, as a slow notch on macOS turns it about 4 px', async () => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(createElement(Slider, { name: '步数', value: 20, min: 1, max: 60, step: 1, onCommit: commit }))
+  await page.fire('focusin', '步数数值')
+  for (const notch of notches(-4.000244140625, 0)) {
+    await turnWheel(page, '步数数值', [notch])
+    await page.settle(() => vi.advanceTimersByTime(200))
+  }
+  vi.useRealTimers()
+  expect(commit.mock.calls).toEqual([[21], [22], [23]])
+})
+
+it('a slider’s value moved a step by a short turn of the wheel moves no further for a hand’s small back-and-forth in that turn', async () => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(createElement(Slider, { name: '步数', value: 20, min: 1, max: 60, step: 1, onCommit: commit }))
+  await page.fire('focusin', '步数数值')
+  await turnWheel(
+    page,
+    '步数数值',
+    [-4, 3, -2, 5, -3, 4].map((deltaY) => ({ deltaY, deltaMode: 0 })),
+  )
+  const shown = page.valueOf('步数数值')
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ shown, sent: commit.mock.calls }).toEqual({ shown: '21', sent: [[21]] })
+})
+
+it('a slider’s value turned past its end comes back as soon as the wheel turns back', async () => {
+  const page = mount(createElement(Slider, { name: '步数', value: 58, min: 1, max: 60, step: 1, onCommit: vi.fn() }))
+  await page.fire('focusin', '步数数值')
+  await turnWheel(page, '步数数值', [...notches(-100, 0, 5), { deltaY: 100, deltaMode: 0 }])
+  expect(page.valueOf('步数数值')).toBe('59')
+})
+
+it('once Enter has sent a slider’s value, the wheel over it scrolls the panel until the value is clicked', async () => {
+  const page = mount(createElement(Slider, { name: '步数', value: 20, min: 1, max: 60, step: 1, onCommit: vi.fn() }))
+  await page.fire('focusin', '步数数值')
+  await page.type('步数数值', '28')
+  await page.press('步数数值', 'Enter')
+  const sent = { held: await turnWheel(page, '步数数值', notches(-100, 0, 1)), shown: page.valueOf('步数数值') }
+  await page.fire('pointerdown', '步数数值')
+  const clicked = { held: await turnWheel(page, '步数数值', notches(-100, 0, 1)), shown: page.valueOf('步数数值') }
+  expect({ sent, clicked }).toEqual({ sent: { held: 0, shown: '28' }, clicked: { held: 1, shown: '29' } })
+})
+
+it.each([
+  ['↑', 'ArrowUp', '1048'],
+  ['↓', 'ArrowDown', '1000'],
+])('a whole number’s field moves by its step with each %s, and sends what it comes to once, when the key rests', async (_, key, to) => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(createElement(NumberField, { name: '宽', value: 1024, min: 64, max: 2048, step: 8, onCommit: commit }))
+  const kept = []
+  for (let i = 0; i < 3; i++) {
+    kept.push(await page.press('宽', key))
+    await page.fire('keyup', '宽', { key })
+  }
+  const pressed = { shown: page.valueOf('宽'), sent: commit.mock.calls.length }
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ kept, pressed, sent: commit.mock.calls }).toEqual({
+    kept: [true, true, true],
+    pressed: { shown: to, sent: 0 },
+    sent: [[Number(to)]],
+  })
+})
+
+it.each([
+  ['↑ from a value off its steps goes up to the next step', 1023, 2048, 'ArrowUp', '1024', [[1024]]],
+  ['↓ from a value off its steps goes down to the next step', 1023, 2048, 'ArrowDown', '1016', [[1016]]],
+  ['↑ at its highest step stays there, short of a most that is off its steps', 2040, 2047, 'ArrowUp', '2040', []],
+])('a whole number’s field on steps of 8: %s, which it shows and sends', async (_, value, max, key, shown, sent) => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(createElement(NumberField, { name: '宽', value, min: 64, max, step: 8, onCommit: commit }))
+  await page.press('宽', key)
+  await page.fire('keyup', '宽', { key })
+  const pressed = page.valueOf('宽')
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ pressed, sent: commit.mock.calls }).toEqual({ pressed: shown, sent })
+})
+
+/** The field 宽 for a whole number of 64–2048 on steps of 8, showing `value`, which sends to `commit`. */
+const widthField = (value: number, commit: (v: number) => void) =>
+  createElement(NumberField, { name: '宽', value, min: 64, max: 2048, step: 8, onCommit: commit })
+
+/** Presses ↑ in the field 宽 and lets it go. */
+async function up(page: ReturnType<typeof mount>) {
+  await page.press('宽', 'ArrowUp')
+  await page.fire('keyup', '宽', { key: 'ArrowUp' })
+}
+
+it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, string]>([
+  [
+    '↑ pressed twice',
+    async (page) => {
+      await up(page)
+      await up(page)
+    },
+    '1048',
+  ],
+  ['a number typed', (page) => page.type('宽', '1200'), '1200'],
+])('a whole number’s field keeps %s after it sent a value, as that value comes back, and sends it', async (_, enter, to) => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(widthField(1024, commit))
+  await up(page)
+  await page.settle(() => vi.advanceTimersByTime(200))
+  await enter(page)
+  page.show(widthField(1032, commit))
+  const shown = page.valueOf('宽')
+  await page.press('宽', 'Enter')
+  vi.useRealTimers()
+  expect({ shown, sent: commit.mock.calls }).toEqual({ shown: to, sent: [[1032], [Number(to)]] })
+})
+
+it('a whole number’s field keeps the value ↑ moved it to while another value comes in, and sends it once the key rests', async () => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(widthField(1024, commit))
+  await up(page)
+  page.show(widthField(1100, commit))
+  const shown = page.valueOf('宽')
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ shown, sent: commit.mock.calls }).toEqual({ shown: '1032', sent: [[1032]] })
+})
+
+it('a whole number’s field sends what is typed after ↑, not where ↑ moved it', async () => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(widthField(1024, commit))
+  await up(page)
+  await page.type('宽', '1200')
+  await page.press('宽', 'Enter')
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect(commit.mock.calls).toEqual([[1200]])
+})
+
+it('a whole number’s field off its steps, as a size another app made, is left as it is when it goes without a change', async () => {
+  const commit = vi.fn()
+  const page = mount(createElement(NumberField, { name: '宽', value: 1023, min: 64, max: 2048, step: 8, onCommit: commit }))
+  await page.press('宽', 'Enter')
+  page.show(createElement('p'))
+  expect(commit.mock.calls).toEqual([])
+})
+
+it.each([
+  ['a number', '10'],
+  ['the number with its sign', '10%'],
+])('a percent slider’s value takes %s typed as it reads, in percent', async (_, typed) => {
+  const commit = vi.fn()
+  const percent = (v: number) => `${Math.round(v * 100)}%`
+  const page = mount(
+    createElement(Slider, { name: '强度', value: 0.25, min: 0, max: 1, step: 0.01, format: percent, scale: 100, onCommit: commit }),
+  )
+  await page.type('强度数值', typed)
+  await page.press('强度数值', 'Enter')
+  expect(commit.mock.calls).toEqual([[0.1]])
 })

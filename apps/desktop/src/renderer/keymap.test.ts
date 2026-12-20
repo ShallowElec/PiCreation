@@ -70,7 +70,14 @@ describe('matchKey', () => {
     ['Delete', press('Delete'), on('canvas', 'selection'), 'remove'],
     ['Backspace', press('Backspace'), on('canvas', 'selection'), 'remove'],
     ['L', press('l'), on('canvas', 'selection'), 'like'],
-    ['Shift+L', press('L', { shiftKey: true }), on('canvas', 'selection'), 'onlyLiked'],
+    ['F, which shows only the liked pictures, as in review', press('f'), on('canvas', 'selection'), 'onlyLiked'],
+    ['Shift+G on a selection, which opens its grid of settings', press('G', { shiftKey: true }), on('canvas', 'selection'), 'sweep'],
+    [
+      'Enter while editing, which applies the chosen step rather than open focus over it',
+      press('Enter'),
+      on('canvas', 'selection', 'edit'),
+      'applyStep',
+    ],
     ['C', press('c'), on('canvas', 'selection'), 'compare'],
     ['R', press('r'), on('canvas', 'selection'), 'review'],
     ['L in review, which likes the result shown', press('l'), on('review'), 'reviewLike'],
@@ -119,7 +126,6 @@ describe('matchKey', () => {
 
   it.each([
     ['Delete, which would delete it', press('Delete')],
-    ['Enter, which would open focus over it', press('Enter')],
     ['R', press('r')],
     ['Mod+D', press('d', MOD)],
     ['Shift+T', press('T', { shiftKey: true })],

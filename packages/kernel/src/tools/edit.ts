@@ -102,6 +102,7 @@ function refusal(outcome: Extract<Outcome, { ok: false }>): KernelError {
     case 'unknown_command':
     case 'nothing_to_undo':
     case 'nothing_to_redo':
+    case 'other_step':
       throw new Error(`${outcome.code}: ${outcome.message}`)
   }
 }

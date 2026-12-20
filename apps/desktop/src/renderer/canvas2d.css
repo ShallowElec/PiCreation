@@ -1636,6 +1636,32 @@ body,
   text-align: center;
 }
 
+/*
+ * How to move round the canvas, once (canvas/NavHint.tsx): said quietly along the top, as the notices there are, in the
+ * band the selection's toolbar keeps out of (TOOLBAR_EDGE), clear of the agent's line and the toasts along the bottom.
+ * Under the bars there, which a long project name in a small window brings to the middle. Only its button takes the
+ * pointer, so the canvas under it still takes the wheel and the drags the hint is about.
+ */
+.cluster.nav-hint {
+  top: 12px;
+  left: 50%;
+  z-index: 9;
+  height: 36px;
+  margin: 0;
+  padding: 0 6px 0 14px;
+  gap: 10px;
+  transform: translateX(-50%);
+  color: var(--sr-t2);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.nav-hint .chip {
+  border-radius: 999px;
+  pointer-events: auto;
+}
+
 /* Picking what feeds a port: what to do, along the top of the canvas, with the way out. */
 .pick-banner {
   position: absolute;

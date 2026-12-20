@@ -127,6 +127,8 @@ class FakeNode {
   focus = () => {
     keyboard.focused = this
   }
+  // Nor is any text selected: a field that selects what it holds as it gets the keys, as a slider's value does, does not.
+  select = () => undefined
   getContext = () => new Proxy({}, { get: () => () => undefined })
   toBlob(done: (blob: Blob) => void) {
     done(new Blob([], { type: 'image/png' }))
@@ -228,6 +230,8 @@ export function mount(first: ReactNode) {
       Object.assign(found, { value: text })
       props.onChange({ type: 'change', target: found, currentTarget: found })
     })
+  /** What the field read out by `name`, or else the one with `name` as its hint, shows, as the page last set it. */
+  const valueOf = (name: string) => String((field(name).found as { value?: unknown }).value ?? '')
   /**
    * Presses `key` in the field read out by `name`, or else the one with `name` as its hint, as `type` types: to its
    * handler. Resolves to whether the handler kept the key from its browser default, such as typing a new line.
@@ -271,5 +275,5 @@ export function mount(first: ReactNode) {
   /** The attributes of each element brought into view so far, and how often it was. */
   const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
-  return { show, said, links, tagged, headings, styleOf, text, click, fire, type, press, key, tell, settle, scrolled }
+  return { show, said, links, tagged, headings, styleOf, text, click, fire, type, valueOf, press, key, tell, settle, scrolled }
 }

@@ -39,9 +39,10 @@ export const documentCalls = {
   execute: call('view', request).returns<Outcome | Declined>(),
   /**
    * Takes back the newest step, the owner's of anyone, anyone else's only of their own; when that is a turn whose undo
-   * deletes what the person edited since, it asks them first.
+   * deletes what the person edited since, it asks them first. With `step`, the revision the step the page means last
+   * wrote at (`History.undoRev`), it is refused as `other_step` when it would take back another.
    */
-  undo: call('edit', baseRev).returns<UndoOutcome>(),
+  undo: call('edit', baseRev, z.strictObject({ step: z.int().positive() }).optional()).returns<UndoOutcome>(),
   /** Brings back the newest undone step, of anyone for the owner and only one's own for anyone else, as `undo` takes them. */
   redo: call('edit', baseRev).returns<Outcome>(),
   /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */
@@ -62,9 +63,11 @@ export const documentCalls = {
   continueRuns: call('run', nodeIds).returns(),
   /**
    * Runs a picture's edit steps that are out of date, in order, up to the step id given or all of them, as one run of
-   * that picture; `cancel` stops it. It asks past the budget as `run` does.
+   * that picture; `cancel` stops it. It asks past the budget as `run` does. With `free`, as an instant run of a step that
+   * takes a moment sends it, it spends nothing and asks nothing: it runs none of the steps once one of them calls an
+   * engine or costs anything.
    */
-  runSteps: call('run', nodeId, z.string().optional()).returns(),
+  runSteps: call('run', nodeId, z.string().optional(), z.strictObject({ free: z.literal(true) }).optional()).returns(),
   /**
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
    * take and what it would cost.

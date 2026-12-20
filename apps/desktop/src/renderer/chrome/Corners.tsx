@@ -558,15 +558,17 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
   const going = list.filter((r) => r.state !== 'failed')
   const server = useStore(store, (s) => s.server)
   const principal = useStore(store, (s) => s.principal)
-  const held = going.filter((r) => mayContinue({ doc, server, principal }, r))
+  const paused = going.filter((r) => mayContinue({ doc, server, principal }, r))
   // Rows that tell what became of a run the app was closed on, each cleared by its ×, all of them at once here.
   const interrupted = list.filter((r) => r.state === 'failed' && r.interrupted)
-  // A queue that empties while it shows has nothing left to show, so it closes; one opened empty says it is.
+  const { rows, held, hold } = useSteadyRows(list, (id) => readImage(doc.nodes[id])?.name)
+  // A queue that empties while it shows has nothing left to show, so it closes, once the pointer has left its rows,
+  // where a click would otherwise land on the canvas behind; one opened empty says it is.
   const had = useRef(list.length > 0)
   useEffect(() => {
     if (list.length > 0) had.current = true
-    else if (had.current) close()
-  }, [list.length, close])
+    else if (had.current && !held) close()
+  }, [list.length, held, close])
   return (
     // Its top stays where it opened: grown or shrunk from the foot it opens level with, the head would move under the
     // pointer as rows come, go or gain a meter.
@@ -575,8 +577,8 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
         <h3>队列</h3>
         {mayRun && (
           <span className="queue-actions">
-            {held.length > 0 && (
-              <button className="link" onClick={() => void api.continueRuns(held.map((r) => r.node)).catch(act.failed)}>
+            {paused.length > 0 && (
+              <button className="link" onClick={() => void api.continueRuns(paused.map((r) => r.node)).catch(act.failed)}>
                 继续全部
               </button>
             )}
@@ -585,7 +587,7 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
                 清除已中断
               </button>
             )}
-            {(going.length > 1 || held.length > 0) && (
+            {(going.length > 1 || paused.length > 0) && (
               <button className="link" onClick={() => void act.cancelRuns(going)}>
                 全部取消
               </button>
@@ -593,10 +595,16 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
           </span>
         )}
       </div>
-      {list.length === 0 && <p className="quiet">队列为空</p>}
-      {list.map((r) => (
-        <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} mayContinue={held.some((h) => h.node === r.node)} show={show} />
-      ))}
+      {rows.length === 0 && <p className="quiet">队列为空</p>}
+      <div className="queue-rows" {...hold}>
+        {rows.map(({ run: r, ended, name }) =>
+          ended ? (
+            <EndedRow key={r.node} id={r.node} name={name} gone={!doc.nodes[r.node]} show={show} />
+          ) : (
+            <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} mayContinue={paused.some((h) => h.node === r.node)} show={show} />
+          ),
+        )}
+      </div>
       {list.length > 0 && (
         <p className="library-facts spent">
           <Stat label="进行中合计" mono>
@@ -610,6 +618,9 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
     </Flyout>
   )
 }
+
+/** What a queue row calls a picture with no name, as the canvas's other lists do. */
+const UNNAMED = '未命名'
 
 /**
  * One run in the queue: its picture, what it does, as its card says it (`phaseOf`), how many pictures it makes, what it
@@ -657,7 +668,7 @@ function QueueRow({
   return (
     <div className="run">
       <button className="link" onClick={() => show(r.node)}>
-        {p?.name ?? '?'}
+        {p?.name || UNNAMED}
       </button>
       <span className={bad ? 'run-state bad' : 'run-state quiet'}>
         {count !== undefined && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
@@ -691,7 +702,57 @@ function QueueRow({
           </icon.IconButton>
         </span>
       )}
-      {r.state === 'running' && !waiting(r) && <Meter value={r.progress} progress />}
+      {r.state === 'running' && !waiting(r) ? <Meter value={r.progress} progress /> : <span className="run-room" aria-hidden="true" />}
+    </div>
+  )
+}
+
+/**
+ * The queue's rows, or while the pointer is over them (`hold`), the rows as they stood when it came, in that order: a
+ * run that starts, fails or ends meanwhile keeps its row's place, an ended one as `ended`, with the name its picture had
+ * (`nameOf` then), as one whose picture was deleted has none now, and new ones join at the end, so the row under the
+ * pointer stays the one it was aimed at. Every row is as tall, its meter's line kept while it has none (QueueRow), so
+ * one that starts grows by nothing. `held` while the pointer is there.
+ */
+function useSteadyRows(list: readonly RunState[], nameOf: (id: string) => string | undefined) {
+  const [held, setHeld] = useState<readonly string[] | null>(null)
+  // Each run as last seen, with its picture's name then: only those of the rows that show or are held.
+  const last = useRef(new Map<string, { run: RunState; name: string | undefined }>())
+  for (const r of list) last.current.set(r.node, { run: r, name: nameOf(r.node) })
+  const joined = held && list.filter((r) => !held.includes(r.node))
+  if (held && joined?.length) setHeld([...held, ...joined.map((r) => r.node)])
+  const kept = new Set([...(held ?? []), ...list.map((r) => r.node)])
+  for (const node of last.current.keys()) if (!kept.has(node)) last.current.delete(node)
+  const now = new Map(list.map((r) => [r.node, r]))
+  const rows = held
+    ? held.flatMap((node) => {
+        const seen = last.current.get(node)
+        const run = now.get(node) ?? seen?.run
+        return run ? [{ run, ended: !now.has(node), name: seen?.name }] : []
+      })
+    : list.map((run) => ({ run, ended: false, name: nameOf(run.node) }))
+  const hold = { onPointerEnter: () => setHeld(list.map((r) => r.node)), onPointerLeave: () => setHeld(null) }
+  return { rows, held: held !== null, hold }
+}
+
+/**
+ * A run that ended while the pointer was over the queue, in its row's place until the pointer leaves: its picture, by
+ * the name `name` it had, and 已结束, with nothing to click where its actions were. The name shows the picture while it
+ * is there, and once it is `gone`, as deleted, is only words.
+ */
+function EndedRow({ id, name, gone, show }: { id: string; name: string | undefined; gone: boolean; show(id: string): void }) {
+  return (
+    <div className="run">
+      {gone ? (
+        <span className="run-gone">{name || UNNAMED}</span>
+      ) : (
+        <button className="link" onClick={() => show(id)}>
+          {name || UNNAMED}
+        </button>
+      )}
+      <span className="run-state quiet">已结束</span>
+      <span className="run-actions" />
+      <span className="run-room" aria-hidden="true" />
     </div>
   )
 }

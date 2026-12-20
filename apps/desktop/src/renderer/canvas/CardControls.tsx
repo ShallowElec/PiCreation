@@ -16,6 +16,7 @@ import {
   promptSource,
   readImage,
   runnableModels,
+  shownResult,
   stillOf,
   sumCosts,
   takes,
@@ -823,12 +824,18 @@ export function ControlRow({
   locked = false,
   runText,
   node,
+  stop,
 }: {
   store: Store
   edit: RecipeEdit
   recipe: Recipe
   w: number
   run?: ReactNode
+  /**
+   * What takes `run`'s place while the picture's run is under way or just stopped, never greyed with the rest: the stop
+   * stays where the run button was, so a click as the run ends lands on that button again, not on something else.
+   */
+  stop?: ReactNode
   /** `run` with its 缺 N 项 apart from it, for a bare row of two, which puts `lacks` in the first row. */
   apart?: { lacks: ReactNode; run: ReactNode } | undefined
   /** What `run` shows; without it, the longest word a run button says of the recipe. */
@@ -936,7 +943,7 @@ export function ControlRow({
         </>,
       )}
       {gear}
-      {lock(room.apart ? apart?.run : run)}
+      {stop ?? lock(room.apart ? apart?.run : run)}
     </div>
   )
   if (one) return row
@@ -970,6 +977,7 @@ export function SoloControls({
   needing,
   select,
   locked,
+  stop,
 }: {
   store: Store
   id: string
@@ -984,6 +992,8 @@ export function SoloControls({
   needing: readonly [boolean, (open: boolean) => void]
   select(id: string): void
   locked: boolean
+  /** The run's stop while it is under way, in the run button's place (ControlRow). */
+  stop?: ReactNode
 }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
@@ -1015,6 +1025,7 @@ export function SoloControls({
       choosing={choosing}
       settings={<PanelButton store={store} id={id} solo select={select} />}
       locked={locked}
+      stop={stop}
     />
   )
 }
@@ -1447,12 +1458,15 @@ function RunButton({
   const model = useStore(store, (s) => readImage(s.doc.nodes[id])?.recipe?.model)
   const starts = useStore(store, (s) => startsFrom(s.backend, blocked))
   const busy = run?.state === 'running' || run?.state === 'queued'
+  const stopped = useStopped(store, id)
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
   const declined = blocked?.fix === 'swap'
   // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
   const tip = blocked?.reason ?? lacking ?? refusal ?? `${label}${estimateTip(estimated)}${stops} ${key('run')}`
-  return busy ? null : (
+  if (busy) return null
+  if (stopped) return <Stopped said={stopped} />
+  return (
     <span className={`card2d-go${blocked || needs ? ' blocked' : ''}`} ref={at}>
       <button
         className="card2d-run"
@@ -1593,7 +1607,11 @@ export function ResultsStrip({
   review(): void
   w?: number
 }) {
-  const shown = p.results.map((r, i) => ({ r, i, still: stillOf(r) })).slice(-(w === undefined ? STRIP : stripRoom(w)))
+  // The result shown is shown as its edit steps made it, as the card shows it; the others have no edited version.
+  const edited = shownResult(p)
+  const shown = p.results
+    .map((r, i) => ({ r, i, still: stillOf(i === p.current && edited ? edited : r) }))
+    .slice(-(w === undefined ? STRIP : stripRoom(w)))
   return (
     <div className="card2d-strip">
       {shown.map(({ r, i, still }) => (
@@ -1709,6 +1727,24 @@ export function Failed({
   )
 }
 
+/** What picture `id`'s run buttons say in their place for a moment after the person stopped its run (`act.stopRun`). */
+export const useStopped = (store: Store, id: string): string | null =>
+  useStore(store, (s) => (busyRun(s.runs.get(id)) ? null : (s.stopped.get(id)?.said ?? null)))
+
+const busyRun = (run: RunState | undefined) => run?.state === 'running' || run?.state === 'queued'
+
+/** A stopped run's word in its run button's place, greyed, which a second click of the stop does nothing on. */
+export function Stopped({ said }: { said: string }) {
+  return (
+    <span className="card2d-go blocked">
+      <span className="card2d-run" role="status">
+        <Stop />
+        <span className="card2d-value">{said}</span>
+      </span>
+    </span>
+  )
+}
+
 /**
  * What cancelling `run` does, as its button says: one that waits leaves the queue, one under way stops, and one held
  * after a restart, which waits for no turn, is cancelled.
@@ -1717,58 +1753,31 @@ export const cancelLabel = (run: RunState | undefined): string =>
   run?.state === 'queued' ? (run.paused ? '取消' : '取消排队') : '停止生成'
 
 /**
- * The controls of `run`, which waits or is under way: a stop sign that cancels it and cannot be read as clearing the
- * description, and for one held after a restart that the page may let go (`mayContinue`), 继续 before it, as its run
- * button is then. `worded` where there is room for the main one's word too, in the run button's place, as under a
- * picture in its focus view.
+ * The controls of `run`, which waits or is under way, in its run button's place, worded, as a bare stop sign could be
+ * read as clearing the description or closing a panel: its stop, and for one held after a restart that the page may let
+ * go (`mayContinue`), 继续 before a stop sign that cancels it, as its run button is then.
  */
-export function BusyRun({
-  store,
-  id,
-  run,
-  actions,
-  worded,
-}: {
-  store: Store
-  id: string
-  run: RunState | undefined
-  actions: CardActions
-  worded?: boolean
-}) {
+export function BusyRun({ store, id, run, actions }: { store: Store; id: string; run: RunState | undefined; actions: CardActions }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
   const go = () => void api.continueRuns([id]).catch(act.failed)
-  const cancel = (
-    <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
-      <Stop />
-    </button>
-  )
-  if (held && worded)
+  if (held)
     return (
       <span className="card2d-go">
         <button className="card2d-run" onClick={go}>
           <Play playing={false} />
           <span className="card2d-value">继续</span>
         </button>
-        {cancel}
+        <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
+          <Stop />
+        </button>
       </span>
     )
-  if (held)
-    return (
-      <>
-        <button className="card2d-icon" aria-label="继续" data-tip="继续" onClick={go}>
-          <Play playing={false} />
-        </button>
-        {cancel}
-      </>
-    )
-  return worded ? (
+  return (
     <span className="card2d-go">
       <button className="card2d-run" onClick={() => actions.cancel(id)}>
         <Stop />
         <span className="card2d-value">{cancelLabel(run)}</span>
       </button>
     </span>
-  ) : (
-    cancel
   )
 }

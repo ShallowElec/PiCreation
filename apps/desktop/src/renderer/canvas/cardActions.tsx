@@ -5,10 +5,11 @@
  * what is its own: plugins' entries for its menu, the menu 粘贴, and the bar's 全部喜欢, 排列 and 整理.
  */
 import type { ReactNode } from 'react'
-import { assetUrl, type BackendSummary } from '@picreation/kernel/shared/api'
+import { assetUrl, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { isVideo, olderMade, placeOf, readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
+import { freshness, isVideo, olderMade, placeOf, readImage, shownResult, stepChain, type Recipe } from '@picreation/kernel/shared/image'
+import { staleSteps } from '@picreation/kernel/shared/steps'
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -217,6 +218,21 @@ export function cardActions(
         bar: true,
         run: one.verbs.variant,
       },
+    // The picture is current and only its edit steps are not: they run alone, without making the picture again.
+    one &&
+      first !== undefined &&
+      holds(store.state, 'run') &&
+      freshness(doc, first) === 'fresh' &&
+      !busyRun(store.state.runs.get(first)) &&
+      staleSteps(stepChain(one.p)).length > 0 && {
+        id: 'continueSteps',
+        label: '继续',
+        group: 'make',
+        about: '只运行待更新的编辑步骤',
+        icon: <icon.Play playing={false} />,
+        bar: true,
+        run: () => void act.runSteps(first),
+      },
     one &&
       mayEdit &&
       result && {
@@ -404,10 +420,19 @@ export function cardActions(
         ...(keepBlocked ? { disabled: keepBlocked } : {}),
         run: () => void act.keepLiked(store, first),
       },
-    mayEdit && { id: 'remove', label: '删除', group: 'remove', icon: <icon.Trash />, hint: key('remove'), run: () => void act.remove(ids) },
+    mayEdit && {
+      id: 'remove',
+      label: '删除',
+      group: 'remove',
+      icon: <icon.Trash />,
+      hint: key('remove'),
+      run: () => void act.removeCards(store, ids),
+    },
   ]
   return all.filter((a): a is CardAction => !!a)
 }
+
+const busyRun = (run: RunState | undefined): boolean => run?.state === 'running' || run?.state === 'queued'
 
 /** `actions` in order as `row` makes each, with a line where one group ends and the next begins. */
 export function lined<T>(actions: readonly CardAction[], row: (action: CardAction) => T): (T | 'line')[] {

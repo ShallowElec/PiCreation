@@ -1044,6 +1044,37 @@ it('the size menu of a model without the picture’s 1024×768 shows that size f
   ])
 })
 
+it.each([
+  ['sets the width typed, rounded down to a multiple of 8', 2048, '宽', '1207', { sets: [{ width: 1200 }], shown: '1200' }],
+  [
+    'sets a longest side off a multiple of 8 as the multiple below it, not above',
+    1500,
+    '宽',
+    '1500',
+    { sets: [{ width: 1496 }], shown: '1496' },
+  ],
+  ['refuses a height past the model’s most pixels with the width as it is', 2048, '高', '2048', { sets: [], shown: '1024' }],
+])('the size menu of a model without exact sizes takes a size typed under 自定义: %s', async (_, side, name, typed, took) => {
+  // At most 1.5 megapixels: 1536 px high with the width 1024, under its longest side.
+  const flux = { ...model('flux', 'local'), limits: { side, pixels: { native: 1048576, max: 1572864 } } }
+  const recipe = defaultRecipe({ model: 'flux', tier: 'high', width: 1024, height: 1024, count: 1 }, { ...offered, models: [] } as never)
+  const set = vi.fn()
+  const page = mount(<SizeItems model={flux as never} recipe={recipe} set={set} close={() => undefined} />)
+  await page.type(name, typed)
+  await page.press(name, 'Enter')
+  expect({ sets: set.mock.calls.map(([patch]) => patch), shown: page.valueOf(name) }).toEqual(took)
+})
+
+it.each([
+  ['with the other side as it is', 2048, ['可填 64–2048，向下取到 8 的倍数', '可填 64–1536，向下取到 8 的倍数']],
+  ['up to the multiple of 8 under a longest side off one', 1500, ['可填 64–1496，向下取到 8 的倍数', '可填 64–1496，向下取到 8 的倍数']],
+])('the size menu of a model without exact sizes says under 自定义 how wide and how high it can draw, %s', (_, side, tips) => {
+  const flux = { ...model('flux', 'local'), limits: { side, pixels: { native: 1048576, max: 1572864 } } }
+  const recipe = defaultRecipe({ model: 'flux', tier: 'high', width: 1024, height: 768, count: 1 }, { ...offered, models: [] } as never)
+  const page = mount(<SizeItems model={flux as never} recipe={recipe} set={() => undefined} close={() => undefined} />)
+  expect(page.tagged('input').map((i) => i['data-tip'])).toEqual(tips)
+})
+
 it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in order, 标准 greyed as 不支持', () => {
   const sketch = { ...model('sketch', 'local'), tiers: ['reference', 'high', 'low'] }
   const offers = { models: [], samplers: [], schedulers: [], controls: [] }

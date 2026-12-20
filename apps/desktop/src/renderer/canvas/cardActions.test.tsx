@@ -109,6 +109,42 @@ it.each([
   })
 })
 
+/** Picture `p` with an edit step `s`: its picture made from `made`'s prompt, the step run on it when `ran`. */
+function stepped(made: string, ran: boolean) {
+  const store = page(['view', 'edit', 'run'], true)
+  const p = store.state.doc.nodes['p']?.params as Record<string, unknown> & { recipe: object; results: { asset: string }[] }
+  const asset = p.results[0]!.asset
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }
+  const output = {
+    asset: `${'b'.repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { input: asset, step: { kind: step.kind, version: 1, settings: {} } },
+  }
+  const params = {
+    ...p,
+    results: [{ ...p.results[0], made: { recipe: { ...p.recipe, prompt: made }, inputs: [] } }],
+    steps: [step],
+    outputs: ran ? { s: output } : {},
+  }
+  store.set({ doc: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } as never })
+  return store
+}
+
+it.each([
+  ['a current picture whose step has not run offers 继续, which runs that step alone', '灯塔', false, [['p']]],
+  ['a picture made from another prompt does not, as its run makes the picture again first', '海', false, null],
+  ['a picture whose steps are all current does not', '灯塔', true, null],
+])('%s', async (_, made, ran, runs) => {
+  const sent = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  sent.mockClear()
+  const toolbar = mount(<CardTools store={stepped(made, ran)} id="p" verbs={{ variant: none, same: none, reference: none }} />)
+  // The toolbar names an action first, then what it does.
+  const offered = toolbar.said().find((name) => name.startsWith('继续'))
+  if (offered) await toolbar.click(offered)
+  expect(offered ? sent.mock.calls : null).toEqual(runs)
+})
+
 it.each<[string, () => Promise<string | null>, 'given' | 'file']>([
   ['as the text the kernel’s exporters give', () => Promise.resolve('灯塔\nSteps: 30, Model: m'), 'given'],
   ['as the recipe file when no exporter gives text, as with the formats plugin off', () => Promise.resolve(null), 'file'],

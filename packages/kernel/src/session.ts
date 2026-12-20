@@ -192,10 +192,10 @@ export class Session {
   readonly #charged = new Map<string, Cost[]>()
   /**
    * What the budget gate weighed a run at, for a generation the job it weighed (`job`), and for a run of edit steps the
-   * step it runs up to (all that are out of date when undefined), by its node, from when it is started until its job is
-   * made.
+   * step it runs up to (all that are out of date when undefined) and whether it is free (`runSteps`), by its node, from
+   * when it is started until its job is made.
    */
-  readonly #weighed = new Map<string, { cost: Cost[]; until: string | undefined; job?: Job | string }>()
+  readonly #weighed = new Map<string, { cost: Cost[]; until: string | undefined; free?: boolean; job?: Job | string }>()
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
@@ -338,7 +338,7 @@ export class Session {
   /** The steps the undo and redo of `actor`, at a page of the person `account`, would take (`undoTarget`). */
   history(actor: Actor = 'user', account?: string): History {
     const target = undoTarget(actor, this.stepAccount(account).account)
-    return { undo: this.bus.undoLabelOf(target), redo: this.bus.redoLabelOf(target) }
+    return { undo: this.bus.undoLabelOf(target), undoRev: this.bus.undoRevOf(target), redo: this.bus.redoLabelOf(target) }
   }
 
   /**
@@ -521,13 +521,14 @@ export class Session {
   /**
    * Runs picture `node`'s edit steps that are out of date, up to step `until` when given, for `origin`; when none is,
    * there is nothing to do. `weighed` is what the budget gate weighed them at, which their engine calls use up; what
-   * they cost past it is weighed again.
+   * they cost past it is weighed again. A `free` run, as an instant one is, spends nothing: it runs none of the steps
+   * once one of them, as they are when it starts, calls an engine or costs anything.
    */
-  runSteps(node: string, origin?: RunOrigin, weighed: Cost[] = [], until?: string): void {
+  runSteps(node: string, origin?: RunOrigin, weighed: Cost[] = [], until?: string, free = false): void {
     const p = readImage(this.bus.document.nodes[node])
     if (p && staleUpTo(stepChain(p), until).length === 0) return
     // The queue makes the run's job at once, which takes what it was weighed at and how far it goes from here.
-    this.#weighed.set(node, { cost: weighed, until })
+    this.#weighed.set(node, { cost: weighed, until, free })
     try {
       this.runs.start([node], 'steps', origin)
     } finally {
@@ -904,7 +905,7 @@ export class Session {
       const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
       // The picture it made was the run's first pass, which its progress through the steps counts.
       const counted: typeof progress = (p) => progress(p.step ? { ...p, step: { ...p.step, base: true } } : p)
-      await this.#runChain(kept.job.node, kept.origin, chain, unpaid(weighed, paid), signal, counted)
+      await this.#runChain(kept.job.node, kept.origin, chain, unpaid(weighed, paid), false, signal, counted)
     }
     return run
   }
@@ -982,10 +983,10 @@ export class Session {
    * pages stop showing it as failed once any of those changes.
    */
   #stepsRun(node: string, origin: RunOrigin | undefined): Run | string {
-    const { cost: weighed = [], until } = this.#weighed.get(node) ?? {}
+    const { cost: weighed = [], until, free = false } = this.#weighed.get(node) ?? {}
     const chain = this.#staleChain(node, until)
     if (typeof chain === 'string') return chain
-    return (signal, progress) => this.#runChain(node, origin, chain, weighed, signal, progress)
+    return (signal, progress) => this.#runChain(node, origin, chain, weighed, free, signal, progress)
   }
 
   /**
@@ -1003,12 +1004,13 @@ export class Session {
     return { p, input, steps: staleUpTo(links, until).map((l) => l.step) }
   }
 
-  /** Runs `chain` of picture `node` for `origin`, weighed at `weighed`, as `#stepsRun` says. */
+  /** Runs `chain` of picture `node` for `origin`, weighed at `weighed`, and `free` or not, as `#stepsRun` says. */
   async #runChain(
     node: string,
     origin: RunOrigin | undefined,
     { p, input, steps }: StaleChain,
     weighed: Cost[],
+    free: boolean,
     signal: AbortSignal,
     progress: Parameters<Run>[1],
   ): Promise<void> {
@@ -1027,6 +1029,9 @@ export class Session {
       const checks = await this.#backends.steps.check(origin?.account === undefined ? job : { ...job, account: origin.account })
       const stop = checks.findIndex((c) => c.blocker !== undefined)
       const runnable = stop < 0 ? steps : steps.slice(0, stop)
+      // A free run ends here, running nothing and failing nothing, once a step it would run calls an engine or costs
+      // anything: the page found them free, and they may have changed since. They stay out of date, for their run button.
+      if (free && checks.slice(0, runnable.length).some((c) => c.runs?.length || c.costs.length)) return
       if (runnable.length && runnable.length !== steps.length) progress({ fraction: 0, step: { index: 0, count: runnable.length } })
       await this.#backends.steps.run(
         { ...job, steps: runnable, input },

@@ -301,6 +301,8 @@ describe('the HTTP layer', () => {
     ['nodes to run that are not a list', 'run', ['n1'], '[0]'],
     ['a model card with a field it does not have', 'setModelCard', ['m1', { colour: 'red' }], '[1]'],
     ['a malformed recipe', 'check', ['n1', { width: 'big' }], '[1]'],
+    ['an undo naming a step by something other than a revision', 'undo', [0, { step: 'last' }], '[1].step'],
+    ['a run of edit steps marked free by something other than true', 'runSteps', ['n1', 's', { free: 'yes' }], '[2].free'],
   ])('refuses %s as invalid, naming the argument', async (_, name, args, at) => {
     const { status, body } = await call(name, ...args)
     expect(status).toBe(400)
@@ -918,6 +920,12 @@ describe('tokens and their scopes', () => {
     expect((await callAs(a.token, 'undo')).body).toMatchObject({ ok: true, result: { label: '添加节点' } })
     const { document } = (await call('session')).body as Session
     expect([document.nodes[mine], document.nodes[theirs]?.params]).toEqual([undefined, { name: 'B 改的', text: '' }])
+  })
+
+  it('undoes, when a page names the step it means, only the step that last wrote at that revision', async () => {
+    const { rev } = (await call('execute', note)).body as { rev: number }
+    expect((await call('undo', rev, { step: rev + 1 })).body).toMatchObject({ ok: false, code: 'other_step' })
+    expect((await call('undo', rev, { step: rev })).body).toMatchObject({ ok: true, result: { label: '添加节点' } })
   })
 
   it('tells the other pages who opened another project and from which page', async () => {

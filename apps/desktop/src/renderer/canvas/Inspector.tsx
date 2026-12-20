@@ -156,7 +156,8 @@ export function Inspector(props: Props) {
         <span>{name}</span>
       </button>
     )
-  // The panel stays as the selection changes, so it slides in once; what it holds is new for each selection.
+  // The panel stays as the selection changes, so it slides in once; what it holds is new for each selection, a card of
+  // a focus view or a step too, so each opens at its top, not where the last one was scrolled to.
   return (
     <aside className="inspector" aria-label="参数面板">
       {inspected.kind === 'picture' ? (
@@ -164,9 +165,14 @@ export function Inspector(props: Props) {
       ) : inspected.kind === 'pictures' ? (
         <PicturesInspector key={inspected.ids.join(' ')} {...props} ids={inspected.ids} label={inspected.label} />
       ) : inspected.kind === 'focus' ? (
-        <FocusInspector {...props} id={inspected.id} card={inspected.card} />
+        <FocusInspector
+          key={`${inspected.id} ${inspected.card.kind === 'result' ? inspected.card.index : inspected.card.edge}`}
+          {...props}
+          id={inspected.id}
+          card={inspected.card}
+        />
       ) : inspected.kind === 'step' ? (
-        <StepSection {...props} id={inspected.id} step={inspected.step} />
+        <StepSection key={`${inspected.id} ${inspected.step}`} {...props} id={inspected.id} step={inspected.step} />
       ) : (
         <FrameInspector key={inspected.id} {...props} frame={inspected} />
       )}
@@ -345,7 +351,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
             )}
           </span>
         )}
-        <BusyRun store={store} id={id} run={run} actions={actions} worded />
+        <BusyRun store={store} id={id} run={run} actions={actions} />
       </>
     ) : (
       <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={fresh} others={others} go={go} needing={needing} />

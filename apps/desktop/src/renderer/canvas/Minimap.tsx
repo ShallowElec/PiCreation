@@ -22,6 +22,8 @@ import {
   mapSize,
   outlierAt,
   scaleOf,
+  sightFor,
+  sightOf,
   toMap,
   viewOnMap,
   type MapFrame,
@@ -102,7 +104,10 @@ interface MapViewProps extends Omit<Props, 'store'> {
 
 function MapView({ view, navigation, pictures, frames, size, motion, onFolded }: MapViewProps) {
   const viewport = useView(view, (v) => v.viewport)
-  const model = useMemo(() => mapModel({ pictures, frames, viewport }), [pictures, frames, viewport])
+  const own = useMemo(() => mapModel({ pictures, frames, viewport }), [pictures, frames, viewport])
+  // What the map takes in besides the work, so the window's area is always on it (`sightFor`).
+  const [sight, setSight] = useState<Rect | null>(null)
+  const model = useMemo(() => (sight ? mapModel({ pictures, frames, viewport, sight }) : own), [own, sight, pictures, frames, viewport])
   const still = useRef<HTMLCanvasElement>(null)
   const running = useRef<HTMLCanvasElement>(null)
   const area = useRef<HTMLDivElement>(null)
@@ -139,6 +144,14 @@ function MapView({ view, navigation, pictures, frames, size, motion, onFolded }:
     paint(model, size, still.current, running.current)
   }, [model, size])
 
+  // The map grows to take in the window's area when the camera leaves it, and shrinks back once the camera is back over
+  // the work; never under a press on it, which would move what the pointer holds.
+  const follow = useCallback(() => {
+    if (press.current) return
+    const seen = sightOf(view.camera, view.viewport)
+    setSight((was) => sightFor(seen, own.bounds, was, model.bounds))
+  }, [view, own, model])
+
   // The window's area follows the camera, once a frame at most.
   useEffect(() => {
     const el = area.current
@@ -146,6 +159,7 @@ function MapView({ view, navigation, pictures, frames, size, motion, onFolded }:
     let frame = 0
     const place = () => {
       frame = 0
+      follow()
       const r = clampTo(viewOnMap(model, size, view.camera, view.viewport), size)
       el.style.transform = `translate(${r.x}px, ${r.y}px)`
       el.style.width = `${r.w}px`
@@ -159,7 +173,7 @@ function MapView({ view, navigation, pictures, frames, size, motion, onFolded }:
       stop()
       cancelAnimationFrame(frame)
     }
-  }, [view, model, size])
+  }, [view, model, size, follow])
 
   // By hand, as the canvas's own wheel listener is: React's is passive, and this one must keep the wheel from the canvas.
   useEffect(() => {
@@ -232,8 +246,12 @@ function MapView({ view, navigation, pictures, frames, size, motion, onFolded }:
       onPointerUp={(e) => {
         if (press.current?.kind === 'press') click(local(e))
         press.current = null
+        follow()
       }}
-      onPointerCancel={() => (press.current = null)}
+      onPointerCancel={() => {
+        press.current = null
+        follow()
+      }}
       onKeyDown={(e) => {
         if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
         const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]

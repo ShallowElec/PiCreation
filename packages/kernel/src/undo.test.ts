@@ -100,6 +100,14 @@ describe('undoAsking', () => {
     expect(bus.document.nodes[tower]).toBeDefined()
   })
 
+  it('asks nothing and undoes nothing when the page names another step than the one undo would take back', async () => {
+    const { bus, parts, asked, edited } = setup()
+    const tower = edited()
+    expect(await undoAsking(parts, 'user', 'tab-1', undefined, bus().rev, 1)).toMatchObject({ ok: false, code: 'other_step' })
+    expect(asked).toEqual([])
+    expect(bus().document.nodes[tower]).toBeDefined()
+  })
+
   it('undoes a turn that is not the newest step without asking when it deletes nothing edited, and reports the edits kept', async () => {
     const { bus, parts, asked, run, create } = setup()
     const fog = create('雾')

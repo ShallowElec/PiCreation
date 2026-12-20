@@ -595,7 +595,7 @@ export class EditSteps implements StepRuns {
     if (!valid.success) return { blocker: settingsMessage(c, valid.error) }
     const required = fieldBlocker(c, valid.data)
     if (required) return { blocker: required }
-    if (typeof input === 'string') return { blocker: input }
+    if (typeof input === 'string') return { blocker: input, cause: 'waiting' }
     const assets: Record<string, string> = {}
     for (const key of assetFields(c)) {
       const asset = valid.data[key]

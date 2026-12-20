@@ -73,9 +73,11 @@ import {
   stripFits,
   runOrFix,
   SoloControls,
+  Stopped,
   unsupported,
   useLacks,
   useNeeding,
+  useStopped,
   type CardActions,
   type LeftOut,
 } from './CardControls'
@@ -525,8 +527,12 @@ function PictureCardView(props: CardProps) {
   const [justMade, seen] = useJustMade(p, run, selected)
   // The start it waits on, carried over from the new picture a press away made it from (`awaitingStart`).
   const awaited = useStore(store, (s) => s.awaitingStart?.picture === id)
+  const stopped = useStopped(store, id)
   if (!p) return null
   const busy = run?.state === 'running' || run?.state === 'queued'
+  // Worded, in the run button's place in the control row, never at the prompt line's end: what the line ends with when
+  // idle would take its place under the pointer as the run ends.
+  const stop = busy && mayRun ? <BusyRun store={store} id={id} run={run} actions={actions} /> : undefined
   const liked = !!p.results[p.current]?.liked
   const video = (p.recipe?.output ?? result?.kind) === 'video'
   const className =
@@ -560,6 +566,10 @@ function PictureCardView(props: CardProps) {
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
   // The 缺 N 项 menu open keeps them shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
   const controls = !!recipe && (solo || choosing[0] || needing[0] || (hovered && !selected))
+  // Where it shows no control row to hold its run's stop, as an imported picture has none and no card selected with
+  // others grows one, the stop gets a row of its own while the card is the one selected or under the pointer, as a
+  // control row would show: it holds nothing else, so nothing takes the stop's place under the pointer as the run ends.
+  const lone = controls || !(solo || hovered) ? null : (stop ?? (stopped !== null ? <Stopped said={stopped} /> : null))
   // Its row says what it lacks where it shows: by the one selected's run button, or else by a chip in that button's
   // place, but for the one selected on a page that may not run, which keeps its greyed button.
   const lacksInRow = controls && (solo ? mayRun : lacks > 0)
@@ -689,12 +699,11 @@ function PictureCardView(props: CardProps) {
                     {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})}
                   />
                 ) : !prompted(backend, p) ? (
-                  // The line keeps its room, which the card's size counts (CARD_CHROME), and a run's buttons at its end.
+                  // The line keeps its room, which the card's size counts (CARD_CHROME).
                   <span />
                 ) : (
                   own
                 )}
-                {busy && mayRun && <BusyRun store={store} id={id} run={run} actions={actions} />}
               </div>
               {controls && recipe && (
                 <div className="card2d-controls">
@@ -713,6 +722,7 @@ function PictureCardView(props: CardProps) {
                       needing={needing}
                       select={actions.select}
                       locked={!mayEdit}
+                      stop={stop}
                     />
                   ) : (
                     <ControlRow
@@ -724,6 +734,7 @@ function PictureCardView(props: CardProps) {
                       choosing={choosing}
                       settings={panel}
                       locked={!mayEdit}
+                      stop={stop ?? (stopped && <Stopped said={stopped} />)}
                       run={
                         lacks && !solo ? (
                           <LacksMenu store={store} id={id} recipe={recipe} made={made} shown={needing} />
@@ -742,6 +753,11 @@ function PictureCardView(props: CardProps) {
                       }
                     />
                   )}
+                </div>
+              )}
+              {lone && (
+                <div className="card2d-controls">
+                  <div className="card2d-row">{lone}</div>
                 </div>
               )}
             </div>

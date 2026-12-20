@@ -1536,9 +1536,9 @@ describe('Session', () => {
 
     it("keeps each step under its person's account, so a person's undo takes their own and their agent's, never another's", async () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
-      const id = create(params())
-      const set = (change: Partial<ImageParams>) => ({ command: 'node.setParams', args: { id, params: change } })
-      session.execute(set({ name: '夜景' }), pageOf('ann', 'ann'))
+      const [id, other] = [create(params()), create(params())]
+      const set = (change: Partial<ImageParams>, on = id) => ({ command: 'node.setParams', args: { id: on, params: change } })
+      const night = session.execute(set({ name: '夜景' }), pageOf('ann', 'ann'))
       session.bus.execute({
         ...set({ size: 300 }),
         actor: 'agent:ann',
@@ -1546,11 +1546,12 @@ describe('Session', () => {
         turnLabel: 'Agent：放大',
         ...session.stepAccount('ann'),
       })
-      session.execute(set({ name: '雪景' }), pageOf('bob', 'bob'))
+      // Another picture: renaming ann's would leave her step nothing to take back, and her undo nothing to name.
+      const snow = session.execute(set({ name: '雪景' }, other), pageOf('bob', 'bob'))
       session.bus.undoByAccount('ann', { actor: ann.actor })
       expect([session.history(ann.actor, ann.account), session.history(bob.actor, bob.account)]).toEqual([
-        { undo: '修改', redo: 'Agent：放大' },
-        { undo: '修改', redo: undefined },
+        { undo: '修改', undoRev: night.rev, redo: 'Agent：放大' },
+        { undo: '修改', undoRev: snow.rev, redo: undefined },
       ])
     })
 
@@ -1749,6 +1750,30 @@ describe('Session', () => {
       session.runSteps(id, undefined, [], 'b')
       await idle()
       expect(Object.keys(image()?.outputs ?? {})).toEqual(['a', 'b'])
+    })
+
+    /** Edit steps whose every check has an engine of this machine run it, for nothing. */
+    const onEngine: SessionBackends = {
+      ...backends,
+      steps: {
+        ...stepsOf(),
+        check: async (job) => (await stepsOf().check(job)).map((c) => ({ ...c, runs: [{ model: 'm', backend: 'b' }] })),
+      },
+    }
+
+    it.each<[string, string, SessionBackends, string[]]>([
+      ['runs a step that calls no engine and costs nothing', FREE, backends, ['a']],
+      ['runs no step that costs something, and spends nothing', PAID, backends, []],
+      ['runs no step that calls an engine, though it costs nothing', FREE, onEngine, []],
+    ])('a free run of edit steps, as an instant one is, %s', async (_, kind, using, made) => {
+      const { session, id, idle, image } = await edited([step('a', kind)], {}, using)
+      session.runSteps(id, undefined, [], 'a', true)
+      await idle()
+      expect({ made: Object.keys(image()?.outputs ?? {}), failed: session.runs.states(), spent: session.ledger.total() }).toEqual({
+        made,
+        failed: [],
+        spent: [],
+      })
     })
 
     it('records on each output when it was stored', async () => {

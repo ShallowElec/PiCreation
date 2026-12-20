@@ -173,7 +173,52 @@ export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
         </span>
       </MenuItem>
     )),
+    // A model with exact sizes draws only those; another takes any size it can draw.
+    !mixed && !model?.limits?.sizes?.length ? <CustomSize key="custom" model={model} recipe={recipe} set={set} /> : null,
   ]
+}
+
+/** The least side of a size, in px, as a recipe takes it, and the step sizes are typed in, which models draw in. */
+const LEAST_SIDE = 64
+const SIDE_STEP = 8
+
+/**
+ * 自定义 under the size chip's shapes: a width and a height typed in, each sent with Enter or on leaving it, the menu
+ * staying open for the other. On multiples of SIDE_STEP, as models draw, rounded down, so within what `model` can
+ * draw: its longest side, and its most pixels with the other side as it is, which each field's tip says.
+ */
+function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' | 'set'>) {
+  const side = Math.min(4096, model?.limits?.side ?? 4096)
+  const most = model?.limits?.pixels?.max ?? Infinity
+  const upTo = (other: number) => Math.min(side, Math.floor(most / other / SIDE_STEP) * SIDE_STEP)
+  // The most a field reaches is the step at or under its limit, as a number typed past the step is rounded down.
+  const tip = (max: number) =>
+    `可填 ${LEAST_SIDE}–${LEAST_SIDE + Math.floor((max - LEAST_SIDE) / SIDE_STEP) * SIDE_STEP}，向下取到 ${SIDE_STEP} 的倍数`
+  const [widest, highest] = [upTo(recipe.height), upTo(recipe.width)]
+  return (
+    <div className="menu-custom">
+      <span>自定义</span>
+      <NumberField
+        name="宽"
+        value={recipe.width}
+        min={LEAST_SIDE}
+        max={widest}
+        step={SIDE_STEP}
+        tip={tip(widest)}
+        onCommit={(width) => set({ width })}
+      />
+      <span aria-hidden="true">×</span>
+      <NumberField
+        name="高"
+        value={recipe.height}
+        min={LEAST_SIDE}
+        max={highest}
+        step={SIDE_STEP}
+        tip={tip(highest)}
+        onCommit={(height) => set({ height })}
+      />
+    </div>
+  )
 }
 
 /** The 时长 chip's menu: each length a video of the model can be. */

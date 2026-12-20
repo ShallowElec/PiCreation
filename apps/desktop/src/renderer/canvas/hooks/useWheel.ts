@@ -15,6 +15,9 @@ const WHEEL_GAP = 250
  */
 const PULL_MS = 250
 
+/** The panels over the canvas that the wheel scrolls, leaving the canvas where it is. */
+export const OWN_WHEEL = '.flyout, .menu, .inspector, .add-panel, .context-menu'
+
 /**
  * Whether a wheel gesture whose first event is `e` comes from a mouse wheel rather than a trackpad. Both send the same
  * events: a mouse notch is whole lines or a big vertical step, a trackpad starts with small ones.
@@ -53,7 +56,7 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
         pulled = false
       }
       last = e.timeStamp
-      if (e.target instanceof Element && e.target.closest('.flyout, .menu, .inspector, .add-panel, .context-menu')) return
+      if (e.target instanceof Element && e.target.closest(OWN_WHEEL)) return
       // The first-run map, taller than a small window has room for, scrolls under the wheel to what it holds below; a
       // pinch still zooms the canvas, as it would zoom the page.
       const map = e.target instanceof Element ? e.target.closest('.first-run') : null

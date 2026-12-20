@@ -320,6 +320,8 @@ export interface Preferences {
   keys: Record<string, string[]>
   /** The person has read that a plugin not built in has the app's rights, which the 插件 place says until then. */
   pluginsNoticed: boolean
+  /** The person has moved round a canvas, or set what the wheel does, which the canvas says how to do until then. */
+  navNoticed: boolean
   /** Runs pictures on remote machines too (`machinesList` and the rest); off until they are billed as they run. */
   remoteMachines: boolean
   /** The 模型库 shows its models as cards or as a list, as last chosen there. */
@@ -653,6 +655,8 @@ export interface LogBatch {
 
 export interface History {
   undo?: string
+  /** The revision the step `undo` names last wrote at, which tells it from another step of the same name. */
+  undoRev?: number
   redo?: string
 }
 

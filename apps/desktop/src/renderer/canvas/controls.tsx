@@ -104,13 +104,19 @@ export function Text({
   )
 }
 
-/** A slider with its value beside it, sent once the user lets go. */
+/**
+ * A slider with its value beside it, sent once the user lets go. The value is a field too, for a number copied from
+ * elsewhere (`SliderValue`); `name` is what it is read out as. `scale` is how many of what `format` shows make one of
+ * the value, as 100 for a percent, so a number is typed as it reads.
+ */
 export function Slider({
   value,
   min,
   max,
   step,
   format = String,
+  scale = 1,
+  name,
   onCommit,
 }: {
   value: number
@@ -118,6 +124,8 @@ export function Slider({
   max: number
   step: number
   format?: (v: number) => string
+  scale?: number
+  name?: string
   onCommit: (v: number) => void
 }) {
   const [draft, setDraft] = useState(value)
@@ -131,34 +139,271 @@ export function Slider({
         max={max}
         step={step}
         value={draft}
+        aria-label={name}
         onChange={(e) => setDraft(Number(e.target.value))}
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={commit}
       />
-      <span className="num">{format(draft)}</span>
+      <SliderValue
+        value={draft}
+        min={min}
+        max={max}
+        step={step}
+        format={format}
+        scale={scale}
+        name={name && `${name}数值`}
+        onDraft={setDraft}
+        onCommit={(v) => {
+          setDraft(v)
+          if (v !== value) onCommit(v)
+        }}
+      />
     </span>
   )
 }
 
-export function NumberField({ value, min, max, onCommit }: { value: number; min: number; max: number; onCommit: (v: number) => void }) {
+/**
+ * How far the wheel turns, in px, to move a slider's value a step: a mouse wheel's notch, which Chromium gives as 100 px
+ * on Windows and 120 on Linux. A turn is every wheel event until the wheel rests (`WHEEL_REST_MS`): a trackpad's swipe
+ * is one turn of many small events, which move the value by their length together. A turn moves the value a step
+ * however short it is, as Chromium on macOS gives a slow notch as about 4 px and the next notch only after the wheel has
+ * rested; from the value it moved to, the turn counts px again, so a hand's small back-and-forth moves it no further.
+ */
+const WHEEL_STEP_PX = 100
+
+/** How long the wheel rests, in ms, before the value it turned to is sent: one turn is one change and one undo step. */
+const WHEEL_REST_MS = 200
+
+/**
+ * A slider's value as a field: a click selects it to type over; Enter sends it and keeps the field, so the key never
+ * reaches the canvas, where it would open the focus view; leaving it sends it too, and Escape takes it back. ↑ and ↓
+ * move it a step. So does the wheel, by how far it turns, from when the field gets the keys until Enter sends a value,
+ * and again once it is clicked: a pointer left on it after typing a value scrolls the panel, as it would elsewhere. A
+ * turn shows as it goes (`onDraft`) and is sent once the wheel rests. What is typed is read as `format` shows it, its
+ * unit or sign left off or not, and kept within `min`–`max`, on the slider's steps.
+ */
+function SliderValue({
+  value,
+  min,
+  max,
+  step,
+  format,
+  scale,
+  name,
+  onDraft,
+  onCommit,
+}: {
+  value: number
+  min: number
+  max: number
+  step: number
+  format: (v: number) => string
+  scale: number
+  name: string | undefined
+  /** Shows the value the wheel has turned to, before it is sent. */
+  onDraft: (v: number) => void
+  onCommit: (v: number) => void
+}) {
+  // What is typed, while it is being typed; the value otherwise.
+  const [typed, setTyped] = useState<string | null>(null)
+  const ref = useRef<HTMLInputElement>(null)
+  // Whether the wheel moves the value: on from when the field gets the keys, `sent` once Enter has sent a value, and on
+  // again with a click on the field.
+  const wheels = useRef<'off' | 'on' | 'sent'>('off')
+  // The wheel's turn going on: the value its px count from, how far it has turned since in px, the value that comes to,
+  // whether it has moved the value, and the wait for the wheel to rest.
+  const turn = useRef<{ from: number; travel: number; to: number; moved: boolean; rest: ReturnType<typeof setTimeout> } | null>(null)
+  const decimals = String(step).split('.')[1]?.length ?? 0
+  const kept = (v: number) => Number(Math.min(max, Math.max(min, min + Math.round((v - min) / step) * step)).toFixed(decimals))
+  /** Ends the wheel's turn, when one goes on, by sending the value it turned to. */
+  const rest = () => {
+    const t = turn.current
+    if (!t) return
+    clearTimeout(t.rest)
+    turn.current = null
+    onCommit(t.to)
+  }
+  const send = () => {
+    rest()
+    const n = typed === null ? NaN : Number.parseFloat(typed.replace(/[^\d.+-]/g, ''))
+    setTyped(null)
+    if (Number.isFinite(n)) onCommit(kept(n / scale))
+  }
+  const nudge = (by: number) => {
+    const from = turn.current?.to ?? value
+    rest()
+    setTyped(null)
+    onCommit(kept(from + by * step))
+  }
+  const wheel = (deltaY: number, deltaMode: number) => {
+    const t = turn.current
+    const from = t?.from ?? value
+    // In px (DOM_DELTA_PIXEL); a turn counted in lines or pages, as Firefox counts a mouse wheel's, is a notch each.
+    const by = deltaMode === 0 ? -deltaY : -Math.sign(deltaY) * WHEEL_STEP_PX
+    // Turned past either end it goes no further, so turning back moves the value at once.
+    const [down, up] = [Math.round((min - from) / step), Math.round((max - from) / step)]
+    const travel = Math.min(up * WHEEL_STEP_PX, Math.max(down * WHEEL_STEP_PX, (t?.travel ?? 0) + by))
+    // Whole steps, past the float error that many small events add up to.
+    const steps = Math.trunc(travel / WHEEL_STEP_PX + Math.sign(travel) * 1e-9)
+    // A step however short the turn, until it has moved the value; the turn counts its px from there on.
+    const short = steps === 0 && travel !== 0 && !t?.moved
+    const to = short ? kept(from + Math.sign(travel) * step) : steps === 0 ? from : kept(from + steps * step)
+    if (t) clearTimeout(t.rest)
+    const wait = setTimeout(() => latest.current.rest(), WHEEL_REST_MS)
+    turn.current = short
+      ? { from: to, travel: 0, to, moved: true, rest: wait }
+      : { from, travel, to, moved: !!t?.moved || to !== from, rest: wait }
+    setTyped(null)
+    onDraft(to)
+  }
+  const latest = useRef({ wheel, rest })
+  latest.current = { wheel, rest }
+  // By hand, as React's wheel listener is passive and the panel would scroll as well.
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const listen = (e: WheelEvent) => {
+      if (wheels.current !== 'on' || e.deltaY === 0) return
+      e.preventDefault()
+      latest.current.wheel(e.deltaY, e.deltaMode)
+    }
+    el.addEventListener('wheel', listen, { passive: false })
+    return () => {
+      el.removeEventListener('wheel', listen)
+      // The field goes before the wheel rests, as its panel closes: the value it turned to is sent all the same.
+      latest.current.rest()
+    }
+  }, [])
+  return (
+    <input
+      ref={ref}
+      className="num"
+      inputMode="decimal"
+      aria-label={name}
+      value={typed ?? format(value)}
+      onFocus={(e) => {
+        wheels.current = 'on'
+        e.currentTarget.select()
+      }}
+      onPointerDown={() => {
+        if (wheels.current === 'sent') wheels.current = 'on'
+      }}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={() => {
+        wheels.current = 'off'
+        send()
+      }}
+      onKeyDown={(e) => {
+        if (isEnter(e)) {
+          e.preventDefault()
+          send()
+          wheels.current = 'sent'
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          nudge(e.key === 'ArrowUp' ? 1 : -1)
+        } else if (e.key === 'Escape' && typed !== null) {
+          e.stopPropagation()
+          setTyped(null)
+        }
+      }}
+    />
+  )
+}
+
+/**
+ * How long ↑ and ↓ rest, in ms, once let go, before the value they moved a whole number's field to is sent: a key held
+ * down, or pressed in a run, is one change and one undo step.
+ */
+const KEY_REST_MS = 200
+
+/**
+ * A whole number to type, sent with Enter or on leaving it: on its steps from `min`, rounded down, so never past `max`;
+ * out of `min`–`max`, the field goes back to the value. ↑ and ↓ move it to the next step their way, by `step` from one,
+ * and send it once they rest. `tip` says what it takes, such as its limits.
+ */
+export function NumberField({
+  value,
+  min,
+  max,
+  step = 1,
+  name,
+  tip,
+  onCommit,
+}: {
+  value: number
+  min: number
+  max: number
+  step?: number
+  name?: string
+  tip?: string
+  onCommit: (v: number) => void
+}) {
   const [draft, setDraft] = useState(String(value))
-  useEffect(() => setDraft(String(value)), [value])
+  // The value ↑ and ↓ moved to, till it is sent once they rest, and the value this field sent, till the next value comes
+  // in. A value coming in takes the place of what is shown, except while keys are moving it and except the one sent
+  // coming back: what is shown then may be keys pressed or typing done since.
+  const moved = useRef<number | null>(null)
+  const sent = useRef<number | null>(null)
+  useEffect(() => {
+    const back = value === sent.current
+    sent.current = null
+    if (!back && moved.current === null) setDraft(String(value))
+  }, [value])
   const n = Math.floor(Number(draft))
   const valid = draft.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max
-  useCommitOnLeave(valid ? n : value, value, onCommit)
+  /** The step at or under `v`. */
+  const onStep = (v: number) => min + Math.floor((v - min) / step) * step
+  // What is sent: what is typed, on the steps; the value as it is, off a step or not, while that is what shows.
+  const to = !valid || n === value ? value : onStep(n)
+  useCommitOnLeave(to, value, onCommit)
+  // The wait for ↑ and ↓, once let go, to rest.
+  const rest = useRef<ReturnType<typeof setTimeout>>(undefined)
   const commit = () => {
-    if (valid && n !== value) onCommit(n)
-    else setDraft(String(value))
+    clearTimeout(rest.current)
+    const next = moved.current ?? to
+    moved.current = null
+    setDraft(String(next))
+    if (next === value) return
+    sent.current = next
+    onCommit(next)
   }
+  const latest = useRef(commit)
+  latest.current = commit
+  useEffect(() => () => clearTimeout(rest.current), [])
   return (
     <input
       className="number"
       inputMode="numeric"
+      aria-label={name}
+      {...(tip === undefined ? {} : { 'data-tip': tip, 'aria-description': tip })}
       value={draft}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        // What is typed takes over from where the keys moved it.
+        clearTimeout(rest.current)
+        moved.current = null
+        setDraft(e.target.value)
+      }}
       onBlur={commit}
-      onKeyDown={(e) => isEnter(e) && commit()}
+      onKeyDown={(e) => {
+        if (isEnter(e)) commit()
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          // Held, the key repeats: the wait starts once it is let go.
+          clearTimeout(rest.current)
+          // From off its steps, as a value can be, the first press goes to the step its way, as a number input's does.
+          const from = moved.current ?? to
+          const below = onStep(from)
+          const next = e.key === 'ArrowUp' ? below + step : below < from ? below : from - step
+          moved.current = Math.min(onStep(max), Math.max(min, next))
+          setDraft(String(moved.current))
+        }
+      }}
+      onKeyUp={(e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+        clearTimeout(rest.current)
+        rest.current = setTimeout(() => latest.current(), KEY_REST_MS)
+      }}
     />
   )
 }

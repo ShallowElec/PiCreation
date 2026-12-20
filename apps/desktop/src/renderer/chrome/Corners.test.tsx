@@ -197,6 +197,78 @@ it('the queue closes once its last run has left it', async () => {
   expect(page.text()).not.toContain('队列为空')
 })
 
+it('a run that ends under the pointer keeps its row’s place, without actions, until the pointer leaves the queue', async () => {
+  let store: Store | undefined
+  const runs: RunState[] = [
+    { node: 'n1', state: 'running', kind: 'generate', progress: 0.9 },
+    { node: 'n2', state: 'queued', kind: 'generate' },
+    { node: 'n3', state: 'queued', kind: 'generate' },
+  ]
+  const names = { n1: '甲', n2: '乙', n3: '丙' }
+  const page = queued(1, runs, (s) => {
+    store = s
+    const nodes = Object.fromEntries(
+      Object.entries(s.state.doc.nodes).map(([id, n]) => [id, { ...n, params: { ...n.params, name: names[id as keyof typeof names] } }]),
+    )
+    s.set({ doc: { ...s.state.doc, nodes } })
+  })
+  await page.click('队列：1 项生成中，2 项排队中')
+  const rows = () => page.said().filter((b) => Object.values(names).includes(b) || b === '取消')
+  await page.fire('pointerover', 'queue-rows')
+  const next = runs.slice(1).map((r, i) => (i === 0 ? { ...r, state: 'running', progress: 0 } : r) as RunState)
+  await page.settle(() => store?.set({ runs: new Map(next.map((r) => [r.node, r])) }))
+  const under = { rows: rows(), ended: page.text().includes('已结束') }
+  await page.fire('pointerout', 'queue-rows', { relatedTarget: null })
+  expect({ under, left: rows() }).toEqual({
+    under: { rows: ['甲', '乙', '取消', '丙', '取消'], ended: true },
+    left: ['乙', '取消', '丙', '取消'],
+  })
+})
+
+it('a run whose picture is deleted under the pointer keeps the picture’s name in its row’s place, as words and no link, until the pointer leaves', async () => {
+  let store: Store | undefined
+  const runs: RunState[] = [
+    { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 },
+    { node: 'n2', state: 'queued', kind: 'generate' },
+  ]
+  const names = { n1: '甲', n2: '乙' }
+  const page = queued(1, runs, (s) => {
+    store = s
+    const nodes = Object.fromEntries(
+      Object.entries(s.state.doc.nodes).map(([id, n]) => [id, { ...n, params: { ...n.params, name: names[id as keyof typeof names] } }]),
+    )
+    s.set({ doc: { ...s.state.doc, nodes } })
+  })
+  await page.click('队列：1 项生成中，1 项排队中')
+  await page.fire('pointerover', 'queue-rows')
+  // Deleted, and its run with it.
+  await page.settle(() => {
+    if (!store) return
+    const nodes = Object.fromEntries(Object.entries(store.state.doc.nodes).filter(([id]) => id !== 'n1'))
+    store.set({ doc: { ...store.state.doc, nodes }, runs: new Map(runs.slice(1).map((r) => [r.node, r])) })
+  })
+  const links = page.said().filter((b) => b === '甲' || b === '乙')
+  expect({ links, name: page.text().includes('甲已结束'), ended: page.text().includes('已结束') }).toEqual({
+    links: ['乙'],
+    name: true,
+    ended: true,
+  })
+})
+
+it('a run of a picture with no name is called 未命名 in its queue row, and in its row’s place once it ends under the pointer', async () => {
+  let store: Store | undefined
+  const page = queued(1, { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }, (s) => {
+    store = s
+    const n1 = s.state.doc.nodes.n1!
+    s.set({ doc: { ...s.state.doc, nodes: { n1: { ...n1, params: { ...n1.params, name: '' } } } } })
+  })
+  await page.click('队列：1 项生成中')
+  const running = page.said().includes('未命名')
+  await page.fire('pointerover', 'queue-rows')
+  await page.settle(() => store?.set({ runs: new Map() }))
+  expect({ running, ended: page.said().includes('未命名') && page.text().includes('已结束') }).toEqual({ running: true, ended: true })
+})
+
 it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each named by its tip', async () => {
   const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' })
   await page.click('队列：1 项失败')

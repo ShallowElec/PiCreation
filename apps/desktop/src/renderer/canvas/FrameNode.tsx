@@ -12,12 +12,12 @@ import { readNote, readText } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
+import { howMany } from '../labels'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Chip } from '../ui/labels'
 import { TILES } from './AddPanel'
 import { PulseRing } from './ImageNode'
-import { howMany } from './SelectionToolbar'
 import type { Pulse } from './view'
 
 /** How many of its nodes a folded frame shows. */

@@ -194,10 +194,11 @@ export async function run(store: Store, ids: string[]): Promise<void> {
 
 /**
  * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given; it shows in the runs
- * like making a picture.
+ * like making a picture. `free`, as an instant run sends it, has the kernel run them only while they spend nothing.
  */
-export async function runSteps(id: string, until?: string): Promise<void> {
-  await (until === undefined ? api.runSteps(id) : api.runSteps(id, until)).catch(failed)
+export async function runSteps(id: string, until?: string, options?: { free: true }): Promise<void> {
+  const sent = until === undefined ? api.runSteps(id) : options ? api.runSteps(id, until, options) : api.runSteps(id, until)
+  await sent.catch(failed)
 }
 
 /**
@@ -210,6 +211,53 @@ export async function cancelRuns(runs: readonly RunState[]): Promise<void> {
   await cancel((s) => s === 'queued')
     .then(() => cancel((s) => s !== 'queued'))
     .catch(failed)
+}
+
+/** How long a run's buttons say 已停止 in their place once the person's stop has ended it. */
+const STOPPED_MS = 1600
+
+/**
+ * How long a stop looks for its run to end, in ms: a run whose engine does not stop it, or a link to the kernel lost,
+ * would keep it looking for good. Its buttons show the run as it is then.
+ */
+const STOP_ENDS_MS = 30_000
+
+/**
+ * Stops picture `id`'s run, or takes it out of the queue, from its stop button: its run buttons then say so in their
+ * place for a moment (`stopped`), from when the run has ended, which takes a moment after the kernel is told; each
+ * picture's for itself, as the person may stop several in a row.
+ */
+export function stopRun(store: Store, id: string): void {
+  const run = store.state.runs.get(id)
+  const stop = { said: run?.state === 'queued' ? '已取消' : '已停止' }
+  store.set({ stopped: new Map(store.state.stopped).set(id, stop) })
+  const clear = () => {
+    if (store.state.stopped.get(id) !== stop) return
+    const stopped = new Map(store.state.stopped)
+    stopped.delete(id)
+    store.set({ stopped })
+  }
+  api.cancel(id).then(
+    () => {
+      const ended = () => store.state.runs.get(id)?.state !== 'running' && store.state.runs.get(id)?.state !== 'queued'
+      const look = () => {
+        if (!ended()) return
+        off()
+        clearTimeout(deadline)
+        setTimeout(clear, STOPPED_MS)
+      }
+      const off = store.subscribe(look)
+      const deadline = setTimeout(() => {
+        off()
+        clear()
+      }, STOP_ENDS_MS)
+      look()
+    },
+    (error: unknown) => {
+      clear()
+      failed(error)
+    },
+  )
 }
 
 /** Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again. */

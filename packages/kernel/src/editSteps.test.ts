@@ -269,8 +269,8 @@ describe('EditSteps.check', () => {
   ])('the steps after one held up by %s say they wait on it, by name', async (_, first, handlers, blocker) => {
     const checks = await editSteps(handlers).check(job([first, step('two'), step('three')]))
     expect(checks.slice(1).map((c) => [c.id, c.blocker, c.cause])).toEqual([
-      ['two', blocker, undefined],
-      ['three', blocker, undefined],
+      ['two', blocker, 'waiting'],
+      ['three', blocker, 'waiting'],
     ])
   })
 

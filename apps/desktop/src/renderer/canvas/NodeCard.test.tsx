@@ -5,6 +5,7 @@ import { callOf } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import type { ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
+import { stopRun } from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { mount } from '../fakeDom'
@@ -789,6 +790,76 @@ it.each<[string, RunState, string]>([
   })
 })
 
+it('a card’s stop is its run button, worded, in that place, which says 已停止 once the stop has ended the run', async () => {
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const store = storeWith(picture(), [{ node: 'n1', state: 'running', kind: 'generate', progress: 0.9 }])
+  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  await page.settle()
+  const inPlace = () => page.tagged('button').filter((b) => b.class === 'card2d-run').length
+  const running = { inPlace: inPlace(), stop: page.said().filter((b) => b === '停止生成').length }
+  await page.click('停止生成')
+  await page.settle(() => store.set({ runs: new Map() }))
+  expect({ running, said: page.text().includes('已停止'), run: page.said().some((b) => b.startsWith('再生成')) }).toEqual({
+    running: { inPlace: 1, stop: 1 },
+    said: true,
+    run: false,
+  })
+})
+
+it('cards whose runs the person stopped one after the other each say so in their run button’s place', async () => {
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const store = storeWith(picture(), [
+    { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 },
+    { node: 'n2', state: 'queued', kind: 'generate' },
+  ])
+  store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, n2: { ...picture(), id: 'n2' } } } })
+  const page = mount(
+    <>
+      {soloCard(store)}
+      {soloCard(store, { id: 'n2' })}
+    </>,
+  )
+  // As each card's stop does.
+  stopRun(store, 'n1')
+  stopRun(store, 'n2')
+  await page.settle()
+  await page.settle(() => store.set({ runs: new Map() }))
+  expect(page.text().match(/已停止|已取消/g)).toEqual(['已停止', '已取消'])
+})
+
+it('a card whose run has not ended 30 s after its stop shows the run as it is from then on, as the page looks no longer', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const store = storeWith(picture(), [{ node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }])
+  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  await page.settle()
+  await page.click('停止生成')
+  await page.settle(() => vi.advanceTimersByTime(30_000))
+  await page.settle(() => store.set({ runs: new Map() }))
+  vi.useRealTimers()
+  expect({ said: page.text().includes('已停止'), run: page.said().some((b) => b.startsWith('再生成')) }).toEqual({ said: false, run: true })
+})
+
+/** An imported picture, which has no recipe and so no control row, with an edit step to run. */
+const imported = { recipe: null, results: [{ asset: ASSET, width: 1600, height: 1200 }], steps: [step('s1')] }
+const runningSteps: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0.5 }
+const generating: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }
+
+it.each<[string, Partial<ImageParams>, RunState, Partial<ComponentProps<typeof PictureCard>>, boolean]>([
+  ['an imported picture running its edit steps, the one selected', imported, runningSteps, { selected: true, solo: true }, false],
+  ['an imported picture running its edit steps, under the pointer', imported, runningSteps, {}, true],
+  ['a picture selected with others, under the pointer', {}, generating, { selected: true }, true],
+])('%s, shows no control row but keeps its stop, which says 已停止 once it has ended the run', async (_, params, run, props, hovered) => {
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const store = storeWith(picture(params), [run])
+  const page = mount(card(store, { ...props, actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  await page.settle()
+  if (hovered) await page.fire('pointerover', 'card2d-stack')
+  await page.click('停止生成')
+  await page.settle(() => store.set({ runs: new Map() }))
+  expect(page.text()).toContain('已停止')
+})
+
 it.each([
   ['继续 lets it go', '继续', [[['n1']]], []],
   ['取消 cancels it', '取消', [], [['n1']]],
@@ -1397,6 +1468,21 @@ it('the one picture selected lists its results under its picture, one to show on
 
 /** Three results of the picture, each its own file, as a run lists them. */
 const three = [1, 2, 3].map((n) => ({ ...result, asset: `${String(n).repeat(64)}.png` }))
+
+it('the strip shows the result shown as its edit steps made it, as the card shows it, and the others as made', async () => {
+  const edited = `${'e'.repeat(64)}.png`
+  const output = {
+    asset: edited,
+    width: 512,
+    height: 384,
+    made: { input: three[1]!.asset, step: { kind: step('s1').kind, version: 1, settings: {} } },
+  }
+  const page = mount(soloCard(storeWith(picture({ results: three, current: 1, steps: [step('s1')], outputs: { s1: output } }))))
+  await page.settle()
+  // The strip's thumbnails are the pictures with no words of their own; the card's picture is named.
+  const strip = page.tagged('img').flatMap((a) => (a.alt === '' ? [a.src?.split('/').at(-1)?.[0]] : []))
+  expect(strip).toEqual(['1', 'e', '3'])
+})
 
 it.each<[string, Scope[], string[]]>([
   [

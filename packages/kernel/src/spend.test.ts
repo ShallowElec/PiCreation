@@ -1,6 +1,6 @@
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { RunOrigin } from './runs'
 import type { RunKind } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
@@ -216,6 +216,14 @@ describe('SpendGate', () => {
     const { spend } = gate(session, budget)
     await spend.run({ ...request, kind: 'steps' }, allowance(10))
     expect(Object.fromEntries(weighed)).toEqual({ a, b: [] })
+  })
+
+  it('starts a free run of edit steps past the budget without asking, handing it on as free', async () => {
+    const { session, queued } = project()
+    const free = vi.spyOn(session, 'runSteps')
+    const { spend, asked } = gate(session, 0.1)
+    await spend.run(user(['a'], { kind: 'steps', until: 's', free: true }))
+    expect({ asked, queued, free: free.mock.calls.map((c) => c[4]) }).toEqual({ asked: [], queued: ['steps:a'], free: [true] })
   })
 
   it('starts nothing when another project opened while the person was asked', async () => {

@@ -528,11 +528,13 @@ function BrushSize() {
   return (
     <Field label="笔刷大小">
       <Slider
+        name="笔刷大小"
         value={size}
         min={BRUSH.min}
         max={BRUSH.max}
         step={BRUSH.step}
         format={(v) => `${Math.round(v * 100)}%`}
+        scale={100}
         onCommit={(v) => update({ size: v })}
       />
     </Field>

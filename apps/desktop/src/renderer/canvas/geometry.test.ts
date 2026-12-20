@@ -119,6 +119,13 @@ describe('toolbarSpot', () => {
     expect(toolbarSpot(box, size, room, others, 12)).toEqual(at)
   })
 
+  it.each([
+    ['past the window’s right side', { ...card, x: 1700 }],
+    ['under the tool rail', { ...card, x: 0, w: 60 }],
+  ])('puts no toolbar for a selection wholly %s, which it would stand at the edge for', (_, box) => {
+    expect(toolbarSpot(box, size, room, [], 12)).toBeNull()
+  })
+
   it('puts the toolbar below a selection 70 px above the window’s foot when above covers a card', () => {
     // 70 px free below the selection in a 1600 × 1000 window, the inspector away.
     const free = clearOfPanel({ w: 1600, h: 1000 }, TOOLBAR_EDGE, null)

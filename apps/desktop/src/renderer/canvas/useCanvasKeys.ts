@@ -175,6 +175,8 @@ interface KeyTargets {
   chooseStepBy(by: -1 | 1): void
   /** Moves the edited picture's chosen step one place earlier (-1) or later (1). */
   moveStep(by: -1 | 1): void
+  /** Runs the edited picture's steps up to the chosen one, as its 运行到这一步 does. */
+  applyStep(): void
   /** Holds the edited picture's chosen step's other side up to compare, or lets it go. */
   holdCompare(held: boolean): void
   compare(): void
@@ -218,6 +220,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       runOpen: () => view.open && t.runPicture(view.open.node),
       previousStep: () => t.chooseStepBy(-1),
       nextStep: () => t.chooseStepBy(1),
+      applyStep: () => t.applyStep(),
       stepEarlier: () => t.moveStep(-1),
       stepLater: () => t.moveStep(1),
       compareStep: (e) => {
@@ -241,7 +244,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       brushLarger: () => resizeBrush(1),
       remove: () => {
         if (edgeSelected) void act.disconnect(store, edgeSelected).then(() => setEdgeSelected(null))
-        else if (selected.size) void act.remove([...selected])
+        else if (selected.size) void act.removeCards(store, [...selected])
       },
       run: () => {
         // The new picture being written is the one in hand, whatever was selected before it.

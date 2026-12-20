@@ -1,12 +1,15 @@
 import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
-import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { callOf, type Size, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import * as toasts from '../toast'
 import {
+  applyStep,
   availability,
   cardShift,
   dropOrder,
@@ -14,7 +17,9 @@ import {
   editable,
   editFrame,
   editShown,
+  insertStep,
   letGo,
+  mediaOf,
   pullInside,
   railBlocker,
   stepForTool,
@@ -128,7 +133,7 @@ it.each([
   ['put down, held up to compare, shows the input', 'mask', false, true, file(1)],
 ] as const)('a current step whose %s tool is %s', (_, tool, inHand, held, shown) => {
   const { p, kinds } = edited(tool)
-  expect(editFrame(p, { step: 's', held, inHand }, kinds)?.asset).toBe(shown)
+  expect(editFrame(p, { step: 's', held, inHand }, kinds, new Map())?.asset).toBe(shown)
 })
 
 it.each([
@@ -150,7 +155,7 @@ it.each([
 ] as const)('the held result of a step that works on its input lies where its pixels are: %s', (_, tool, area, size, box) => {
   const { p, kinds } = edited(tool, area, size)
   const rect = { x: 10, y: 20, w: 200, h: 999 }
-  expect(editShown(p, { step: 's', held: true, inHand: true }, kinds, rect)).toEqual({
+  expect(editShown(p, { step: 's', held: true, inHand: true }, kinds, new Map(), rect)).toEqual({
     frame: expect.objectContaining({ asset: file(2) }),
     rect: { ...rect, h: 150 },
     box,
@@ -350,9 +355,11 @@ async function timeline(
       : {}
   const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps, outputs, ...over }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const session = { document, rev: 0, runs, backend: { models: [], backends: [] } }
+  const session = { document, rev: 0, runs, backend: { models: [], backends: [] }, principal: { scopes: ['view', 'edit', 'run'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  const data = { name: '指令编辑', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: fields }
+  // A kind of step for what the picture is, as a video's steps are for videos.
+  const media = [mediaOf(params as ImageParams)]
+  const data = { name: '指令编辑', hue: 0, version: 1, media, needs: [], defaults: {}, settings: fields }
   const kind = { kind: 'editSteps', plugin: 'test.steps', id: 'x', enabled: true, data }
   store.set({ contributions: { entries: [kind as unknown as Contribution] } })
   vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
@@ -372,8 +379,202 @@ async function timeline(
   )
   await page.settle(() => vi.advanceTimersByTime(1000))
   vi.useRealTimers()
-  return page
+  return Object.assign(page, { store })
 }
+
+/** Picture `p` with a crop step `c` it has not run yet, whose check is `check`, as the kernel answers it. */
+function cropping(check: Partial<StepCheck>) {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 'c', costs: [], ...check }])
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const said = vi.spyOn(toasts, 'toast')
+  const params = { ...withSteps('adjust'), steps: [{ id: 'c', on: true, kind: 'test.steps:adjust', version: 1, settings: {} }] }
+  const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  const store = new Store({ document, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  return { store, run, said }
+}
+
+it.each([
+  ['runs the crop chosen', {}, [['p', 'c']], []],
+  ['says why, rather than run, a crop that cannot', { blocker: '先设置「裁剪」' }, [], ['待设置：先设置「裁剪」']],
+])('Enter in the edit view %s', async (_, check, runs, said) => {
+  const page = cropping(check)
+  await applyStep(page.store, 'p', 'c')
+  expect({ runs: page.run.mock.calls, said: page.said.mock.calls.map(([text]) => text) }).toEqual({ runs, said })
+})
+
+const FREE: StepCheck = { id: 'a', costs: [], output: { width: 4, height: 4 } }
+const ENGINE: StepCheck = { id: 'a', costs: [], output: { width: 4, height: 4 }, runs: [{ model: 'm', backend: 'b' }] }
+
+/** A video's clip as picture `p`'s result. */
+const CLIP = { results: [{ asset: `${'a'.repeat(64)}.mp4`, width: 4, height: 4, kind: 'video' as const, duration: 5 }] }
+
+/**
+ * The runs picture `p`'s step `a` starts by itself, chosen as checked `before`, then set anew and checked `after`, or
+ * not set anew without it; a step with a crop frame whose tool is in hand while `held`; with the picture's params
+ * `over`, a video's clip say; on a page that holds `scopes`.
+ */
+async function liveRuns(
+  before: StepCheck,
+  after: StepCheck | null,
+  held: boolean,
+  over: Partial<ImageParams> = {},
+  scopes: Scope[] = ['view', 'edit', 'run'],
+) {
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const page = await timeline([before], [], 'a', held ? { crop: { type: 'crop', title: '裁剪' } } : {}, false, over)
+  page.store.set({ principal: { ...page.store.state.principal, scopes } })
+  if (held) await page.settle(() => page.store.set({ tool: 'edit' }))
+  if (after) {
+    vi.useFakeTimers()
+    vi.spyOn(api, 'checkSteps').mockResolvedValue([after])
+    const p = page.store.state.doc.nodes.p!
+    const params = p.params as ImageParams
+    const steps = params.steps.map((x) => ({ ...x, settings: { n: 1 } }))
+    await page.settle(() => page.store.set({ doc: { ...page.store.state.doc, nodes: { p: { ...p, params: { ...params, steps } } } } }))
+    await page.settle(() => vi.advanceTimersByTime(1000))
+    vi.useRealTimers()
+  }
+  return run.mock.calls
+}
+
+it.each<[string, StepCheck, StepCheck | null, boolean, unknown[][], boolean?]>([
+  [
+    'runs by itself once set anew, as a run the kernel holds to spending nothing, as it costs nothing and needs no engine',
+    FREE,
+    FREE,
+    false,
+    [['p', 'a', { free: true }]],
+  ],
+  ['runs not as it is chosen, as a step just added changes nothing yet', FREE, null, false, []],
+  ['waits for its run button when it needs an engine', ENGINE, ENGINE, false, []],
+  ['set so it needs an engine runs not on the check of how it was set before', FREE, ENGINE, false, []],
+  ['set anew with its tool in hand waits for Enter, as a crop does', FREE, FREE, true, []],
+  ['on a video waits for its run button, though it costs nothing, as a clip takes long to cut', FREE, FREE, false, [], true],
+])('a step not yet run %s', async (_, before, after, held, runs, video) => {
+  expect(await liveRuns(before, after, held, video ? CLIP : {})).toEqual(runs)
+})
+
+it.each([
+  ['of at most 16 MP from a smaller picture runs by itself', 4, 4096, [['p', 'a', { free: true }]]],
+  ['past 16 MP from a smaller picture waits for its run button, as a resize to 64 MP takes long', 4, 8192, []],
+  [
+    'past 16 MP from a larger picture runs by itself, as a crop of a large picture takes a moment',
+    8192,
+    6000,
+    [['p', 'a', { free: true }]],
+  ],
+])('a step not yet run set to make a picture %s', async (_, from, side, runs) => {
+  const picture = { results: [{ asset: `${'a'.repeat(64)}.png`, width: from, height: from }] }
+  expect(await liveRuns(FREE, { ...FREE, output: { width: side, height: side } }, false, picture)).toEqual(runs)
+})
+
+it('a step not yet run starts nothing by itself, and says nothing, on a page that may edit but not run', async () => {
+  const said = vi.spyOn(toasts, 'toast')
+  expect(await liveRuns(FREE, FREE, false, {}, ['view', 'edit'])).toEqual([])
+  expect(said).not.toHaveBeenCalled()
+})
+
+/** The state each step's card on the timeline says, and whether in the error colour. */
+const stepStates = (page: Awaited<ReturnType<typeof timeline>>) =>
+  page.tagged('span').flatMap((t) => (t.class?.startsWith('step-state') ? [t.class] : []))
+
+it.each([
+  ['a step current on the picture as made says nothing', 'b', false],
+  ['a step on a picture whose recipe changed since reads 待更新, as the next run makes it anew', 'a', true],
+])('%s', async (_, made, behind) => {
+  const recipe = (prompt: string) =>
+    defaultRecipe(
+      { model: 'm', tier: 'high', width: 64, height: 64, count: 1 },
+      { models: [], samplers: [], schedulers: [], controls: [] } as never,
+      prompt,
+    )
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4, made: { recipe: recipe(made), inputs: [] } }]
+  const page = await timeline([{ id: 's', costs: [] }], [], null, {}, true, { recipe: recipe('b'), results })
+  expect({ states: stepStates(page).length, said: page.text().includes('待更新') }).toEqual({ states: behind ? 1 : 0, said: behind })
+})
+
+it('a step after one that cannot run waits on it, not in the error colour, and says so', async () => {
+  const page = await timeline(
+    [
+      { id: 'a', costs: [], blocker: '插件出错：boom', cause: 'fault' },
+      { id: 'b', costs: [], blocker: '先解决「指令编辑」的问题', cause: 'waiting' },
+    ],
+    [],
+  )
+  expect({ waits: page.text().includes('等待上一步'), states: stepStates(page) }).toEqual({
+    waits: true,
+    states: ['step-state bad', 'step-state'],
+  })
+})
+
+it.each([
+  ['right after the step chosen, so it works on what is in sight', 'a', ['a', 'n', 'b']],
+  ['first while the picture as made is chosen', null, ['n', 'a', 'b']],
+  ['last when the step chosen is gone', 'x', ['a', 'b', 'n']],
+])('a step added goes %s', (_, after, order) => {
+  const s = (id: string): Step => ({ id, on: true, kind: 'test.steps:x', version: 1, settings: {} })
+  expect(insertStep([s('a'), s('b')], after, s('n')).map((x) => x.id)).toEqual(order)
+})
+
+it('the edit view’s 生成 card leads back to the parameter panel, which holds its settings', async () => {
+  const recipe = defaultRecipe(
+    { model: 'm', tier: 'high', width: 64, height: 64, count: 1 },
+    { models: [], samplers: [], schedulers: [], controls: [] } as never,
+    '灯塔',
+  )
+  const params = {
+    name: 'p',
+    recipe,
+    results: [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }],
+    current: 0,
+    size: 260,
+    steps: [],
+    outputs: {},
+  }
+  const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] }, principal: { scopes: ['view', 'edit', 'run'] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ inspectorFolded: true, contributions: { entries: [] } })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const exit = vi.fn()
+  const none = () => undefined
+  const page = mount(
+    createElement(EditBar, {
+      store,
+      id: 'p',
+      step: null,
+      held: false,
+      settings: true,
+      back: '聚焦',
+      onStep: none,
+      onHold: none,
+      onExit: exit,
+    }),
+  )
+  await page.click('在参数面板中编辑')
+  expect({ folded: store.state.inspectorFolded, exits: exit.mock.calls.length }).toEqual({ folded: false, exits: 1 })
+})
+
+it('a step’s tools keep their places at either end of the timeline, a move that cannot act greyed in its place', async () => {
+  const page = await timeline(
+    [
+      { id: 'a', costs: [] },
+      { id: 'b', costs: [] },
+    ],
+    [],
+  )
+  const tools = page.tagged('button').filter((b) => ['前移', '后移', '停用此步骤', '删除此步骤'].includes(b['aria-label'] ?? ''))
+  expect(tools.map((b) => `${b['aria-label']}${'disabled' in b ? '（灰）' : ''}`)).toEqual([
+    '前移（灰）',
+    '停用此步骤',
+    '后移',
+    '删除此步骤',
+    '前移',
+    '停用此步骤',
+    '后移（灰）',
+    '删除此步骤',
+  ])
+})
 
 it('a step that cannot run yet greys the run button, which says what the step lacks', async () => {
   const page = await timeline([{ id: 's', blocker: '还没有填写指令', costs: [] }], [])
@@ -467,15 +668,136 @@ it('a step current on the picture reads no 排队中 while a run with a fixed se
 })
 
 it.each([
-  ['after a step that has not run says to run that one first', 's', true],
-  ['that reads the picture as made does not', 'pad', false],
-])('a step with a tool on the picture %s in its panel', async (_, chosen, hint) => {
+  ['after a step that has not run says to run those first, and runs them up to it in place', 's', true, [['p', 'pad']]],
+  ['that reads the picture as made does not', 'pad', false, []],
+])('a step with a tool on the picture %s in its panel', async (_, chosen, hint, ran) => {
   const checks = [
-    { id: 'pad', costs: [] },
+    { id: 'pad', costs: [], runs: [{ model: 'm', backend: 'b' }] },
     { id: 's', costs: [] },
   ]
   const page = await timeline(checks, [], chosen, { crop: { type: 'crop', title: '裁剪' } })
-  expect(page.text().includes('先运行上一步，才能在图上调整')).toBe(hint)
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  await page.click('运行前面的步骤')
+  expect({ hint: page.text().includes('先运行前面的步骤，才能裁剪'), ran: run.mock.calls }).toEqual({ hint, ran })
+})
+
+it.each<[string, StepCheck, RunState[], { look?: string; tip?: string; disabled: boolean }, string[][]]>([
+  [
+    'says what the steps before cost in its tip, and runs them',
+    { id: 'pad', costs: [{ amount: 0.04, currency: 'USD' }] },
+    [],
+    { look: 'chip', tip: '预计花费 US$0.04', disabled: false },
+    [['p', 'pad']],
+  ],
+  [
+    'is greyed, saying why, while a step before cannot run, and runs nothing',
+    { id: 'pad', costs: [], blocker: '先设置「裁剪」' },
+    [],
+    { look: 'chip unavailable', tip: '待设置：先设置「裁剪」', disabled: false },
+    [],
+  ],
+  [
+    'is greyed while a run is under way',
+    { id: 'pad', costs: [] },
+    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.2 }],
+    { look: 'chip', disabled: true },
+    [],
+  ],
+])('运行前面的步骤 in the panel of a step whose picture is not made yet %s', async (_, before, runs, chip, ran) => {
+  const page = await timeline([before, { id: 's', costs: [] }], runs, 's', { crop: { type: 'crop', title: '裁剪' } })
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const button = page.tagged('button').find((b) => b['aria-label'] === '运行前面的步骤')
+  await page.click('运行前面的步骤')
+  await page.settle()
+  expect({ look: button?.class, tip: button?.['data-tip'], disabled: !!button && 'disabled' in button, ran: run.mock.calls }).toEqual({
+    ...chip,
+    ran,
+  })
+})
+
+/** The output of step s0, out of date, which it made from picture `input`. */
+const madeFrom = (input: string) => ({
+  s0: { asset: file(5), width: 8, height: 6, made: { input, step: { kind: 'x', version: 1, settings: {} } } },
+})
+
+it.each<[string, string, object, string | undefined, Size?]>([
+  [
+    'the latest picture a step before it made, though out of date, made from the picture before that step',
+    'instruct',
+    madeFrom(file(1)),
+    file(5),
+  ],
+  ['the picture as made, when no step before it made one', 'instruct', {}, file(1)],
+  [
+    'the picture as made, when the step before it made one from another picture, which may have another shape',
+    'instruct',
+    madeFrom(file(9)),
+    file(1),
+  ],
+  ['nothing, while a step before it that changes the picture’s shape is out of date', 'adjust', madeFrom(file(1)), undefined],
+  [
+    'nothing, while an engine step before it, out of date, is checked to make a picture of another shape',
+    'engine',
+    {},
+    undefined,
+    { width: 1600, height: 667 },
+  ],
+  [
+    'the picture as made, when an engine step before it, out of date, is checked to make a picture of its shape to a pixel',
+    'engine',
+    {},
+    file(1),
+    { width: 1500, height: 1001 },
+  ],
+])('a mask step that reads a picture not made yet takes its mask on %s', (_, before, outputs, shown, output) => {
+  const p = { ...withSteps(before, 'inpaint'), outputs } as unknown as ImageParams
+  p.results = [{ asset: file(1), width: 1000, height: 667 }]
+  const checks = new Map(output ? [['s0', { id: 's0', costs: [], output }]] : [])
+  expect(editFrame(p, { step: 's1', held: false, inHand: true }, kinds, checks)?.asset).toBe(shown)
+})
+
+it('a mask step after a step out of date that changes the picture’s shape says in its panel to run the steps before it first', async () => {
+  const page = await timeline(
+    [
+      { id: 'c', costs: [] },
+      { id: 's', costs: [] },
+    ],
+    [],
+    's',
+    { mask: { type: 'mask', title: '遮罩' } },
+    false,
+    { steps: [{ id: 'c', on: true, kind: 'test.steps:crop', version: 1, settings: {} }, xStep('s')] },
+  )
+  const data = { name: '裁剪', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: { crop: { type: 'crop' } } }
+  const crop = { kind: 'editSteps', plugin: 'test.steps', id: 'crop', enabled: true, data } as unknown as Contribution
+  await page.settle(() => page.store.set({ contributions: { entries: [...page.store.state.contributions.entries, crop] } }))
+  expect({ hint: page.text().includes('先运行前面的步骤，才能在图上选区'), run: page.said().includes('运行前面的步骤') }).toEqual({
+    hint: true,
+    run: true,
+  })
+})
+
+it('a mask step after an engine step out of date checked to make a picture of another shape says in its panel to run the steps before it first', async () => {
+  const page = await timeline(
+    [
+      { id: 'e', costs: [], output: { width: 8, height: 4 }, runs: [{ model: 'm', backend: 'b' }] },
+      { id: 's', costs: [] },
+    ],
+    [],
+    's',
+    { mask: { type: 'mask', title: '遮罩' } },
+    false,
+    { steps: [{ id: 'e', on: true, kind: 'test.steps:engine', version: 1, settings: {} }, xStep('s')] },
+  )
+  const data = { name: '扩图', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} }
+  const engine = { kind: 'editSteps', plugin: 'test.steps', id: 'engine', enabled: true, data } as unknown as Contribution
+  await page.settle(() => page.store.set({ contributions: { entries: [...page.store.state.contributions.entries, engine] } }))
+  expect(page.text().includes('先运行前面的步骤，才能在图上选区')).toBe(true)
+})
+
+it('a crop step that reads a picture not made yet has nothing to work on until it is', () => {
+  const p = withSteps('inpaint', 'adjust')
+  expect(editFrame(p, { step: 's1', held: false, inHand: true }, kinds, new Map())).toBeUndefined()
 })
 
 it.each<[string, Partial<StepCheck>, string]>([
@@ -618,6 +940,21 @@ it('a step’s panel shows a run on the step in its foot, how far it has got and
   const bar = page.tagged('span').find((s) => s.role === 'progressbar')
   await page.click('停止生成')
   expect({ done: bar?.['aria-valuenow'], stopped: cancel.mock.calls }).toEqual({ done: 40, stopped: [['p']] })
+})
+
+it.each([
+  ['the timeline', null, '取消'],
+  ['a step’s panel', 's', '停止生成'],
+])('a stop of the steps in %s says 已停止 in the timeline’s run button’s place once they have stopped', async (_, chosen, stop) => {
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const page = await timeline(
+    [{ id: 's', costs: [] }],
+    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count: 1 } }],
+    chosen,
+  )
+  await page.click(stop)
+  await page.settle(() => page.store.set({ runs: new Map() }))
+  expect({ said: page.text().includes('已停止'), run: page.said().includes('运行 1 个步骤') }).toEqual({ said: true, run: false })
 })
 
 it('a step with a model field names 模型 once in its panel, at the field, not again among what its check says', async () => {

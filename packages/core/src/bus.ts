@@ -35,6 +35,11 @@ export interface Invocation {
 export interface Travel {
   actor: Actor
   baseRev?: number
+  /**
+   * The revision the step the sender means last wrote at (`undoRevOf`). The travel is refused as `other_step` when it
+   * would take another step, as it does once that one has nothing left to take back and an older one is next.
+   */
+  step?: number
   /** A single-use approval, as for a command; an undo or a redo is checked as the destructive command `undo` or `redo`. */
   grant?: string
 }
@@ -63,7 +68,7 @@ export type Outcome =
   | { ok: true; result: unknown; rev: number }
   | {
       ok: false
-      code: 'unknown_command' | 'invalid_args' | 'denied' | 'stale' | 'failed' | 'nothing_to_undo' | 'nothing_to_redo'
+      code: 'unknown_command' | 'invalid_args' | 'denied' | 'stale' | 'failed' | 'nothing_to_undo' | 'nothing_to_redo' | 'other_step'
       message: string
       rev: number
       /**
@@ -165,12 +170,20 @@ export class CommandBus {
 
   /** The label of the step an undo of `target` (`undoByActor`, `undoByAccount`, or with none `undo`) would take back, if any. */
   undoLabelOf(target: UndoTarget | undefined): string | undefined {
-    return this.#undo.findLast((entry) => matches(entry, target))?.label
+    return this.#next(this.#undo, 'undo', target)?.label
+  }
+
+  /**
+   * The revision of the newest write of the step `undoLabelOf(target)` names, if any: it tells that step from another of
+   * the same label, as a page tells whether the step its command made at that revision is still the one undo takes back.
+   */
+  undoRevOf(target: UndoTarget | undefined): number | undefined {
+    return this.#next(this.#undo, 'undo', target)?.changes.at(-1)?.rev
   }
 
   /** The label of the step a redo of `target` would bring back, if any. */
   redoLabelOf(target: UndoTarget | undefined): string | undefined {
-    return this.#redo.findLast((entry) => matches(entry, target))?.label
+    return this.#next(this.#redo, 'redo', target)?.label
   }
 
   /**
@@ -267,12 +280,10 @@ export class CommandBus {
 
   /** What `undo`, or a selective undo of `target`, would take back and which later writes it meets; null if nothing. */
   undoPreview(target?: UndoTarget): UndoPreview | null {
-    for (const entry of this.#undo.toReversed()) {
-      if (!matches(entry, target)) continue
-      const { applied, conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry))
-      if (applied.length > 0) return { label: entry.label, conflicts, ...turnOf(entry) }
-    }
-    return null
+    const entry = this.#next(this.#undo, 'undo', target)
+    if (!entry) return null
+    const { conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry))
+    return { label: entry.label, conflicts, ...turnOf(entry) }
   }
 
   /**
@@ -289,11 +300,16 @@ export class CommandBus {
   }
 
   #travel(travel: Travel, from: HistoryEntry[], to: HistoryEntry[], command: 'undo' | 'redo', target: UndoTarget | undefined): Outcome {
-    const { actor, baseRev } = travel
+    const { actor, baseRev, step } = travel
     if (this.#stale(baseRev)) return this.#staleOutcome(baseRev)
     const reason = this.#options.authorize?.(travel, TRAVELS[command]) ?? null
     if (reason !== null) return this.#fail('denied', reason)
-    for (let i = from.length - 1; i >= 0; i--) {
+    // Found before anything changes, so a travel refused leaves history as it was; the loop below comes to the same step.
+    const next = this.#next(from, command, target)
+    if (!next) return this.#fail(command === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo', `nothing to ${command}`)
+    const last = next.changes.at(-1)?.rev
+    if (step !== undefined && last !== step) return this.#fail('other_step', `the step to ${command} last wrote at ${last}, not ${step}`)
+    for (let i = from.length - 1; ; i--) {
       const entry = from[i]!
       if (!matches(entry, target)) continue
       // A step whose every field was overwritten since has nothing left to take back; it is dropped, not reported as done.
@@ -312,7 +328,26 @@ export class CommandBus {
       const result: Undone = { label: entry.label, kept: conflicts.filter((c) => c.kind === 'kept').length }
       return { ok: true, result, rev: this.#rev }
     }
-    return this.#fail(command === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo', `nothing to ${command}`)
+  }
+
+  /**
+   * The entry of `from` a travel of `target` would take, found without changing history: the newest of its entries that
+   * still has an effect once the newer ones with nothing left to take back are dropped, as `#travel` drops them.
+   */
+  #next(from: readonly HistoryEntry[], command: 'undo' | 'redo', target: UndoTarget | undefined): HistoryEntry | undefined {
+    // Dropping a step rewrites the older ones (`rebase`), which can leave one with nothing left too. That must not reach
+    // history, so the entries are copied at the first drop; most often the newest step still has an effect.
+    let rest: HistoryEntry[] | undefined
+    for (let i = from.length - 1; i >= 0; i--) {
+      const entry = (rest ?? from)[i]!
+      if (!matches(entry, target)) continue
+      // Only whether the step changes anything counts here, not which later writes it meets.
+      if (revert(this.#doc, entry.changes, () => false).applied.length > 0) return from[i]
+      rest ??= from.map((other) => ({ ...other }))
+      rest.splice(i, 1)
+      if (command === 'undo') rebase(rest, entry.changes)
+    }
+    return undefined
   }
 
   /**

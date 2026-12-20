@@ -10,7 +10,6 @@ import {
   PROMPT,
   readImage,
   replacedLine,
-  RESULTS_REMOVED,
   type ImageParams,
   type Recipe,
   type Socket,
@@ -26,10 +25,11 @@ import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, withoutSources, type Copied } from '../canvas/clipboard'
-import { gridNames } from '../labels'
+import { gridNames, howMany } from '../labels'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSending, type Store } from '../store'
 import { dismiss, toast } from '../toast'
+import { ASK_TO_EDIT } from '../ui/labels'
 
 /**
  * The kernel's refusals of what a write leaves that are worded for the user, by their opening: a node's params, named
@@ -37,10 +37,14 @@ import { dismiss, toast } from '../toast'
  */
 const WORDED = /^[^：]*(参数|设置)无效：/
 
+/** Why 撤销 on a notice took nothing back: the step it names is no longer the one undo would take back. */
+const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
+
 /** A failure in words for the user; the core's own messages are for developers and stay in the log. */
 function explain(outcome: Extract<Outcome, { ok: false }>): string {
   if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
+  if (outcome.code === 'other_step') return STEP_BY_STEP
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
   console.warn('[command]', outcome.code, outcome.message)
   return '操作未生效，请重试'
@@ -232,8 +236,62 @@ export const likeResult = (id: string, index: number, liked: boolean) => send('i
 
 /** How long a notice with 撤销 stays: long enough to read what was done and reach back. */
 const UNDO_MS = 8000
-/** The notice of the newest removal of results: only its 撤销 is left, as an older one's would take back a newer one. */
-let removalNotice: number | undefined
+/**
+ * Takes away the notice of the newest removal of results or cards: only its 撤销 is left, as an older one's would take
+ * back a newer one.
+ */
+let removalNotice: (() => void) | undefined
+
+/**
+ * Shows `said` with 撤销, which takes back the step the person's command made at revision `rev` (`undoStep`). The notice
+ * goes once another step is the person's newest, as a later change of theirs or an undo from the toolbar makes one: its
+ * 撤销 would no longer take back what it says.
+ */
+function undoNotice(store: Store, said: string, rev: number): void {
+  removalNotice?.()
+  const gone = () => {
+    off()
+    dismiss(id)
+  }
+  const id = toast(said, UNDO_MS, {
+    label: '撤销',
+    run: () => {
+      gone()
+      void undoStep(store, rev)
+    },
+  })
+  // Until the page has the step, the history it has is of before it. The toasts do not say when the notice times out,
+  // so this watches on till the next step or notice; each notice ends the one before, so one is watched at a time.
+  const off = store.subscribe(() => {
+    if (store.state.rev >= rev && store.state.history.undoRev !== rev) gone()
+  })
+  removalNotice = gone
+}
+
+/** How many times 撤销 on a notice tries while steps keep landing between its look and its undo, before it says so. */
+const UNDO_TRIES = 3
+
+/**
+ * Takes back the step the person's command made at revision `rev` while it is still the one their undo takes back
+ * (`History.undoRev`), looking once the page has that revision, as the notice comes with the command's answer, which
+ * may be before the page has the step. Based on the revision the page has, so a step that lands meanwhile, which the
+ * page has not seen, is never taken back in its stead: the kernel refuses the undo as stale then, and the page looks
+ * again once it has what landed, up to `UNDO_TRIES` times. The kernel also refuses it when another step would be taken
+ * back (`other_step`), as an older one is once this one has nothing left to take back.
+ */
+async function undoStep(store: Store, rev: number): Promise<void> {
+  // The project may have been made view-only for the person since, which the kernel would refuse the undo for.
+  if (!holds(store.state, 'edit')) return void toast(ASK_TO_EDIT)
+  if (store.state.rev < rev) await store.reached(rev)
+  for (let tries = 1; ; tries++) {
+    if (store.state.history.undoRev !== rev) return void toast(STEP_BY_STEP)
+    const baseRev = store.state.rev
+    const outcome = await noteSending(api.undo(baseRev, { step: rev }).catch(failed))
+    if (outcome?.ok !== false || outcome.code !== 'stale' || outcome.rev <= baseRev || tries === UNDO_TRIES) return void undone(outcome)
+    await store.reached(outcome.rev)
+  }
+}
+
 /**
  * The results each page has on their way out, by picture and file, until its copy no longer shows them: a removal
  * before then leaves them out, as a second click on a ×, or a second Delete, which the kernel would refuse as a result
@@ -244,8 +302,7 @@ const removing = new WeakMap<Store, Set<string>>()
 /**
  * Removes the results of picture `id` made as files `assets` as one undo step, and says with 撤销 what `said` makes of
  * the files it sent, which leave out those already on their way out, as 撤销 brings back only the ones sent. 撤销 takes
- * the step back while it is still the person's newest; after another edit it would take back that edit instead, so it
- * says where to undo.
+ * the step back while it is still the person's newest (`undoNotice`).
  */
 async function removeResults(store: Store, id: string, assets: string[], said: (sent: string[]) => string): Promise<void> {
   const pending = removing.get(store) ?? new Set<string>()
@@ -263,14 +320,21 @@ async function removeResults(store: Store, id: string, assets: string[], said: (
     return
   }
   void store.caughtUp().then(gone)
-  if (removalNotice !== undefined) dismiss(removalNotice)
-  removalNotice = toast(said(sent), UNDO_MS, {
-    label: '撤销',
-    run: () => {
-      if (store.state.history.undo === RESULTS_REMOVED) void undo()
-      else toast('之后又改过项目，请用工具栏的「撤销」逐步撤销')
-    },
-  })
+  undoNotice(store, said(sent), outcome.rev)
+}
+
+/**
+ * Deletes the cards `ids` as one undo step, and says so with 撤销, as a key or a menu leaves nothing in sight where
+ * they were: 「已删除「name」」 for one card, 「已删除 N 张」 for more. 撤销 takes the step back while it is still the
+ * person's newest (`undoNotice`).
+ */
+export async function removeCards(store: Store, ids: string[]): Promise<void> {
+  const nodes = ids.flatMap((id) => store.state.doc.nodes[id] ?? [])
+  if (!nodes.length) return
+  const outcome = await remove(ids)
+  if (!outcome.ok) return
+  const name = nodes.length === 1 ? (nodes[0]!.params as { name?: unknown }).name : undefined
+  undoNotice(store, typeof name === 'string' && name ? `已删除「${name}」` : `已删除 ${howMany(nodes)}`, outcome.rev)
 }
 
 /**
