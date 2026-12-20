@@ -144,6 +144,7 @@ function withRecipe() {
     runs: [],
     backend,
     contributions: { entries: [] },
+    preferences: {},
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
@@ -159,17 +160,37 @@ it('exporting a recipe file says nothing it has not seen: the save dialog may ye
   expect(toast).not.toHaveBeenCalled()
 })
 
-it('exporting a recipe file in the desktop app saves it into the folder chosen, downloading nothing', async () => {
+/** The desktop app's window saving 灯塔's recipe file into the folder chosen, with what it called, said and showed. */
+async function savedInDesktop() {
   // The modules load anew for the desktop app's window, with the globals a test before this one replaced given back.
   vi.unstubAllGlobals()
   const link = { click: vi.fn() }
+  const reveal = vi.fn(() => Promise.resolve())
   vi.stubGlobal('document', { createElement: () => link })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
-  vi.stubGlobal('window', { picreationShell: { kernel: 'local', pickPath: () => Promise.resolve('/home/阿明/参数') } })
+  vi.stubGlobal('window', { picreationShell: { kernel: 'local', pickPath: () => Promise.resolve('/home/阿明/参数'), reveal } })
   vi.resetModules()
-  const [{ exportRecipeFile: save }, { api }] = await Promise.all([import('./files'), import('../bridge')])
+  const [{ exportRecipeFile: save }, { api }, notices] = await Promise.all([import('./files'), import('../bridge'), import('../toast')])
   const saved = vi.spyOn(api, 'saveRecipes').mockResolvedValue({ files: 1, bytes: 10, folder: '/home/阿明/参数' })
+  const kept = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const store = withRecipe()
+  await save(store, ['p'])
+  return { store, link, reveal, saved, kept, told: vi.mocked(notices.toast) }
+}
 
-  await save(withRecipe(), ['p'])
+it('exporting a recipe file in the desktop app saves it into the folder chosen, downloading nothing', async () => {
+  const { saved, link } = await savedInDesktop()
   expect([saved.mock.calls, link.click.mock.calls.length]).toEqual([[[['p'], '/home/阿明/参数']], 0])
+})
+
+it('exporting a recipe file in the desktop app ends with 在文件夹中显示, which shows the folder it went into', async () => {
+  const { told, reveal } = await savedInDesktop()
+  const [said, , action] = told.mock.calls.at(-1) ?? []
+  action?.run()
+  expect([said, action?.label, reveal.mock.calls]).toEqual(['已保存参数', '在文件夹中显示', [['/home/阿明/参数']]])
+})
+
+it('the folder a recipe file went into in the desktop app is kept as the one saved to last', async () => {
+  const { store, kept } = await savedInDesktop()
+  expect([store.state.preferences.exportFolder, kept.mock.calls.at(-1)?.[0].exportFolder]).toEqual(['/home/阿明/参数', '/home/阿明/参数'])
 })

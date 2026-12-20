@@ -26,7 +26,7 @@ const ALIGNMENTS: { how: Alignment; name: string }[] = [
 ]
 
 /** The actions of several pictures that 导出 holds. */
-const DELIVERY = new Set(['export', 'sheet', 'share', 'exportRecipes'])
+const DELIVERY = new Set(['export', 'sheet', 'share', 'exportRecipes', 'exportRecipesAgain'])
 
 export function SelectionBar({
   store,
@@ -51,8 +51,9 @@ export function SelectionBar({
 }) {
   const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(moves)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  // The actions read the page's token when listed; this draws them again as 分享's scope changes.
+  // The actions read the page's token and the folder saved to last when listed; these draw them again as either changes.
   useStore(store, (s) => holds(s, 'own'))
+  useStore(store, (s) => s.preferences.exportFolder)
   const nodes = useStore(store, (s) => s.doc.nodes)
   const pictures = ids.filter((id) => readImage(nodes[id]))
   const key = useKeyOf(store)

@@ -9,9 +9,9 @@ import { stepFieldsOf } from '../registry'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
 import { toast } from '../toast'
-import { failed, send, UNDO_MS } from './commands'
+import { failed, savePreferences, send, UNDO_MS } from './commands'
 import { pngOf } from './incoming'
-import { projects } from './projects'
+import { ACTION_MS, projects } from './projects'
 
 /** Asks for a project folder and opens it; the page loads anew with it. */
 export async function openProject(): Promise<void> {
@@ -80,18 +80,21 @@ function recipesOf(store: Store, ids: string[]) {
 
 /**
  * Saves the recipes of the pictures among `ids` as a recipe file; imported pictures have none and are left out. The
- * desktop app's own window has the kernel save it into a folder chosen in the system's chooser, as the export cards
- * save: a download there would show a browser's save dialog and the file's address. Elsewhere it downloads, and says
- * nothing once the download starts: the page does not hear whether the file was saved or the save dialog cancelled.
+ * desktop app's own window has the kernel save it into `folder`, else into one chosen in the system's chooser, as the
+ * export cards save, keeps that folder as the one saved to last, which 保存参数到上次的文件夹 saves to again, and says
+ * so with 在文件夹中显示: a download there would show a browser's save dialog and the file's address. Elsewhere it
+ * downloads, and says nothing once the download starts: the page does not hear whether the file was saved or the save
+ * dialog cancelled.
  */
-export async function exportRecipeFile(store: Store, ids: string[]): Promise<void> {
+export async function exportRecipeFile(store: Store, ids: string[], folder?: string): Promise<void> {
   const file = recipesOf(store, ids)
   if (!file) return
   if (shell) {
-    const folder = await pickPath('folder', '保存参数到文件夹')
-    if (!folder) return
-    await api.saveRecipes(ids, folder)
-    toast('已保存参数')
+    const into = folder ?? (await pickPath('folder', '保存参数到文件夹'))
+    if (!into) return
+    const saved = await api.saveRecipes(ids, into)
+    if (store.state.preferences.exportFolder !== into) savePreferences(store, { exportFolder: into })
+    toast('已保存参数', ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(saved.folder).catch(failed) })
     return
   }
   const { project } = store.state

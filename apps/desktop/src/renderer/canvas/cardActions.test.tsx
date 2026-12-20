@@ -287,6 +287,27 @@ it.each([
   expect(rows).toEqual(delivered)
 })
 
+it('the desktop app offers 保存参数到上次的文件夹 once settings went into a folder, which saves them there again', async () => {
+  desktop.shell = { kernel: 'local' } as unknown as Shell
+  try {
+    const saved = vi.spyOn(api, 'saveRecipes').mockResolvedValue({ files: 1, bytes: 10, folder: '/home/阿明/参数' })
+    const store = page(['view', 'edit', 'run'], true)
+    const verbs = { variant: none, same: none, reference: none }
+    const first = mount(<CardTools store={store} id="p" verbs={verbs} />)
+    await first.click('更多')
+    const before = first.said().includes('保存参数到上次的文件夹')
+    // Drawn before the folder is kept, as the toolbar stays while 导出参数 saves.
+    const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
+    store.set({ preferences: { ...store.state.preferences, exportFolder: '/home/阿明/参数' } })
+    await toolbar.click('更多')
+    await toolbar.click('保存参数到上次的文件夹')
+    await toolbar.settle()
+    expect([before, saved.mock.calls]).toEqual([false, [[['p'], '/home/阿明/参数']]])
+  } finally {
+    desktop.shell = undefined
+  }
+})
+
 it('one picture selected offers what 导出 holds for several, with 拼图 greyed in place, saying why', async () => {
   const menu = await menuOf(page(['view', 'edit', 'run', 'own'], true), ['p'])
   const rows = ['导出图片', '拼图', '分享链接', '导出参数'].map((label) => {
