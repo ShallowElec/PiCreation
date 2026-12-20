@@ -2055,8 +2055,16 @@ input.number {
   min-width: 0;
 }
 
-.flyout .run .ui-meter {
+.flyout .run :is(.ui-meter, .run-room) {
   grid-column: 1 / -1;
+}
+
+/*
+ * The meter's line kept while the run has no meter, as tall as its track (`.ui-meter-track`): a row whose run starts
+ * grows by nothing, so the rows under it stay put.
+ */
+.flyout .run .run-room {
+  height: 8px;
 }
 
 .flyout .link {

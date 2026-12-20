@@ -151,7 +151,7 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
   }
 })
 
-test('after a restart the queue’s head keeps 继续全部 and 全部取消 together at its end, and stays put as a held run goes on', async () => {
+test('after a restart the queue’s head keeps 继续全部 and 全部取消 together at its end, and it and the held run’s row stay put as that run goes on', async () => {
   const home = newHome()
   const first = await launch(home, SLOW)
   try {
@@ -178,10 +178,14 @@ test('after a restart the queue’s head keeps 继续全部 and 全部取消 tog
       together: c.x - (r.x + r.width) < 24,
     }).toEqual({ titleAtStart: true, cancelAtEnd: true, together: true })
 
-    await line(window, '海边的小屋').getByRole('button', { name: '继续' }).click()
-    await expect(line(window, '海边的小屋').getByRole('progressbar')).toBeVisible()
-    const after = await head.boundingBox()
-    expect(Math.abs((after?.y ?? 0) - h.y)).toBeLessThan(1)
+    const held = line(window, '海边的小屋')
+    const waited = await held.boundingBox()
+    await held.getByRole('button', { name: '继续' }).click()
+    await expect(held.getByRole('progressbar')).toBeVisible()
+    // Its row gains its meter under the pointer and grows by nothing, so no row under it moves.
+    const [after, going] = await Promise.all([head.boundingBox(), held.boundingBox()])
+    if (!waited || !after || !going) throw new Error('the queue is not laid out')
+    expect({ head: Math.abs(after.y - h.y) < 1, row: Math.abs(going.height - waited.height) < 1 }).toEqual({ head: true, row: true })
   } finally {
     await app.close()
   }
