@@ -111,13 +111,15 @@ function unreachedTip(info: BackendInfo, backend: string): string | undefined {
 /**
  * Why a recipe of `model` cannot run now for where it runs: no backend chosen while several offer it, or only a billed
  * one does (`resolvePlace`), or the chosen one cannot run it. Null when it can, and when no backend offers the model,
- * which the recipe's readiness explains: a place once chosen for it gives nothing to choose among.
+ * which the recipe's readiness explains: a place once chosen for it gives nothing to choose among. `envs`, the page's
+ * Python environments, tell an engine of its machine being installed, or not installed, from one not running, as the
+ * model picker says it; whether a run is blocked, and its fix, do not depend on them, so a caller asking only that
+ * leaves them out.
  */
-export function runBlocker(info: BackendInfo, model: string): PlaceBlocker | null {
+export function runBlocker(info: BackendInfo, model: string, envs: readonly EnvInfo[] = []): PlaceBlocker | null {
   if (!model || info.starting || !placesOf(info, model).length) return null
   const at = placeOf(info, model)
-  // Its callers do not read the Python environments, so an engine built on them that is not running reads 未启动.
-  if (at !== undefined) return placeBlocker(info, [], model, at)
+  if (at !== undefined) return placeBlocker(info, envs, model, at)
   return { reason: '未选择运行位置', label: CHOOSE, fix: 'choose' }
 }
 

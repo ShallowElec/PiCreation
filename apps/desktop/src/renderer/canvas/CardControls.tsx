@@ -5,7 +5,7 @@
  * and the project itself, and only while it is mounted, so the cards nobody is working on read neither.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type EnvInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   fitBlocker,
   fitChange,
@@ -300,7 +300,7 @@ export function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | n
  * it is a workflow whose engine is not there to run it (`engineBlocker`); null when neither.
  */
 export const placeStop = (state: Pick<State, 'backend' | 'plugins' | 'envs' | 'principal'>, recipe: Recipe): PlaceBlocker | null =>
-  runBlocker(state.backend, recipe.model) ?? engineBlocker(state, recipe)
+  runBlocker(state.backend, recipe.model, state.envs) ?? engineBlocker(state, recipe)
 
 /**
  * What keeps `recipe`, whose current result `made` made, from running here: where it runs (`placeStop`), the files and
@@ -716,9 +716,10 @@ export function PlaceChip({
   choosing?: readonly [boolean, (open: boolean) => void] | undefined
 }) {
   const backend = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
   const at = placeOf(backend, recipe.model)
   const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
-  const blocked = runBlocker(backend, recipe.model)
+  const blocked = runBlocker(backend, recipe.model, envs)
   const place = at === undefined ? '选择位置' : placeName(backend, at).name
   const kind = where?.machine ? <Machine /> : where?.cloud ? <Globe /> : <Monitor />
   return (
@@ -1516,13 +1517,14 @@ function DeclinedMenu({
 
 /**
  * What keeps a new picture of `recipe` from being made: no model that can run anywhere, which the engines and platforms
- * fix, or where its model runs. None while the backends are starting: a picture asked for then waits for its backend.
+ * fix, or where its model runs, its engine read with the page's Python environments `envs`. None while the backends are
+ * starting: a picture asked for then waits for its backend.
  */
-export function draftBlocker(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
+export function draftBlocker(info: BackendInfo, recipe: Recipe, envs: readonly EnvInfo[]): PlaceBlocker | null {
   if (info.starting) return null
   if (!runnableModels(info).length)
     return { reason: blockedTip('uninstalled', '没有能运行的模型'), label: BLOCKED.uninstalled, fix: 'engine' }
-  return runBlocker(info, recipe.model)
+  return runBlocker(info, recipe.model, envs)
 }
 
 /** What DraftGo's button shows: 生成 with what a run of `recipe` is declared to take and cost, or what fixes `blocked`. */

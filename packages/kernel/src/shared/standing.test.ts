@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BackendInfo, BackendSummary, EnvInfo, KeyCheck } from './api'
+import { SERVER_MACHINE } from './calls/machines'
 import type { LibraryModel } from './models'
 import { localStart, modelStanding, modelUnreached, newPictureRecipe, placeBlocker, unreached } from './standing'
 
@@ -37,7 +38,7 @@ const builds = (state: 'installed' | 'available' | 'downloading') => ({ items: [
 it.each<[string, Partial<BackendSummary>, string, Pick<EnvInfo, 'plugin' | 'state'>[]?]>([
   ['busy starting it', { library: builds('installed'), busy: '正在启动引擎' }, '「引擎（机房）」正在启动'],
   ['downloading a build of it', { library: builds('downloading') }, '「引擎（机房）」正在安装'],
-  // This machine's environment of the same plugin is no install of the engine on the other.
+  // The page's environment of the same plugin is no install of the engine on a remote machine.
   [
     'busy starting it while this machine builds its plugin’s environment',
     { library: builds('installed'), busy: '正在启动引擎' },
@@ -62,6 +63,34 @@ it.each<[string, Partial<BackendSummary>, string, Pick<EnvInfo, 'plugin' | 'stat
     favourite: false,
   }
   expect([placeBlocker(info, envs, 'm', 'b')?.why, modelStanding(model, info, envs).why]).toEqual([why, why])
+})
+
+// Its owner installs a server's engines and their environments as this computer's, and its owner's page hears them.
+it.each<[string, Partial<BackendSummary>, Pick<EnvInfo, 'plugin' | 'state'>[]]>([
+  ['whose Python environment is being built', { library: builds('installed') }, [env('installing')]],
+  ['not installed', { library: builds('available') }, []],
+])('a model on a server’s engine %s stands in the model picker and the 模型库 as on this computer’s: 未安装', (_, how, envs) => {
+  const model: LibraryModel = {
+    id: 'm',
+    name: 'M',
+    kind: 'model',
+    state: 'ready',
+    source: 'imported',
+    locations: [],
+    machines: [{ machine: SERVER_MACHINE, present: true }],
+    size: 10,
+    runsOn: ['b'],
+    capabilities: [],
+    favourite: false,
+  }
+  const stands = (machine?: string) => {
+    const info = offeredBy({ ready: false, ...how, ...(machine === undefined ? {} : { machine }) })
+    const blocker = placeBlocker(info, envs, 'm', 'b')
+    const standing = modelStanding(model, info, envs)
+    return { picker: [blocker?.state, blocker?.why], library: [standing.state, standing.why] }
+  }
+  const server = stands(SERVER_MACHINE)
+  expect({ ...server, states: [server.picker[0], server.library[0]] }).toEqual({ ...stands(), states: ['uninstalled', 'uninstalled'] })
 })
 
 it.each<[string, KeyCheck, string | undefined]>([

@@ -494,6 +494,7 @@ function RecipeSections({
 }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
   const library = useStore(store, (s) => s.models.models)
   const { entries } = useStore(store, (s) => s.contributions)
   const plugins = useStore(store, (s) => s.plugins.plugins)
@@ -668,6 +669,7 @@ function RecipeSections({
             {() => (
               <CompareMenu
                 backend={backend}
+                envs={envs}
                 recipe={recipe}
                 roles={roles}
                 also={others}

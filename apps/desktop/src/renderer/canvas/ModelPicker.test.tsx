@@ -1,10 +1,14 @@
 import type { BackendInfo, BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { LibraryModel } from '@picreation/kernel/shared/models'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { ModelTile } from '../chrome/settings/Models'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { runOrFix } from './CardControls'
+import { placeStop, runOrFix } from './CardControls'
 import { ModelMenu, PlaceChooser, recipeRows, runBlocker } from './ModelPicker'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -123,15 +127,21 @@ it('running a picture whose model nothing here offers opens what it lacks, thoug
 })
 
 /**
- * The 模型 menu of a new picture on `info`, with `picked` its model, on a page whose Python environments are `envs`;
- * `onKeys` hears where it sends the person to fix what keeps a model from running.
+ * The 模型 menu of a new picture on `info`, with `picked` its model, on a page whose Python environments are `envs`, or
+ * on page `store`; `onKeys` hears where it sends the person to fix what keeps a model from running.
  */
-function modelMenu(info: BackendInfo, picked: string, envs: EnvInfo[] = [], onKeys: (plugin: string) => void = () => undefined) {
+function modelMenu(
+  info: BackendInfo,
+  picked: string,
+  envs: EnvInfo[] = [],
+  onKeys: (plugin: string) => void = () => undefined,
+  store = storeOf(info, {}, envs),
+) {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
   const recipe = defaultRecipe({ model: picked, tier: '', width: 512, height: 512, count: 1 }, info)
   return mount(
     <ModelMenu
-      store={storeOf(info, {}, envs)}
+      store={store}
       doc={{ nodes: {}, edges: {} }}
       info={info}
       library={[]}
@@ -198,6 +208,56 @@ it('a search finds a model that cannot run, greyed with its state, not 没有找
   const text = page.text()
   expect({ found: text.includes('需密钥'), none: text.includes('没有找到') }).toEqual({ found: true, none: false })
 })
+
+/** The engine's Python environment, in `state`. */
+const python = (state: EnvInfo['state']) => ({ plugin: 'p', id: 'python', name: 'Python', state, previous: false }) as EnvInfo
+
+// Its owner installs a server's engines and their environments as this computer's, and the owner's page hears them.
+it.each<[string, Partial<BackendSummary>, EnvInfo[], string]>([
+  [
+    'whose Python environment is being built',
+    { library: build('installed') } as Partial<BackendSummary>,
+    [python('installing')],
+    '「引擎」正在安装',
+  ],
+  ['not installed', { library: build('available') } as Partial<BackendSummary>, [], '需要「引擎」'],
+])(
+  'on its owner’s page, a model on a server’s engine %s reads 未安装 in the picker, on its card and in the 模型库',
+  (_, how, envs, why) => {
+    const info = offeredBy({ machine: SERVER_MACHINE, ready: false, ...how })
+    const store = storeOf(info, {}, envs)
+    store.set({
+      server: { name: '机房', role: 'owner' },
+      principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] } as Session['principal'],
+    })
+    const badge = modelMenu(info, 'm', envs, undefined, store)
+      .tagged('span')
+      .find((a) => a.class === 'unavailable-badge')
+    const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, info)
+    const model: LibraryModel = {
+      id: 'm',
+      name: 'M',
+      kind: 'model',
+      state: 'ready',
+      source: 'imported',
+      locations: [],
+      machines: [{ machine: SERVER_MACHINE, present: true }],
+      size: 10,
+      runsOn: ['b'],
+      capabilities: [],
+      favourite: false,
+    }
+    const names = { backends: new Map([['b', '引擎']]), families: new Map(), machines: new Map(), info, envs, server: true }
+    const tile = renderToStaticMarkup(
+      <ModelTile model={model} names={names} selected={false} onSelect={() => undefined} onEngines={() => undefined} />,
+    )
+    expect({
+      picker: badge?.['data-tip'],
+      card: placeStop(store.state, recipe)?.reason,
+      library: [...tile.matchAll(/ui-status[^>]*><span[^>]*><\/span>([^<]+)</g)].map((m) => m[1]),
+    }).toEqual({ picker: `未安装：${why}`, card: `未安装：${why}`, library: ['未安装'] })
+  },
+)
 
 it('a model on a server’s engine says it runs on 服务器, not 本机', () => {
   const text = modelMenu(offeredBy({ machine: 'server' }), 'm').text()

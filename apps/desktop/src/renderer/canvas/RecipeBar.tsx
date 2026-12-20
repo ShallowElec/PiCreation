@@ -6,7 +6,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
 import { useState } from 'react'
-import type { BackendInfo, BackendModel, Contribution, RunState } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendModel, Contribution, EnvInfo, RunState } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import {
@@ -230,11 +230,12 @@ export const NEEDS_WORDS = '需要提示词：从对比中去掉它再生成'
 /**
  * The 对比 chip's menu: every other model and tier that can make what the recipe makes, each a toggle that adds it to
  * the run, so the recipe is made with each one added too, each into a picture of its own, then shown side by side. One
- * that cannot take the recipe's inputs, or cannot run where it runs, cannot be added and says why. The one a run was
- * refused for (`refused`) is marked, saying why.
+ * that cannot take the recipe's inputs, or cannot run where it runs, read with the page's Python environments `envs`,
+ * cannot be added and says why. The one a run was refused for (`refused`) is marked, saying why.
  */
 export function CompareMenu({
   backend,
+  envs,
   recipe,
   roles,
   also,
@@ -242,6 +243,7 @@ export function CompareMenu({
   toggle,
 }: {
   backend: BackendInfo
+  envs: readonly EnvInfo[]
   recipe: Recipe
   roles: Role[]
   also: act.ModelPick[]
@@ -251,7 +253,7 @@ export function CompareMenu({
   // A model several backends offer is listed once, by the entry of the backend it runs on.
   const models = backend.models.filter((m, i, all) => all.findIndex((o) => o.id === m.id) === i && canMake(backend, m.id, recipe.output))
   return models.flatMap((m) => {
-    const blocker = modelBlocker(backend, m.id, roles) ?? runBlocker(backend, m.id)?.reason ?? null
+    const blocker = modelBlocker(backend, m.id, roles) ?? runBlocker(backend, m.id, envs)?.reason ?? null
     return m.tiers.flatMap((tier) => {
       if (m.id === recipe.model && tier === recipe.tier) return []
       const name = modelName(backend, [], { model: m.id, tier, refs: [] })
