@@ -302,6 +302,24 @@ describe('Backends', () => {
         },
         false,
       ],
+      [
+        'while a backend has told only what it is busy with, listing no model, as while it starts its engine',
+        (b) => {
+          found(b)
+          b.catalog('cloud', offering('c'))
+          b.catalog('local', { ...offering('m'), ready: false, busy: '正在启动引擎', models: [] })
+        },
+        true,
+      ],
+      [
+        'no more once a backend busy starting lists its models, which says which it runs',
+        (b) => {
+          found(b)
+          b.catalog('cloud', offering('c'))
+          b.catalog('local', { ...offering('m'), ready: false, busy: '正在启动引擎' })
+        },
+        false,
+      ],
     ])('are said to be still to come %s', (_, arrange, starting) => {
       const backends = make()
       arrange(backends)
@@ -948,6 +966,42 @@ describe('Backends', () => {
     backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
     backends.catalog('local', { ...told, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] })
     expect(backends.info(OWNER).backends[0]?.busy).toBe(busy)
+  })
+
+  // What the run comes to: the model its backend is asked to run, or why it is refused.
+  it.each<[string, Partial<BackendCatalog>, string]>([
+    ['goes ahead once its backend lists the model', { ready: true, models: [{ id: 'm', name: 'M', tiers: ['high'] }] }, 'm'],
+    ['is refused once its backend tells a problem instead', { problem: '引擎无法启动' }, '还没有能生成的模型'],
+  ])('a run asked while its backend is busy starting and lists no model is let through and waits, and %s', async (_, then, came) => {
+    const generate = vi.fn(async (_backend: string, request: GenerateRequest) => ({
+      outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }],
+    }))
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], { generate } as unknown as BackendCalls)
+    const none = { ready: false, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    backends.catalog('local', { ...none, busy: '正在启动引擎' })
+    expect(backends.blocked(recipe, undefined)).toBeNull()
+    const hooks = { signal: new AbortController().signal, progress: () => {}, preview: () => {}, submitted: () => {}, made: async () => {} }
+    let settled = false
+    const run = backends.runner(files).generate(job([], { count: 1 }), hooks)
+    void run.then(
+      () => (settled = true),
+      () => (settled = true),
+    )
+    // A turn of the event loop, in which a run that did not wait would have been refused.
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(settled).toBe(false)
+    backends.catalog('local', { ...none, ...then })
+    expect(
+      await run.then(
+        () => generate.mock.calls[0]?.[1].model,
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      ),
+    ).toBe(came)
   })
 
   it('refuses a run on a backend busy starting in the words it is busy with', async () => {
