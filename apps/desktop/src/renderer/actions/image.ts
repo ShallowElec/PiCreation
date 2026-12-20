@@ -216,15 +216,25 @@ export async function cancelRuns(runs: readonly RunState[]): Promise<void> {
 const STOPPED_MS = 1600
 
 /**
+ * How long a stop looks for its run to end, in ms: a run whose engine does not stop it, or a link to the kernel lost,
+ * would keep it looking for good. Its buttons show the run as it is then.
+ */
+const STOP_ENDS_MS = 30_000
+
+/**
  * Stops picture `id`'s run, or takes it out of the queue, from its stop button: its run buttons then say so in their
- * place for a moment (`stopped`), from when the run has ended, which takes a moment after the kernel is told.
+ * place for a moment (`stopped`), from when the run has ended, which takes a moment after the kernel is told; each
+ * picture's for itself, as the person may stop several in a row.
  */
 export function stopRun(store: Store, id: string): void {
   const run = store.state.runs.get(id)
-  const stopped = { id, said: run?.state === 'queued' ? '已取消' : '已停止' }
-  store.set({ stopped })
+  const stop = { said: run?.state === 'queued' ? '已取消' : '已停止' }
+  store.set({ stopped: new Map(store.state.stopped).set(id, stop) })
   const clear = () => {
-    if (store.state.stopped === stopped) store.set({ stopped: null })
+    if (store.state.stopped.get(id) !== stop) return
+    const stopped = new Map(store.state.stopped)
+    stopped.delete(id)
+    store.set({ stopped })
   }
   api.cancel(id).then(
     () => {
@@ -232,9 +242,14 @@ export function stopRun(store: Store, id: string): void {
       const look = () => {
         if (!ended()) return
         off()
+        clearTimeout(deadline)
         setTimeout(clear, STOPPED_MS)
       }
       const off = store.subscribe(look)
+      const deadline = setTimeout(() => {
+        off()
+        clear()
+      }, STOP_ENDS_MS)
       look()
     },
     (error: unknown) => {

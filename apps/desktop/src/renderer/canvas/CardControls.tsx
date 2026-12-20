@@ -1729,7 +1729,7 @@ export function Failed({
 
 /** What picture `id`'s run buttons say in their place for a moment after the person stopped its run (`act.stopRun`). */
 export const useStopped = (store: Store, id: string): string | null =>
-  useStore(store, (s) => (s.stopped?.id === id && !busyRun(s.runs.get(id)) ? s.stopped.said : null))
+  useStore(store, (s) => (busyRun(s.runs.get(id)) ? null : (s.stopped.get(id)?.said ?? null)))
 
 const busyRun = (run: RunState | undefined) => run?.state === 'running' || run?.state === 'queued'
 

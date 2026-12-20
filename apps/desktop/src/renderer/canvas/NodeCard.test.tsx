@@ -806,6 +806,40 @@ it('a card’s stop is its run button, worded, in that place, which says 已停�
   })
 })
 
+it('cards whose runs the person stopped one after the other each say so in their run button’s place', async () => {
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const store = storeWith(picture(), [
+    { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 },
+    { node: 'n2', state: 'queued', kind: 'generate' },
+  ])
+  store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, n2: { ...picture(), id: 'n2' } } } })
+  const page = mount(
+    <>
+      {soloCard(store)}
+      {soloCard(store, { id: 'n2' })}
+    </>,
+  )
+  // As each card's stop does.
+  stopRun(store, 'n1')
+  stopRun(store, 'n2')
+  await page.settle()
+  await page.settle(() => store.set({ runs: new Map() }))
+  expect(page.text().match(/已停止|已取消/g)).toEqual(['已停止', '已取消'])
+})
+
+it('a card whose run has not ended 30 s after its stop shows the run as it is from then on, as the page looks no longer', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const store = storeWith(picture(), [{ node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }])
+  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  await page.settle()
+  await page.click('停止生成')
+  await page.settle(() => vi.advanceTimersByTime(30_000))
+  await page.settle(() => store.set({ runs: new Map() }))
+  vi.useRealTimers()
+  expect({ said: page.text().includes('已停止'), run: page.said().some((b) => b.startsWith('再生成')) }).toEqual({ said: false, run: true })
+})
+
 /** An imported picture, which has no recipe and so no control row, with an edit step to run. */
 const imported = { recipe: null, results: [{ asset: ASSET, width: 1600, height: 1200 }], steps: [step('s1')] }
 const runningSteps: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0.5 }
