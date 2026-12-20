@@ -225,7 +225,7 @@ it('a run that ends under the pointer keeps its row’s place, without actions, 
   })
 })
 
-it('a run whose picture is deleted under the pointer keeps the picture’s name in its row’s place until the pointer leaves', async () => {
+it('a run whose picture is deleted under the pointer keeps the picture’s name in its row’s place, as words and no link, until the pointer leaves', async () => {
   let store: Store | undefined
   const runs: RunState[] = [
     { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 },
@@ -247,8 +247,26 @@ it('a run whose picture is deleted under the pointer keeps the picture’s name 
     const nodes = Object.fromEntries(Object.entries(store.state.doc.nodes).filter(([id]) => id !== 'n1'))
     store.set({ doc: { ...store.state.doc, nodes }, runs: new Map(runs.slice(1).map((r) => [r.node, r])) })
   })
-  const rows = page.said().filter((b) => b === '甲' || b === '乙' || b === '?')
-  expect({ rows, ended: page.text().includes('已结束') }).toEqual({ rows: ['甲', '乙'], ended: true })
+  const links = page.said().filter((b) => b === '甲' || b === '乙')
+  expect({ links, name: page.text().includes('甲已结束'), ended: page.text().includes('已结束') }).toEqual({
+    links: ['乙'],
+    name: true,
+    ended: true,
+  })
+})
+
+it('a run of a picture with no name is called 未命名 in its queue row, and in its row’s place once it ends under the pointer', async () => {
+  let store: Store | undefined
+  const page = queued(1, { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }, (s) => {
+    store = s
+    const n1 = s.state.doc.nodes.n1!
+    s.set({ doc: { ...s.state.doc, nodes: { n1: { ...n1, params: { ...n1.params, name: '' } } } } })
+  })
+  await page.click('队列：1 项生成中')
+  const running = page.said().includes('未命名')
+  await page.fire('pointerover', 'queue-rows')
+  await page.settle(() => store?.set({ runs: new Map() }))
+  expect({ running, ended: page.said().includes('未命名') && page.text().includes('已结束') }).toEqual({ running: true, ended: true })
 })
 
 it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each named by its tip', async () => {

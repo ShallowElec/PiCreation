@@ -2,8 +2,8 @@
  * How to move round the canvas, said once: zooming by the wheel follows node editors and Miro, not Figma, so a person
  * used to the other would find nothing telling them which is in use. Gone for good once they move round the canvas, by
  * the wheel, a trackpad or a drag with the right or middle button, or set what the wheel does from it. A page that may
- * not change the person's preferences (`own`), such as a guest's, keeps it gone for as long as it is open, and is not
- * offered the wheel's setting, as 设置 does not offer it either.
+ * not change the person's preferences (`own`), such as a guest's, keeps it gone for as long as it is open, apart from
+ * them (`navNoticedHere`), and is not offered the wheel's setting, as 设置 does not offer it either.
  */
 import { useEffect, type RefObject } from 'react'
 import * as act from '../actions'
@@ -19,7 +19,7 @@ const RIGHT = 2
 const MIDDLE = 4
 
 export function NavHint({ store, rootRef }: { store: Store; rootRef: RefObject<HTMLElement | null> }) {
-  const noticed = useStore(store, (s) => s.preferences.navNoticed)
+  const noticed = useStore(store, (s) => s.preferences.navNoticed || s.navNoticedHere)
   const wheel = useStore(store, (s) => s.preferences.wheel)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   // The notice of a lost or paused link to the kernel has the top's middle then, and what it says matters more.
@@ -29,10 +29,9 @@ export function NavHint({ store, rootRef }: { store: Store; rootRef: RefObject<H
     if (noticed || !root) return
     // Once: a gesture sends many events before the hint is gone.
     const done = () => {
-      const { preferences } = store.state
-      if (preferences.navNoticed) return
+      if (store.state.preferences.navNoticed || store.state.navNoticedHere) return
       if (holds(store.state, 'own')) act.savePreferences(store, { navNoticed: true })
-      else store.set({ preferences: { ...preferences, navNoticed: true } })
+      else store.set({ navNoticedHere: true })
     }
     const scrolled = (e: WheelEvent) => {
       if (onCanvas(e, OWN_WHEEL)) done()

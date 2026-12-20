@@ -118,6 +118,11 @@ export interface State {
   saved: SaveState
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
   onlyLiked: boolean
+  /**
+   * The person moved round the canvas at a page that may not save that in their preferences (`own`), such as a guest's:
+   * the hint of how to move round it stays gone while the page is open, whatever preferences the page takes again.
+   */
+  navNoticedHere: boolean
   /** The first run's star map is on the canvas. */
   firstRun: boolean
   /**
@@ -372,6 +377,7 @@ export class Store {
       serverDisk: null,
       closed: null,
       onlyLiked: false,
+      navNoticedHere: false,
       firstRun: false,
       search: '',
       openSearch: false,

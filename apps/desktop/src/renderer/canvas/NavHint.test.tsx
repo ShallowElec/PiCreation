@@ -15,22 +15,21 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
+/** The session of a person who has moved round no canvas yet, with the wheel set to `wheel`, at a page holding `scopes`. */
+const sessionOf = (wheel: 'zoom' | 'pan', scopes: Scope[]) =>
+  ({
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    preferences: { wheel, navNoticed: false },
+    principal: { scopes },
+  }) as unknown as Session
+
 /**
  * The hint on a canvas whose person has moved round none yet, with the wheel set to `wheel`, at a page whose token holds
  * `scopes`: by default one that may change the person's preferences (`own`).
  */
 function canvas(wheel: 'zoom' | 'pan' = 'zoom', scopes: Scope[] = ['view', 'edit', 'run', 'own']) {
-  const store = new Store(
-    {
-      document: { nodes: {}, edges: {} },
-      runs: [],
-      preferences: { wheel, navNoticed: false },
-      principal: { scopes },
-    } as unknown as Session,
-    {
-      state: 'idle',
-    },
-  )
+  const store = new Store(sessionOf(wheel, scopes), { state: 'idle' })
   const saved = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
   function Canvas() {
     const root = useRef<HTMLDivElement>(null)
@@ -96,4 +95,14 @@ it('the hint at a page that may not change preferences, such as a guest’s, sav
   const offered = page.said()
   await page.fire('wheel', 'canvas')
   expect({ offered, now: page.text(), saved: saved.mock.calls.length }).toEqual({ offered: [], now: '', saved: 0 })
+})
+
+it('the hint at a page that may not change preferences stays gone once the page takes its session again, as after a lost link', async () => {
+  const { page, store } = canvas('zoom', ['view'])
+  await page.settle()
+  await page.fire('wheel', 'canvas')
+  vi.spyOn(api, 'session').mockResolvedValue(sessionOf('zoom', ['view']))
+  await store.reload()
+  await page.settle()
+  expect(page.text()).toBe('')
 })

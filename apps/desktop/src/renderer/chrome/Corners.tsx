@@ -599,7 +599,7 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
       <div className="queue-rows" {...hold}>
         {rows.map(({ run: r, ended, name }) =>
           ended ? (
-            <EndedRow key={r.node} id={r.node} name={name} show={show} />
+            <EndedRow key={r.node} id={r.node} name={name} gone={!doc.nodes[r.node]} show={show} />
           ) : (
             <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} mayContinue={paused.some((h) => h.node === r.node)} show={show} />
           ),
@@ -618,6 +618,9 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
     </Flyout>
   )
 }
+
+/** What a queue row calls a picture with no name, as the canvas's other lists do. */
+const UNNAMED = '未命名'
 
 /**
  * One run in the queue: its picture, what it does, as its card says it (`phaseOf`), how many pictures it makes, what it
@@ -665,7 +668,7 @@ function QueueRow({
   return (
     <div className="run">
       <button className="link" onClick={() => show(r.node)}>
-        {p?.name ?? '?'}
+        {p?.name || UNNAMED}
       </button>
       <span className={bad ? 'run-state bad' : 'run-state quiet'}>
         {count !== undefined && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
@@ -734,14 +737,19 @@ function useSteadyRows(list: readonly RunState[], nameOf: (id: string) => string
 
 /**
  * A run that ended while the pointer was over the queue, in its row's place until the pointer leaves: its picture, by
- * the name `name` it had, and 已结束, with nothing to click where its actions were.
+ * the name `name` it had, and 已结束, with nothing to click where its actions were. The name shows the picture while it
+ * is there, and once it is `gone`, as deleted, is only words.
  */
-function EndedRow({ id, name, show }: { id: string; name: string | undefined; show(id: string): void }) {
+function EndedRow({ id, name, gone, show }: { id: string; name: string | undefined; gone: boolean; show(id: string): void }) {
   return (
     <div className="run">
-      <button className="link" onClick={() => show(id)}>
-        {name ?? '?'}
-      </button>
+      {gone ? (
+        <span className="run-gone">{name || UNNAMED}</span>
+      ) : (
+        <button className="link" onClick={() => show(id)}>
+          {name || UNNAMED}
+        </button>
+      )}
       <span className="run-state quiet">已结束</span>
       <span className="run-actions" />
       <span className="run-room" aria-hidden="true" />

@@ -465,6 +465,42 @@ it.each([
   await vi.waitFor(() => expect({ undos: undo.mock.calls, told: toldAfter() }).toEqual({ undos, told }))
 })
 
+it('撤销 on the notice of a deletion, clicked before the page has the deletion, waits for it and takes it back', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除', kept: 0 }, rev: 3 } as never)
+  const store = cardsPage()
+  await removeCards(store, ['p'])
+  const [, , action] = vi.mocked(toast).mock.calls[0] ?? []
+  action?.run()
+  landed(store, 1, DELETED)
+  await vi.waitFor(() => expect({ undos: undo.mock.calls, told: toldAfter() }).toEqual({ undos: [[1, { step: 1 }]], told: [] }))
+})
+
+it('撤销 on the notice of a deletion, refused as stale three times as changes keep landing, stops and says to try again', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const store = cardsPage()
+  await removeCards(store, ['p'])
+  const [, , action] = vi.mocked(toast).mock.calls[0] ?? []
+  landed(store, 1, DELETED)
+  // Each try finds another change landed; the fifth goes through, which a page that tries on and on would reach.
+  const stale = (baseRev: number | undefined) => {
+    const rev = (baseRev ?? 0) + 1
+    landed(store, rev, DELETED)
+    return Promise.resolve({ ok: false as const, code: 'stale' as const, message: '', rev })
+  }
+  const undo = vi
+    .spyOn(api, 'undo')
+    .mockImplementationOnce(stale)
+    .mockImplementationOnce(stale)
+    .mockImplementationOnce(stale)
+    .mockImplementationOnce(stale)
+    .mockResolvedValue({ ok: true, result: { label: '删除', kept: 0 }, rev: 9 })
+  action?.run()
+  await vi.waitFor(() =>
+    expect({ undos: undo.mock.calls.length, told: toldAfter() }).toEqual({ undos: 3, told: ['项目刚被改过，请再试一次'] }),
+  )
+})
+
 it('撤销 on the notice of a deletion that the kernel refuses as it would take back another step says to undo step by step', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
   vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'other_step', message: '', rev: 1 })

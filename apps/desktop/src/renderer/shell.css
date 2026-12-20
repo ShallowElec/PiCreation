@@ -2004,11 +2004,17 @@ input.number {
 }
 
 /* A picture's name stays on one line, cut short where it is long, so each row keeps its shape. */
-.flyout .run > .link {
+.flyout .run > :is(.link, .run-gone) {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* The name of a picture deleted since its run ended: words where its link was, as there is nothing left to show. */
+.flyout .run-gone {
+  font-size: 12px;
+  color: var(--sr-t4);
 }
 
 .flyout .run button {

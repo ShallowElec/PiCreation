@@ -268,21 +268,26 @@ function undoNotice(store: Store, said: string, rev: number): void {
   removalNotice = gone
 }
 
+/** How many times 撤销 on a notice tries while steps keep landing between its look and its undo, before it says so. */
+const UNDO_TRIES = 3
+
 /**
  * Takes back the step the person's command made at revision `rev` while it is still the one their undo takes back
- * (`History.undoRev`). Based on the revision the page has, so a step that lands meanwhile, which the page has not seen,
- * is never taken back in its stead: the kernel refuses the undo as stale then, and the page looks again once it has
- * what landed. The kernel also refuses it when another step would be taken back (`other_step`), as an older one is once
- * this one has nothing left to take back.
+ * (`History.undoRev`), looking once the page has that revision, as the notice comes with the command's answer, which
+ * may be before the page has the step. Based on the revision the page has, so a step that lands meanwhile, which the
+ * page has not seen, is never taken back in its stead: the kernel refuses the undo as stale then, and the page looks
+ * again once it has what landed, up to `UNDO_TRIES` times. The kernel also refuses it when another step would be taken
+ * back (`other_step`), as an older one is once this one has nothing left to take back.
  */
 async function undoStep(store: Store, rev: number): Promise<void> {
   // The project may have been made view-only for the person since, which the kernel would refuse the undo for.
   if (!holds(store.state, 'edit')) return void toast(ASK_TO_EDIT)
-  for (;;) {
+  if (store.state.rev < rev) await store.reached(rev)
+  for (let tries = 1; ; tries++) {
     if (store.state.history.undoRev !== rev) return void toast(STEP_BY_STEP)
     const baseRev = store.state.rev
     const outcome = await noteSending(api.undo(baseRev, { step: rev }).catch(failed))
-    if (outcome?.ok !== false || outcome.code !== 'stale' || outcome.rev <= baseRev) return void undone(outcome)
+    if (outcome?.ok !== false || outcome.code !== 'stale' || outcome.rev <= baseRev || tries === UNDO_TRIES) return void undone(outcome)
     await store.reached(outcome.rev)
   }
 }
