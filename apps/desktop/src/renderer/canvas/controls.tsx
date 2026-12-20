@@ -339,7 +339,16 @@ export function NumberField({
   onCommit: (v: number) => void
 }) {
   const [draft, setDraft] = useState(String(value))
-  useEffect(() => setDraft(String(value)), [value])
+  // The value ↑ and ↓ moved to, till it is sent once they rest, and the value this field sent, till the next value comes
+  // in. A value coming in takes the place of what is shown, except while keys are moving it and except the one sent
+  // coming back: what is shown then may be keys pressed or typing done since.
+  const moved = useRef<number | null>(null)
+  const sent = useRef<number | null>(null)
+  useEffect(() => {
+    const back = value === sent.current
+    sent.current = null
+    if (!back && moved.current === null) setDraft(String(value))
+  }, [value])
   const n = Math.floor(Number(draft))
   const valid = draft.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max
   // What is sent: what is typed, on the steps; the value as it is, off a step or not, while that is what shows.
@@ -349,8 +358,12 @@ export function NumberField({
   const rest = useRef<ReturnType<typeof setTimeout>>(undefined)
   const commit = () => {
     clearTimeout(rest.current)
-    setDraft(String(to))
-    if (to !== value) onCommit(to)
+    const next = moved.current ?? to
+    moved.current = null
+    setDraft(String(next))
+    if (next === value) return
+    sent.current = next
+    onCommit(next)
   }
   const latest = useRef(commit)
   latest.current = commit
@@ -362,7 +375,12 @@ export function NumberField({
       aria-label={name}
       {...(tip === undefined ? {} : { 'data-tip': tip, 'aria-description': tip })}
       value={draft}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        // What is typed takes over from where the keys moved it.
+        clearTimeout(rest.current)
+        moved.current = null
+        setDraft(e.target.value)
+      }}
       onBlur={commit}
       onKeyDown={(e) => {
         if (isEnter(e)) commit()
@@ -370,7 +388,8 @@ export function NumberField({
           e.preventDefault()
           // Held, the key repeats: the wait starts once it is let go.
           clearTimeout(rest.current)
-          setDraft(String(Math.min(max, Math.max(min, to + (e.key === 'ArrowUp' ? step : -step)))))
+          moved.current = Math.min(max, Math.max(min, (moved.current ?? to) + (e.key === 'ArrowUp' ? step : -step)))
+          setDraft(String(moved.current))
         }
       }}
       onKeyUp={(e) => {

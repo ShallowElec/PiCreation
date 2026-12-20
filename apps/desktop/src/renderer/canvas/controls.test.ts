@@ -424,6 +424,64 @@ it.each([
   })
 })
 
+/** The field 宽 for a whole number of 64–2048 on steps of 8, showing `value`, which sends to `commit`. */
+const widthField = (value: number, commit: (v: number) => void) =>
+  createElement(NumberField, { name: '宽', value, min: 64, max: 2048, step: 8, onCommit: commit })
+
+/** Presses ↑ in the field 宽 and lets it go. */
+async function up(page: ReturnType<typeof mount>) {
+  await page.press('宽', 'ArrowUp')
+  await page.fire('keyup', '宽', { key: 'ArrowUp' })
+}
+
+it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, string]>([
+  [
+    '↑ pressed twice',
+    async (page) => {
+      await up(page)
+      await up(page)
+    },
+    '1048',
+  ],
+  ['a number typed', (page) => page.type('宽', '1200'), '1200'],
+])('a whole number’s field keeps %s after it sent a value, as that value comes back, and sends it', async (_, enter, to) => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(widthField(1024, commit))
+  await up(page)
+  await page.settle(() => vi.advanceTimersByTime(200))
+  await enter(page)
+  page.show(widthField(1032, commit))
+  const shown = page.valueOf('宽')
+  await page.press('宽', 'Enter')
+  vi.useRealTimers()
+  expect({ shown, sent: commit.mock.calls }).toEqual({ shown: to, sent: [[1032], [Number(to)]] })
+})
+
+it('a whole number’s field keeps the value ↑ moved it to while another value comes in, and sends it once the key rests', async () => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(widthField(1024, commit))
+  await up(page)
+  page.show(widthField(1100, commit))
+  const shown = page.valueOf('宽')
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ shown, sent: commit.mock.calls }).toEqual({ shown: '1032', sent: [[1032]] })
+})
+
+it('a whole number’s field sends what is typed after ↑, not where ↑ moved it', async () => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(widthField(1024, commit))
+  await up(page)
+  await page.type('宽', '1200')
+  await page.press('宽', 'Enter')
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect(commit.mock.calls).toEqual([[1200]])
+})
+
 it('a whole number’s field off its steps, as a size another app made, is left as it is when it goes without a change', async () => {
   const commit = vi.fn()
   const page = mount(createElement(NumberField, { name: '宽', value: 1023, min: 64, max: 2048, step: 8, onCommit: commit }))
