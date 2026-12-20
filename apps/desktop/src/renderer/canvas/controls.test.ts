@@ -424,6 +424,22 @@ it.each([
   })
 })
 
+it.each([
+  ['↑ from a value off its steps goes up to the next step', 1023, 2048, 'ArrowUp', '1024', [[1024]]],
+  ['↓ from a value off its steps goes down to the next step', 1023, 2048, 'ArrowDown', '1016', [[1016]]],
+  ['↑ at its highest step stays there, short of a most that is off its steps', 2040, 2047, 'ArrowUp', '2040', []],
+])('a whole number’s field on steps of 8: %s, which it shows and sends', async (_, value, max, key, shown, sent) => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(createElement(NumberField, { name: '宽', value, min: 64, max, step: 8, onCommit: commit }))
+  await page.press('宽', key)
+  await page.fire('keyup', '宽', { key })
+  const pressed = page.valueOf('宽')
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ pressed, sent: commit.mock.calls }).toEqual({ pressed: shown, sent })
+})
+
 /** The field 宽 for a whole number of 64–2048 on steps of 8, showing `value`, which sends to `commit`. */
 const widthField = (value: number, commit: (v: number) => void) =>
   createElement(NumberField, { name: '宽', value, min: 64, max: 2048, step: 8, onCommit: commit })

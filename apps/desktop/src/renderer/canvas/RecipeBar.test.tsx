@@ -1065,14 +1065,14 @@ it.each([
   expect({ sets: set.mock.calls.map(([patch]) => patch), shown: page.valueOf(name) }).toEqual(took)
 })
 
-it('the size menu of a model without exact sizes says under 自定义 how wide and how high it can draw, with the other side as it is', () => {
-  const flux = { ...model('flux', 'local'), limits: { side: 2048, pixels: { native: 1048576, max: 1572864 } } }
+it.each([
+  ['with the other side as it is', 2048, ['可填 64–2048，向下取到 8 的倍数', '可填 64–1536，向下取到 8 的倍数']],
+  ['up to the multiple of 8 under a longest side off one', 1500, ['可填 64–1496，向下取到 8 的倍数', '可填 64–1496，向下取到 8 的倍数']],
+])('the size menu of a model without exact sizes says under 自定义 how wide and how high it can draw, %s', (_, side, tips) => {
+  const flux = { ...model('flux', 'local'), limits: { side, pixels: { native: 1048576, max: 1572864 } } }
   const recipe = defaultRecipe({ model: 'flux', tier: 'high', width: 1024, height: 768, count: 1 }, { ...offered, models: [] } as never)
   const page = mount(<SizeItems model={flux as never} recipe={recipe} set={() => undefined} close={() => undefined} />)
-  expect(page.tagged('input').map((i) => [i['aria-label'], i['data-tip']])).toEqual([
-    ['宽', '可填 64–2048，向下取到 8 的倍数'],
-    ['高', '可填 64–1536，向下取到 8 的倍数'],
-  ])
+  expect(page.tagged('input').map((i) => i['data-tip'])).toEqual(tips)
 })
 
 it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in order, 标准 greyed as 不支持', () => {

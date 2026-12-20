@@ -318,8 +318,8 @@ const KEY_REST_MS = 200
 
 /**
  * A whole number to type, sent with Enter or on leaving it: on its steps from `min`, rounded down, so never past `max`;
- * out of `min`–`max`, the field goes back to the value. ↑ and ↓ move it by `step` and send it once they rest. `tip`
- * says what it takes, such as its limits.
+ * out of `min`–`max`, the field goes back to the value. ↑ and ↓ move it to the next step their way, by `step` from one,
+ * and send it once they rest. `tip` says what it takes, such as its limits.
  */
 export function NumberField({
   value,
@@ -351,8 +351,10 @@ export function NumberField({
   }, [value])
   const n = Math.floor(Number(draft))
   const valid = draft.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max
+  /** The step at or under `v`. */
+  const onStep = (v: number) => min + Math.floor((v - min) / step) * step
   // What is sent: what is typed, on the steps; the value as it is, off a step or not, while that is what shows.
-  const to = !valid || n === value ? value : min + Math.floor((n - min) / step) * step
+  const to = !valid || n === value ? value : onStep(n)
   useCommitOnLeave(to, value, onCommit)
   // The wait for ↑ and ↓, once let go, to rest.
   const rest = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -388,7 +390,11 @@ export function NumberField({
           e.preventDefault()
           // Held, the key repeats: the wait starts once it is let go.
           clearTimeout(rest.current)
-          moved.current = Math.min(max, Math.max(min, (moved.current ?? to) + (e.key === 'ArrowUp' ? step : -step)))
+          // From off its steps, as a value can be, the first press goes to the step its way, as a number input's does.
+          const from = moved.current ?? to
+          const below = onStep(from)
+          const next = e.key === 'ArrowUp' ? below + step : below < from ? below : from - step
+          moved.current = Math.min(onStep(max), Math.max(min, next))
           setDraft(String(moved.current))
         }
       }}

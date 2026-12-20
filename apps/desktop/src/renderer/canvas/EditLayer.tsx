@@ -135,12 +135,19 @@ type Tool = 'mask' | 'pad' | 'crop' | 'trim'
 
 /** The one field of a step's kind that binds an overlay tool, by its key; null for a kind with none, or not found. */
 function toolOf(kinds: StepKinds, kind: string): { key: string; type: Tool } | null {
-  const fields = Object.entries(kinds.get(kind)?.data.settings ?? {})
-  for (const [key, field] of fields) {
+  return toolIn(kinds.get(kind))
+}
+
+/** The one field of step kind `kind` that binds an overlay tool, by its key; null for a kind with none, or none. */
+function toolIn(kind: Contribution<'editSteps'> | undefined): { key: string; type: Tool } | null {
+  for (const [key, field] of Object.entries(kind?.data.settings ?? {})) {
     if (field.type === 'mask' || field.type === 'pad' || field.type === 'crop' || field.type === 'trim') return { key, type: field.type }
   }
   return null
 }
+
+/** What each tool does, as a step's panel says it waits for the steps before it to run first. */
+const TOOL_DOES: Record<Tool, string> = { mask: '在图上选区', crop: '裁剪', pad: '扩图', trim: '修剪' }
 
 /** The overlay tool of step `step` of picture `p`, if it has one. */
 export function stepTool(p: ImageParams | null, step: string | null, kinds: StepKinds): Tool | null {
@@ -1345,6 +1352,7 @@ function StepPanel({
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
   const selecting = useMaskTool().status
   const masked = !!kind && Object.values(kind.data.settings).some((f) => f.type === 'mask')
+  const waitsTo = toolIn(kind)?.type
   const tool = masked ? selecting : null
   // A setting still to fill in is no error until a run stops on it (`failed`); a refusal or a fault (`cause`) is. A
   // model nothing offers is not the step's: the picture's model is changed for one that runs (SwapModel).
@@ -1384,7 +1392,7 @@ function StepPanel({
             on none: the steps before it run from here, in place. */}
         {unmade && (
           <p className="step-unmade">
-            {unmade === 'waits' && <span className="quiet">先运行前面的步骤，才能在图上调整</span>}
+            {unmade === 'waits' && waitsTo && <span className="quiet">先运行前面的步骤，才能{TOOL_DOES[waitsTo]}</span>}
             {/* Checked as 运行到这一步 is, and greyed as it is while the steps cannot run (`runUpTo`). */}
             {before && (
               <button

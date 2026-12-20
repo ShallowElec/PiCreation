@@ -191,7 +191,9 @@ function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' 
   const side = Math.min(4096, model?.limits?.side ?? 4096)
   const most = model?.limits?.pixels?.max ?? Infinity
   const upTo = (other: number) => Math.min(side, Math.floor(most / other / SIDE_STEP) * SIDE_STEP)
-  const tip = (max: number) => `可填 ${LEAST_SIDE}–${max}，向下取到 ${SIDE_STEP} 的倍数`
+  // The most a field reaches is the step at or under its limit, as a number typed past the step is rounded down.
+  const tip = (max: number) =>
+    `可填 ${LEAST_SIDE}–${LEAST_SIDE + Math.floor((max - LEAST_SIDE) / SIDE_STEP) * SIDE_STEP}，向下取到 ${SIDE_STEP} 的倍数`
   const [widest, highest] = [upTo(recipe.height), upTo(recipe.width)]
   return (
     <div className="menu-custom">

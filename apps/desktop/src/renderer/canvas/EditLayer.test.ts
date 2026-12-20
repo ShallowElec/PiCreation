@@ -678,7 +678,7 @@ it.each([
   const page = await timeline(checks, [], chosen, { crop: { type: 'crop', title: '裁剪' } })
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   await page.click('运行前面的步骤')
-  expect({ hint: page.text().includes('先运行前面的步骤，才能在图上调整'), ran: run.mock.calls }).toEqual({ hint, ran })
+  expect({ hint: page.text().includes('先运行前面的步骤，才能裁剪'), ran: run.mock.calls }).toEqual({ hint, ran })
 })
 
 it.each<[string, StepCheck, RunState[], { look?: string; tip?: string; disabled: boolean }, string[][]]>([
@@ -771,7 +771,7 @@ it('a mask step after a step out of date that changes the picture’s shape says
   const data = { name: '裁剪', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: { crop: { type: 'crop' } } }
   const crop = { kind: 'editSteps', plugin: 'test.steps', id: 'crop', enabled: true, data } as unknown as Contribution
   await page.settle(() => page.store.set({ contributions: { entries: [...page.store.state.contributions.entries, crop] } }))
-  expect({ hint: page.text().includes('先运行前面的步骤，才能在图上调整'), run: page.said().includes('运行前面的步骤') }).toEqual({
+  expect({ hint: page.text().includes('先运行前面的步骤，才能在图上选区'), run: page.said().includes('运行前面的步骤') }).toEqual({
     hint: true,
     run: true,
   })
@@ -792,7 +792,7 @@ it('a mask step after an engine step out of date checked to make a picture of an
   const data = { name: '扩图', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} }
   const engine = { kind: 'editSteps', plugin: 'test.steps', id: 'engine', enabled: true, data } as unknown as Contribution
   await page.settle(() => page.store.set({ contributions: { entries: [...page.store.state.contributions.entries, engine] } }))
-  expect(page.text().includes('先运行前面的步骤，才能在图上调整')).toBe(true)
+  expect(page.text().includes('先运行前面的步骤，才能在图上选区')).toBe(true)
 })
 
 it('a crop step that reads a picture not made yet has nothing to work on until it is', () => {
