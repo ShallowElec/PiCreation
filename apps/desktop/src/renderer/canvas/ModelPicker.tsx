@@ -133,8 +133,9 @@ const OWNER_DOES = { disconnected: '连接', uninstalled: '安装', stopped: '�
  * it is doing as its card does, in `placeBlocker`'s words: 「未安装：「ComfyUI」正在安装」 while it installs, a Python
  * environment it is built on included, and 「未启动：「ComfyUI」正在启动」 while it starts, busy starting its engine
  * included. An engine on a remote machine is there as its machine is, so it is never 未安装 here: it reads 未启动, its
- * name naming the machine, 「未启动：这个工作流需要 ComfyUI（工作站）」, and its way is the machine's card, not the card
- * of this machine's engine of the same plugin. A page that does not manage the engines (`admin`), as a member's on a
+ * name naming the machine, 「未启动：这个工作流需要 ComfyUI（工作站）」, or 「未启动：「ComfyUI（工作站）」正在安装」 while a
+ * build of it downloads there, as `placeBlocker` says, and its way is the machine's card, not the card of this
+ * machine's engine of the same plugin. A page that does not manage the engines (`admin`), as a member's on a
  * server, has nothing to go to: its badge says the same, and its tip, unless the engine is under way, that the owner
  * sees to it, 「未安装：这个工作流需要 ComfyUI，请所有者安装」. Null for any other recipe, while the engine runs, when
  * what the workflow lacks there is its readiness's to say, and while the backends are still found, when nothing tells
@@ -160,8 +161,8 @@ export function engineBlocker(
   const engine: NonNullable<PlaceBlocker['engine']> =
     now === 'starting'
       ? { state: 'stopped', why: `「${b.name}」正在启动` }
-      : now === 'installing' && machine === undefined
-        ? { state: 'uninstalled', why: `「${b.name}」正在安装` }
+      : now === 'installing'
+        ? { state: machine === undefined ? 'uninstalled' : 'stopped', why: `「${b.name}」正在安装` }
         : { state: settled, why: `这个工作流需要 ${b.name}${manages ? '' : `，请所有者${OWNER_DOES[settled]}`}` }
   const way = !manages
     ? { fix: 'wait' as const }

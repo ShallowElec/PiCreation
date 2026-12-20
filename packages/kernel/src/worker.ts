@@ -318,13 +318,23 @@ export function personPlugins({
  * whose file the library has not hashed, or does not hold, is left out until it has, as that path would otherwise name
  * the model in the client's recipes. Of the ids a choice went by before (`formerIds`), it carries only those that hold
  * no path of the worker's, such as the `worker:` id it was listed by while its own id held one: the server's projects
- * were renamed from the ids with paths when its ids became path-free. What a model still lacks is an engine's words,
- * so each goes as `told` cuts them.
+ * were renamed from the ids with paths when its ids became path-free. An engine's and its plugin's words may name the
+ * worker's files, as a failure does, so each goes as `told` cuts them: why a backend cannot run or what it is busy
+ * with, its library's problems, remarks and tips, a key check's reason, a choice's remark and what a model still lacks.
  */
 export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (text: string) => string): BackendInfo {
+  /** `words` with each of `keys` it holds as `told` cuts it. */
+  const cut = <T extends object>(words: T, ...keys: (keyof T)[]): T => {
+    const shown = { ...words }
+    for (const key of keys) {
+      const text = words[key]
+      if (typeof text === 'string') Object.assign(shown, { [key]: told(text) })
+    }
+    return shown
+  }
   const listed = <C extends Choice>(choices: C[]): C[] =>
     choices.flatMap((c) => {
-      const { file: _file, fileName: _fileName, formerIds, ...rest } = c
+      const { file: _file, fileName: _fileName, formerIds, ...rest } = cut(c, 'note')
       const kept = formerIds?.filter((f) => pathIn(f) === undefined) ?? []
       const choice = kept.length > 0 ? { ...rest, formerIds: kept } : rest
       if (c.file === undefined && c.fileName === undefined) return [choice as C]
@@ -335,7 +345,11 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (t
     ...info,
     models: listed(info.models).map((m) => (m.lacking ? { ...m, lacking: m.lacking.map(told) } : m)),
     backends: info.backends.map((b) => ({
-      ...b,
+      ...cut(b, 'problem', 'busy'),
+      ...(b.key && 'reason' in b.key ? { key: cut(b.key, 'reason') } : {}),
+      ...(b.library
+        ? { library: { ...cut(b.library, 'problem', 'unsupported'), items: b.library.items.map((i) => cut(i, 'problem', 'note', 'tip')) } }
+        : {}),
       offers: { ...b.offers, vaes: listed(b.offers.vaes), loras: listed(b.offers.loras), controls: listed(b.offers.controls) },
     })),
   }

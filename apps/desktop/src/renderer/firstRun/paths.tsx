@@ -7,7 +7,7 @@ import type { BackendInfo, BackendSummary, CredentialInfo, PluginInfo } from '@p
 import type { LibraryItem, Price } from '@picreation/plugin-api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { money } from '@picreation/kernel/shared/image'
-import type { LocalStart } from '@picreation/kernel/shared/standing'
+import { engineState, type LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useOwnStart } from '../chrome/settings/Components'
@@ -989,6 +989,8 @@ export function ServerPath({ store }: { store: Store }) {
   const ready = runnableBy(info, 'local').length > 0
   // An engine its owner installed that runs nothing yet waits for a model, not for an engine.
   const engines = info.backends.some((b) => !b.cloud && installedEngine(b))
+  // One still starting has not said yet which models it runs, so none is missing yet.
+  const starting = info.backends.some((b) => !b.cloud && engineState(b) === 'starting')
   return (
     <Path name={name ?? MACHINE.server.name} recommended={false} lit={ready} line="在服务器上运行，引擎和模型由所有者管理。">
       {(!!gpus?.length || rate) && (
@@ -999,7 +1001,13 @@ export function ServerPath({ store }: { store: Store }) {
           {rate && <Chip tip="所有者设置的显卡费率">{money(rate)}/显卡小时</Chip>}
         </span>
       )}
-      {ready ? <ReadyModels info={info} /> : <Status tone="warn">{engines ? '所有者还没准备模型' : '所有者还没安装引擎'}</Status>}
+      {ready ? (
+        <ReadyModels info={info} />
+      ) : starting ? (
+        <Status tone="info">服务器上的引擎正在启动</Status>
+      ) : (
+        <Status tone="warn">{engines ? '所有者还没准备模型' : '所有者还没安装引擎'}</Status>
+      )}
     </Path>
   )
 }

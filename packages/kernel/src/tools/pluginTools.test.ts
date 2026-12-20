@@ -433,6 +433,7 @@ describe('a plugin tool through the plugin host', () => {
     const caller = { id: manifest.id, actor: `plugin:${manifest.id}` as const }
     const events: HostEvents = {
       catalog: () => {},
+      restarting: () => {},
       library: () => {},
       status: () => {},
       log: () => {},

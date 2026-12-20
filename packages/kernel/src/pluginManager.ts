@@ -308,6 +308,7 @@ export class PluginManager {
     this.#api = api
     this.#events = {
       catalog: (backend, catalog) => backends.catalog(backend, catalog),
+      restarting: (backend) => backends.restarting(backend),
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
       log: (source, level, message) => logs.add(source, level, message),
@@ -699,7 +700,11 @@ export class PluginManager {
       }
       // A server runs a kernel for each project open, and most of its people use few of the plugins.
       if (this.#o.served) this.#startable.set(id, { plugin, name })
-      else this.#hosts.set(id, new PluginHost(plugin, name, this.#events))
+      else {
+        // Turned on again or restarted, it has not reported its backends since this process started.
+        for (const backend of plugin.backends) backends.restarting(backend.id)
+        this.#hosts.set(id, new PluginHost(plugin, name, this.#events))
+      }
     }
     // The backends of a plugin with no code to run never report, and the app would wait for them for ever.
     for (const { id, plugin } of this.#declared) if (!wanted.has(plugin)) backends.catalog(id, nothing('插件没有可运行的代码'))

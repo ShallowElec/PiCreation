@@ -156,7 +156,7 @@ import {
   workerRoutes,
   viewerOf,
 } from './worker'
-import { withoutPaths } from './withoutPaths'
+import { pathCutter } from './withoutPaths'
 import { CarriedModels, carriedTo } from './workerCarried'
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
@@ -484,23 +484,26 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // Its clients hear the backends again once someone brings a model, or the owner decides on one, as it is listed anew to each.
   const carriedModels = options.worker
     ? new CarriedModels(join(dataDir, 'carried-models.json'), () =>
-        emit('backend', listedByWorker(backends.info(OWNER), library.list(), told)),
+        emit('backend', listedByWorker(backends.info(OWNER), library.list(), cutter())),
       )
     : null
   // A worker's clients know a choice of no file by an id that holds none of its paths, the same after a restart.
   const naming = options.worker ? workerNaming(await idsKey(dataDir)) : undefined
   /**
-   * An engine's words as a worker tells them to its clients and its owner: every path cut to its name, and the folders
-   * whose names say whose they are (its owner's, its data, models, plugins and temp) to no name at all.
+   * How a worker cuts an engine's words for its clients and its owner: every path to its name, and the folders whose
+   * names say whose they are (its owner's, its data, models, plugins and temp) to no name at all. A listing of its
+   * backends makes one for all its words, which may be hundreds: the library's state counts the files of each folder.
    */
-  const told = (text: string) =>
-    withoutPaths(text, [
+  const cutter = () =>
+    pathCutter([
       homedir(),
       dataDir,
       tmpdir(),
       ...library.state().folders.map((folder) => folder.path),
       ...plugins.workerPlugins().map((plugin) => plugin.dir),
     ])
+  /** An engine's words that a worker tells one at a time, such as a job's phase, as `cutter` cuts them. */
+  const told = (text: string) => cutter()(text)
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files
     ? new WorkerJobs({
@@ -586,7 +589,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const backends = new Backends(
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
-      emit('backend', options.worker ? listedByWorker(info, library.list(), told) : info)
+      emit('backend', options.worker ? listedByWorker(info, library.list(), cutter()) : info)
       // Where each engine stands is in what the server's people see of it.
       serverNews?.changed()
       // A plugin's backends say they run in the cloud only once its process reports.
@@ -1470,7 +1473,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               },
               carried: carriedModels,
               state: () => ({
-                backend: listedByWorker(backends.info(OWNER), library.list(), told),
+                backend: listedByWorker(backends.info(OWNER), library.list(), cutter()),
                 models: { ...library.state(), updates: updates.current() },
                 downloads: downloads(),
                 components: components.list(),

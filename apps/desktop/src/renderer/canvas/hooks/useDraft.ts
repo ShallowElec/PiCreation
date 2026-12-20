@@ -458,8 +458,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       const d = draftRef.current
       if (!d) return
-      // Words typed for another model before one that takes none was picked are not shown, so they keep nothing; nor
-      // do a copy's own words that a text's take the place of.
+      // Words typed for another model before one that takes none was picked are not shown, so they do not keep the
+      // draft: finishDraft passes them on to the next draft (`kept`). Nor do a copy's own words that a text's take the
+      // place of.
       const prompted = takes(store.state.backend, d.recipe).prompt
       const typed = prompted && ownWordsShown(store, d) && !!d.recipe.prompt.trim()
       if (prompted && !typed) {

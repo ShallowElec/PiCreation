@@ -34,7 +34,7 @@ export interface Pulse {
 }
 
 /** How long a pulse lasts, at normal speed. */
-const PULSE_MS = 1200
+export const PULSE_MS = 1200
 /** How long, in ms, the zoom has to stay put after a step of a pinch or a wheel notch before it counts as settled. */
 export const ZOOM_REST = 120
 

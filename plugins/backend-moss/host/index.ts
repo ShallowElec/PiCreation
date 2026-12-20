@@ -321,21 +321,33 @@ class MossBackend implements Backend {
         report()
       }
     }
-    await Promise.all(Array.from({ length: INSPECTS }, worker))
-    if (stale()) return
-    await writeFile(cacheFile, JSON.stringify(cache)).catch((error: unknown) =>
-      this.#context.log(`could not keep the inspect cache: ${String(error)}`, 'warn'),
-    )
-    this.#found = choicesFrom(
-      bundles,
-      files.flatMap((f) => {
-        const inspected = cache[key(f)]
-        return inspected ? [{ ...inspected, size: f.size }] : []
-      }),
-    )
-    for (const line of this.#found.skipped) this.#context.log(`skipped ${line}`)
-    this.#busy = undefined
-    this.#changed()
+    try {
+      await Promise.all(Array.from({ length: INSPECTS }, worker))
+      if (stale()) return
+      await writeFile(cacheFile, JSON.stringify(cache)).catch((error: unknown) =>
+        this.#context.log(`could not keep the inspect cache: ${String(error)}`, 'warn'),
+      )
+      this.#found = choicesFrom(
+        bundles,
+        files.flatMap((f) => {
+          const inspected = cache[key(f)]
+          return inspected ? [{ ...inspected, size: f.size }] : []
+        }),
+      )
+      for (const line of this.#found.skipped) this.#context.log(`skipped ${line}`)
+    } catch (error) {
+      // The engine died while it read the files and did not start again; a problem it had already is why.
+      if (stale()) return
+      this.#problem ??= `引擎无法启动：${error instanceof Error ? error.message : String(error)}`
+      this.#context.log(this.#problem, 'error')
+      return
+    } finally {
+      // Left busy, it would read as starting for good. A newer scan, or a restart, tells what it is busy with itself.
+      if (!stale()) {
+        this.#busy = undefined
+        this.#changed()
+      }
+    }
     this.#tell(files.flatMap((f) => (cache[key(f)]?.loadable ? [cache[key(f)]!] : [])))
   }
 

@@ -49,26 +49,31 @@ const A_FOLDER = '<folder>'
  * - `~user/…`, `file://host/…` and Windows paths are not cut.
  */
 export function withoutPaths(text: string, folders: readonly string[]): string {
+  return pathCutter(folders)(text)
+}
+
+/** `withoutPaths` with `folders` for any number of texts: the patterns are made once, not for each text. */
+export function pathCutter(folders: readonly string[]): (text: string) => string {
   const known = [...new Set(folders.map((folder) => trimEnd(folder, '/')).filter((folder) => folder !== ''))]
     // A folder inside another goes first.
     .sort((a, b) => b.length - a.length)
-  // Each folder itself, first and as written, as its name may be in a script that ends a path's last part.
-  const named = known.reduce(
-    (cut, folder) =>
-      cut.replace(
-        new RegExp(`${PATH_START}(?:file://)?${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:/+${AFTER_SLASH}|${AFTER_FOLDER})`, 'g'),
-        A_FOLDER,
-      ),
-    text,
+  const itself = known.map(
+    (folder) =>
+      new RegExp(`${PATH_START}(?:file://)?${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:/+${AFTER_SLASH}|${AFTER_FOLDER})`, 'g'),
   )
-  return named.replace(new RegExp(PATH, 'g'), (run: string, at: number) => {
-    const path = trimEnd(run, '.!?')
-    const after = run.slice(path.length)
-    const bare = trimEnd(path.replace(/^file:\/\//, ''), '/', 1)
-    const parts = bare.split('/').filter((part) => part !== '' && part !== '~')
-    // A path whose last part is in another script, as in `/data/模型`, ends at the `/` before it; that part stays.
-    if (run.endsWith('/') && parts.length > 0 && OTHER_SCRIPT.test(named.charAt(at + run.length))) return ''
-    if (known.includes(bare)) return A_FOLDER + after
-    return parts.length < 2 ? run : parts.at(-1) + after
-  })
+  const paths = new RegExp(PATH, 'g')
+  return (text) => {
+    // Each folder itself, first and as written, as its name may be in a script that ends a path's last part.
+    const named = itself.reduce((cut, folder) => cut.replace(folder, A_FOLDER), text)
+    return named.replace(paths, (run: string, at: number) => {
+      const path = trimEnd(run, '.!?')
+      const after = run.slice(path.length)
+      const bare = trimEnd(path.replace(/^file:\/\//, ''), '/', 1)
+      const parts = bare.split('/').filter((part) => part !== '' && part !== '~')
+      // A path whose last part is in another script, as in `/data/模型`, ends at the `/` before it; that part stays.
+      if (run.endsWith('/') && parts.length > 0 && OTHER_SCRIPT.test(named.charAt(at + run.length))) return ''
+      if (known.includes(bare)) return A_FOLDER + after
+      return parts.length < 2 ? run : parts.at(-1) + after
+    })
+  }
 }

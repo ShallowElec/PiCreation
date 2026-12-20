@@ -476,7 +476,11 @@ function knownOf(info: BackendInfo, versions: Record<string, string>): KnownBack
       version: versions[b.plugin] ?? '',
       catalog: {
         ready: b.ready,
-        ...(b.problem ? { problem: b.problem } : b.starting ? { problem: '远程机器上的引擎启动中' } : {}),
+        // One not reported yet has no catalog there, so its problem is only the worker's word for starting, which names
+        // no place and so fits a server as well as a remote machine: as what it is busy with, it reads as starting.
+        ...(b.starting ? { busy: b.problem ?? '引擎启动中' } : b.problem ? { problem: b.problem } : {}),
+        // What it is busy with, as while it starts its engine, so it reads as starting here as on its own machine.
+        ...(b.busy ? { busy: b.busy } : {}),
         ...(b.engine ? { engine: b.engine } : {}),
         // Each model carries its capabilities, as `Backends.info` lists them.
         models: info.models.filter((m) => m.backend === b.id).map(({ backend: _backend, ...m }) => here(m)),

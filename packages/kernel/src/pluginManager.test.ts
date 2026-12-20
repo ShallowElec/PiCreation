@@ -378,6 +378,28 @@ describe('PluginManager', () => {
     expect(await pidOf(calls)).toBe(pid)
   })
 
+  /** What `backends` tells of backend `a`. */
+  const backendA = (backends: Backends) => backends.info(OWNER).backends.find((b) => b.id === 'a')
+
+  it('a backend whose plugin crashed reads as starting until the plugin, started again, reports it', async () => {
+    const { backends, calls } = await start()
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    await expect(calls.check('a', REQUEST, {})).rejects.toThrow('插件进程意外退出，正在重启')
+    expect(backendA(backends)).toMatchObject({ ready: false, starting: true })
+    vi.advanceTimersByTime(1_000)
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+    expect(backendA(backends)?.starting).toBeUndefined()
+  })
+
+  it('a backend whose plugin is started afresh reads as starting until the new process reports it', async () => {
+    const { plugins, backends } = await start()
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+    await plugins.enable('test.a', true)
+    expect(backendA(backends)).toMatchObject({ ready: false, starting: true })
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+  })
+
   /** Starts plugin `test.proc`'s program, and answers its pid. */
   async function program(): Promise<number> {
     const { plugins } = await start({ proc: PROC })

@@ -82,7 +82,7 @@ export interface Exporter {
   /**
    * The recipe in `meta` as text other tools read, such as A1111's `parameters`; null when it has none. The app puts the
    * first exporter's text on the clipboard when 复制参数 copies a picture's settings; an exporter without this method
-   * has none.
+   * has none. `meta` carries no `request`: the copy does not wait for the backend to describe the request.
    */
   text?(meta: ExportMeta): Promise<string | null>
 }

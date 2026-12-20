@@ -52,6 +52,13 @@ export function engineState(
  */
 const installed = (state: EngineState): boolean => state !== 'absent' && state !== 'unset' && state !== 'installing'
 
+/**
+ * Why engine `name`, installed and not ready, runs nothing now, by its `state`: starting, being installed, as one on a
+ * remote machine is while a build of it downloads there, or not running.
+ */
+const notRunning = (name: string, state: EngineState): string =>
+  `「${name}」${state === 'starting' ? '正在启动' : state === 'installing' ? '正在安装' : '没有运行'}`
+
 /** Where a cloud platform's key stands, as its card's pill says it. */
 export type PlatformState = 'valid' | 'invalid' | 'none' | 'unchecked' | 'offline'
 
@@ -115,8 +122,10 @@ export const keyAction = (b: Pick<BackendSummary, 'missing' | 'key'>): string =>
  * plugins. A key the platform lacks or refused blocks it, since a run there would fail. A platform the last check did
  * not reach does not (`unreached`): the kernel asks only once a session, and the network may be back, so a run tries.
  * An engine of this machine that is not ready is 未安装 until it is `installed`, and 未启动 after. One on a remote
- * machine was set up there, so it is only not running. One that runs it holds it back while its owner has not approved
- * it (`approvalBlocker`).
+ * machine was set up there, so it is only not running, starting or installing a build. Each is starting as
+ * `engineState` says, which the 模型库 and the engine cards read; an SSH machine's engine has no card, only the dot of
+ * its chip on its machine's card. One that runs it holds it back while its owner has not approved it
+ * (`approvalBlocker`).
  */
 export function placeBlocker(
   info: BackendInfo,
@@ -130,17 +139,15 @@ export function placeBlocker(
   const key = keyReason(b)
   if (key) return { state: 'key', why: key, plugin, ...(platformState(b) === 'invalid' ? { refused: true as const } : {}) }
   if (!b.ready) {
-    const state =
-      b.machine === undefined
-        ? engineState(
-            b,
-            envs.filter((e) => e.plugin === plugin),
-          )
-        : 'failed'
-    if (!installed(state)) {
+    // This machine's Python environments say nothing of an engine on another. A server's engines are judged without
+    // the server's environments too, though its owner's page hears them: one whose environment is being built reads as
+    // starting or not running, not as installing.
+    const here = b.machine === undefined
+    const state = engineState(b, here ? envs.filter((e) => e.plugin === plugin) : [])
+    if (here && !installed(state)) {
       return { state: 'uninstalled', why: state === 'installing' ? `「${b.name}」正在安装` : `需要「${b.name}」`, plugin }
     }
-    return { state: 'stopped', why: `「${b.name}」${state === 'starting' ? '正在启动' : '没有运行'}`, plugin }
+    return { state: 'stopped', why: notRunning(b.name, state), plugin }
   }
   if (!info.models.some((m) => m.id === model && m.backend === backend)) {
     return { state: 'elsewhere', why: `「${b.name}」没有这个模型：在「运行于」中换一个` }
@@ -324,6 +331,6 @@ export function modelStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends
   // A missing part or a newer version says more of a file whose engine is only not running.
   if (m.state !== 'ready' || runs.some((b) => b.ready)) return own
   const [stopped] = runs as [ModelStanding['runs'][number]]
-  // Starting as its engine's card says it (`engineState`), busy starting its engine included, as the model picker says it.
-  return { ...own, state: 'stopped', why: `「${stopped.name}」${engineState(stopped) === 'starting' ? '正在启动' : '没有运行'}` }
+  // As `engineState` says, busy starting its engine included, as the model picker says it.
+  return { ...own, state: 'stopped', why: notRunning(stopped.name, engineState(stopped)) }
 }

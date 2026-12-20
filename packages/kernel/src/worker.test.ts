@@ -1747,6 +1747,36 @@ it('lists what a model still lacks to its client without the worker’s paths', 
   expect(listed.models[0]?.lacking).toEqual(['模型文件 umt5_xxl_fp8.safetensors', '节点包 ComfyUI-KJNodes'])
 })
 
+it('lists why a backend cannot run, what it is busy with and its other words to its client without the worker’s paths', () => {
+  // A file in its data folder, one in a folder it does not know, and the data folder itself.
+  const said = '找不到 /srv/worker/engines/v1/main.py 和 /opt/x/y.bin，数据文件夹 /srv/worker'
+  const choice = { id: 'v', name: 'v', note: said }
+  const offers = { vaes: [choice], loras: [choice], controls: [{ ...choice, kinds: ['depth'] }], samplers: [], schedulers: [] }
+  const info = {
+    models: [{ id: 'm', name: 'm', tiers: [], backend: 'failed', capabilities: [], note: said }],
+    runsOn: {},
+    backends: [
+      {
+        id: 'failed',
+        name: 'failed',
+        plugin: 'p',
+        ready: false,
+        problem: said,
+        key: { state: 'invalid', reason: said },
+        library: {
+          items: [{ id: 'v1', kind: 'engine', name: 'v1', state: 'failed', problem: said, note: said, tip: said }],
+          problem: said,
+          unsupported: said,
+        },
+        offers,
+      },
+      { id: 'busy', name: 'busy', plugin: 'p', ready: false, busy: said, offers: { ...offers, vaes: [], loras: [], controls: [] } },
+    ],
+  } satisfies BackendInfo
+  const listed = listedByWorker(info, [], (text) => withoutPaths(text, ['/srv/worker']))
+  expect(listed).toEqual(JSON.parse(JSON.stringify(info).replaceAll(said, '找不到 main.py 和 y.bin，数据文件夹 <folder>')))
+})
+
 it.each(['/', '/s/share?k=key', '/mcp', '/thumbs/64/a.png'])('serves nothing at %s', async (path) => {
   expect((await fetch(`${base}${path}`, { headers: bearer })).status).toBe(404)
 })

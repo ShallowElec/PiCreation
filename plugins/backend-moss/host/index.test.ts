@@ -3,11 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { Backend, GenerateRequest, JobContext, ModelEntry, PluginContext, ProcessService, Supervised } from '@picreation/plugin-api'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activate } from './index.ts'
 
 /**
- * A moss-server that knows no file it inspects, and exits when it is asked to inspect one named `crash`. It makes a
+ * A moss-server that knows no file it inspects, and exits when it is asked to inspect one named `crash`; asked to
+ * inspect `die.safetensors`, it exits and does not start again, as an engine whose GPU went away would not. It makes a
  * picture after one step, and notes each load, generate, release and unload in notes.txt beside it; it can `release`
  * when a file named `release` is there.
  */
@@ -16,6 +17,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const note = (line) => fs.appendFileSync(path.join(__dirname, 'notes.txt'), line + '\\n')
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
+if (fs.existsSync(path.join(__dirname, 'dead'))) process.exit(1)
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
   if (method === 'hello') {
@@ -24,6 +26,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
   if (method === 'inspect') {
     if (params.path.includes('crash')) process.exit(1)
+    if (path.basename(params.path) === 'die.safetensors') {
+      fs.writeFileSync(path.join(__dirname, 'dead'), '')
+      process.exit(1)
+    }
     send({ id, result: { path: params.path, kind: 'unknown', loadable: false } })
   }
   if (['load', 'generate', 'release', 'unload'].includes(method)) {
@@ -180,6 +186,12 @@ describe('the moss backend', () => {
     const { backend: b, listed } = backend([file('crash.safetensors'), file('a.safetensors'), file('b.safetensors'), file('c.safetensors')])
     await scanned(b)
     expect(listed.size).toBe(1)
+  })
+
+  it('tells why when its engine dies while it reads the files and does not start again, rather than starting for good', async () => {
+    const { backend: b } = backend(['die', 'a', 'b', 'c'].map((name) => file(`${name}.safetensors`)))
+    await vi.waitFor(() => expect(b.catalog().problem).toMatch(/^引擎无法启动：/), { timeout: 3000 })
+    expect(b.catalog().busy).toBeUndefined()
   })
 
   it('has its turn on the GPU only while a run is under way', async () => {
