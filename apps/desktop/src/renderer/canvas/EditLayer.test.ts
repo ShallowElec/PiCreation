@@ -889,6 +889,21 @@ it('a step’s panel shows a run on the step in its foot, how far it has got and
   expect({ done: bar?.['aria-valuenow'], stopped: cancel.mock.calls }).toEqual({ done: 40, stopped: [['p']] })
 })
 
+it.each([
+  ['the timeline', null, '取消'],
+  ['a step’s panel', 's', '停止生成'],
+])('a stop of the steps in %s says 已停止 in the timeline’s run button’s place once they have stopped', async (_, chosen, stop) => {
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const page = await timeline(
+    [{ id: 's', costs: [] }],
+    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count: 1 } }],
+    chosen,
+  )
+  await page.click(stop)
+  await page.settle(() => page.store.set({ runs: new Map() }))
+  expect({ said: page.text().includes('已停止'), run: page.said().includes('运行 1 个步骤') }).toEqual({ said: true, run: false })
+})
+
 it('a step with a model field names 模型 once in its panel, at the field, not again among what its check says', async () => {
   const page = await timeline([{ id: 's', costs: [], runs: [{ model: 'MOSS', backend: '演示引擎' }] }], [], 's', {
     model: { type: 'model', title: '模型', task: 'instruct-edit' },

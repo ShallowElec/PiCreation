@@ -45,7 +45,7 @@ import { Switch } from '../ui/inputs'
 import { BLOCKED, Chip as Badge, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import type { Rect } from './camera'
-import { cancelLabel } from './CardControls'
+import { cancelLabel, Stopped, useStopped } from './CardControls'
 import { Chip, MenuItem } from './controls'
 import { CropFrame, type Crop } from './CropTool'
 import { underWay } from './gesture'
@@ -900,6 +900,7 @@ function Timeline({
   const running = runningStep(links, run)
   const queued = queuedSteps(links, run, same)
   const failed = failedStep(links, run)
+  const stopped = useStopped(store, id)
   const runnable = runnableSteps(stale, checks)
   const runLabel = `运行 ${runnable.count} 个步骤`
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
@@ -1093,9 +1094,12 @@ function Timeline({
          * button was before the run that made what it compares, so neither ＋ nor it moves under the pointer.
          */}
         {chosen && comparable(chosen) && <HoldButton onHold={onHold} />}
+        {/* A stop's word in the run button's place, so a second click of the stop does not run the steps again. */}
         {stale.length > 0 &&
           (busy ? (
-            <CancelButton onClick={() => void api.cancel(id)} />
+            <CancelButton onClick={() => act.stopRun(store, id)} />
+          ) : stopped ? (
+            <Stopped said={stopped} />
           ) : (
             <RunButton
               label={runTip}
@@ -1426,7 +1430,7 @@ function StepPanel({
                 {running.step.index + 1}/{running.step.count}
               </Badge>
             )}
-            <IconButton small label={cancelLabel(running)} onClick={() => void api.cancel(id)}>
+            <IconButton small label={cancelLabel(running)} onClick={() => act.stopRun(store, id)}>
               <Stop />
             </IconButton>
           </>
