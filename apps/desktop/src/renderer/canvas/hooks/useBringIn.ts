@@ -9,7 +9,7 @@ import { holds, type Store } from '../../store'
 import { toast } from '../../toast'
 import { ASK_TO_EDIT } from '../../ui/labels'
 import { toWorld, type Point, type Rect } from '../camera'
-import { bounds, bringInto, pictureFootprint, TOOLBAR_EDGE } from '../geometry'
+import { bounds, bringInto, clearSpot, pictureFootprint, TOOLBAR_EDGE } from '../geometry'
 import { incoming, MODEL_TYPE, type Incoming } from '../incoming'
 import type { Dropping, Picture } from '../layers/NodesLayer'
 import type { LibraryState } from '../library/Library'
@@ -197,10 +197,11 @@ export function useBringIn(b: Bring): BringIn {
     }
     const world = toWorld(view.camera, local(e))
     if (model) {
-      // A model drafts a picture right where it is dropped, at the size a new picture has.
+      // Drag data is protected until drop, so use the new-picture dimensions that every model starts from here.
       const { width, height } = store.state.settings
-      const h = (act.NODE_SIZE * height) / width
-      const next = { rects: [{ x: world.x - act.NODE_SIZE / 2, y: world.y - h / 2, w: act.NODE_SIZE, h }], into: null }
+      const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * height) / width }
+      const at = clearSpot(world, size, act.allRects(store))
+      const next = { rects: [{ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }], into: null }
       if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
       return
     }

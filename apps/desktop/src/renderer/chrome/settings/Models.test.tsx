@@ -786,6 +786,20 @@ it('the 模型库 opens again as the list it was left as, which the preferences 
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ modelsView: 'list' }))
 })
 
+it('dragging a model hides the browser card image for the canvas landing preview', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const store = holding([model({})])
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  const setData = vi.fn()
+  const setDragImage = vi.fn()
+  await shown.fire('dragstart', 'model-cell', { dataTransfer: { setData, setDragImage, effectAllowed: '' } })
+  expect(setData).toHaveBeenCalledWith('text/plain', 'FLUX.1 dev')
+  expect(setDragImage.mock.calls[0]?.slice(1)).toEqual([0, 0])
+  expect(setDragImage).toHaveBeenCalledOnce()
+  expect(store.state.place).toEqual(CANVAS)
+})
+
 it('the 模型库 opened at a model a message names searches for it', async () => {
   const query = vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [], total: 0 })
   const store = holding([model({})])

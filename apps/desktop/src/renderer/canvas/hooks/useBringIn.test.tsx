@@ -1,3 +1,4 @@
+import { IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
@@ -5,6 +6,7 @@ import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { toast } from '../../toast'
 import { View } from '../view'
+import { MODEL_TYPE } from '../incoming'
 import { useBringIn, type BringIn } from './useBringIn'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
@@ -17,9 +19,9 @@ vi.hoisted(() => {
 
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
-/** Drops `data` on the canvas of a page whose person holds `scopes` on its project: the pictures it starts, and what it says. */
-function dropped(scopes: string[], data: { files: File[]; getData(type: string): string }) {
-  const store = new Store({ runs: [], preferences: {}, principal: { scopes } } as unknown as Session, { state: 'idle' })
+/** A canvas page whose person holds `scopes`, with its bringing hook exposed as its events see it. */
+function bringing(scopes: string[], session: object = {}) {
+  const store = new Store({ runs: [], preferences: {}, principal: { scopes }, ...session } as unknown as Session, { state: 'idle' })
   const draft = vi.fn()
   let bring: BringIn | undefined
   function Probe() {
@@ -42,9 +44,15 @@ function dropped(scopes: string[], data: { files: File[]; getData(type: string):
     })
     return null
   }
-  mount(<Probe />)
+  const page = mount(<Probe />)
+  return { store, draft, page, bring: () => bring }
+}
+
+/** Drops `data` on the canvas of a page whose person holds `scopes`: the pictures it starts, and what it says. */
+function dropped(scopes: string[], data: { files: File[]; getData(type: string): string }) {
+  const { draft, bring } = bringing(scopes)
   vi.mocked(toast).mockClear()
-  bring?.handlers.onDrop({ preventDefault: () => undefined, dataTransfer: data, clientX: 0, clientY: 0 } as unknown as React.DragEvent)
+  bring()?.handlers.onDrop({ preventDefault: () => undefined, dataTransfer: data, clientX: 0, clientY: 0 } as unknown as React.DragEvent)
   return { drafted: draft.mock.calls.length, said: vi.mocked(toast).mock.calls.map(([text]) => text) }
 }
 
@@ -63,4 +71,47 @@ it('a project file dropped on a project shared to be looked at only is still imp
   const imported = vi.spyOn(act.projects, 'importFile').mockResolvedValue(undefined)
   const { said } = dropped(['view', 'own'], { files: [new File([], '海边.picreation')], getData: () => '' })
   expect({ imported: imported.mock.calls.map(([file]) => file.name), said }).toEqual({ imported: ['海边.picreation'], said: [] })
+})
+
+it('a model’s landing preview avoids a picture already on the canvas', async () => {
+  const { store, page, bring } = bringing(['view', 'edit'], {
+    backend: { models: [], backends: [] },
+    settings: { model: '', tier: '', width: 1024, height: 512, count: 1 },
+  })
+  const occupied = { x: 244, y: 372, w: 512, h: 256 }
+  const params: ImageParams = {
+    name: '已经在这里的图片',
+    recipe: act.newRecipe(store),
+    results: [],
+    current: 0,
+    size: occupied.w,
+    steps: [],
+    outputs: {},
+  }
+  store.set({ doc: { nodes: { picture: { id: 'picture', type: IMAGE, position: { x: occupied.x, y: occupied.y }, params } }, edges: {} } })
+  const drag = {
+    items: [],
+    files: [],
+    types: [MODEL_TYPE],
+    getData: () => {
+      throw new Error('drag data is protected until drop')
+    },
+  }
+  await page.settle(() =>
+    bring()?.handlers.onDragOver({
+      preventDefault: () => undefined,
+      dataTransfer: drag,
+      clientX: 500,
+      clientY: 500,
+    } as unknown as React.DragEvent),
+  )
+  const preview = bring()?.dropping?.rects[0]
+  expect(preview).toBeDefined()
+  expect(
+    preview &&
+      preview.x < occupied.x + occupied.w &&
+      occupied.x < preview.x + preview.w &&
+      preview.y < occupied.y + occupied.h &&
+      occupied.y < preview.y + preview.h,
+  ).toBe(false)
 })

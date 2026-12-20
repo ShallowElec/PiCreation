@@ -80,6 +80,10 @@ export const KINDS: Record<ModelKind, string> = {
   other: '其他',
 }
 
+/** A loaded transparent pixel used to keep Chromium's native drag preview out of the canvas landing preview. */
+const TRANSPARENT_PIXEL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='
+
 /** The models the backends recommend, at the top of 获取模型, which the place scrolls to when it opens there. */
 export const OFFERED: Where = { ...placeAt('sites'), setting: 'offered' }
 
@@ -786,6 +790,7 @@ function ModelsTab({ store }: { store: Store }) {
   const layout = view === 'grid' ? GRID : LIST
   const listRef = useRef<HTMLDivElement>(null)
   const unrecognisedRef = useRef<HTMLElement>(null)
+  const dragImage = useRef<HTMLImageElement>(null)
   const total = result && 'page' in result ? result.page.total : 0
   const filtered = text.trim() !== '' || Object.keys(facets).length > 0
   // Nothing in the library: the empty state offers every way in, so the grid does not hold its import card alone.
@@ -887,6 +892,8 @@ function ModelsTab({ store }: { store: Store }) {
       e.dataTransfer.setData(MODEL_TYPE, JSON.stringify(dragged))
       e.dataTransfer.setData('text/plain', m.name)
       e.dataTransfer.effectAllowed = 'copy'
+      // The canvas draws the landing preview, so its transparent pixel replaces Chromium's copy of this model card.
+      if (dragImage.current) e.dataTransfer.setDragImage(dragImage.current, 0, 0)
       // The canvas is off the window while the place shows: it slides back under the pointer to take the drop.
       store.set({ place: CANVAS })
     }
@@ -1036,6 +1043,14 @@ function ModelsTab({ store }: { store: Store }) {
 
   return (
     <div className="models">
+      <img
+        ref={dragImage}
+        src={TRANSPARENT_PIXEL}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        style={{ position: 'fixed', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
+      />
       {inHead ? createPortal(bar, inHead) : bar}
       {/* An empty library has nothing to narrow: its ways in take the whole width. */}
       <div className={empty ? 'models-main no-facets' : 'models-main'}>
