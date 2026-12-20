@@ -1,4 +1,4 @@
-import type { ProjectSummary, Session } from '@picreation/kernel/shared/api'
+import type { MovedProject, ProjectSummary, Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
@@ -34,7 +34,11 @@ it('shows a person on a server where new projects go and the project open from �
   expect([shown.text().includes('我的文件夹/projects/海报'), shown.text().includes('/home/owner')]).toEqual([true, false])
 })
 
-it('once the projects folder changed, 移过来 brings the projects left in the one before, and 撤销 takes them back', async () => {
+/**
+ * 数据位置 in the desktop app's window, once 更改… moved the projects folder to the bigger disk its folder picker answers,
+ * with `relocate` answering for the projects of the folder before.
+ */
+async function changedToBiggerDisk(relocate: (dirs: string[], to: string) => Promise<MovedProject[]>) {
   // The modules load anew for the desktop app's window, whose folder picker answers the bigger disk.
   vi.unstubAllGlobals()
   vi.stubGlobal('window', {
@@ -57,9 +61,7 @@ it('once the projects folder changed, 移过来 brings the projects left in the 
   ]
   vi.spyOn(api, 'listProjects').mockResolvedValue(listed as ProjectSummary[])
   vi.spyOn(api, 'moveProjects').mockImplementation((dir) => Promise.resolve(dir))
-  const relocate = vi
-    .spyOn(api, 'relocateProjects')
-    .mockImplementation((dirs, to) => Promise.resolve(dirs.map((from) => ({ from, to: `${to}/${from.split('/').pop()}` }))))
+  const moves = vi.spyOn(api, 'relocateProjects').mockImplementation(relocate)
   const session = {
     runs: [],
     app: { name: 'PiCreation', version: '1', projects: '/home/me/projects' },
@@ -70,10 +72,27 @@ it('once the projects folder changed, 移过来 brings the projects left in the 
   }
   const shown = desktop(<Desktop store={new DesktopStore(session as unknown as Session, { state: 'idle' })} />)
   await shown.click('更改…')
+  return { shown, moves }
+}
+
+/** Where `relocateProjects` would put each of `dirs` in `to`. */
+const placed = (dirs: string[], to: string): MovedProject[] => dirs.map((from) => ({ from, to: `${to}/${from.split('/').pop()}` }))
+
+it('once the projects folder changed, 移过来 brings the projects left in the one before, and 撤销 takes them back', async () => {
+  const { shown, moves } = await changedToBiggerDisk((dirs, to) => Promise.resolve(placed(dirs, to)))
   await shown.click('移过来')
   toasted.mock.lastCall?.[2]?.run()
-  expect(relocate.mock.calls).toEqual([
+  expect(moves.mock.calls).toEqual([
     [['/home/me/projects/海报'], '/mnt/big'],
     [['/mnt/big/海报'], '/home/me/projects'],
   ])
+})
+
+it('shows 正在移动… in place of 移过来 while the projects move, and takes their row away once they moved', async () => {
+  let moved: () => void = () => undefined
+  const { shown } = await changedToBiggerDisk((dirs, to) => new Promise((done) => (moved = () => done(placed(dirs, to)))))
+  await shown.click('移过来')
+  const during = [shown.text().includes('正在移动…'), shown.said().includes('移过来')]
+  await shown.settle(moved)
+  expect([during, shown.text().includes('原位置的项目')]).toEqual([[true, false], false])
 })

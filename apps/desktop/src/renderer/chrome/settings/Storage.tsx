@@ -26,6 +26,7 @@ export function Storage({ store }: { store: Store }) {
   // The app's own models folder is the machine's, which only whoever manages it sees and moves.
   const models = useStore(store, (s) => (holds(s, 'admin') ? s.models.folders.find((f) => f.own)?.path : undefined))
   const [left, setLeft] = useState<Left | null>(null)
+  const [moving, setMoving] = useState(false)
   const change = async () => {
     // Listed before the change: a project of the folder before that was never opened is not listed once it changed.
     const before = onServer ? [] : await api.listProjects()
@@ -35,13 +36,15 @@ export function Storage({ store }: { store: Store }) {
     const dirs = before.filter((p) => !p.elsewhere && !p.open && !p.missing).map((p) => p.dir)
     setLeft(dirs.length ? { from: app.projects, to: dir, dirs } : null)
   }
-  // The row goes at once, so a second press moves nothing twice; it comes back to try again when moving failed.
-  const bring = (moving: Left) => {
-    setLeft(null)
-    act.bringProjects(moving.dirs, moving.from, moving.to).catch((error: unknown) => {
-      setLeft(moving)
-      act.failed(error)
-    })
+  // The row stays, busy, while its projects move, which across disks takes as long as copying them, so a second press
+  // moves nothing twice. It goes once they moved, unless the folder changed again meanwhile, and stays to try again when
+  // moving failed.
+  const bring = (them: Left) => {
+    setMoving(true)
+    act
+      .bringProjects(them.dirs, them.from, them.to)
+      .then(() => setLeft((now) => (now === them ? null : now)), act.failed)
+      .finally(() => setMoving(false))
   }
   return (
     <Group title="数据位置">
@@ -61,9 +64,13 @@ export function Storage({ store }: { store: Store }) {
           note={`原来的文件夹里还有 ${left.dirs.length} 个项目。`}
           detail={<span className="path">{shownPath(left.from, root)}</span>}
         >
-          <button className="link" onClick={() => bring(left)}>
-            移过来
-          </button>
+          {moving ? (
+            <span className="quiet">正在移动…</span>
+          ) : (
+            <button className="link" onClick={() => bring(left)}>
+              移过来
+            </button>
+          )}
         </Row>
       )}
       {models !== undefined && (
