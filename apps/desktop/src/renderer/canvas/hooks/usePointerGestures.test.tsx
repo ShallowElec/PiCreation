@@ -1,9 +1,11 @@
 import { IMAGE } from '@picreation/kernel/shared/image'
+import { NOTE } from '@picreation/kernel/shared/text'
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import type { Store } from '../../store'
+import { toast } from '../../toast'
 import { View } from '../view'
 import { useGesture, usePointerGestures } from './usePointerGestures'
 import { NOTHING, type Scene } from './useScene'
@@ -15,6 +17,8 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+
+vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 /** The frames asked for and not yet drawn; `frame()` draws them. */
 let frames: (() => void)[] = []
@@ -325,6 +329,68 @@ it.each([
   })
   doubleClick(40, 10, on)
   expect(done).toEqual(after)
+})
+
+/** A note on the canvas, whose name a double-click renames as a picture's. */
+const note = { id: 'n', type: NOTE, position: { x: 0, y: 0 }, params: { name: '便签 1', text: '' } }
+
+it('a double-click on a note’s name asks to rename it, as on a picture’s', () => {
+  const set = vi.fn()
+  const { doubleClick } = canvas(() => [], 'select', {
+    store: { state: { principal: { scopes: ['view', 'edit'] }, preferences: {}, tool: 'select' }, set } as unknown as Store,
+    doc: { nodes: { n: note }, edges: {} } as unknown as Input['doc'],
+  })
+  doubleClick(40, 10, { '[data-node]': 'n', '.card2d-name': '' })
+  expect(set.mock.calls).toEqual([[{ renameNode: 'n' }]])
+})
+
+it.each([
+  ['on the empty canvas', {}],
+  ['on a picture', { '[data-node]': 'a' }],
+  ['on a frame’s name', { '.frame-name': '', '[data-frame]': 'f' }],
+  ['on a note’s name', { '[data-node]': 'n', '.card2d-name': '' }],
+])('a double-click %s of a project shared to be looked at only changes nothing and says to ask its owner', (_, on) => {
+  vi.mocked(toast).mockClear()
+  const done = { asked: [] as unknown[], drafted: 0, edited: 0 }
+  const picture = {
+    id: 'a',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: '灯塔', recipe: null, results: [], current: 0, size: 320 },
+  }
+  const { doubleClick } = canvas(() => [], 'select', {
+    store: {
+      state: { principal: { scopes: ['view'] }, preferences: {}, tool: 'select' },
+      set: (patch: unknown) => done.asked.push(patch),
+    } as unknown as Store,
+    doc: { nodes: { a: picture, n: note }, edges: {} } as unknown as Input['doc'],
+    startDraft: () => void done.drafted++,
+    enterEdit: () => void done.edited++,
+  })
+  doubleClick(40, 10, on)
+  expect({ ...done, said: vi.mocked(toast).mock.calls.map(([text]) => text) }).toEqual({
+    asked: [],
+    drafted: 0,
+    edited: 0,
+    said: ['仅查看：向所有者申请编辑'],
+  })
+})
+
+it('a double-click on a picture’s media looks into it on a page that may only look too', () => {
+  const focused: string[] = []
+  const picture = {
+    id: 'a',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: '灯塔', recipe: null, results: [], current: 0, size: 320 },
+  }
+  const { doubleClick } = canvas(() => [], 'select', {
+    store: { state: { principal: { scopes: ['view'] }, preferences: {}, tool: 'select' } } as unknown as Store,
+    doc: { nodes: { a: picture }, edges: {} } as unknown as Input['doc'],
+    focus: (id) => focused.push(id),
+  })
+  doubleClick(40, 10, { '[data-node]': 'a', '.card2d-media': '' })
+  expect(focused).toEqual(['a'])
 })
 
 it.each([

@@ -5,6 +5,7 @@ import './ui/ui.css'
 import { chineseIssues } from '@picreation/plugin-api/issues'
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { logFrom } from './actions/commands'
 import { importedReport } from './actions/projects'
 import { Canvas } from './canvas/Canvas'
 import { Navigation } from './canvas/navigation'
@@ -57,6 +58,8 @@ const store = await connect().catch((error: unknown) => {
 })
 // The sample board opens to be looked at: what its pictures lack waits until one of them is run.
 store.set({ quietSample: importedReport()?.sample === true })
+// The page's own lines go to the log only from a page that may write it, which its store tells.
+logFrom(store)
 let updating = ''
 // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
 // shell hears the update preferences only when they change, since telling it starts a check.

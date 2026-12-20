@@ -15,7 +15,7 @@ import {
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
+import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -36,16 +36,24 @@ import { NOTHING } from './useScene'
 export const DRAFT = 'draft'
 
 /**
+ * Whether draft `d` shows its own words: a text that feeds it on a line whose words take their place hides them, as on a
+ * picture made the same as one under such a line (做同款), and they are written in that text instead. Hidden, they are
+ * neither typed nor kept for the next draft, and their trigger words do not show.
+ */
+export function ownWordsShown(store: Store, d: act.Draft): boolean {
+  const text = d.inputs.find((i) => i.role === PROMPT)?.from
+  return text === undefined || !replacesOwn(act.latestText(store, text), act.draftTextMode(d))
+}
+
+/**
  * `doc` with the new picture being written in it as node `DRAFT`, fed by its inputs and feeding the picture it will
  * feed: what may connect to it is then told as for any picture (`connectBlocker`), loops through that picture included.
+ * A text's words join its own prompt as on the picture it becomes (`draftTextMode`).
  */
 export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
-  const node = {
-    id: DRAFT,
-    type: IMAGE,
-    position: d.at,
-    params: { name: '', recipe: d.recipe, results: [], current: 0, size: act.NODE_SIZE, steps: [], outputs: {} },
-  }
+  const params = { name: '', recipe: d.recipe, results: [], current: 0, size: act.NODE_SIZE, steps: [], outputs: {} }
+  const mode = act.draftTextMode(d)
+  const node = { id: DRAFT, type: IMAGE, position: d.at, params: { ...params, ...(mode && { textMode: mode }) } }
   const edges = d.inputs.map(({ from, role }) => ({
     id: `draft-${from}`,
     from: { node: from, port: readText(doc.nodes[from]) ? TEXT_OUT : OUT },
@@ -114,7 +122,7 @@ export interface DraftState {
   changeDraft(update: (d: act.Draft) => act.Draft): void
   /**
    * Feeds the draft from picture or text `from` in `role`, as a line into a picture's port does, or says why it cannot.
-   * A text gives it its words.
+   * A text's words go after its own, as a line drawn now joins.
    */
   feedDraft(from: string, role: Socket): void
   /**
@@ -133,9 +141,17 @@ export interface DraftState {
    * Starts a new picture at `at`, or the nearest place there clear of the cards on the canvas, with `inputs`, from a
    * fresh recipe unless given one, feeding the picture `feeds` names once made, and selects nothing. Without words of its
    * own, one whose model takes words takes those of the draft closed last, else `suggested`; those of the draft closed
-   * last wait for such a draft.
+   * last wait for such a draft. One with `textMode`, a picture made the same as another (做同款), has that one's words,
+   * none too, and its text joins them as it joins that picture's.
    */
-  startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe'], feeds?: act.Draft['feeds'], suggested?: string): void
+  startDraft(
+    at: Point,
+    inputs?: act.Draft['inputs'],
+    recipe?: act.Draft['recipe'],
+    feeds?: act.Draft['feeds'],
+    suggested?: string,
+    textMode?: act.Draft['textMode'],
+  ): void
   /**
    * Makes the drafted picture. Leaving a draft with words or lines in it keeps it as a picture not run yet, which then
    * waits on the start the draft waited on (`awaitingStart`) and runs once something can; one with neither goes, and the
@@ -200,10 +216,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       const { doc, backend } = store.state
       const blocker = connectBlocker(withDraft(doc, d), from, DRAFT, role, backend)
       if (blocker) return toast(blocker)
-      const words = readText(doc.nodes[from])?.text
-      // A port that takes one line has the new one in its place, as a picture's does.
+      // A port that takes one line has the new one in its place, as a picture's does, and a text's joins as drawn now.
       const inputs = [...d.inputs.filter((i) => role === 'reference' || i.role !== role), { from, role }]
-      setDraft({ ...d, inputs, recipe: words === undefined ? d.recipe : { ...d.recipe, prompt: words } })
+      const { textMode: _kept, ...rest } = d
+      setDraft({ ...(role === PROMPT ? rest : d), inputs })
     },
     [store, setDraft],
   )
@@ -251,7 +267,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     const recipe = readImage(doc.nodes[id])?.recipe
     const taking = inputEdges(doc, id).map((e) => e.role)
     const others = recipe ? othersOf(picks[id], recipe, backend, taking) : []
-    // Each copy gets the picture's words, or its text's, as it gets the picture's lines.
+    // Each copy gets the picture's words joined with its text's, as it gets the picture's lines and how the text joins.
     if (recipe && wantsWords(store, id, recipe, others, runRecipe(doc, id, recipe).prompt)) {
       // Its 对比 control is in the inspector, which shows it for the picture alone selected, as for its prompt field.
       select(new Set([id]))
@@ -262,8 +278,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     else void act.run(store, [id])
   }
   const askPrompt = (id: string) => {
-    const text = promptSource(store.state.doc, id)?.edge.from.node
-    toast(text ? '先在文本里写提示词' : '先输入提示词')
+    // Only a text whose words leave the picture's own prompt out is where they are written; others add to it.
+    const source = promptSource(store.state.doc, id)
+    const text = source && replacesOwn(source.text.text, source.mode) ? source.edge.from.node : undefined
+    toast(text ? '先写提示词片段' : '先输入提示词')
     if (text !== undefined) {
       pulse(text)
       return
@@ -302,18 +320,25 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       const d = draftRef.current
       if (!d) return
-      // A text it takes its description from gives the words, as they are now; its own field is not shown.
+      // A text it takes words from joins them, as they are now, to its own (`draftTextMode`).
       const text = d.inputs.find((i) => i.role === PROMPT)?.from
       // A model that takes no prompt runs without one (`wordsTaken`), as a workflow that marks none does. Words typed for
       // another model before it was picked are not its own, as nothing shows them: they go to the next draft whose model
       // takes words, as a closed draft's do, and not into the picture, which they would name and go out with.
       const prompted = text !== undefined || takes(store.state.backend, d.recipe).prompt
-      const words = text ? act.latestText(store, text) : prompted ? d.recipe.prompt : ''
+      const words = text
+        ? composePrompt(d.recipe.prompt, act.latestText(store, text), act.draftTextMode(d))
+        : prompted
+          ? d.recipe.prompt
+          : ''
       const hidden = !prompted && d.recipe.prompt.trim() ? d.recipe.prompt : ''
       if (!words.trim()) {
         if (start && prompted) {
-          toast(text ? '先在文本里写提示词' : '先输入提示词')
-          if (text) pulse(text)
+          // Words a text puts in place of the draft's own are written in that text, which flashes, as for a picture.
+          if (text !== undefined && !ownWordsShown(store, d)) {
+            toast('先写提示词片段')
+            pulse(text)
+          } else toast('先输入提示词')
           return
         }
         // Left with nothing wired to it, it goes; one fed or feeding stays as a picture not run, keeping its lines, which
@@ -344,7 +369,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (id && several) await withModels(id, others, mark)
       else if (id) selectUnmoved(mark, [id])
     },
-    [store, setDraft, dropStart, withModels, selectUnmoved, pulse, firstPicture],
+    [store, setDraft, dropStart, withModels, selectUnmoved, firstPicture, pulse],
   )
   const startDraft = useCallback(
     (
@@ -353,17 +378,20 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       recipe: act.Draft['recipe'] = act.newRecipe(store),
       feeds?: act.Draft['feeds'],
       suggested = '',
+      textMode?: act.Draft['textMode'],
     ) => {
       select(NOTHING)
       // What a run of the draft before was refused for is not this one's.
       if (store.state.refusedPick?.id === DRAFT) store.set({ refusedPick: null })
       // Words go only to a draft that shows them: one whose model takes none would hide them, run with them and be named
-      // after them, and they would not come back to the next draft.
+      // after them, and they would not come back to the next draft. A text's words go after them. A copy of a picture
+      // keeps that picture's own words, none too, which its text's words join.
       const shown = takes(store.state.backend, recipe).prompt
-      const words = shown && !recipe.prompt && !inputs.some((i) => i.role === PROMPT) ? kept.current || suggested : ''
+      const words = shown && !recipe.prompt && textMode === undefined ? kept.current || suggested : ''
       if (shown) kept.current = ''
       const own = words ? { ...recipe, prompt: words } : recipe
-      setDraft({ at: clearSpot(at, draftSize(own), act.allRects(store)), recipe: own, inputs, ...(feeds && { feeds }) })
+      const spot = clearSpot(at, draftSize(own), act.allRects(store))
+      setDraft({ at: spot, recipe: own, inputs, ...(feeds && { feeds }), ...(textMode !== undefined && { textMode }) })
     },
     [store, setDraft, select],
   )
@@ -421,7 +449,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     feedDraft,
     cancelDraft: () => {
       const d = draftRef.current
-      if (d && !d.inputs.some((i) => i.role === PROMPT) && d.recipe.prompt.trim()) kept.current = d.recipe.prompt
+      if (d?.recipe.prompt.trim() && ownWordsShown(store, d)) kept.current = d.recipe.prompt
       setDraft(null)
       dropStart()
     },
@@ -430,9 +458,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       const d = draftRef.current
       if (!d) return
-      // Words typed for another model before one that takes none was picked are not shown, so they keep nothing.
+      // Words typed for another model before one that takes none was picked are not shown, so they keep nothing; nor
+      // do a copy's own words that a text's take the place of.
       const prompted = takes(store.state.backend, d.recipe).prompt
-      const typed = prompted && !!d.recipe.prompt.trim() && !d.inputs.some((i) => i.role === PROMPT)
+      const typed = prompted && ownWordsShown(store, d) && !!d.recipe.prompt.trim()
       if (prompted && !typed) {
         setDraft(null)
         dropStart()

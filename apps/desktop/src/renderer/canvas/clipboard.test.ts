@@ -89,7 +89,7 @@ const copiedRecipe = (ids: string[]) =>
 it.each([
   ['without the text keeps the text’s description in its own recipe', ['p'], '雾中灯塔'],
   ['with the text keeps its own description under the text', ['p', 't'], '旧的描述'],
-])('a picture a text describes copied %s', (_, ids, prompt) => {
+])('a picture a text describes on an old line copied %s', (_, ids, prompt) => {
   expect(copiedRecipe(ids)?.prompt).toBe(prompt)
 })
 
@@ -108,6 +108,13 @@ describe('copied cards on the system clipboard', () => {
     ['a picture with the text that describes it', ['p', 't']],
   ])('give other apps the prompt of %s as words, never the cards’ data', (_, ids) => {
     expect(transfer(copy(described(), ids, () => undefined)!).text).toBe('雾中灯塔')
+  })
+
+  it('give other apps the prompt of a picture a copied text adds to as its own words joined with the text’s', () => {
+    const doc = described()
+    const p = doc.nodes['p']!
+    const added = { ...doc, nodes: { ...doc.nodes, p: { ...p, params: { ...p.params, textMode: 'after' } } } }
+    expect(transfer(copy(added, ['p', 't'], () => undefined)!).text).toBe('旧的描述，雾中灯塔\n\n雾中灯塔')
   })
 
   it.each([

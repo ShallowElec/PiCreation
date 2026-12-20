@@ -51,7 +51,7 @@ import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, T
 import { isEnter } from '../../keys'
 import { capabilityName, OWN_MACHINE, tierName } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
-import { CANVAS, placeAt, type Where } from '../../places/places'
+import { CANVAS, jump, placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
@@ -791,7 +791,7 @@ function ModelsTab({ store }: { store: Store }) {
     setText(place.search)
     setSelected(new Map())
   }, [place])
-  const onEngines = (plugin?: string) => store.set({ place: placeAt('engine', plugin) })
+  const onEngines = (plugin?: string) => jump(store, placeAt('engine', plugin))
   const startDrag = (m: LibraryModel) => {
     const dragged = draggedOf(m, backend)
     if (!dragged) return undefined
@@ -1729,12 +1729,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
       <span className="models-about-head">
         <h3>{model.name}</h3>
         <Standing model={model} standing={standing} />
-        <PlatformFix
-          model={model}
-          standing={standing}
-          info={{ backends }}
-          onEngines={(plugin) => store.set({ place: placeAt('engine', plugin) })}
-        />
+        <PlatformFix model={model} standing={standing} info={{ backends }} onEngines={(plugin) => jump(store, placeAt('engine', plugin))} />
       </span>
       {model.platforms?.map(({ backend, prices = [], seconds }) => {
         const platform = backends.find((b) => b.id === backend)
@@ -1758,7 +1753,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
               </Stat>
             )}
             {platform && (
-              <button className="link" onClick={() => store.set({ place: placeAt('engine', platform.plugin) })}>
+              <button className="link" onClick={() => jump(store, placeAt('engine', platform.plugin))}>
                 查看「{platform.name}」的密钥和花费
               </button>
             )}
@@ -1795,12 +1790,7 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
         </Stat>
         <Stat label="运行于">
           <span className="model-chips">
-            <RunsOn
-              model={model}
-              standing={standing}
-              names={names}
-              onEngines={(plugin) => store.set({ place: placeAt('engine', plugin) })}
-            />
+            <RunsOn model={model} standing={standing} names={names} onEngines={(plugin) => jump(store, placeAt('engine', plugin))} />
           </span>
         </Stat>
       </span>

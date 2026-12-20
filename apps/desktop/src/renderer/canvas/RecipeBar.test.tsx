@@ -1,9 +1,10 @@
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { BackendInfo, BackendSummary, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
-import { defaultRecipe, IMAGE, readImage } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, PROMPT, readImage } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { chain } from '@picreation/kernel/shared/steps'
+import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
@@ -12,7 +13,7 @@ import { mount } from '../fakeDom'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
 import { Store, type State } from '../store'
-import { placeAt } from '../places/places'
+import { CANVAS, placeAt } from '../places/places'
 import { useDraft, type DraftState } from './hooks/useDraft'
 import { NOTHING } from './hooks/useScene'
 import { DraftCard, PictureCard } from './NodeCard'
@@ -216,6 +217,32 @@ it('a new picture’s input is disconnected from its ⚙ menu', async () => {
   expect(seen.draft?.inputs).toEqual([])
 })
 
+it.each<[string, TextMode | null, boolean]>([
+  ['on a line that joins them', 'after', true],
+  ['not on a line whose words take their place', 'replace', false],
+  ['not on a line drawn before lines chose', null, false],
+])('a new picture fed a text shows the trigger words of its LoRAs only while it shows its own words: %s', async (_, mode, shown) => {
+  const store = firstRun()
+  const info = reported(true)
+  const lora = { id: 'chibi', name: 'Chibi', sha256: 'c'.repeat(64) }
+  const entry = {
+    id: `sha256:${lora.sha256}`,
+    sha256: lora.sha256,
+    copies: [],
+    source: {},
+    card: { name: 'Chibi', triggerWords: ['chibi'] },
+  }
+  store.set({
+    backend: { ...info, backends: info.backends.map((b) => ({ ...b, offers: { ...offered, loras: [lora] } })) } as BackendInfo,
+    models: { ...store.state.models, models: [entry as unknown as LibraryEntry] },
+    doc: { nodes: { t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } } }, edges: {} },
+  })
+  const recipe = { ...act.newRecipe(store, '猫'), model: 'sketch', loras: [{ id: lora.id, strength: 1 }] }
+  const { page, seen } = drafting(store, { recipe, inputs: [{ from: 't', role: PROMPT }] })
+  await page.settle(() => seen.change((d) => ({ ...d, textMode: mode })))
+  expect(page.text().includes('触发词')).toBe(shown)
+})
+
 it('a new picture opened while the backend is starting gets a model that can run once the backend reports', async () => {
   const store = firstRun()
   const { page, seen } = drafting(store)
@@ -371,7 +398,7 @@ it('a new picture whose model is kept on a backend that cannot run it is not mad
   expect(page.text()).toContain('需密钥')
   await page.click(reason)
   expect(create).not.toHaveBeenCalled()
-  expect(store.state.place).toEqual(placeAt('engine', 'q'))
+  expect(store.state.place).toEqual({ ...placeAt('engine', 'q'), from: CANVAS })
 })
 
 it('the model picker lists a model several backends offer once, saying how many places can run it', async () => {
@@ -709,7 +736,7 @@ it('a picture whose model is missing where no model can run greys 换成默认�
     greyed: true,
     gone: [],
     sent: [],
-    place: placeAt('engine'),
+    place: { ...placeAt('engine'), from: CANVAS },
   })
 })
 
@@ -740,7 +767,7 @@ it('a card whose dropped workflow its engine does not list yet names it by its f
     id: false,
     tip: true,
     ways: ['去引擎与平台'],
-    place: placeAt('engine', 'p'),
+    place: { ...placeAt('engine', 'p'), from: CANVAS },
   })
 })
 
@@ -761,7 +788,7 @@ it('a card on a model its engine lists as lacking two things counts both, names 
     rows: lacking.map((what) => words.includes(`缺少：${what}`)),
     ways,
     place: store.state.place,
-  }).toEqual({ rows: [true, true], ways: ['去引擎与平台', '去引擎与平台'], place: placeAt('engine', 'p') })
+  }).toEqual({ rows: [true, true], ways: ['去引擎与平台', '去引擎与平台'], place: { ...placeAt('engine', 'p'), from: CANVAS } })
 })
 
 it('a row of what a model lacks shows the model’s note on hover, as on a ComfyUI of the user’s own', async () => {

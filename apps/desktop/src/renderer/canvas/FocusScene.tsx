@@ -393,9 +393,9 @@ export const FocusScene = memo(function FocusScene({
       case 'text': {
         const text = readText(doc.nodes[card.from])
         return {
-          label: `文本：${text?.name ?? '未命名'}`,
+          label: `提示词片段：${text?.name ?? '未命名'}`,
           body: <p className="focus-words">{text?.text}</p>,
-          tab: '文本',
+          tab: '提示词片段',
           hue: roleHue.prompt,
         }
       }

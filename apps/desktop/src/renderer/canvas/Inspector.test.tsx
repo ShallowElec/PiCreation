@@ -1,12 +1,12 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Input, type Recipe } from '@picreation/kernel/shared/image'
-import { TEXT } from '@picreation/kernel/shared/text'
+import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, runRecipe, type Input, type Recipe } from '@picreation/kernel/shared/image'
+import { composePrompt, replacesOwn, TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
-import { placeAt } from '../places/places'
+import { CANVAS, placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
 import { chooseModel, runAll } from './CardControls'
 import { FocusBar, FocusScene, useFocusView } from './FocusScene'
@@ -72,6 +72,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
       preferences: {},
       contributions: { entries },
       plugins: { plugins: [], problems: [] },
+      envs: [],
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },
@@ -372,7 +373,43 @@ it('运行于 of a model nothing here can run is greyed as 未安装, opens no c
   await page.click('选择位置未安装')
   const chooser = page.text().includes('第一次用这个模型时问一次')
   await page.click('去引擎与平台')
-  expect({ chooser, place: store.state.place }).toEqual({ chooser: false, place: placeAt('engine') })
+  expect({ chooser, place: store.state.place }).toEqual({ chooser: false, place: { ...placeAt('engine'), from: CANVAS } })
+})
+
+it('运行于 of a ComfyUI workflow on a page that does not manage the engines asks the owner to install ComfyUI, with no way there', async () => {
+  const comfy = {
+    ...backend,
+    backends: [
+      {
+        id: 'comfyui',
+        name: 'ComfyUI',
+        plugin: 'picreation.comfyui',
+        ready: false,
+        offers: {},
+        library: { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'available' }] },
+      },
+    ],
+  } as unknown as BackendInfo
+  const workflow = made({ model: 'workflow:x', refs: [{ kind: 'model', name: 'workflow:x', backend: 'comfyui', title: '工作流' }] })
+  const store = storeWith([picture('n1', workflow)], [], comfy)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const place = page.tagged('button').find((b) => b.class === 'chip unavailable')
+  expect({ tip: place?.['data-tip'], way: page.said().includes('去引擎与平台') }).toEqual({
+    tip: '未安装：这个工作流需要 ComfyUI，请所有者安装',
+    way: false,
+  })
+})
+
+it('运行于 of a model while the engines and platforms are still starting says they are starting, not 未安装', async () => {
+  const store = storeWith([picture('n1')], [], { ...backend, starting: true })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const place = page.tagged('button').find((b) => b.class === 'chip unavailable')
+  expect({ named: page.said().includes('选择位置未启动'), tip: place?.['data-tip'] }).toEqual({
+    named: true,
+    tip: '未启动：引擎和平台正在启动',
+  })
 })
 
 it('a video with no inputs says to wire pictures into the video', async () => {
@@ -845,7 +882,7 @@ it.each<[string, BackendInfo, string, (store: Store) => unknown, unknown]>([
     } as unknown as BackendInfo,
     '需密钥',
     (s) => s.state.place,
-    { place: 'engines', section: 'engine', plugin: 'cloud' },
+    { place: 'engines', section: 'engine', plugin: 'cloud', from: CANVAS },
   ],
 ])('what keeps a run from starting is a button in the inspector’s foot: %s', async (_, info, label, after, outcome) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
@@ -872,7 +909,7 @@ it('a failed run’s 状态 sends the person to the 模型库 searched for the p
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   await page.click('模型库')
-  expect(store.state.place).toEqual({ ...placeAt('models'), search: 'SDXL' })
+  expect(store.state.place).toEqual({ ...placeAt('models'), search: 'SDXL', from: CANVAS })
 })
 
 it('what several pictures lack is listed once, and 使用本机文件 puts it into all of them in one step', async () => {
@@ -1264,6 +1301,114 @@ it.each([
       false,
       ['VAE：清透 → 模型自带'],
     ])
+  },
+)
+
+it.each([
+  ['its own prompt then, which the snippet still feeding it joins once', true, '猫，水彩', '猫', '猫，水彩'],
+  ['the prompt it was made from, joined, once the snippet no longer feeds it', false, '猫，水彩', '猫', '猫，水彩'],
+  ['its own prompt as it is, which the snippet joins, from a result that kept none', true, '水彩', undefined, '狗，水彩'],
+])('用这张的参数 on an older result made with a snippet’s words runs the picture next from %s', async (_, fed, then, ownPrompt, next) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const own = made({ prompt: '狗' })
+  const node = picture('n1', own)
+  const older = {
+    asset: `${'c'.repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: made({ prompt: then, steps: 12 }), ...(ownPrompt === undefined ? {} : { ownPrompt }), inputs: [], seed: 7 },
+  }
+  const results = [older, ...node.params.results]
+  const text = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } }
+  const edges = fed ? { e: { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'n1', port: PROMPT } } } : {}
+  const nodes = [
+    { ...node, params: { ...node.params, textMode: 'after', results, current: 1 } },
+    text as unknown as ReturnType<typeof picture>,
+  ]
+  const store = storeWith(nodes, [], backend, edges)
+  const page = mount(inspector(store, { kind: 'focus', id: 'n1', card: { kind: 'result', index: 0, aspect: 0.75 } }))
+  await page.settle()
+  await page.click('用这张的参数')
+  const sent = execute.mock.calls.map(([call]) => (call.args as { recipe: Partial<Recipe> }).recipe)
+  expect(sent.map((patch) => runRecipe(store.state.doc, 'n1', { ...own, ...patch }).prompt)).toEqual([next])
+})
+
+it.each([
+  ['marks it as the snippet’s when only the snippet’s words changed since', '猫', '油画', ['提示词片段不同']],
+  ['marks it as its own when the picture’s own prompt changed since', '狗', '水彩', ['提示词不同']],
+  ['marks it as both its own and the snippet’s when both changed since', '狗', '油画', ['提示词不同\n提示词片段不同']],
+])('这张的参数 of a picture a snippet feeds compares its prompt by the picture’s own: it %s', (_, now, words, marks) => {
+  const node = picture('n1', made({ prompt: now }))
+  const result = (seed: number, prompt: string) => ({
+    asset: `${String(seed).repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: made({ prompt }), ownPrompt: '猫', inputs: [], seed },
+  })
+  const results = [result(8, '猫，水彩'), result(7, '猫，油画')]
+  const text = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: words } }
+  const edges = { e: { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'n1', port: PROMPT } } }
+  const nodes = [
+    { ...node, params: { ...node.params, textMode: 'after', results, current: 0 } },
+    text as unknown as ReturnType<typeof picture>,
+  ]
+  const page = mount(inspector(storeWith(nodes, [], backend, edges), { kind: 'picture', id: 'n1' }))
+  const marked = page.tagged('span').flatMap((a) => (a.class?.split(' ').includes('differs') ? [a['data-tip']] : []))
+  expect({ shown: page.text().includes('这张的参数'), marked }).toEqual({ shown: true, marked: marks })
+})
+
+it.each<[string, TextMode, string, { prompt: string; ownPrompt?: string }]>([
+  ['made before the snippet was connected', 'after', '猫', { prompt: '猫', ownPrompt: '猫' }],
+  [
+    'made before a snippet took the place of the picture’s own prompt, which changed since',
+    'replace',
+    '狗',
+    { prompt: '猫', ownPrompt: '猫' },
+  ],
+  [
+    'made while the snippet took the place of the picture’s own prompt, which changed after the snippet came to join it,',
+    'after',
+    '狗',
+    { prompt: '水彩' },
+  ],
+])(
+  '这张的参数 of an older result %s marks 提示词 as the snippet’s and greys 用这张的参数, saying the settings are the same',
+  async (_, mode, own, older) => {
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+    const node = picture('n1', made({ prompt: own }))
+    const result = (seed: number, prompt: string, ownPrompt?: string) => ({
+      asset: `${String(seed).repeat(64)}.png`,
+      width: 4,
+      height: 3,
+      made: { recipe: made({ prompt }), ...(ownPrompt === undefined ? {} : { ownPrompt }), inputs: [], seed },
+    })
+    const text = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } }
+    const edges = { e: { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'n1', port: PROMPT } } }
+    const nodes = [
+      {
+        ...node,
+        params: {
+          ...node.params,
+          textMode: mode,
+          results: [
+            result(8, older.prompt, older.ownPrompt),
+            // The newest, made with the line as it is.
+            result(7, composePrompt(own, '水彩', mode), replacesOwn('水彩', mode) ? undefined : own),
+          ],
+          current: 0,
+        },
+      },
+      text as unknown as ReturnType<typeof picture>,
+    ]
+    const page = mount(inspector(storeWith(nodes, [], backend, edges), { kind: 'picture', id: 'n1' }))
+    await page.click('用这张的参数')
+    const marked = page.tagged('span').flatMap((a) => (a.class?.split(' ').includes('differs') ? [a['data-tip']] : []))
+    const use = page.tagged('button').find((b) => b.class === 'inspector-use')
+    expect({ marked, tip: use?.['data-tip'], sent: execute.mock.calls }).toEqual({
+      marked: ['提示词片段不同'],
+      tip: '参数相同，差异在提示词片段',
+      sent: [],
+    })
   },
 )
 

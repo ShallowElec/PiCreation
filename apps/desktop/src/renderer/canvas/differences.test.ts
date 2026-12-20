@@ -82,7 +82,7 @@ it.each([
   expect(diffChips(differences(then, result(), names)).map((c) => ('more' in c ? `+${c.more}` : c.kind))).toEqual(chips)
 })
 
-/** Picture `p` of recipe `own`, its description given by a text when `fed`. */
+/** Picture `p` of recipe `own`, fed a text by a line drawn before lines chose how it joins when `fed`. */
 function picture(own: Recipe, fed: boolean): ProjectDocument {
   const params = { name: '图', recipe: own, results: [], current: 0, size: 256, steps: [], outputs: {} }
   const text = { t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本', text: '雪中灯塔' } } }
@@ -95,7 +95,7 @@ function picture(own: Recipe, fed: boolean): ProjectDocument {
 it.each<[string, Partial<Recipe>, Partial<Recipe>, boolean, Partial<Recipe>]>([
   ['the fields that differ, as the result was made with them', {}, { prompt: '雪山', steps: 20 }, false, { prompt: '雪山', steps: 20 }],
   ['a random seed, as the result was made with', { seed: 5 }, { seed: null }, false, { seed: null }],
-  ['not the description while a text gives it', {}, { prompt: '雪山', steps: 20 }, true, { steps: 20 }],
+  ['no prompt while a text feeds it, from a result that kept none of its own', {}, { prompt: '雪山', steps: 20 }, true, { steps: 20 }],
   [
     'plugins’ values the result was made without, taken away by empty sets',
     { plugins: { 'acme.style': { style: 'oil' } }, modelFields: { 'acme.style': { style: { model: 'm', title: '风格' } } } },
@@ -104,5 +104,5 @@ it.each<[string, Partial<Recipe>, Partial<Recipe>, boolean, Partial<Recipe>]>([
     { plugins: {}, modelFields: {} },
   ],
 ])('用这张的参数 sends %s', (_, own, made, fed, patch) => {
-  expect(settingsPatch(picture({ ...base, ...own }, fed), 'p', { ...base, ...made })).toEqual(patch)
+  expect(settingsPatch(picture({ ...base, ...own }, fed), 'p', { recipe: { ...base, ...made }, inputs: [] })).toEqual(patch)
 })

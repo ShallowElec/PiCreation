@@ -436,7 +436,7 @@ describe('recipe files', () => {
     expect(readImage((await kernel.session()).document.nodes[a2 ?? ''])?.recipe?.plugins).toEqual(plugins)
   })
 
-  it('carry the description a text gives a picture, not the one under it', async () => {
+  it('carry the description a text on an old line gives a picture, not the one under it', async () => {
     const a = await picture('甲', recipe('甲自己的描述', 2))
     const made = await kernel.execute({
       command: 'node.create',
@@ -517,6 +517,26 @@ describe('recipe files', () => {
     await kernel.execute({ command: 'image.setCurrent', args: { id: a, index: 1 } })
     const newest = recipeFile((await kernel.session()).document, [a], [], maskOnly)
     expect([older, newest].map((file) => file?.pictures[0]?.recipe.prompt)).toEqual(['旧的描述', '新的描述'])
+  })
+
+  it('carry the prompt an older result was made from, a snippet still feeding the picture, with the snippet’s words in it once, as they were then', async () => {
+    const a = await picture('甲', recipe('狗', 2))
+    const made = await kernel.execute({
+      command: 'node.create',
+      args: { type: TEXT, position: { x: -400, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } },
+    })
+    if (!made.ok) throw new Error(made.message)
+    const text = (made.result as { id: string }).id
+    await kernel.execute({ command: 'edge.connectText', args: { from: text, to: a, mode: 'after' } })
+    const [first] = readImage((await kernel.session()).document.nodes[a])?.results ?? []
+    if (!first) throw new Error('the picture has no result')
+    const older = { ...first, made: { recipe: recipe('猫，水彩', 2), ownPrompt: '猫', inputs: [], seed: 2 } }
+    const newest = { ...first, made: { recipe: recipe('狗，水彩', 2), ownPrompt: '狗', inputs: [], seed: 2 } }
+    await kernel.execute({ command: 'node.setParams', args: { id: a, params: { results: [older, newest], current: 0 } } })
+    await kernel.execute({ command: 'node.setParams', args: { id: text, params: { text: '油画' } } })
+    const file = recipeFile((await kernel.session()).document, [a], [], maskOnly)
+    const copied = (await kernel.recipeText([a]))?.split('\n')[0]
+    expect({ file: file?.pictures[0]?.recipe.prompt, copied }).toEqual({ file: '猫，水彩', copied: '猫，水彩' })
   })
 
   it('leave out an inpaint mask, which is a picture and not a setting', async () => {

@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { connectBlocker, PROMPT, readImage, runnableModels, type Socket } from '@picreation/kernel/shared/image'
+import { connectBlocker, PROMPT, readImage, type Socket } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
@@ -16,7 +16,7 @@ import { howMany } from '../labels'
 import { motionOff } from '../motion'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
-import { begun } from '../firstRun/stage'
+import { opensOnMap } from '../firstRun/stage'
 import { useNarrow, useSheet } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
@@ -118,15 +118,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const comparingRef = useRef<unknown>(comparing)
   /**
    * The first-run star map: shown when this project is empty and nothing can make a picture, which is known once the
-   * backends have started; it hides itself when done. A person who can already make pictures needs only the empty
-   * canvas's hint.
+   * backends have started, and the person may change it (`opensOnMap`); it hides itself when done. A person who can
+   * already make pictures needs only the empty canvas's hint.
    */
   const starting = useStore(store, (s) => !!s.backend.starting)
   const [onboarding, setOnboarding] = useState<boolean | null>(null)
   useEffect(() => {
     if (onboarding !== null || starting) return
     const { backend, doc } = store.state
-    setOnboarding(!begun(doc) && runnableModels(backend).length === 0)
+    setOnboarding(opensOnMap(backend, doc, holds(store.state, 'edit')))
   }, [starting, onboarding, store])
 
   const steps = useEditSteps(store)
@@ -1009,13 +1009,17 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           connected={Object.values(pickDoc.edges).filter((e) => e.to.node === popped.node && e.to.port === popped.role).length}
           // Only a role can be one the model cannot take; every model takes a description.
           blocker={popped.role === PROMPT ? null : connectBlocker(pickDoc, null, popped.node, popped.role, backend)}
-          pickWhy={sources?.size ? null : `画布上没有能连到「${portName[popped.role]}」的${popped.role === PROMPT ? '文本' : '图片'}`}
+          pickWhy={sources?.size ? null : `画布上没有能连到「${portName[popped.role]}」的${popped.role === PROMPT ? '提示词片段' : '图片'}`}
           {...(popped.node !== DRAFT && {
             add: () => {
               port.close()
-              // A description becomes a text of its own beside the picture, which other pictures can then take too.
+              // A new text beside the picture, to write words in that go after its prompt and other pictures can take too.
               if (popped.role === PROMPT) {
-                void act.textFor(store, popped.node).then((id) => id && setSelection(new Set([id])))
+                void act.textFor(store, popped.node).then((id) => {
+                  if (!id) return
+                  setSelection(new Set([id]))
+                  store.set({ writeText: id })
+                })
                 return
               }
               // The panel left of the port; what it adds, left of the picture it feeds, as a picture dropped on the port lands.

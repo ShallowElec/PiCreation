@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { CANVAS } from '../places/places'
 import { Store } from '../store'
 import * as act from '../actions'
 import { Inspector } from './Inspector'
@@ -159,7 +160,7 @@ it('takes the page to the cap of a machine whose cap refused the run, instead of
   )
   await page.click('提高上限')
   expect(fix).not.toHaveBeenCalled()
-  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: 'm-aaaaaaaaaa.cap' })
+  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: 'm-aaaaaaaaaa.cap', from: CANVAS })
 })
 
 const NOW = 1_000_000

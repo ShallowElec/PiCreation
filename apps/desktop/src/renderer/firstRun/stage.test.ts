@@ -3,7 +3,7 @@ import type { BackendInfo, KeyCheck } from '@picreation/kernel/shared/api'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it } from 'vitest'
-import { advance, CHOOSE, cloudVerdict, factsOf, type Facts, type Stage } from './stage'
+import { advance, CHOOSE, cloudVerdict, factsOf, opensOnMap, type Facts, type Stage } from './stage'
 
 const none: Facts = { cloud: false, local: false, begun: false }
 const cloud: Facts = { ...none, cloud: true }
@@ -62,4 +62,11 @@ it.each<[string, ProjectDocument['nodes'][string]]>([
 ])('the map ends once the canvas holds only %s, which it would cover', (_, node) => {
   const doc = { nodes: { a: node }, edges: {} } as ProjectDocument
   expect(advance(CHOOSE, factsOf(nothingRuns, doc))).toEqual({ at: 'done' })
+})
+
+it.each<[string, boolean, boolean]>([
+  ['opens on the map for a person who may change it', true, true],
+  ['opens on no map for a person it is shared with to look at only', false, false],
+])('an empty project nothing can make a picture for %s', (_, mayEdit, map) => {
+  expect(opensOnMap(nothingRuns, { nodes: {}, edges: {} } as ProjectDocument, mayEdit)).toBe(map)
 })

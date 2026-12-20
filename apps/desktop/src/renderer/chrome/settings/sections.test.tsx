@@ -83,7 +83,8 @@ it.each<[string, string, string | null, Where, string?]>([
   expect(page.text()).toBe(shown)
   expect(page.said()).toEqual(link ? [link] : [])
   if (link) await page.click(link)
-  expect(store.state.place).toEqual(where)
+  // A link on the canvas keeps the way back to it.
+  expect(store.state.place).toEqual(link ? { ...where, from: CANVAS } : where)
 })
 
 it.each([
@@ -142,7 +143,7 @@ it.each([
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const page = mount(<SettingsText store={store} text={text} model="SDXL base" />)
   await page.click(link)
-  expect(store.state.place).toEqual(where)
+  expect(store.state.place).toEqual({ ...where, from: CANVAS })
 })
 
 it('a member’s page on a server shows its downloads too, which every page there may see', () => {

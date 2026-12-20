@@ -11,7 +11,7 @@ import {
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import { TEXT } from '@picreation/kernel/shared/text'
+import { holdsWords } from '@picreation/kernel/shared/text'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from 'react'
 import { useStore, type Store } from '../../store'
@@ -275,7 +275,7 @@ export function NodesLayer({
   const drawCard = (node: NodeRecord) => {
     if (hidden.has(node.id)) return null
     const rect = rectOf(node.id)
-    if (rect && node.type === TEXT)
+    if (rect && holdsWords(node))
       return (
         <TextCard
           key={node.id}

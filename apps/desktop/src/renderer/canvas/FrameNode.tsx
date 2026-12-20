@@ -8,7 +8,7 @@ import { memo, type CSSProperties, type ReactNode } from 'react'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { readFrame, type Box, type FrameParams } from '@picreation/kernel/shared/frame'
 import { currentResult, kindOf, readImage, stillOf } from '@picreation/kernel/shared/image'
-import { readText } from '@picreation/kernel/shared/text'
+import { readNote, readText } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
@@ -27,7 +27,7 @@ const SHOWN = 4
 interface Tile {
   id: string
   still?: string
-  kind: 'image' | 'video' | 'text' | 'frame' | 'plugin'
+  kind: 'image' | 'video' | 'text' | 'note' | 'frame' | 'plugin'
 }
 
 /** What a folded frame says of `members`, every node it holds, texts as much as pictures: how many, and the first few. */
@@ -38,7 +38,7 @@ export function foldedSummary(members: readonly NodeRecord[]): { count: string; 
     const still = result && stillOf(result)
     const media = result ? kindOf(result) : p?.recipe?.output
     if (p) return { id: n.id, ...(still ? { still } : {}), kind: media === 'video' ? 'video' : 'image' }
-    return { id: n.id, kind: readText(n) ? 'text' : readFrame(n) ? 'frame' : 'plugin' }
+    return { id: n.id, kind: readText(n) ? 'text' : readNote(n) ? 'note' : readFrame(n) ? 'frame' : 'plugin' }
   })
   return { count: howMany(members), tiles }
 }

@@ -639,7 +639,7 @@ export interface LogEntry {
   message: string
 }
 
-/** The newest log lines, and how many warnings and errors among all lines the user has not seen yet. */
+/** The newest log lines, and how many errors among all lines the user has not seen yet. */
 export interface LogState {
   entries: LogEntry[]
   unseen: number
@@ -692,7 +692,7 @@ export interface Session {
   downloads: DownloadsState
   /** The questions waiting for an answer, as on `asks`. */
   asks: PendingAsk[]
-  /** How many warnings and errors in the log the user has not seen. */
+  /** How many errors in the log the user has not seen. */
   unseenLogs: number
   /** Whose token the page holds, and what it may do. */
   principal: PrincipalInfo

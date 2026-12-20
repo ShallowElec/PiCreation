@@ -41,14 +41,14 @@ describe('the log', () => {
     ])
   })
 
-  it('counts warnings and errors until the user has seen them, and says so at once', () => {
+  it('counts the errors, not the warnings, until the user has seen them, and says so at once', () => {
     const batches: LogBatch[] = []
     const logs = new Logs((b) => batches.push(b))
     logs.add('kernel', 'info', 'fine')
     logs.add('a.plugin', 'debug', 'looked')
     logs.add('kernel', 'warn', 'odd')
     logs.add('kernel', 'error', 'bad')
-    expect(logs.unseen).toBe(2)
+    expect(logs.unseen).toBe(1)
     logs.markSeen()
     expect(logs.state().unseen).toBe(0)
     expect(batches.at(-1)?.unseen).toBe(0)

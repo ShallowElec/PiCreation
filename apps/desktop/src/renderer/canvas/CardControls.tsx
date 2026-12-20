@@ -28,7 +28,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
-import { readText } from '@picreation/kernel/shared/text'
+import { composePrompt, OWN_PROMPT, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
@@ -52,8 +52,9 @@ import {
   Unlink,
 } from '../icons'
 import { mayContinue } from '../chrome/queue'
+import { machineCard } from '../chrome/settings/MachineBilling'
 import { modelTitle, tierName } from '../labels'
-import { placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { awaitStart, StartMenu } from '../firstRun/start'
 import { quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
@@ -62,7 +63,7 @@ import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
-import { ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
+import { engineBlocker, ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
 import {
   checked,
   declared,
@@ -237,7 +238,7 @@ export function chooseModel(store: Store, id: string): void {
 }
 
 /** What of the store tells whether a recipe can run here. */
-type Reads = Pick<State, 'backend' | 'models' | 'plugins'>
+type Reads = Pick<State, 'backend' | 'models' | 'plugins' | 'envs' | 'principal'>
 
 /**
  * How many files and plugins `recipe` lacks to run here (`readiness`), its current result made as `made` says, each in
@@ -270,10 +271,11 @@ const blockedText = (word: string, stop: PlaceBlocker): RunText =>
 
 /**
  * Whether `stop`, an engine to install or a key to give, comes while nothing at all can run: the run button's menu then
- * holds the ways to start (StartMenu) where the person asked, rather than sending them to 引擎与平台.
+ * holds the ways to start (StartMenu) where the person asked, rather than sending them to 引擎与平台. Not for a workflow
+ * whose engine is not there (`PlaceBlocker.engine`): no other engine runs it, so its fix is that engine's card.
  */
 export const startsFrom = (info: BackendInfo, stop: PlaceBlocker | null): boolean =>
-  !!stop && (stop.fix === 'engine' || stop.fix === 'key') && !info.starting && runnableModels(info).length === 0
+  !!stop && !stop.engine && (stop.fix === 'engine' || stop.fix === 'key') && !info.starting && runnableModels(info).length === 0
 
 /** Whether picture `id` waits for a way to start, as nothing at all can run (`startsFrom`). */
 function startsOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean {
@@ -295,17 +297,25 @@ export function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | n
 }
 
 /**
- * What keeps `recipe`, whose current result `made` made, from running here: where it runs, the files and plugins it
- * lacks, or that its model cannot make it as it stands (`unsupported`), in the kernel's order; null when nothing does.
+ * Where `recipe` runs keeps it from running here: no place chosen or the chosen one cannot run it (`runBlocker`), or
+ * it is a workflow whose engine is not there to run it (`engineBlocker`); null when neither.
+ */
+export const placeStop = (state: Pick<State, 'backend' | 'plugins' | 'envs' | 'principal'>, recipe: Recipe): PlaceBlocker | null =>
+  runBlocker(state.backend, recipe.model) ?? engineBlocker(state, recipe)
+
+/**
+ * What keeps `recipe`, whose current result `made` made, from running here: where it runs (`placeStop`), the files and
+ * plugins it lacks, or that its model cannot make it as it stands (`unsupported`), in the kernel's order; null when
+ * nothing does.
  */
 export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): PlaceBlocker | 'lacking' | null {
-  return runBlocker(state.backend, recipe.model) || (lacking(state, recipe, made) ? 'lacking' : null) || unsupported(state.backend, recipe)
+  return placeStop(state, recipe) || (lacking(state, recipe, made) ? 'lacking' : null) || unsupported(state.backend, recipe)
 }
 
 /**
- * Whether picture `id` has no words to be made from: it runs with words (`wordsTaken`), and its prompt, or the text it
- * takes them from, as last written (`latestPrompt`, `latestText`: a field left a moment ago has sent them but the
- * document may not show them yet), is blank. The kernel refuses such a run (`runBlocker` of the document), so it is
+ * Whether picture `id` has no words to be made from: it runs with words (`wordsTaken`), and its prompt joined with those
+ * of the text that feeds it, as last written (`latestPrompt`, `latestText`: a field left a moment ago has sent them but
+ * the document may not show them yet), is blank. The kernel refuses such a run (`runBlocker` of the document), so it is
  * stopped before it is queued to fail.
  */
 function wordless(store: Store, id: string): boolean {
@@ -313,7 +323,8 @@ function wordless(store: Store, id: string): boolean {
   const recipe = readImage(doc.nodes[id])?.recipe
   if (!recipe || !wordsTaken(doc, id, recipe, backend)) return false
   const source = promptSource(doc, id)
-  return !(source ? act.latestText(store, source.edge.from.node) : act.latestPrompt(store, id)).trim()
+  const own = act.latestPrompt(store, id)
+  return !(source ? composePrompt(own, act.latestText(store, source.edge.from.node), source.mode) : own).trim()
 }
 
 /** What keeps a picture from running here: where it runs, what it lacks, or that it has no words to be made from. */
@@ -354,16 +365,17 @@ function openFix(store: Store, stop: Stop, fix: Fix): void {
 /**
  * Goes to what fixes `stop`: the 运行于 chooser, which `choose` opens, the model chooser, which `model` opens, the run
  * button's menu, which `lacking` opens, with the way out of a workflow its server's owner declined (DeclinedMenu) or,
- * while nothing at all can run, the ways to start (StartMenu), or the settings of the platform or engine; nowhere for a
- * workflow that waits for its owner, as only the owner's approval fixes it. Nothing here changes the recipe: that is
- * only ever a way the person picks.
+ * while nothing at all can run, the ways to start (StartMenu), or the settings of the platform or engine, or the card of
+ * the remote machine a workflow's engine is on; nowhere for a workflow that waits for its owner, as only the owner's
+ * approval fixes it, or whose engine only the owner sees to. Nothing here changes the recipe: that is only ever a way
+ * the person picks.
  */
 function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose' | 'model' | 'lacking'>): void {
   if (stop.fix === 'wait') return
   if (stop.fix === 'choose') open.choose()
   else if (stop.fix === 'model') open.model()
   else if (stop.fix === 'swap' || startsFrom(store.state.backend, stop)) open.lacking()
-  else store.set({ place: placeAt('engine', stop.plugin) })
+  else jump(store, stop.machine === undefined ? placeAt('engine', stop.plugin) : machineCard(stop.machine))
 }
 
 /**
@@ -519,23 +531,59 @@ export function PromptField({
 }
 
 /**
- * In place of the prompt of a picture whose description text `from` gives it: which text, with what it says in the
- * tooltip, and, with `unlink`, the way to take the line away, which gives the picture its own description back.
+ * The prompt of a picture that text `from` feeds by `mode`, as the picture stores it: its own prompt `prompt`, shown as
+ * `own`, and the text as a chip with its name, its words in the tip, where they go, after it or else before it; or, when
+ * they leave its own out (`replacesOwn`), the chip and the words. Words that name `OWN_PROMPT` take its own inside them
+ * however the line joins, so their chip comes first, marked {}, with the prompt they make in its tip. With `unlink`, the
+ * chip starts with the way to take the line away, which leaves the picture its own prompt alone: never at the end of the
+ * line, where a busy card's stop button comes. `stacked` puts each on its own line, as a panel does.
  */
-export function PromptFrom({ store, from, unlink }: { store: Store; from: string; unlink?: () => void }) {
+export function PromptWith({
+  store,
+  from,
+  mode,
+  prompt,
+  own,
+  unlink,
+  stacked,
+}: {
+  store: Store
+  from: string
+  mode: TextMode | undefined
+  prompt: string
+  own: ReactNode
+  unlink?: () => void
+  stacked?: boolean
+}) {
   const node = useStore(store, (s) => s.doc.nodes[from])
   const text = useMemo(() => readText(node), [node])
-  return (
-    <span className="prompt-from">
-      <TextGlyph />
-      <span className="prompt-from-name" data-tip={text?.text} aria-description={text?.text}>
-        提示词来自「{text?.name}」
-      </span>
-      {unlink && (
-        <button className="prompt-unlink" aria-label="断开文本" data-tip="断开文本" onClick={unlink}>
+  const words = text?.text ?? ''
+  const wraps = mode !== undefined && words.includes(OWN_PROMPT)
+  const tip = wraps ? composePrompt(prompt, words, mode) : words
+  const chip = (
+    <span className="prompt-snippet">
+      {unlink ? (
+        <button className="prompt-unlink" aria-label="断开" data-tip="断开" onClick={unlink}>
           <Unlink />
         </button>
+      ) : (
+        <TextGlyph />
       )}
+      <span className="prompt-snippet-name" data-tip={tip || undefined} aria-description={tip || undefined}>
+        {text?.name}
+      </span>
+      {wraps && (
+        <span className="prompt-snippet-wraps" aria-hidden>
+          {'{}'}
+        </span>
+      )}
+    </span>
+  )
+  return (
+    <span className={`prompt-with${stacked ? ' stacked' : ''}`}>
+      {(mode !== 'after' || wraps) && chip}
+      {replacesOwn(words, mode) ? <span className={`prompt-words${words.trim() ? '' : ' none'}`}>{words.trim() || '无提示词'}</span> : own}
+      {mode === 'after' && !wraps && chip}
     </span>
   )
 }
@@ -550,7 +598,7 @@ function useMenuReads(store: Store, close: () => void) {
     gpu: useStore(store, (s) => s.gpu),
     onKeys: (plugin: string) => {
       close()
-      store.set({ place: placeAt('engine', plugin) })
+      jump(store, placeAt('engine', plugin))
     },
   }
 }
@@ -697,16 +745,35 @@ export const hasPlace = (backend: BackendInfo, model: string): boolean =>
 /**
  * The inspector's 运行于 of a model that has no place to run (`hasPlace`): greyed where its chip would be, as 未安装,
  * beside the one way to a place, 去引擎与平台, as the 缺 N 项 menu offers it; a chooser with nothing in it never opens.
+ * For a workflow whose engine is not there (`engineBlocker`), it says that engine's state and names it, and the way
+ * leads to its card, or its remote machine's, unless only the owner sees to the engine, when there is no way. While the
+ * backends are still found, none offering the model is no sign that none runs it, so it says they are starting.
  */
-export function NoPlace({ store }: { store: Store }) {
+export function NoPlace({ store, recipe }: { store: Store; recipe: Recipe }) {
+  const backend = useStore(store, (s) => s.backend)
+  const plugins = useStore(store, (s) => s.plugins)
+  const envs = useStore(store, (s) => s.envs)
+  const principal = useStore(store, (s) => s.principal)
+  const stop = engineBlocker({ backend, plugins, envs, principal }, recipe)
+  const engine = stop?.engine
+  const told: NonNullable<PlaceBlocker['engine']> =
+    engine ??
+    (backend.starting ? { state: 'stopped', why: '引擎和平台正在启动' } : { state: 'uninstalled', why: '没有能运行这个模型的引擎或平台' })
   return (
     <span className="need-ways">
-      <Unavailable look="chip" reason="uninstalled" why="没有能运行这个模型的引擎或平台">
+      <Unavailable look="chip" reason={told.state} why={told.why}>
         <Value icon={<Monitor />}>选择位置</Value>
       </Unavailable>
-      <button className="link" onClick={() => store.set({ place: placeAt('engine') })}>
-        去引擎与平台
-      </button>
+      {stop?.fix !== 'wait' && (
+        <button
+          className="link"
+          onClick={() =>
+            jump(store, stop?.machine === undefined ? placeAt('engine', engine ? stop?.plugin : undefined) : machineCard(stop.machine))
+          }
+        >
+          去引擎与平台
+        </button>
+      )}
     </span>
   )
 }
@@ -973,7 +1040,10 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const backend = useStore(store, (s) => s.backend)
   const check = useCheck(store, id, others)
   const steps = useStepsCost(store, id)
-  const placed = runBlocker(backend, recipe.model)
+  const plugins = useStore(store, (s) => s.plugins)
+  const envs = useStore(store, (s) => s.envs)
+  const principal = useStore(store, (s) => s.principal)
+  const placed = placeStop({ backend, plugins, envs, principal }, recipe)
   const lacks = useLacks(store, recipe, made)
   const silent = useStore(store, () => wordless(store, id))
   // The sample board's cards say nothing of what they lack until one is run, the backend's refusal included.

@@ -9,6 +9,7 @@ export {
   createNode,
   disconnect,
   failed,
+  joinText,
   keepLiked,
   keepLikedBlocker,
   latestPrompt,
@@ -44,6 +45,7 @@ export {
   createPicture,
   createSweep,
   createVariant,
+  draftTextMode,
   fallbackModel,
   modelRecipe,
   newRecipe,
@@ -71,7 +73,7 @@ export {
   pasteRecipes,
 } from './files'
 export { frameOver, group, setFrame } from './frame'
-export { createText, latestText, setText, textFor } from './text'
+export { createNote, createText, latestText, setText, textFor } from './text'
 export { saveView } from './views'
 export { catalogOffer, installFromCatalog, repairPlugin, updateFromCatalog, type CatalogOffer } from './plugins'
 export { importedReport, projects } from './projects'

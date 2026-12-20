@@ -1,6 +1,6 @@
 /**
  * The focus view: one picture looked into, with what made it around it, in
- * groups. Its inputs, and the text that gives it its description, stand to the left (输入), its older results recede behind it (历史), and its edit steps and the
+ * groups. Its inputs, and the text that feeds its prompt, stand to the left (输入), its older results recede behind it (历史), and its edit steps and the
  * plugins' depth cards run along the bottom (编辑, then one group each). This module says what each group holds, where
  * each card sits in the picture's plane, and where the camera looks from; FocusScene.tsx draws it.
  */
@@ -47,7 +47,7 @@ const PLUGIN_GROUPS = 6
 const aspectOf = (r: { width: number; height: number } | undefined, fallback: number) => (r ? r.height / r.width : fallback)
 
 /**
- * The groups of picture `id`: its inputs, with the text it takes its description from last as its port is, its older
+ * The groups of picture `id`: its inputs, with the text that feeds its prompt last as its port is, its older
  * results newest first, its edit steps, and each of `depthCards` (those shown in the page's context, in order) as a
  * group of its own. The app's three are always there, empty or not, so their keys stay put.
  */

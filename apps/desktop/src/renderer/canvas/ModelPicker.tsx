@@ -25,6 +25,7 @@ import {
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 import {
+  engineState,
   keyAction,
   keyed,
   keyReason,
@@ -39,7 +40,7 @@ import { api } from '../bridge'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
 import { Again, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
 import { capabilityTags, familyName, modelTitle, OWN_MACHINE, priceText, runSeconds } from '../labels'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type State, type Store } from '../store'
 import { useCheck } from './hooks/useCheck'
 import { SearchField } from '../ui/inputs'
 import { BLOCKED, blockedTip, Chip, Stat, StateBadge } from '../ui/labels'
@@ -58,6 +59,13 @@ export interface PlaceBlocker {
   fix: 'choose' | 'key' | 'engine' | 'model' | 'swap' | 'wait'
   /** The plugin whose credential or engine it is. */
   plugin?: string
+  /**
+   * For a workflow whose engine is not there to run it (`engineBlocker`), that engine's state and the clause that names
+   * it: only that engine runs the workflow, so its card is the one way forward, never a start on another (`startsFrom`).
+   */
+  engine?: { state: 'disconnected' | 'uninstalled' | 'stopped'; why: string }
+  /** For a workflow whose engine is on a remote machine (`engineBlocker`), that machine, whose card is the way forward. */
+  machine?: string
 }
 
 const CHOOSE = '选择位置'
@@ -111,6 +119,56 @@ export function runBlocker(info: BackendInfo, model: string): PlaceBlocker | nul
   // Its callers do not read the Python environments, so an engine built on them that is not running reads 未启动.
   if (at !== undefined) return placeBlocker(info, [], model, at)
   return { reason: '未选择运行位置', label: CHOOSE, fix: 'choose' }
+}
+
+/** What the owner does to an engine in each state a workflow's badge says (`engineBlocker`), as a member is told. */
+const OWNER_DOES = { disconnected: '连接', uninstalled: '安装', stopped: '启动' } as const
+
+/**
+ * Why a workflow cannot run while the engine it was made for does not offer it, as a ComfyUI workflow dropped before
+ * ComfyUI runs here: nothing runs the recipe's model, and the recipe names it by that engine's backend (`ModelRef`'s
+ * `backend`), so the badge says the engine's state and the tip names the engine, 「未连接：这个工作流需要 ComfyUI」. It is
+ * 未连接 where its plugin keeps an address the person gave, as for a ComfyUI of their own, or the engine has nothing to
+ * install; 未安装 where it is not installed yet; 未启动 where it is and does not run. While it is under way, it says what
+ * it is doing as its card does, in `placeBlocker`'s words: 「未安装：「ComfyUI」正在安装」 while it installs, a Python
+ * environment it is built on included, and 「未启动：「ComfyUI」正在启动」 while it starts, busy starting its engine
+ * included. An engine on a remote machine is there as its machine is, so it is never 未安装 here: it reads 未启动, its
+ * name naming the machine, 「未启动：这个工作流需要 ComfyUI（工作站）」, and its way is the machine's card, not the card
+ * of this machine's engine of the same plugin. A page that does not manage the engines (`admin`), as a member's on a
+ * server, has nothing to go to: its badge says the same, and its tip, unless the engine is under way, that the owner
+ * sees to it, 「未安装：这个工作流需要 ComfyUI，请所有者安装」. Null for any other recipe, while the engine runs, when
+ * what the workflow lacks there is its readiness's to say, and while the backends are still found, when nothing tells
+ * yet whether one runs it.
+ */
+export function engineBlocker(
+  state: Pick<State, 'backend' | 'plugins' | 'envs' | 'principal'>,
+  recipe: Pick<Recipe, 'model' | 'refs'>,
+): PlaceBlocker | null {
+  const info = state.backend
+  if (!recipe.model || info.starting || placesOf(info, recipe.model).length) return null
+  const ref = recipe.refs.find((r) => r.kind === 'model' && r.name === recipe.model && r.backend !== undefined)
+  const b = ref && info.backends.find((x) => x.id === ref.backend)
+  if (!b || b.cloud || b.ready) return null
+  const addressed = state.plugins.plugins.find((p) => p.id === b.plugin)?.credentials.some((c) => c.type === 'text' && c.saved)
+  // The remote machine it is on; none for one on the page's own machine, the server's own engines on a server's page.
+  const machine = b.machine === SERVER_MACHINE ? undefined : b.machine
+  // The page's Python environments are its own machine's, as 引擎与平台 reads them.
+  const now = engineState(b, machine === undefined ? state.envs.filter((e) => e.plugin === b.plugin) : [])
+  const manages = holds(state, 'admin')
+  const settled =
+    machine !== undefined ? 'stopped' : addressed || now === 'unset' ? 'disconnected' : now === 'absent' ? 'uninstalled' : 'stopped'
+  const engine: NonNullable<PlaceBlocker['engine']> =
+    now === 'starting'
+      ? { state: 'stopped', why: `「${b.name}」正在启动` }
+      : now === 'installing' && machine === undefined
+        ? { state: 'uninstalled', why: `「${b.name}」正在安装` }
+        : { state: settled, why: `这个工作流需要 ${b.name}${manages ? '' : `，请所有者${OWNER_DOES[settled]}`}` }
+  const way = !manages
+    ? { fix: 'wait' as const }
+    : machine === undefined
+      ? { fix: 'engine' as const, plugin: b.plugin }
+      : { fix: 'engine' as const, machine }
+  return { reason: blockedTip(engine.state, engine.why), label: BLOCKED[engine.state], ...way, engine }
 }
 
 /** Whether `model` asks where it runs before it is used: it is offered, but where it runs is not settled (`placeOf`). */

@@ -167,6 +167,18 @@ it('a fit shows what it goes to right of a panel open at the left edge', () => {
   expect({ left: view.camera.x + A.x * z, right: view.camera.x + (A.x + A.w) * z }).toEqual({ left: 580, right: 880 })
 })
 
+it('a fit of everything shows the whole of a frame that reaches past its cards', async () => {
+  const { view, nav } = setup()
+  const frame = { x: -200, y: -200, w: 1400, h: 900 }
+  nav.places = { all: () => [A], selected: () => [], groups: () => [frame] }
+  nav.fitAll()
+  await vi.advanceTimersByTimeAsync(0)
+  // The frame's edges on screen, in the 1000 × 800 window.
+  const { x, y, z } = view.camera
+  const [left, top, right, foot] = [x + frame.x * z, y + frame.y * z, x + (frame.x + frame.w) * z, y + (frame.y + frame.h) * z]
+  expect(left >= 0 && top >= 0 && right <= 1000 && foot <= 800).toBe(true)
+})
+
 it('a text grown 100 px past the room’s foot moves the camera up by 100, at the same zoom', () => {
   const camera = { x: 40, y: -300, z: 1.5 }
   const room = { x: 64, y: 56, w: 1528, h: 936 }

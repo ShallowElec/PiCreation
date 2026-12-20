@@ -198,8 +198,10 @@ test('the inspector of a picture with an input and a text for its prompt does no
     const cabin = node(window, '海边的小屋')
     await expect(cabin).toBeVisible(TWO_RUNS)
     await cabin.locator('[data-port-in="prompt"]').click()
-    await window.getByRole('button', { name: '新建文本' }).click()
-    await expect(window.locator('.card2d.text')).toContainText('海边的小屋')
+    await window.getByRole('button', { name: '新建提示词片段' }).click()
+    // The new snippet's field takes the keys; left, the drag below types nothing into it.
+    await expect(window.locator('.card2d.text .card2d-field')).toBeFocused()
+    await window.keyboard.press('Escape')
     await lighthouse.locator('.card2d-out').hover()
     await window.mouse.down()
     await cabin.locator('[data-port-in="reference"]').hover()

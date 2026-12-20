@@ -67,6 +67,7 @@ type AddAction =
   | { do: 'picture'; output: MediaKind; model?: string }
   | { do: 'frame' }
   | { do: 'text' }
+  | { do: 'note' }
   | { do: 'import' }
   /** A node of a plugin's `type`. */
   | { do: 'node'; type: string }
@@ -85,7 +86,7 @@ export interface AddRow {
   section: Exclude<Section, 'recent'>
   name: string
   /** What its tile is tinted and drawn as. */
-  tile: 'image' | 'video' | 'text' | 'frame' | 'plugin' | 'step' | 'command' | 'paste' | 'import'
+  tile: 'image' | 'video' | 'text' | 'note' | 'frame' | 'plugin' | 'step' | 'command' | 'paste' | 'import'
   /** The chip besides 全部 that lists it, if any. */
   category?: Category
   /** Its key, at the right. */
@@ -251,11 +252,21 @@ function videoRow(s: Project): AddRow {
 const textRow: AddRow = {
   key: 'node:text',
   section: 'nodes',
-  name: '新建文本',
+  name: '新建提示词片段',
   tile: 'text',
   category: 'text',
   action: { do: 'text' },
-  about: { text: '一段提示词，可连到多张图片共用' },
+  about: { text: '写一次，加到多张图片的提示词里' },
+}
+
+const noteRow: AddRow = {
+  key: 'node:note',
+  section: 'nodes',
+  name: '新建便签',
+  tile: 'note',
+  category: 'text',
+  action: { do: 'note' },
+  about: { text: '写给人看的备注，不参与生成' },
 }
 
 /** What the empty canvas's starters add (Starters.tsx), as the panel's rows of the same names do. */
@@ -266,11 +277,12 @@ function nodeRows(s: AddSources): AddRow[] {
   return [
     imageRow(startsWith(s, s.model, TEXT_TO_IMAGE)),
     videoRow(s),
-    // A wire's picture feeds a picture; a text, a frame, a file or a plugin's node takes no wire.
+    // A wire's picture feeds a picture; a text, a note, a frame, a file or a plugin's node takes no wire.
     ...(s.from.from === 'output'
       ? []
       : [
           textRow,
+          noteRow,
           {
             key: 'node:frame',
             section: 'nodes',

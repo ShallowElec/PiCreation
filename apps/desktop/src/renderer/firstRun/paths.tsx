@@ -16,7 +16,7 @@ import { EngineForImported, OFFERED } from '../chrome/settings/Models'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
 import { Close, IconButton, Key, Trash } from '../icons'
 import { pasteText } from '../labels'
-import { placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { useStore, type AwaitedStart, type Store } from '../store'
 import { SecretInput } from '../ui/inputs'
 import { BLOCKED, blockedTip, Chip, CountBadge, Stat, Status, type Tone } from '../ui/labels'
@@ -397,7 +397,7 @@ export function CloudPath({ store, recommended }: { store: Store; recommended: b
       {platforms.length === 0 ? (
         <p className="first-run-note">
           没有可用的云端平台
-          <button className="link" onClick={() => store.set({ place: placeAt('plugins') })}>
+          <button className="link" onClick={() => jump(store, placeAt('plugins'))}>
             安装平台插件
           </button>
         </p>
@@ -566,7 +566,7 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
     return (
       <span className="first-run-actions">
         <Status tone="ok">{b.ownName ?? b.name} 已装好，还需要一个模型</Status>
-        <button className="pill first-run-go" onClick={() => store.set({ place: OFFERED })}>
+        <button className="pill first-run-go" onClick={() => jump(store, OFFERED)}>
           去模型库挑选
         </button>
       </span>
@@ -575,7 +575,7 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
     return (
       <span className="first-run-actions">
         {item.state === 'failed' ? <Status tone="danger">引擎安装失败</Status> : <Status tone="info">安装中</Status>}
-        <button className="link" onClick={() => store.set({ place: placeAt('engine', b.plugin) })}>
+        <button className="link" onClick={() => jump(store, placeAt('engine', b.plugin))}>
           {item.state === 'failed' ? '查看原因' : '查看进度'}
         </button>
       </span>
@@ -667,7 +667,7 @@ function StartPlan({
           <Status tone="danger">{failed === engine ? '引擎安装失败' : '模型下载失败'}</Status>
           <button
             className="link"
-            onClick={() => store.set({ place: failed === engine ? placeAt('engine', backend.plugin) : placeAt('downloads') })}
+            onClick={() => jump(store, failed === engine ? placeAt('engine', backend.plugin) : placeAt('downloads'))}
           >
             查看原因
           </button>
@@ -676,7 +676,7 @@ function StartPlan({
       {items.some((i) => i.state === 'downloading') ? (
         <span className="first-run-actions">
           <Status tone="info">下载中</Status>
-          <button className="link" onClick={() => store.set({ place: placeAt('downloads') })}>
+          <button className="link" onClick={() => jump(store, placeAt('downloads'))}>
             查看下载
           </button>
         </span>
@@ -917,7 +917,7 @@ export function LocalPath({
         {env?.state === 'failed' && (
           <span className="first-run-actions">
             <Status tone="danger">引擎安装失败</Status>
-            <button className="link" onClick={() => store.set({ place: placeAt('engine', plan.engine.plugin) })}>
+            <button className="link" onClick={() => jump(store, placeAt('engine', plan.engine.plugin))}>
               查看原因
             </button>
           </span>
@@ -925,7 +925,7 @@ export function LocalPath({
         {downloading ? (
           <span className="first-run-actions">
             <Status tone="info">下载中</Status>
-            <button className="link" onClick={() => store.set({ place: placeAt('downloads') })}>
+            <button className="link" onClick={() => jump(store, placeAt('downloads'))}>
               查看下载
             </button>
           </span>

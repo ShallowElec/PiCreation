@@ -26,6 +26,7 @@ import { frameAroundCards } from '@picreation/kernel/shared/tidy'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
+import { composePrompt, NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import type { RunState } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
@@ -90,13 +91,21 @@ export const pictureEdit = (store: Store, id: string): RecipeEdit => ({
 export interface Draft {
   at: { x: number; y: number }
   recipe: Recipe
-  /** What feeds it once made: pictures in their roles, and a text giving it its description. */
+  /** What feeds it once made: pictures in their roles, and a text adding its words to its prompt. */
   inputs: { from: string; role: Socket }[]
   /** The picture it will feed, and in what role: one started from an empty input port. */
   feeds?: { node: string; role: Role }
   /** Other models to make it with too, each into a picture of its own. */
   also?: ModelPick[]
+  /**
+   * How the text in `inputs` joins its own prompt, kept from the picture it is made the same as (做同款), as that picture
+   * keeps it (`ImageParams.textMode`): null for a line drawn before lines chose. Without it, as a line drawn now.
+   */
+  textMode?: TextMode | null
 }
+
+/** How the text feeding draft `d` joins its own prompt (`Draft.textMode`); none for a line drawn before lines chose. */
+export const draftTextMode = (d: Draft): TextMode | undefined => (d.textMode === undefined ? NEW_TEXT_MODE : (d.textMode ?? undefined))
 
 /** Adds the drafted picture with its inputs and, when `start`, starts making it. */
 export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
@@ -110,10 +119,16 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
     size: NODE_SIZE,
     steps: [],
     outputs: {},
+    ...(draft.textMode && { textMode: draft.textMode }),
   }
   const id = createdId(await send('node.create', { type: IMAGE, position: { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }, params }))
   if (!id) return null
-  for (const input of draft.inputs) await connect(store, input.from, id, input.role)
+  for (const input of draft.inputs) {
+    // A kept join is the picture's from the start, which a line drawn now would put its own in place of.
+    if (input.role === PROMPT && draft.textMode !== undefined)
+      await send('edge.connect', { from: { node: input.from, port: TEXT_OUT }, to: { node: id, port: PROMPT } })
+    else await connect(store, input.from, id, input.role)
+  }
   if (draft.feeds) await connect(store, id, draft.feeds.node, draft.feeds.role)
   if (start) await started([id])
   return id
@@ -122,7 +137,10 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
 /** Where the cards on the canvas are, so new ones can be placed clear of them (`cardRects`). */
 export const allRects = (store: Store) => cardRects(store.state.doc)
 
-/** Makes another picture from the same recipe with a fresh seed, beside the original, and starts it. */
+/**
+ * Makes another picture from the same recipe with a fresh seed, beside the original, and starts it. It takes the same
+ * inputs, a text's words joining its prompt as they join the original's.
+ */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
@@ -139,6 +157,7 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     from: id,
     steps: [],
     outputs: {},
+    ...(p.textMode && { textMode: p.textMode }),
   }
   const created = createdId(await send('node.create', { type: IMAGE, position: at, params }))
   if (created) {
@@ -253,7 +272,18 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
     const size = { w: p.size, h: (p.size * fitted.height) / fitted.width }
     const position = besides(source, size, taken)
     taken.push({ ...position, ...size })
-    const params: ImageParams = { name: p.name, recipe: fitted, results: [], current: 0, size: p.size, from: id, steps: [], outputs: {} }
+    const params: ImageParams = {
+      name: p.name,
+      recipe: fitted,
+      results: [],
+      current: 0,
+      size: p.size,
+      from: id,
+      steps: [],
+      outputs: {},
+      // It takes the source's inputs, a text's words joining its prompt as they join the source's.
+      ...(p.textMode && { textMode: p.textMode }),
+    }
     return { key: `beside-${i}`, type: IMAGE, position, params }
   })
   const first = await started([id], { planned })
@@ -290,6 +320,11 @@ export async function createSweep(
   const node = doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe || !cells.length) return null
+  // A cell whose prompt the sweep left as the source's words keeps the source's own prompt and the text's line, joined
+  // as the source's are, so writing in the text changes it too; one whose prompt it changed holds the words as its own.
+  const text = promptSource(doc, id)
+  const own = p.recipe.prompt
+  const keeps = (c: Cell) => !!text && c.recipe.prompt === composePrompt(own, text.text.text, text.mode)
   // One cell size for the grid, as tall as the tallest picture, so its rows and columns line up whatever the shapes.
   const heightOf = (r: Recipe) => (p.size * r.height) / r.width
   const cellH = Math.max(...cells.map((c) => heightOf(c.recipe)))
@@ -298,7 +333,7 @@ export async function createSweep(
   const placed = cells.map((c, i) => {
     const params: ImageParams = {
       name: c.name,
-      recipe: c.recipe,
+      recipe: keeps(c) ? { ...c.recipe, prompt: own } : c.recipe,
       results: [],
       current: 0,
       size: p.size,
@@ -306,6 +341,7 @@ export async function createSweep(
       steps: [],
       outputs: {},
       ...(c.gridAxes && { gridAxes: c.gridAxes }),
+      ...(text?.mode && keeps(c) && { textMode: text.mode }),
     }
     const position = {
       x: c.col * (footprint.w + SWEEP_GAP),
@@ -336,11 +372,9 @@ export async function createSweep(
     params,
   }))
   const inputs = Object.values(doc.edges).filter((e) => e.to.node === id)
-  // A cell whose description the sweep changed holds it as its own, which the source's text would take the place of.
-  const text = promptSource(doc, id)?.text.text
-  const edges = pictures.flatMap(({ key, params }) =>
+  const edges = placed.flatMap(({ id: key, cell }) =>
     inputs
-      .filter((e) => e.to.port !== PROMPT || params.recipe?.prompt === text)
+      .filter((e) => e.to.port !== PROMPT || keeps(cell))
       .map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port })),
   )
   const outcome = await send('canvas.paste', {

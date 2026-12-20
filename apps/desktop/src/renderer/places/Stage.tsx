@@ -193,9 +193,14 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   // in comes from its top, as the camera moves down or up the place; it glides on to the setting once it has landed,
   // since a page still on its way would put the setting a window's height from where it ends up. A setting given a
   // scroll margin starts a stretch of the page, such as the models' 可下载, and goes to the top, under the heading.
+  // Opened for a plugin and no setting, as a platform found by a search or an engine a workflow needs, it goes to that
+  // plugin's card.
   const arrived = useRef(false)
   const reveal = () => {
-    const found = where.setting && root.current?.querySelector(`[data-setting="${CSS.escape(where.setting)}"]`)
+    const target = where.setting
+      ? `[data-setting="${CSS.escape(where.setting)}"]`
+      : where.plugin && `[data-plugin="${CSS.escape(where.plugin)}"]`
+    const found = target && root.current?.querySelector(target)
     if (!found) return false
     found.scrollIntoView({
       block: parseFloat(getComputedStyle(found).scrollMarginTop) > 0 ? 'start' : 'center',
@@ -226,6 +231,8 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   )
   const groups = groupsOf(list).filter((g) => list.some((s) => s.group === g))
   const name = PLACE_NAMES[place]
+  // Another section of the place keeps its way back to where a link came from, as it is still that place.
+  const within = where.from ? { from: where.from } : {}
   const nav = groups.map((g) => (
     <div key={g} className="place-nav-group" role="group" aria-label={g}>
       {/* One group needs no title: the place's name already says what it is about. */}
@@ -240,7 +247,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
               // A page that shows something once, such as a token just made, is not left for another section either.
               if (stayed()) return
               setModified(false)
-              store.set({ place: { place, section: s.id } })
+              store.set({ place: { place, section: s.id, ...within } })
             }}
           >
             {s.name}
@@ -269,7 +276,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                     return { value: s.id, label: s.name, ...(count > 0 ? { count, countTone: s.countTone } : {}) }
                   })}
                   value={current?.id ?? ''}
-                  onChange={(section) => store.set({ place: { place, section } })}
+                  onChange={(section) => store.set({ place: { place, section, ...within } })}
                 />
               )}
               {up || where.from ? (

@@ -1,6 +1,7 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import type { PluginInfo, Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
+import { useEffect } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { View } from '../canvas/view'
@@ -8,6 +9,7 @@ import { SECTIONS } from '../chrome/settings/sections'
 import { mount } from '../fakeDom'
 import { gateway } from '../gateway'
 import { Store } from '../store'
+import { jump, placeAt } from './places'
 import { Stage } from './Stage'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
@@ -229,4 +231,121 @@ it.each([
   )
   await page.settle()
   expect([page.text().includes(serverIntro!), page.text().includes('本机'), page.text().includes('其他设备')]).toEqual([true, false, false])
+})
+
+/** The owner's page on its own machine, with nothing in its project. */
+const ownPage = () =>
+  new Store(
+    {
+      runs: [],
+      llmSpent: [],
+      spent: [],
+      document: { nodes: {}, edges: {} },
+      backend: { models: [], backends: [] },
+      models: { models: [], folders: [], found: [] },
+      plugins: { plugins: [], problems: [] },
+      contributions: { entries: [] },
+      app: { version: '1.0.0' },
+      preferences: defaultPreferences('1.0.0'),
+      settings: defaultSettings([]),
+      downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
+      components: [],
+      envs: [],
+      gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
+      principal: { scopes: [...ROLES.owner] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+
+it('a link from the canvas into a place shows 返回, which finds the canvas with its camera and selection as they were', async () => {
+  const store = ownPage()
+  const view = new View()
+  view.setCamera({ x: 420, y: -180, z: 1.5 })
+  store.set({ selected: new Set(['a']) })
+  // The canvas under the stage: what it holds lives as long as it stays mounted.
+  let mounts = 0
+  function Canvas() {
+    useEffect(() => void (mounts += 1), [])
+    return null
+  }
+  const page = mount(
+    <Stage store={store} view={view}>
+      <Canvas />
+    </Stage>,
+  )
+  jump(store, placeAt('engine'))
+  await page.settle()
+  await page.click('返回')
+  expect({ place: store.state.place, camera: view.camera, selected: [...store.state.selected], mounts }).toEqual({
+    place: { place: 'canvas' },
+    camera: { x: 420, y: -180, z: 1.5 },
+    selected: ['a'],
+    mounts: 1,
+  })
+})
+
+it('a link from another place into 设置 shows its sections, not a search left there before', async () => {
+  const store = ownPage()
+  store.set({ place: { place: 'models', section: 'downloads', from: { place: 'settings' } }, settingsQuery: '密钥' })
+  const page = mount(
+    <Stage store={store} view={new View()}>
+      {null}
+    </Stage>,
+  )
+  await page.settle()
+  await page.click('网络设置')
+  expect({ query: store.state.settingsQuery, sections: page.said().includes('画布与输入') }).toEqual({ query: '', sections: true })
+})
+
+it('another section of a place a link opened still shows 返回 to where the link was', async () => {
+  const store = ownPage()
+  const page = mount(
+    <Stage store={store} view={new View()}>
+      {null}
+    </Stage>,
+  )
+  jump(store, placeAt('network'))
+  await page.settle()
+  await page.click('画布与输入')
+  expect({ back: page.said().includes('返回'), place: store.state.place }).toEqual({
+    back: true,
+    place: { place: 'settings', section: 'canvas', from: { place: 'canvas' } },
+  })
+})
+
+it('a plugin’s page opened from 插件, which 引擎与平台’s 安装插件 opened, goes back to the list, whose 返回 leads to 引擎与平台', async () => {
+  // The place finds a plugin's card by a selector; 引擎与平台 shows the log.
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  vi.spyOn(api, 'pluginCatalog').mockResolvedValue({ plugins: [] })
+  vi.spyOn(api, 'logs').mockResolvedValue({ entries: [], unseen: 0 })
+  vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
+  const store = ownPage()
+  const plugin: PluginInfo = {
+    id: 'acme.stamp',
+    name: '印章',
+    version: '1.0.0',
+    dir: '/plugins/acme.stamp',
+    builtIn: false,
+    enabled: true,
+    state: 'active',
+    settings: [],
+    credentials: [],
+    processes: [],
+  }
+  store.set({ place: placeAt('engine'), plugins: { plugins: [plugin], problems: [], allowsUnlisted: false } })
+  const page = mount(
+    <Stage store={store} view={new View()}>
+      {null}
+    </Stage>,
+  )
+  await page.settle()
+  await page.click('安装插件')
+  await page.click('印章')
+  const opened = store.state.place.plugin
+  await page.click('返回')
+  // The page slides out, and once it has, the head is the list's.
+  await page.fire('animationend', 'leaving')
+  const listed = page.said().includes('返回')
+  await page.click('返回')
+  expect({ opened, listed, place: store.state.place }).toEqual({ opened: 'acme.stamp', listed: true, place: placeAt('engine') })
 })

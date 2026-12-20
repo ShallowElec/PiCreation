@@ -510,7 +510,7 @@ test('an empty canvas that can make pictures offers 从这里开始, whose 新�
   try {
     const window = await app.firstWindow()
     const starters = window.getByRole('region', { name: '从这里开始' })
-    for (const name of [/^新建图片$/, /^新建视频/, /^新建文本$/, /^导入图片…$/, /^添加节点/, /^打开示例项目$/])
+    for (const name of [/^新建图片$/, /^新建视频/, /^新建提示词片段$/, /^导入图片…$/, /^添加节点/, /^打开示例项目$/])
       await expect(starters.getByRole('button', { name })).toBeVisible()
     await starters.getByRole('button', { name: '新建图片', exact: true }).click()
     await expect(window.locator('.draft-card .card2d-field')).toBeFocused()
@@ -749,7 +749,7 @@ test('a selected text drawn compact boxes its field to whole lines, so written a
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     await window.keyboard.press('a')
-    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建提示词片段', exact: true }).click()
     const text = window.locator('.card2d.text')
     const field = text.locator('.card2d-field')
     await expect(field).toBeFocused()
@@ -2156,7 +2156,7 @@ test('Ctrl+F finds a picture by a word of its description, Enter glides there an
     await expect(node(window, '雪山下的木屋')).toBeVisible(TWO_RUNS)
     await window.mouse.click(120, 600)
     await window.keyboard.press('Control+f')
-    await window.getByRole('textbox', { name: '搜索图片和文本' }).fill('灯塔')
+    await window.getByRole('textbox', { name: '搜索画布' }).fill('灯塔')
     await expect(window.locator('.flyout .hit')).toHaveCount(1)
     await expect(node(window, '雪山下的木屋')).toHaveClass(/\bdimmed\b/)
     await window.keyboard.press('Enter')
@@ -2172,7 +2172,7 @@ test('Ctrl+F finds a picture by a word of its description, Enter glides there an
       )
       .toBe(true)
     await window.keyboard.press('Escape')
-    await expect(window.getByRole('textbox', { name: '搜索图片和文本' })).toHaveCount(0)
+    await expect(window.getByRole('textbox', { name: '搜索画布' })).toHaveCount(0)
     await expect(window.locator('.node.dimmed')).toHaveCount(0)
   } finally {
     await app.close()
@@ -2365,9 +2365,7 @@ test('Enter over a compared picture leaves comparing and opens that picture in t
 
 /** Makes picture `prompt` with four results at once, and selects it. */
 async function makeFour(window: Page, prompt: string) {
-  await window.locator('.canvas').waitFor()
-  const size = await window.evaluate(() => [innerWidth, innerHeight])
-  await window.mouse.dblclick((size[0] ?? 0) * 0.4, (size[1] ?? 0) * 0.3)
+  await draftAt(window, [0.4, 0.3])
   await window.keyboard.type(prompt)
   const card = window.locator('.draft-card')
   for (let more = 0; more < 3; more++) await card.getByRole('button', { name: '多一张' }).click()
@@ -2611,9 +2609,7 @@ test('a recipe made with a second model too lands as two pictures, which compare
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    const size = await window.evaluate(() => [innerWidth, innerHeight])
-    await window.mouse.dblclick((size[0] ?? 0) * 0.3, (size[1] ?? 0) * 0.15)
+    await draftAt(window, [0.3, 0.15])
     await window.keyboard.type('雾中灯塔')
     const card = window.locator('.draft-card')
     await card.locator(`[data-tip="${DRAFT_MORE}"]`).click()
@@ -2877,7 +2873,7 @@ test('a click on a search hit selects it once the camera is there', async () => 
     await makePicture(window, [0.85, 0.3], '雪山下的木屋')
     await expect(node(window, '雪山下的木屋')).toBeVisible(TWO_RUNS)
     await window.keyboard.press('Control+f')
-    await window.getByRole('textbox', { name: '搜索图片和文本' }).fill('灯塔')
+    await window.getByRole('textbox', { name: '搜索画布' }).fill('灯塔')
     await window.locator('.flyout .hit').click()
     await expect(node(window, '海边的灯塔')).toHaveClass(/\bselected\b/)
     await expect(node(window, '雪山下的木屋')).not.toHaveClass(/\bselected\b/)
@@ -2892,7 +2888,7 @@ test('a search hit for a long description fits the panel, with no sideways scrol
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], 'a cozy reading nook by a rainy window, warm lamp light, soft film grain')
     await window.keyboard.press('Control+f')
-    await window.getByRole('textbox', { name: '搜索图片和文本' }).fill('light')
+    await window.getByRole('textbox', { name: '搜索画布' }).fill('light')
     await expect(window.locator('.flyout .hit-match')).toHaveCount(1)
     expect(await window.locator('.flyout').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
   } finally {

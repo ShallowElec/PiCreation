@@ -246,7 +246,7 @@ it.each([
   expect(shown.text()).not.toContain('API 密钥')
   expect(shown.text()).toContain(row)
   await shown.click('打开引擎与平台')
-  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', plugin: 'acme.stamp' })
+  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', plugin: 'acme.stamp', from: PAGE })
 })
 
 it('a plugin whose program went down says which and why on its page', async () => {
@@ -290,7 +290,7 @@ it('a plugin’s page opens the list of the mirrors it brings, which its data fi
   store.set({ contributions: { ...store.state.contributions, entries: [mirrors as unknown as Contribution] } })
   const shown = await place(store, PAGE)
   await shown.click('查看1')
-  expect(store.state.place).toEqual(placeAt('network'))
+  expect(store.state.place).toEqual({ ...placeAt('network'), from: PAGE })
 })
 
 it.each<[string, Partial<PluginInfo>, string]>([

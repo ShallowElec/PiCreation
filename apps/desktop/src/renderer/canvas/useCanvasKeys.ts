@@ -10,7 +10,9 @@ import { isPressable, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
 import { stepFieldsOf } from '../registry'
-import type { Store } from '../store'
+import { holds, type Store } from '../store'
+import { toast } from '../toast'
+import { ASK_TO_EDIT } from '../ui/labels'
 import { toWorld, zoomAt, type Point } from './camera'
 import { askNeeds, runAll } from './CardControls'
 import { copy, transfer } from './clipboard'
@@ -370,7 +372,12 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       const what = incoming([...data.files], (type) => data.getData(type))
       if (!what) return
       e.preventDefault()
-      t.bring.bringIn(what, menu ?? (t.pointer.current ? toWorld(view.camera, t.pointer.current) : center()))
+      // A project file comes in as a project of its own and leaves this one as it is, so a page that may open projects
+      // (`own`) brings it in where it only looks. One that may edit but not open projects is refused by the kernel in its
+      // words; one that may do neither is told it only looks, as for anything else.
+      if (holds(store.state, 'edit') || (what.kind === 'project' && holds(store.state, 'own')))
+        t.bring.bringIn(what, menu ?? (t.pointer.current ? toWorld(view.camera, t.pointer.current) : center()))
+      else toast(ASK_TO_EDIT)
     },
   }
 }

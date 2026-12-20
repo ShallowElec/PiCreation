@@ -113,10 +113,11 @@ const FILE_TITLES: FieldTitles = {
 
 /**
  * The pictures among `ids` that have a recipe, as a recipe file and a copy of their settings write them: the recipe
- * each is drawn from (a text's description in place of the one under it, so the file makes it again) with the inputs it
- * would use, or, while it shows an older result made from other settings than it runs now, that result's, as what it
- * shows (`olderMade`). `seed` is the seed its shown result was drawn with when made from those, which a random seed
- * leaves out of the recipe, and `provenance` what that result recorded of the files it was made with.
+ * each is drawn from (its prompt joined with the words of a text that feeds it, so the file makes it again) with the
+ * inputs it would use, or, while it shows an older result made from other settings than it runs now, that result's, as
+ * what it shows (`olderMade`), whose prompt holds those words as they joined it then. `seed` is the seed its shown
+ * result was drawn with when made from those, which a random seed leaves out of the recipe, and `provenance` what that
+ * result recorded of the files it was made with.
  */
 export function shownSettings(doc: ProjectDocument, ids: readonly string[]) {
   return ids.flatMap((id) => {

@@ -4163,10 +4163,22 @@ input.number {
   font-size: 12px;
 }
 
-/* A card unfolded to its log or its builds takes the whole row, so the lines and the rows read at the page's width. A
-   platform's own fields, such as BFL's region, are part of its card as it always is, and leave it in its cell. */
-.engine-grid > :has(.engine-log, .engine-details:not(.platform-fields)) {
+/* A card unfolded to its builds takes the whole row, so the rows read at the page's width. A platform's own fields,
+   such as BFL's region, are part of its card as it always is, and leave it in its cell, and so does its log, which
+   would otherwise move every card after it as it opens and closes. */
+.engine-grid > :has(.engine-details:not(.platform-fields)) {
   grid-column: 1 / -1;
+}
+
+/* What the way here led to, such as the engine a workflow needs, is lit while the place is open for it, as a setting a
+   search chose is. */
+.engine-grid > [data-found] > .engine-card {
+  background: oklch(0.86 0.12 85 / 0.09);
+}
+
+.engine-log[data-found] {
+  border-radius: 12px;
+  background: oklch(0.86 0.12 85 / 0.09);
 }
 
 /* The engine's own log, unfolded in its card: as tall as its lines up to enough to read a run, short enough to keep the
@@ -4182,6 +4194,15 @@ input.number {
   flex: 1;
   margin: 0;
   font-size: 13px;
+}
+
+/* In a card's cell a line takes two rows, its time and source over its words, which the narrow cell leaves room for. */
+.engine-card .log-line {
+  grid-template-columns: 8ch 1fr;
+}
+
+.engine-card .log-message {
+  grid-column: 1 / -1;
 }
 
 /* A platform's own fields, such as BFL's region, line up with its key row above them, in the card's own inset. */

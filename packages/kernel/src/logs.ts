@@ -61,7 +61,8 @@ export class Logs {
     const entry: LogEntry = { seq: ++this.#seq, time: Date.now(), source, level, message }
     this.#entries.push(entry)
     if (this.#entries.length > this.#keep) this.#entries.shift()
-    if (level === 'warn' || level === 'error') this.#unseen += 1
+    // Only errors are counted for the person: a warning, such as an engine's stderr while it loads, asks nothing of them.
+    if (level === 'error') this.#unseen += 1
     const line = `[${source}] ${message}`
     if (level === 'error') console.error(line)
     else if (level === 'warn') console.warn(line)
@@ -91,7 +92,7 @@ export class Logs {
     return this.#unseen
   }
 
-  /** The user has seen the warnings and errors so far; pages hear the count drop at once. */
+  /** The user has seen the errors so far; pages hear the count drop at once. */
   markSeen(): void {
     this.#unseen = 0
     this.#flush()

@@ -9,7 +9,7 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { LocalPath } from '../../firstRun/paths'
-import { placeAt } from '../../places/places'
+import { CANVAS, placeAt } from '../../places/places'
 import shellCss from '../../shell.css?raw'
 import { Store } from '../../store'
 import { toast } from '../../toast'
@@ -399,7 +399,7 @@ it('an installed engine with no model says so on hover and leads to the model li
   const shown = mount(<Engines store={store} />)
   expect(shown.tagged('span').some((a) => a['data-tip'] === '未安装：还没有模型')).toBe(true)
   await shown.click('打开模型库')
-  expect(store.state.place).toEqual(placeAt('models'))
+  expect(store.state.place).toEqual({ ...placeAt('models'), from: CANVAS })
 })
 
 it('an installed engine that fails to start shows 未启动 and why, though it lists no model', () => {
@@ -429,7 +429,24 @@ it('the place holds the whole log at its foot, which has no other way to it', as
   const shown = place({ ready: true }, [])
   await shown.settle()
   expect(shown.tagged('div').some((a) => a['data-setting'] === ENGINE_LOGS.setting)).toBe(true)
-  expect(shown.text()).toContain('引擎日志')
+  expect(shown.headings()).toContain('日志')
+})
+
+it('the log opened from an error shows the lines of the source it came from, and is lit', async () => {
+  const entries = [
+    { seq: 1, time: 0, level: 'error' as const, source: 'kernel', message: 'ENOSPC: no space left on device' },
+    { seq: 2, time: 0, level: 'error' as const, source: 'page', message: 'Cannot read properties of undefined' },
+  ]
+  vi.spyOn(api, 'logs').mockResolvedValue({ entries, unseen: 2 })
+  vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
+  const store = placeStore({ ready: true }, [])
+  store.set({ place: { ...ENGINE_LOGS, log: 'page' } })
+  const shown = mount(<Engines store={store} />)
+  await shown.settle()
+  expect({
+    lines: ['ENOSPC', 'Cannot read properties'].filter((line) => shown.text().includes(line)),
+    lit: shown.tagged('div').some((a) => a['data-setting'] === ENGINE_LOGS.setting && a['data-found'] !== undefined),
+  }).toEqual({ lines: ['Cannot read properties'], lit: true })
 })
 
 it('an engine whose builds could not be listed says why and offers to list them again, not a way to the place it is in', async () => {
@@ -496,7 +513,7 @@ it('a log line that names where to fix it leads there', async () => {
   const shown = mount(<Engines store={store} />)
   await shown.settle()
   await shown.click('引擎与平台')
-  expect(store.state.place).toEqual(placeAt('engine'))
+  expect(store.state.place).toEqual({ ...placeAt('engine'), from: CANVAS })
 })
 
 /**
@@ -812,6 +829,64 @@ it('once the recommended start’s engine is installed, no other engine’s 安�
   const shown = mount(<Engines store={store} />)
   const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
   expect(installs.filter((c) => c.includes('primary'))).toEqual([])
+})
+
+it('opened for an engine whose address the person gave, its 连接 is the next step, not its 安装', () => {
+  const shown = place(
+    { library: { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'available' }] } },
+    [{ key: 'url', type: 'text', title: 'ComfyUI 地址', optional: true, saved: true }],
+    true,
+  )
+  const names = shown.said()
+  const steps = shown.tagged('button').flatMap((a, i) => {
+    const classes = a.class?.split(' ') ?? []
+    return classes.includes('engine-install') ? [{ name: names[i], primary: classes.includes('primary') }] : []
+  })
+  expect(steps).toEqual([
+    { name: '安装', primary: false },
+    { name: '连接', primary: true },
+  ])
+})
+
+it('opened for the engine a ComfyUI workflow needs, its card is lit and its 安装 is the next step, not the recommended start’s', () => {
+  const store = placeStore({}, [])
+  const engine = (id: string, items: LibraryItem[]) => ({ id, name: id, plugin: id, ready: false, offers: {}, library: { items } })
+  store.set({
+    backend: {
+      models: [],
+      runsOn: {},
+      backends: [
+        engine('ComfyUI', [{ id: 'engine:comfy', kind: 'engine', name: 'v1', state: 'available', size: 3e9 }]),
+        engine('sd.cpp', [{ id: 'engine:vulkan', kind: 'engine', name: 'vulkan', state: 'available', recommended: true, size: 51e6 }]),
+      ],
+    } as unknown as Store['state']['backend'],
+    envs: [],
+    place: placeAt('engine', 'ComfyUI'),
+  })
+  const shown = mount(<Engines store={store} />)
+  const cards = shown.tagged('div').filter((a) => a['data-plugin'])
+  const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
+  // sd.cpp, the recommended start, still comes first.
+  expect({
+    lit: cards.filter((a) => a['data-found'] !== undefined).map((a) => a['data-plugin']),
+    primary: installs.map((c) => c.includes('primary')),
+  }).toEqual({
+    lit: ['ComfyUI'],
+    primary: [false, true],
+  })
+})
+
+it('opened for a platform, as a search for its key leads, only that platform’s card is lit', () => {
+  const store = placeStore({}, [])
+  const platform = (id: string) => ({ id, name: id, plugin: id, ready: true, cloud: true, offers: {}, missing: 'API 密钥' })
+  store.set({
+    backend: { models: [], runsOn: {}, backends: [platform('甲平台'), platform('乙平台')] } as unknown as Store['state']['backend'],
+    place: placeAt('engine', '乙平台'),
+  })
+  const cards = mount(<Engines store={store} />)
+    .tagged('div')
+    .filter((a) => a['data-plugin'])
+  expect(cards.filter((a) => a['data-found'] !== undefined).map((a) => a['data-plugin'])).toEqual(['乙平台'])
 })
 
 /** The place with one cloud platform that runs two models, its key saved and standing as `b` says. */

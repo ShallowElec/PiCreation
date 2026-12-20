@@ -1,18 +1,19 @@
 /**
  * The tag in the middle of a line: what the line does, in the role's colour, and how strongly when that can be set.
  * Opened, it changes the role, sets the strength, or takes the line away; a text's line, which has no role to change
- * to, is only taken away. On a page that may not edit it only says what the line does. Its role tag and role menu are
- * also each input's in the inspector.
+ * to, sets where its words go in the picture's prompt instead. On a page that may not edit it only says what the line
+ * does. Its role tag and role menu are also each input's in the inspector.
  */
 import { memo, type CSSProperties } from 'react'
-import { PROMPT, readImage, rolesFor, sockets, type Role, type Socket } from '@picreation/kernel/shared/image'
+import { PROMPT, readImage, rolesFor, sockets, storedTextMode, textModeOf, type Role, type Socket } from '@picreation/kernel/shared/image'
+import { TEXT_MODES } from '@picreation/kernel/shared/text'
 import type { MediaKind } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Chip, Field, MenuItem, Slider } from './controls'
-import { portName } from './wires'
+import { joinName, portName } from './wires'
 
 const roleNote: Record<Role, string> = {
   reference: '沿用内容和风格',
@@ -80,6 +81,7 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
   if (!edge || !role) return null
   const to = edge.to.node
   const recipe = readImage(doc.nodes[to])?.recipe
+  const mode = textModeOf(doc.nodes[to])
   const strength = !recipe ? undefined : role === 'init' ? recipe.strength : role === 'control' ? recipe.control.strength : undefined
   const set = (value: number) =>
     recipe && void act.setRecipe(store, to, role === 'init' ? { strength: value } : { control: { ...recipe.control, strength: value } })
@@ -98,10 +100,27 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
     )
   return (
     <span className="edge-chip" data-chip={id} style={style}>
-      <Chip label={label} title={role === PROMPT ? '断开连线' : '编辑连线'} menuClass="edge-menu">
+      <Chip label={label} title="编辑连线" menuClass="edge-menu">
         {(close) => (
           <>
-            {role !== PROMPT && <RoleItems store={store} edge={id} to={to} role={role} output={recipe?.output ?? 'image'} close={close} />}
+            {role === PROMPT ? (
+              TEXT_MODES.map((m) => (
+                <MenuItem
+                  key={m}
+                  picked={m === mode}
+                  onPick={() => {
+                    // A line drawn before lines chose shows as 替换 but stores none, which keeps `{prompt}` in the words
+                    // as they stand; picking 替换 stores it, as the wire's right-click menu does.
+                    if (m !== storedTextMode(doc.nodes[to])) void act.joinText(to, m)
+                    close()
+                  }}
+                >
+                  {joinName[m]}
+                </MenuItem>
+              ))
+            ) : (
+              <RoleItems store={store} edge={id} to={to} role={role} output={recipe?.output ?? 'image'} close={close} />
+            )}
             {strength !== undefined && (
               <div className="menu-field">
                 <Field label={role === 'init' ? '重绘幅度' : '构图权重'}>
@@ -109,7 +128,7 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
                 </Field>
               </div>
             )}
-            {role !== PROMPT && <hr />}
+            <hr />
             <MenuItem
               picked={false}
               onPick={() => {

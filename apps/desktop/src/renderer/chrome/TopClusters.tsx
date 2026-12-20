@@ -13,7 +13,7 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import * as act from '../actions'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import * as icon from '../icons'
-import { placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { holds, useProjectSpent, useStore, type Store } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -125,7 +125,7 @@ export function ProjectCluster({
               <Item
                 onClick={() => {
                   close()
-                  store.set({ place: placeAt('sharing') })
+                  jump(store, placeAt('sharing'))
                 }}
               >
                 共享给成员

@@ -7,6 +7,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { PROMPT, roleName, sockets, type Socket } from '@picreation/kernel/shared/image'
 import type { Draft } from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import type { TextMode } from '@picreation/kernel/shared/text'
 import { toScreen, toWorld, type Camera, type Point, type Rect } from './camera'
 import { CARD_CHROME, intersects, slot } from './geometry'
 import type { Tier } from './lod'
@@ -191,6 +192,9 @@ function sprung(t: number): number {
 
 /** What each input port is called, its role's one name everywhere; it shows the first character. */
 export const portName: Record<Socket, string> = { ...roleName, [PROMPT]: '文本' }
+
+/** Where a text's line puts its words in the picture's prompt, as its menus say it. */
+export const joinName: Record<TextMode, string> = { before: '加在前面', after: '加在后面', replace: '替换' }
 
 /**
  * The centre of a card's input port for `role`, on media `rect`, stacked down its left side: its three roles with the

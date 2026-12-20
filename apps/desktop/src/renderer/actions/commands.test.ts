@@ -1,15 +1,17 @@
 import { NODES_DELETED, type Actor, type NodeRecord, type Outcome } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
+import { logsCalls } from '@picreation/kernel/shared/calls/logs'
 import { defaultRecipe, IMAGE, RESULTS_REMOVED, type ImageParams } from '@picreation/kernel/shared/image'
 import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
 import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
-import { textBox } from '@picreation/kernel/shared/text'
+import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { connect, keepLiked, latestPrompt, paste, removeCards, removeResult, setRecipe, setSteps, tidy } from './commands'
+import { connect, failed, keepLiked, latestPrompt, logFrom, paste, removeCards, removeResult, setRecipe, setSteps, tidy } from './commands'
 import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -148,6 +150,17 @@ it('connects a picture into a taken port that takes one line in place of the lin
   )
 })
 
+it('connects a text into a picture’s prompt with its words going after the picture’s own', async () => {
+  const words = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } }
+  const session = { document: { nodes: { t: words, c: { ...picture('a cat'), id: 'c' } }, edges: {} }, rev: 1, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'f' }, rev: 2 })
+  await connect(store, 't', 'c', 'prompt')
+  expect(execute).toHaveBeenCalledWith(
+    expect.objectContaining({ command: 'edge.connectText', args: { from: 't', to: 'c', mode: 'after' } }),
+  )
+})
+
 it.each([
   ['a picture whose params do not fit', invalidParams('图片', '「size」要填数字')],
   ['a plugin node whose params do not fit', invalidParams('盒子', '「count」要填数字')],
@@ -187,6 +200,36 @@ it('a tidy brings the whole board it tidied into sight once the page shows it mo
   expect({ moved: moves.length < 3, shown: [...(store.state.bringIntoSight?.ids ?? [])].sort() }).toEqual({
     moved: true,
     shown: ['a', 'b', 'c'],
+  })
+})
+
+it('a tidy a frame is too small for says so and offers to grow the frame, which tidies and grows it in one command', async () => {
+  // A page of its own, as for the tidy above.
+  vi.resetModules()
+  const [{ Store }, { api }, { tidy }, { toast }] = await Promise.all([
+    import('../store'),
+    import('../bridge'),
+    import('./commands'),
+    import('../toast'),
+  ])
+  vi.mocked(toast).mockClear()
+  const at = (id: string, x: number): NodeRecord => ({ ...picture('a cat'), id, position: { x, y: x } })
+  const frame: NodeRecord = { id: 'f', type: 'frame', position: { x: 0, y: 0 }, params: { name: '组', w: 360, h: 300, collapsed: false } }
+  const session = { document: { nodes: { a: at('a', 0), b: at('b', 40), c: at('c', 80), f: frame }, edges: {} }, rev: 0, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const execute = vi.spyOn(api, 'execute').mockImplementation(async () => {
+    store.update({ broadcast: { rev: 1, actor: 'user', command: 'canvas.arrange', changes: [] }, history: {} })
+    return { ok: true, result: null, rev: 1 }
+  })
+  await tidy(store, { frame: 'f' })
+  const [said, , offer] = vi.mocked(toast).mock.calls[0] ?? []
+  offer?.run()
+  const sent = execute.mock.calls[0]?.[0] as { command: string; args: { frames: { id: string }[] } } | undefined
+  expect({ said, offer: offer?.label, command: sent?.command, grown: sent?.args.frames.map((f) => f.id) }).toEqual({
+    said: '未整理：画框放不下整理后的图片',
+    offer: '整理并扩大画框',
+    command: 'canvas.arrange',
+    grown: ['f'],
   })
 })
 
@@ -259,6 +302,9 @@ it('pasting a card whose result was made from a workflow file in no project send
   expect(nodes[0]?.params.results[0]?.made?.recipe).not.toHaveProperty('source')
 })
 
+/** What the page of a person who may edit the project holds, as 撤销 on a notice asks. */
+const EDITS = { scopes: ['view', 'edit', 'run'] }
+
 /**
  * A page whose copy has picture `p` with a result of each file of `files` (a…, b…), those of `liked` liked, at the
  * kernel's revision 0; clips of video when `video`.
@@ -272,7 +318,12 @@ function withResults(files: string, liked = '', video = false): Store {
     ...(video && { kind: 'video' as const, duration: 5 }),
     ...(liked.includes(c) && { liked: true }),
   }))
-  const session = { document: { nodes: { p: { ...node, params: { ...node.params, results } } }, edges: {} }, rev: 0, runs: [] }
+  const session = {
+    document: { nodes: { p: { ...node, params: { ...node.params, results } } }, edges: {} },
+    rev: 0,
+    runs: [],
+    principal: EDITS,
+  }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
@@ -336,7 +387,7 @@ it.each([
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
   const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: NODES_DELETED, kept: 0 }, rev: 2 } as never)
   const p = picture('灯塔')
-  const session = { document: { nodes: { p, q: { ...p, id: 'q' } }, edges: {} }, rev: 0, runs: [] }
+  const session = { document: { nodes: { p, q: { ...p, id: 'q' } }, edges: {} }, rev: 0, runs: [], principal: EDITS }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   await removeCards(store, ids)
   const [notice, , action] = vi.mocked(toast).mock.calls[0] ?? []
@@ -353,8 +404,70 @@ it.each([
   }).toEqual({ sent: [{ command: 'node.delete', args: { ids } }], notice: said, undos, told })
 })
 
+it('撤销 on the notice of a deletion, once the project is view-only for the person, says to ask the owner and takes nothing back', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: NODES_DELETED, kept: 0 }, rev: 2 } as never)
+  const store = withResults('a')
+  await removeCards(store, ['p'])
+  const [, , action] = vi.mocked(toast).mock.calls[0] ?? []
+  store.set({ history: { undo: NODES_DELETED }, principal: { ...store.state.principal, scopes: ['view'] } })
+  action?.run()
+  expect({
+    undos: undo.mock.calls.length,
+    told: vi
+      .mocked(toast)
+      .mock.calls.slice(1)
+      .map(([text]) => text),
+  }).toEqual({ undos: 0, told: ['仅查看：向所有者申请编辑'] })
+})
+
 it('删除这段 of a video’s clip says so in 段', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
   await removeResult(withResults('ab', '', true), 'p', `${'a'.repeat(64)}.mp4`)
   expect(vi.mocked(toast).mock.calls[0]?.[0]).toBe('已删除这段结果')
+})
+
+it.each<[string, Error, unknown[]]>([
+  [
+    'in English says in Chinese it did not go through, its own words behind 详情',
+    new TypeError('Failed to fetch'),
+    ['操作未完成，请重试', 8000, undefined, 'Failed to fetch'],
+  ],
+  ['the kernel wrote in Chinese says it as it is', new Error('没有这个文件夹，请检查路径'), ['没有这个文件夹，请检查路径']],
+])('a failed call whose error is %s', (_, error, said) => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
+  failed(error)
+  expect(vi.mocked(toast).mock.calls).toEqual([said])
+})
+
+/** A page whose token holds `scopes`, as `logPage` asks whether it may write the log. */
+const pageWith = (scopes: Scope[]) => logFrom(new Store({ runs: [], principal: { scopes } } as unknown as Session, { state: 'idle' }))
+
+it('a failed call whose error is in English puts its own words in 日志 under the page’s lines, from its toast, as a warning', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
+  pageWith(['view', 'edit', 'run', 'own', 'admin'])
+  failed(new TypeError('Failed to fetch'))
+  expect(logged.mock.calls).toEqual([['toast', 'Failed to fetch', 'warn']])
+})
+
+it('a failed call on a page that may not read 日志 leaves the log alone, which would refuse its line', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
+  pageWith(['view', 'edit', 'run', 'own'])
+  failed(new TypeError('Failed to fetch'))
+  expect(logged.mock.calls).toEqual([])
+})
+
+it('a failed call whose English error is longer than 日志 takes reaches it cut to fit, the cut marked', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
+  pageWith(['view', 'edit', 'run', 'own', 'admin'])
+  failed(new TypeError('x'.repeat(6000)))
+  const [args] = logged.mock.calls
+  expect({ taken: logsCalls.logPageError.args.safeParse(args).success, words: args?.[1] }).toEqual({
+    taken: true,
+    words: `${'x'.repeat(3999)}…`,
+  })
 })

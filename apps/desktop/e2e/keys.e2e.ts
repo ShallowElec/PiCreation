@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { launch, makePicture, media, node, stillCamera, TWO_RUNS } from './app'
+import { draftAt, launch, makePicture, media, node, stillCamera, TWO_RUNS } from './app'
 
 // Delete, undo, copy and paste, compare and select-all are pinned in canvas.e2e.ts.
 
@@ -207,8 +207,7 @@ test('Escape on a new picture keeps what was typed as a picture not made yet, un
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    await window.mouse.dblclick(400, 300)
+    await draftAt(window, [0.4, 0.45])
     await window.keyboard.type('还没生成')
     await expect(window.locator('.draft-card')).toHaveCount(1)
     await window.keyboard.press('Escape')

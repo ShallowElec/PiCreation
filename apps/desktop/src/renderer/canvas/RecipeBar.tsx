@@ -37,7 +37,7 @@ import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { Engine } from '../icons'
 import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
-import { placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
 import { blockedTip, Stat, StateBadge, Unavailable } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
@@ -526,7 +526,7 @@ export function SwapModel({
         className="link"
         onClick={() => {
           close()
-          store.set({ place: placeAt('engine') })
+          jump(store, placeAt('engine'))
         }}
       >
         去引擎与平台
@@ -597,7 +597,7 @@ function EngineWay({ store, backend, close }: { store: Store; backend: string | 
       className="link"
       onClick={() => {
         close()
-        store.set({ place: placeAt('engine', plugin) })
+        jump(store, placeAt('engine', plugin))
       }}
     >
       去引擎与平台

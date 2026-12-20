@@ -8,9 +8,10 @@
  */
 import { equal } from '@picreation/core'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
+import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
 /** The format this app writes. */
-export const FORMAT = 4
+export const FORMAT = 5
 
 /** project.json as read, before it is checked against the current format. */
 export interface RawProject {
@@ -23,14 +24,14 @@ export interface RawProject {
 type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** Applies `change` to the params of every image node. */
-function mapParams(file: Json, change: (params: Json) => Json): Json {
+/** Applies `change` to the params of every image node, given with the node's id. */
+function mapParams(file: Json, change: (params: Json, id: string) => Json): Json {
   const document = isObject(file['document']) ? file['document'] : {}
   const nodes = isObject(document['nodes']) ? document['nodes'] : {}
   const changed = Object.fromEntries(
     Object.entries(nodes).map(([id, node]) =>
       isObject(node) && node['type'] === 'image' && isObject(node['params'])
-        ? [id, { ...node, params: change(node['params']) }]
+        ? [id, { ...node, params: change(node['params'], id) }]
         : [id, node],
     ),
   )
@@ -75,6 +76,11 @@ const steps: Record<number, (file: Json) => Json> = {
   2: (file) => ({ ...file, version: 3 }),
   // Format 4 has no edit step kinds of its own: the four it had are the steps of the built-in plugin steps-basic.
   3: (file) => ({ ...mapParams(file, stepsTo4), version: 4 }),
+  // Format 5 lets the line from a text join the picture's own prompt (`textMode`), which every result made from format 5
+  // on keeps beside its recipe (`made.ownPrompt`) unless the text's words took its place, and adds notes. A picture with
+  // no mode takes the text's words as they stand, as every line did in format 4, so no picture changes; the new number
+  // keeps an older app from opening, and saving away, a project with either.
+  4: (file) => ({ ...file, version: 5 }),
 }
 
 /** A picture's steps and outputs as format 4 holds them (see shared/stepMigration.ts). */
@@ -174,8 +180,52 @@ function to1(file: Json): { file: Json; lost: string[] } {
   return { file: { ...mapParams(file, (params) => mapRecipes(params, recipeTo1)), version: 1 }, lost: lost() }
 }
 
+/**
+ * Format 5 → 4: in format 4 a text's line gives the picture the text's words as they stand, so a line that joins them
+ * with the picture's own prompt, before or after it or where they say `{prompt}`, goes, the joined words written into
+ * that prompt, which keeps every picture drawn from the same words. Notes go, as format 4 has no type for them. A
+ * result's `made.ownPrompt` stays: format 4 reads past it.
+ */
+function to4(file: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const document = isObject(file['document']) ? file['document'] : {}
+  const nodes = isObject(document['nodes']) ? document['nodes'] : {}
+  const paramsOf = (id: unknown, type: string): Json | undefined => {
+    const node = typeof id === 'string' ? nodes[id] : undefined
+    return isObject(node) && node['type'] === type && isObject(node['params']) ? node['params'] : undefined
+  }
+  // The words a line joins to each picture's prompt, and how; those lines go.
+  const joins = new Map<string, { words: string; mode: TextMode | undefined }>()
+  const edges = Object.entries(isObject(document['edges']) ? document['edges'] : {}).filter(([, edge]) => {
+    if (!isObject(edge) || !isObject(edge['from']) || !isObject(edge['to']) || edge['to']['port'] !== 'prompt') return true
+    const words = paramsOf(edge['from']['node'], TEXT)?.['text']
+    const stored = paramsOf(edge['to']['node'], 'image')?.['textMode']
+    const mode = TEXT_MODES.find((m) => m === stored)
+    if (typeof words !== 'string' || replacesOwn(words, mode)) return true
+    joins.set(edge['to']['node'] as string, { words, mode })
+    lose('条和图片提示词拼接的连线')
+    return false
+  })
+  const pictures = mapParams(file, (params, id) => {
+    const { textMode: _mode, ...rest } = params
+    const join = joins.get(id)
+    const recipe = rest['recipe']
+    return join && isObject(recipe) && typeof recipe['prompt'] === 'string'
+      ? { ...rest, recipe: { ...recipe, prompt: composePrompt(recipe['prompt'], join.words, join.mode) } }
+      : rest
+  })
+  const changed = pictures['document'] as Json
+  const kept = Object.entries(changed['nodes'] as Json).filter(([, node]) => {
+    if (!isObject(node) || node['type'] !== NOTE) return true
+    lose('张便签')
+    return false
+  })
+  const without = { ...changed, nodes: Object.fromEntries(kept), edges: Object.fromEntries(edges) }
+  return { file: { ...pictures, version: 4, document: without }, lost: lost() }
+}
+
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
-const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 3: to3, 2: to2, 1: to1 }
+const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 4: to4, 3: to3, 2: to2, 1: to1 }
 
 /** Brings a project file up to the current format, or refuses one written by a later app. */
 export function migrate(file: RawProject): RawProject {

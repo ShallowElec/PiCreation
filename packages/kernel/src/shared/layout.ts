@@ -5,23 +5,23 @@
  */
 import type { NodeRecord, Position as Point } from '@picreation/core'
 import type { Box as Rect } from './frame'
-import { readText, TEXT, TEXT_ROOM, textBox } from './text'
+import { holdsWords, readWords, TEXT_ROOM, textBox } from './text'
 
 /** A new picture's width on the canvas, in world units. */
 export const NODE_SIZE = 320
 
-/** The box of a node drawn as a card, which has no picture to take its shape from: a text's, or any other's. */
+/** The box of a node drawn as a card, which has no picture to take its shape from: a text's or a note's, or any other's. */
 export const cardRect = (node: NodeRecord): Rect => ({
   x: node.position.x,
   y: node.position.y,
-  ...(node.type === TEXT ? textBox(readText(node)?.text ?? '') : { w: 240, h: 160 }),
+  ...(holdsWords(node) ? textBox(readWords(node)?.text ?? '') : { w: 240, h: 160 }),
 })
 
 /**
- * The box a node drawn as a card keeps free when cards are placed and tidied: a text's is as tall as its words may grow
- * (`TEXT_ROOM`), any other's is the box it is drawn in.
+ * The box a node drawn as a card keeps free when cards are placed and tidied: a text's or a note's is as tall as its
+ * words may grow (`TEXT_ROOM`), any other's is the box it is drawn in.
  */
-export const cardRoom = (node: NodeRecord): Rect => (node.type === TEXT ? { ...node.position, ...TEXT_ROOM } : cardRect(node))
+export const cardRoom = (node: NodeRecord): Rect => (holdsWords(node) ? { ...node.position, ...TEXT_ROOM } : cardRect(node))
 
 export function bounds(rects: Rect[]): Rect | null {
   if (rects.length === 0) return null

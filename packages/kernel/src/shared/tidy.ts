@@ -180,15 +180,23 @@ function roomFor(doc: ProjectDocument, ids: readonly string[], pieces: readonly 
   return { x, y, w: holder.x + holder.w - x, h: holder.y + holder.h - y }
 }
 
-/** Whether every frame has the same members once `moves` are made. */
-function keepsGroups(doc: ProjectDocument, moves: readonly Move[]): boolean {
-  const after: ProjectDocument = {
-    ...doc,
-    nodes: { ...doc.nodes, ...Object.fromEntries(moves.map((m) => [m.id, { ...doc.nodes[m.id]!, position: m.position }])) },
-  }
-  const members = (d: ProjectDocument, id: string) => membersOf(d, id, drawn).sort().join()
-  return Object.keys(doc.nodes).every((id) => !readFrame(doc.nodes[id]) || members(doc, id) === members(after, id))
+/** `doc` once `moves` are made. */
+const applied = (doc: ProjectDocument, moves: readonly Move[]): ProjectDocument => ({
+  ...doc,
+  nodes: { ...doc.nodes, ...Object.fromEntries(moves.map((m) => [m.id, { ...doc.nodes[m.id]!, position: m.position }])) },
+})
+
+/** Whether frame `id` has the same members in `after` as in `doc`. */
+const sameMembers = (doc: ProjectDocument, after: ProjectDocument, id: string) =>
+  membersOf(doc, id, drawn).sort().join() === membersOf(after, id, drawn).sort().join()
+
+/** Whether every frame of `doc` has the same members in `after`. */
+function sameGroups(doc: ProjectDocument, after: ProjectDocument): boolean {
+  return Object.keys(doc.nodes).every((id) => !readFrame(doc.nodes[id]) || sameMembers(doc, after, id))
 }
+
+/** Whether every frame has the same members once `moves` are made. */
+const keepsGroups = (doc: ProjectDocument, moves: readonly Move[]): boolean => sameGroups(doc, applied(doc, moves))
 
 /**
  * Lays `ids` out with `tidy`, in the room `within` gives the blocks, if any. A frame among them is one block, by its
@@ -304,23 +312,63 @@ function clearOfOthers(doc: ProjectDocument, ids: readonly string[], moves: read
   return [...moves]
 }
 
+/** The moves that tidy `target` in `doc`, as `tidyMoves` makes them, whether or not every frame keeps its members. */
+function movesFor(doc: ProjectDocument, target: TidyTarget): Move[] {
+  if (target === 'canvas') return arrange(doc, Object.keys(doc.nodes))
+  if ('ids' in target)
+    return clearOfOthers(
+      doc,
+      target.ids,
+      arrange(doc, target.ids, (pieces) => roomFor(doc, target.ids, pieces)),
+    )
+  const area = areaOf(doc, target.frame)
+  return area ? arrange(doc, lyingIn(doc, target.frame, area), () => area) : []
+}
+
 /**
  * The moves that tidy `target` in `doc`, leaving out what stays where it is. A frame's pictures, or selected ones that
  * share a frame, wrap at its width; a selection then moves clear of the cards round it (`clearOfOthers`), so an empty
  * list means it neither moved nor lies over anything. Null when the moves would take a picture out of a frame or put
- * one in, as when a frame's pictures, tidied, would not fit in it.
+ * one in, as when a frame's pictures, tidied, would not fit in it (`tidyGrowing` then says how the frames would).
  */
 export function tidyMoves(doc: ProjectDocument, target: TidyTarget): Move[] | null {
-  const kept = (moves: Move[]) => (keepsGroups(doc, moves) ? moves : null)
-  if (target === 'canvas') return kept(arrange(doc, Object.keys(doc.nodes)))
-  if ('ids' in target)
-    return kept(
-      clearOfOthers(
-        doc,
-        target.ids,
-        arrange(doc, target.ids, (pieces) => roomFor(doc, target.ids, pieces)),
-      ),
-    )
-  const area = areaOf(doc, target.frame)
-  return area ? kept(arrange(doc, lyingIn(doc, target.frame, area), () => area)) : []
+  const moves = movesFor(doc, target)
+  return keepsGroups(doc, moves) ? moves : null
+}
+
+/** A frame's new size, its top-left where it is. */
+export interface Grown {
+  id: string
+  w: number
+  h: number
+}
+
+/**
+ * For a tidy of `target` that `tidyMoves` refuses: its moves, and the frames whose members they change grown to the
+ * right and down to hold those members where the moves put them, all each card draws and the margin a new frame leaves
+ * included, so a tidy that would push pictures past a frame's edge can take the frame along. A frame that keeps its
+ * members stays as it is, however near its edge they lie. Null where the moves keep every frame's members, and where
+ * growing cannot: a member moved left of or above its frame, or a frame grown over a card that is not its own.
+ */
+export function tidyGrowing(doc: ProjectDocument, target: TidyTarget): { moves: Move[]; frames: Grown[] } | null {
+  const moves = movesFor(doc, target)
+  if (keepsGroups(doc, moves)) return null
+  const moved = applied(doc, moves)
+  const frames = Object.keys(doc.nodes).flatMap((id): Grown[] => {
+    const area = areaOf(moved, id)
+    if (!area || sameMembers(doc, moved, id)) return []
+    const held = bounds(membersOf(doc, id, drawn).flatMap((m) => footprintOf(moved.nodes[m]!) ?? []))
+    if (!held) return []
+    const w = Math.max(area.w, held.x + held.w + PAD - area.x)
+    const h = Math.max(area.h, held.y + held.h + PAD - area.y)
+    return w === area.w && h === area.h ? [] : [{ id, w, h }]
+  })
+  const grown: ProjectDocument = {
+    ...moved,
+    nodes: {
+      ...moved.nodes,
+      ...Object.fromEntries(frames.map(({ id, w, h }) => [id, { ...moved.nodes[id]!, params: { ...moved.nodes[id]!.params, w, h } }])),
+    },
+  }
+  return frames.length && sameGroups(doc, grown) ? { moves, frames } : null
 }

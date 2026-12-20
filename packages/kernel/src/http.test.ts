@@ -389,7 +389,8 @@ describe('the HTTP layer', () => {
     const update = await nextEvent<Update>(
       'update',
       (u) => u.broadcast.changes.some((c) => c.table === 'nodes'),
-      () => call('execute', { command: 'node.create', args: { type: 'note', position: { x: 1, y: 2 }, params: {} } }),
+      () =>
+        call('execute', { command: 'node.create', args: { type: 'note', position: { x: 1, y: 2 }, params: { name: '便签', text: '' } } }),
       method,
     )
     expect(update.broadcast.changes[0]?.after).toMatchObject({ type: 'note', position: { x: 1, y: 2 } })
@@ -735,7 +736,10 @@ describe('plugin page modules', () => {
       'update',
       (u) => u.broadcast.command === 'node.create',
       () =>
-        call('pluginExecute', 'acme.ui-panel', { command: 'node.create', args: { type: 'note', position: { x: 3, y: 4 }, params: {} } }),
+        call('pluginExecute', 'acme.ui-panel', {
+          command: 'node.create',
+          args: { type: 'note', position: { x: 3, y: 4 }, params: { name: '便签', text: '' } },
+        }),
     )
     expect(update.broadcast.actor).toBe('plugin:acme.ui-panel')
   })
@@ -745,7 +749,7 @@ describe('plugin page modules', () => {
     ['is not there', 'acme.missing', 404],
   ])('a plugin that %s cannot edit the document from the page', async (_, plugin, status) => {
     await backendReady
-    const note = { command: 'node.create', args: { type: 'note', position: { x: 5, y: 6 }, params: {} } }
+    const note = { command: 'node.create', args: { type: 'note', position: { x: 5, y: 6 }, params: { name: '便签', text: '' } } }
     expect((await call('pluginExecute', plugin, note)).status).toBe(status)
   })
 
@@ -758,7 +762,7 @@ describe('plugin page modules', () => {
 })
 
 describe('tokens and their scopes', () => {
-  const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+  const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '便签', text: '' } } }
   const expired = { error: '访问链接已过期或无效：请向项目所有者重新获取。' }
 
   it.each([
@@ -913,7 +917,7 @@ describe('tokens and their scopes', () => {
     expect([await history(a.token), await history(b.token)]).toEqual(['添加节点', '修改'])
     expect((await callAs(a.token, 'undo')).body).toMatchObject({ ok: true, result: { label: '添加节点' } })
     const { document } = (await call('session')).body as Session
-    expect([document.nodes[mine], document.nodes[theirs]?.params]).toEqual([undefined, { name: 'B 改的' }])
+    expect([document.nodes[mine], document.nodes[theirs]?.params]).toEqual([undefined, { name: 'B 改的', text: '' }])
   })
 
   it('tells the other pages who opened another project and from which page', async () => {
@@ -1247,7 +1251,7 @@ describe('a gateway naming the person a request is for', () => {
   })
 
   it('undoes a person’s steps from any of their devices, and no one else’s', async () => {
-    const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+    const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '便签', text: '' } } }
     const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member], 'laptop'), 'execute', note)
     const made = (body as { result: { id: string } }).result.id
     expect((await at(gated.url, TOKEN, person('小红', [...ROLES.member]), 'undo')).body).toMatchObject({
@@ -1291,7 +1295,7 @@ describe('a gateway naming the person a request is for', () => {
 
     it('asks the person whose undo deletes another’s later edits, at their page, and undoes once they agree', async () => {
       const [a, b] = [person('a', [...ROLES.member]), person('b', [...ROLES.member])]
-      const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+      const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '便签', text: '' } } }
       const made = ((await at(served.url, TOKEN, a, 'execute', note)).body as { result: { id: string } }).result.id
       await at(served.url, TOKEN, b, 'execute', { command: 'node.setParams', args: { id: made, params: { name: 'B 改的' } } })
       const page = await openStream('tab-a', TOKEN, served.url.replace(/\/$/, ''), { 'x-picreation-principal': a })
@@ -1514,7 +1518,7 @@ describe('a gateway naming the person a request is for', () => {
     it('renames its project for the gateway, so its next save keeps the name', async () => {
       push({ type: 'rename', id: 7, name: '海报' })
       await vi.waitFor(() => expect(answered).toContainEqual({ type: 'answer', id: 7 }))
-      const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+      const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '便签', text: '' } } }
       await at(served.url, TOKEN, person('a', [...ROLES.member]), 'execute', note)
       await vi.waitFor(async () =>
         expect(JSON.parse(await readFile(join(dirOf(), 'project.json'), 'utf8'))).toMatchObject({ name: '海报' }),
