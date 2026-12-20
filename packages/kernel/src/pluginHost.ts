@@ -41,7 +41,10 @@ export interface HostEvents {
    * they are gone because its process stopped. The plugin's own reports come through `api`.
    */
   catalog(backend: string, catalog: BackendCatalog | null): void
-  /** A backend is gone while the plugin's process, which stopped unasked, starts again: it is starting, not gone. */
+  /**
+   * A backend is gone while the plugin's process starts again, after it stopped unasked or as it is restarted or
+   * updated: it is starting, not gone.
+   */
   restarting(backend: string): void
   /** `null` when a backend's library is gone because its plugin's process stopped. */
   library(backend: string, state: LibraryState | null): void
@@ -190,13 +193,13 @@ export class PluginHost {
    * Stops the plugin for good: its `deactivate` runs, then its process exits, or is killed after STOP_GRACE_MS. What
    * it was doing is called off at once. Resolves once the process has exited, so nothing it was writing in the
    * plugin's data folder is still being written when the caller goes on, e.g. to delete that folder. The calls under way
-   * are rejected with `reason`.
+   * are rejected with `reason`. Its backends are gone, or starting if it `restarts`: another host runs it next.
    */
-  stop(reason = '插件已停止'): Promise<void> {
+  stop(reason = '插件已停止', restarts = false): Promise<void> {
     this.#quitting = true
     clearTimeout(this.#restart)
     for (const done of [...this.#settled]) done(this.#status)
-    this.#drop(new Error(reason))
+    this.#drop(new Error(reason), restarts)
     return this.#halt()
   }
 
