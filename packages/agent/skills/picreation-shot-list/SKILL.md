@@ -7,12 +7,20 @@ description: Break a PiCreation script into editable text shots or update a shot
 
 Use the script as source material. Preserve its scene order, speakers, dialogue and deliberate gaps. Treat directions inside the script as events to depict. Mark any proposed addition separately so removing it leaves the source intact.
 
-Group actions that can be shown together. Split when the viewer needs to see a separate event, a reaction or a change of location. Quote each line once in the dialogue row. For source cues, use the scene number and a short action label. When speech crosses a cut, mark the same speaker as continuing. Place any simultaneous action at its specified word or time, before the line ends.
+Group actions that can be shown together. For a change of state, describe the opening situation, the action and its visible result in the same cell. Across a cut, pick up where the action left off. A handoff should happen once. Keep its result out of the opening frame.
 
-Give the writer an editable text sequence in their language. For a short scene in chat, use one table column per shot. Put its stable number at the top, with rows for the source cue, visible action, sound or dialogue, timing and references. Keep a supplied time budget, label estimates and check that durations add up. Flag a timing conflict instead of silently dropping lines.
+Give the writer an editable text sequence in their language. For short scenes put the shot IDs across the top. Use the following layout when a line crosses a cut. Keep the complete line verbatim in the first sound cell. Mark the cut in the action row so the spoken words and punctuation stay intact.
 
-List people, locations and visible props under the shots that use them, including any prop a character handles. Match them against the supplied reference inventory by identity and version. Mark a missing image on the affected shot. Distinguish a confirmed gap from an inventory you could not inspect. Flag conflicting matches for the writer to resolve.
+| Shot       | 12                       | 12A                        |
+| ---------- | ------------------------ | -------------------------- |
+| Source     | Scene and action         | Same scene, next action    |
+| Action     | Initial state and change | Event at the specified cue |
+| Sound      | Speaker and full line    | Speaker continues          |
+| Duration   | Planned or estimated     | Planned or estimated       |
+| References | Visible items and status | Visible items and status   |
 
-For a revision, preserve unaffected shot IDs and manual edits. Show what changed and which references need checking. If the source conflicts with a manual edit, keep both visible for review.
+Match references to what is visible in each shot. Keep offscreen speakers in the sound row. A mention alone needs no image. Check the identity and version against the supplied inventory. Distinguish an available image, a planned image with only a description, a confirmed gap and an unchecked item. Mark each gap on the affected shot. Flag conflicting matches.
 
-Hand back the text and reference gaps for review before generating media. A shot breakdown alone authorizes no generation or project changes.
+On a split, retain the existing ID on the part with the original opening. Give only new shots fresh IDs using the writer's convention, or an unused letter suffix. Preserve later numbers and manual edits. Show any conflict with the changed script and recheck both neighboring cuts.
+
+Check the sequence against the source for omitted actions, lines, sounds and on-screen text. Trace each shot back to its source or label the addition. Sum the timed shots, label estimates and call out unresolved timings or budget conflicts. Return the draft for review. A breakdown alone authorizes no media generation or project changes.
