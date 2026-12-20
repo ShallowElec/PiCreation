@@ -547,6 +547,10 @@ function PictureCardView(props: CardProps) {
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
   // The 缺 N 项 menu open keeps them shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
   const controls = !!recipe && (solo || choosing[0] || needing[0] || (hovered && !selected))
+  // Where it shows no control row to hold its run's stop, as an imported picture has none and no card selected with
+  // others grows one, the stop gets a row of its own while the card is the one selected or under the pointer, as a
+  // control row would show: it holds nothing else, so nothing takes the stop's place under the pointer as the run ends.
+  const lone = controls || !(solo || hovered) ? null : (stop ?? (stopped !== null ? <Stopped said={stopped} /> : null))
   // Its row says what it lacks where it shows: by the one selected's run button, or else by a chip in that button's
   // place, but for the one selected on a page that may not run, which keeps its greyed button.
   const lacksInRow = controls && (solo ? mayRun : lacks > 0)
@@ -720,6 +724,11 @@ function PictureCardView(props: CardProps) {
                       }
                     />
                   )}
+                </div>
+              )}
+              {lone && (
+                <div className="card2d-controls">
+                  <div className="card2d-row">{lone}</div>
                 </div>
               )}
             </div>

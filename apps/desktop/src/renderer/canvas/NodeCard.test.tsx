@@ -803,6 +803,26 @@ it('a card’s stop is its run button, worded, in that place, which says 已停�
   })
 })
 
+/** An imported picture, which has no recipe and so no control row, with an edit step to run. */
+const imported = { recipe: null, results: [{ asset: ASSET, width: 1600, height: 1200 }], steps: [step('s1')] }
+const runningSteps: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0.5 }
+const generating: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }
+
+it.each<[string, Partial<ImageParams>, RunState, Partial<ComponentProps<typeof PictureCard>>, boolean]>([
+  ['an imported picture running its edit steps, the one selected', imported, runningSteps, { selected: true, solo: true }, false],
+  ['an imported picture running its edit steps, under the pointer', imported, runningSteps, {}, true],
+  ['a picture selected with others, under the pointer', {}, generating, { selected: true }, true],
+])('%s, shows no control row but keeps its stop, which says 已停止 once it has ended the run', async (_, params, run, props, hovered) => {
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const store = storeWith(picture(params), [run])
+  const page = mount(card(store, { ...props, actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  await page.settle()
+  if (hovered) await page.fire('pointerover', 'card2d-stack')
+  await page.click('停止生成')
+  await page.settle(() => store.set({ runs: new Map() }))
+  expect(page.text()).toContain('已停止')
+})
+
 it.each([
   ['继续 lets it go', '继续', [[['n1']]], []],
   ['取消 cancels it', '取消', [], [['n1']]],
