@@ -129,7 +129,7 @@ export class Pairing {
     }
     const { device, token } = made
     // A join dropped or turned away while its device was made has no one to take the token, or must not.
-    if (this.#joins.get(id) !== join || join.state !== 'waiting') return this.#devices.revoke(device.id)
+    if (this.#joins.get(id) !== join || join.state !== 'waiting') return this.#devices.revoke(device.id, { unclaimed: true })
     Object.assign(join, { state: 'approved', device: { id: device.id, token }, expiresAt: Date.now() + CODE_MS })
     this.#log(`approved the ${join.kind} ${JSON.stringify(join.name)} into account ${account}`)
     this.#settle(join)
@@ -189,8 +189,9 @@ export class Pairing {
     if (this.#joins.get(join.id) !== join) return
     this.#joins.delete(join.id)
     this.#settle(join)
+    // Claiming it takes the join away first, so a device here was never handed over.
     if (join.device)
-      this.#devices.revoke(join.device.id).catch((error: unknown) => {
+      this.#devices.revoke(join.device.id, { unclaimed: true }).catch((error: unknown) => {
         // Revoked meanwhile by the person, which is what was wanted.
         if (!(error instanceof KernelError)) this.#log(`could not sign out the unclaimed device ${join.device?.id}: ${String(error)}`)
       })

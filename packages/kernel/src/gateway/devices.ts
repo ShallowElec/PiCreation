@@ -8,7 +8,8 @@
  *
  * The devices signed out are kept as long in `<root>/signed-out.json`, so a token of one is still known whose it was,
  * and its person can be told why it signs in no more. A file of its own, so a gateway of a version before it never
- * reads them as devices.
+ * reads them as devices. An account's latest 100 are kept, which bounds what a person signing devices in and out again
+ * and again adds to the file, read whole at each start and written whole at each sign-out.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -31,6 +32,8 @@ export interface Device {
 
 export const LAPSE_MS = 400 * 24 * 60 * 60 * 1000
 export const DEVICE_LIMIT = 20
+/** How many devices signed out are kept for an account, the latest: an older one's token is told its device was removed. */
+export const SIGNED_OUT_LIMIT = 5 * DEVICE_LIMIT
 /** How often a device's last sight is written down at most: a page makes many requests a second. */
 const TOUCH_MS = 60_000
 
@@ -143,18 +146,27 @@ export class Devices {
     return [...this.#devices.values()].filter((d) => d.account === account && now - d.lastSeen < LAPSE_MS)
   }
 
-  /** Signs a device out; whoever listens with `onRevoke` hears it at once, before it is saved. */
-  async revoke(id: string): Promise<void> {
+  /**
+   * Signs a device out; whoever listens with `onRevoke` hears it at once, before it is saved. Its token is kept to tell
+   * why, unless `unclaimed`: one that never left the server, as a pairing's device no one claimed, which no one holds.
+   */
+  async revoke(id: string, { unclaimed = false }: { unclaimed?: boolean } = {}): Promise<void> {
     const device = this.#devices.get(id)
     if (!device) throw new KernelError('not-found', '没有这台设备')
     this.#devices.delete(id)
-    const now = Date.now()
-    for (const [gone, { at }] of this.#signedOut) if (now - at >= LAPSE_MS) this.#signedOut.delete(gone)
-    this.#signedOut.set(id, { id, account: device.account, hash: device.hash, at: now })
+    if (!unclaimed) {
+      const now = Date.now()
+      for (const [gone, { at }] of this.#signedOut) if (now - at >= LAPSE_MS) this.#signedOut.delete(gone)
+      this.#signedOut.set(id, { id, account: device.account, hash: device.hash, at: now })
+      // Kept in the order signed out, so the account's first are its oldest.
+      const kept = [...this.#signedOut.values()].filter((gone) => gone.account === device.account)
+      for (const gone of kept.slice(0, -SIGNED_OUT_LIMIT)) this.#signedOut.delete(gone.id)
+    }
     for (const listener of this.#revoked) listener(id, device.account)
     await this.#save()
     // Signed out all the same if this fails: the person is then told only that the device was removed.
-    await this.#saveSignedOut().catch((error: unknown) => this.#warn(`could not keep that device ${id} was signed out: ${String(error)}`))
+    if (!unclaimed)
+      await this.#saveSignedOut().catch((error: unknown) => this.#warn(`could not keep that device ${id} was signed out: ${String(error)}`))
   }
 
   /** Hears each device signed out, with its account: by the person, or as a pairing given up drops it. */
