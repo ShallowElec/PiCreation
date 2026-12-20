@@ -1,6 +1,7 @@
 import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { CatalogPlugin, Contribution, PluginCatalogInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
@@ -19,6 +20,9 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+
+const toasted = vi.hoisted(() => vi.fn())
+vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: toasted }))
 
 const plugin = (patch: Partial<PluginInfo> = {}): PluginInfo => ({
   id: 'acme.stamp',
@@ -71,7 +75,8 @@ function storeFor(
     runs: [],
     plugins: { plugins, problems: [], allowsUnlisted },
     contributions: { entries },
-    backend: { backends: [], models: [], ...backend },
+    backend: { backends: [], models: [], runsOn: {}, ...backend },
+    envs: [],
     principal: { name: '我', kind: 'user', scopes },
     preferences: { agent: { turnCap: { amount: 1, currency: 'USD' } }, pluginsNoticed: noticed },
   }
@@ -304,13 +309,21 @@ it.each<[string, Partial<PluginInfo>, string]>([
 
 const NOTICE = '第三方插件拥有和应用相同的权限，只安装信任的插件。'
 
-it.each<[string, PluginInfo[], boolean, boolean]>([
-  ['a plugin not built in is on', [plugin()], false, true],
-  ['the plugins not built in are off', [plugin({ enabled: false, state: 'off' })], false, false],
-  ['only built-in plugins are on', [plugin({ builtIn: true })], false, false],
-  ['the person has read it', [plugin()], true, false],
-])('the notice that third-party plugins have the app’s rights shows when %s: %s', async (_, plugins, noticed, shown) => {
-  const text = (await place(storeFor(plugins, { noticed }), INSTALLED)).text()
+it.each<[string, PluginInfo[], Where, boolean, boolean]>([
+  ['a plugin not built in is on', [plugin()], INSTALLED, false, true],
+  [
+    'a plugin not built in is installed and off, before it is turned on',
+    [plugin({ enabled: false, state: 'off' })],
+    INSTALLED,
+    false,
+    true,
+  ],
+  ['the catalog offers a plugin, which installing turns on', [], CATALOG, false, true],
+  ['only built-in plugins are installed', [plugin({ builtIn: true })], INSTALLED, false, false],
+  ['the person has read it', [plugin()], INSTALLED, true, false],
+])('the notice that third-party plugins have the app’s rights shows when %s: %s', async (_, plugins, where, noticed, shown) => {
+  const catalog = { plugins: plugins.length ? [] : [entry({ id: 'acme.new' })] }
+  const text = (await place(storeFor(plugins, { noticed, catalog }), where)).text()
   expect(text.includes(NOTICE)).toBe(shown)
 })
 
@@ -406,4 +419,49 @@ it.each<[string, string, string[]]>([
   await shown.type('搜索插件', query)
   expect(shown.said().filter((name) => name === '印章' || name === '水印')).toEqual(rows)
   expect(shown.text().includes('没有找到插件')).toBe(rows.length === 0)
+})
+
+it('turning a plugin off says which of the project’s cards it stops, and 撤销 turns it on again', async () => {
+  const enabled = vi.spyOn(api, 'enablePlugin').mockResolvedValue(undefined as never)
+  const store = storeFor([plugin()], {
+    backend: {
+      backends: [{ id: 'stamp', name: '印章引擎', plugin: 'acme.stamp', ready: true, offers: {} }],
+      models: [{ id: 'stamp-xl', name: 'Stamp XL', backend: 'stamp', capabilities: [] }],
+    },
+  })
+  const recipe = {
+    ...defaultRecipe({ model: '', tier: '', width: 512, height: 512, count: 1 }, store.state.backend, '灯塔'),
+    model: 'stamp-xl',
+  }
+  const params = { name: '灯塔', recipe, results: [], current: 0, size: 320 }
+  store.set({ doc: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  const shown = await place(store, INSTALLED)
+  toasted.mockClear()
+  await shown.click('启用「印章」')
+  const [text, , undo] = toasted.mock.calls.at(-1) as [string, number, { label: string; run(): void }]
+  undo.run()
+  expect({ text, undo: undo.label, sent: enabled.mock.calls }).toEqual({
+    text: '已停用「印章」：1 张卡片暂不能生成',
+    undo: '撤销',
+    sent: [
+      ['acme.stamp', false],
+      ['acme.stamp', true],
+    ],
+  })
+})
+
+it.each([
+  [
+    'an engine not installed yet, though its plugin runs',
+    { library: { items: [{ kind: 'engine', state: 'available' }] } },
+    '提供 MOSS 本地引擎（未安装）',
+  ],
+  ['an engine that runs', { ready: true }, '提供 MOSS 本地引擎（可用）'],
+  ['a platform without a key', { cloud: true, missing: true }, '提供 MOSS 本地引擎（需密钥）'],
+])('a plugin providing %s says what it provides and how that stands, not that its process runs', async (_, patch, said) => {
+  const store = storeFor([plugin()], {
+    backend: { backends: [{ id: 'moss', name: 'MOSS 本地引擎', plugin: 'acme.stamp', offers: {}, ...patch }] },
+  })
+  const text = (await place(store, INSTALLED)).text()
+  expect({ said: text.includes(said), running: text.includes('运行中') }).toEqual({ said: true, running: false })
 })

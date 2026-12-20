@@ -1,5 +1,7 @@
-import type { PluginInfo, Session } from '@picreation/kernel/shared/api'
+import type { Contribution, PluginInfo, Session } from '@picreation/kernel/shared/api'
+import { APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
 import { ROLES } from '@picreation/kernel/shared/auth'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
 import { useEffect } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -348,4 +350,44 @@ it('a plugin’s page opened from 插件, which 引擎与平台’s 安装插件
   const listed = page.said().includes('返回')
   await page.click('返回')
   expect({ opened, listed, place: store.state.place }).toEqual({ opened: 'acme.stamp', listed: true, place: placeAt('engine') })
+})
+
+it('Ctrl+, in another place opens 设置, as it does on the canvas', async () => {
+  // What a key's target is typing in is asked of the page's elements, which the fake window has none of.
+  vi.stubGlobal('HTMLElement', class {})
+  const listening = vi.spyOn(window, 'addEventListener')
+  const store = ownPage()
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const binding = APP_KEYBINDINGS.find((b) => b.command === 'settings')!
+  const entries = [
+    { ...app, kind: 'commands', id: 'settings', data: { id: 'settings', title: '设置', effect: 'read' } },
+    { ...app, kind: 'keybindings', id: 'settings', data: binding },
+  ] as Contribution[]
+  store.set({
+    contributions: { ...store.state.contributions, entries },
+    place: { place: 'models', section: 'downloads' },
+    lastSection: { settings: 'network' },
+  })
+  const page = mount(
+    <Stage store={store} view={new View()}>
+      {null}
+    </Stage>,
+  )
+  await page.settle()
+  const key = listening.mock.calls.findLast(([type]) => type === 'keydown')![1] as (e: object) => void
+  const mod = navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true }
+  key({
+    key: ',',
+    code: 'Comma',
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    isComposing: false,
+    ...mod,
+    target: null,
+    preventDefault() {},
+  })
+  await page.settle()
+  expect(store.state.place).toEqual({ place: 'settings', section: 'network' })
 })

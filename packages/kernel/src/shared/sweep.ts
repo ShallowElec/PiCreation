@@ -149,8 +149,14 @@ export const modelWithTier = (kinds: readonly (AxisKind | null)[]): boolean => !
  * when the recipe no longer holds a value one of them names, as a LoRA taken out, or a 质量 no level has.
  */
 export function cellName(recipe: Recipe, gridAxes: readonly GridAxis[], catalog: Offering, names: Names): string | null {
+  const words = cellWords(recipe, gridAxes, catalog, names)
+  return words.includes(null) ? null : words.join(' ')
+}
+
+/** What a grid cell of `recipe` is on each of its axes in turn, as its name says it; null for one it no longer holds a value of. */
+export function cellWords(recipe: Recipe, gridAxes: readonly GridAxis[], catalog: Offering, names: Names): (string | null)[] {
   const withTier = modelWithTier(gridAxes.map((a) => a.kind))
-  const words = gridAxes.map((a) => {
+  return gridAxes.map((a) => {
     switch (a.kind) {
       case 'seed':
         return valueName({ kind: a.kind, values: recipe.seed === null ? [] : [recipe.seed] }, 0)
@@ -177,7 +183,6 @@ export function cellName(recipe: Recipe, gridAxes: readonly GridAxis[], catalog:
       }
     }
   })
-  return words.includes(null) ? null : words.join(' ')
 }
 
 /** `recipe` with the `i`th value of `axis`, its model's tiers looked up in `catalog`. */

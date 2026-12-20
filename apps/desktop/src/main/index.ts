@@ -573,7 +573,8 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   })
   try {
     if (to) {
-      await opened.loadURL(`${to.url}/`)
+      // The gateway passes `?joined` on to the project it opens, whose page says the device joined.
+      await opened.loadURL(`${to.url}/${servers.joined(to.id) ? '?joined' : ''}`)
       // There, its certificate is the one pinned again.
       servers.problems.delete(to.id)
     } else if (devServer) {

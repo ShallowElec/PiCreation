@@ -30,8 +30,12 @@ export const within = (path: string, folder: string): boolean =>
 
 const folderOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')))
 
-/** Uses `paths` where they are, saying `done` once the library lists what is in them. */
-const imported = (paths: string[], done: string) => api.importModels(paths).then(() => toast(done), failed)
+/**
+ * Uses `paths` where they are, saying how many models that brought in (`done`) once the library lists them: a folder
+ * with none new in it, as one chosen by mistake, says so rather than nothing.
+ */
+const imported = (paths: string[], done: (count: number) => string) =>
+  api.importModels(paths).then((count) => toast(count ? done(count) : '没有找到新的模型'), failed)
 
 /**
  * The app's model library (`state.models`), and the 模型库 searched whole. `importPaths` asks for the files or folders
@@ -42,12 +46,12 @@ export const models = {
   /** A page of the 模型库; a failure is the caller's to show, as the page it would fill shows it. */
   query: (search: Partial<ModelSearch>) => api.queryModels(search),
   /** Shares other tools' models folders where they are. */
-  import: (paths: string[]) => imported(paths, `已共用 ${paths.length} 个文件夹`),
+  import: (paths: string[]) => imported(paths, (count) => `共用了 ${count} 个模型`),
   importPaths: async (kind: 'file' | 'folder') => {
     const paths = await pickPaths(kind, kind === 'file' ? '导入模型文件' : '导入模型文件夹', true).catch(
       (error: unknown) => (failed(error), []),
     )
-    if (paths.length) await imported(paths, kind === 'file' ? `已导入 ${paths.length} 个模型文件` : `已导入 ${paths.length} 个文件夹`)
+    if (paths.length) await imported(paths, (count) => `导入了 ${count} 个模型`)
   },
   /**
    * Stops using a folder. Importing it again brings it back as it was, except a folder downloads went to before, which
@@ -125,11 +129,45 @@ export const models = {
   rescan: (tools = false) => api.rescanModels(tools).catch(failed),
 }
 
+/**
+ * The downloads cancelled whose notice still offers 撤销, which their rows show cancelled: cancelling deletes what came
+ * in so far, so it waits for the notice to go.
+ */
+const cancelling = new Set<string>()
+
 /** The download queue (`state.downloads`); each call takes a download's id and acts on all its files. */
 export const downloads = {
   pause: (id: string) => api.pauseDownload(id).catch(failed),
   resume: (id: string) => api.resumeDownload(id).catch(failed),
-  cancel: (id: string) => api.cancelDownload(id).catch(failed),
+  /** Withdraws a member's request for a download, or clears one declined: nothing came in, so nothing to take back. */
+  withdraw: (id: string) => api.cancelDownload(id).catch(failed),
+  /**
+   * Cancels download `id` at once, with 撤销: one the page may pause (`pausable`) stops now and goes on again on 撤销,
+   * and it is cancelled once the notice goes without 撤销. `shown` hears each change, for its row to show it.
+   */
+  cancel: (id: string, pausable: boolean, shown: () => void) => {
+    cancelling.add(id)
+    shown()
+    if (pausable) void api.pauseDownload(id).catch(failed)
+    toast('已取消下载', UNDO_MS, {
+      label: '撤销',
+      run: () => {
+        cancelling.delete(id)
+        shown()
+        if (pausable) void api.resumeDownload(id).catch(failed)
+      },
+      lapse: () =>
+        void api
+          .cancelDownload(id)
+          .catch(failed)
+          .finally(() => {
+            cancelling.delete(id)
+            shown()
+          }),
+    })
+  },
+  /** Whether download `id` is cancelled but for its notice's 撤销. */
+  cancelled: (id: string) => cancelling.has(id),
   first: (id: string) => api.downloadFirst(id).catch(failed),
   /** The library's disk; null, said in a toast, when it cannot be read. */
   disk: () => api.libraryDisk().catch((error: unknown) => (failed(error), null)),

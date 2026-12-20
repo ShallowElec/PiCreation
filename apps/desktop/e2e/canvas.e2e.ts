@@ -415,7 +415,7 @@ test('a line dropped on the 底图 port of a picture feeds it in to redraw, and 
     await source.locator('.card2d-out').hover()
     await window.mouse.down()
     await target.locator('[data-port-in="init"]').hover()
-    await expect(target.locator('.port2d.target .port2d-tag')).toHaveText('底图')
+    await expect(target.locator('.port2d.target .port2d-tag')).toHaveText('底图在原图上重绘')
     await window.mouse.up()
     // The new picture is still the one selected: its card says it changed, and the run key makes it again.
     await expect(target.locator('.card2d-tag.warn')).toHaveText('已改动')
@@ -510,7 +510,7 @@ test('an empty canvas that can make pictures offers 从这里开始, whose 新�
   try {
     const window = await app.firstWindow()
     const starters = window.getByRole('region', { name: '从这里开始' })
-    for (const name of [/^新建图片$/, /^新建视频/, /^新建提示词片段$/, /^导入图片…$/, /^添加节点/, /^打开示例项目$/])
+    for (const name of [/^新建图片$/, /^新建视频/, /^新建提示词片段$/, /^导入图片…$/, /^添加\s*A?$/, /^打开示例项目$/])
       await expect(starters.getByRole('button', { name })).toBeVisible()
     await starters.getByRole('button', { name: '新建图片', exact: true }).click()
     await expect(window.locator('.draft-card .card2d-field')).toBeFocused()
@@ -1033,7 +1033,7 @@ test("dragging a line's end to another socket changes what it does, and one undo
     await window.mouse.down()
     const control = (await target.locator('[data-port-in="control"]').boundingBox())!
     await window.mouse.move(control.x + control.width / 2, control.y + control.height / 2, { steps: 8 })
-    await expect(target.locator('.port2d.target .port2d-tag')).toHaveText('构图')
+    await expect(target.locator('.port2d.target .port2d-tag')).toHaveText('构图沿用构图')
     await window.mouse.up()
     await hoverWire(window, source, target)
     await expect(window.locator('.edge-chip')).toContainText('构图')

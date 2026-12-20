@@ -17,7 +17,7 @@ import { SecretInput, Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { IdleShutdown } from './MachineBilling'
-import { GpuChips, Problem } from './Machines'
+import { GpuChips, NO_KEYCHAIN, Problem } from './Machines'
 import { bytes, timeLeft, typedAmount } from './primitives'
 
 type Step = 'connect' | 'check' | 'install' | 'done'
@@ -354,7 +354,7 @@ function Connect({
           {scan ? (
             <span className="engine-chips">
               {scan.keys.map((k) => (
-                <Chip key={k.fingerprint}>
+                <Chip key={k.fingerprint} tip="和服务商页面上的指纹一致，才说明连上的是这台机器，而不是冒充它的">
                   <span>{k.type}</span>
                   <span className="ui-mono">{k.fingerprint}</span>
                 </Chip>
@@ -375,8 +375,16 @@ function Connect({
       <div className="add-keys">
         <span className="add-field-label">后续登录</span>
         <span className="engine-chips">
-          <Chip>ed25519 密钥</Chip>
-          {keychain ? <Chip tone="ok">已入钥匙串</Chip> : <Chip tone="warn">未入钥匙串</Chip>}
+          <Chip tip="PiCreation 自己的密钥，连接时装到这台机器上，之后登录不再需要密码">ed25519 密钥</Chip>
+          {keychain ? (
+            <Chip tone="ok" tip="密钥存在系统钥匙串里">
+              已入钥匙串
+            </Chip>
+          ) : (
+            <Chip tone="warn" tip={NO_KEYCHAIN}>
+              未入钥匙串
+            </Chip>
+          )}
         </span>
       </div>
       {open && (

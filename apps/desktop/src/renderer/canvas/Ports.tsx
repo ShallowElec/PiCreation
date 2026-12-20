@@ -14,15 +14,15 @@ import { EdgeChip } from './EdgeChip'
 import type { DropZones } from './ImageNode'
 import type { CardTiers } from './lod'
 import type { View } from './view'
-import { inputPort, portName, readInputs, type Wires } from './wires'
+import { inputPort, portName, portNote, readInputs, type Wires } from './wires'
 
-/** What a port is called, that a reference takes several, and that a snippet there joins the picture's prompt. */
+/** What a port is called, what the picture does with what comes in there, and that a reference takes several. */
 function PortTitle({ role }: { role: Socket }) {
   return (
     <>
       {portName[role]}
+      <small>{portNote[role]}</small>
       {role === 'reference' && <small>可接多张</small>}
-      {role === PROMPT && <small>加进提示词</small>}
     </>
   )
 }

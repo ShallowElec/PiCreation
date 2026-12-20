@@ -7,6 +7,8 @@ import { useSyncExternalStore } from 'react'
 export interface ToastAction {
   label: string
   run(): void
+  /** Runs once the toast goes without its action taken, its time up or closed: what the action would have kept from happening. */
+  lapse?(): void
 }
 
 export interface Toast {
@@ -30,6 +32,9 @@ let toasts: Toast[] = []
 let next = 1
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())
+
+/** What each toast's action holds back, done once the toast goes without it (`ToastAction.lapse`). */
+const lapses = new Map<number, () => void>()
 
 /** Each toast's time left: counting down from `since`, or stopped while the pointer is on it. */
 const clocks = new Map<number, { left: number; since: number; timer?: ReturnType<typeof setTimeout>; held: boolean }>()
@@ -57,6 +62,9 @@ export const dismiss = (id: number) => {
   clocks.delete(id)
   toasts = toasts.filter((t) => t.id !== id)
   emit()
+  const lapse = lapses.get(id)
+  lapses.delete(id)
+  lapse?.()
 }
 
 /** Keeps toast `id` until it is closed, as its detail is being read or it must not be missed. */
@@ -105,10 +113,12 @@ export function toast(text: string, ms = 3600, action?: ToastAction, detail?: st
   const once = action && {
     label: action.label,
     run: () => {
+      lapses.delete(id)
       dismiss(id)
       action.run()
     },
   }
+  if (action?.lapse) lapses.set(id, action.lapse)
   const shown: Toast = {
     id,
     text,

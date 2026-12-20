@@ -1,3 +1,4 @@
+import { ASK_OWNER, SIGNED_OUT, type SignedOutWhy } from '@picreation/kernel/shared/gateway'
 import type { ReactNode } from 'react'
 import { signOut } from '../shell'
 
@@ -50,33 +51,40 @@ export const ProjectClosed = ({ reason }: { reason: string }) => (
 )
 
 /**
- * The page once its device was signed out, as by removing it in 我的设备 or the owner removing it in 成员. A browser on
- * a server (`server`) pairs again at the gateway's join page, from a device of the person's still signed in; one on a
- * desktop's kernel signs in at the root, which asks for a pairing code. A desktop window on a server goes back to 本机
- * instead, forgetting the server as 移除 does: it sends the server's token, now revoked, with every request, so no
- * sign-in at the server would let it back, and kept in 服务器 the server would only show this again.
+ * The page once its device was signed out (`why`), as by removing it in 我的设备 or the owner removing it or disabling
+ * or deleting its person in 成员. A browser on a server (`server`) pairs again at the gateway's join page, from a device
+ * of the person's still signed in; with none left, or the account disabled or deleted, only the owner can let them back.
+ * One on a desktop's kernel signs in at the root, which asks for a pairing code. A desktop window on a server goes back
+ * to 本机 instead, forgetting the server as 移除 does: it sends the server's token, now revoked, with every request, so
+ * no sign-in at the server would let it back, and kept in 服务器 the server would only show this again.
  */
-export function SignedOut({ server }: { server: boolean }) {
+export function SignedOut({ server, why }: { server: boolean; why: SignedOutWhy }) {
   const leave = signOut
   if (leave)
     return (
-      <PageGone reason="此设备已被移除">
+      <PageGone reason={SIGNED_OUT[why]}>
         <button type="button" className="pill primary" onClick={() => void leave()}>
           回到本机
         </button>
       </PageGone>
     )
-  return server ? (
-    <PageGone reason="此设备已被移除">
+  if (!server)
+    return (
+      <PageGone reason="此设备已退出登录">
+        <a className="pill primary" href="/">
+          重新登录
+        </a>
+      </PageGone>
+    )
+  return why === 'removed' ? (
+    <PageGone reason={SIGNED_OUT.removed}>
       <a className="pill primary" href="/join">
         重新配对
       </a>
     </PageGone>
   ) : (
-    <PageGone reason="此设备已退出登录">
-      <a className="pill primary" href="/">
-        重新登录
-      </a>
+    <PageGone reason={SIGNED_OUT[why]}>
+      <p>{ASK_OWNER}</p>
     </PageGone>
   )
 }

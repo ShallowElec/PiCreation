@@ -1440,7 +1440,11 @@ body,
   line-height: 12px;
 }
 
-/* Its name, and why it would refuse, slide out to its left on hover and while a wire or file snaps to it. */
+/*
+ * Its name, what it does and why it would refuse slide out to its left on hover and while a wire or file snaps to it.
+ * Only read, it lets the pointer through: it lies over the end of the port's own line, which the pointer coming off the
+ * port would otherwise not reach while the tag stayed up for it.
+ */
 .port2d-tag {
   position: absolute;
   right: 30px;
@@ -1455,6 +1459,7 @@ body,
   font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
+  pointer-events: none;
 }
 
 .port2d:hover .port2d-tag,
@@ -2258,7 +2263,7 @@ body,
 .corner .unfold.shown {
   padding: 3px;
   border: 1px solid var(--sr-field);
-  border-radius: 999px;
+  border-radius: 17px;
   background: var(--sr-chrome);
   box-shadow: 0 8px 24px #000a;
 }
@@ -2361,6 +2366,10 @@ body,
   height: 28px;
 }
 
+.toolbar2d .icon-button.named {
+  width: auto;
+}
+
 /*
  * The inspector (canvas/Inspector.tsx): floating at the right edge over the canvas, as tall as what it holds. It slides
  * in from the edge when something is selected; the minimap and the zoom pill step left of it while it shows.
@@ -2454,6 +2463,23 @@ body,
 .inspector-name input.rename {
   width: 100%;
   font: inherit;
+}
+
+/* A name with 重命名 after it, which stays in sight as a long name gives way, cut short. */
+.renamable {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.renamable > .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.renamable > .card2d-icon {
+  flex: none;
 }
 
 /* ‹: the chevron turned to point at the edge it folds to. */

@@ -35,7 +35,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { Engine } from '../icons'
+import { Engine, Text } from '../icons'
 import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
@@ -398,14 +398,24 @@ export function OutputItems({ outputs, recipe, set, close }: Omit<ItemsProps, 'm
   ))
 }
 
-/** A name that a double-click turns into a field to rename it in, on a page that may edit; Enter keeps it, Esc does not. */
+/**
+ * A name that 重命名 beside it, or a double-click on it, turns into a field to rename it in, on a page that may edit;
+ * Enter keeps it, Esc does not.
+ */
 export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boolean; rename(name: string): void }) {
   const [renaming, setRenaming] = useState(false)
   if (!renaming)
-    return (
-      <span className="name" onDoubleClick={mayEdit ? () => setRenaming(true) : undefined} data-tip={mayEdit ? '双击改名' : undefined}>
-        {name}
+    return mayEdit ? (
+      <span className="renamable">
+        <span className="name" onDoubleClick={() => setRenaming(true)}>
+          {name}
+        </span>
+        <button className="card2d-icon" aria-label="重命名" data-tip="重命名" onClick={() => setRenaming(true)}>
+          <Text />
+        </button>
       </span>
+    ) : (
+      <span className="name">{name}</span>
     )
   return (
     <input

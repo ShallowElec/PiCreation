@@ -4,7 +4,17 @@
  * sections it declares, what it brings, the programs it runs, and its version.
  */
 import { useEffect, useState } from 'react'
-import type { CatalogPlugin, Contribution, PluginCatalogInfo, PluginInfo, PluginProcess, Plugins } from '@picreation/kernel/shared/api'
+import type {
+  BackendSummary,
+  CatalogPlugin,
+  Contribution,
+  EnvInfo,
+  PluginCatalogInfo,
+  PluginInfo,
+  PluginProcess,
+  Plugins,
+} from '@picreation/kernel/shared/api'
+import { engineState, platformState } from '@picreation/kernel/shared/standing'
 import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
@@ -19,6 +29,7 @@ import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
 import { SearchField, Switch, Tabs } from '../../ui/inputs'
 import { Chip, CountBadge, Stat, Status, type Tone } from '../../ui/labels'
+import { ENGINE_LOOK, PLATFORM_LOOK } from './Engine'
 import { CredentialRow, PluginSettingRow, useFieldMarks } from './pluginFields'
 import { bytes, Foot, Group, Row } from './primitives'
 import type { SectionDef } from './sections'
@@ -151,15 +162,59 @@ function UpdateRow({ store, plugin: p, update }: { store: Store; plugin: PluginI
   )
 }
 
-const enable = (p: PluginInfo, on: boolean) => void api.enablePlugin(p.id, on).catch(act.failed)
+/**
+ * Where a plugin that runs as it should stands in the words of what it gives the person: the engine or platform it
+ * provides on this machine and where that stands, as 引擎与平台 says it, such as 提供 MOSS 本地引擎（未安装）. That its
+ * process runs says nothing of that. None for a plugin that provides no one engine or platform here.
+ */
+function provided(p: PluginInfo, backends: readonly BackendSummary[], envs: readonly EnvInfo[]): { tone: Tone; text: string } | null {
+  if (p.repair || (p.state !== 'active' && p.state !== 'idle')) return null
+  const [b, ...more] = backends.filter((x) => x.plugin === p.id && x.machine === undefined)
+  if (!b || more.length) return null
+  const look = b.cloud
+    ? PLATFORM_LOOK[platformState(b)]
+    : ENGINE_LOOK[
+        engineState(
+          b,
+          envs.filter((e) => e.plugin === p.id),
+        )
+      ]
+  const name = b.ownName ?? b.name
+  return { tone: look.tone, text: `提供${/^[A-Za-z0-9]/.test(name) ? ' ' : ''}${name}（${look.label}）` }
+}
+
+/** Where plugin `p` stands, as its pill says it: what it provides and how that stands, else its own state. */
+function StatePill({ p, backends, envs }: { p: PluginInfo; backends: readonly BackendSummary[]; envs: readonly EnvInfo[] }) {
+  const gives = provided(p, backends, envs)
+  if (gives) return <Status tone={gives.tone}>{gives.text}</Status>
+  return <Status tone={p.repair ? 'danger' : STATE_TONE[p.state]}>{stateText(p)}</Status>
+}
+
+/**
+ * Nothing holds a plugin back from what the app can do, so the person reads it once, before turning one on: one installed
+ * and off, or one the catalog or the installs from a file would bring, which is on at once.
+ */
+function RiskNotice({ store }: { store: Store }) {
+  return (
+    <Group>
+      <Row label="第三方插件拥有和应用相同的权限，只安装信任的插件。">
+        <IconButton label="知道了" onClick={() => act.savePreferences(store, { pluginsNoticed: true })}>
+          <Close />
+        </IconButton>
+      </Row>
+    </Group>
+  )
+}
 
 /**
  * The 插件 place, at `where`: a plugin's page when it names a plugin or a section one declares, or the tabs, 已安装 and 插件目录, each with its count. `sections` are the place's, as the page's token may see them.
  */
 export function PluginsPlace({ store, where, sections }: { store: Store; where: Where; sections: readonly SectionDef[] }) {
   const info = useStore(store, (s) => s.plugins)
+  const noticed = useStore(store, (s) => s.preferences.pluginsNoticed)
   const read = useCatalog(info)
   const { updates, installable } = catalogRows(read.catalog ?? { plugins: [] })
+  const unread = !noticed && (info.allowsUnlisted || info.plugins.some((p) => !p.builtIn) || installable.some((e) => !e.blocked))
   if (!sections.some((s) => s.id === 'plugins')) return null
   const at = sections.find((s) => s.id === where.section)
   const wanted = info.plugins.find((p) => p.id === (where.plugin ?? at?.plugin))
@@ -186,6 +241,7 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
               { value: 'catalog', label: '插件目录', ...(read.catalog && { count: installable.length }) },
             ]}
           />
+          {unread && <RiskNotice store={store} />}
           {/* The tabs stay put while the one chosen comes in from below or above, by its place beside the other. */}
           <Slide view={tab} spot={(t) => ({ depth: 0, order: t === 'catalog' ? 1 : 0 })}>
             {(t) => (
@@ -228,16 +284,15 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
 const useBackToList = (onBack: () => void) => useBackTo('plugin-page', useStepIn(onBack))
 
 /**
- * 已安装: once a plugin not built in is on, the notice that it has the app's rights, until the person has read it; then
- * each plugin on this machine, a row each that opens its page, with its state and its switch; the
- * folders that look like plugins but cannot be read; and, for a kernel that allows it, installing from a folder or an
- * archive.
+ * 已安装: each plugin on this machine, a row each that opens its page, with its state and its switch; the folders that
+ * look like plugins but cannot be read; and, for a kernel that allows it, installing from a folder or an archive.
  */
 function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; updates: Map<string, CatalogPlugin> }) {
   const { plugins, problems, allowsUnlisted } = info
   const [query, setQuery] = useState('')
   const listed = plugins.filter((p) => matches(query, p.name, p.description, p.id))
-  const noticed = useStore(store, (s) => s.preferences.pluginsNoticed)
+  const backends = useStore(store, (s) => s.backend.backends)
+  const envs = useStore(store, (s) => s.envs)
   // A server's worker installs no plugin from a path of its own, only an archive sent from here.
   const onServer = useStore(store, (s) => s.serverState !== undefined)
   // A plugin's page goes back to its `from`, else to the list: a list a link opened is that `from`, which keeps its 返回.
@@ -249,16 +304,6 @@ function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; u
     void act.installPlugin(kind, onServer).then((name) => name && toast(`已安装「${name}」`), act.failed)
   return (
     <>
-      {/* Nothing holds a plugin back from what the app can do, so the person reads it once, as one is first turned on. */}
-      {!noticed && plugins.some((p) => !p.builtIn && p.enabled) && (
-        <Group>
-          <Row label="第三方插件拥有和应用相同的权限，只安装信任的插件。">
-            <IconButton label="知道了" onClick={() => act.savePreferences(store, { pluginsNoticed: true })}>
-              <Close />
-            </IconButton>
-          </Row>
-        </Group>
-      )}
       <SearchField label="搜索插件" placeholder="名称、说明、标识" value={query} onChange={setQuery} />
       <Group>
         <ul className="library">
@@ -278,9 +323,9 @@ function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; u
                 <span className="plugin-tags">
                   {update && <Chip tone="info">{`可更新到 v${update.version}`}</Chip>}
                   <PluginActions store={store} plugin={p} />
-                  <Status tone={p.repair ? 'danger' : STATE_TONE[p.state]}>{stateText(p)}</Status>
+                  <StatePill p={p} backends={backends} envs={envs} />
                 </span>
-                <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => enable(p, on)} />
+                <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => act.enablePlugin(store, p, on)} />
               </li>
             )
           })}
@@ -409,7 +454,7 @@ const BRINGS: [Kind, string, string?][] = [
   ['importers', '导入格式'],
   ['exporters', '导出格式'],
   ['toolFolders', '模型文件夹'],
-  ['nodeTypes', '画布节点'],
+  ['nodeTypes', '卡片类型'],
   ['commands', '命令'],
 ]
 
@@ -454,6 +499,7 @@ function PluginPage({
 }) {
   const entries = useStore(store, (s) => s.contributions.entries)
   const backend = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
   const mark = useFieldMarks(store, p.id)
   const kinds = brought(entries, backend, p.id)
   // A field a section drawn here shows is not shown again under 设置; a turned-off plugin's sections are not drawn.
@@ -472,7 +518,7 @@ function PluginPage({
         <div className="plugin-page-title">
           <h2>{p.name}</h2>
           <span className="plugin-tags">
-            <Status tone={p.repair ? 'danger' : STATE_TONE[p.state]}>{stateText(p)}</Status>
+            <StatePill p={p} backends={backend.backends} envs={envs} />
             {p.builtIn && <Chip tone="accent">内置</Chip>}
             {p.license && <Chip>{p.license}</Chip>}
           </span>
@@ -499,7 +545,7 @@ function PluginPage({
         </div>
         <span className="plugin-switch">
           启用
-          <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => enable(p, on)} />
+          <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => act.enablePlugin(store, p, on)} />
         </span>
       </header>
       {sections.map((s) => s.Component && <s.Component key={s.id} store={store} />)}

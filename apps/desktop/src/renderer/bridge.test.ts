@@ -86,7 +86,7 @@ async function dropped(status: number, said: object) {
     },
   )
   const states: string[] = []
-  bridge.onConnection((state) => states.push(state))
+  bridge.onConnection((state, why) => states.push(state === 'signedOut' ? `${state}:${why}` : state))
   await bridge.start()
   vi.useFakeTimers()
   down = true
@@ -97,7 +97,14 @@ async function dropped(status: number, said: object) {
 it.each([
   ['paused, and stops trying', 503, { error: '这个项目已暂停：重新打开页面', code: 'paused' }, ['offline', 'paused'], 1],
   ['lost, and tries again while the kernel starts', 503, STARTING, ['offline'], 2],
-  ['the device is signed out, and stops trying', 401, { error: '还没有登录', code: 'forbidden' }, ['offline', 'signedOut'], 1],
+  ['the device is signed out, and stops trying', 401, { error: '还没有登录', code: 'forbidden' }, ['offline', 'signedOut:removed'], 1],
+  [
+    'the device’s account is disabled, saying so, and stops trying',
+    401,
+    { error: '联系所有者重新邀请。', code: 'forbidden', signedOut: 'disabled' },
+    ['offline', 'signedOut:disabled'],
+    1,
+  ],
 ])('when the event stream drops and the server answers %s', async (_, status, said, heard, streams) => {
   const { opened, states } = await dropped(status, said)
   await vi.advanceTimersByTimeAsync(1000)

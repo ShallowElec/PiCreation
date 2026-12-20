@@ -765,6 +765,7 @@ export function IconButton({
   pressed,
   expanded,
   disabled,
+  name,
   onClick,
   ref,
   children,
@@ -778,6 +779,8 @@ export function IconButton({
   expanded?: boolean
   /** Greyed out, with `label` saying why. */
   disabled?: boolean
+  /** Shown beside the icon, for an action that starts a task, which a newcomer should find without hovering for it. */
+  name?: string
   onClick(event: MouseEvent<HTMLButtonElement>): void
   ref?: Ref<HTMLButtonElement>
   children: ReactNode
@@ -785,15 +788,16 @@ export function IconButton({
   return (
     <button
       ref={ref}
-      className={`icon-button${primary ? ' primary' : ''}${small ? ' small' : ''}${pressed || expanded ? ' on' : ''}`}
+      className={`icon-button${name ? ' named' : ''}${primary ? ' primary' : ''}${small ? ' small' : ''}${pressed || expanded ? ' on' : ''}`}
       aria-label={label}
-      data-tip={label}
+      data-tip={label === name ? undefined : label}
       aria-pressed={pressed}
       aria-expanded={expanded}
       disabled={disabled}
       onClick={onClick}
     >
       {children}
+      {name && <span className="button-name">{name}</span>}
     </button>
   )
 }

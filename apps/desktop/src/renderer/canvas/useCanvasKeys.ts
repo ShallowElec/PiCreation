@@ -9,6 +9,7 @@ import { openDelivery } from '../chrome/ExportCard'
 import { isPressable, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
+import { openPlace } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, type Store } from '../store'
 import { toast } from '../toast'
@@ -332,6 +333,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         const island = projects.islands.find((i) => i.project.dir === projects.selected)
         if (island) projects.open(island)
       },
+      settings: () => openPlace(store, 'settings'),
     },
     runCommand: act.runPluginCommand,
     // A tool merely in hand is part of the step chosen in the editor, not a level of its own: Escape leaves the editor.

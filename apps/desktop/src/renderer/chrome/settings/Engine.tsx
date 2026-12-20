@@ -5,7 +5,7 @@
  * log, which has no other home. Ready cards come first; each card that is not ready says what to do next. Adding a
  * machine takes the place's page over until it is done.
  */
-import { useEffect, useState, type ClipboardEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
@@ -44,7 +44,7 @@ export { engineState, platformState, type EngineState, type PlatformState }
 
 type Look = { tone: Tone; label: string; tip?: string }
 
-const ENGINE_LOOK: Record<EngineState, Look> = {
+export const ENGINE_LOOK: Record<EngineState, Look> = {
   ready: { tone: 'ok', label: '可用' },
   installing: { tone: 'info', label: '安装中' },
   absent: { tone: 'neutral', label: BLOCKED.uninstalled },
@@ -123,6 +123,14 @@ export function Engines({ store }: { store: Store }) {
   // A kernel on a server shows its one machine, the server, whatever the preference.
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)
+  // Back from adding a machine, done or not, the place is at 远程机器 again, where adding one began.
+  const [back, setBack] = useState(false)
+  const machines = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!back) return
+    machines.current?.scrollIntoView({ block: 'start' })
+    setBack(false)
+  }, [back])
   // A machine's backends show on its own card, not as this machine's engines. Of those not ready, the one the first-run
   // map starts with leads, and keeps its place while it installs: the recommended start's (`localStart`), as sd.cpp's
   // without an NVIDIA GPU. A start without a model gives way to a starter plan that fits, as on the map: the plan's
@@ -163,7 +171,16 @@ export function Engines({ store }: { store: Store }) {
   const personal = (b: BackendSummary) =>
     pluginOf(b)?.enabled === true && backend.backends.every((other) => other.plugin !== b.plugin || other.cloud)
   const finding = backend.starting && backend.backends.length === 0
-  if (remote && adding) return <AddMachine store={store} onDone={() => setAdding(false)} />
+  if (remote && adding)
+    return (
+      <AddMachine
+        store={store}
+        onDone={() => {
+          setAdding(false)
+          setBack(true)
+        }}
+      />
+    )
   return (
     <>
       {mayAdmin && (
@@ -193,7 +210,11 @@ export function Engines({ store }: { store: Store }) {
             <GpuPanel gpu={gpu} machine={here.name} />
             <OtherRuntimes store={store} />
           </section>
-          {remote && <RemoteMachines store={store} onAdd={() => setAdding(true)} />}
+          {remote && (
+            <div ref={machines}>
+              <RemoteMachines store={store} onAdd={() => setAdding(true)} />
+            </div>
+          )}
         </>
       )}
       {!mayAdmin && <ServerEngines store={store} />}

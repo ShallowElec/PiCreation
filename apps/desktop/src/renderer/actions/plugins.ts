@@ -1,13 +1,48 @@
 /**
  * Getting a plugin from the plugin catalog, for a card that stands in for it or for settings: whether the catalog offers
- * it, and installing or updating it from there; and having the agent repair a provider plugin an agent wrote.
+ * it, and installing or updating it from there; turning a plugin on or off; and having the agent repair a provider
+ * plugin an agent wrote.
  */
 import type { CatalogPlugin, PluginCatalogInfo, PluginInfo } from '@picreation/kernel/shared/api'
+import { placeOf, readImage } from '@picreation/kernel/shared/image'
 import { repairPrompt, type Failing } from '../agent/repair'
 import { api } from '../bridge'
-import type { Store } from '../store'
+import type { State, Store } from '../store'
 import { toast } from '../toast'
 import { failed, reason } from './commands'
+
+/** How long the notice of a plugin turned on or off offers 撤销. */
+const UNDO_MS = 8000
+
+/**
+ * What stops working while plugin `p` is off, as its notice says it: the open project's pictures that run on its engines
+ * or platforms, or those themselves when none does; nothing for a plugin that runs nothing.
+ */
+function lostWith(state: State, p: Pick<PluginInfo, 'id'>): string {
+  const own = state.backend.backends.filter((b) => b.plugin === p.id)
+  if (!own.length) return ''
+  const ids = new Set(own.map((b) => b.id))
+  const cards = Object.values(state.doc.nodes).filter((n) => {
+    const model = readImage(n)?.recipe?.model
+    const place = model && placeOf(state.backend, model)
+    return place !== undefined && ids.has(place)
+  }).length
+  if (cards) return `：${cards} 张卡片暂不能生成`
+  return own.every((b) => b.cloud) ? '：它的平台暂不可用' : '：它的引擎暂不可用'
+}
+
+/** Turns plugin `p` on or off, saying what that changes, with 撤销 to turn it back. */
+export function enablePlugin(store: Store, p: Pick<PluginInfo, 'id' | 'name'>, on: boolean): void {
+  const lost = on ? '' : lostWith(store.state, p)
+  void api.enablePlugin(p.id, on).then(
+    () =>
+      toast(`${on ? '已启用' : '已停用'}「${p.name}」${lost}`, UNDO_MS, {
+        label: '撤销',
+        run: () => void api.enablePlugin(p.id, !on).catch(failed),
+      }),
+    failed,
+  )
+}
 
 /** Whether the catalog can provide a missing plugin, and why not when it cannot. */
 export type CatalogOffer = { installable: true } | { installable: false; why: string }

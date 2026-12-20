@@ -5,6 +5,7 @@
  * While a place shows, only it takes the pointer and the keys; Escape goes back.
  */
 import { StarField } from '@picreation/starry'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
 import * as act from '../actions'
 import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { Camera } from '../canvas/camera'
@@ -16,11 +17,14 @@ import { groupsOf, useSections, type SectionDef } from '../chrome/settings/secti
 import { modifiedCount } from '../chrome/settings/settingsIndex'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { Back } from '../icons'
+import { isTyping } from '../keys'
+import { matchKey } from '../keymap'
 import { holdModal, ownsKeys, stayed } from '../modal'
 import { duration, motionOff } from '../motion'
+import { useKeymap } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Tabs } from '../ui/inputs'
-import { CANVAS, PLACE_NAMES, sectionsAt, TABBED, type Away, type Where } from './places'
+import { CANVAS, openPlace, PLACE_NAMES, sectionsAt, TABBED, type Away, type Where } from './places'
 import { skyShown } from './sky'
 import { Slide } from './Slide'
 import { PlaceBackContext, PlaceScrollContext, type PlaceScroll } from './stepIn'
@@ -119,13 +123,24 @@ export function Stage({ store, view, children }: { store: Store; view: View; chi
   if (away && shown !== where) setShown(where)
   if (!away && shown && !ms) setShown(null)
 
+  const keymap = useKeymap(store)
+  const keys = useRef(keymap)
+  useLayoutEffect(() => {
+    keys.current = keymap
+  })
   useEffect(() => {
     if (!away) return
     const release = holdModal('place')
     // Last, as the event bubbles out: an open menu or a field in the place that takes Escape for itself has it first,
     // and so do the file browser opened from a place and a question, which hold the keys over it.
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && ownsKeys('place')) store.set({ place: store.state.place.from ?? CANVAS })
+      if (!ownsKeys('place')) return
+      if (e.key === 'Escape') return store.set({ place: store.state.place.from ?? CANVAS })
+      // The canvas's keys wait while a place shows, all but the one that opens 设置, which works from any place too.
+      const binding = isTyping(e.target) ? undefined : matchKey(e, { canvas: true }, keys.current)
+      if (binding?.plugin !== APP || binding.command !== 'settings' || store.state.place.place === 'settings') return
+      e.preventDefault()
+      openPlace(store, 'settings')
     }
     window.addEventListener('keydown', key)
     return () => {

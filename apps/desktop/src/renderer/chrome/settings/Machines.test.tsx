@@ -8,9 +8,10 @@ import { Engines } from './Engine'
 import { machineLook, NextTry, Problem } from './Machines'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
-// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// React checks the window for a focused iframe on each commit, 添加机器 listens to it for Escape, and `act` warns unless
+// told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -280,4 +281,14 @@ it.each<[string, number, string | undefined]>([
   const shown = mount(<Problem text={text} />)
   await shown.fire('pointerover', 'machine-problem', {}, { scrollHeight, clientHeight: 20 })
   expect(shown.tagged('p')[0]?.['data-tip']).toBe(tip)
+})
+
+it('cancelling adding a machine comes back at 远程机器, where adding one began, not at the top of the place', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
+  const { shown } = place()
+  await shown.settle()
+  await shown.click('添加机器ssh')
+  const before = shown.scrolled().length
+  await shown.click('取消')
+  expect([before, shown.scrolled().map((s) => s.times)]).toEqual([0, [1]])
 })

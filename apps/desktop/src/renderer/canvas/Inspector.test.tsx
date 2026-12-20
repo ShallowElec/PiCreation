@@ -999,9 +999,10 @@ const textChosen = () => {
   })
 }
 
-it('a text chosen in a picture’s focus view has its own name in the inspector, which a double-click renames', () => {
+it('a text chosen in a picture’s focus view has its own name in the inspector, which 重命名 beside it turns into a field', async () => {
   const page = mount(textChosen())
-  expect(page.tagged('span').filter((a) => a['data-tip'] === '双击改名')).toHaveLength(1)
+  await page.click('重命名')
+  expect(page.tagged('input').filter((a) => a.class === 'rename')).toHaveLength(1)
 })
 
 it('a text chosen in a picture’s focus view is cut from the picture by 断开 in the inspector', async () => {
@@ -2015,7 +2016,7 @@ it('a sweep’s time counts each cell at the picture’s 数量, and says it is 
   expect(page.text()).toContain('至少 10 秒')
 })
 
-it('参数网格’s 纵轴 menu greys the kind the 横轴 has, and says why', async () => {
+it('参数网格’s 纵轴 menu greys the kind the 横轴 has, saying it is used there', async () => {
   const recipe = made()
   const page = mount(
     <SweepFields store={storeWith([picture('n1', recipe)])} id="n1" recipe={recipe} backend={backend} roles={[]} create={none} />,
@@ -2024,7 +2025,10 @@ it('参数网格’s 纵轴 menu greys the kind the 横轴 has, and says why', a
   await page.click('无')
   // The menu's options only: 生成网格 waits too, for the 横轴's values.
   const options = page.tagged('button').filter((b) => b.role === 'menuitemradio')
-  expect(options.flatMap((b) => (b['aria-disabled'] ? [b['data-tip']] : []))).toEqual(['不支持：横轴已是 CFG'])
+  expect({ greyed: options.filter((b) => b['aria-disabled']).length, said: page.text().includes('CFG已用于横轴') }).toEqual({
+    greyed: 1,
+    said: true,
+  })
 })
 
 it('参数网格 on a platform’s model offers only what the model takes, 种子 first, so no CFG grid of the same paid run', async () => {

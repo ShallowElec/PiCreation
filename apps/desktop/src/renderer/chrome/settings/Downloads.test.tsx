@@ -5,6 +5,7 @@ import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/ker
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
+import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { CANVAS } from '../../places/places'
 import { Store } from '../../store'
@@ -19,6 +20,9 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+
+const toasted = vi.hoisted(() => vi.fn())
+vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: toasted }))
 
 const part = (state: DownloadStage, rest: Partial<DownloadPart> = {}): DownloadPart => ({
   id: rest.name ?? 'flux.safetensors',
@@ -119,19 +123,35 @@ it.each([
   expect(html.replace(/<[^>]+>/g, '')).toContain(says)
 })
 
-it.each([
-  ['running', '继续下载', ['暂停', '取消']],
-  ['paused', '保留', ['继续', '取消']],
-] as const)(
-  'asks before cancelling a %s download with two buttons that say what each does, and goes back to the row on %s',
-  async (state, keep, row) => {
-    const page = mount(<DownloadRow g={download(state, { source: 'hf-mirror' })} />)
-    await page.click('取消')
-    expect(page.said()).toEqual(['取消下载', keep])
-    await page.click(keep)
-    expect(page.said()).toEqual(row)
-  },
-)
+/** The calls the kernel was sent for download `d`, by name, once the row's 取消 was pressed and then its notice did `then`. */
+async function cancelled(state: DownloadStage, then: 'undo' | 'lapse') {
+  const sent: string[] = []
+  for (const name of ['pauseDownload', 'resumeDownload', 'cancelDownload'] as const)
+    vi.spyOn(api, name).mockImplementation((id: string) => (sent.push(`${name} ${id}`), Promise.resolve()))
+  toasted.mockClear()
+  const page = mount(<DownloadRow g={download(state, { source: 'hf-mirror' })} />)
+  await page.click('取消')
+  const row = { said: page.said(), status: page.text().includes('已取消') }
+  const [text, , action] = toasted.mock.calls.at(-1) as [string, number, { label: string; run(): void; lapse(): void }]
+  if (then === 'undo') action.run()
+  else action.lapse()
+  await page.settle()
+  return { row, notice: `${text} ${action.label}`, sent, after: page.said() }
+}
+
+it.each<[string, DownloadStage, 'undo' | 'lapse', string[], string[]]>([
+  [
+    'stops a running download at once, and 撤销 sets it going again',
+    'running',
+    'undo',
+    ['pauseDownload d', 'resumeDownload d'],
+    ['暂停', '取消'],
+  ],
+  ['cancels it for good once the notice goes without 撤销', 'running', 'lapse', ['pauseDownload d', 'cancelDownload d'], ['暂停', '取消']],
+  ['leaves a paused download as it was on 撤销, as nothing set it going', 'paused', 'undo', [], ['继续', '取消']],
+])('cancelling a download at once %s', async (_, state, then, sent, after) => {
+  expect(await cancelled(state, then)).toEqual({ row: { said: [], status: true }, notice: '已取消下载 撤销', sent, after })
+})
 
 /** The 下载 tab with nothing downloading. */
 function emptyQueue() {
@@ -200,15 +220,14 @@ it('on a server, shows a member the server’s downloads with how far each is an
   expect(page.said()).toEqual([])
 })
 
-it('shows a member their own approved download as the owner sees it, with no 请求者, and cancels it', async () => {
-  const cancel = vi.spyOn(act.downloads, 'cancel').mockResolvedValue(undefined)
+it('shows a member their own approved download as the owner sees it, with no 请求者, and cancels it, which they may not pause', async () => {
+  const cancel = vi.spyOn(act.downloads, 'cancel').mockReturnValue(undefined)
   const mine = { account: 'm', bytesPerSecond: 5.6e7, etaSeconds: 130, source: 'hf-mirror' }
   const page = onServer({ downloads: [{ id: 'r1', name: 'flux', size: 4e9, received: 1e9, state: 'running', account: '小林', mine }] })
   expect(['2 分 10 秒', '56 MB/s', 'hf-mirror'].map((word) => page.text().includes(word))).toEqual([true, true, true])
   expect(page.text()).not.toContain('请求者')
   await page.click('取消')
-  await page.click('取消下载')
-  expect(cancel).toHaveBeenCalledWith('r1')
+  expect(cancel).toHaveBeenCalledWith('r1', false, expect.any(Function))
 })
 
 it('tells a member the owner cancelled their download, rather than dropping its row', () => {
@@ -242,11 +261,11 @@ it.each([
   ['withdraws a request still waiting', undefined, '撤回请求'],
   ['clears a declined request', 1, '清除'],
 ])('on a server, a member %s of theirs', async (_, declinedAt, button) => {
-  const cancel = vi.spyOn(act.downloads, 'cancel').mockResolvedValue(undefined)
+  const withdraw = vi.spyOn(act.downloads, 'withdraw').mockResolvedValue(undefined)
   const request = { id: 'q1', account: { id: 'm', name: '小林' }, name: 'flux', at: 0, pickle: false }
   const page = onServer({ requests: [{ ...request, ...(declinedAt === undefined ? {} : { declinedAt }) }] })
   await page.click(button)
-  expect(cancel).toHaveBeenCalledWith('q1')
+  expect(withdraw).toHaveBeenCalledWith('q1')
 })
 
 it.each([

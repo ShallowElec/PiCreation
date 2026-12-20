@@ -93,12 +93,13 @@ async function nextJoin(url: string, cookie: string): Promise<() => Promise<stri
   }
 }
 
-test("a browser joins a server with its invite's form and lands on its person's home, signed in", async ({ browser }) => {
+test("a browser joins a server named on its invite's form and lands on its person's home, signed in", async ({ browser }) => {
   const server = await startServer()
   try {
     const context = await browser.newContext()
     const page = await context.newPage()
     await page.goto(server.link)
+    await expect(page.getByRole('heading', { name: '加入「测试服务器」' })).toBeVisible()
     await typeCode(page, server.code, '书房的电脑', '加入')
     await expect(page).toHaveURL(HOME)
     await expectSignedIn(page)

@@ -820,14 +820,15 @@ it('a member of a server sees its models with what changes the library greyed in
   const shown = mount(<Models store={store} />)
   await shown.settle()
   await shown.click('选择 FLUX.1 dev')
-  const owners = ['导入模型文件', '重新扫描模型文件夹', '重新读取资料', '移动到文件夹', '删除']
+  const owners = ['导入文件夹', '导入模型文件', '重新扫描模型文件夹', '重新读取资料', '移动到文件夹', '删除']
   const greyed = shown.tagged('button').filter((b) => owners.includes(b['aria-label'] ?? ''))
   expect(greyed.map((b) => [b['aria-label'], b['aria-disabled'], b['data-tip']])).toEqual(
     owners.map((label) => [label, 'true', '仅所有者：模型库由服务器所有者管理']),
   )
   await shown.click('删除')
   expect([shown.said().includes('确认删除'), imported.mock.calls.length, removed.mock.calls.length]).toEqual([false, 0, 0])
-  expect(shown.said()).not.toContain('导入文件夹')
+  // The toolbar's, greyed; the grid's last cell, which imports, is not offered at all.
+  expect(shown.said().filter((said) => said.includes('导入文件夹'))).toEqual(['导入文件夹'])
 })
 
 it('a member of a server stars a model for themselves, as stars are each person’s', async () => {

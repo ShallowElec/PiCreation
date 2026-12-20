@@ -38,6 +38,7 @@ function page({
     spent: spent ? [{ amount: spent, currency: 'CNY' }] : [],
     preferences: { remoteMachines: false, budget: budget === null ? null : { amount: budget, currency: 'CNY' } },
     principal: { scopes },
+    contributions: { entries: [] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
@@ -113,6 +114,15 @@ it('opens 共享给成员 from the menu of the owner’s project on a server', a
   await shown.click('项目菜单')
   await shown.click('共享给成员')
   expect(store.state.place).toEqual({ place: 'settings', section: 'sharing', from: CANVAS })
+})
+
+it('opens 设置 from the project’s menu, where it was left last', async () => {
+  const store = page()
+  store.set({ lastSection: { settings: 'keys' } })
+  const shown = mount(<ProjectCluster store={store} back={null} />)
+  await shown.click('项目菜单')
+  await shown.click('设置')
+  expect(store.state.place).toEqual({ place: 'settings', section: 'keys' })
 })
 
 it('renames the project in place from its name', async () => {

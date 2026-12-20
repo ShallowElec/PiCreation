@@ -85,6 +85,14 @@ describe('ModelLibrary', () => {
     expect(await readdir(join(dir, 'data'))).toEqual(['library.json'])
   })
 
+  it('answers how many models an import brought in, none for a folder imported again', async () => {
+    await safetensors(join(dir, 'mine/loras/film.safetensors'), LORA)
+    await safetensors(join(dir, 'mine/loras/grain.safetensors'), LORA)
+    await writeFile(join(dir, 'mine/notes.txt'), 'not a model')
+    const library = await open()
+    expect([await library.import([join(dir, 'mine')]), await library.import([join(dir, 'mine')])]).toEqual([2, 0])
+  })
+
   it('lists a model file that is a link, as every file of the Hugging Face cache is, with the size it leads to', async () => {
     const blob = await safetensors(join(dir, 'hub/models--a--film/blobs/0f3a'), LORA)
     const link = join(dir, 'hub/models--a--film/snapshots/1/film.safetensors')

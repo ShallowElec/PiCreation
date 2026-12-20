@@ -129,7 +129,7 @@ export function security(admin: Admin, window: () => BrowserWindow | null, appIm
     const [next] = parseArgs(SETTINGS, [{ enabled: now.enabled, host: now.host, port: now.port, tls: now.tls, ...change }])
     if (widens(now, next)) {
       const detail = [
-        `将在${where(next)}上提供访问${next.tls ? '（HTTPS）' : ''}。其他设备需要输入在这里生成的配对码才能进入。`,
+        `将在${where(next)}上提供访问${next.tls ? '（HTTPS）' : ''}。你自己的其他设备输入在这里生成的配对码才能进入，用的是你的账号和密钥。`,
         ...(next.tls ? [] : ['连接未加密，同一网络中的其他人可能看到传输的内容。可以添加证书，或通过 Tailscale 访问。']),
       ].join('\n\n')
       if (!(await confirm('允许其他设备访问 PiCreation？', detail, now.enabled ? '更改' : '开启'))) return now

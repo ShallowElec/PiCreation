@@ -33,6 +33,17 @@ describe('devices', () => {
     expect(devices.verify(away, '10.0.0.3')).toBeNull()
   })
 
+  it.each<[string, (token: string) => string]>([
+    ['a device signed out, after the gateway starts again', (token) => token],
+    ['no one, for a token whose secret is not the one given', (token) => `${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`],
+  ])('places the token of %s', async (named, held) => {
+    const { device, token } = await devices.add('a', '手机', 'browser', '10.0.0.2')
+    await devices.revoke(device.id)
+    const again = new Devices(join(dir, 'devices.json'), () => undefined)
+    await again.load()
+    expect(again.whose(held(token))).toBe(named.startsWith('no one') ? undefined : 'a')
+  })
+
   it('refuses a device beyond the limit of an account, and not of another', async () => {
     for (let i = 0; i < DEVICE_LIMIT; i++) await devices.add('a', `设备 ${i}`, 'browser', '10.0.0.2')
     await expect(devices.add('a', '又一台', 'browser', '10.0.0.2')).rejects.toThrow('设备已达 20 台：先移除一台')

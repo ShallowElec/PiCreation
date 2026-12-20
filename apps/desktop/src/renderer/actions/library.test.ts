@@ -67,7 +67,7 @@ it.each<[string, string, boolean, string, boolean]>([
   ['the app downloaded, whose file is always deleted', '/data/models/a.safetensors', false, '已删除 1 个模型', false],
 ])('removing a model %s says what was done, with 撤销 only while no file was deleted', async (_, path, files, said, undoable) => {
   vi.spyOn(api, 'removeModels').mockResolvedValue(undefined)
-  const bring = vi.spyOn(api, 'importModels').mockResolvedValue(undefined)
+  const bring = vi.spyOn(api, 'importModels').mockResolvedValue(1)
   await models.remove([model('sha256:a', path)], files, '/data/models')
   const { text, action } = told()
   expect({ text, undoable: !!action }).toEqual({ text: said, undoable })
@@ -85,7 +85,7 @@ it.each([
   ],
 ])('removing %s', async (_, folder, undoable) => {
   vi.spyOn(api, 'forgetModels').mockResolvedValue(undefined)
-  const bring = vi.spyOn(api, 'importModels').mockResolvedValue(undefined)
+  const bring = vi.spyOn(api, 'importModels').mockResolvedValue(1)
   await models.forget(folder)
   const { text, action } = told()
   expect({ text, undoable: !!action }).toEqual({ text: '已移除文件夹', undoable })

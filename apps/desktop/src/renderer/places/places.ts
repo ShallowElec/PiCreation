@@ -82,9 +82,14 @@ export function jump(store: Store, to: Where): void {
 }
 
 /** Opening `place` again, as its icon does: at the section it showed last, or its first. */
-export const reopen = (place: Away, last: Partial<Record<Away, string>>): Where => {
+const reopen = (place: Away, last: Partial<Record<Away, string>>): Where => {
   const section = last[place]
   return section === undefined ? { place } : { place, section }
+}
+
+/** Opens `place` as its icon in ✦ does; the 模型库's tab is saved too, so the first visit after a restart opens where the last one left it. */
+export function openPlace(store: Store, place: Away): void {
+  store.set({ place: reopen(place, { models: store.state.preferences.modelsTab, ...store.state.lastSection }) })
 }
 
 /** The sections `where` holds, in their order, and the one it shows; none for the canvas or a place left empty. */

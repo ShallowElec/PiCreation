@@ -13,7 +13,8 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import * as act from '../actions'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import * as icon from '../icons'
-import { jump, placeAt } from '../places/places'
+import { jump, openPlace, placeAt } from '../places/places'
+import { useKeyOf } from '../registry'
 import { holds, useProjectSpent, useStore, type Store } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -58,6 +59,7 @@ export function ProjectCluster({
   const [menu, setMenu] = useState(false)
   const close = useCallback(() => setMenu(false), [])
   const listed = { dir: project.dir, name: project.name, open: true }
+  const keyOf = useKeyOf(store)
   const rename = (name: string) => {
     setRenaming(false)
     if (name && name !== project.name) void act.projects.rename(store, listed, name).catch(act.failed)
@@ -141,6 +143,16 @@ export function ProjectCluster({
             </Unavailable>
           )}
           <Reveal path={project.dir} link="item" />
+          <hr />
+          <Item
+            hint={keyOf('settings')}
+            onClick={() => {
+              close()
+              openPlace(store, 'settings')
+            }}
+          >
+            设置
+          </Item>
         </Flyout>
       )}
     </div>

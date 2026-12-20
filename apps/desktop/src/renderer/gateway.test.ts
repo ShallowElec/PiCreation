@@ -16,8 +16,9 @@ import { useToasts, type toast, type Toast } from './toast'
  */
 const stream = vi.hoisted(() => {
   // A page in a browser, which has no shell; the page's modules read the window at import. React checks it for a
-  // focused iframe on each commit, and `act` warns unless told it runs in a test.
+  // focused iframe on each commit, and `act` warns unless told it runs in a test. The gateway marks a page with a cookie.
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('document', { cookie: '' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const listeners = new Map<string, ((event: { data: string }) => void)[]>()
   vi.stubGlobal(
@@ -116,6 +117,13 @@ it('says an agent token made on another device of the person’s, with 查看 le
   expect(text).toBe('新令牌已创建：「Claude Code」，来自「书房的电脑」；不是本人创建的请撤销')
   action?.run()
   expect(store.state.place).toEqual({ ...placeAt('external-agents'), from: CANVAS })
+})
+
+it('says once that the device joined the server, as the gateway marks the first page it opens', async () => {
+  document.cookie = 'picreation-joined=1'
+  await page()
+  await page()
+  expect(toasted.mock.calls.filter(([text]) => text === '已加入「机房」')).toHaveLength(1)
 })
 
 it('keeps saying an agent token was made on another device until the person closes it', async () => {

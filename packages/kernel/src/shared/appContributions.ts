@@ -194,6 +194,8 @@ export const APP_KEYBINDINGS = [
   bind('reviewExport', ['Mod+E'], 'review'),
   bind('library', ['Shift+P'], 'canvas || library'),
   bind('openIsland', ['Enter'], 'library'),
+  // As in most apps; a place takes the canvas's keys, so Stage.tsx opens 设置 by this chord from the others.
+  bind('settings', ['Mod+,'], 'canvas || depth || library'),
 ] satisfies NonNullable<Contributes['keybindings']>
 
 /** The app's commands that keys run. */

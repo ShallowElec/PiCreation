@@ -1,4 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -192,5 +193,27 @@ it.each([
   expect({ cancelled: cancel.mock.calls.length, left: exitEdit.mock.calls.length }).toEqual(first)
   escape()
   expect({ cancelled: cancel.mock.calls.length, left: exitEdit.mock.calls.length }).toEqual({ ...first, left: first.left + 1 })
+  page.show(null)
+})
+
+it('Ctrl+, opens 设置 at the section it showed last, as its icon in ✦ does', () => {
+  // What a key's target is typing in is asked of the page's elements, which the fake window has none of.
+  vi.stubGlobal('HTMLElement', class {})
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  store.set({ lastSection: { settings: 'network' } })
+  const keys = {
+    ...keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0]),
+    keymap: APP_KEYBINDINGS.filter((b) => b.command === 'settings').map((b) => ({ ...b, plugin: APP, label: '设置' })),
+    context: { canvas: true, selection: true },
+  } as unknown as CanvasKeys
+  function Keys() {
+    useCanvasKeys(keys, { current: null })
+    return null
+  }
+  const page = mount(createElement(Keys))
+  const mod = navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true }
+  const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, ...mod }
+  window.dispatchEvent(Object.assign(new Event('keydown'), { key: ',', code: 'Comma', ...modifiers }))
+  expect(store.state.place).toEqual({ place: 'settings', section: 'network' })
   page.show(null)
 })

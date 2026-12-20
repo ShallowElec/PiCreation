@@ -5,6 +5,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { codePage, escape, sendPage } from '../codePage'
+import { JOINED_COOKIE, SIGNED_OUT, type SignedOutWhy } from '../shared/gateway'
 import { PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { LAPSE_MS } from './devices'
 
@@ -19,6 +20,9 @@ export const deviceCookie = (name: string, token: string, secure: boolean): stri
 export const joinCookie = (name: string, value: string, secure: boolean): string =>
   `${name}=${value}; HttpOnly;${secure ? ' Secure;' : ''} SameSite=Strict; Path=/join; Max-Age=${value ? 600 : 0}`
 
+/** Marks the page a device just signed in goes to (`JOINED_COOKIE`), for a minute at most, which its script reads. */
+export const joinedCookie = (secure: boolean): string => `${JOINED_COOKIE}=1;${secure ? ' Secure;' : ''} SameSite=Lax; Path=/; Max-Age=60`
+
 /** The value of cookie `name` that `req` sent, if any. */
 export const cookieOf = (header: string | undefined, name: string): string | undefined =>
   header
@@ -26,22 +30,26 @@ export const cookieOf = (header: string | undefined, name: string): string | und
     .find((c) => c.startsWith(`${name}=`))
     ?.slice(name.length + 1)
 
-/** An invite for `person`: its code in six boxes and a name for the device; it posts to its own address. */
+/**
+ * An invite for `person` to the server named `server`: its code in six boxes and a name for the device; it posts to its
+ * own address.
+ */
 export function invitePage(
   res: ServerResponse,
   {
     status = 200,
+    server,
     person,
     expiresAt,
     device,
     problem,
-  }: { status?: number; person: string; expiresAt: number; device: string; problem?: string },
+  }: { status?: number; server: string; person: string; expiresAt: number; device: string; problem?: string },
 ): void {
   const hours = Math.max(1, Math.ceil((expiresAt - Date.now()) / 3_600_000))
   codePage(res, {
     status,
-    title: '加入 PiCreation 服务器',
-    heading: '加入 PiCreation 服务器',
+    title: `加入「${server}」`,
+    heading: `加入「${server}」`,
     text: `这是给 ${escape(person)} 的邀请，${hours} 小时后失效。输入邀请里的 6 位邀请码。`,
     device,
     button: '加入',
@@ -109,8 +117,9 @@ export const json = (res: ServerResponse, status: number, value: unknown) =>
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(value))
 
 /**
- * Turns a request away: a person in a browser reads why on a page headed `title`, with `link` as a way on, and a
- * program gets `{ error, code }`.
+ * Turns a request away: a person in a browser reads why on a page, with `link` as a way on, and a program gets
+ * `{ error, code }`. A device the server signed out (`signedOut`) is told why, which heads the page and which a
+ * program's answer carries for the app to say the same.
  */
 export function turnAway(
   req: IncomingMessage,
@@ -118,10 +127,14 @@ export function turnAway(
   code: ErrorCode | 'unauthorized' | 'busy' | typeof PAUSED_CODE,
   text: string,
   link?: { href: string; text: string },
-  title?: string,
+  signedOut?: SignedOutWhy,
 ): void {
   const status = code === 'unauthorized' ? 401 : code === 'busy' ? 429 : code === PAUSED_CODE ? 503 : STATUS[code]
   if (req.headers.accept?.includes('text/html'))
-    return noticePage(res, status, title ?? (status === 401 ? '需要邀请' : '无法继续'), text, link)
-  json(res, status, { error: text, code: code === 'unauthorized' ? 'forbidden' : code === 'busy' ? 'refused' : code })
+    return noticePage(res, status, signedOut ? SIGNED_OUT[signedOut] : status === 401 ? '需要邀请' : '无法继续', text, link)
+  json(res, status, {
+    error: text,
+    code: code === 'unauthorized' ? 'forbidden' : code === 'busy' ? 'refused' : code,
+    ...(signedOut && { signedOut }),
+  })
 }
