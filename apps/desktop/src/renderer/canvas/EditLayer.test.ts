@@ -375,7 +375,7 @@ async function timeline(
   )
   await page.settle(() => vi.advanceTimersByTime(1000))
   vi.useRealTimers()
-  return page
+  return Object.assign(page, { store })
 }
 
 /** Picture `p` with a crop step `c` it has not run yet, whose check is `check`, as the kernel answers it. */
@@ -405,6 +405,20 @@ it.each([
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   await timeline([check], [], 'a')
   expect(run.mock.calls).toEqual(runs)
+})
+
+it('a step set so it needs an engine runs not by itself on the check of how it was set before, nor on its own', async () => {
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const page = await timeline([{ id: 'a', costs: [] }], [], 'a')
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 'a', costs: [], runs: [{ model: 'm', backend: 'b' }] }])
+  const p = page.store.state.doc.nodes.p!
+  const params = p.params as ImageParams
+  const steps = params.steps.map((s) => ({ ...s, settings: { model: 'm' } }))
+  await page.settle(() => page.store.set({ doc: { ...page.store.state.doc, nodes: { p: { ...p, params: { ...params, steps } } } } }))
+  await page.settle(() => vi.advanceTimersByTime(1000))
+  vi.useRealTimers()
+  expect(run.mock.calls).toEqual([['p', 'a']])
 })
 
 /** The state each step's card on the timeline says, and whether in the error colour. */

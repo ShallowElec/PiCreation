@@ -841,7 +841,7 @@ function Timeline({
   const inHand = useStore(store, (s) => s.tool === 'edit')
   const same = useStore(store, (s) => remakesSame(s.doc, id))
   const behind = useStore(store, (s) => isStale(freshness(s.doc, id)))
-  const { checks, problem } = useStepChecks(store, id, p, kinds)
+  const { checks, problem, checked } = useStepChecks(store, id, p, kinds)
   const { base, links } = frames(p)
   const stale = staleSteps(links)
   const busy = isBusy(run)
@@ -858,7 +858,8 @@ function Timeline({
   const still = base && stillOf(base)
   const { offered, unable } = addable(p, kinds, backend)
 
-  useLiveStep(id, links, chosen, chosen && checks.get(chosen.step.id), run)
+  // Only by a check of the step as it is set now: as it was set before, it may have cost nothing where it now does.
+  useLiveStep(id, links, chosen, checked ? chosen && checks.get(chosen.step.id) : undefined, run)
 
   const add = (c: Contribution<'editSteps'>) => {
     const created = newStep(c)

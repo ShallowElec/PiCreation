@@ -19,6 +19,8 @@ const MIDDLE = 4
 export function NavHint({ store, rootRef }: { store: Store; rootRef: RefObject<HTMLElement | null> }) {
   const noticed = useStore(store, (s) => s.preferences.navNoticed)
   const wheel = useStore(store, (s) => s.preferences.wheel)
+  // The notice of a lost or paused link to the kernel has the top's middle then, and what it says matters more.
+  const away = useStore(store, (s) => !s.online || s.paused)
   useEffect(() => {
     const root = rootRef.current
     if (noticed || !root) return
@@ -40,7 +42,7 @@ export function NavHint({ store, rootRef }: { store: Store; rootRef: RefObject<H
       root.removeEventListener('pointermove', drag)
     }
   }, [noticed, rootRef, store])
-  if (noticed) return null
+  if (noticed || away) return null
   const zooms = wheel === 'zoom'
   return (
     <p className="nav-hint cluster">

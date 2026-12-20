@@ -31,7 +31,7 @@ function canvas(wheel: 'zoom' | 'pan' = 'zoom') {
       </div>
     )
   }
-  return { page: mount(<Canvas />), saved }
+  return { page: mount(<Canvas />), saved, store }
 }
 
 it.each([
@@ -63,6 +63,16 @@ it.each([
   await page.settle()
   await page.fire(type, 'canvas', init, own)
   expect({ shown: page.text() !== '', saved: saved.mock.calls.length }).toEqual({ shown: true, saved: 0 })
+})
+
+it.each([
+  ['lost', { online: false }],
+  ['paused', { paused: true }],
+])('the hint makes way for the notice of a link to the kernel %s, which is shown where it is', async (_, link) => {
+  const { page, store } = canvas()
+  store.set(link)
+  await page.settle()
+  expect(page.text()).toBe('')
 })
 
 it('the hint sets the wheel to pan from where it says what the wheel does, and is gone', async () => {
