@@ -121,6 +121,8 @@ class FakeNode {
   focus = () => {
     keyboard.focused = this
   }
+  // Nor is any text selected: a field that selects what it holds as it gets the keys, as a slider's value does, does not.
+  select = () => undefined
   getContext = () => new Proxy({}, { get: () => () => undefined })
   toBlob(done: (blob: Blob) => void) {
     done(new Blob([], { type: 'image/png' }))

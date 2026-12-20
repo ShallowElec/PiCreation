@@ -329,6 +329,50 @@ it.each([
   expect({ sent: commit.mock.calls, kept }).toEqual({ sent: [[sent]], kept: true })
 })
 
+/** Turns the wheel over the slider value read out as `name`, as `turns` say; counts the turns kept from scrolling the panel. */
+async function turnWheel(page: ReturnType<typeof mount>, name: string, turns: { deltaY: number; deltaMode: number }[]) {
+  let held = 0
+  for (const turn of turns) await page.fire('wheel', name, { ...turn, preventDefault: () => held++ })
+  return held
+}
+
+const swipe = Array.from({ length: 30 }, () => ({ deltaY: -10, deltaMode: 0 }))
+const notches = (deltaY: number, deltaMode: number, n = 3) => Array.from({ length: n }, () => ({ deltaY, deltaMode }))
+
+it.each([
+  ['a trackpad’s swipe, in many small turns', swipe],
+  ['a mouse wheel’s notches, in px', notches(-100, 0)],
+  ['a mouse wheel’s notches, in lines', notches(-3, 1)],
+])('a slider’s value moves at once by how far the wheel turns, and is sent once the wheel rests: %s', async (_, turns) => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(createElement(Slider, { name: '步数', value: 20, min: 1, max: 60, step: 1, onCommit: commit }))
+  await page.fire('focusin', '步数数值')
+  await turnWheel(page, '步数数值', turns)
+  const turning = { shown: page.valueOf('步数数值'), sent: commit.mock.calls.length }
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ turning, sent: commit.mock.calls }).toEqual({ turning: { shown: '23', sent: 0 }, sent: [[23]] })
+})
+
+it('a slider’s value turned past its end comes back as soon as the wheel turns back', async () => {
+  const page = mount(createElement(Slider, { name: '步数', value: 58, min: 1, max: 60, step: 1, onCommit: vi.fn() }))
+  await page.fire('focusin', '步数数值')
+  await turnWheel(page, '步数数值', [...notches(-100, 0, 5), { deltaY: 100, deltaMode: 0 }])
+  expect(page.valueOf('步数数值')).toBe('59')
+})
+
+it('once Enter has sent a slider’s value, the wheel over it scrolls the panel until the value is clicked', async () => {
+  const page = mount(createElement(Slider, { name: '步数', value: 20, min: 1, max: 60, step: 1, onCommit: vi.fn() }))
+  await page.fire('focusin', '步数数值')
+  await page.type('步数数值', '28')
+  await page.press('步数数值', 'Enter')
+  const sent = { held: await turnWheel(page, '步数数值', notches(-100, 0, 1)), shown: page.valueOf('步数数值') }
+  await page.fire('pointerdown', '步数数值')
+  const clicked = { held: await turnWheel(page, '步数数值', notches(-100, 0, 1)), shown: page.valueOf('步数数值') }
+  expect({ sent, clicked }).toEqual({ sent: { held: 0, shown: '28' }, clicked: { held: 1, shown: '29' } })
+})
+
 it.each([
   ['↑', 'ArrowUp', 1032],
   ['↓', 'ArrowDown', 1016],

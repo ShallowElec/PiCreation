@@ -152,6 +152,7 @@ export function Slider({
         format={format}
         scale={scale}
         name={name && `${name}数值`}
+        onDraft={setDraft}
         onCommit={(v) => {
           setDraft(v)
           if (v !== value) onCommit(v)
@@ -162,10 +163,21 @@ export function Slider({
 }
 
 /**
+ * How far the wheel turns, in px, to move a slider's value a step: a mouse wheel's notch, which Chromium gives as 100 px
+ * on Windows and 120 on Linux. A trackpad's swipe comes as many small turns, which move it by their length together.
+ */
+const WHEEL_STEP_PX = 100
+
+/** How long the wheel rests, in ms, before the value it turned to is sent: one turn is one change and one undo step. */
+const WHEEL_REST_MS = 200
+
+/**
  * A slider's value as a field: a click selects it to type over; Enter sends it and keeps the field, so the key never
- * reaches the canvas, where it would open the focus view; leaving it sends it too, and Escape takes it back. ↑ and ↓,
- * or the wheel while it has the keys, move it a step. What is typed is read as `format` shows it, its unit or sign
- * left off or not, and kept within `min`–`max`, on the slider's steps.
+ * reaches the canvas, where it would open the focus view; leaving it sends it too, and Escape takes it back. ↑ and ↓
+ * move it a step. So does the wheel, by how far it turns, from when the field gets the keys until Enter sends a value,
+ * and again once it is clicked: a pointer left on it after typing a value scrolls the panel, as it would elsewhere. A
+ * turn shows as it goes (`onDraft`) and is sent once the wheel rests. What is typed is read as `format` shows it, its
+ * unit or sign left off or not, and kept within `min`–`max`, on the slider's steps.
  */
 function SliderValue({
   value,
@@ -175,6 +187,7 @@ function SliderValue({
   format,
   scale,
   name,
+  onDraft,
   onCommit,
 }: {
   value: number
@@ -184,35 +197,74 @@ function SliderValue({
   format: (v: number) => string
   scale: number
   name: string | undefined
+  /** Shows the value the wheel has turned to, before it is sent. */
+  onDraft: (v: number) => void
   onCommit: (v: number) => void
 }) {
   // What is typed, while it is being typed; the value otherwise.
   const [typed, setTyped] = useState<string | null>(null)
   const ref = useRef<HTMLInputElement>(null)
+  // Whether the wheel moves the value: on from when the field gets the keys, `sent` once Enter has sent a value, and on
+  // again with a click on the field.
+  const wheels = useRef<'off' | 'on' | 'sent'>('off')
+  // The wheel's turn going on: the value it began at, how far it has turned in px, the value that comes to, and the
+  // wait for the wheel to rest.
+  const turn = useRef<{ from: number; travel: number; to: number; rest: ReturnType<typeof setTimeout> } | null>(null)
   const decimals = String(step).split('.')[1]?.length ?? 0
   const kept = (v: number) => Number(Math.min(max, Math.max(min, min + Math.round((v - min) / step) * step)).toFixed(decimals))
+  /** Ends the wheel's turn, when one goes on, by sending the value it turned to. */
+  const rest = () => {
+    const t = turn.current
+    if (!t) return
+    clearTimeout(t.rest)
+    turn.current = null
+    onCommit(t.to)
+  }
   const send = () => {
+    rest()
     const n = typed === null ? NaN : Number.parseFloat(typed.replace(/[^\d.+-]/g, ''))
     setTyped(null)
     if (Number.isFinite(n)) onCommit(kept(n / scale))
   }
   const nudge = (by: number) => {
+    const from = turn.current?.to ?? value
+    rest()
     setTyped(null)
-    onCommit(kept(value + by * step))
+    onCommit(kept(from + by * step))
   }
-  const latest = useRef(nudge)
-  latest.current = nudge
+  const wheel = (deltaY: number, deltaMode: number) => {
+    const t = turn.current
+    const from = t?.from ?? value
+    // In px (DOM_DELTA_PIXEL); a turn counted in lines or pages, as Firefox counts a mouse wheel's, is a notch each.
+    const by = deltaMode === 0 ? -deltaY : -Math.sign(deltaY) * WHEEL_STEP_PX
+    // Turned past either end it goes no further, so turning back moves the value at once.
+    const [down, up] = [Math.round((min - from) / step), Math.round((max - from) / step)]
+    const travel = Math.min(up * WHEEL_STEP_PX, Math.max(down * WHEEL_STEP_PX, (t?.travel ?? 0) + by))
+    // Whole steps, past the float error that many small turns add up to.
+    const steps = Math.trunc(travel / WHEEL_STEP_PX + Math.sign(travel) * 1e-9)
+    const to = steps === 0 ? from : kept(from + steps * step)
+    if (t) clearTimeout(t.rest)
+    turn.current = { from, travel, to, rest: setTimeout(() => latest.current.rest(), WHEEL_REST_MS) }
+    setTyped(null)
+    onDraft(to)
+  }
+  const latest = useRef({ wheel, rest })
+  latest.current = { wheel, rest }
   // By hand, as React's wheel listener is passive and the panel would scroll as well.
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const wheel = (e: WheelEvent) => {
-      if (el.ownerDocument.activeElement !== el) return
+    const listen = (e: WheelEvent) => {
+      if (wheels.current !== 'on' || e.deltaY === 0) return
       e.preventDefault()
-      latest.current(e.deltaY < 0 ? 1 : -1)
+      latest.current.wheel(e.deltaY, e.deltaMode)
     }
-    el.addEventListener('wheel', wheel, { passive: false })
-    return () => el.removeEventListener('wheel', wheel)
+    el.addEventListener('wheel', listen, { passive: false })
+    return () => {
+      el.removeEventListener('wheel', listen)
+      // The field goes before the wheel rests, as its panel closes: the value it turned to is sent all the same.
+      latest.current.rest()
+    }
   }, [])
   return (
     <input
@@ -221,13 +273,23 @@ function SliderValue({
       inputMode="decimal"
       aria-label={name}
       value={typed ?? format(value)}
-      onFocus={(e) => e.currentTarget.select()}
+      onFocus={(e) => {
+        wheels.current = 'on'
+        e.currentTarget.select()
+      }}
+      onPointerDown={() => {
+        if (wheels.current === 'sent') wheels.current = 'on'
+      }}
       onChange={(e) => setTyped(e.target.value)}
-      onBlur={send}
+      onBlur={() => {
+        wheels.current = 'off'
+        send()
+      }}
       onKeyDown={(e) => {
         if (isEnter(e)) {
           e.preventDefault()
           send()
+          wheels.current = 'sent'
         } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
           e.preventDefault()
           nudge(e.key === 'ArrowUp' ? 1 : -1)
