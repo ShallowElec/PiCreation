@@ -54,7 +54,7 @@ const CATEGORIES: readonly [Category | 'all', string][] = [
 export const SECTIONS = {
   top: '',
   recent: '最近',
-  nodes: '节点',
+  nodes: '卡片',
   models: '模型',
   steps: '编辑步骤',
   commands: '命令',

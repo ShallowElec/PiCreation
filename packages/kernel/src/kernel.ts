@@ -1269,7 +1269,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       }
     : undefined
   const serverCancel = clientOf
-    ? async (id: string, principal: Principal | undefined) => {
+    ? async (call: 'cancelDownload' | 'cancelSoonDownload' | 'undoCancelSoonDownload', id: string, principal: Principal | undefined) => {
         // Checked here as well as by the worker, which knows only this kernel's accounts: a project shared with several
         // people is one kernel, and one person's download is not another's to cancel.
         const account = accountOf(principal)
@@ -1278,7 +1278,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
           view?.requests.some((r) => r.id === id && r.account.id === account) ||
           view?.downloads.some((d) => d.id === id && d.mine?.account === account)
         if (!theirs) throw new KernelError('not-found', '没有这个下载')
-        await machines.machine(SERVER_MACHINE).downloadCall('cancelDownload', id)
+        await machines.machine(SERVER_MACHINE).downloadCall(call, id)
       }
     : undefined
   const parts: KernelParts = {

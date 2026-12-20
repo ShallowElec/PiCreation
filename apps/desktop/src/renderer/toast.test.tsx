@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount } from './fakeDom'
-import { hold, toast, useToasts, type Toast } from './toast'
+import { dismiss, hold, toast, useToasts, type Toast } from './toast'
 
 // React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
@@ -90,4 +90,17 @@ it.each([
   const { page, seen } = showing()
   await page.settle(() => toast('管理员更新了插件，重新进入后生效', ms))
   expect(!!seen.toasts[0]?.closable).toBe(closable)
+})
+
+it.each<[string, (id: number, undo: () => void) => void, string[]]>([
+  ['its time runs out', () => vi.advanceTimersByTime(8000), ['lapse']],
+  ['it is closed', (id) => dismiss(id), ['lapse']],
+  ['its action is taken, and not after', (_, undo) => (undo(), vi.advanceTimersByTime(8000)), ['run']],
+])('what a toast’s action holds back is done once when %s', async (_, then, done) => {
+  const { page, seen } = showing()
+  const heard: string[] = []
+  await page.settle(() => toast('已取消下载', 8000, { label: '撤销', run: () => heard.push('run'), lapse: () => heard.push('lapse') }))
+  const [shown] = seen.toasts
+  await page.settle(() => then(shown!.id, () => shown!.action!.run()))
+  expect(heard).toEqual(done)
 })

@@ -31,7 +31,7 @@ import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { stayed } from '../modal'
-import { CANVAS, jump, PLACE_NAMES, placeAt, reopen, type Away } from '../places/places'
+import { CANVAS, jump, openPlace, PLACE_NAMES, placeAt, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
 import { EditTools } from './EditTools'
@@ -67,6 +67,8 @@ const TOOLS = [
 interface RowItem {
   key: string
   label: string
+  /** Shown under the icon while the row is open: a place's name, which `label` may follow with its state. */
+  name?: string
   icon: ReactNode
   /** None for an item that only tells something, in its label. */
   onClick?(e: MouseEvent<HTMLButtonElement>): void
@@ -147,8 +149,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const place = useStore(store, (s) => s.place.place)
   const away = place !== 'canvas'
   const go = (section: string) => store.set({ place: placeAt(section) })
-  // The 模型库's tab is saved too, so the first visit after a restart opens where the last one left it.
-  const again = (to: Away) => store.set({ place: reopen(to, { models: store.state.preferences.modelsTab, ...store.state.lastSection }) })
+  const again = (to: Away) => openPlace(store, to)
   const close = () => setPanel(null)
   // A panel or the agent's line is about the canvas, which a place slides out of view and the library flies away from:
   // the line there would go on changing a project no longer in sight.
@@ -283,6 +284,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     // While anything downloads or failed to, the library opens at its downloads, which its mark counts.
     models: {
       label: `${PLACE_NAMES.models}${downloading ? `：${downloading} 项下载中` : stalled ? '：有下载失败' : ''}`,
+      name: PLACE_NAMES.models,
       icon: <icon.Models />,
       onClick: () => (downloading || stalled ? go('downloads') : again('models')),
       on: place === 'models',
@@ -296,6 +298,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         : newLogs
           ? `${PLACE_NAMES.engines}：${unseenLogs} 个新错误`
           : PLACE_NAMES.engines,
+      name: PLACE_NAMES.engines,
       icon: <icon.Engine />,
       onClick: () => (newLogs ? store.set({ place: ENGINE_LOGS }) : again('engines')),
       on: place === 'engines',
@@ -303,6 +306,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     },
     plugins: {
       label: repair ? `${PLACE_NAMES.plugins}：有插件需要处理` : PLACE_NAMES.plugins,
+      name: PLACE_NAMES.plugins,
       icon: <icon.Plugin />,
       onClick: () => again('plugins'),
       on: place === 'plugins',
@@ -313,11 +317,18 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       icon: <icon.People />,
       mark: String(present.length),
     },
-    settings: { label: PLACE_NAMES.settings, icon: <icon.Settings />, onClick: () => again('settings'), on: place === 'settings' },
+    settings: {
+      label: PLACE_NAMES.settings,
+      name: PLACE_NAMES.settings,
+      icon: <icon.Settings />,
+      onClick: () => again('settings'),
+      on: place === 'settings',
+    },
     // A server's owner's alone, whose people, queue and machine are its gateway's and its worker's.
     ...(onServer && {
       members: {
         label: waiting ? `${PLACE_NAMES.members}：${waiting} 个请求等待批准` : PLACE_NAMES.members,
+        name: PLACE_NAMES.members,
         icon: <icon.People />,
         onClick: () => again('members'),
         on: place === 'members',
@@ -328,6 +339,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     ...((servers || backToLocal) && {
       servers: {
         label: serverTrouble ? `${PLACE_NAMES.servers}：无法连接上次的服务器` : PLACE_NAMES.servers,
+        name: PLACE_NAMES.servers,
         icon: <icon.Machine />,
         onClick: () => store.set({ place: { place: 'servers' } }),
         on: place === 'servers',
@@ -353,6 +365,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     row.unshift({
       key: 'update',
       label: `${updates.rollback ? '重启并回退到' : '重启并更新到'} ${updates.version}`,
+      name: updates.rollback ? '回退' : '更新',
       icon: <icon.Again />,
       onClick: () => void shell?.installUpdate().catch(act.failed),
       mark: '新',
@@ -371,10 +384,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const rowButton = (item: RowItem, i: number, shown = unfolded) => (
     <button
       key={item.key}
-      className={`icon-button${item.on ? ' on' : ''}`}
+      className={`icon-button${item.name ? ' named' : ''}${item.on ? ' on' : ''}`}
       style={{ '--i': i } as CSSProperties}
       aria-label={item.label}
-      data-tip={item.label}
+      data-tip={item.label === item.name ? undefined : item.label}
       aria-expanded={item.on}
       disabled={item.disabled}
       tabIndex={shown ? undefined : -1}
@@ -386,6 +399,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       }}
     >
       {item.icon}
+      {item.name && <span className="button-name">{item.name}</span>}
       {item.mark && <span className={item.bad ? 'mark bad' : 'mark'}>{item.mark}</span>}
       {item.busy && <span className="mark busy" />}
     </button>

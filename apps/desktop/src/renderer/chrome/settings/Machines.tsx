@@ -167,6 +167,9 @@ export const REMOTE_MACHINES = 'machines'
 /** 添加机器's page, which a place that leads to adding a machine opens at once (`Where.setting`). */
 export const ADD_MACHINE = 'add-machine'
 
+/** Why the app's SSH key is not in the system keychain, wherever a chip says so. */
+export const NO_KEYCHAIN = '系统钥匙串不可用，密钥存于数据文件夹'
+
 export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }) {
   const server = useStore(store, (s) => s.serverState)
   // The heading already says 服务器: the card is named as the server's owner named it, as its join page is.
@@ -352,7 +355,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
         {m.cap && <Chip>上限 {'hours' in m.cap ? `${m.cap.hours} 小时` : money(m.cap)}</Chip>}
         <BillingChips m={m} />
         {keyProtection === 'vault' && (
-          <span className="machine-tip" data-tip="系统钥匙串不可用，密钥存于数据文件夹">
+          <span className="machine-tip" data-tip={NO_KEYCHAIN}>
             <Chip tone="warn">未入钥匙串</Chip>
           </span>
         )}

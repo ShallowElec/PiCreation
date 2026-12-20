@@ -85,7 +85,7 @@ export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow)
         }}
       >
         <icon.Plus />
-        添加节点
+        添加
         <kbd>{keyOf('add')}</kbd>
       </button>
       <p className="starter-hint">或者双击任意处、把图片拖进来、粘贴进来</p>

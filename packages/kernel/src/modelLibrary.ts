@@ -384,8 +384,13 @@ export class ModelLibrary {
     await this.#hashing
   }
 
-  /** Uses files or folders where they are; a folder is looked through now and on every start. Nothing is copied. */
-  async import(paths: string[], tool?: string): Promise<void> {
+  /**
+   * Uses files or folders where they are; a folder is looked through now and on every start. Nothing is copied. Answers
+   * how many models it brought in: those it lists from them now and did not before.
+   */
+  async import(paths: string[], tool?: string): Promise<number> {
+    const from = (s: Seen) => paths.some((path) => inside(s.path, path))
+    const before = new Set(this.#seen.filter(from).map((s) => s.path))
     for (const path of paths) {
       if (!isAbsolute(path)) throw new Error('导入的位置要用完整路径')
       if (!(await stat(path).catch(() => null))) throw new Error(`找不到 ${path}`)
@@ -397,6 +402,7 @@ export class ModelLibrary {
     }
     await this.#save()
     await this.rescan()
+    return this.#seen.filter((s) => from(s) && !before.has(s.path)).length
   }
 
   /** Stops using an imported folder or file; nothing is deleted. */

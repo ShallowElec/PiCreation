@@ -8,7 +8,7 @@ import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from '
 import * as act from '../actions'
 import { api } from '../bridge'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { blockedTip } from '../ui/labels'
 import type { Rect } from './camera'
 import type { NodeTypeView } from './nodeTypes'
@@ -117,7 +117,10 @@ function PluginOffer({ store, plugin }: { store: Store; plugin: string }) {
 export function CatalogInstall({ store, plugin }: { store: Store; plugin: string }) {
   const installing = useStore(store, (s) => s.installing.has(plugin))
   const plugins = useStore(store, (s) => s.plugins)
+  const mayInstall = useStore(store, (s) => !('principal' in s) || holds(s, 'admin'))
+  const needsRiskNotice = useStore(store, () => act.needsPluginRiskNotice(store))
   const [offer, setOffer] = useState<act.CatalogOffer | null>(null)
+  const [confirming, setConfirming] = useState(false)
   useEffect(() => {
     let current = true
     void act.catalogOffer(plugin).then((found) => current && setOffer(found))
@@ -125,11 +128,26 @@ export function CatalogInstall({ store, plugin }: { store: Store; plugin: string
       current = false
     }
   }, [plugin, plugins])
-  if (installing) return <span className="quiet">正在安装…</span>
+  if (!mayInstall || installing) return installing ? <span className="quiet">正在安装…</span> : null
   if (!offer) return null
   if (!offer.installable) return <span className="quiet">{offer.why}</span>
+  if (confirming)
+    return (
+      <span className="missing-plugin-risk">
+        第三方插件拥有和应用相同的权限，只安装信任的插件。
+        <button
+          className="link"
+          onClick={() => {
+            act.savePreferences(store, { pluginsNoticed: true })
+            void act.installFromCatalog(store, plugin)
+          }}
+        >
+          知道了并安装
+        </button>
+      </span>
+    )
   return (
-    <button className="link" onClick={() => void act.installFromCatalog(store, plugin)}>
+    <button className="link" onClick={() => (needsRiskNotice ? setConfirming(true) : void act.installFromCatalog(store, plugin))}>
       安装
     </button>
   )

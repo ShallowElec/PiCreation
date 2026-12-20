@@ -11,13 +11,13 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Check, Engine as EngineIcon, Folder, Globe, Terminal } from '../../icons'
-import { useBackTo, useStepIn } from '../../places/stepIn'
+import { useBackTo } from '../../places/stepIn'
 import { useStore, type State, type Store } from '../../store'
 import { SecretInput, Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { IdleShutdown } from './MachineBilling'
-import { GpuChips, Problem } from './Machines'
+import { GpuChips, NO_KEYCHAIN, Problem } from './Machines'
 import { bytes, timeLeft, typedAmount } from './primitives'
 
 type Step = 'connect' | 'check' | 'install' | 'done'
@@ -41,15 +41,8 @@ type InstallOptions = Parameters<typeof api.machineInstall>[1]
 /** The parts of an install as the kernel last told each. */
 type InstallSteps = Partial<Record<MachineInstallStep['step'], MachineInstallStep>>
 
-/**
- * `linked`: opened by a link to the place (`ADD_MACHINE`), not from the cards' tile, which the place scrolls to its top
- * itself; leaving it shows the cards where `onDone` puts the place, as they were never left anywhere to go back to.
- */
-export function AddMachine({ store, onDone, linked = false }: { store: Store; onDone(): void; linked?: boolean }) {
-  // Back to the cards where they were left, the tile that opened this page in sight. Opened from 引擎与平台's own state
-  // and not by `where`, so the place does not scroll to this page's top unless told.
-  const stepped = useStepIn(onDone, { fromTop: !linked })
-  const done = linked ? onDone : stepped
+/** `onDone` leaves it, done or not; 引擎与平台, which shows it in place of its cards, says where the place shows then. */
+export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) {
   const keyProtection = useStore(store, (s) => s.machines?.keyProtection)
   const [step, setStep] = useState<Step>('connect')
   const { name, command } = useStore(store, (s) => s.machineDraft)
@@ -66,7 +59,7 @@ export function AddMachine({ store, onDone, linked = false }: { store: Store; on
   // Leaving while the install runs asks first: it goes on in the kernel, but its progress and any failure show only here.
   const [leaving, setLeaving] = useState(false)
   const busy = step === 'install' && installError === null
-  const leave = () => (busy ? setLeaving(true) : done())
+  const leave = () => (busy ? setLeaving(true) : onDone())
   useBackTo('add-machine', leave)
   // Heard from the start, as the first part may be told before the install's card is drawn.
   const draft = scan?.draft
@@ -103,7 +96,7 @@ export function AddMachine({ store, onDone, linked = false }: { store: Store; on
       {leaving && busy && (
         <div className="machine-remove">
           <p>安装还没完成。离开后它在后台继续，完成后机器出现在远程机器里，但这里不再显示进度和出错原因。</p>
-          <button className="pill danger" onClick={done}>
+          <button className="pill danger" onClick={onDone}>
             离开
           </button>
           <button className="pill" onClick={() => setLeaving(false)}>
@@ -129,7 +122,7 @@ export function AddMachine({ store, onDone, linked = false }: { store: Store; on
           keychain={keyProtection === 'keychain'}
           onCancel={() => {
             discard()
-            done()
+            onDone()
           }}
           onTrusted={(found) => {
             setProbe(found)
@@ -157,7 +150,7 @@ export function AddMachine({ store, onDone, linked = false }: { store: Store; on
             error={installError}
             onRetry={() => install(scan.draft, installing)}
             onBack={() => setStep('check')}
-            onDone={done}
+            onDone={onDone}
           />
         ) : (
           <Later n={3} title="安装" text="在这台机器上下载 Node、上传远程程序并启动，之后就能在上面生成图片。" />
@@ -359,7 +352,7 @@ function Connect({
           {scan ? (
             <span className="engine-chips">
               {scan.keys.map((k) => (
-                <Chip key={k.fingerprint}>
+                <Chip key={k.fingerprint} tip="和服务商页面上的指纹一致，才说明连上的是这台机器，而不是冒充它的">
                   <span>{k.type}</span>
                   <span className="ui-mono">{k.fingerprint}</span>
                 </Chip>
@@ -380,8 +373,16 @@ function Connect({
       <div className="add-keys">
         <span className="add-field-label">后续登录</span>
         <span className="engine-chips">
-          <Chip>ed25519 密钥</Chip>
-          {keychain ? <Chip tone="ok">已入钥匙串</Chip> : <Chip tone="warn">未入钥匙串</Chip>}
+          <Chip tip="PiCreation 自己的密钥，连接时装到这台机器上，之后登录不再需要密码">ed25519 密钥</Chip>
+          {keychain ? (
+            <Chip tone="ok" tip="密钥存在系统钥匙串里">
+              已入钥匙串
+            </Chip>
+          ) : (
+            <Chip tone="warn" tip={NO_KEYCHAIN}>
+              未入钥匙串
+            </Chip>
+          )}
         </span>
       </div>
       {open && (

@@ -12,6 +12,7 @@ import { reason } from '../../actions/commands'
 import { gateway } from '../../gateway'
 import { IconButton } from '../../icons'
 import { useStore, type Store } from '../../store'
+import { toast } from '../../toast'
 import { Switch } from '../../ui/inputs'
 import { Meter } from '../../ui/meters'
 import { AmountField } from '../settings/MachineBilling'
@@ -22,6 +23,8 @@ import { onWorker } from './worker'
 const CURRENCY = 'CNY'
 const STEP = 5
 const MOST_MINUTES = 240
+/** How long the notice of a changed rate offers 撤销. */
+const UNDO_MS = 8000
 
 /** The worker's settings shown here: the GPU rate, and whether members' downloads and dropped workflows skip approval. */
 interface Worker {
@@ -43,9 +46,18 @@ export function ServerSection({ store }: { store: Store }) {
     )
   }, [store])
   const told = (change: Partial<Worker>) => setWorker((shown) => (typeof shown === 'object' && shown ? { ...shown, ...change } : shown))
-  const setRate = (amount: number | null) => {
+  /** Saves the GPU rate, which a field saves as it is left, so a notice says it did, with 撤销 back to the one before. */
+  const setRate = (amount: number | null, undone = false) => {
+    const before = typeof worker === 'object' && worker ? worker.rate : null
     const rate = amount === null ? null : { amount, currency: CURRENCY }
-    void onWorker('setGpuRate', rate).then(() => told({ rate }), act.failed)
+    void onWorker('setGpuRate', rate).then(() => {
+      told({ rate })
+      if (undone) return
+      toast(rate ? `显卡费率已改为 ${rate.amount} 元/显卡小时` : '显卡已改为免费', UNDO_MS, {
+        label: '撤销',
+        run: () => setRate(before?.amount ?? null, true),
+      })
+    }, act.failed)
   }
   const setAnyone = (on: boolean) => void onWorker('downloadsAnyone', on).then((anyone) => told({ anyone }), act.failed)
   const setFlows = (on: boolean) => void onWorker('carriedAnyone', on).then((flows) => told({ flows }), act.failed)
@@ -73,7 +85,14 @@ export function ServerSection({ store }: { store: Store }) {
         {typeof worker === 'object' && worker ? (
           <>
             <Setting store={store} id="gpuRate">
-              <AmountField label="显卡费率" inRow placeholder="免费" amount={worker.rate?.amount} suffix="元/显卡小时" onSave={setRate} />
+              <AmountField
+                label="显卡费率"
+                inRow
+                placeholder="免费"
+                amount={worker.rate?.amount}
+                suffix="元/显卡小时"
+                onSave={(amount) => setRate(amount)}
+              />
             </Setting>
             <Setting store={store} id="downloadsAnyone">
               <Switch label="免批准下载" checked={worker.anyone} onChange={setAnyone} />

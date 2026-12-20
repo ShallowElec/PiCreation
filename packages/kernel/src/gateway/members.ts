@@ -43,6 +43,8 @@ export interface MembersOptions {
   archive: Pick<Archive, 'put' | 'restore' | 'purge'>
   /** Whether device `id` has a page or call open at the gateway now. */
   online(id: string): boolean
+  /** Receives the notification which tells members pages that a device became online or offline. */
+  presenceChanged?(notify: () => void): void
   /** Where an invite's link starts, when the gateway knows it better than its page (`InviteInfo.origin`). */
   origin(): string | undefined
   /** The time in ms, for when a folder was last measured. */
@@ -167,12 +169,14 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
   // A device signed out hears none of this, whichever listener to its revocation runs first: the one that closes its
   // streams, or the one here that tells the pages.
   const signedIn = (caller: Caller) => devices.get(caller.device.id) !== undefined
+  const tellMembers = () => streams.emit('members', (caller) => (signedIn(caller) ? everyone() : undefined))
+  o.presenceChanged?.(tellMembers)
   /** Tells `account`'s pages their devices, and the owner's pages everyone's. */
   const changed = (account: string) => {
     streams.emit('devices', (caller) =>
       caller.account.id === account && signedIn(caller) ? devices.of(account).map((d) => deviceInfo(d, caller.device.id)) : undefined,
     )
-    streams.emit('members', (caller) => (signedIn(caller) ? everyone() : undefined))
+    tellMembers()
   }
   // Devices come and go where no handler here sees it: signed in by an invite, or signed out again by a pairing given up.
   devices.onAdd((device) => changed(device.account))

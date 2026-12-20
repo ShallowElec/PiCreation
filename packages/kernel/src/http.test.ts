@@ -911,13 +911,13 @@ describe('tokens and their scopes', () => {
     try {
       await send(b.token, 'node.setParams', { id: theirs, params: { name: 'B 改的' } })
       const heard = await page.next<Update>('update', (u) => u.broadcast.command === 'node.setParams')
-      expect(heard.history.undo).toBe('添加节点')
+      expect(heard.history.undo).toBe('添加卡片')
     } finally {
       await page.close()
     }
     const history = async (token: string) => ((await callAs(token, 'session')).body as Session).history.undo
-    expect([await history(a.token), await history(b.token)]).toEqual(['添加节点', '修改'])
-    expect((await callAs(a.token, 'undo')).body).toMatchObject({ ok: true, result: { label: '添加节点' } })
+    expect([await history(a.token), await history(b.token)]).toEqual(['添加卡片', '修改'])
+    expect((await callAs(a.token, 'undo')).body).toMatchObject({ ok: true, result: { label: '添加卡片' } })
     const { document } = (await call('session')).body as Session
     expect([document.nodes[mine], document.nodes[theirs]?.params]).toEqual([undefined, { name: 'B 改的', text: '' }])
   })
@@ -925,7 +925,7 @@ describe('tokens and their scopes', () => {
   it('undoes, when a page names the step it means, only the step that last wrote at that revision', async () => {
     const { rev } = (await call('execute', note)).body as { rev: number }
     expect((await call('undo', rev, { step: rev + 1 })).body).toMatchObject({ ok: false, code: 'other_step' })
-    expect((await call('undo', rev, { step: rev })).body).toMatchObject({ ok: true, result: { label: '添加节点' } })
+    expect((await call('undo', rev, { step: rev })).body).toMatchObject({ ok: true, result: { label: '添加卡片' } })
   })
 
   it('tells the other pages who opened another project and from which page', async () => {
@@ -1271,7 +1271,7 @@ describe('a gateway naming the person a request is for', () => {
     })
     expect((await at(gated.url, TOKEN, person('小明', [...ROLES.member], 'phone'), 'undo')).body).toMatchObject({
       ok: true,
-      result: { label: '添加节点' },
+      result: { label: '添加卡片' },
     })
     expect(((await call('session')).body as Session).document.nodes[made]).toBeUndefined()
   })
@@ -1322,7 +1322,7 @@ describe('a gateway naming the person a request is for', () => {
         const shown = await Promise.race([page.next<PendingAsk[]>('asks', (list) => list.length === 1), undone.then(() => [])])
         expect(shown.map((ask) => ask.title)).toEqual(['撤销这一步会删掉别人之后改过的 1 处'])
         await asA('answerAsk', shown[0]?.id, { action: 'accept', values: {} })
-        expect(await undone).toMatchObject({ ok: true, result: { label: '添加节点' } })
+        expect(await undone).toMatchObject({ ok: true, result: { label: '添加卡片' } })
       } finally {
         await page.close()
       }

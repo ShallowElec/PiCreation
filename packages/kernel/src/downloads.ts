@@ -102,6 +102,10 @@ interface Item extends Wanted {
   ended?: number
   /** The first run's starter plan it was queued for (`forStarter`), by id. */
   starter?: string
+  /** When a requested cancellation becomes final, in ms since the epoch. */
+  cancelAt?: number
+  /** The active state a grace cancellation stopped, so undo restores only that work. */
+  cancelSoonState?: 'queued' | 'running'
 }
 
 /** Who asked for a file, as much as says which download it is a part of (`keyOf`). */
@@ -196,7 +200,9 @@ function problemOf(error: unknown): string {
 }
 
 /** Why a running download was stopped, which decides what it becomes. */
-type Stop = 'pause' | 'cancel' | 'close' | 'restart'
+type Stop = 'pause' | 'cancel' | 'cancel-soon' | 'close' | 'restart'
+
+const CANCEL_SOON_MS = 8_000
 
 const active = (item: Item) => item.state === 'queued' || item.state === 'running' || item.state === 'paused'
 
@@ -215,6 +221,9 @@ export class Downloads {
   #timer: NodeJS.Timeout | undefined
   #saving = Promise.resolve()
   #closed = false
+  readonly #cancelTimers = new Map<string, NodeJS.Timeout>()
+  /** The running files an expiry has committed to cancelling, even if their first abort was for the grace window. */
+  readonly #cancelling = new Set<string>()
   /** The downloads running or being cancelled, until each has settled what it became; close() waits for them. */
   readonly #ending = new Set<Promise<void>>()
 
@@ -236,6 +245,13 @@ export class Downloads {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
     this.#items = kept.map((item) => (item.state === 'running' ? { ...item, state: 'queued' } : item))
+    const expiring = new Set<string>()
+    for (const item of this.#items) {
+      if (item.cancelAt === undefined) continue
+      if (item.cancelAt <= this.#now()) expiring.add(keyOf(item))
+      else this.#armCancel(item.id, item.cancelAt)
+    }
+    await Promise.all([...expiring].map((key) => this.cancel(this.#items.find((item) => keyOf(item) === key)!.id)))
     this.#pump()
   }
 
@@ -388,9 +404,12 @@ export class Downloads {
       }
       // This file alone: the others of a download in parts were paused as they were.
       if (same.state === 'paused') {
-        this.#requeue(same)
-        this.#changed(true)
-        this.#pump()
+        // A grace cancellation is still aborting this file. Let that attempt settle before the new owner starts it.
+        if (!this.#running.has(same.id)) {
+          this.#requeue(same)
+          this.#changed(true)
+          this.#pump()
+        }
       }
       return same.id
     }
@@ -446,9 +465,74 @@ export class Downloads {
 
   /** Queues the paused and failed files of the download the file `id` is a part of again. */
   resume(id: string): void {
-    for (const item of this.#members(id)) this.#requeue(item)
+    const members = this.#members(id)
+    this.#clearCancelSoon(members)
+    for (const item of members) {
+      if (item.cancelSoonState && this.#running.has(item.id)) continue
+      delete item.cancelSoonState
+      this.#requeue(item)
+    }
     this.#changed(true)
     this.#pump()
+  }
+
+  /** Stops a download now but keeps its partial files until its cancellation becomes final in eight seconds. */
+  async cancelSoon(id: string): Promise<void> {
+    const members = this.#members(id)
+    const at = members.find((item) => item.cancelAt !== undefined)?.cancelAt ?? this.#now() + CANCEL_SOON_MS
+    for (const item of members) {
+      if (item.also?.length) {
+        // Another download still needs this file, so its transfer keeps going until final cancellation hands it on.
+      } else if (item.state === 'running') {
+        item.cancelSoonState = 'running'
+        item.state = 'paused'
+        this.#running.get(item.id)?.abort.abort('cancel-soon' satisfies Stop)
+      } else if (item.state === 'queued') {
+        item.cancelSoonState = 'queued'
+        item.state = 'paused'
+      }
+      item.cancelAt ??= at
+    }
+    this.#armCancel(id, at)
+    this.#changed(true)
+    await this.#saving
+  }
+
+  /** Withdraws a grace cancellation and restores only the work it stopped. */
+  undoCancelSoon(id: string): void {
+    const members = this.#members(id)
+    this.#clearCancelSoon(members)
+    for (const item of members) {
+      if (this.#running.has(item.id) || !item.cancelSoonState) continue
+      delete item.cancelSoonState
+      item.state = 'queued'
+    }
+    this.#changed(true)
+    this.#pump()
+  }
+
+  #armCancel(id: string, at: number): void {
+    const members = this.#members(id)
+    const key = keyOf(members[0]!)
+    clearTimeout(this.#cancelTimers.get(key))
+    this.#cancelTimers.set(
+      key,
+      setTimeout(
+        () => {
+          this.#cancelTimers.delete(key)
+          const item = this.#items.find((candidate) => keyOf(candidate) === key && candidate.cancelAt === at)
+          if (item) void this.cancel(item.id).catch((error: unknown) => this.#events.error(`could not cancel a download: ${String(error)}`))
+        },
+        Math.max(0, at - this.#now()),
+      ),
+    )
+  }
+
+  #clearCancelSoon(members: Item[]): void {
+    const key = keyOf(members[0]!)
+    clearTimeout(this.#cancelTimers.get(key))
+    this.#cancelTimers.delete(key)
+    for (const item of members) delete item.cancelAt
   }
 
   /**
@@ -479,6 +563,8 @@ export class Downloads {
    */
   async cancel(id: string): Promise<void> {
     const members = this.#members(id)
+    this.#clearCancelSoon(members)
+    for (const item of members) delete item.cancelSoonState
     const key = keyOf(members[0]!)
     const wanted = (i: Item) => i.also?.some((a) => keyOf({ ...a, id: i.id }) === key)
     if (members.every((i) => i.state === 'done' || i.state === 'cancelled') && !this.#items.some(wanted)) return
@@ -488,7 +574,10 @@ export class Downloads {
       else delete item.also
     }
     const left = members.filter((i) => !this.#handOn(i))
-    if (left.length < members.length) this.#changed(true)
+    if (left.length < members.length) {
+      this.#changed(true)
+      this.#pump()
+    }
     await Promise.all(left.map((i) => this.#cancel(i)))
   }
 
@@ -513,7 +602,8 @@ export class Downloads {
   }
 
   async #cancel(item: Item): Promise<void> {
-    if (item.state === 'running') {
+    if (this.#running.has(item.id)) {
+      this.#cancelling.add(item.id)
       this.#running.get(item.id)?.abort.abort('cancel' satisfies Stop)
       return
     }
@@ -541,7 +631,9 @@ export class Downloads {
    * done ones are what a cancel deletes.
    */
   clear(): void {
-    const kept = new Set(this.#items.filter((i) => active(i) || (i.state === 'failed' && i.folder !== undefined)).map(keyOf))
+    const kept = new Set(
+      this.#items.filter((i) => active(i) || i.cancelAt !== undefined || (i.state === 'failed' && i.folder !== undefined)).map(keyOf),
+    )
     this.#items = this.#items.filter((i) => kept.has(keyOf(i)))
     this.#changed(true)
   }
@@ -550,6 +642,8 @@ export class Downloads {
   async close(): Promise<void> {
     this.#closed = true
     clearTimeout(this.#timer)
+    for (const timer of this.#cancelTimers.values()) clearTimeout(timer)
+    this.#cancelTimers.clear()
     for (const running of this.#running.values()) running.abort.abort('close' satisfies Stop)
     // A cancel that could not delete its part file fails for its caller; the queue is still saved.
     await Promise.allSettled(this.#ending)
@@ -687,15 +781,24 @@ export class Downloads {
       running.fetched = true
       await this.#events.finished(item, served)
       // Its download was cancelled while the library heard of it; the file goes with its others.
-      if (abort.signal.reason === ('cancel' satisfies Stop)) throw new Error('下载已取消')
+      if (abort.signal.reason === ('cancel' satisfies Stop) || abort.signal.reason === ('cancel-soon' satisfies Stop))
+        throw new Error('下载已取消')
       this.#end(item, 'done')
     } catch (error) {
       const stop = abort.signal.aborted ? (abort.signal.reason as Stop) : null
       if (stop === 'pause') this.#set(item, 'paused')
       else if (stop === 'close' || stop === 'restart') item.state = 'queued'
-      else if (stop === 'cancel') {
+      else if (stop === 'cancel' || (stop === 'cancel-soon' && this.#cancelling.delete(item.id))) {
+        this.#cancelling.delete(item.id)
         await this.#discard(item, running.fetched)
         this.#end(item, 'cancelled')
+      } else if (stop === 'cancel-soon') {
+        const requeue = item.cancelAt === undefined || item.also?.length
+        if (requeue) {
+          if (item.cancelAt === undefined) delete item.cancelSoonState
+          item.state = 'queued'
+          this.#changed(true)
+        } else if (item.cancelAt !== undefined) this.#set(item, 'paused')
       } else this.#end(item, 'failed', problemOf(error))
     } finally {
       this.#running.delete(item.id)

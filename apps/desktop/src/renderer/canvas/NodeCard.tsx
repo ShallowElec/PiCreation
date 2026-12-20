@@ -194,17 +194,20 @@ function TitleRow({
   icon,
   name,
   rename,
+  renaming = false,
   titled = true,
   children,
 }: {
   icon: ReactNode
   name: string
   rename?: { store: Store; id: string }
+  /** A requested rename keeps the title visible even when this level of detail normally hides it. */
+  renaming?: boolean
   titled?: boolean
   children?: ReactNode
 }) {
   return (
-    <div className={titled ? 'card2d-title' : 'card2d-title untitled'}>
+    <div className={titled || renaming ? 'card2d-title' : 'card2d-title untitled'}>
       {icon}
       <span className="card2d-name">{rename ? <CardName {...rename} name={name} /> : name}</span>
       {children}
@@ -490,6 +493,7 @@ function PictureCardView(props: CardProps) {
   const run = useStore(store, (s) => s.runs.get(id))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const renaming = useStore(store, (s) => s.renameNode === id)
   const p = useMemo(() => readImage(node), [node])
   const result = p && shownResult(p)
   const clip = result?.kind === 'video' ? result : undefined
@@ -603,7 +607,7 @@ function PictureCardView(props: CardProps) {
   const count = older > 0 && !strip && !overview && <span className="card2d-count">{p.results.length}</span>
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
-      <TitleRow icon={video ? <Film /> : <Picture />} name={p.name} rename={{ store, id }} titled={titled}>
+      <TitleRow icon={video ? <Film /> : <Picture />} name={p.name} rename={{ store, id }} renaming={renaming} titled={titled}>
         <SeenTag by={seenBy} />
         <Badges
           store={store}
@@ -1225,6 +1229,7 @@ export const TextCard = memo(function TextCard({
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const renaming = useStore(store, (s) => s.renameNode === id)
   const text = useMemo(() => readWords(node), [node])
   const note = node?.type === NOTE
   const Glyph = note ? NoteGlyph : TextGlyph
@@ -1266,7 +1271,7 @@ export const TextCard = memo(function TextCard({
       style={placed(rect, tier, seenBy)}
     >
       {near && (
-        <TitleRow icon={<Glyph />} name={text.name} rename={{ store, id }} titled={titled}>
+        <TitleRow icon={<Glyph />} name={text.name} rename={{ store, id }} renaming={renaming} titled={titled}>
           <SeenTag by={seenBy} />
         </TitleRow>
       )}

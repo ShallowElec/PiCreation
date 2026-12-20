@@ -10,6 +10,7 @@ import { pickleFormat, type RequestedDownload } from '@picreation/kernel/shared/
 import * as act from '../../actions'
 import { reason } from '../../actions/commands'
 import { Alert } from '../../icons'
+import { toast } from '../../toast'
 import { Chip, CountBadge, Stat, Status } from '../../ui/labels'
 import { bytes, Foot, Group } from '../settings/primitives'
 import { onWorker } from './worker'
@@ -55,7 +56,12 @@ export function Requests() {
         {null}
       </Foot>
     )
-  const after = (done: Promise<unknown>) => void done.then(read, act.failed)
+  // The row goes as it is answered, so a notice says which way.
+  const after = (done: Promise<unknown>, said: string) =>
+    void done.then(() => {
+      toast(said)
+      return read()
+    }, act.failed)
   return (
     <Group
       title={
@@ -98,13 +104,13 @@ export function Requests() {
                 </span>
               </div>
               <span className="links">
-                <button className="link quiet-link" onClick={() => after(onWorker('downloadsDecline', r.id))}>
+                <button className="link quiet-link" onClick={() => after(onWorker('downloadsDecline', r.id), `已拒绝「${r.name}」`)}>
                   拒绝
                 </button>
                 <button
                   className="link"
                   {...(r.pickle && { 'data-tip': '此格式可能含可执行代码，批准前会再确认' })}
-                  onClick={() => after(onWorker('downloadsApprove', r.id))}
+                  onClick={() => after(onWorker('downloadsApprove', r.id), `已批准「${r.name}」`)}
                 >
                   批准
                 </button>

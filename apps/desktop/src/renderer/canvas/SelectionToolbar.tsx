@@ -105,10 +105,17 @@ export function MoreMenu({
   )
 }
 
+/** The actions that start a task, whose names show beside their icons; the others' names are their tips. */
+const NAMED = new Set(['edit', 'variant', 'compare'])
+
 /** Action `action` as a toolbar's icon, its tooltip naming it, then what it does or its key. */
 export function ActionButton({ action: a }: { action: CardAction }) {
   return (
-    <icon.IconButton label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')} onClick={() => a.run(null)}>
+    <icon.IconButton
+      label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')}
+      {...(NAMED.has(a.id) && { name: a.label })}
+      onClick={() => a.run(null)}
+    >
       {a.icon}
     </icon.IconButton>
   )

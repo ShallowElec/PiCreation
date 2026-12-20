@@ -269,7 +269,10 @@ export class Machines {
    * Makes `call`, a call on download `id`, on the worker of the machine that has that download; false when none has,
    * as for a download of this machine's.
    */
-  async forward(call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'downloadFirst', id: string): Promise<boolean> {
+  async forward(
+    call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'cancelSoonDownload' | 'undoCancelSoonDownload' | 'downloadFirst',
+    id: string,
+  ): Promise<boolean> {
     const machine = this.#on ? [...this.#machines.values()].find((m) => m.downloads.some((d) => d.id === id)) : undefined
     if (!machine) return false
     await machine.downloadCall(call, id)

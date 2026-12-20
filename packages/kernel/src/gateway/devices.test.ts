@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEVICE_LIMIT, Devices, LAPSE_MS } from './devices'
+import { DEVICE_LIMIT, Devices, LAPSE_MS, SIGNED_OUT_LIMIT } from './devices'
 
 let dir = ''
 let devices: Devices
@@ -31,6 +31,32 @@ describe('devices', () => {
     vi.setSystemTime(Date.now() + 1)
     expect(devices.verify(seen, '10.0.0.2')).not.toBeNull()
     expect(devices.verify(away, '10.0.0.3')).toBeNull()
+  })
+
+  it.each<[string, (token: string) => string]>([
+    ['a device signed out, after the gateway starts again', (token) => token],
+    ['no one, for a token whose secret is not the one given', (token) => `${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`],
+  ])('places the token of %s', async (named, held) => {
+    const { device, token } = await devices.add('a', '手机', 'browser', '10.0.0.2')
+    await devices.revoke(device.id)
+    const again = new Devices(join(dir, 'devices.json'), () => undefined)
+    await again.load()
+    expect(again.whose(held(token))).toBe(named.startsWith('no one') ? undefined : 'a')
+  })
+
+  it('keeps only the latest signed-out devices of each account', async () => {
+    const signedOut = async (account: string) => {
+      const { device, token } = await devices.add(account, '手机', 'browser', '10.0.0.2')
+      await devices.revoke(device.id)
+      return token
+    }
+    const other = await signedOut('b')
+    const oldest = await signedOut('a')
+    const kept = await signedOut('a')
+    for (let i = 2; i <= SIGNED_OUT_LIMIT; i++) await signedOut('a')
+    const again = new Devices(join(dir, 'devices.json'), () => undefined)
+    await again.load()
+    expect([again.whose(oldest), again.whose(kept), again.whose(other)]).toEqual([undefined, 'a', 'b'])
   })
 
   it('refuses a device beyond the limit of an account, and not of another', async () => {

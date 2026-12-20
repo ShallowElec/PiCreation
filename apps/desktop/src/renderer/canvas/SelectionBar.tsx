@@ -119,7 +119,7 @@ export function SelectionBar({
         )}
         {action('group')}
         {delivery.length > 0 && (
-          <IconMenu label="导出" icon={<icon.Export />}>
+          <IconMenu label="导出" icon={<icon.Export />} name="导出">
             {(close, anchor) => delivery.map((a) => <ActionRow key={a.id} action={a} close={close} anchor={anchor} />)}
           </IconMenu>
         )}

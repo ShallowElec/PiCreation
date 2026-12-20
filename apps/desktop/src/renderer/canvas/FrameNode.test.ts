@@ -58,7 +58,7 @@ it.each([
   // As a double-click on its name asks (usePointerGestures).
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   store.set({ renameNode: 'f' })
-  const page = mount(createElement(FrameNode, { node, f, box, selected: true, members: [], pulse: null, mayEdit, store }))
+  const page = mount(createElement(FrameNode, { node, f, box, selected: true, members: [], heads: null, pulse: null, mayEdit, store }))
   expect({
     fields: page.tagged('input').map((a) => a.class),
     handles: page.tagged('span').filter((a) => a.class === 'frame-resize').length,

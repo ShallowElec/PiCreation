@@ -717,10 +717,14 @@ it('the 模型库’s toolbar on the place’s heading line keeps its actions un
     </PlaceToolsContext>,
   )
   await shown.settle()
-  const actions = ['全选', '导入模型文件', '重新扫描模型文件夹']
-  const before = actions.filter((name) => shown.said().includes(name))
+  const actions = ['全选', '导入文件夹', '导入模型文件', '重新扫描模型文件夹']
+  const count = (name: string) => shown.said().filter((label) => label === name).length
+  const before = actions.map(count)
   await shown.click('更多')
-  expect([before, actions.filter((name) => shown.said().includes(name))]).toEqual([[], actions])
+  expect([before, actions.map(count)]).toEqual([
+    [0, 1, 0, 0],
+    [1, 2, 1, 1],
+  ])
 })
 
 it('a platform’s model with no price shows no size, as it has no file', () => {
@@ -851,14 +855,15 @@ it('a member of a server sees its models with what changes the library greyed in
   const shown = mount(<Models store={store} />)
   await shown.settle()
   await shown.click('选择 FLUX.1 dev')
-  const owners = ['导入模型文件', '重新扫描模型文件夹', '重新读取资料', '移动到文件夹', '删除']
+  const owners = ['导入文件夹', '导入模型文件', '重新扫描模型文件夹', '重新读取资料', '移动到文件夹', '删除']
   const greyed = shown.tagged('button').filter((b) => owners.includes(b['aria-label'] ?? ''))
   expect(greyed.map((b) => [b['aria-label'], b['aria-disabled'], b['data-tip']])).toEqual(
     owners.map((label) => [label, 'true', '仅所有者：模型库由服务器所有者管理']),
   )
   await shown.click('删除')
   expect([shown.said().includes('确认删除'), imported.mock.calls.length, removed.mock.calls.length]).toEqual([false, 0, 0])
-  expect(shown.said()).not.toContain('导入文件夹')
+  // The toolbar's, greyed; the grid's last cell, which imports, is not offered at all.
+  expect(shown.said().filter((said) => said.includes('导入文件夹'))).toEqual(['导入文件夹'])
 })
 
 it('a member of a server stars a model for themselves, as stars are each person’s', async () => {
@@ -980,6 +985,16 @@ it('a card shows the cover set on the model’s card over its colours', () => {
     />,
   )
   expect(html).toContain(`<img class="model-cover-picture" src="${cover}"`)
+})
+
+it.each([
+  ['card', ModelTile],
+  ['list row', ModelLine],
+])('a favourite model shows its heart in the %s', (_, View) => {
+  const html = renderToStaticMarkup(
+    <View model={model({ favourite: true })} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />,
+  )
+  expect(html).toContain('aria-label="已收藏"')
 })
 
 it.each([

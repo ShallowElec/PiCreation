@@ -28,7 +28,7 @@ import { useWhenContext, visible } from '../registry'
 import { useStore, type Store } from '../store'
 import { stateTip, Chip as Tag } from '../ui/labels'
 import { Chip, Choice, Field, MenuItem, NameChip, Slider } from './controls'
-import { hueOf, RoleItems, RoleTag } from './EdgeChip'
+import { DenoiseEnds, hueOf, RoleItems, RoleTag } from './EdgeChip'
 import { PipelineView } from './PipelineView'
 import { RemovePart } from './RecipeBar'
 import { portName } from './wires'
@@ -300,6 +300,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
                 />
               </Field>
             )}
+            {role === 'init' && <DenoiseEnds />}
             {role === 'control' && (
               <ControlFields recipe={recipe} controls={offers.controls} family={family} all={all} onAll={setAll} set={set} />
             )}

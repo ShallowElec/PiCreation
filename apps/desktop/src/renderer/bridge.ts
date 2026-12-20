@@ -5,7 +5,7 @@
  * `/p/<project>/` on a server.
  */
 import { CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
-import { UPLOAD_PART } from '@picreation/kernel/shared/gateway'
+import { UPLOAD_PART, type SignedOutWhy } from '@picreation/kernel/shared/gateway'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, type ErrorCode } from '@picreation/kernel/shared/rpc'
 
 /**
@@ -53,8 +53,10 @@ const listeners = new Map<Channel, Set<(payload: never) => void>>()
  * the page's device was signed out, as by removing it in 我的设备, which only signing in again undoes.
  */
 export type Connection = 'online' | 'offline' | 'paused' | 'signedOut'
-const connection = new Set<(state: Connection) => void>()
+const connection = new Set<(state: Connection, why: SignedOutWhy) => void>()
 let state: Connection = 'online'
+/** Why the device was signed out, as a server said once it was; a device removed where nothing says, as on a desktop's kernel. */
+let why: SignedOutWhy = 'removed'
 /** Whether the page has stopped trying for good. */
 const ended = () => state === 'paused' || state === 'signedOut'
 
@@ -62,7 +64,7 @@ const ended = () => state === 'paused' || state === 'signedOut'
 function tell(next: Connection): void {
   if (state === next || ended()) return
   state = next
-  for (const listener of connection) listener(next)
+  for (const listener of connection) listener(next, why)
 }
 
 /**
@@ -74,7 +76,15 @@ function tell(next: Connection): void {
 const stopped = (): Promise<'paused' | 'signedOut' | null> =>
   fetch('rpc/installs', { method: 'POST', headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client }, body: '[]' })
     .then(async (res) => {
-      if (res.status === 401) return 'signedOut'
+      if (res.status === 401) {
+        // One a proxy in between answers without JSON is signed out all the same, without saying why.
+        why =
+          (await res.json().then(
+            (said: { signedOut?: SignedOutWhy }) => said.signedOut,
+            () => undefined,
+          )) ?? why
+        return 'signedOut'
+      }
       return !res.ok && ((await res.json()) as { code?: unknown }).code === PAUSED_CODE ? 'paused' : null
     })
     .catch(() => null)
@@ -131,8 +141,8 @@ let retry: ReturnType<typeof setTimeout> | undefined
  */
 function lost(): void {
   tell('offline')
-  void stopped().then((why) => {
-    if (why) return tell(why)
+  void stopped().then((signedOut) => {
+    if (signedOut) return tell(signedOut)
     retry = setTimeout(listen, wait)
     wait = Math.min(wait * 2, RETRY_MAX_MS)
   })
@@ -295,8 +305,11 @@ export async function uploadPluginArchive(file: Blob): Promise<string> {
   return ((await upload('plugin-archive', file)) as { source: string }).source
 }
 
-/** Listens for the event stream dropping, coming back, its project pausing, or the device being signed out. */
-export function onConnection(listener: (state: Connection) => void): void {
+/**
+ * Listens for the event stream dropping, coming back, its project pausing, or the device being signed out, with why it
+ * was once it is (`signedOut`).
+ */
+export function onConnection(listener: (state: Connection, why: SignedOutWhy) => void): void {
   connection.add(listener)
 }
 

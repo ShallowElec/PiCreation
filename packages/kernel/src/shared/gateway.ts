@@ -35,6 +35,29 @@ export interface DeviceInfo {
   current?: true
 }
 
+/**
+ * Why a server signs a device in no more, as its answers to the device say (`signedOut`): the device was removed, the
+ * last of its account's (`alone`), so no device of theirs is left to pair another, or its account was disabled or deleted.
+ */
+export type SignedOutWhy = 'removed' | 'alone' | 'disabled' | 'deleted'
+
+/** What heads the notice of it, on the server's own page and the app's alike. */
+export const SIGNED_OUT: Record<SignedOutWhy, string> = {
+  removed: '此设备已被移除',
+  alone: '此设备已被移除',
+  disabled: '你的账号已被所有者停用',
+  deleted: '你的账号已被所有者删除',
+}
+
+/** The way back for a person signed out but for a device removed: only the owner can let them in again. */
+export const ASK_OWNER = '联系所有者重新邀请。'
+
+/**
+ * The cookie the gateway sets on a device's way to its first project once it has signed in, for that page to say it
+ * joined: the address stays the project's. The page clears it.
+ */
+export const JOINED_COOKIE = 'picreation-joined'
+
 /** A person of the server, as the owner sees them. */
 export interface MemberInfo {
   id: string

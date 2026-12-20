@@ -173,5 +173,11 @@ export interface KernelParts {
    * On such a kernel, cancelling download `id` by a person without `admin`: one of their own on the worker, waiting for
    * the owner, declined, or under way. None elsewhere.
    */
-  serverCancel: ((id: string, principal: Principal | undefined) => Promise<void>) | undefined
+  serverCancel:
+    | ((
+        call: 'cancelDownload' | 'cancelSoonDownload' | 'undoCancelSoonDownload',
+        id: string,
+        principal: Principal | undefined,
+      ) => Promise<void>)
+    | undefined
 }

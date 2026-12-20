@@ -4,7 +4,7 @@
  * cards, each open at their top, and going back shows the list where it was left, at the row that opened the page, not
  * at the list's top.
  */
-import { createContext, use, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, use, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useEscapeBack } from '../modal'
 
@@ -43,20 +43,13 @@ export function useBackTo(name: string, back: () => void): void {
 }
 
 /**
- * For a page a step in: `back`, which leaves it for its list, made to return the list to where it was. The list's place
- * is read as the page first draws, while the list still shows: once the page does, the place is cut to its height.
- *
- * `fromTop` scrolls the place to the page's top as it opens, for a page the place does not know it opened, such as one
- * shown from a component's own state. Leave it off for a page the place opens by `where` (places/Stage.tsx): the place
- * scrolls that to its top itself, after a slide has measured where the list shows, which a scroll from this page's
- * effects, run before its parents', would come too early for.
+ * For a page a step in, which the place opens by `where` (places/Stage.tsx) and scrolls to its top itself: `back`,
+ * which leaves it for its list, made to return the list to where it was. The list's place is read as the page first
+ * draws, while the list still shows: once the page does, the place is cut to its height.
  */
-export function useStepIn(back: () => void, { fromTop = false }: { fromTop?: boolean } = {}): () => void {
+export function useStepIn(back: () => void): () => void {
   const place = use(PlaceScrollContext)
   const [top] = useState(place.top)
-  useLayoutEffect(() => {
-    if (fromTop) place.to(0)
-  }, [place, fromTop])
   return () => {
     // Drawn first, so the list is there to scroll and a slide out of the page is measured from where it ends up.
     flushSync(back)

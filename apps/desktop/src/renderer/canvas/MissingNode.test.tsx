@@ -37,8 +37,14 @@ const plugin = (state: PluginInfo['state']): PluginInfo => ({
   processes: [],
 })
 
-const storeWith = (plugins: PluginInfo[] = []) => {
-  const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], plugins: { plugins, problems: [] } }
+const storeWith = (plugins: PluginInfo[] = [], pluginsNoticed?: boolean) => {
+  const session = {
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    plugins: { plugins, problems: [] },
+    ...(pluginsNoticed !== undefined && { preferences: { pluginsNoticed } }),
+  }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
@@ -81,6 +87,19 @@ it.each(Object.keys(CARDS))('安装 on the %s installs its plugin from the catal
   await page.click('安装')
   expect(install).toHaveBeenCalledWith(ID)
   expect(page.said()).toEqual(['删除'])
+})
+
+it.each(Object.keys(CARDS))('安装 on the %s asks once before the first third-party plugin runs', async (card) => {
+  vi.spyOn(api, 'pluginCatalog').mockResolvedValue(LISTED)
+  const install = vi.spyOn(api, 'installFromCatalog').mockResolvedValue('便签本')
+  vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
+  const page = mount(CARDS[card]!(storeWith([], false)))
+  await page.settle()
+  await page.click('安装')
+  expect(install).not.toHaveBeenCalled()
+  expect(page.text()).toContain('第三方插件拥有和应用相同的权限')
+  await page.click('知道了并安装')
+  expect(install).toHaveBeenCalledWith(ID)
 })
 
 it('a card shows nothing to press until the catalog answers', async () => {

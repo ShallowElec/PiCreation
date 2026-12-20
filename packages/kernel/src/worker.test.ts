@@ -458,6 +458,22 @@ it('tells the asker that the admin cancelled their download, and names no one on
   }
 })
 
+it('does not let a member restore a download the admin cancelled', async () => {
+  const alice = await kernelClient(['alice'])
+  await call(TOKEN, 'downloadsAnyone', true)
+  try {
+    const id = await call<string>(alice, 'downloadsStart', { ...DOWNLOAD, file: 'admin-cancelled.safetensors' }, ALICE)
+    await call(TOKEN, 'cancelSoonDownload', id)
+    await expect(call(alice, 'undoCancelSoonDownload', id)).rejects.toMatchObject({ code: 'not-found' })
+    await call(TOKEN, 'undoCancelSoonDownload', id)
+    await call(alice, 'cancelSoonDownload', id)
+    await call(alice, 'undoCancelSoonDownload', id)
+    await call(TOKEN, 'cancelDownload', id)
+  } finally {
+    await call(TOKEN, 'downloadsAnyone', false)
+  }
+})
+
 it('tells a kernel client where its own accounts’ jobs wait in line, and of others’ only how many', async () => {
   const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
   await call(TOKEN, 'queuePause')

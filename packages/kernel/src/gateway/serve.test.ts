@@ -130,6 +130,18 @@ describe('the gateway', () => {
     expect((await redeem(link, code)).status).toBe(404)
   })
 
+  it('sends a device that redeemed an invite on to its first project, with the cookie that has its page say it joined', async () => {
+    const { url } = await start()
+    const { link, code } = await ownerInvite()
+    const answer = await redeem(link, code)
+    const home = await get(url, answer.headers.get('location')!, answer.headers.get('set-cookie')!.split(';')[0]!)
+    expect([answer.headers.get('location'), home.headers.get('location'), home.headers.get('set-cookie')]).toEqual([
+      '/?joined',
+      expect.stringMatching(/^\/p\/[0-9a-f]{16}\/$/),
+      'picreation-joined=1; SameSite=Lax; Path=/; Max-Age=60',
+    ])
+  })
+
   it('voids an invite at the fifth wrong code', async () => {
     await start()
     const { link, code } = await ownerInvite()
@@ -682,6 +694,7 @@ async function gatewayEvents(url: string, cookie: string, headers: Record<string
   let text = ''
   return {
     passed: '',
+    close: () => reader.cancel(),
     async next<T>(channel: string): Promise<T> {
       for (;;) {
         const found = new RegExp(`event: ${channel}\\ndata: (.*)\\n\\n`).exec(text)
@@ -773,17 +786,37 @@ describe("a server's members and their devices", () => {
     expect([red?.invited, red?.devices.length]).toEqual([undefined, 1])
   })
 
-  it('lists each person as online while a page of theirs is open, with what their folder holds', async () => {
+  it('tells the owner a new member is online as soon as their page opens, with what their folder holds', async () => {
     const { url, cookie: owner } = await signedInOwner()
+    const events = await gatewayEvents(url, owner)
     const cookie = await member(url, owner, '小红')
     const id = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === '小红')!.id
     await writeFile(join(root, 'people', id, 'picture.png'), Buffer.alloc(1234))
     const listed = async () =>
       ((await callGateway(url, owner, 'members.list')).body as { id: string; online: boolean; disk: number }[]).find((m) => m.id === id)
     expect(await listed()).toMatchObject({ online: false, disk: 1234 })
-    const stream = (await fetch(new URL('/gateway/events', url), { headers: { cookie } })).body!.getReader()
+    await events.next('members')
+    await events.next('members')
+    const memberEvents = await gatewayEvents(url, cookie)
+    const changed = await events.next<{ id: string; online: boolean }[]>('members')
+    expect(changed.find((m) => m.id === id)).toMatchObject({ online: true })
     expect(await listed()).toMatchObject({ online: true })
-    await stream.cancel()
+    await memberEvents.close()
+    const left = await events.next<{ id: string; online: boolean }[]>('members')
+    expect(left.find((m) => m.id === id)).toMatchObject({ online: false })
+  })
+
+  it('tells an owner when a member who opened first leaves', async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    const cookie = await member(url, owner, '小红')
+    const id = ((await accounts()) as { id: string; name: string }[]).find((account) => account.name === '小红')!.id
+    const memberEvents = await gatewayEvents(url, cookie)
+    const ownerEvents = await gatewayEvents(url, owner)
+    const joined = await ownerEvents.next<{ id: string; online: boolean }[]>('members')
+    expect(joined.find((account) => account.id === id)).toMatchObject({ online: true })
+    await memberEvents.close()
+    const left = await ownerEvents.next<{ id: string; online: boolean }[]>('members')
+    expect(left.find((account) => account.id === id)).toMatchObject({ online: false })
   })
 
   it('lists what a person’s folder holds a minute after it last did, as their pictures add to it', async () => {
@@ -880,22 +913,47 @@ describe("a server's members and their devices", () => {
     expect([answer.ok, ((await callGateway(url, cookie, 'devices.list')).body as unknown[]).length]).toEqual([false, 1])
   })
 
-  it.each([
-    ['a browser whose device the owner removed is told so, and pairs again', 'cookie', '此设备已被移除', ['/join', '重新配对']],
+  /** How the owner signs out the member's device, of the member's two devices or of their one (`last`). */
+  type SignOut = 'removeDevice' | 'last' | 'members.disable' | 'members.delete'
+
+  it.each<[string, 'cookie' | 'bearer' | undefined, SignOut, string, string[] | undefined]>([
+    [
+      'a browser whose device the owner removed is told so, and pairs again',
+      'cookie',
+      'removeDevice',
+      '此设备已被移除',
+      ['/join', '重新配对'],
+    ],
     [
       'a desktop window whose device the owner removed is told so, offered no pairing, which it cannot do',
       'bearer',
+      'removeDevice',
       '此设备已被移除',
       undefined,
     ],
-    ['a browser that never signed in needs an invite', undefined, '需要邀请', ['/join', '我已有账号']],
-  ])('a page at / without a device: %s', async (_, carried, title, link) => {
+    [
+      'a browser whose last device the owner removed is told to ask the owner, with no device left to pair it',
+      'cookie',
+      'last',
+      '此设备已被移除',
+      undefined,
+    ],
+    ['a member the owner disabled is told so', 'cookie', 'members.disable', '你的账号已被所有者停用', undefined],
+    ['a member the owner deleted is told so', 'cookie', 'members.delete', '你的账号已被所有者删除', undefined],
+    ['a browser that never signed in needs an invite', undefined, 'removeDevice', '需要邀请', ['/join', '我已有账号']],
+  ])('a page at / without a device: %s', async (_, carried, signOut, title, link) => {
     const { url, cookie: owner } = await signedInOwner()
     let cookie = ''
     if (carried) {
       cookie = await member(url, owner, '小红')
       const [device] = (await callGateway(url, cookie, 'devices.list')).body as { id: string }[]
-      await callGateway(url, owner, 'members.removeDevice', device!.id)
+      const id = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === '小红')!.id
+      if (signOut === 'removeDevice') {
+        const { path, code } = (await callGateway(url, owner, 'members.reinvite', id)).body as { path: string; code: string }
+        await redeem(new URL(path, url).href, code)
+      }
+      if (signOut === 'removeDevice' || signOut === 'last') await callGateway(url, owner, 'members.removeDevice', device!.id)
+      else await callGateway(url, owner, signOut, id)
     }
     const bearer = carried === 'bearer' && { authorization: `Bearer ${cookie.split('=')[1]}` }
     const page = await get(url, '/', bearer ? '' : cookie, { ...PAGE, ...bearer })
@@ -1346,12 +1404,12 @@ describe('disabling and deleting a member', () => {
   const indexed = async () =>
     (JSON.parse(await readFile(join(root, 'projects.json'), 'utf8')) as { projects: { id: string }[] }).projects.map((p) => p.id)
 
-  it('signs a disabled member out and has the worker and every running project kernel cancel what they have under way', async () => {
+  it('signs a disabled member out, telling their page why, and has the worker and every running project kernel cancel what they have under way', async () => {
     const { url, owner, cookie, id } = await withMember()
     const home = (await get(url, '/', owner)).headers.get('location')!
     await echoed(url, home, owner, PAGE)
     expect((await callGateway(url, owner, 'members.disable', id)).status).toBe(200)
-    expect((await callGateway(url, cookie, 'me')).status).toBe(401)
+    expect(await callGateway(url, cookie, 'me')).toMatchObject({ status: 401, body: { signedOut: 'disabled' } })
     expect(await workerCalls()).toContainEqual({ name: 'cancelAccount', args: [id] })
     // The kernels are told without an answer, so what a kernel heard is read once it has written it.
     const project = /^\/p\/([0-9a-f]{16})\/$/.exec(home)![1]!

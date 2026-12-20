@@ -1,6 +1,8 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { Store } from '../../store'
 import { toast } from '../../toast'
 import { Remote } from './Remote'
 
@@ -32,7 +34,7 @@ it('makes a new pairing code with one press of 重新生成', async () => {
   shell.security.pair
     .mockResolvedValueOnce({ code: '111222', expiresAt, urls: [] })
     .mockResolvedValueOnce({ code: '333444', expiresAt, urls: [] })
-  const page = mount(<Remote />)
+  const page = mount(<Remote store={new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })} />)
   await page.settle()
   await page.click('生成配对码')
   await page.click('重新生成')
@@ -42,7 +44,7 @@ it('makes a new pairing code with one press of 重新生成', async () => {
 it('makes the next pairing code with a role changed after a code was shown', async () => {
   const expiresAt = Date.now() + 300_000
   shell.security.pair.mockResolvedValue({ code: '111222', expiresAt, urls: [] })
-  const page = mount(<Remote />)
+  const page = mount(<Remote store={new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })} />)
   await page.settle()
   await page.click('生成配对码')
   await page.click('仅查看')
@@ -52,7 +54,7 @@ it('makes the next pairing code with a role changed after a code was shown', asy
 
 it('says the certificate is unchanged when the key’s dialog is cancelled', async () => {
   shell.pickPath.mockResolvedValueOnce('/certs/cert.pem').mockResolvedValueOnce(null)
-  const page = mount(<Remote />)
+  const page = mount(<Remote store={new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })} />)
   await page.settle()
   await page.click('选择…')
   expect([vi.mocked(toast).mock.calls, shell.security.setRemote.mock.calls]).toEqual([[['没有选择私钥，证书未更改']], []])

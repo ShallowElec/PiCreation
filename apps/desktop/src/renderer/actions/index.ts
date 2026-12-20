@@ -76,6 +76,14 @@ export {
 export { frameOver, group, setFrame } from './frame'
 export { createNote, createText, latestText, setText, textFor } from './text'
 export { saveView } from './views'
-export { catalogOffer, installFromCatalog, repairPlugin, updateFromCatalog, type CatalogOffer } from './plugins'
+export {
+  catalogOffer,
+  enablePlugin,
+  installFromCatalog,
+  needsPluginRiskNotice,
+  repairPlugin,
+  updateFromCatalog,
+  type CatalogOffer,
+} from './plugins'
 export { importedReport, projects } from './projects'
 export { sites } from './sites'

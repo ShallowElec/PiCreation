@@ -15,7 +15,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const FIELD = '搜索节点、模型、步骤、命令'
+const FIELD = '搜索卡片、模型、步骤、命令'
 
 /** A page that may edit an empty project with one plugin's edit step and nothing that runs, `recentAdds` added last. */
 function page(recentAdds: string[] = []) {
@@ -77,8 +77,8 @@ it('the Enter that adds a row types nothing into the description of the picture 
 })
 
 it('最近 lists what the preferences kept as added last, as after a restart', () => {
-  // 新建画框 heads the list under 最近, before the 节点 it is otherwise among.
-  expect(panel(['node:frame']).text()).toContain('最近新建画框节点')
+  // 新建画框 heads the list under 最近, before the 卡片 it is otherwise among.
+  expect(panel(['node:frame']).text()).toContain('最近新建画框卡片')
 })
 
 it('Tab completes the query to the row the arrows are on', async () => {

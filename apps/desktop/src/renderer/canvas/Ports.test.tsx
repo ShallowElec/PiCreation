@@ -115,7 +115,7 @@ it('the label of the wire selected shows the role it was changed to', async () =
 })
 
 it.each([
-  ['a page that may edit opens it to change the line', ['view', 'edit'], ['编辑连线']],
+  ['a page that may edit opens it to change the line', ['view', 'edit'], ['取轮廓和姿态']],
   ['a page that may only look reads it and opens nothing', ['view'], []],
 ])('the label of a wire: %s', (_, scopes, buttons) => {
   const session = {

@@ -130,7 +130,14 @@ const OWNER_ONLY: ReadonlySet<string> = new Set(['firstRun', 'starterSize'])
 const MODEL_ITEMS: ReadonlySet<LibraryKind> = new Set(['model', 'text-encoder', 'vae', 'lora', 'control'])
 
 /** The calls on a download (`downloadsCalls`) the account that asked for it may make, as well as the admin. */
-const REQUESTER_CALLS: ReadonlySet<string> = new Set(['pauseDownload', 'resumeDownload', 'cancelDownload', 'downloadFirst'])
+const REQUESTER_CALLS: ReadonlySet<string> = new Set([
+  'pauseDownload',
+  'resumeDownload',
+  'cancelDownload',
+  'cancelSoonDownload',
+  'undoCancelSoonDownload',
+  'downloadFirst',
+])
 
 /** What the client asks the worker to download: a request as a plugin's is checked, into the model library only. */
 const downloadSchema = requestSchema.refine((r) => r.into === 'models', {
@@ -234,6 +241,8 @@ export function workerDispatch(
     carried: Pick<CarriedModels, 'remove'>
   },
 ): Dispatch {
+  /** Downloads an administrator has cancelled for another account, which only that administrator may restore. */
+  const cancelledByAdmin = new Set<string>()
   return async (name, args, ctx) => {
     if (Object.hasOwn(workerCalls, name)) return own(name, args, ctx)
     if (!SERVED.has(name)) throw new KernelError('not-found', `a worker has no call ${name}`)
@@ -265,10 +274,25 @@ export function workerDispatch(
       return null
     }
     const owner = queue.list().find((d) => d.id === id)?.owner
+    if (name === 'undoCancelSoonDownload' && cancelledByAdmin.has(id) && !callerOf(ctx.principal).admin)
+      throw new KernelError('not-found', '没有这个下载')
     // Told first, as the view the cancel sends out at once is the one its person sees. It reads only of a cancelled one.
-    if (name === 'cancelDownload' && owner !== undefined && owner !== OWNER.id && callerOf(ctx.principal).admin) views.cancelledByOwner(id)
+    if (
+      (name === 'cancelDownload' || name === 'cancelSoonDownload') &&
+      owner !== undefined &&
+      owner !== OWNER.id &&
+      callerOf(ctx.principal).admin
+    ) {
+      if (name === 'cancelSoonDownload') cancelledByAdmin.add(id)
+      views.cancelledByOwner(id)
+    }
     // In-process, as the call's own scope would refuse the requester's client.
-    return kernel(name, args, owner !== undefined && mayName(clients, ctx, owner) ? {} : ctx)
+    const answer = await kernel(name, args, owner !== undefined && mayName(clients, ctx, owner) ? {} : ctx)
+    if (name === 'undoCancelSoonDownload') {
+      cancelledByAdmin.delete(id)
+      views.cancelledByOwner(id, false)
+    }
+    return answer
   }
 }
 
@@ -425,7 +449,7 @@ export interface ServerViews {
   /** A download was started for `account`, whose name its row then shows. */
   named(account: Account): void
   /** The admin cancelled download `id` of another account's, whose person's page then says the owner did. */
-  cancelledByOwner(id: string): void
+  cancelledByOwner(id: string, on?: boolean): void
 }
 
 export function serverViews({
@@ -497,7 +521,7 @@ export function serverViews({
       }
     },
     named: (account) => void names.set(account.id, account.name),
-    cancelledByOwner: (id) => void byOwner.add(id),
+    cancelledByOwner: (id, on = true) => (on ? byOwner.add(id) : byOwner.delete(id)),
   }
 }
 

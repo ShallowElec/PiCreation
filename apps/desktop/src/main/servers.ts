@@ -178,6 +178,8 @@ export class Servers {
    * session's refusal and does not ask the proc again, so it would not be found a second time.
    */
   readonly problems = new Map<string, ServerProblem>()
+  /** The server just added, whose first page is told it joined (`joined`). */
+  #added: string | null = null
   /** The pictures fetched for dragging out, by their path on the server. */
   readonly #fetched = new Map<string, string>()
   readonly #temp: string
@@ -406,7 +408,15 @@ export class Servers {
     const server = { url: invite.origin, name: hello.name ?? host, account: issued.account, ...(expected && { spki: expected }) }
     const entry = await this.list.add(server, issued.token)
     this.problems.delete(entry.id)
+    this.#added = entry.id
     return { state: 'added', id: entry.id }
+  }
+
+  /** Whether server `id` was just added, once: its first page says the device joined, and the next does not. */
+  joined(id: string): boolean {
+    const just = this.#added === id
+    if (just) this.#added = null
+    return just
   }
 
   /**
@@ -430,6 +440,7 @@ export class Servers {
       const issued = await signIn(probe, url, invite)
       const entry = await this.list.add({ url, name: hello.name ?? login.host, account: issued.account, ssh }, issued.token)
       this.problems.delete(entry.id)
+      this.#added = entry.id
       return entry.id
     } finally {
       await this.#tunnels.close(ssh.alias)

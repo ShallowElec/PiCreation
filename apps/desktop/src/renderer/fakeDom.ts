@@ -147,6 +147,8 @@ export function mount(first: ReactNode) {
     // The root takes the custom properties a page sets on it, such as how tall the corner is; a query finds nothing.
     documentElement: new FakeNode('HTML'),
     querySelectorAll: () => [],
+    // No cookie, as in a page the gateway marked with none.
+    cookie: '',
     createElement: (tag: string) => new FakeNode(tag.toUpperCase()),
     createElementNS: (_: string, tag: string) => new FakeNode(tag),
     createTextNode: (text: string) => new FakeNode('#text', text),

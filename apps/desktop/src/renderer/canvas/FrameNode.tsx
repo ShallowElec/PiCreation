@@ -17,6 +17,7 @@ import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Chip } from '../ui/labels'
 import { TILES } from './AddPanel'
+import type { GridHeads } from './gridHeads'
 import { PulseRing } from './ImageNode'
 import type { Pulse } from './view'
 
@@ -50,6 +51,8 @@ interface Props {
   selected: boolean
   /** Every node it holds, while it is folded; empty while it is open. */
   members: readonly NodeRecord[]
+  /** The heads of the parameter grid it holds, while it is open and holds one. */
+  heads: GridHeads | null
   /** The flash that says "here" (navigation.ts), while this frame has one. */
   pulse: Pulse | null
   /**
@@ -60,7 +63,7 @@ interface Props {
   store: Store
 }
 
-function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit, store }: Props) {
+function FrameNodeView({ node, f, box, selected, members, heads, pulse, mayEdit, store }: Props) {
   const folded = f.collapsed ? foldedSummary(members) : null
   const renaming = useStore(store, (s) => s.renameNode === node.id) && mayEdit
   const stopRenaming = () => store.set({ renameNode: null })
@@ -111,6 +114,16 @@ function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit, store 
           <span>{folded.count}</span>
         </div>
       )}
+      {heads?.cols.map((h) => (
+        <span key={`col ${h.word}`} className="grid-head" style={{ left: h.at - box.x }}>
+          {h.word}
+        </span>
+      ))}
+      {heads?.rows.map((h) => (
+        <span key={`row ${h.word}`} className="grid-head row" style={{ top: h.at - box.y }}>
+          {h.word}
+        </span>
+      ))}
       {selected && mayEdit && !f.collapsed && <span className="frame-resize" data-frame-resize={node.id} data-tip="拖动调整大小" />}
       {pulse && <PulseRing key={pulse.n} pulse={pulse} />}
     </div>

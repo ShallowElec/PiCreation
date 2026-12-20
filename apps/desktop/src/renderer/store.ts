@@ -28,7 +28,7 @@ import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
-import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
+import type { DiskInfo, JoinInfo, SignedOutWhy } from '@picreation/kernel/shared/gateway'
 import { runnableModels } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
@@ -104,8 +104,8 @@ export interface State {
   online: boolean
   /** True once a server said the project's kernel has stopped: the page must be opened again. */
   paused: boolean
-  /** True once the kernel or server no longer signs the page's device in: only signing in again lets it back. */
-  signedOut: boolean
+  /** Why, once the kernel or server no longer signs the page's device in: only signing in again lets it back. */
+  signedOut: SignedOutWhy | null
   /** The server the page's project is on, and whether the person owns it; none on a single-user kernel. */
   server?: Session['server']
   /** The devices asking to join the person's account on a server, oldest first, until answered or given up. */
@@ -372,7 +372,7 @@ export class Store {
       clients: [],
       online: true,
       paused: false,
-      signedOut: false,
+      signedOut: null,
       joins: [],
       serverDisk: null,
       closed: null,
@@ -612,9 +612,9 @@ export async function connect(): Promise<Store> {
   )
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
-  onConnection((connection) => {
+  onConnection((connection, why) => {
     const online = connection === 'online'
-    store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' })
+    store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' ? why : null })
     if (online) void store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
   })
   await start()

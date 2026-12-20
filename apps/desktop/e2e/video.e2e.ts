@@ -44,7 +44,7 @@ test('makes a short video from a picture connected as its first frame, plays and
     await picture.locator('.card2d-out').hover()
     await window.mouse.down()
     await clip.hover()
-    await expect(clip.locator('.port2d.target .port2d-tag')).toHaveText('首帧')
+    await expect(clip.locator('.port2d.target .port2d-tag')).toHaveText('首帧作为第一帧')
     await window.mouse.up()
     // The line is made, as the first frame, before the status is read, so a failure tells a lost drop from a status that
     // did not follow.

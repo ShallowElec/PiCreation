@@ -3,14 +3,16 @@ import type { MachineInfo, MachineState, MachinesState } from '@picreation/kerne
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { PlaceScrollContext, type PlaceScroll } from '../../places/stepIn'
 import { Store } from '../../store'
 import { Engines } from './Engine'
 import { machineLook, NextTry, Problem } from './Machines'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
-// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// React checks the window for a focused iframe on each commit, 添加机器 listens to it for Escape, and `act` warns unless
+// told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -51,8 +53,11 @@ const MACHINE: MachineInfo = {
   disk: { free: 318e9, size: 500e9 },
 }
 
-/** The 引擎与平台 place with remote machines turned on as `remoteMachines` says, and a backend of `MACHINE`'s. */
-function place(remoteMachines = true) {
+/**
+ * The 引擎与平台 place with remote machines turned on as `remoteMachines` says, and a backend of `MACHINE`'s; `scroll` is
+ * the place's scroll, as places/Stage.tsx gives it.
+ */
+function place(remoteMachines = true, scroll?: PlaceScroll) {
   const session = {
     document: { nodes: {}, edges: {} },
     runs: [],
@@ -71,7 +76,8 @@ function place(remoteMachines = true) {
     principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  return { store, shown: mount(<Engines store={store} />) }
+  const engines = <Engines store={store} />
+  return { store, shown: mount(scroll ? <PlaceScrollContext value={scroll}>{engines}</PlaceScrollContext> : engines) }
 }
 
 it('asks for the machines once and shows each with its engines, and a machine’s backends not as this machine’s engines', async () => {
@@ -280,4 +286,15 @@ it.each<[string, number, string | undefined]>([
   const shown = mount(<Problem text={text} />)
   await shown.fire('pointerover', 'machine-problem', {}, { scrollHeight, clientHeight: 20 })
   expect(shown.tagged('p')[0]?.['data-tip']).toBe(tip)
+})
+
+it('adding a machine opens at its top, and cancelling it comes back to 远程机器, where adding one began, not to where the place was', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
+  // The place scrolled down to the tile that adds one, and where it is moved to.
+  const moved: number[] = []
+  const { shown } = place(true, { top: () => 640, to: (top) => void moved.push(top) })
+  await shown.settle()
+  await shown.click('添加机器ssh')
+  await shown.click('取消')
+  expect([moved, shown.scrolled().map((s) => [s.attrs.class, s.times])]).toEqual([[0], [['engines-machines', 1]]])
 })

@@ -36,7 +36,7 @@ it.each([
 ])('the starters offer the sample board only when it can open, as to %s', async (_, scopes, offered) => {
   const shown = mount(<Starters store={page(scopes)} pick={() => undefined} add={() => undefined} />)
   await shown.settle()
-  expect(shown.said().some((name) => name.startsWith('添加节点'))).toBe(true)
+  expect(shown.said().some((name) => name.startsWith('添加'))).toBe(true)
   expect(shown.said().includes('打开示例项目')).toBe(offered)
 })
 

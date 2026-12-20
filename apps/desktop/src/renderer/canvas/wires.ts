@@ -193,6 +193,16 @@ function sprung(t: number): number {
 /** What each input port is called, its role's one name everywhere; it shows the first character. */
 export const portName: Record<Socket, string> = { ...roleName, [PROMPT]: '文本' }
 
+/** What a picture does with what comes in at each port, in a few words: its tag, its lines' tags and the role menus say it. */
+export const portNote: Record<Socket, string> = {
+  reference: '取内容和风格',
+  init: '在这张上重绘',
+  control: '取轮廓和姿态',
+  first: '作为第一帧',
+  last: '作为最后一帧',
+  [PROMPT]: '加进提示词',
+}
+
 /** Where a text's line puts its words in the picture's prompt, as its menus say it. */
 export const joinName: Record<TextMode, string> = { before: '加在前面', after: '加在后面', replace: '替换' }
 

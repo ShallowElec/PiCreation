@@ -22,7 +22,7 @@ export function General({ store }: { store: Store }) {
       <About store={store} />
       {own && <Storage store={store} />}
       {admin && !server && <LocalConnection />}
-      {admin && !server && <Remote />}
+      {admin && !server && <Remote store={store} />}
       {admin && <RemoteCompute store={store} />}
     </>
   )

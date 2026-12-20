@@ -411,9 +411,11 @@ test('a catalog plugin installs with one click, says once that it has the app’
     const tab = window.getByRole('tabpanel', { name: '已安装' })
     const installed = rowIn(tab, '印章插件')
     await expect(installed).toContainText('运行中')
-    const notice = tab.getByText('第三方插件拥有和应用相同的权限，只安装信任的插件。')
+    // Above both tabs, as it is read before a plugin is first turned on.
+    const plugins = window.getByRole('region', { name: '插件' })
+    const notice = plugins.getByText('第三方插件拥有和应用相同的权限，只安装信任的插件。')
     await expect(notice).toBeVisible()
-    await tab.getByRole('button', { name: '知道了' }).click()
+    await plugins.getByRole('button', { name: '知道了' }).click()
     await expect(notice).toHaveCount(0)
     await installed.getByRole('button', { name: '印章插件', exact: true }).click()
     const page = window.locator('.plugin-page')

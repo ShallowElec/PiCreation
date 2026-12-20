@@ -591,7 +591,8 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   })
   try {
     if (to) {
-      await opened.loadURL(`${to.url}/`)
+      // The gateway turns this short-lived marker into the joined cookie before it opens the project page.
+      await opened.loadURL(`${to.url}/${servers.joined(to.id) ? '?joined' : ''}`)
       // There, its certificate is the one pinned again.
       servers.problems.delete(to.id)
     } else if (devServer) {

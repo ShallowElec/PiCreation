@@ -150,6 +150,15 @@ it('a queued picture held at compact, too narrow for its name to read, shows its
   expect({ bar: classes.includes('card2d-progress'), words: classes.includes('card2d-state') }).toEqual({ bar: true, words: false })
 })
 
+it('keeps a zoomed-out card’s title visible while its menu renames it', async () => {
+  const store = storeWith()
+  store.set({ renameNode: 'n1' })
+  const page = mount(card(store, { tier: 'compact', titled: false }))
+  await page.settle()
+  expect(page.tagged('div').find((a) => a.class === 'card2d-title untitled')).toBeUndefined()
+  expect(page.tagged('input').some((a) => a.class === 'rename')).toBe(true)
+})
+
 it.each<[string, RunState, string]>([
   ['waits', { node: 'n1', state: 'queued', kind: 'generate' }, '排队中：第 1 位'],
   ['runs', { node: 'n1', state: 'running', kind: 'generate', progress: 0.9, phase: '采样' }, '采样 90%'],

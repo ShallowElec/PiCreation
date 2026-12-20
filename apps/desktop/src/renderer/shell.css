@@ -432,6 +432,17 @@ a.link {
   height: 14px;
 }
 
+/* An action that starts a task carries its name beside its icon (`IconButton`'s `name`), so it is found without a tip. */
+.icon-button.named {
+  display: inline-flex;
+  gap: 5px;
+  width: auto;
+  padding: 0 11px 0 8px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
 /*
  * A control's tip shows in the window's top layer (popover.tsx `Tips`); here its words stay part of what the control is
  * read out as, in a box too small to show or to widen a panel that scrolls.
@@ -1125,6 +1136,21 @@ input.num:focus {
   background: var(--sr-s2);
 }
 
+/* What the ends of a slider's track mean, under it; the value beside the track keeps its width clear of them. */
+.slider-ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  padding-right: 43px;
+  color: var(--sr-t4);
+  font-size: 11px;
+}
+
+/* Under a field in a column that spaces its rows apart, it keeps to the track it is about. */
+.input-item > .slider-ends {
+  margin-top: -8px;
+}
+
 input.number {
   width: 140px;
   background: var(--sr-s2);
@@ -1527,6 +1553,18 @@ input.number {
 
 .unfold .icon-button:disabled {
   color: var(--sr-t4);
+}
+
+/* A place's name goes under its icon, so the open row reads without a tip for each. */
+.unfold .icon-button.named {
+  display: inline-grid;
+  gap: 3px;
+  align-content: center;
+  min-width: 52px;
+  height: 50px;
+  padding: 0 6px;
+  border-radius: 14px;
+  font-size: 11px;
 }
 
 /* The search unfolds its field in the row, beside its icon; what it finds opens above the row, as a panel does. */
@@ -2805,6 +2843,20 @@ input.number {
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Beside the name it marks, the size kept at the far end. */
+.model-favourite {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  margin: 0 auto 0 -8px;
+  color: var(--sr-t2);
+}
+
+.model-favourite svg {
+  width: 14px;
+  height: 14px;
 }
 
 .model-size {
@@ -4376,6 +4428,11 @@ input.number {
 
 /* ---- 远程机器 in 引擎与平台: a card per machine, laid out as an engine's, and the tile that adds one ---- */
 
+/* Brought to the top on leaving 添加机器: below the place's heading, which stays over the page (as .models-offered). */
+.engines-machines {
+  scroll-margin-top: 124px;
+}
+
 .machines-title {
   display: flex;
   align-items: center;
@@ -5518,6 +5575,30 @@ input.island-name {
   color: var(--sr-t2);
   white-space: nowrap;
   cursor: default;
+}
+
+/*
+ * A parameter grid's heads (canvas/gridHeads.ts), in its frame's margins: each column's over it, each row's beside it,
+ * turned to read upwards; the pointer goes through them to the frame.
+ */
+.grid-head {
+  position: absolute;
+  top: 20px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform: translate(-50%, -50%);
+  color: var(--sr-t3);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.grid-head.row {
+  left: 20px;
+  transform: translate(-50%, -50%) rotate(-90deg);
 }
 
 input.frame-name {
@@ -8501,6 +8582,12 @@ button.first-run-plan {
   .unfold .icon-button {
     width: 44px;
     height: 44px;
+  }
+
+  /* One with its name grows to fit it, still at least as big as a finger needs. */
+  .selection-bar .icon-button.named,
+  .unfold .icon-button.named {
+    width: auto;
   }
 
   .corner {

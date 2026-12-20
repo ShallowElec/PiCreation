@@ -652,11 +652,14 @@ export function RunMenu({
 export function IconMenu({
   label,
   icon,
+  name,
   menuClass,
   children,
 }: {
   label: string
   icon?: ReactNode
+  /** Shown beside `icon`, as `IconButton`'s is. */
+  name?: string
   menuClass?: string
   children: (close: () => void, anchor: HTMLElement | null) => ReactNode
 }) {
@@ -667,13 +670,14 @@ export function IconMenu({
     <span className="chip-wrap icon-menu" ref={root}>
       <button
         ref={button}
-        className={icon ? 'icon-button' : 'link'}
+        className={icon ? `icon-button${name ? ' named' : ''}` : 'link'}
         aria-label={label}
         aria-expanded={open}
-        data-tip={open || !icon ? undefined : label}
+        data-tip={open || !icon || label === name ? undefined : label}
         onClick={() => setOpen(!open)}
       >
         {icon ?? label}
+        {icon && name && <span className="button-name">{name}</span>}
       </button>
       {open && (
         <Popover
@@ -763,34 +767,39 @@ export const NameChip = ({ name, chip }: { name: string; chip: string | undefine
 /**
  * One choice in a chip's menu, with `title` as its tip, read out as its description, and ✓ on the one picked, in a column
  * every choice keeps so that the details of all line up. `unsupported` says why what it sets cannot be taken: the choice
- * shows greyed, as 不支持 with that as its tip, so a menu lists the same choices whatever it is for.
+ * shows greyed, as 不支持 with that as its tip, so a menu lists the same choices whatever it is for. `taken` greys one
+ * that something else holds already, saying where, as it is no lack of support.
  */
 export function MenuItem({
   picked,
   onPick,
   title,
   unsupported,
+  taken,
   children,
 }: {
   picked: boolean
   onPick: () => void
   title?: string | undefined
   unsupported?: string
+  taken?: string
   children: ReactNode
 }) {
   const tip = unsupported === undefined ? title : blockedTip('unsupported', unsupported)
+  const blocked = unsupported !== undefined || taken !== undefined
   return (
     <button
       className="menu-item"
       role="menuitemradio"
       aria-checked={picked}
-      aria-disabled={unsupported === undefined ? undefined : 'true'}
+      aria-disabled={blocked ? 'true' : undefined}
       aria-description={tip}
       data-tip={tip}
-      onClick={unsupported === undefined ? onPick : undefined}
+      onClick={blocked ? undefined : onPick}
     >
       <span className="menu-choice">{children}</span>
       {unsupported !== undefined && <StateBadge state="unsupported" why={unsupported} icon={<Off />} />}
+      {taken !== undefined && <span className="quiet-inline">{taken}</span>}
       <span className="menu-check" aria-hidden="true">
         {picked && '✓'}
       </span>

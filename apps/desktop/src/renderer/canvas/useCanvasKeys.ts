@@ -9,6 +9,7 @@ import { openDelivery } from '../chrome/ExportCard'
 import { isPressable, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
+import { openPlace } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, type Store } from '../store'
 import { toast } from '../toast'
@@ -79,9 +80,12 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     const down = (e: KeyboardEvent) => {
       const k = latest.current
       // A place, a card or the comparison holds the keys while it shows.
-      if (covered() || k.comparing) return
       const binding = matchKey(e, k.context, k.keymap)
       const app = binding?.plugin === APP
+      // Preferences is the desktop-wide chord, including while a field or 浏览结果 has the rest of the canvas keys.
+      const settings = app && binding.command === 'settings'
+      // A modal owns every key, while 浏览结果 only owns canvas keys: the normal desktop preferences chord remains there.
+      if (covered() || (k.comparing && !settings)) return
       if (app && binding.command === 'escape') {
         // Leaves the innermost thing the canvas is in.
         if (k.reviewing) k.closeReview()
@@ -93,7 +97,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         else if (!k.closeLine()) k.deselect()
         return
       }
-      if (isTyping(e.target)) return
+      if (isTyping(e.target) && !settings) return
       // Enter presses the button that has the focus, a chip opening its menu, say; flying into the picture selected as
       // well would do two things at once.
       if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && isPressable(e.target)) return
@@ -335,6 +339,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         const island = projects.islands.find((i) => i.project.dir === projects.selected)
         if (island) projects.open(island)
       },
+      settings: () => openPlace(store, 'settings'),
     },
     runCommand: act.runPluginCommand,
     // A tool merely in hand is part of the step chosen in the editor, not a level of its own: Escape leaves the editor.

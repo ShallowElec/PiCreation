@@ -13,6 +13,10 @@ export const downloadsCalls = {
    * person's own download there, or drop their request of one, waiting or declined (`serverCancel`).
    */
   cancelDownload: call(['admin', 'own'], z.string()).returns(),
+  /** Stops a download now, retaining its part file for the kernel-owned undo window. */
+  cancelSoonDownload: call(['admin', 'own'], z.string()).returns(),
+  /** Keeps a delayed cancellation's part file, without resuming its transfer. */
+  undoCancelSoonDownload: call(['admin', 'own'], z.string()).returns(),
   /** Moves a queued download to the front of the line. */
   downloadFirst: call('admin', z.string()).returns(),
   /** The bytes free and in all on the disk of the model library's folder. */

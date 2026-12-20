@@ -746,7 +746,7 @@ it('without an NVIDIA GPU does not offer an engine that needs a PyTorch environm
 })
 
 it('使用选中的 shares only the finds left checked', async () => {
-  const share = vi.spyOn(api, 'importModels').mockResolvedValue(undefined)
+  const share = vi.spyOn(api, 'importModels').mockResolvedValue(1)
   const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
   await page.settle()
   await page.fire('click', '使用 /comfy/models')
@@ -755,7 +755,7 @@ it('使用选中的 shares only the finds left checked', async () => {
 })
 
 it('使用选中的 leaves out an empty folder, which starts unchecked, unless it is checked', async () => {
-  const share = vi.spyOn(api, 'importModels').mockClear().mockResolvedValue(undefined)
+  const share = vi.spyOn(api, 'importModels').mockClear().mockResolvedValue(1)
   const store = firstRun()
   const found = [
     { ...FOUND[0]!, count: 0 },

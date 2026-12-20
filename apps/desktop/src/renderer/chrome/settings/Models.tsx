@@ -48,7 +48,7 @@ import { within } from '../../actions/library'
 import { api } from '../../bridge'
 import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../canvas/controls'
 import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
-import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, More, Trash, Updates } from '../../icons'
+import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, More, Plus, Trash, Updates } from '../../icons'
 import { isEnter, isTyping } from '../../keys'
 import { capabilityName, OWN_MACHINE, tierName } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
@@ -65,7 +65,7 @@ import { ASKED, useAsked } from './SiteFinder'
 import { engineInstall } from './Engine'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
-import { bytes, Group, Row } from './primitives'
+import { bytes, Foot, Group, Row } from './primitives'
 
 export const KINDS: Record<ModelKind, string> = {
   model: '大模型',
@@ -501,6 +501,11 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
             <span className="model-name" data-tip={model.name} aria-description={model.name}>
               {model.name}
             </span>
+            {model.favourite && (
+              <span className="model-favourite" role="img" aria-label="已收藏" data-tip="已收藏">
+                <Heart filled />
+              </span>
+            )}
             <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
           </div>
           <Progress model={model} />
@@ -536,6 +541,11 @@ export function ModelLine({ model, names, selected, onSelect, onDragStart, onEng
       {isBlocked(standing.state) ? <Standing model={model} standing={standing} /> : <StatusDot tone={tone} label={label} />}
       <span className="model-name" data-tip={model.name} aria-description={model.name}>
         {model.name}
+        {model.favourite && (
+          <span className="model-favourite" role="img" aria-label="已收藏" data-tip="已收藏">
+            <Heart filled />
+          </span>
+        )}
       </span>
       <Chips model={model} names={names} />
       <span className="model-runs">
@@ -944,6 +954,12 @@ function ModelsTab({ store }: { store: Store }) {
                   onPick={closing(() => void selectAll())}
                 />
                 <MenuAction
+                  icon={<FolderOpen />}
+                  label="导入文件夹"
+                  {...(!manages && ownersOnly)}
+                  onPick={closing(() => void act.models.importPaths('folder'))}
+                />
+                <MenuAction
                   icon={<Import />}
                   label="导入模型文件"
                   {...(!manages && ownersOnly)}
@@ -974,6 +990,9 @@ function ModelsTab({ store }: { store: Store }) {
           </IconButton>
           {manages ? (
             <>
+              <IconButton label="导入文件夹" name="导入文件夹" onClick={() => void act.models.importPaths('folder')}>
+                <Plus />
+              </IconButton>
               <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
                 <Import />
               </IconButton>
@@ -983,6 +1002,10 @@ function ModelsTab({ store }: { store: Store }) {
             </>
           ) : (
             <>
+              <OwnerOnly look="icon-button named" label="导入文件夹">
+                <Plus />
+                <span className="button-name">导入文件夹</span>
+              </OwnerOnly>
               <OwnerOnly look="icon-button" label="导入模型文件">
                 <Import />
               </OwnerOnly>
@@ -1710,6 +1733,11 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
             </li>
           ))}
       </ul>
+      <Foot>
+        <button className="link" onClick={() => void act.models.importPaths('folder')}>
+          导入文件夹
+        </button>
+      </Foot>
     </Group>
   )
 }

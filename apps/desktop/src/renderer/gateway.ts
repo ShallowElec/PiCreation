@@ -3,7 +3,7 @@
  * device asking to join, and the server's disk (`@picreation/kernel/shared/gateway`). They are at the server's root,
  * which the page at `/p/<project>/` reaches as `../../gateway/…`. Only a page on a server (`session().server`) uses it.
  */
-import { GATEWAY_CALLS, type GatewayChannel, type GatewayEvents, type JoinInfo } from '@picreation/kernel/shared/gateway'
+import { GATEWAY_CALLS, JOINED_COOKIE, type GatewayChannel, type GatewayEvents, type JoinInfo } from '@picreation/kernel/shared/gateway'
 import { CLIENT_HEADER, type ClientCalls } from '@picreation/kernel/shared/rpc'
 import { answer, client } from './bridge'
 import { stayed } from './modal'
@@ -60,10 +60,16 @@ export function onGatewayOpen(listener: () => void): () => void {
 /**
  * Keeps in `store` what the gateway tells this page: the server's disk, and the devices asking to join the person's
  * account, each until it is answered on any page of theirs or stops waiting. An agent token made on another device of
- * theirs is said at once, with the way to it, as one they did not make is someone else holding their account; so is a
- * project shared with them, with the way to it.
+ * theirs is said at once, with the way to it, as one they did not make is someone else holding their account. A device
+ * that just signed in is told once that it joined, as the gateway marks its first page (`JOINED_COOKIE`). A project
+ * shared with them is said at once too, with the way to it.
  */
 export function followGateway(store: Store): void {
+  const { server } = store.state
+  if (server && document.cookie.split(/;\s*/).includes(`${JOINED_COOKIE}=1`)) {
+    document.cookie = `${JOINED_COOKIE}=; Path=/; Max-Age=0`
+    toast(`已加入「${server.name}」`)
+  }
   const without = (id: string) => store.set({ joins: store.state.joins.filter((j) => j.id !== id) })
   const asked = (join: JoinInfo) => {
     store.set({ joins: [...store.state.joins.filter((j) => j.id !== join.id), join] })

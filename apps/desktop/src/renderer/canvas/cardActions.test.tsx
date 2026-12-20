@@ -290,6 +290,15 @@ it('the right-click menu of a video with several clips offers 删除这段 for t
   expect(entry(await menuOf(threeResults([], true), ['p']), '删除这段')).toBeDefined()
 })
 
+it.each([
+  ['a page that may edit turns the card’s name into a field', ['view', 'edit'], 'p'],
+  ['a page that may only look has none', ['view'], null],
+])('重命名 in the right-click menu of a picture: %s', async (_, scopes, renaming) => {
+  const store = page(scopes, true)
+  entry(await menuOf(store, ['p']), '重命名')?.run()
+  expect(store.state.renameNode).toBe(renaming)
+})
+
 it('the right-click menu of a picture with one result has no 删除这张, its 删除 taking the card', async () => {
   expect(entry(await menuOf(page(['view', 'edit', 'run'], true), ['p']), '删除这张')).toBeUndefined()
 })

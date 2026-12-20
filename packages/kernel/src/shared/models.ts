@@ -343,6 +343,8 @@ export interface DownloadPart {
 export interface DownloadGroup {
   /** That of its first file, which the calls on the download take. */
   id: string
+  /** A file being sent to a remote machine, which cannot retain a reversible partial transfer. */
+  upload?: true
   name: string
   kind?: ModelKind
   /** A part that failed fails it; else one under way, queued, paused, cancelled, in that order, says. */

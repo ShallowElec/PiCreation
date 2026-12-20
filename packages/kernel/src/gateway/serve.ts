@@ -67,7 +67,7 @@ import { CALLS, PROTOCOL } from '../shared/api'
 import { RESERVE } from '../shared/calls/machines'
 import type { IdleState } from '../shared/calls/worker'
 import { ROLES, type Scope } from '../shared/auth'
-import { SHELL_HEADER, UPLOAD_PART, type DeviceKind } from '../shared/gateway'
+import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type SignedOutWhy } from '../shared/gateway'
 import { isWorkerAsk } from '../gatewayLink'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { NEW_PROJECT } from '../workspace'
@@ -81,7 +81,19 @@ import { Full, Kernels, type KernelState } from './kernels'
 import { Archive } from './archive'
 import { Lifecycle } from './lifecycle'
 import { memberHandlers } from './members'
-import { cookieOf, deviceCookie, failedPage, invitePage, joinCookie, joinPage, json, preparingPage, turnAway, waitingPage } from './pages'
+import {
+  cookieOf,
+  deviceCookie,
+  failedPage,
+  invitePage,
+  joinCookie,
+  joinedCookie,
+  joinPage,
+  json,
+  preparingPage,
+  turnAway,
+  waitingPage,
+} from './pages'
 import { Pairing } from './pairing'
 import { People } from './people'
 import { ProjectIndex, roleIn, scopesIn, type ProjectEntry } from './projects'
@@ -162,8 +174,11 @@ const CODE_TRIES = 10
 const CODE_WINDOW_MS = 60_000
 
 const NO_DEVICE = '还没有登录：打开服务器所有者发来的邀请链接，用邀请码登录。'
+/** Where a device just signed in goes, on to its first project, whose page is told it joined (`home`). */
+const JOINED = '/?joined'
 const REMOVED = '在已经登录的设备上生成配对码，即可重新配对。'
 const REMOVED_DESKTOP = '重新打开 PiCreation，在本机的「服务器」里移除这台服务器，再用新的邀请连接。'
+const ASK_OWNER_DESKTOP = '联系所有者重新邀请，再在本机的「服务器」里移除这台服务器，用新的邀请连接。'
 const NO_INVITE = '这个邀请不存在、已用过或已失效：请向服务器所有者重新获取。'
 const WRONG_CODE = '邀请码不对：核对邀请里的 6 位数字。'
 const VOIDED = '邀请码错误次数过多，邀请已失效：请向服务器所有者重新获取。'
@@ -383,6 +398,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     /** The responses open for each device and agent token, which its revocation ends. */
     const open = new Map<string, Set<ServerResponse>>()
     const online = (id: string) => open.has(id)
+    /** Devices being signed out already tell member pages their changed list. */
+    const revoking = new Set<string>()
+    /** Devices whose event stream made their online state observable to a later listener. */
+    const announced = new Set<string>()
+    let presenceChanged: () => void = () => undefined
     /** Where people reach the gateway behind a platform's proxy, which its own address is not. */
     const publicOrigin = tls.mode === 'platform' ? new URL(tls.publicUrl).origin : null
     /** With `--tls none`, the loopback address it listens on, once it does: where an SSH tunnel to it ends. */
@@ -390,7 +410,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const inviteOrigin = () => publicOrigin ?? loopback
     /** Ends what device or agent token `id` has open, as it is signed out or revoked. */
     const close = (id: string) => {
+      revoking.add(id)
       for (const res of open.get(id) ?? []) res.destroy()
+      queueMicrotask(() => revoking.delete(id))
     }
     // Before the handlers listen to revocations too, so a device signed out is gone before anyone is told of it.
     const stopRevoke = devices.onRevoke(close)
@@ -413,6 +435,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         worker,
         archive: new Archive(root),
         online,
+        presenceChanged: (notify) => {
+          presenceChanged = notify
+        },
         origin: inviteOrigin,
         now,
         log,
@@ -445,12 +470,22 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         c.account.id === account || c.account.role === 'owner' ? { account, tokens: agentTokens.of(account) } : undefined,
       ),
     )
-    const track = (res: ServerResponse, id: string) => {
+    const track = (res: ServerResponse, id: string, eventStream = false) => {
       const set = open.get(id) ?? new Set()
+      const hasObserver = open.size > 0
       open.set(id, set.add(res))
+      // The first stream has nobody to tell, yet a page that starts listening later still needs its close to be visible.
+      // A stream arriving after another response still tells listeners, while ordinary proxied requests remain silent.
+      if (eventStream && !announced.has(id)) {
+        announced.add(id)
+        if (hasObserver) presenceChanged()
+      }
       res.on('close', () => {
         set.delete(res)
-        if (!set.size) open.delete(id)
+        if (!set.size) {
+          open.delete(id)
+          if (announced.delete(id) && !revoking.has(id)) presenceChanged()
+        }
       })
     }
     /** The id of the request to `project`'s kernel that `res` answers, as `person`'s, until the answer ends (`WorkerAdmin`). */
@@ -468,16 +503,34 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       bearerOf(req) ?? cookieOf(req.headers.cookie, cookieName)
 
     /**
+     * Why `token`, which signs no one in, does not: its account was deleted or disabled, or its device was removed, the
+     * last of theirs or not. A token the server cannot place counts as a device removed.
+     */
+    const signedOutWhy = (token: string): SignedOutWhy => {
+      const id = devices.whose(token)
+      if (id === undefined) return 'removed'
+      const account = accounts.get(id)
+      if (!account || account.archived) return 'deleted'
+      if (account.disabled) return 'disabled'
+      return devices.of(id).length ? 'removed' : 'alone'
+    }
+
+    /**
      * Turns away a request no device signs in, `link` the way on for one that never had a device. One still carrying a
-     * token had a device the server signed out since, removed by its person or the owner: an invite would not be what
-     * it needs, but pairing again from a device of theirs that is still signed in. A desktop window cannot pair again,
-     * as its token goes with every request ahead of any cookie: the desktop removes the server and is invited again.
+     * token had a device the server signed out since, and is told why. One removed by its person or the owner needs no
+     * invite but pairing again from a device of theirs still signed in; with none left, or an account disabled or
+     * deleted, only the owner can let them back. A desktop window cannot pair again, as its token goes with every request
+     * ahead of any cookie: the desktop removes the server and is invited again.
      */
     const notSignedIn = (req: IncomingMessage, res: ServerResponse, link?: { href: string; text: string }) => {
-      if (tokenOf(req) === undefined) return turnAway(req, res, 'unauthorized', NO_DEVICE, link)
+      const token = tokenOf(req)
+      if (token === undefined) return turnAway(req, res, 'unauthorized', NO_DEVICE, link)
       if (bearerOf(req)?.startsWith('pa_')) return turnAway(req, res, 'unauthorized', AGENT_ONLY)
-      if (bearerOf(req) !== undefined) return turnAway(req, res, 'unauthorized', REMOVED_DESKTOP, undefined, '此设备已被移除')
-      turnAway(req, res, 'unauthorized', REMOVED, { href: '/join', text: '重新配对' }, '此设备已被移除')
+      const why = signedOutWhy(token)
+      const desktop = bearerOf(req) !== undefined
+      if (why !== 'removed') return turnAway(req, res, 'unauthorized', desktop ? ASK_OWNER_DESKTOP : ASK_OWNER, undefined, why)
+      if (desktop) return turnAway(req, res, 'unauthorized', REMOVED_DESKTOP, undefined, why)
+      turnAway(req, res, 'unauthorized', REMOVED, { href: '/join', text: '重新配对' }, why)
     }
 
     /**
@@ -510,7 +563,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         const invite = invites.find(id)
         const person = invite && accounts.get(invite.account)
         if (program || !invite || !person) return turnAway(req, res, code, problem)
-        invitePage(res, { status: STATUS[code], person: person.name, expiresAt: invite.expiresAt, device, problem })
+        invitePage(res, { status: STATUS[code], server: name, person: person.name, expiresAt: invite.expiresAt, device, problem })
       }
       if (!invites.find(id)) return turnAway(req, res, 'not-found', NO_INVITE)
       // Six digits are all a code can be; anything else is no guess at one, and is not counted.
@@ -539,7 +592,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The owner's invite is used up; its file would only keep a link that opens nothing.
       if (account.role === 'owner') await rm(join(root, OWNER_INVITE), { force: true })
       if (program) return json(res, 200, { token, account: { id: account.id, name: account.name, role: account.role } })
-      res.writeHead(303, { location: '/', 'set-cookie': deviceCookie(cookieName, token, secure(tls)) }).end()
+      res.writeHead(303, { location: JOINED, 'set-cookie': deviceCookie(cookieName, token, secure(tls)) }).end()
     }
 
     /**
@@ -580,7 +633,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         log(`a browser at ${address} joined account ${claim.account}`)
         return res
           .writeHead(303, {
-            location: '/',
+            location: JOINED,
             'set-cookie': [deviceCookie(cookieName, claim.token, secure(tls)), joinCookie(joinName, '', secure(tls))],
           })
           .end()
@@ -718,8 +771,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person, request: requestOf(res, id, person) })
     }
 
-    /** Sends `account` on to the project it opened last, or the newest it owns; one is made on its first visit. */
-    async function home(res: ServerResponse, account: Account) {
+    /**
+     * Sends `account` on to the project it opened last, or the newest it owns; one is made on its first visit. A device
+     * that just signed in (`joined`) gets the cookie that has the page say so (`joinedCookie`).
+     */
+    async function home(res: ServerResponse, account: Account, joined: boolean) {
       let project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
       if (!project) {
         const made =
@@ -734,7 +790,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         making.set(account.id, made)
         project = await made
       }
-      res.writeHead(302, { location: `/p/${project.id}/` }).end()
+      res.writeHead(302, { location: `/p/${project.id}/`, ...(joined && { 'set-cookie': joinedCookie(secure(tls)) }) }).end()
     }
 
     /** Project `id` when `who` may reach it: their own, or one shared with them. */
@@ -923,12 +979,17 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         const invite = invites.find(inviteId)
         const person = invite && accounts.get(invite.account)
         if (!invite || !person) return turnAway(req, res, 'not-found', NO_INVITE)
-        return invitePage(res, { person: person.name, expiresAt: invite.expiresAt, device: platform(req.headers['user-agent']) })
+        return invitePage(res, {
+          server: name,
+          person: person.name,
+          expiresAt: invite.expiresAt,
+          device: platform(req.headers['user-agent']),
+        })
       }
       if (safe && pathname === '/') {
         const who = signedIn(req)
         if (!who) return notSignedIn(req, res, { href: '/join', text: '我已有账号' })
-        return home(res, who.account)
+        return home(res, who.account, url.searchParams.has('joined'))
       }
       const call = /^\/gateway\/rpc\/([^/]+)$/.exec(pathname)?.[1]
       if ((call !== undefined && req.method === 'POST') || (safe && pathname === '/gateway/events')) {
@@ -939,8 +1000,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         const shell = bearerOf(req) !== undefined && who.device.kind === 'desktop' && req.headers[SHELL_HEADER] !== undefined
         const page = origin === own
         if (call !== undefined) return gatewayCall(call, req, res, { ...who, ...(shell && { shell }), ...(page && { page }) }, handlers)
-        track(res, who.device.id)
-        return streams.open(res, who)
+        streams.open(res, who)
+        track(res, who.device.id, true)
+        return
       }
       const [, upload, part] = /^\/uploads\/([0-9a-f]{32})(?:\/(\d{1,2}))?$/.exec(pathname) ?? []
       if (upload !== undefined) {

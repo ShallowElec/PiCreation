@@ -108,7 +108,12 @@ const mirrorRules = () =>
  * empty, and a way to wait until its list says something; `served` collects who served each finished download,
  * `deleted` each done file a cancel deleted. `hashed` stands for the model library's hashes.
  */
-async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }, kept?: string, hashed?: QueueEvents['hashed']) {
+async function open(
+  settings: MirrorSettings = { mirrors: 'off', picks: {} },
+  kept?: string,
+  hashed?: QueueEvents['hashed'],
+  now?: () => number,
+) {
   const waits: { test(list: DownloadInfo[]): boolean; resolve(): void }[] = []
   const served: (Served | undefined)[] = []
   const deleted: string[] = []
@@ -138,7 +143,7 @@ async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }, ke
       },
     },
     net,
-    { chunk: CHUNK },
+    { chunk: CHUNK, ...(now ? { now } : {}) },
   )
   queues.push(queue)
   await queue.load()
@@ -187,6 +192,111 @@ describe('Downloads', () => {
     queue.resume(id)
     await queue.finished(id)
     expect(await readFile(join(dir, 'vae.safetensors'))).toEqual(content)
+  })
+
+  it('keeps a running download’s partial file when its cancellation is undone before it settles', async () => {
+    hold = true
+    const { queue, until } = await open()
+    const id = queue.add('test', request('undo.safetensors'))
+    await until((list) => list[0]!.bytes >= CHUNK)
+    await queue.cancelSoon(id)
+    await until((list) => list[0]!.state === 'paused')
+    await expect(stat(join(dir, 'undo.safetensors.part'))).resolves.toBeDefined()
+    queue.undoCancelSoon(id)
+    release()
+    await queue.finished(id)
+    expect(await readFile(join(dir, 'undo.safetensors'))).toEqual(content)
+  })
+
+  it.each([
+    ['before its cancellation becomes final', false],
+    ['after its cancellation becomes final', true],
+  ])('waits for a grace-cancelled transfer to settle before a later shared request resumes it %s', async (_, final) => {
+    let starts = 0
+    let settleFirst!: () => void
+    const download = (_: unknown, signal: AbortSignal) =>
+      new Promise<Served>((_, reject) => {
+        starts += 1
+        if (starts === 1) signal.addEventListener('abort', () => (settleFirst = () => reject(new Error('stopped'))))
+        else signal.addEventListener('abort', () => reject(new Error('stopped')))
+      })
+    const queue = new Downloads(
+      join(dir, 'downloads.json'),
+      {
+        changed() {},
+        finished: async () => {},
+        error: (message) => {
+          throw new Error(message)
+        },
+      },
+      { download },
+    )
+    queues.push(queue)
+    await queue.load()
+    const first = queue.add('one', { ...request('late.safetensors'), group: { id: 'first', name: 'First' } })
+    await vi.waitFor(() => expect(starts).toBe(1))
+    await queue.cancelSoon(first)
+    expect(queue.add('two', { ...request('late.safetensors'), group: { id: 'second', name: 'Second' } })).toBe(first)
+    expect(starts).toBe(1)
+    if (final) await queue.cancel(first)
+    settleFirst()
+    await vi.waitFor(() => expect(starts).toBe(2))
+  })
+
+  it('cancels a queued download when its cancellation grace expires', async () => {
+    vi.useFakeTimers()
+    try {
+      const { queue } = await open()
+      queue.limit(0)
+      const id = queue.add('test', request('expires.safetensors'))
+      await writeFile(join(dir, 'expires.safetensors.part'), 'partial')
+      await queue.cancelSoon(id)
+      expect(queue.list()[0]!.state).toBe('paused')
+      await vi.advanceTimersByTimeAsync(8_000)
+      await expect(queue.finished(id)).rejects.toThrow()
+      expect(queue.list()[0]!.state).toBe('cancelled')
+      await expect(stat(join(dir, 'expires.safetensors.part'))).rejects.toThrow()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels an expired grace after restarting without resuming its partial download', async () => {
+    let now = 1_000_000
+    hold = true
+    const first = await open(undefined, undefined, undefined, () => now)
+    const id = first.queue.add('test', request('restart.safetensors'))
+    await first.until((list) => list[0]!.bytes >= CHUNK)
+    await first.queue.cancelSoon(id)
+    await first.queue.close()
+    now += 8_000
+    const second = await open(undefined, undefined, undefined, () => now)
+    await expect(second.queue.finished(id)).rejects.toThrow()
+    expect(second.queue.list()[0]!.state).toBe('cancelled')
+    await expect(stat(join(dir, 'restart.safetensors.part'))).rejects.toThrow()
+    expect(seen.filter((request) => request.range === '8-15')).toHaveLength(1)
+  })
+
+  it('lets a shared file continue for the other download when the first grace expires', async () => {
+    const first = { id: 'first', name: 'First' }
+    const second = { id: 'second', name: 'Second' }
+    let queue!: Downloads
+    let id!: string
+    vi.useFakeTimers()
+    try {
+      ;({ queue } = await open())
+      queue.limit(0)
+      id = queue.add('one', { ...request('shared.safetensors'), group: first })
+      expect(queue.add('two', { ...request('shared.safetensors'), group: second })).toBe(id)
+      await queue.cancelSoon(id)
+      await vi.advanceTimersByTimeAsync(8_000)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(queue.groups(dir)).toMatchObject([{ name: 'Second', state: 'queued' }])
+    } finally {
+      vi.useRealTimers()
+    }
+    queue.limit(1)
+    await queue.finished(id)
   })
 
   it('keeps the bytes of the chunks under way when paused, so the resumed download fetches none of them again', async () => {

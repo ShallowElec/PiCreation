@@ -33,6 +33,9 @@ const stream = vi.hoisted(() => {
   }
 })
 
+const toasted = vi.hoisted(() => vi.fn())
+vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: toasted }))
+
 // No one has an agent token unless a test gives them one.
 beforeEach(() => {
   vi.spyOn(gateway, 'agentTokens.list').mockResolvedValue([])
@@ -113,25 +116,48 @@ it('lists a member’s requested download with its format, that it waits, who as
 it.each([
   ['批准', 'downloadsApprove'],
   ['拒绝', 'downloadsDecline'],
-])('the owner %s a member’s workflow from the request list, named as a waiting workflow with its engine', async (action, call) => {
-  vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), person(MEMBER_ID, '小红', 'member')])
-  const asked: RequestedDownload = {
-    id: 'w1',
-    account: { id: MEMBER_ID, name: '小红' },
-    name: '线稿上色',
-    sources: [],
-    engine: 'ComfyUI',
-    at: 1,
-    pickle: false,
-    workflow: true,
-  }
-  const answers: Record<string, unknown> = { usage: [], jobsList: { jobs: [], queue: [] }, workerHello: {}, downloadsRequested: [asked] }
-  const calls = vi.spyOn(api, 'serverWorker').mockImplementation((name) => Promise.resolve(answers[name]))
+])(
+  'the owner %s a member’s workflow from the request list, named as a waiting workflow with its engine, which says so',
+  async (action, call) => {
+    vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), person(MEMBER_ID, '小红', 'member')])
+    const asked: RequestedDownload = {
+      id: 'w1',
+      account: { id: MEMBER_ID, name: '小红' },
+      name: '线稿上色',
+      sources: [],
+      engine: 'ComfyUI',
+      at: 1,
+      pickle: false,
+      workflow: true,
+    }
+    const answers: Record<string, unknown> = { usage: [], jobsList: { jobs: [], queue: [] }, workerHello: {}, downloadsRequested: [asked] }
+    const calls = vi.spyOn(api, 'serverWorker').mockImplementation((name) => Promise.resolve(answers[name]))
+    const page = mount(<Members store={ownerStore()} />)
+    await page.settle()
+    expect(page.text()).toContain('线稿上色工作流等待批准请求者小红引擎ComfyUI')
+    await page.click(action)
+    expect(calls).toHaveBeenCalledWith(call, ['w1'])
+    expect(toasted).toHaveBeenLastCalledWith(`已${action}「线稿上色」`)
+  },
+)
+
+it('restoring an archived member says they sign in again only with a new invite, which its notice makes', async () => {
+  const archived = { ...person(MEMBER_ID, '小红', 'member'), disabled: true, archived: { folder: '小红-2026-12-01', at: 1 } }
+  vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), archived])
+  vi.spyOn(api, 'serverWorker').mockRejectedValue(new Error('worker away'))
+  const restored = vi.spyOn(gateway, 'members.restore').mockResolvedValue(undefined as never)
+  const invited = vi.spyOn(gateway, 'members.reinvite').mockResolvedValue({ code: '123456', path: '/i/x', expiresAt: Date.now() + 60_000 })
   const page = mount(<Members store={ownerStore()} />)
   await page.settle()
-  expect(page.text()).toContain('线稿上色工作流等待批准请求者小红引擎ComfyUI')
-  await page.click(action)
-  expect(calls).toHaveBeenCalledWith(call, ['w1'])
+  await page.click('恢复：之后用新邀请登录')
+  const [said, , offer] = toasted.mock.calls.at(-1) as [string, number, { label: string; run(): void }]
+  await page.settle(() => offer.run())
+  expect({ said, offer: offer.label, restored: restored.mock.calls, invited: invited.mock.calls }).toEqual({
+    said: '已恢复「小红」，需重新邀请',
+    offer: '重新邀请',
+    restored: [[MEMBER_ID]],
+    invited: [[MEMBER_ID]],
+  })
 })
 
 it.each([

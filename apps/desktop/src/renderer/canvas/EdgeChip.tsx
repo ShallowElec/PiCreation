@@ -13,17 +13,17 @@ import { roleHue } from '@picreation/kernel/shared/roles'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Chip, Field, MenuItem, Slider } from './controls'
-import { joinName, portName } from './wires'
-
-const roleNote: Record<Role, string> = {
-  reference: '沿用内容和风格',
-  init: '在原图上重绘',
-  control: '沿用构图',
-  first: '作为第一帧',
-  last: '作为最后一帧',
-}
+import { joinName, portName, portNote } from './wires'
 
 const fixed2 = (v: number) => v.toFixed(2)
+
+/** What the two ends of 重绘幅度 do, under its track: the words people look for, not 0 and 1. */
+export const DenoiseEnds = () => (
+  <span className="slider-ends" aria-hidden="true">
+    <span>更像原图</span>
+    <span>更自由</span>
+  </span>
+)
 
 /** The colour a role is drawn in, for an element whose styles read `--hue`. */
 export const hueOf = (role: Socket) => ({ '--hue': roleHue[role] }) as CSSProperties
@@ -65,7 +65,7 @@ export function RoleItems({
         <span className="role-dot" style={hueOf(r)} />
         {portName[r]}
       </span>
-      <span className="quiet-inline">{roleNote[r]}</span>
+      <span className="quiet-inline">{portNote[r]}</span>
     </MenuItem>
   ))
 }
@@ -91,16 +91,20 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
       {strength !== undefined && <span className="edge-strength">{fixed2(strength)}</span>}
     </>
   )
+  // A text's line says where its words go, which is what it does; a picture's says its role's meaning.
+  const meaning = role === PROMPT ? joinName[mode] : portNote[role]
   const style = { left: x, top: y, ...hueOf(role) }
   if (!mayEdit)
     return (
       <span className="edge-chip" data-chip={id} style={style}>
-        <span className="chip">{label}</span>
+        <span className="chip" data-tip={meaning}>
+          {label}
+        </span>
       </span>
     )
   return (
     <span className="edge-chip" data-chip={id} style={style}>
-      <Chip label={label} title="编辑连线" menuClass="edge-menu">
+      <Chip label={label} title={meaning} menuClass="edge-menu">
         {(close) => (
           <>
             {role === PROMPT ? (
@@ -126,6 +130,7 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
                 <Field label={role === 'init' ? '重绘幅度' : '构图权重'}>
                   <Slider value={strength} min={0} max={role === 'init' ? 1 : 2} step={0.05} format={fixed2} onCommit={set} />
                 </Field>
+                {role === 'init' && <DenoiseEnds />}
               </div>
             )}
             <hr />

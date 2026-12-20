@@ -39,6 +39,7 @@ function page({
     spent: spent ? [{ amount: spent, currency: 'CNY' }] : [],
     preferences: { remoteMachines: false, budget: budget === null ? null : { amount: budget, currency: 'CNY' } },
     principal: { scopes },
+    contributions: { entries: [] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
@@ -108,7 +109,6 @@ it.each([
 })
 
 it('shares the owner’s project on a server in place, under its name, adding people only to look unless chosen otherwise', async () => {
-  // The card is placed in the window's size and watches what it holds grow.
   vi.stubGlobal('innerWidth', 1600)
   vi.stubGlobal('innerHeight', 1000)
   vi.stubGlobal('DOMRect', class {})
@@ -141,6 +141,15 @@ it('names the server and the person’s part on it beside the project, in a wind
   const shown = mount(<ProjectCluster store={store} back={null} />)
   const chip = shown.tagged('span').find((a) => a.class === 'server-chip')
   expect([chip?.['data-tip'], shown.text().includes('机房成员')]).toEqual(['这个窗口连着「机房」', true])
+})
+
+it('opens 设置 from the project’s menu, where it was left last', async () => {
+  const store = page()
+  store.set({ lastSection: { settings: 'keys' } })
+  const shown = mount(<ProjectCluster store={store} back={null} />)
+  await shown.click('项目菜单')
+  await shown.click('设置')
+  expect(store.state.place).toEqual({ place: 'settings', section: 'keys' })
 })
 
 it('renames the project in place from its name', async () => {

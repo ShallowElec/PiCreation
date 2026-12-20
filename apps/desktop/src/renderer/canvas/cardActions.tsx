@@ -11,6 +11,7 @@ import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { freshness, isVideo, olderMade, placeOf, readImage, shownResult, stepChain, type Recipe } from '@picreation/kernel/shared/image'
 import { staleSteps } from '@picreation/kernel/shared/steps'
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
+import { readWords } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { openDelivery } from '../chrome/ExportCard'
@@ -171,7 +172,7 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
  * pictures among them (导出图片, 拼图, 分享链接, 导出参数, and in the desktop app, once it saved into a folder,
  * 保存参数到上次的文件夹), 在 {engine} 中打开 for one picture whose engine opens its model, while it shows no older result
  * made otherwise (`olderMade`), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 置于顶层, 置于底层; then the
- * one picture's 删除这张 and 只保留喜欢的, and 删除, which takes every card, texts as much as pictures, as the keys do.
+ * one picture's 重命名, 删除这张 and 只保留喜欢的, and 删除, which takes every card, texts as much as pictures, as the keys do.
  */
 export function cardActions(
   store: Store,
@@ -389,6 +390,17 @@ export function cardActions(
         hint: `${ALT} 拖动`,
         drag: () => void dragOut(project.dir, shown.asset, one.p.name).catch(act.failed),
         run: () => toast(`把这一项拖到桌面或其他应用，或者按住 ${ALT} 拖动图片`),
+      },
+    // The name is also a field on a double-click, which nothing on the card shows.
+    mayEdit &&
+      first !== undefined &&
+      ids.length === 1 &&
+      (p || readWords(doc.nodes[first])) && {
+        id: 'rename',
+        label: '重命名',
+        group: 'stack',
+        icon: <icon.Text />,
+        run: () => store.set({ renameNode: first }),
       },
     mayEdit && {
       id: 'front',

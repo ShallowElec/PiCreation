@@ -123,7 +123,7 @@ export function Members({ store }: { store: Store }) {
         </ul>
       </Group>
       <Foot text="服务器的所有者能看到服务器上的所有文件。">{null}</Foot>
-      {archived.length > 0 && <Archived members={archived} />}
+      {archived.length > 0 && <Archived members={archived} onReinvite={reinvite} />}
       <Requests />
       {typeof use === 'string' && (
         <Foot text={`无法读取显卡时长和排队任务：${use}`} bad>
@@ -232,8 +232,16 @@ function MemberTokens({ m }: { m: MemberInfo }) {
   )
 }
 
-/** 已归档: the members the owner deleted, whose folders wait in the archive to be restored or deleted for good. */
-function Archived({ members }: { members: MemberInfo[] }) {
+/**
+ * 已归档: the members the owner deleted, whose folders wait in the archive to be restored or deleted for good. One
+ * restored signs in again only with a new invite, which the notice of it offers.
+ */
+function Archived({ members, onReinvite }: { members: MemberInfo[]; onReinvite(m: MemberInfo): void }) {
+  const restore = (m: MemberInfo) =>
+    void gateway['members.restore'](m.id).then(
+      () => toast(`已恢复「${m.name}」，需重新邀请`, 8000, { label: '重新邀请', run: () => onReinvite(m) }),
+      act.failed,
+    )
   const [purging, setPurging] = useState<string | null>(null)
   return (
     <Group title="已归档">
@@ -262,7 +270,7 @@ function Archived({ members }: { members: MemberInfo[] }) {
               </span>
             ) : (
               <span className="links">
-                <IconButton label="恢复：之后用新邀请登录" small onClick={() => void gateway['members.restore'](m.id).catch(act.failed)}>
+                <IconButton label="恢复：之后用新邀请登录" small onClick={() => restore(m)}>
                   <Undo />
                 </IconButton>
                 <IconButton label="彻底删除：删除归档的文件夹，不能恢复" small onClick={() => setPurging(m.id)}>
@@ -300,6 +308,12 @@ function Usage({ m, use }: { m: MemberInfo; use: WorkerUse }) {
 }
 
 /**
+ * What a member's browser does with the server's own certificate, which no authority vouches for, said so the owner can
+ * pass it on as it is: the warning it shows, and the fingerprint to compare before going on.
+ */
+const CERTIFICATE_WARNING = '浏览器会提示连接不安全：核对浏览器 SHA-256 指纹一致后再继续。'
+
+/**
  * 邀请成员: a name makes the member and their invite, whose link, code and the certificate's fingerprints show once,
  * with 复制邀请 for sending them all in one message.
  */
@@ -327,7 +341,9 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
       `PiCreation 服务器「${server}」给 ${shown.name} 的邀请，${timeLeft((shown.made.expiresAt - Date.now()) / 1000)}内有效，只能用一次：`,
       `链接  ${link}`,
       `邀请码  ${shown.made.code}`,
-      ...(fingerprints ? [`桌面应用指纹  ${fingerprints.spki}`, `浏览器 SHA-256 指纹  ${fingerprints.certificate}`] : []),
+      ...(fingerprints
+        ? [CERTIFICATE_WARNING, `桌面应用指纹  ${fingerprints.spki}`, `浏览器 SHA-256 指纹  ${fingerprints.certificate}`]
+        : []),
     ].join('\n')
   const copy = () => text && void navigator.clipboard.writeText(text).then(() => toast('已复制邀请'), act.failed)
   return (
@@ -337,6 +353,7 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
           <input
             className="pref-input"
             aria-label="成员的名字"
+            placeholder="如 小红"
             maxLength={40}
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -350,7 +367,7 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
       {shown && link && (
         <Row
           label={`给 ${shown.name} 的邀请`}
-          note="只显示这一次，只能使用一次。"
+          note={`只显示这一次，只能使用一次。${fingerprints ? CERTIFICATE_WARNING : ''}`}
           detail={
             <span className="library-facts" ref={made}>
               <Stat label="链接" mono>

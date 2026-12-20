@@ -274,7 +274,7 @@ function AxisFields({
                 if (k !== kind) change({ ...draft, kind: k, picks: null })
                 close()
               }}
-              {...(k && k !== kind && k === other.kind && { unsupported: `${otherLabel}已是${spaced(axisName[k])}` })}
+              {...(k && k !== kind && k === other.kind && { taken: `已用于${otherLabel}` })}
             >
               {k ? axisName[k] : '无'}
             </MenuItem>
@@ -478,9 +478,6 @@ const othersIn = (cells: Cell[], recipe: Recipe): act.ModelPick[] =>
   cells
     .map(({ recipe: { model, tier } }) => ({ model, tier }))
     .filter((pick, i, picks) => !samePick(pick, recipe) && picks.findIndex((p) => samePick(p, pick)) === i)
-
-/** A Latin word, such as CFG, set off by a space from the Chinese before it, as the app writes it elsewhere. */
-const spaced = (word: string) => (/^[A-Za-z]/.test(word) ? ` ${word}` : word)
 
 /**
  * How many pictures (or videos) a grid of `recipe` makes, in what shape, about how long and what they take (花费未知

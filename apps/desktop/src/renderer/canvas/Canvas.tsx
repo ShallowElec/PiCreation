@@ -727,6 +727,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         (el) => !selected.has(el.closest('[data-frame]')?.getAttribute('data-frame') ?? ''),
       ),
     ).map(inWorld)
+  // A selected parameter grid's column heads sit above its own frame, so unlike its name they must also keep its toolbar clear.
+  const gridHeads = (): Rect[] => measured([...(worldRef.current?.querySelectorAll('.grid-head') ?? [])]).map(inWorld)
   // The cards the toolbar could cover near world box `near`, as drawn, whose media the index has, which what they draw
   // round it reaches past; the frames' names; and the chrome in the corner, which it keeps off as off a card.
   const othersNear = (near: Rect) =>
@@ -738,7 +740,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         h: near.h + SELECTED_REACH + CARD_REACH,
       })
       .flatMap((id) => (selected.has(id) || hidden.has(id) ? [] : (drawnAs(id, restOf(id), true) ?? [])))
-      .concat(frameNames(), floating().map(inWorld))
+      .concat(frameNames(), gridHeads(), floating().map(inWorld))
   /** The cards drawn in the window other than `id`, and the selection's toolbar, on screen: what the add panel keeps off. */
   const othersInView = (id: string): Rect[] => {
     const seen = inWorld({ x: 0, y: 0, ...view.viewport })

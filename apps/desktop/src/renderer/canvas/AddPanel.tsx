@@ -239,8 +239,8 @@ export function AddPanel({
         className="add-search"
         autoFocus
         value={query}
-        placeholder="搜索节点、模型、步骤、命令"
-        aria-label="搜索节点、模型、步骤、命令"
+        placeholder="搜索卡片、模型、步骤、命令"
+        aria-label="搜索卡片、模型、步骤、命令"
         onChange={(e) => narrow(() => setQuery(e.target.value))}
         onKeyDown={keys}
       />

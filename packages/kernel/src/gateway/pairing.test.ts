@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Devices } from './devices'
 import { Pairing } from './pairing'
 
@@ -57,5 +57,31 @@ describe('pairing a new device', () => {
     expect(told).toEqual([['a', 'join', expect.objectContaining({ id, name: '平板' })]])
     await answer(id)
     expect(told.at(-1)).toEqual(['a', 'joinEnded', id])
+  })
+
+  it.each<[string, (id: string, secret: string) => Promise<void>]>([
+    [
+      'turned away while its approval made it',
+      async (id) => {
+        const approved = pairing.approve('a', id)
+        pairing.reject('a', id)
+        await approved
+      },
+    ],
+    [
+      'given up before it was claimed',
+      async (id, secret) => {
+        await pairing.approve('a', id)
+        pairing.cancel(id, secret)
+      },
+    ],
+  ])('keeps no record of a device %s, whose token never left the server', async (_, end) => {
+    const made = vi.spyOn(devices, 'add')
+    const signedOut = vi.spyOn(devices, 'revoke')
+    const { id, secret } = asking()
+    await end(id, secret)
+    // Its sign-out written, as a pairing given up does not wait for it.
+    await signedOut.mock.results[0]!.value
+    expect(devices.whose((await made.mock.results[0]!.value).token)).toBeUndefined()
   })
 })

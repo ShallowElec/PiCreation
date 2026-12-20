@@ -1625,6 +1625,7 @@ export class Machine {
     const part = { id, name, ...(kind ? { kind } : {}), size }
     const set = (state: DownloadGroup['state'], bytes: number, more: Partial<DownloadGroup> = {}): DownloadGroup => ({
       ...part,
+      upload: true,
       state,
       bytes,
       parts: [{ ...part, state, bytes }],
@@ -1679,7 +1680,10 @@ export class Machine {
    * Makes `call` on download `id` of the machine's: on the worker for its own, here for an upload, which can only be
    * cancelled, or sent again once it failed.
    */
-  async downloadCall(call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'downloadFirst', id: string): Promise<void> {
+  async downloadCall(
+    call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'cancelSoonDownload' | 'undoCancelSoonDownload' | 'downloadFirst',
+    id: string,
+  ): Promise<void> {
     const upload = this.#uploads.get(id)
     if (!upload) {
       const client = this.#connected()
@@ -1687,6 +1691,7 @@ export class Machine {
       return this.#asked(client)
     }
     if (call === 'cancelDownload') return upload.abort.abort()
+    if (call === 'cancelSoonDownload' || call === 'undoCancelSoonDownload') throw new KernelError('refused', '上传不能撤销')
     if (call === 'resumeDownload' && upload.group.state === 'failed') return upload.again()
     if (call !== 'resumeDownload') throw new KernelError('refused', '上传不能暂停或调整顺序，只能取消')
   }

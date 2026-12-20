@@ -15,8 +15,8 @@ export const modelsCalls = {
    * projects use it; on a server, the projects shared with the person are left out.
    */
   projectModels: call('own').returns<ProjectModels[]>(),
-  /** Uses model files or folders where they are, never copying them. */
-  importModels: call('admin', z.array(modelPath)).returns(),
+  /** Uses model files or folders where they are, never copying them: how many models that brought in. */
+  importModels: call('admin', z.array(modelPath)).returns<number>(),
   /** Stops using an imported folder or file; nothing is deleted. */
   forgetModels: call('admin', modelPath).returns(),
   /**

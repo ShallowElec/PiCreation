@@ -614,3 +614,15 @@ it('asks to join a server as 桌面版 and its system, not under the computer’
   await servers.add('http://127.0.0.1:5000 123456')
   expect(JSON.parse(net.body as string)).toMatchObject({ code: '123456', name: expect.stringMatching(/^桌面版（(Linux|Windows|Mac)）$/) })
 })
+
+it('marks a server added through SSH as just joined for its first page', async () => {
+  const servers = await serversIn()
+  const invite = 'a'.repeat(32)
+  net.served = {
+    '/hello': JSON.stringify({ server: true, name: 'GPU' }),
+    [`/i/${invite}`]: JSON.stringify({ token: TOKEN, account }),
+  }
+  await servers.addSsh(`http://127.0.0.1:5000/i/${invite} 123456`, { alias: 'm-gpu', host: 'gpu.example', port: 22, user: 'root' })
+  const id = servers.list.view(servers.problems).servers[0]!.id
+  expect([servers.joined(id), servers.joined(id)]).toEqual([true, false])
+})
