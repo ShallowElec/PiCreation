@@ -14,6 +14,7 @@ import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
 import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile } from './project'
 import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
+import type { ChoiceKind, CurrentIds } from './shared/models'
 import { TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
 import { miniatureOf } from './shared/miniature'
@@ -191,8 +192,8 @@ export class Projects {
   #listed = new Map<string, string>()
   /** Where a trashed project stood among the recent ones, by batch, so bringing it back puts it there again. */
   #trashedAt = new Map<string, number>()
-  /** By folder: project.json's mtime when the ids its recipes name models by were read, and those ids. */
-  #refs = new Map<string, { mtime: number; refs: string[] }>()
+  /** By folder: project.json's mtime when the ids its recipes name models by were read, and those ids, each of its kind. */
+  #refs = new Map<string, { mtime: number; refs: { kind: ChoiceKind; ref: string }[] }>()
   /** The folders of the projects `relocate` is moving, and of where each goes, which nothing is to open meanwhile. */
   readonly #moving = new Set<string>()
 
@@ -336,24 +337,26 @@ export class Projects {
   }
 
   /**
-   * The person's own projects, each with the ids its recipes name models, LoRAs and VAEs by (`refsOf`): the open project
-   * as it stands, `open`, the others as last saved, each read again only once its project.json changed. A project shared
-   * with the person is someone else's; one this app cannot read is skipped with a warning.
+   * The person's own projects, each with the ids its recipes name models, LoRAs and VAEs by (`refsOf`), as `current`
+   * names them now: a recipe saved before may name one by an id it went by then, such as a backend's own. The open
+   * project as it stands, `open`, the others as last saved, each read again only once its project.json changed. A
+   * project shared with the person is someone else's; one this app cannot read is skipped with a warning.
    */
-  async models(account: string, open: ProjectDocument): Promise<ProjectModels[]> {
+  async models(account: string, open: ProjectDocument, current: CurrentIds): Promise<ProjectModels[]> {
     const own = (await this.list(account)).filter((p) => p.owner === undefined && !p.missing && p.problem === undefined)
-    const read = new Map<string, { mtime: number; refs: string[] }>()
+    const read = new Map<string, { mtime: number; refs: { kind: ChoiceKind; ref: string }[] }>()
+    // Kept without the pictures that name each.
+    const refsIn = (document: ProjectDocument) => refsOf(document).map(({ kind, ref }) => ({ kind, ref }))
+    const now = (refs: { kind: ChoiceKind; ref: string }[]) => [...new Set(refs.map(({ kind, ref }) => current(kind, ref) ?? ref))]
     const named = await Promise.all(
       own.map(async ({ dir, name, open: isOpen, modified }): Promise<ProjectModels | null> => {
-        if (isOpen) return { name, refs: refsOf(open).map((r) => r.ref) }
+        if (isOpen) return { name, refs: now(refsIn(open)) }
         const kept = this.#refs.get(dir)
         try {
           const refs =
-            kept?.mtime === modified
-              ? kept.refs
-              : refsOf(parseProjectFile(JSON.parse(await readProjectFile(dir)) as RawProject).document).map((r) => r.ref)
+            kept?.mtime === modified ? kept.refs : refsIn(parseProjectFile(JSON.parse(await readProjectFile(dir)) as RawProject).document)
           read.set(dir, { mtime: modified, refs })
-          return { name, refs }
+          return { name, refs: now(refs) }
         } catch (error) {
           this.#o.warn(`could not read ${dir} for the models it uses: ${messageOf(error)}`)
           return null

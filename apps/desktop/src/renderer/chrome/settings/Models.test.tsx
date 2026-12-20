@@ -969,13 +969,13 @@ it.each([
   expect(shown.said().includes('同时删除原文件')).toBe(switched)
 })
 
-it('a model says how many of the person’s projects use it, by its hash or its path, and deleting it names them', async () => {
+it('a model says how many of the person’s projects use it, and deleting it names them', async () => {
   const entry = { format: 'file', source: {}, sha256: 'a', card: { name: 'FLUX.1 dev' } }
   const flux = model({ id: 'sha256:a', entry: entry as unknown as LibraryEntry })
   vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [flux], total: 1 })
   vi.spyOn(api, 'projectModels').mockResolvedValue([
     { name: '海报', refs: ['sha256:a'] },
-    { name: '封面', refs: ['path:/models/flux.safetensors', 'sha256:lora'] },
+    { name: '封面', refs: ['sha256:a', 'sha256:lora'] },
     { name: '草稿', refs: ['sha256:other'] },
   ])
   const shown = mount(<Models store={holding([flux])} />)

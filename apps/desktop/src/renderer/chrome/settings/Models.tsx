@@ -208,20 +208,17 @@ interface Names {
   envs: readonly EnvInfo[]
   /** The page is a server's, where this kernel's own machine is the server. */
   server?: boolean
-  /** The person's own projects with the ids their recipes name models by; absent until the kernel has said. */
+  /**
+   * The person's own projects with the ids their recipes name models by, as the 模型库 lists them; absent until the
+   * kernel has said.
+   */
   uses?: readonly ProjectModels[]
 }
 type Facets = ModelSearch['facets']
 
-/**
- * The ids a recipe may name `m` by: its library id, its file's hash, and each place it is, as a project not opened since
- * the file was hashed still names it by its path.
- */
-const idsOf = (m: LibraryModel) => [m.id, ...(m.entry?.sha256 ? [`sha256:${m.entry.sha256}`] : []), ...m.locations.map((p) => `path:${p}`)]
-
 /** The names of the person's own projects whose recipes name any of `models`. */
 function projectsUsing(models: readonly LibraryModel[], uses: readonly ProjectModels[] = []): string[] {
-  const ids = new Set(models.flatMap(idsOf))
+  const ids = new Set(models.map((m) => m.id))
   return uses.filter((p) => p.refs.some((r) => ids.has(r))).map((p) => p.name)
 }
 

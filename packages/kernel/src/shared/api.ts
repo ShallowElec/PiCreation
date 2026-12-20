@@ -546,7 +546,7 @@ export interface IslandItem {
   thumb: string | null
 }
 
-/** One of a person's own projects, with the ids its recipes name models, LoRAs and VAEs by. */
+/** One of a person's own projects, with the ids its recipes name models, LoRAs and VAEs by, as the 模型库 lists them. */
 export interface ProjectModels {
   name: string
   refs: string[]

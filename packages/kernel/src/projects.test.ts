@@ -253,7 +253,7 @@ it('lists each project with the models and LoRAs its recipes name, the open one 
   await project(join(folder, 'A'), '海报', [madeWith(1, 'sha256:aa', 'path:/loras/ink.safetensors')])
   open = await project(join(folder, 'B'), '封面', [madeWith(2, 'sha256:aa', 'sha256:bb')])
   const live = { nodes: { p3: madeWith(3, 'sha256:cc', 'sha256:dd') }, edges: {} }
-  const named = await library.models(OWNER, live)
+  const named = await library.models(OWNER, live, () => undefined)
   expect(named.sort((x, y) => x.name.localeCompare(y.name))).toEqual([
     { name: '封面', refs: ['sha256:cc', 'sha256:dd'] },
     { name: '海报', refs: ['sha256:aa', 'path:/loras/ink.safetensors'] },

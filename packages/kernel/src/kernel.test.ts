@@ -1085,6 +1085,73 @@ it('a recipe naming a choice’s former id is renamed when the project opens', a
   }
 })
 
+it('names the models a project not open uses as the 模型库 lists them, though its recipes name one by an id it went by before', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.flows',
+    version: '0.1.0',
+    name: 'Flows',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id: 'flows', name: 'Flows' }] },
+  }
+  // A workflow once known by its path, now by its name in the folder.
+  const host = `export function activate(context) {
+    context.backends.register({
+      id: 'flows',
+      catalog: () => ({
+        ready: true,
+        models: [{ id: 'workflow:flux.json', name: 'Flux', tiers: ['high'], formerIds: ['workflow:/home/u/flows/flux.json'] }],
+        capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [],
+      }),
+      onCatalog: () => () => {},
+      generate: async () => { throw new Error('不出图') },
+    })
+  }`
+  await mkdir(join(dir, 'plugins/flows'), { recursive: true })
+  await writeFile(join(dir, 'plugins/flows/manifest.json'), JSON.stringify(manifest))
+  await writeFile(join(dir, 'plugins/flows/host.mjs'), host)
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  try {
+    await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0 && !backend.starting)
+    const recipe = { ...newPictureRecipe(defaultSettings([]), (await kernel.session()).backend), model: 'workflow:/home/u/flows/flux.json' }
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    await kernel.newProject()
+    expect((await kernel.projectModels()).flatMap((p) => p.refs)).toEqual(['workflow:flux.json'])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('names a file a project not open uses by its path as the 模型库 does once the file is hashed, though no engine lists it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const file = join(dir, 'data/models/film.safetensors')
+  await mkdir(join(dir, 'data/models'), { recursive: true })
+  await writeFile(file, 'weights')
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    const { models } = await sessionOnce(kernel, 'models', ({ models }) => models.models.some((m) => m.sha256 !== undefined))
+    const recipe = { ...newPictureRecipe(defaultSettings([]), (await kernel.session()).backend), model: `path:${file}` }
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    await kernel.newProject()
+    expect((await kernel.projectModels()).flatMap((p) => p.refs)).toEqual([`sha256:${models.models[0]?.sha256}`])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('a recipe naming a workflow by its old absolute id is renamed on open', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const comfy = await fakeComfy()
