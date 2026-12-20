@@ -125,8 +125,8 @@ export function Engines({ store }: { store: Store }) {
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)
   // Adding a machine shows in place of the cards from this page's own state, which the place does not know of: this page
-  // puts the place at the form's top as it opens, and once it is left, done or not, at 远程机器, where adding one began,
-  // a machine just added in sight there, rather than where the place was.
+  // puts the place at the form's top as it opens, and once it is left, done or not, at 远程机器, where adding one began
+  // and where a machine just added shows, rather than where the place was.
   const place = use(PlaceScrollContext)
   const machines = useRef<HTMLDivElement>(null)
   const wasAdding = useRef(false)
