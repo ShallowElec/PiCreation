@@ -5,10 +5,12 @@ import type { LibraryModel } from '@picreation/kernel/shared/models'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { machineCard } from '../chrome/settings/MachineBilling'
 import { ModelTile } from '../chrome/settings/Models'
 import { mount } from '../fakeDom'
+import { CANVAS } from '../places/places'
 import { Store } from '../store'
-import { placeStop, runOrFix } from './CardControls'
+import { placeStop, runOrFix, startsFrom } from './CardControls'
 import { ModelMenu, PlaceChooser, recipeRows, runBlocker } from './ModelPicker'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -28,6 +30,9 @@ const offeredBy = (b: Partial<BackendSummary>): BackendInfo =>
     backends: [{ id: 'b', name: '引擎', plugin: 'p', ready: true, offers, ...b }],
     runsOn: {},
   }) as unknown as BackendInfo
+
+const disconnectedRemote = (): BackendInfo =>
+  offeredBy({ ready: false, machine: 'm1', machineOffline: true, problem: '连接中断，正在重连' })
 
 const build = (state: 'available' | 'installed') => ({ items: [{ id: 'e', kind: 'engine', name: 'E', state }] })
 
@@ -67,6 +72,11 @@ it('a model on a platform that refused its key says 密钥无效 once, with who 
     times: 1,
     who: true,
   })
+})
+
+it('a model on a disconnected remote machine says 未连接 and leads to that machine', () => {
+  const blocked = runBlocker(disconnectedRemote(), 'm')
+  expect(blocked).toMatchObject({ label: '未连接', reason: '未连接：「引擎」，连接中断，正在重连', fix: 'engine', machine: 'm1' })
 })
 
 it('a model on a platform the last check did not reach still runs, and its place says 未连接 where it is chosen', () => {
@@ -126,6 +136,22 @@ it('running a picture whose model nothing here offers opens what it lacks, thoug
   expect(went).toEqual(['lacking'])
 })
 
+it('running a picture whose only remote engine is disconnected opens that machine, not the starter menu', () => {
+  const info = disconnectedRemote()
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, info)
+  const params = { name: '海', recipe, results: [], current: 0, size: 320 }
+  const store = storeOf(info, { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } })
+  const went: string[] = []
+  const actions = { run: () => went.push('run'), askPrompt: () => went.push('prompt') }
+  const blocked = runBlocker(info, 'm')
+  runOrFix(store, 'n', actions, { choose: () => went.push('choose'), lacking: () => went.push('lacking') })
+  expect({ starts: startsFrom(info, blocked), place: store.state.place, went }).toEqual({
+    starts: false,
+    place: { ...machineCard('m1'), from: CANVAS },
+    went: [],
+  })
+})
+
 /**
  * The 模型 menu of a new picture on `info`, with `picked` its model, on a page whose Python environments are `envs`, or
  * on page `store`; `onKeys` hears where it sends the person to fix what keeps a model from running.
@@ -167,6 +193,14 @@ it('a model menu with none that can run says so, with 去引擎与平台 its one
     more: false,
     went: [''],
   })
+})
+
+it('a model menu opens the disconnected remote machine that blocks its selected model', async () => {
+  const info = disconnectedRemote()
+  const store = storeOf(info)
+  const page = modelMenu(info, 'm', [], () => undefined, store)
+  await page.click('去引擎与平台')
+  expect(store.state.place).toEqual({ ...machineCard('m1'), from: CANVAS })
 })
 
 it('a model that cannot run shows its state as a badge, and why only in its tip', () => {

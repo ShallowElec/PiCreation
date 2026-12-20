@@ -1469,7 +1469,14 @@ it('runs elsewhere at once while a machine it knows is not connected', async () 
   expect(ran.made).toHaveLength(1)
   const info = again.backends.info(OWNER)
   expect(info.starting).toBeUndefined()
-  expect(info.backends.find((b) => b.id === `fake@${machine.id}`)).toMatchObject({ ready: false, problem: expect.any(String) })
+  expect(info.backends.find((b) => b.id === `fake@${machine.id}`)).toMatchObject({
+    ready: false,
+    problem: expect.any(String),
+    machineOffline: true,
+  })
+  relay.restore()
+  await reaches(again, machine.id, 'connected')
+  expect(again.backends.info(OWNER).backends.find((b) => b.id === `fake@${machine.id}`)?.machineOffline).toBeUndefined()
 })
 
 /** Whether `c` would move a task onto the machine. */

@@ -275,7 +275,12 @@ const blockedText = (word: string, stop: PlaceBlocker): RunText =>
  * whose engine is not there (`PlaceBlocker.engine`): no other engine runs it, so its fix is that engine's card.
  */
 export const startsFrom = (info: BackendInfo, stop: PlaceBlocker | null): boolean =>
-  !!stop && !stop.engine && (stop.fix === 'engine' || stop.fix === 'key') && !info.starting && runnableModels(info).length === 0
+  !!stop &&
+  !stop.engine &&
+  stop.machine === undefined &&
+  (stop.fix === 'engine' || stop.fix === 'key') &&
+  !info.starting &&
+  runnableModels(info).length === 0
 
 /** Whether picture `id` waits for a way to start, as nothing at all can run (`startsFrom`). */
 function startsOf(state: Pick<State, 'backend' | 'doc'>, id: string): boolean {

@@ -26,6 +26,7 @@ import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 import {
   engineState,
+  disconnectedMachine,
   keyAction,
   keyed,
   keyReason,
@@ -37,10 +38,12 @@ import {
 } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { machineCard } from '../chrome/settings/MachineBilling'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
 import { Again, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
 import { capabilityTags, familyName, modelTitle, OWN_MACHINE, priceText, runSeconds } from '../labels'
 import { holds, useStore, type State, type Store } from '../store'
+import { jump } from '../places/places'
 import { useCheck } from './hooks/useCheck'
 import { SearchField } from '../ui/inputs'
 import { BLOCKED, blockedTip, Chip, Stat, StateBadge } from '../ui/labels'
@@ -71,6 +74,7 @@ export interface PlaceBlocker {
 const CHOOSE = '选择位置'
 
 const FIX: Record<Blocker['state'], PlaceBlocker['fix']> = {
+  disconnected: 'engine',
   uninstalled: 'engine',
   stopped: 'engine',
   key: 'key',
@@ -90,6 +94,7 @@ function placeBlocker(info: BackendInfo, envs: readonly EnvInfo[], model: string
     label: BLOCKED[state],
     fix: FIX[b.state],
     ...(b.plugin === undefined ? {} : { plugin: b.plugin }),
+    ...(b.machine === undefined ? {} : { machine: b.machine }),
   }
 }
 
@@ -126,6 +131,11 @@ export function runBlocker(info: BackendInfo, model: string, envs: readonly EnvI
 /** What the owner does to an engine in each state a workflow's badge says (`engineBlocker`), as a member is told. */
 const OWNER_DOES = { disconnected: '连接', uninstalled: '安装', stopped: '启动' } as const
 
+function engineWay(manages: boolean, machine: string | undefined, plugin: string): Pick<PlaceBlocker, 'fix' | 'machine' | 'plugin'> {
+  if (!manages) return { fix: 'wait' }
+  return machine === undefined ? { fix: 'engine', plugin } : { fix: 'engine', machine }
+}
+
 /**
  * Why a workflow cannot run while the engine it was made for does not offer it, as a ComfyUI workflow dropped before
  * ComfyUI runs here: nothing runs the recipe's model, and the recipe names it by that engine's backend (`ModelRef`'s
@@ -148,16 +158,20 @@ export function engineBlocker(
   recipe: Pick<Recipe, 'model' | 'refs'>,
 ): PlaceBlocker | null {
   const info = state.backend
-  if (!recipe.model || info.starting || placesOf(info, recipe.model).length) return null
+  if (!recipe.model || placesOf(info, recipe.model).length) return null
   const ref = recipe.refs.find((r) => r.kind === 'model' && r.name === recipe.model && r.backend !== undefined)
   const b = ref && info.backends.find((x) => x.id === ref.backend)
-  if (!b || b.cloud || b.ready) return null
-  const addressed = state.plugins.plugins.find((p) => p.id === b.plugin)?.credentials.some((c) => c.type === 'text' && c.saved)
+  if (!b || b.cloud || b.ready || (info.starting && !b.machineOffline)) return null
   // The remote machine it is on; none for one on the page's own machine, the server's own engines on a server's page.
   const machine = b.machine === SERVER_MACHINE ? undefined : b.machine
+  const manages = holds(state, 'admin')
+  if (b.machineOffline) {
+    const engine = { state: 'disconnected' as const, why: disconnectedMachine(b) }
+    return { reason: blockedTip(engine.state, engine.why), label: BLOCKED[engine.state], ...engineWay(manages, machine, b.plugin), engine }
+  }
+  const addressed = state.plugins.plugins.find((p) => p.id === b.plugin)?.credentials.some((c) => c.type === 'text' && c.saved)
   // The page's Python environments are its own machine's, as 引擎与平台 reads them.
   const now = engineState(b, machine === undefined ? state.envs.filter((e) => e.plugin === b.plugin) : [])
-  const manages = holds(state, 'admin')
   const settled =
     machine !== undefined ? 'stopped' : addressed || now === 'unset' ? 'disconnected' : now === 'absent' ? 'uninstalled' : 'stopped'
   const engine: NonNullable<PlaceBlocker['engine']> =
@@ -166,12 +180,7 @@ export function engineBlocker(
       : now === 'installing'
         ? { state: machine === undefined ? 'uninstalled' : 'stopped', why: `「${b.name}」正在安装` }
         : { state: settled, why: `这个工作流需要 ${b.name}${manages ? '' : `，请所有者${OWNER_DOES[settled]}`}` }
-  const way = !manages
-    ? { fix: 'wait' as const }
-    : machine === undefined
-      ? { fix: 'engine' as const, plugin: b.plugin }
-      : { fix: 'engine' as const, machine }
-  return { reason: blockedTip(engine.state, engine.why), label: BLOCKED[engine.state], ...way, engine }
+  return { reason: blockedTip(engine.state, engine.why), label: BLOCKED[engine.state], ...engineWay(manages, machine, b.plugin), engine }
 }
 
 /** Whether `model` asks where it runs before it is used: it is offered, but where it runs is not settled (`placeOf`). */
@@ -209,9 +218,10 @@ interface Row {
  * `lacking` when its backend lists things it still lacks, `why` being the first.
  */
 interface RowBlocker {
-  state: 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'pending' | 'denied' | 'lacking'
+  state: 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'invalidKey' | 'pending' | 'denied' | 'disconnected' | 'lacking'
   why: string
   plugin?: string
+  machine?: string
 }
 
 /**
@@ -299,6 +309,7 @@ function ModelPicker({
   auto,
   pick,
   onKeys,
+  onMachine,
 }: {
   doc: ProjectDocument
   info: BackendInfo
@@ -308,6 +319,7 @@ function ModelPicker({
   auto: boolean
   pick(model: string): void
   onKeys(plugin: string): void
+  onMachine(machine: string): void
 }) {
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
@@ -380,6 +392,7 @@ function ModelPicker({
               thumb={thumb(r.model.id)}
               pick={pick}
               onKeys={onKeys}
+              onMachine={onMachine}
             />
           ))}
         </div>
@@ -413,6 +426,7 @@ const BLOCKED_ICON: Record<Exclude<RowBlocker['state'], 'lacking'>, ReactNode> =
   invalidKey: <Key />,
   pending: <Clock />,
   denied: <Lock />,
+  disconnected: <Link />,
 }
 
 /**
@@ -427,6 +441,7 @@ function ModelRow({
   thumb,
   pick,
   onKeys,
+  onMachine,
 }: {
   info: BackendInfo
   row: Row
@@ -435,6 +450,7 @@ function ModelRow({
   thumb: string | undefined
   pick(model: string): void
   onKeys(plugin: string): void
+  onMachine(machine: string): void
 }) {
   const { model, places, drops } = row
   const tip = !blocker ? undefined : blocker.state === 'lacking' ? `缺少：${blocker.why}` : blockedTip(blocker.state, blocker.why)
@@ -494,7 +510,18 @@ function ModelRow({
     </button>
   )
   const plugin = blocker?.plugin
-  if (!blocker || plugin === undefined) return button
+  if (!blocker) return button
+  const machine = blocker.machine
+  if (machine !== undefined)
+    return (
+      <div className="picker-fix">
+        {button}
+        <button className="link" onClick={() => onMachine(machine)}>
+          去引擎与平台
+        </button>
+      </div>
+    )
+  if (plugin === undefined) return button
   const platform = info.backends.find((b) => b.plugin === plugin && places.includes(b.id))
   return (
     <div className="picker-fix">
@@ -710,6 +737,10 @@ export function ModelMenu({
         else close()
       }}
       onKeys={onKeys}
+      onMachine={(machine) => {
+        close()
+        jump(store, machineCard(machine))
+      }}
     />
   )
 }

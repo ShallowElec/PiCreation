@@ -212,6 +212,10 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   // Opened for a plugin and no setting, as a platform found by a search or an engine a workflow needs, it goes to that
   // plugin's card.
   const arrived = useRef(false)
+  const targetMachineArrived = useStore(store, (s) => {
+    const setting = where.place === 'engines' ? where.setting : undefined
+    return setting !== undefined && !!s.machines?.machines.some((m) => setting === m.id || setting === `${m.id}.cap`)
+  })
   const reveal = () => {
     const target = where.setting
       ? `[data-setting="${CSS.escape(where.setting)}"]`
@@ -228,7 +232,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
     if (root.current?.querySelector('.place-pages.sliding') || !reveal()) root.current?.scrollTo({ top: 0 })
     arrived.current = true
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `reveal` reads this render's `where`
-  }, [current?.id, where.plugin, where.setting, modified])
+  }, [current?.id, where.plugin, where.setting, modified, targetMachineArrived])
   useEffect(() => {
     if (!current) return
     const last = store.state.lastSection

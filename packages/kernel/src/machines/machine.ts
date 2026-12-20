@@ -36,6 +36,7 @@ import {
   type MachineInfo,
   type MachineState,
   type NewMachine,
+  SERVER_MACHINE,
   type TransportConfig,
 } from '../shared/calls/machines'
 import {
@@ -883,6 +884,7 @@ export class Machine {
           plugin: b.plugin,
           version: b.version,
           machine: this.id,
+          ...(!offered && this.id !== SERVER_MACHINE ? { machineOffline: true as const } : {}),
           ...(this.#record.billed ? { billed: true } : {}),
         },
         this.calls,

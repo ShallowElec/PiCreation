@@ -13,6 +13,7 @@ import { Store } from '../../store'
 import { CANVAS, placeAt } from '../../places/places'
 import { PlaceToolsContext } from '../../places/stepIn'
 import type { PlatformState } from './Engine'
+import { machineCard } from './MachineBilling'
 import {
   DownloadTo,
   draggedOf,
@@ -241,6 +242,16 @@ const platform = (id: string, state: PlatformState): BackendSummary => ({
   ...(state === 'valid' ? { key: { state: 'valid' } } : {}),
   ...(state === 'invalid' ? { key: { state: 'invalid', reason: '401' } } : {}),
   ...(state === 'offline' ? { key: { state: 'unknown', offline: true } } : {}),
+})
+
+/** An engine whose remote machine is unavailable but whose last catalog remains in the model library. */
+const offlineMachine = (id = 'comfyui@m1'): BackendSummary => ({
+  ...engine(id, 'ComfyUI（机房）', 'ready'),
+  plugin: 'picreation.comfyui',
+  ready: false,
+  machine: 'm1',
+  machineOffline: true,
+  problem: '机房未连接',
 })
 it.each([
   ['its key was refused', { bfl: 'invalid' }, '密钥无效', '密钥无效：「Black Forest Labs」拒绝了这个密钥', '更换密钥'],
@@ -960,6 +971,39 @@ it('重试 on a platform’s model the last check did not reach asks that platfo
   await shown.settle()
   await shown.click('重试')
   expect(check).toHaveBeenCalledExactlyOnceWith('bfl')
+})
+
+it.each([
+  ['card', ModelTile],
+  ['list row', ModelLine],
+])('a remote machine that is offline reads 未连接 and leads to its card from the %s', async (_, View) => {
+  const remote = offlineMachine()
+  const onEngines = vi.fn()
+  const shown = mount(
+    <View
+      model={model({ runsOn: [remote.id] })}
+      names={namesOf([remote])}
+      selected={false}
+      onSelect={() => undefined}
+      onEngines={onEngines}
+    />,
+  )
+  expect(shown.text()).toContain('未连接')
+  await shown.click('去远程机器')
+  expect(onEngines).toHaveBeenCalledExactlyOnceWith(remote.plugin, 'm1')
+})
+
+it('a selected model whose remote machine is offline opens that machine with a return path', async () => {
+  const remote = offlineMachine()
+  const flux = model({ runsOn: [remote.id] })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [flux], total: 1 })
+  const store = holding([flux], [remote])
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  expect(shown.text()).toContain('未连接')
+  await shown.click('去远程机器')
+  expect(store.state.place).toEqual({ ...machineCard('m1'), from: CANVAS })
 })
 
 it('全选 selects every model the search finds, past the pages the window asked for', async () => {

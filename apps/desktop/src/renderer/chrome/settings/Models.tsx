@@ -63,6 +63,7 @@ import { Meter } from '../../ui/meters'
 import { LibraryRow } from './libraryRow'
 import { ASKED, useAsked } from './SiteFinder'
 import { engineInstall } from './Engine'
+import { machineCard } from './MachineBilling'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Foot, Group, Row } from './primitives'
@@ -371,6 +372,12 @@ function RunsOn({
       </button>
     )
   }
+  if (state === 'disconnected' && at?.machineOffline && at.machine !== undefined && at.machine !== SERVER_MACHINE)
+    return (
+      <button type="button" className="link" onClick={() => onEngines(at.plugin, at.machine)}>
+        去远程机器
+      </button>
+    )
   if (model.source !== 'cloud')
     return runs.map((b) => (
       <Chip key={b.id} tone={b.ready ? 'ok' : 'neutral'}>
@@ -454,7 +461,7 @@ interface Pickable {
   /** Starts dragging the model onto the canvas; absent for one that drafts nothing. */
   onDragStart?: (e: DragEvent) => void
   /** Opens 引擎与平台, at the card of the plugin given, for a model nothing installed here runs. */
-  onEngines(plugin?: string): void
+  onEngines(plugin?: string, machine?: string): void
 }
 
 /** The ring that selects a card or a row, so the keyboard reaches what a click on the card does. */
@@ -871,7 +878,8 @@ function ModelsTab({ store }: { store: Store }) {
     setText(place.search)
     setSelected(new Map())
   }, [place])
-  const onEngines = (plugin?: string) => jump(store, placeAt('engine', plugin))
+  const onEngines = (plugin?: string, machine?: string) =>
+    jump(store, machine === undefined ? placeAt('engine', plugin) : machineCard(machine))
   const startDrag = (m: LibraryModel) => {
     const dragged = draggedOf(m, backend)
     if (!dragged) return undefined
@@ -1933,7 +1941,12 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
         </Stat>
         <Stat label="运行于">
           <span className="model-chips">
-            <RunsOn model={model} standing={standing} names={names} onEngines={(plugin) => jump(store, placeAt('engine', plugin))} />
+            <RunsOn
+              model={model}
+              standing={standing}
+              names={names}
+              onEngines={(plugin, machine) => jump(store, machine === undefined ? placeAt('engine', plugin) : machineCard(machine))}
+            />
           </span>
         </Stat>
       </span>

@@ -166,6 +166,8 @@ export interface BackendSummary {
   offers: Offers
   /** The remote machine it runs on, by id; absent for one on the kernel's machine. */
   machine?: string
+  /** A remote machine's last catalog stays visible while its connection is down. */
+  machineOffline?: true
   /**
    * For one on a remote machine, its name there, as the machine's own page titles it; `name` adds the machine, as lists
    * of every machine's backends, such as 运行于, need it.

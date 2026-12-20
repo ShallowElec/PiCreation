@@ -1369,6 +1369,41 @@ it('a ComfyUI workflow made on a remote machine’s ComfyUI says 未启动, nami
   })
 })
 
+it('a ComfyUI workflow on a disconnected remote machine says 未连接 and opens that machine’s card', async () => {
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const remote = picture({
+    recipe: { ...recipe, model: 'workflow:x', refs: [{ kind: 'model', name: 'workflow:x', backend: 'comfyui@m1', title: '工作流' }] },
+  })
+  const onMachine = {
+    ...noComfy,
+    backends: [
+      {
+        ...noComfy.backends[0],
+        id: 'comfyui@m1',
+        name: 'ComfyUI（工作站）',
+        ownName: 'ComfyUI',
+        machine: 'm1',
+        ready: false,
+        machineOffline: true,
+        problem: '连接中断，正在重连',
+        busy: '正在启动引擎',
+      },
+    ],
+  }
+  const store = storeWith(remote, [], ['view', 'edit', 'run', 'own', 'admin'], onMachine)
+  store.set({ plugins: { plugins: [comfyPlugin(false)], problems: [], allowsUnlisted: false } })
+  const page = mount(soloCard(store))
+  await page.settle()
+  const run = page.tagged('button').find((b) => b.class === 'card2d-run')
+  await page.fire('click', 'card2d-run')
+  await page.settle()
+  expect({ run: run?.['data-tip'], place: store.state.place }).toEqual({
+    run: '未连接：「ComfyUI（工作站）」，连接中断，正在重连',
+    place: { ...machineCard('m1'), from: CANVAS },
+  })
+})
+
 it('a ComfyUI workflow while ComfyUI starts its engine says 未启动, ComfyUI starting, by its title and on its run button', async () => {
   Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })

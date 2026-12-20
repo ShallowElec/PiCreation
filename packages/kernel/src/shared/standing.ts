@@ -88,9 +88,11 @@ export function platformState(b: Pick<BackendSummary, 'missing' | 'key'>): Platf
  * `denied` are a model someone brought to a server that its owner has not approved, or declined (`approvalBlocker`).
  */
 export interface Blocker {
-  state: 'uninstalled' | 'stopped' | 'key' | 'elsewhere' | 'pending' | 'denied'
+  state: 'uninstalled' | 'stopped' | 'key' | 'elsewhere' | 'pending' | 'denied' | 'disconnected'
   why: string
   plugin?: string
+  /** The remote machine whose card is the way forward. */
+  machine?: string
   /** For `key`, the platform refused the key it has, as its card's 密钥无效 says, rather than having none. */
   refused?: true
 }
@@ -126,6 +128,9 @@ export function keyReason(b: Pick<BackendSummary, 'name' | 'missing' | 'key'>): 
 /** What gives platform `b` the key it wants, as the place that offers it says: 更换密钥 for one it refused, else 填写密钥. */
 export const keyAction = (b: Pick<BackendSummary, 'missing' | 'key'>): string => (platformState(b) === 'invalid' ? '更换密钥' : '填写密钥')
 
+/** The last known engine of a remote machine stays visible only to point to the machine that lost its connection. */
+export const disconnectedMachine = (b: Pick<BackendSummary, 'name' | 'problem'>): string => `「${b.name}」：${b.problem ?? '连接已断开'}`
+
 /**
  * Why `model` cannot run on `backend` now, or null when it can; `envs` are the Python environments of the plugins of
  * the page's own machine (`ownMachine`). A key the platform lacks or refused blocks it, since a run there would fail. A
@@ -145,6 +150,7 @@ export function placeBlocker(
   const b = info.backends.find((x) => x.id === backend)
   if (!b) return { state: 'elsewhere', why: `找不到「${backend}」：在「运行于」中换一个` }
   const { plugin } = b
+  if (b.machineOffline) return { state: 'disconnected', why: disconnectedMachine(b), plugin, machine: b.machine }
   const key = keyReason(b)
   if (key) return { state: 'key', why: key, plugin, ...(platformState(b) === 'invalid' ? { refused: true as const } : {}) }
   if (!b.ready) {
@@ -240,7 +246,7 @@ export type Standing = ModelState | 'uninstalled' | 'stopped' | 'key' | 'invalid
 export interface ModelStanding {
   state: Standing
   why?: string
-  runs: Pick<BackendSummary, 'id' | 'name' | 'ready' | 'starting' | 'busy'>[]
+  runs: Pick<BackendSummary, 'id' | 'name' | 'ready' | 'starting' | 'busy' | 'machineOffline'>[]
   at?: BackendSummary
 }
 
@@ -326,18 +332,21 @@ export function modelStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends
   const runs = listed.flatMap((b) => (typeof b === 'string' ? [{ id: b, name: b, ready: true }] : runsListed(b, envs) ? [b] : []))
   const own = { state: m.state, runs }
   if (!ON_DISK.has(m.state) || !RUN_KINDS.has(m.kind)) return own
+  const engines = listed.filter((b): b is BackendSummary => typeof b !== 'string')
   if (listed.length === 0)
     return info.backends.some((b) => !b.cloud && runsListed(b, envs)) ? own : { ...own, state: 'uninstalled', why: '没有能用它的引擎' }
   if (runs.length === 0) {
     // None runs it, so each one listed is a backend the page knows; the one recommended for this machine comes first,
     // and is the one named: 未安装 is said of the engine, which a file read as missing is not.
-    const engines = listed as BackendSummary[]
     const [at] = [...engines.filter((b) => recommends(b, envs)), ...engines.filter((b) => !recommends(b, envs))] as [BackendSummary]
     return { ...own, state: 'uninstalled', why: at.ownName ?? at.name, at }
   }
   // A missing part or a newer version says more of a file whose engine is only not running.
   if (m.state !== 'ready' || runs.some((b) => b.ready)) return own
-  const [stopped] = runs as [ModelStanding['runs'][number]]
-  // As `engineState` says, busy starting its engine included, as the model picker says it.
-  return { ...own, state: 'stopped', why: notRunning(stopped.name, engineState(stopped)) }
+  // The synthetic fallback above is always ready, so each remaining run is a known backend.
+  const running = runs as [BackendSummary, ...BackendSummary[]]
+  const stopped = running.find((b) => !b.machineOffline)
+  if (stopped) return { ...own, state: 'stopped', why: notRunning(stopped.name, engineState(stopped)) }
+  const [offline] = running
+  return { ...own, state: 'disconnected', why: disconnectedMachine(offline), at: offline }
 }

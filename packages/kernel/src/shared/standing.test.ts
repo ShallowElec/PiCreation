@@ -35,6 +35,20 @@ it.each<[string, Partial<BackendSummary>, Pick<EnvInfo, 'plugin' | 'state'>[], s
 /** A library that lists one build of its backend's engine, in `state`. */
 const builds = (state: 'installed' | 'available' | 'downloading') => ({ items: [{ id: 'v1', kind: 'engine' as const, name: 'v1', state }] })
 
+const remoteModel = (runsOn: string[] = ['b']): LibraryModel => ({
+  id: 'm',
+  name: 'M',
+  kind: 'model',
+  state: 'ready',
+  source: 'imported',
+  locations: [],
+  machines: [{ machine: 'gpu-box', present: true }],
+  size: 10,
+  runsOn,
+  capabilities: [],
+  favourite: false,
+})
+
 it.each<[string, Partial<BackendSummary>, string, Pick<EnvInfo, 'plugin' | 'state'>[]?]>([
   ['busy starting it', { library: builds('installed'), busy: '正在启动引擎' }, '「引擎（机房）」正在启动'],
   ['downloading a build of it', { library: builds('downloading') }, '「引擎（机房）」正在安装'],
@@ -63,6 +77,45 @@ it.each<[string, Partial<BackendSummary>, string, Pick<EnvInfo, 'plugin' | 'stat
     favourite: false,
   }
   expect([placeBlocker(info, envs, 'm', 'b')?.why, modelStanding(model, info, envs).why]).toEqual([why, why])
+})
+
+it('a model whose remote machine is disconnected names that machine in the picker and the 模型库', () => {
+  const info = offeredBy({
+    name: '引擎（机房）',
+    machine: 'gpu-box',
+    machineOffline: true,
+    ready: false,
+    problem: '连接已断开，正在重连',
+  })
+  const model = remoteModel()
+  const blocker = placeBlocker(info, [], 'm', 'b')
+  const standing = modelStanding(model, info, [])
+  expect({ blocker, standing: { state: standing.state, why: standing.why, at: standing.at?.machine } }).toEqual({
+    blocker: { state: 'disconnected', why: '「引擎（机房）」：连接已断开，正在重连', plugin: 'p', machine: 'gpu-box' },
+    standing: { state: 'disconnected', why: '「引擎（机房）」：连接已断开，正在重连', at: 'gpu-box' },
+  })
+})
+
+it('keeps another ready place usable while a remote machine is disconnected', () => {
+  const info = offeredBy({ machine: 'gpu-box', machineOffline: true, ready: false, problem: '连接已断开' })
+  info.backends.push({ id: 'local', name: '本机引擎', plugin: 'local', ready: true, offers })
+  info.models.push({ id: 'm', name: 'M', backend: 'local', tiers: [], capabilities: ['text-to-image'] })
+  const model = remoteModel(['b', 'local'])
+  expect({ blocker: placeBlocker(info, [], 'm', 'local'), standing: modelStanding(model, info, []).state }).toEqual({
+    blocker: null,
+    standing: 'ready',
+  })
+})
+
+it.each<[string, ReturnType<typeof builds>, string, string]>([
+  ['does not turn an uninstalled local engine into a stopped one', builds('available'), 'disconnected', '「引擎」：连接已断开'],
+  ['names a connected stopped engine before an offline one', builds('installed'), 'stopped', '「本机引擎」没有运行'],
+])('a disconnected remote machine %s', (_, library, state, why) => {
+  const info = offeredBy({ machine: 'gpu-box', machineOffline: true, ready: false, problem: '连接已断开' })
+  info.backends.push({ id: 'local', name: '本机引擎', plugin: 'local', ready: false, library, offers })
+  info.models.push({ id: 'm', name: 'M', backend: 'local', tiers: [], capabilities: ['text-to-image'] })
+  const model = remoteModel(['b', 'local'])
+  expect(modelStanding(model, info, [])).toMatchObject({ state, why })
 })
 
 // Its owner installs a server's engines and their environments as this computer's, and its owner's page hears them.
