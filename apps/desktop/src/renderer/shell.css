@@ -5705,12 +5705,17 @@ input.frame-name {
   flex: none;
 }
 
+/*
+ * Room at the end for the last card's tools, wider than the card with their pointer areas (`.icon-button::before`):
+ * without it the row would scroll by those few px with every step in view.
+ */
 .timeline-steps {
   display: flex;
   align-items: center;
   min-width: 0;
   height: 100%;
   padding-top: 16px;
+  padding-right: 10px;
   overflow-x: auto;
 }
 
@@ -5826,18 +5831,15 @@ input.frame-name {
   box-shadow: 0 0 0 2px var(--sr-t3);
 }
 
-/*
- * Move, turn off and remove, shown on hover above the card: no wider than the card, as the last card's would otherwise
- * reach past the end of the timeline and make it scroll.
- */
+/* Move, turn off and remove, shown on hover above the card. */
 .step-tools {
   position: absolute;
   top: -14px;
   left: 50%;
   translate: -50% 0;
   display: flex;
-  gap: 1px;
-  padding: 2px;
+  gap: 2px;
+  padding: 2px 4px;
   border-radius: 999px;
   background: oklch(0.22 0.01 64 / 0.95);
   box-shadow: var(--sr-float);
