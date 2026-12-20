@@ -836,6 +836,21 @@ it('a member of a server sees the server first, its GPU, its owner’s rate and 
   for (const question of ['在本机运行', '开始下载', '用已有的', '项目位置']) expect(text).not.toContain(question)
 })
 
+/** An engine the app installed, as its library lists the build. */
+const built = { library: { items: [{ id: 'cu13', kind: 'engine' as const, name: 'MOSS 引擎', size: 4e8, state: 'installed' as const }] } }
+
+it.each<[string, Partial<BackendSummary>, string]>([
+  ['is starting', { ...built, busy: '引擎启动中' }, '服务器上的引擎正在启动'],
+  ['started with no model', { ...built, noModels: true }, '所有者还没准备模型'],
+])('a member of a server is told why it runs nothing when the engine its owner installed %s', async (_, engine, said) => {
+  const page = mount(
+    <FirstRun store={firstRun({ role: 'member', engines: [{ ...engine, machine: 'server' }] })} onFirstPicture={none} onDone={none} />,
+  )
+  await page.settle()
+  const why = ['服务器上的引擎正在启动', '所有者还没准备模型', '所有者还没安装引擎']
+  expect(why.filter((part) => page.text().includes(part))).toEqual([said])
+})
+
 it('a member of a server whose owner made a model ready there sees that model on the map that says the server is ready', async () => {
   const page = mount(<FirstRun store={firstRun({ role: 'member', local: ['qa-tiny-sd15'] })} onFirstPicture={none} onDone={none} />)
   await page.settle()

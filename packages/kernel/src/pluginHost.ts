@@ -41,6 +41,8 @@ export interface HostEvents {
    * they are gone because its process stopped. The plugin's own reports come through `api`.
    */
   catalog(backend: string, catalog: BackendCatalog | null): void
+  /** A backend is gone while the plugin's process, which stopped unasked, starts again: it is starting, not gone. */
+  restarting(backend: string): void
   /** `null` when a backend's library is gone because its plugin's process stopped. */
   library(backend: string, state: LibraryState | null): void
   /** The plugin started, failed, crashed or was struck; see `status`. */
@@ -403,12 +405,16 @@ export class PluginHost {
     this.#events.status()
   }
 
-  /** Rejects the calls under way with `error`, and takes the plugin's backends away. */
-  #drop(error: Error): void {
+  /**
+   * Rejects the calls under way with `error`, and takes the plugin's backends away: for good, or until it has started
+   * again if it `restarts`.
+   */
+  #drop(error: Error, restarts = false): void {
     for (const pending of this.#pending.values()) pending.reject(error)
     this.#pending.clear()
     for (const { id } of this.#plugin.backends) {
-      this.#events.catalog(id, null)
+      if (restarts) this.#events.restarting(id)
+      else this.#events.catalog(id, null)
       this.#events.library(id, null)
     }
   }
@@ -424,7 +430,7 @@ export class PluginHost {
       this.#setStatus({ state: 'struck' })
       return
     }
-    this.#drop(new Error('插件进程意外退出，正在重启'))
+    this.#drop(new Error('插件进程意外退出，正在重启'), true)
     const restartIn = Math.min(BACKOFF_MS * 2 ** (this.#crashes.length - 1), MAX_BACKOFF_MS)
     this.#events.log('kernel', 'warn', `plugin ${id} exited with code ${code}; restarting in ${restartIn / 1000} s`)
     this.#setStatus({ state: 'crashed', restartIn })

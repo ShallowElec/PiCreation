@@ -31,6 +31,39 @@ it.each<[string, Partial<BackendSummary>, Pick<EnvInfo, 'plugin' | 'state'>[], s
   expect({ state: placeBlocker(info, envs, 'm', 'b')?.state, away: !!unreached(info, 'b') }).toEqual({ state, away })
 })
 
+/** A library that lists one build of its backend's engine, in `state`. */
+const builds = (state: 'installed' | 'available' | 'downloading') => ({ items: [{ id: 'v1', kind: 'engine' as const, name: 'v1', state }] })
+
+it.each<[string, Partial<BackendSummary>, string, Pick<EnvInfo, 'plugin' | 'state'>[]?]>([
+  ['busy starting it', { library: builds('installed'), busy: '正在启动引擎' }, '「引擎（机房）」正在启动'],
+  ['downloading a build of it', { library: builds('downloading') }, '「引擎（机房）」正在安装'],
+  // This machine's environment of the same plugin is no install of the engine on the other.
+  [
+    'busy starting it while this machine builds its plugin’s environment',
+    { library: builds('installed'), busy: '正在启动引擎' },
+    '「引擎（机房）」正在启动',
+    [env('installing')],
+  ],
+  // One on a remote machine was set up there, whatever builds its library lists: never 未安装.
+  ['not running, listing no build of it as installed', { library: builds('available') }, '「引擎（机房）」没有运行'],
+])('a model on a remote machine’s engine %s stands the same in the model picker and the 模型库', (_, how, why, envs = []) => {
+  const info = offeredBy({ name: '引擎（机房）', machine: 'gpu-box', ready: false, ...how })
+  const model: LibraryModel = {
+    id: 'm',
+    name: 'M',
+    kind: 'model',
+    state: 'ready',
+    source: 'imported',
+    locations: [],
+    machines: [{ machine: 'gpu-box', present: true }],
+    size: 10,
+    runsOn: ['b'],
+    capabilities: [],
+    favourite: false,
+  }
+  expect([placeBlocker(info, envs, 'm', 'b')?.why, modelStanding(model, info, envs).why]).toEqual([why, why])
+})
+
 it.each<[string, KeyCheck, string | undefined]>([
   ['offline', { state: 'unknown', offline: true }, '上次检查连不上「BFL」'],
   ['ready', { state: 'valid' }, undefined],

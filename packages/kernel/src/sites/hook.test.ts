@@ -61,6 +61,7 @@ async function hosted(source: string): Promise<{ host: PluginHost; said: string[
   const none = { backends: [], editSteps: [], exporters: [], importers: [], commands: [], agentTools: [], components: [] }
   host = new PluginHost({ ...plugin, ...none }, 'Hub', {
     catalog: () => {},
+    restarting: () => {},
     library: () => {},
     status: () => {},
     log: (from, _, line) => from === 'test.hub' && said.push(line),

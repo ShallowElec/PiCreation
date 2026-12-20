@@ -1326,6 +1326,19 @@ it.each<[string, object, EnvInfo[]]>([
   expect(warnings(page, '未安装')).toEqual({ tips: ['未安装：「ComfyUI」正在安装'], word: true })
 })
 
+it('a ComfyUI workflow made on a remote machine’s ComfyUI while a build of it downloads there says 未启动, it installing', async () => {
+  const remote = picture({
+    recipe: { ...recipe, model: 'workflow:x', refs: [{ kind: 'model', name: 'workflow:x', backend: 'comfyui@m1', title: '工作流' }] },
+  })
+  const library = { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'downloading' }] }
+  const comfy = { ...noComfy.backends[0], id: 'comfyui@m1', name: 'ComfyUI（工作站）', ownName: 'ComfyUI', machine: 'm1', library }
+  const store = storeWith(remote, [], ['view', 'edit', 'run', 'own', 'admin'], { ...noComfy, backends: [comfy] })
+  store.set({ plugins: { plugins: [comfyPlugin(false)], problems: [], allowsUnlisted: false } })
+  const page = mount(card(store))
+  await page.settle()
+  expect(warnings(page, '未启动')).toEqual({ tips: ['未启动：「ComfyUI（工作站）」正在安装'], word: true })
+})
+
 it.each<[string, object[], string, string]>([
   ['out of date says 待更新', [], '待更新：1 个编辑步骤', '1'],
   [

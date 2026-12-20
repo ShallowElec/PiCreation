@@ -805,6 +805,20 @@ export class Backends {
   }
 
   /**
+   * Backend `backend`'s plugin's process starts again, after it stopped unasked or was restarted, turned on again or
+   * updated: it has not reported since, so it is starting, as before its first report, rather than gone, which would
+   * read as failed; runs on it wait for it as they do then. One that has not reported yet is starting already.
+   */
+  restarting(backend: string): void {
+    if (!this.#reported.has(backend)) return
+    this.#reportedCatalogs.delete(backend)
+    this.#edits.delete(backend)
+    this.#reported.delete(backend)
+    this.#unify(backend)
+    this.#emit()
+  }
+
+  /**
    * Logs why `backend`'s catalog was refused, under its plugin, once for each reason: a plugin reports its catalog again
    * whenever it changes, and its author needs the reason once, not a line each time.
    */

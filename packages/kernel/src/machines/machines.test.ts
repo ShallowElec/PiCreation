@@ -24,6 +24,7 @@ import { DEFAULT_NET } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
 import { SpendGate, type Spend } from '../spend'
 import { defaultRecipe, IMAGE, type Recipe } from '../shared/image'
+import { engineState } from '../shared/standing'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
@@ -1721,6 +1722,30 @@ it('offers no backend of a worker whose plugin id is a path', async () => {
   try {
     const machine = await added(c)
     expect(c.backends.info(OWNER).backends.map((b) => b.id)).not.toContain(`escape@${machine.id}`)
+  } finally {
+    await liar.close()
+  }
+})
+
+// The server's worker is a machine too, and its owner's cards read its engines as offered here: 启动中 and the words.
+it.each([
+  ['busy starting', { busy: '正在启动引擎' }, '正在启动引擎'],
+  // As a worker tells one it has no catalog of yet: with its word for that as a problem (`Backends.info`).
+  ['that has not reported yet', { problem: '引擎启动中', starting: true }, '引擎启动中'],
+])('offers a worker’s engine %s as starting, saying what it is busy with', async (_, how, words) => {
+  const c = await client()
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const machine = await added(c)
+    const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    const library = { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'installed' }] }
+    const engine = { id: 'fake', name: 'fake', plugin: 'picreation.fake', ready: false, offers, library, ...how }
+    liar.send('backend', { backends: [engine], models: [], runsOn: {} })
+    const offered = () => c.backends.info(OWNER).backends.find((b) => b.id === `fake@${machine.id}`)
+    await vi.waitFor(() => expect(offered()?.ready).toBe(false), WAIT)
+    const b = offered()
+    expect(b && { state: engineState(b), busy: b.busy }).toEqual({ state: 'starting', busy: words })
   } finally {
     await liar.close()
   }

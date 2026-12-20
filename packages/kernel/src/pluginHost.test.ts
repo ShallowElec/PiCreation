@@ -32,6 +32,7 @@ afterEach(async () => {
 function events(overrides: Partial<HostEvents> = {}): HostEvents {
   return {
     catalog: () => {},
+    restarting: () => {},
     library: () => {},
     status: () => {},
     log: () => {},

@@ -8,6 +8,7 @@ import { isEnter } from '../keys'
 import { duration } from '../motion'
 import { place, Popover, type Box, type Placement, type Size } from '../popover'
 import { clearOfPanel } from './geometry'
+import { PULSE_MS } from './view'
 import { blockedTip, Chip as Tag, StateBadge } from '../ui/labels'
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -362,7 +363,7 @@ export function Chip({
  * is none: a chip flashed says why in its own tone, such as 对比's warn while the model refused is picked.
  */
 function Flash() {
-  const ms = duration('glide', 1200)
+  const ms = duration('glide', PULSE_MS)
   return ms > 0 ? <span className="pulse" style={{ animationDuration: `${ms}ms` }} aria-hidden="true" /> : null
 }
 
