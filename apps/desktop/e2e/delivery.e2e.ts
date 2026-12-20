@@ -22,7 +22,7 @@ test('exports the selected pictures into the folder the user picks', async () =>
     const card = window.getByRole('dialog', { name: '导出图片' })
     await expect(card.locator('.deliver-head p')).toContainText('所选图片')
     await expect(card.locator('.deliver-head .ui-chip')).toHaveText('2 张')
-    await card.getByRole('button', { name: '导出到文件夹…' }).click()
+    await card.getByRole('button', { name: '保存…' }).click()
     await expect(card.getByRole('status')).toContainText('已保存 2 个文件')
     expect(readdirSync(folder).sort()).toEqual(['海边的小屋.png', '雾中灯塔.png'])
   } finally {
