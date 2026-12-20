@@ -26,7 +26,7 @@ import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { SecretInput, Switch } from '../../ui/inputs'
 import { Chip, Stat, Status, type Tone } from '../../ui/labels'
-import { Problem, REMOTE_MACHINES } from '../settings/Machines'
+import { ADD_MACHINE, Problem } from '../settings/Machines'
 import { SERVER_ROLE } from '../TopClusters'
 import { Group, Row } from '../settings/primitives'
 
@@ -192,7 +192,7 @@ function Host({ store }: { store: Store }) {
   return (
     <>
       <Row label="用远程机器" note="添加一台 SSH 机器，再在它的卡片上选「开放给多人使用」。">
-        <button className="pill" onClick={() => jump(store, { ...placeAt('engine'), setting: REMOTE_MACHINES })}>
+        <button className="pill" onClick={() => jump(store, { ...placeAt('engine'), setting: ADD_MACHINE })}>
           添加机器
         </button>
       </Row>

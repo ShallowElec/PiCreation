@@ -161,8 +161,11 @@ export function useMachines(store: Store, wanted = true) {
   return { machines, error, again: () => setAsked(asked + 1) }
 }
 
-/** The remote machines' part of 引擎与平台, which a place that leads to adding one scrolls to (`Where.setting`). */
+/** The remote machines' part of 引擎与平台, which 添加机器 opened by a link goes back to (`Where.setting`). */
 export const REMOTE_MACHINES = 'machines'
+
+/** 添加机器's page, which a place that leads to adding a machine opens at once (`Where.setting`). */
+export const ADD_MACHINE = 'add-machine'
 
 export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }) {
   const server = useStore(store, (s) => s.serverState)

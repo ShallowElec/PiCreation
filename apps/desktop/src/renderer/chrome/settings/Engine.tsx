@@ -33,7 +33,7 @@ import { ENV_TONE } from './EnvRows'
 import { GpuPanel } from './GpuPanel'
 import { LogPanel } from '../LogPanel'
 import { LibraryRow } from './libraryRow'
-import { RemoteMachines } from './Machines'
+import { ADD_MACHINE, REMOTE_MACHINES, RemoteMachines } from './Machines'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitives'
 import { SettingsText, sectionsNamedIn, useSections } from './sections'
@@ -123,6 +123,14 @@ export function Engines({ store }: { store: Store }) {
   // A kernel on a server shows its one machine, the server, whatever the preference.
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)
+  // Opened at 添加机器, as 服务器's 开一台服务器 leads, the place shows that page at once, where its tile would be: to the
+  // owner, and not on a server, whose one machine is the server itself. Leaving it shows the remote machines, the new
+  // one's card among them, and keeps the link's 返回.
+  const addAsked = useStore(store, (s) => s.place.setting === ADD_MACHINE && holds(s, 'admin') && s.serverState === undefined)
+  const doneAdding = () => {
+    setAdding(false)
+    if (addAsked) store.set({ place: { ...store.state.place, setting: REMOTE_MACHINES } })
+  }
   // A machine's backends show on its own card, not as this machine's engines. Of those not ready, the one the first-run
   // map starts with leads, and keeps its place while it installs: the recommended start's (`localStart`), as sd.cpp's
   // without an NVIDIA GPU. A start without a model gives way to a starter plan that fits, as on the map: the plan's
@@ -163,7 +171,7 @@ export function Engines({ store }: { store: Store }) {
   const personal = (b: BackendSummary) =>
     pluginOf(b)?.enabled === true && backend.backends.every((other) => other.plugin !== b.plugin || other.cloud)
   const finding = backend.starting && backend.backends.length === 0
-  if (remote && adding) return <AddMachine store={store} onDone={() => setAdding(false)} />
+  if (remote && (adding || addAsked)) return <AddMachine store={store} linked={addAsked} onDone={doneAdding} />
   return (
     <>
       {mayAdmin && (

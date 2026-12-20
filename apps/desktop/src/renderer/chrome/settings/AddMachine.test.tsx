@@ -6,6 +6,8 @@ import { mount } from '../../fakeDom'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { AddMachine, installOptions } from './AddMachine'
+import { Engines } from './Engine'
+import { ADD_MACHINE } from './Machines'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
 // React checks the window for a focused iframe on each commit, 添加机器 listens to it for Escape, and `act` warns
@@ -66,14 +68,8 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
-/** 添加机器 with the kernel's answers for a machine that is reached, whose keys are read and that is trusted and probed. */
-function adding() {
-  const calls = {
-    parse: vi.spyOn(api, 'machineParse').mockResolvedValue(TARGET),
-    scan: vi.spyOn(api, 'machineScan').mockResolvedValue(KEYS),
-    trust: vi.spyOn(api, 'machineTrust').mockResolvedValue(undefined),
-    probe: vi.spyOn(api, 'machineProbe').mockResolvedValue(PROBE),
-  }
+/** The owner's page on their own machine, with remote machines turned on. */
+function owner() {
   const session = {
     document: { nodes: {}, edges: {} },
     runs: [],
@@ -88,7 +84,18 @@ function adding() {
     preferences: { remoteMachines: true },
     principal: { scopes: ['own', 'admin'] },
   }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+/** 添加机器 with the kernel's answers for a machine that is reached, whose keys are read and that is trusted and probed. */
+function adding() {
+  const calls = {
+    parse: vi.spyOn(api, 'machineParse').mockResolvedValue(TARGET),
+    scan: vi.spyOn(api, 'machineScan').mockResolvedValue(KEYS),
+    trust: vi.spyOn(api, 'machineTrust').mockResolvedValue(undefined),
+    probe: vi.spyOn(api, 'machineProbe').mockResolvedValue(PROBE),
+  }
+  const store = owner()
   const done = vi.fn()
   const shown = mount(<AddMachine store={store} onDone={done} />)
   /** Types `text` as the ssh command and waits past the pause after which the machine's keys are read. */
@@ -124,6 +131,21 @@ it('Escape on 添加机器 goes back to 引擎与平台, as its ‹ does, and le
   } finally {
     place()
   }
+})
+
+it('opened by a link, 引擎与平台 shows 添加机器 at once, and leaving it shows the remote machines with the way back kept', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [] })
+  const store = owner()
+  store.set({ place: { place: 'engines', section: 'engine', setting: ADD_MACHINE, from: { place: 'servers' } } })
+  const shown = mount(<Engines store={store} />)
+  await shown.settle()
+  const form = shown.said().includes('信任并连接')
+  await shown.click('取消')
+  expect([form, shown.text().includes('用你自己的或租用的 Linux 机器的显卡生成'), store.state.place]).toEqual([
+    true,
+    true,
+    { place: 'engines', section: 'engine', setting: 'machines', from: { place: 'servers' } },
+  ])
 })
 
 it('what was typed is there again on coming back after Escape, and 取消 clears it', async () => {

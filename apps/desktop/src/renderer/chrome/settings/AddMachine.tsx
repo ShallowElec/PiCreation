@@ -41,10 +41,15 @@ type InstallOptions = Parameters<typeof api.machineInstall>[1]
 /** The parts of an install as the kernel last told each. */
 type InstallSteps = Partial<Record<MachineInstallStep['step'], MachineInstallStep>>
 
-export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) {
+/**
+ * `linked`: opened by a link to the place (`ADD_MACHINE`), not from the cards' tile, which the place scrolls to its top
+ * itself; leaving it shows the cards where `onDone` puts the place, as they were never left anywhere to go back to.
+ */
+export function AddMachine({ store, onDone, linked = false }: { store: Store; onDone(): void; linked?: boolean }) {
   // Back to the cards where they were left, the tile that opened this page in sight. Opened from 引擎与平台's own state
   // and not by `where`, so the place does not scroll to this page's top unless told.
-  const done = useStepIn(onDone, { fromTop: true })
+  const stepped = useStepIn(onDone, { fromTop: !linked })
+  const done = linked ? onDone : stepped
   const keyProtection = useStore(store, (s) => s.machines?.keyProtection)
   const [step, setStep] = useState<Step>('connect')
   const { name, command } = useStore(store, (s) => s.machineDraft)
