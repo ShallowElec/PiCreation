@@ -8,6 +8,7 @@ import type { AgentPreferences, AnimationId, Contribution, Preferences } from '@
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
+import { DEFAULT_BACKGROUND, saveBackground } from '../../background'
 import * as act from '../../actions'
 import { CANVAS, PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { holds, type State, type Store } from '../../store'
@@ -153,10 +154,11 @@ export const SETTINGS = {
   },
   sky: {
     section: 'motion',
-    label: '始终显示星空',
-    note: '始终在画布后方显示星空。关闭时，星空只在画布为空和镜头飞向别处时出现。',
-    synonyms: ['背景', '星星'],
-    ...preference('sky'),
+    label: '画布背景',
+    note: '选择纯色、图片或星空。图片只保存在当前设备，不随项目分享。',
+    synonyms: ['背景', '星空', '星星', '壁纸', '图片', '颜色', '亮度'],
+    modified: (s) => !same(s.background, DEFAULT_BACKGROUND),
+    reset: (store) => saveBackground(store, DEFAULT_BACKGROUND),
   },
   motion: {
     section: 'motion',

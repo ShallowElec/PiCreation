@@ -81,8 +81,53 @@ test('in a browser, the sky stays in the window behind a place, one sky for the 
     await page.locator('.canvas').waitFor()
     await unfoldPlaces(page)
     await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: '外观与动画', exact: true }).click()
+    await page.getByRole('radio', { name: '星空', exact: true }).click()
     await expect.poll(() => page.getByRole('region', { name: '设置' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
     await expect(page.locator('canvas.sky')).toBeInViewport({ ratio: 1 })
+  } finally {
+    await close()
+  }
+})
+
+test('in a browser, a chosen background image previews, persists after reload, and can be removed', async ({ page }) => {
+  const { close } = await open(page)
+  const openBackground = async () => {
+    await page.locator('.canvas').waitFor()
+    await unfoldPlaces(page)
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: '外观与动画', exact: true }).click()
+    return page.locator('.pref.canvas-background')
+  }
+  try {
+    const background = await openBackground()
+    await expect(background.getByRole('radio', { name: '纯色', exact: true })).toHaveAttribute('aria-checked', 'true')
+    const selected = page.waitForEvent('filechooser')
+    await background.getByRole('radio', { name: '图片', exact: true }).click()
+    await (await selected).setFiles({ name: 'night.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') })
+    await expect(background.getByRole('radio', { name: '图片', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await expect(background.locator('.backdrop-preview.backdrop-image')).toBeVisible()
+    const backdrop = page.locator('.backdrop.backdrop-image')
+    await expect(backdrop).toBeVisible()
+    await expect(backdrop).toHaveCSS('background-image', /blob:/)
+    const brightness = background.getByRole('slider', { name: '背景亮度', exact: true })
+    await brightness.focus()
+    await brightness.fill('71')
+    await brightness.press('ArrowRight')
+    await expect(brightness).toHaveValue('72')
+    await expect(background.locator('.background-brightness output')).toHaveText('72%')
+    await expect(backdrop).toHaveCSS('filter', 'brightness(0.72)')
+
+    await page.reload()
+    const reloaded = await openBackground()
+    await expect(reloaded.getByRole('radio', { name: '图片', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await expect(reloaded.locator('.backdrop-preview.backdrop-image')).toBeVisible()
+    await expect(reloaded.getByRole('slider', { name: '背景亮度', exact: true })).toHaveValue('72')
+    await expect(page.locator('.backdrop.backdrop-image')).toHaveCSS('background-image', /blob:/)
+    await expect(page.locator('.backdrop.backdrop-image')).toHaveCSS('filter', 'brightness(0.72)')
+    await reloaded.getByRole('button', { name: '移除图片', exact: true }).click()
+    await expect(reloaded.getByRole('radio', { name: '纯色', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('.backdrop.backdrop-solid')).toBeVisible()
   } finally {
     await close()
   }

@@ -90,12 +90,42 @@ a.link {
   animation: none;
 }
 
-/* Behind the stage, still while it slides (places/Stage.tsx): one sky for the canvas and the places. */
+/* Behind the stage, still while it slides (places/Stage.tsx): one backdrop and, when chosen, its sky. */
+.backdrop,
 .sky {
   position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
+  pointer-events: none;
+}
+
+.backdrop,
+.backdrop-preview {
+  width: 100%;
+  height: 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.backdrop-preview {
+  position: relative;
+  overflow: hidden;
+}
+
+.backdrop-preview-stars {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.backdrop-sky {
+  background:
+    radial-gradient(120% 90% at 8% 0%, oklch(0.28 0.06 255 / 0.72), transparent 62%),
+    radial-gradient(100% 110% at 92% 100%, oklch(0.2 0.06 290 / 0.54), transparent 68%), #07101c;
 }
 
 .world {
@@ -3197,8 +3227,8 @@ input.number {
 
 /* A place lies one window to the right of the canvas and scrolls as one page. The star's row stays at the bottom-left
    (.corner: 20 px up, as tall as Corners measures it, the marks on its icons a little above), so the page stops short of
-   that band and nothing on it passes under the row, a billing pill taller than the star included. The sky shows through
-   it, a little dimmer, as through the canvas. */
+   that band and nothing on it passes under the row, a billing pill taller than the star included. The backdrop stays
+   readable behind it, even when it is a bright image or colour. */
 .place {
   position: absolute;
   inset: 0 0 calc(20px + var(--corner-height, 44px) + 20px);
@@ -3208,7 +3238,7 @@ input.number {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  background: oklch(from var(--sr-void) l c h / 0.4);
+  background: oklch(from var(--sr-void) l c h / 0.82);
   user-select: text;
   font-size: 14px;
   --measure: 1100px;
@@ -3708,6 +3738,95 @@ input.number {
   min-width: 0;
   margin-left: auto;
   font-size: 14px;
+}
+
+/* The appearance row keeps its preview and controls together, while each stays useful on a narrow settings page. */
+.pref.canvas-background {
+  align-items: stretch;
+}
+
+.canvas-background .pref-control {
+  flex: 1 1 30rem;
+}
+
+.background-control {
+  display: grid;
+  grid-template-columns: 245px minmax(14rem, 1fr);
+  align-items: center;
+  gap: 12px 18px;
+  width: 100%;
+}
+
+.backdrop-preview {
+  grid-row: span 3;
+  height: 126px;
+  border: 1px solid color-mix(in oklab, var(--sr-line-hi), transparent 42%);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.background-control-sky .backdrop-preview {
+  grid-row: span 2;
+}
+
+.place .background-control .choice {
+  justify-content: flex-start;
+}
+
+.background-color,
+.background-brightness,
+.background-image-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--sr-t3);
+  font-size: 13px;
+}
+
+.background-image-actions {
+  justify-self: start;
+}
+
+.background-image-actions button {
+  padding: 6px 10px;
+  border: 1px solid color-mix(in oklab, var(--sr-line-hi), transparent 25%);
+  border-radius: 7px;
+  color: var(--sr-t2);
+}
+
+.background-image-actions button:hover {
+  border-color: var(--sr-star);
+  color: var(--sr-t1);
+}
+
+.background-color input {
+  width: 34px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--sr-line-hi);
+  border-radius: 6px;
+  background: var(--sr-field);
+}
+
+.background-brightness input {
+  width: min(12rem, 36vw);
+  accent-color: var(--sr-star);
+}
+
+.background-brightness output {
+  min-width: 3.1em;
+  color: var(--sr-t2);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 620px) {
+  .background-control {
+    grid-template-columns: 1fr;
+  }
+
+  .backdrop-preview {
+    grid-row: auto;
+  }
 }
 
 .place .choice {

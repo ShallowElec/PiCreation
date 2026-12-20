@@ -39,7 +39,7 @@ test('activates valid plugins, each in its own process, and reports the ones tha
     expect(lines).toContain('[test.good] hello from the plugin host')
     await expect.poll(() => lines).toContain('[kernel] plugin test.throws failed to activate: this plugin always fails')
     expect(lines.some((l) => l.startsWith('[kernel] skipped plugin folder ') && l.includes('broken'))).toBe(true)
-    await expect((await app.firstWindow()).locator('canvas.sky')).toBeVisible()
+    await expect((await app.firstWindow()).locator('.canvas')).toBeVisible()
   } finally {
     await app.close()
   }
@@ -60,7 +60,7 @@ test('restarts a plugin that crashes after activating, and leaves it off after i
   try {
     await struck(lines, 'test.later')
     expect(lines.filter((l) => l === '[kernel] activated plugin test.later')).toHaveLength(3)
-    await expect((await app.firstWindow()).locator('canvas.sky')).toBeVisible()
+    await expect((await app.firstWindow()).locator('.canvas')).toBeVisible()
   } finally {
     await app.close()
   }

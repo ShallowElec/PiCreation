@@ -46,16 +46,63 @@ const toasted = vi.hoisted(() => vi.fn())
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: toasted }))
 
 // The sky builds its stars in pixels of a canvas, which the fake DOM has none of: here it is a sky that draws nothing.
+const stars = vi.hoisted(() => ({ created: 0, destroyed: 0, set: 0, options: undefined as object | undefined }))
 vi.mock('@picreation/starry', async (actual) => ({
   ...(await actual<object>()),
   StarField: class {
+    constructor(_: HTMLCanvasElement, options: object) {
+      stars.created++
+      stars.options = options
+    }
     view() {}
-    set() {}
+    set() {
+      stars.set++
+    }
     pause() {}
     resume() {}
-    destroy() {}
+    destroy() {
+      stars.destroyed++
+    }
   },
 }))
+
+afterEach(() => {
+  stars.created = 0
+  stars.destroyed = 0
+  stars.set = 0
+  stars.options = undefined
+})
+
+it('shows stars only for a visible 星空 background', async () => {
+  const store = new Store(
+    {
+      runs: [],
+      document: { nodes: {}, edges: {} },
+      backend: { models: [], backends: [] },
+      contributions: { entries: [] },
+      preferences: defaultPreferences('1.0.0'),
+      principal: { scopes: ['view', 'own'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const page = mount(<Stage store={store}>{null}</Stage>)
+  await page.settle()
+  expect({ created: stars.created, visibility: page.styleOf('sky')?.visibility }).toEqual({ created: 0, visibility: 'hidden' })
+
+  await page.settle(() => store.set({ background: { ...store.state.background, kind: 'image' } }))
+  expect({ created: stars.created, visibility: page.styleOf('sky')?.visibility }).toEqual({ created: 0, visibility: 'hidden' })
+
+  await page.settle(() => store.set({ background: { ...store.state.background, kind: 'sky' } }))
+  expect({ created: stars.created, set: stars.set, visibility: page.styleOf('sky')?.visibility }).toEqual({
+    created: 1,
+    set: 1,
+    visibility: '',
+  })
+  expect(stars.options).toMatchObject({ band: true, parallax: 0.045, drift: 1.3, grain: 0.12 })
+
+  await page.settle(() => store.set({ background: { ...store.state.background, brightness: 0 } }))
+  expect({ destroyed: stars.destroyed, visibility: page.styleOf('sky')?.visibility }).toEqual({ destroyed: 1, visibility: 'hidden' })
+})
 
 it('showing the 模型库’s 获取模型 keeps it as the tab to open at, saved once', async () => {
   vi.spyOn(api, 'siteRules').mockResolvedValue([])
@@ -75,11 +122,7 @@ it('showing the 模型库’s 获取模型 keeps it as the tab to open at, saved
     { state: 'idle' },
   )
   store.set({ place: { place: 'models', section: 'sites' } })
-  const page = mount(
-    <Stage store={store} view={new View()}>
-      {null}
-    </Stage>,
-  )
+  const page = mount(<Stage store={store}>{null}</Stage>)
   await page.settle()
   await page.click('获取模型')
   expect(save.mock.calls).toEqual([[expect.objectContaining({ modelsTab: 'sites' })]])
@@ -106,11 +149,7 @@ it('a member on a server finds 外部 Agent in 设置’s list, which opens to t
     { state: 'idle' },
   )
   store.set({ place: { place: 'settings', section: 'keys' } })
-  const page = mount(
-    <Stage store={store} view={new View()}>
-      {null}
-    </Stage>,
-  )
+  const page = mount(<Stage store={store}>{null}</Stage>)
   await page.settle()
   await page.click('外部 Agent')
   expect(page.text()).toContain('我的 Cursor')
@@ -137,11 +176,7 @@ it('a member’s 引擎与平台 says it shows the server’s engines and holds 
     { state: 'idle' },
   )
   store.set({ place: { place: 'engines', section: 'engine' } })
-  const page = mount(
-    <Stage store={store} view={new View()}>
-      {null}
-    </Stage>,
-  )
+  const page = mount(<Stage store={store}>{null}</Stage>)
   await page.settle()
   expect([page.text().includes('查看服务器的引擎'), page.text().includes('本机'), page.text().includes('运行环境')]).toEqual([
     true,
@@ -184,11 +219,7 @@ it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>]>([
     { state: 'idle' },
   )
   store.set({ place: { place: 'settings', section: 'external-agents' } })
-  const page = mount(
-    <Stage store={store} view={new View()}>
-      {null}
-    </Stage>,
-  )
+  const page = mount(<Stage store={store}>{null}</Stage>)
   await page.settle()
   await page.type('令牌名称', 'Claude Code')
   await page.click('创建访问令牌')
@@ -227,11 +258,7 @@ it.each([
     { state: 'idle' },
   )
   store.set({ place })
-  const page = mount(
-    <Stage store={store} view={new View()}>
-      {null}
-    </Stage>,
-  )
+  const page = mount(<Stage store={store}>{null}</Stage>)
   await page.settle()
   expect([page.text().includes(serverIntro!), page.text().includes('本机'), page.text().includes('其他设备')]).toEqual([true, false, false])
 })
@@ -272,7 +299,7 @@ it('a link from the canvas into a place shows 返回, which finds the canvas wit
     return null
   }
   const page = mount(
-    <Stage store={store} view={view}>
+    <Stage store={store}>
       <Canvas />
     </Stage>,
   )
@@ -290,11 +317,7 @@ it('a link from the canvas into a place shows 返回, which finds the canvas wit
 it('a link from another place into 设置 shows its sections, not a search left there before', async () => {
   const store = ownPage()
   store.set({ place: { place: 'models', section: 'downloads', from: { place: 'settings' } }, settingsQuery: '密钥' })
-  const page = mount(
-    <Stage store={store} view={new View()}>
-      {null}
-    </Stage>,
-  )
+  const page = mount(<Stage store={store}>{null}</Stage>)
   await page.settle()
   await page.click('网络设置')
   expect({ query: store.state.settingsQuery, sections: page.said().includes('画布与输入') }).toEqual({ query: '', sections: true })
@@ -302,11 +325,7 @@ it('a link from another place into 设置 shows its sections, not a search left 
 
 it('another section of a place a link opened still shows 返回 to where the link was', async () => {
   const store = ownPage()
-  const page = mount(
-    <Stage store={store} view={new View()}>
-      {null}
-    </Stage>,
-  )
+  const page = mount(<Stage store={store}>{null}</Stage>)
   jump(store, placeAt('network'))
   await page.settle()
   await page.click('画布与输入')
@@ -336,11 +355,7 @@ it('a plugin’s page opened from 插件, which 引擎与平台’s 安装插件
     processes: [],
   }
   store.set({ place: placeAt('engine'), plugins: { plugins: [plugin], problems: [], allowsUnlisted: false } })
-  const page = mount(
-    <Stage store={store} view={new View()}>
-      {null}
-    </Stage>,
-  )
+  const page = mount(<Stage store={store}>{null}</Stage>)
   await page.settle()
   await page.click('安装插件')
   await page.click('印章')
@@ -381,11 +396,7 @@ async function modelsTab(short: boolean) {
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
   }))
-  page.show(
-    <Stage store={store} view={new View()}>
-      {null}
-    </Stage>,
-  )
+  page.show(<Stage store={store}>{null}</Stage>)
   await page.settle()
   const press = (key: object) => page.settle(() => [...keys].forEach((listener) => listener({ target: null, ...key })))
   return { page, press }
@@ -428,11 +439,7 @@ it('Ctrl+, in another place opens 设置, as it does on the canvas', async () =>
     place: { place: 'models', section: 'downloads' },
     lastSection: { settings: 'network' },
   })
-  const page = mount(
-    <Stage store={store} view={new View()}>
-      {null}
-    </Stage>,
-  )
+  const page = mount(<Stage store={store}>{null}</Stage>)
   await page.settle()
   const key = listening.mock.calls.findLast(([type]) => type === 'keydown')![1] as (e: object) => void
   const mod = navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true }

@@ -32,6 +32,7 @@ import type { DiskInfo, JoinInfo, SignedOutWhy } from '@picreation/kernel/shared
 import { runnableModels } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
+import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
 import { api, client, onConnection, start } from './bridge'
 import { followGateway } from './gateway'
 import { CANVAS, type Away, type Where } from './places/places'
@@ -71,6 +72,8 @@ export interface State {
   spent: Cost[]
   settings: Settings
   preferences: Preferences
+  /** This browser's canvas appearance, stored locally for this person and never sent with a project. */
+  background: CanvasBackground
   app: AppInfo
   updates: UpdateState
   plugins: Plugins
@@ -367,6 +370,7 @@ export class Store {
   constructor(session: Session, updates: UpdateState) {
     this.#state = {
       ...fromSession(session),
+      background: { ...DEFAULT_BACKGROUND },
       updates,
       machines: null,
       clients: [],
@@ -508,7 +512,15 @@ export class Store {
     sent = 0
     try {
       // The machines too may have changed while the connection was lost: a page that shows them asks again.
-      this.set({ ...fromSession(await api.session()), machines: null })
+      const session = await api.session()
+      const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
+      this.set({
+        ...fromSession(session),
+        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND } } : {}),
+        machines: null,
+      })
+      if (changedPerson)
+        void restoreBackground(this).catch((error: unknown) => console.warn('[background] could not restore device background:', error))
       // Missed with the rest while the connection was lost.
       void this.takeAgent().catch((error: unknown) => console.error('[agent] could not read its state:', error))
     } finally {
@@ -627,6 +639,7 @@ export async function connect(): Promise<Store> {
   }
   const ready = new Store(session, updates)
   keepFolds(ready, localStorage)
+  void restoreBackground(ready).catch((error: unknown) => console.warn('[background] could not restore device background:', error))
   for (const update of early) ready.update(update)
   ready.set(earlySlices)
   if (earlyUpdates) ready.set({ updates: earlyUpdates })

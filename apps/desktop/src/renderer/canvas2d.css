@@ -179,6 +179,24 @@ body,
   color: var(--sr-t1);
 }
 
+/* A person-chosen photo or colour can be pale behind the transparent canvas; keep names legible without moving them. */
+.stage.contrast-backdrop :is(.card2d-title, .frame-name, .grid-head) {
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.88);
+}
+
+.stage.contrast-backdrop .starters :is(h2, .starter-hint, .starters-empty) {
+  color: #fff;
+  text-shadow:
+    0 1px 1px rgb(0 0 0 / 0.94),
+    0 0 6px rgb(0 0 0 / 0.82);
+}
+
+.stage.contrast-backdrop .starter-sample {
+  background: rgb(0 0 0 / 0.56);
+  color: #fff;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 0.48);
+}
+
 .card2d-tag {
   flex: none;
   display: inline-flex;

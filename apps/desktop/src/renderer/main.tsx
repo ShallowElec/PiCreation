@@ -35,7 +35,7 @@ function App({ store }: { store: Store }) {
   if (closed !== null) return <ProjectClosed reason={closed} />
   return (
     <OnServer value={server}>
-      <Stage store={store} view={view}>
+      <Stage store={store}>
         <Canvas store={store} view={view} navigation={navigation} />
       </Stage>
       <Corners store={store} view={view} navigation={navigation} />

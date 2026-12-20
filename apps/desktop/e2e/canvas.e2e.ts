@@ -1811,19 +1811,21 @@ test('zoomed out to half, a picture still offers its port, and a line dragged on
   }
 })
 
-test('settings open from the star, keep a change after a restart, and leave with Escape', async () => {
+test('settings turn the stars on, remember the choice after a restart, and turn them off again', async () => {
   const home = newHome()
   const first = await launch(home)
   try {
     const window = await first.firstWindow()
-    // On a board with pictures the stars stay away until the setting asks for them always.
+    await expect(window.locator('.canvas')).toBeVisible()
+    await expect(window.locator('canvas.sky')).toBeHidden()
     await makePicture(window, [0.4, 0.3], '灯塔')
     await expect(node(window, '灯塔')).toBeVisible()
     await expect(window.locator('canvas.sky')).toBeHidden()
     await unfoldPlaces(window)
     await window.getByRole('button', { name: '设置', exact: true }).click()
+    await expect(window.locator('canvas.sky')).toBeHidden()
     await window.getByRole('button', { name: '外观与动画', exact: true }).click()
-    await window.locator('.pref', { hasText: '始终显示星空' }).getByRole('switch').click()
+    await window.getByRole('radio', { name: '星空', exact: true }).click()
     await window.keyboard.press('Escape')
     await expect(window.locator('.place')).toHaveCount(0)
     await expect(window.locator('canvas.sky')).toBeVisible()
@@ -1835,6 +1837,12 @@ test('settings open from the star, keep a change after a restart, and leave with
     const window = await second.firstWindow()
     await expect(node(window, '灯塔')).toBeVisible()
     await expect(window.locator('canvas.sky')).toBeVisible()
+    await unfoldPlaces(window)
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    await window.getByRole('button', { name: '外观与动画', exact: true }).click()
+    await window.getByRole('radio', { name: '纯色', exact: true }).click()
+    await window.keyboard.press('Escape')
+    await expect(window.locator('canvas.sky')).toBeHidden()
   } finally {
     await second.close()
   }
