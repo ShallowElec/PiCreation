@@ -1210,6 +1210,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     const at = resolve(dir)
     if (options.project !== undefined && at !== resolve(options.project))
       throw new KernelError('refused', '在服务器上，每个项目在自己的页面里打开')
+    projects.refuseMoving(at)
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
     const unlock = locked?.dir === at ? null : await lockProject(at)

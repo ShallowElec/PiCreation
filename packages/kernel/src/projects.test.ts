@@ -8,7 +8,7 @@ import { FORMAT } from './formats'
 import { OWNER } from './auth'
 import { PrefsPersons } from './person'
 import { PrefsStore } from './prefs'
-import { Projects } from './projects'
+import { MOVING_NOW, Projects } from './projects'
 import { defaultRecipe, IMAGE } from './shared/image'
 import { Workspace } from './workspace'
 
@@ -41,11 +41,14 @@ let open: string | null = null
 let workspace: Workspace
 let library: Projects
 let warn: (message: string) => void
+/** Each move the library told of, from where to where. */
+let heard: [string, string][] = []
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'picreation-projects-'))
   folder = join(root, 'projects')
   open = null
+  heard = []
   disk.other = undefined
   disk.afterCopy = undefined
   warn = (message) => {
@@ -62,7 +65,10 @@ beforeEach(async () => {
       open = null
       return Promise.resolve()
     },
-    moved: () => Promise.resolve(),
+    moved: (from, to) => {
+      heard.push([from, to])
+      return Promise.resolve()
+    },
     warn: (message) => warn(message),
   })
 })
@@ -332,6 +338,47 @@ it.each([
     there,
   ])
 })
+
+it('refuses to open a project while it is copied to another disk, which deletes the folder it is in once whole', async () => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  const a = await project(join(folder, 'A'), 'A')
+  const tried = (opening: () => unknown) =>
+    Promise.resolve()
+      .then(opening)
+      .then(
+        () => '打开了',
+        (error: unknown) => (error as Error).message,
+      )
+  let said: string[] = []
+  disk.afterCopy = async () => {
+    said = [await tried(() => library.refuseMoving(a)), await tried(() => library.other(a, '1.2.3'))]
+  }
+  await library.relocate([a], into, OWNER)
+  expect(said).toEqual([MOVING_NOW, MOVING_NOW])
+})
+
+it.each([
+  [
+    'here, by a switch under way before it moved',
+    () => {
+      open = join(folder, 'A')
+      return Promise.resolve()
+    },
+  ],
+  ['by another computer sharing the folder', () => writeFile(join(folder, 'A', '.lock'), '4242\nanother-machine\n0\n工作室\n')],
+])(
+  'keeps a project opened while it was copied to another disk where it was, as it was, and drops the copy: opened %s',
+  async (_, meanwhile) => {
+    const into = join(root, 'other disk')
+    disk.other = into
+    disk.afterCopy = meanwhile
+    const a = await project(join(folder, 'A'), 'A')
+    await writeFile(join(a, 'assets', asset(1)), 'picture')
+    expect(await library.relocate([a], into, OWNER)).toEqual([])
+    expect([await readFile(join(a, 'assets', asset(1)), 'utf8'), await contents(into), heard]).toEqual(['picture', [], []])
+  },
+)
 
 it('counts the videos among a project’s pictures, which the library counts apart', async () => {
   const video: NodeRecord = {

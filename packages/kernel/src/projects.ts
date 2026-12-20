@@ -9,7 +9,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
 import { migrate, type RawProject } from './formats'
-import { refuseInUse } from './lock'
+import { lockProject, refuseInUse } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
 import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile } from './project'
@@ -27,6 +27,9 @@ const TRASH = '.trash'
 /** Starts the name of the folder a project going to another disk is copied into; the dot keeps it out of the listing. */
 const MOVING = '.moving-'
 const RECENT_LIMIT = 50
+
+/** Why a project is not opened while it moves to another folder (`Projects.relocate`). */
+export const MOVING_NOW = '项目正在移动，完成后再试'
 
 /** Why a project outside the projects folder is not trashed, here and at a server's gateway. */
 export const ONLY_IN_FOLDER = '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除'
@@ -74,6 +77,9 @@ async function holdsProject(dir: string): Promise<void> {
   })
 }
 
+/** Whether `error` says a project stays where it is when projects move: it is no longer there, or a kernel has it open. */
+const staying = (error: unknown) => error instanceof KernelError && (error.code === 'not-found' || error.code === 'refused')
+
 /** Whether the project at `dir` stays where it is when projects move: it is no longer there, or another kernel has it open. */
 async function stays(dir: string): Promise<boolean> {
   return holdsProject(dir)
@@ -81,10 +87,23 @@ async function stays(dir: string): Promise<boolean> {
     .then(
       () => false,
       (error: unknown) => {
-        if (error instanceof KernelError && (error.code === 'not-found' || error.code === 'refused')) return true
+        if (staying(error)) return true
         throw error
       },
     )
+}
+
+/**
+ * Takes the lock on the project at `dir`, copied whole to another disk, to delete it there, so no kernel opens it while
+ * it goes; null when it stays where it is after all, as `stays` says, as one opened it while it was copied.
+ */
+async function claim(dir: string): Promise<(() => Promise<void>) | null> {
+  return holdsProject(dir)
+    .then(() => lockProject(dir))
+    .catch((error: unknown) => {
+      if (staying(error)) return null
+      throw error
+    })
 }
 
 /**
@@ -168,6 +187,8 @@ export class Projects {
   #trashedAt = new Map<string, number>()
   /** By folder: project.json's mtime when the ids its recipes name models by were read, and those ids. */
   #refs = new Map<string, { mtime: number; refs: string[] }>()
+  /** The folders of the projects `relocate` is moving, and of where each goes, which nothing is to open meanwhile. */
+  readonly #moving = new Set<string>()
 
   constructor(options: ProjectsOptions) {
     this.#o = options
@@ -340,8 +361,10 @@ export class Projects {
   /**
    * Moves the projects in `dirs` into `into`, each under its own folder name or one free there, and answers where each
    * went; the person's recent projects follow them, and `moved` hears of each. The open project, one another kernel has
-   * open, one already there and one no longer where it was are left out of the answer. Across disks a folder is copied
-   * and then deleted. Not on a server, whose gateway knows each person's projects by their folders.
+   * open, one already there, one already moving and one no longer where it was are left out of the answer. Across disks
+   * a folder is copied and then deleted, and none is opened meanwhile (`refuseMoving`); one opened all the same while it
+   * was copied stays where it was, out of the answer too. Not on a server, whose gateway knows each person's projects
+   * by their folders.
    */
   async relocate(dirs: readonly string[], into: string, account: string): Promise<MovedProject[]> {
     if (this.#o.gateway) throw new KernelError('unavailable', '服务器上的项目不能一起移动')
@@ -350,22 +373,48 @@ export class Projects {
     try {
       for (const dir of dirs) {
         const from = resolve(dir)
-        if (this.isOpen(from) || dirname(from) === folder || (await stays(from))) continue
-        await mkdir(folder, { recursive: true })
-        const to = join(folder, await this.#o.workspace.freeName(basename(from), folder))
-        // Another disk: rename cannot move across one, so the folder is copied there, then the one it came from deleted.
-        const across = await rename(from, to).then(
-          () => false,
-          (error: unknown) => {
-            if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
-            return true
-          },
-        )
-        if (across) await copyAcross(from, to)
-        // Once the copy is whole the project is where it went, though deleting the one it came from then fails.
-        moved.push({ from, to })
-        await this.#o.moved(from, to)
-        if (across) await rm(from, { recursive: true, force: true })
+        if (this.isOpen(from) || dirname(from) === folder || this.#moving.has(from)) continue
+        this.#moving.add(from)
+        let to: string | undefined
+        try {
+          if (await stays(from)) continue
+          await mkdir(folder, { recursive: true })
+          to = join(folder, await this.#o.workspace.freeName(basename(from), folder))
+          this.#moving.add(to)
+          // Another disk: rename cannot move across one, so the folder is copied there, then the one it came from deleted.
+          const across = await rename(from, to).then(
+            () => false,
+            (error: unknown) => {
+              if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+              return true
+            },
+          )
+          if (!across) {
+            moved.push({ from, to })
+            await this.#o.moved(from, to)
+            continue
+          }
+          await copyAcross(from, to)
+          // Copying takes a while, and the project may have been opened meanwhile, here by a switch under way before it
+          // was marked as moving, or by another kernel: then it stays where it is and the copy goes. Otherwise it is
+          // locked until it is gone, so no kernel opens it while it is deleted.
+          const unlock = this.isOpen(from) ? null : await claim(from)
+          if (!unlock) {
+            await rm(to, { recursive: true, force: true })
+            continue
+          }
+          try {
+            // Once the copy is whole the project is where it went, though deleting the one it came from then fails.
+            moved.push({ from, to })
+            await this.#o.moved(from, to)
+            await rm(from, { recursive: true, force: true })
+          } finally {
+            await unlock()
+          }
+        } finally {
+          this.#moving.delete(from)
+          if (to !== undefined) this.#moving.delete(to)
+        }
       }
     } finally {
       // What did move is found where it went, though a later one failed.
@@ -438,12 +487,21 @@ export class Projects {
   }
 
   /**
+   * Refuses to open the project in `dir` while `relocate` moves it: the folder it was in is deleted once its copy is
+   * whole, and the one it goes to is not yet where it stays.
+   */
+  refuseMoving(dir: string): void {
+    if (this.#moving.has(resolve(dir))) throw new KernelError('refused', MOVING_NOW)
+  }
+
+  /**
    * The project in `dir`, not the open one, opened on its own to rename or export it: only the open project's session
    * writes that one's file. An older file is brought up to date, as opening it in the app would.
    */
   async other(dir: string, app: string): Promise<Project> {
     const at = resolve(dir)
     if (this.isOpen(at)) throw new KernelError('refused', '这是当前打开的项目')
+    this.refuseMoving(at)
     await holdsProject(at)
     await refuseInUse(at)
     return Project.open(at, basename(at), app, (message) => this.#o.warn(message))
