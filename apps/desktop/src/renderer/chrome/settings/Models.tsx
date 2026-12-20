@@ -16,6 +16,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
+import { createPortal } from 'react-dom'
 import type { BackendInfo, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
@@ -47,11 +48,13 @@ import { within } from '../../actions/library'
 import { api } from '../../bridge'
 import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../canvas/controls'
 import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
-import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, Trash, Updates } from '../../icons'
-import { isEnter } from '../../keys'
+import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, More, Trash, Updates } from '../../icons'
+import { isEnter, isTyping } from '../../keys'
 import { capabilityName, OWN_MACHINE, tierName } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
+import { useShortWide } from '../../narrow'
 import { CANVAS, jump, placeAt, type Where } from '../../places/places'
+import { PlaceToolsContext } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
 import { holds, useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
@@ -736,6 +739,27 @@ function ModelsTab({ store }: { store: Store }) {
   // Each selected model as last seen, so the bar works on the selection itself and not on the page in view.
   const [selected, setSelected] = useState<ReadonlyMap<string, LibraryModel>>(new Map())
   const [checking, setChecking] = useState(false)
+  // In a short window wide enough the bar goes on the place's heading line, where its search folds to an icon until it
+  // is used and its actions go under ⋯, so two rows of cards show under it at 1280×800.
+  const head = useContext(PlaceToolsContext)
+  const inHead = useShortWide() ? head : null
+  const [searching, setSearching] = useState(false)
+  const searchField = useRef<HTMLInputElement>(null)
+  const folded = inHead !== null && !searching && text === ''
+  // Typing on the page searches, as a list that narrows as it is typed in does: the field unfolds and takes the focus
+  // while the key is down, so the browser types the key into it. A character only, not a shortcut, and not while a
+  // field has the keys or a menu or a question over the place holds them.
+  useEffect(() => {
+    if (!inHead) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key.length !== 1 || e.key === ' ' || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || isTyping(e.target)) return
+      if (!ownsKeys('place') && !ownsKeys('selection')) return
+      setSearching(true)
+      searchField.current?.focus()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [inHead])
   const [unrecognised, setUnrecognised] = useState(false)
   // Counts the times 未识别 in the column was clicked, each of which brings the fold into view once it has opened.
   const [revealed, setRevealed] = useState(0)
@@ -863,71 +887,124 @@ function ModelsTab({ store }: { store: Store }) {
     return view === 'grid' ? <ModelTile key={m.id} {...props} /> : <ModelLine key={m.id} {...props} />
   }
 
+  const updatable = manages && library.models.some((m) => m.source.siteId)
+  const checkUpdates = () => {
+    setChecking(true)
+    void act.sites.checkUpdates().finally(() => setChecking(false))
+  }
+  const ownersOnly = { disabled: blockedTip('owner', OWNERS_LIBRARY), badge: BLOCKED.owner }
+  const bar = (
+    <div className="models-bar">
+      <span
+        className={folded ? 'models-search folded' : 'models-search'}
+        data-tip={folded ? '搜索模型' : undefined}
+        onFocus={() => setSearching(true)}
+        onBlur={() => setSearching(false)}
+      >
+        <SearchField ref={searchField} label="搜索模型" placeholder="名字、触发词、备注" value={text} onChange={search} />
+      </span>
+      <Choice
+        value={view}
+        options={[
+          { value: 'grid', label: '网格' },
+          { value: 'list', label: '列表' },
+        ]}
+        onChange={(v) => act.savePreferences(store, { modelsView: v as 'grid' | 'list' })}
+      />
+      <MenuChip label={SORTS[sort]} title="排序">
+        {(close) =>
+          Object.entries(SORTS).map(([value, label]) => (
+            <MenuItem
+              key={value}
+              picked={value === sort}
+              onPick={() => {
+                close()
+                act.savePreferences(store, { modelsSort: value as ModelSearch['sort'] })
+              }}
+            >
+              {label}
+            </MenuItem>
+          ))
+        }
+      </MenuChip>
+      {inHead ? (
+        <IconMenu label="更多" icon={<More />}>
+          {(close) => {
+            const closing = (run: () => void) => () => {
+              close()
+              run()
+            }
+            return (
+              <>
+                <MenuAction
+                  icon={<Check />}
+                  label="全选"
+                  {...(total === 0 && { disabled: '没有可选的模型' })}
+                  onPick={closing(() => void selectAll())}
+                />
+                <MenuAction
+                  icon={<Import />}
+                  label="导入模型文件"
+                  {...(!manages && ownersOnly)}
+                  onPick={closing(() => void act.models.importPaths('file'))}
+                />
+                <MenuAction
+                  icon={<Again />}
+                  label="重新扫描模型文件夹"
+                  {...(manages ? library.busy && { disabled: '正在扫描模型文件夹' } : ownersOnly)}
+                  onPick={closing(() => void act.models.rescan(true))}
+                />
+                {updatable && (
+                  <MenuAction
+                    icon={<Updates />}
+                    label="检查更新"
+                    {...(checking && { disabled: '正在检查更新' })}
+                    onPick={closing(checkUpdates)}
+                  />
+                )}
+              </>
+            )
+          }}
+        </IconMenu>
+      ) : (
+        <>
+          <IconButton label="全选" disabled={total === 0} onClick={() => void selectAll()}>
+            <Check />
+          </IconButton>
+          {manages ? (
+            <>
+              <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
+                <Import />
+              </IconButton>
+              <IconButton label="重新扫描模型文件夹" disabled={library.busy} onClick={() => void act.models.rescan(true)}>
+                <Again />
+              </IconButton>
+            </>
+          ) : (
+            <>
+              <OwnerOnly look="icon-button" label="导入模型文件">
+                <Import />
+              </OwnerOnly>
+              <OwnerOnly look="icon-button" label="重新扫描模型文件夹">
+                <Again />
+              </OwnerOnly>
+            </>
+          )}
+          {updatable && (
+            <IconButton label={checking ? '检查更新中' : '检查更新'} disabled={checking} onClick={checkUpdates}>
+              <Updates />
+            </IconButton>
+          )}
+        </>
+      )}
+      {library.busy && <Status tone="info">扫描中</Status>}
+      {page && manages && <Disk page={page.page} />}
+    </div>
+  )
+
   return (
     <div className="models">
-      <div className="models-bar">
-        <SearchField label="搜索模型" placeholder="名字、触发词、备注" value={text} onChange={search} />
-        <Choice
-          value={view}
-          options={[
-            { value: 'grid', label: '网格' },
-            { value: 'list', label: '列表' },
-          ]}
-          onChange={(v) => act.savePreferences(store, { modelsView: v as 'grid' | 'list' })}
-        />
-        <MenuChip label={SORTS[sort]} title="排序">
-          {(close) =>
-            Object.entries(SORTS).map(([value, label]) => (
-              <MenuItem
-                key={value}
-                picked={value === sort}
-                onPick={() => {
-                  close()
-                  act.savePreferences(store, { modelsSort: value as ModelSearch['sort'] })
-                }}
-              >
-                {label}
-              </MenuItem>
-            ))
-          }
-        </MenuChip>
-        <IconButton label="全选" disabled={total === 0} onClick={() => void selectAll()}>
-          <Check />
-        </IconButton>
-        {manages ? (
-          <>
-            <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
-              <Import />
-            </IconButton>
-            <IconButton label="重新扫描模型文件夹" disabled={library.busy} onClick={() => void act.models.rescan(true)}>
-              <Again />
-            </IconButton>
-          </>
-        ) : (
-          <>
-            <OwnerOnly look="icon-button" label="导入模型文件">
-              <Import />
-            </OwnerOnly>
-            <OwnerOnly look="icon-button" label="重新扫描模型文件夹">
-              <Again />
-            </OwnerOnly>
-          </>
-        )}
-        {manages && library.models.some((m) => m.source.siteId) && (
-          <IconButton
-            label={checking ? '检查更新中' : '检查更新'}
-            disabled={checking}
-            onClick={() => {
-              setChecking(true)
-              void act.sites.checkUpdates().finally(() => setChecking(false))
-            }}
-          >
-            <Updates />
-          </IconButton>
-        )}
-        {library.busy && <Status tone="info">扫描中</Status>}
-        {page && manages && <Disk page={page.page} />}
-      </div>
+      {inHead ? createPortal(bar, inHead) : bar}
       {/* An empty library has nothing to narrow: its ways in take the whole width. */}
       <div className={empty ? 'models-main no-facets' : 'models-main'}>
         {page && !empty && (
@@ -1022,7 +1099,8 @@ function Disk({ page }: { page: ModelsPage }) {
   const kinds = Object.entries(page.disk.kinds) as [ModelKind, number][]
   const total = kinds.reduce((sum, [, n]) => sum + n, 0)
   if (!total || !disk) return null
-  const tip = `下载位置所在磁盘共 ${bytes(disk.total)}`
+  // The figures are said here too: on the place's heading line the bar shows alone (shell.css).
+  const tip = `占用 ${bytes(total)}，下载位置所在磁盘共 ${bytes(disk.total)}`
   if (total < disk.total * SEEN_SHARE)
     return (
       <span className="models-disk alone" data-tip={tip}>

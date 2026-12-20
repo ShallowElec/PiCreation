@@ -11,6 +11,7 @@ import { mount } from '../../fakeDom'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { CANVAS, placeAt } from '../../places/places'
+import { PlaceToolsContext } from '../../places/stepIn'
 import type { PlatformState } from './Engine'
 import {
   DownloadTo,
@@ -690,6 +691,36 @@ it.each([
   await shown.settle()
   const meter = shown.tagged('span').some((s) => s.role === 'meter' && s['aria-label'] === '占用')
   expect([meter, shown.text().includes(said)]).toEqual([bar, true])
+})
+
+it('the 模型库’s 占用 bar says its figures in its tip too, as on the place’s heading line it shows alone', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1, disk: { kinds: { model: 100e9 }, folders: {} } })
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 300e9, total: 500e9 })
+  const shown = mount(<Models store={holding([model({})])} />)
+  await shown.settle()
+  expect(shown.tagged('span').find((s) => s.class === 'models-disk')?.['data-tip']).toBe('占用 100.0 GB，下载位置所在磁盘共 500.0 GB')
+})
+
+it('the 模型库’s toolbar on the place’s heading line keeps its actions under 更多', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const shown = mount(null)
+  // A short window wide enough, as a browser answers the page's media queries there, after the fake DOM's, which match
+  // none; the place's room on its heading line is the top layer here, where the fake DOM hears clicks in it.
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('height <= 860px'),
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }))
+  shown.show(
+    <PlaceToolsContext value={document.body as unknown as HTMLElement}>
+      <Models store={holding([model({})])} />
+    </PlaceToolsContext>,
+  )
+  await shown.settle()
+  const actions = ['全选', '导入模型文件', '重新扫描模型文件夹']
+  const before = actions.filter((name) => shown.said().includes(name))
+  await shown.click('更多')
+  expect([before, actions.filter((name) => shown.said().includes(name))]).toEqual([[], actions])
 })
 
 it('a platform’s model with no price shows no size, as it has no file', () => {

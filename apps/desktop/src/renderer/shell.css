@@ -2506,9 +2506,15 @@ input.number {
   margin-top: 24px;
 }
 
-.models-bar .ui-search {
+.models-search {
+  display: flex;
   flex: 1 1 260px;
   max-width: 420px;
+}
+
+.models-search > .ui-search {
+  flex: 1;
+  max-width: none;
 }
 
 .models-disk {
@@ -3226,6 +3232,73 @@ input.number {
   .models-main {
     margin-top: 16px;
   }
+}
+
+/* Room on a place's heading line for a page's own tools (places/stepIn.ts): what goes there lays out in that line. */
+.place-tools {
+  display: contents;
+}
+
+/*
+ * The 模型库's toolbar on the place's heading line, where a short window wide enough puts it (narrow.ts, Models.tsx),
+ * between the tabs and the way back: its search folded to an icon until it is used, its storage bar a meter alone, its
+ * figures in its tip, and its actions under ⋯. At 1280×800 the line leaves about 577 px beside the title, three tabs and
+ * Esc, and the bar takes 362 px folded, 427 px while a scan shows, and with its search open up to 593 px, which the
+ * search gives way to down to 120 px.
+ */
+.place-head .models-bar {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  align-self: center;
+  min-width: 0;
+}
+
+.place-head .models-search {
+  flex: 0 1 200px;
+  min-width: 120px;
+}
+
+.place-head .models-search.folded {
+  flex: none;
+  min-width: 0;
+}
+
+/* Folded, the search is a round icon button as the others are, and still the field: a click, Tab or a key press
+   focuses it, which unfolds it. */
+.models-search.folded .ui-search {
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--sr-t2);
+  cursor: pointer;
+}
+
+.models-search.folded .ui-search:hover {
+  background: oklch(0.975 0.014 85 / 0.1);
+  color: var(--sr-t1);
+}
+
+.models-search.folded input {
+  flex: 0 0 0;
+  width: 0;
+  padding: 0;
+}
+
+.place-head .models-disk {
+  margin-left: 0;
+}
+
+.place-head .models-disk:not(.alone) {
+  flex-basis: 64px;
+}
+
+.place-head .models-disk .ui-meter-head {
+  display: none;
 }
 
 .place-nav-group {
