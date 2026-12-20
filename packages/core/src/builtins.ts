@@ -39,12 +39,9 @@ const setParams = defineCommand({
   },
 })
 
-/** What a deletion of nodes is called in the undo history, by which a page tells its own deletion's step there. */
-export const NODES_DELETED = '删除'
-
 const deleteNodes = defineCommand({
   id: 'node.delete',
-  title: NODES_DELETED,
+  title: '删除',
   effect: 'destructive',
   args: z.strictObject({ ids: z.array(z.string()).min(1) }),
   run(tx, { ids }) {

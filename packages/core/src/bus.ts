@@ -168,6 +168,14 @@ export class CommandBus {
     return this.#undo.findLast((entry) => matches(entry, target))?.label
   }
 
+  /**
+   * The revision of the newest write of the step `undoLabelOf(target)` names, if any: it tells that step from another of
+   * the same label, as a page tells whether the step its command made at that revision is still the one undo takes back.
+   */
+  undoRevOf(target: UndoTarget | undefined): number | undefined {
+    return this.#undo.findLast((entry) => matches(entry, target))?.changes.at(-1)?.rev
+  }
+
   /** The label of the step a redo of `target` would bring back, if any. */
   redoLabelOf(target: UndoTarget | undefined): string | undefined {
     return this.#redo.findLast((entry) => matches(entry, target))?.label

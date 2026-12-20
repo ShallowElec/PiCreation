@@ -1,8 +1,8 @@
-import { NODES_DELETED, type Actor, type NodeRecord, type Outcome } from '@picreation/core'
-import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { Actor, NodeRecord, Outcome } from '@picreation/core'
+import type { BackendInfo, History, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { logsCalls } from '@picreation/kernel/shared/calls/logs'
-import { defaultRecipe, IMAGE, RESULTS_REMOVED, type ImageParams } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
 import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
@@ -10,15 +10,16 @@ import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
-import { toast } from '../toast'
+import { dismiss, toast } from '../toast'
 import { connect, failed, keepLiked, latestPrompt, logFrom, paste, removeCards, removeResult, setRecipe, setSteps, tidy } from './commands'
 import { createText } from './text'
 
-vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(), dismiss: vi.fn() }))
 
 beforeEach(() => {
   vi.restoreAllMocks()
   vi.mocked(toast).mockClear()
+  vi.mocked(dismiss).mockClear()
 })
 
 // The store reads the page's window and location at import, which unit tests do not have.
@@ -305,6 +306,23 @@ it('pasting a card whose result was made from a workflow file in no project send
 /** What the page of a person who may edit the project holds, as 撤销 on a notice asks. */
 const EDITS = { scopes: ['view', 'edit', 'run'] }
 
+/** The page of `store` has the document at revision `rev`, after which the person's undo history is `history`. */
+const landed = (store: Store, rev: number, history: History) =>
+  store.update({ broadcast: { rev, actor: 'user', command: 'node.delete', changes: [] }, history })
+
+/** The person's newest step is the deletion their page's command made at revision 1. */
+const DELETED: History = { undo: '删除', undoRev: 1 }
+
+/** What 撤销 on a notice says once its step is no longer the person's newest. */
+const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
+
+/** What the toasts after the first, the notice, said. */
+const toldAfter = () =>
+  vi
+    .mocked(toast)
+    .mock.calls.slice(1)
+    .map(([text]) => text)
+
 /**
  * A page whose copy has picture `p` with a result of each file of `files` (a…, b…), those of `liked` liked, at the
  * kernel's revision 0; clips of video when `video`.
@@ -328,28 +346,17 @@ function withResults(files: string, liked = '', video = false): Store {
 }
 
 it.each([
-  ['takes the removal back while it is still the person’s newest step', RESULTS_REMOVED, 1, []],
-  ['says to undo step by step once the person has changed something since', '改名', 0, ['之后又改过项目，请用工具栏的「撤销」逐步撤销']],
-])('删除这张 says so with 撤销, which %s', async (_, newest, undos, told) => {
+  ['takes the removal back while it is still the person’s newest step', 1, { undo: '删除结果', undoRev: 1 }, [[1]], []],
+  ['says to undo step by step once the person has changed something since', 2, { undo: '改名', undoRev: 2 }, [], [STEP_BY_STEP]],
+])('删除这张 says so with 撤销, which %s', async (_, rev, history, undos, told) => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: RESULTS_REMOVED, kept: 0 }, rev: 2 } as never)
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除结果', kept: 0 }, rev: 3 } as never)
   const store = withResults('ab')
   await removeResult(store, 'p', `${'a'.repeat(64)}.png`)
   const [said, , action] = vi.mocked(toast).mock.calls[0] ?? []
-  store.set({ history: { undo: newest } })
+  landed(store, rev, history)
   action?.run()
-  expect({
-    said,
-    undos: undo.mock.calls.length,
-    told: vi
-      .mocked(toast)
-      .mock.calls.slice(1)
-      .map(([text]) => text),
-  }).toEqual({
-    said: '已删除这张结果',
-    undos,
-    told,
-  })
+  expect({ said, undos: undo.mock.calls, told: toldAfter() }).toEqual({ said: '已删除这张结果', undos, told })
 })
 
 it('removing results before the page’s copy shows earlier ones gone leaves those out, as a second click on a × sends nothing', async () => {
@@ -372,53 +379,94 @@ it('只保留喜欢的 right after a result’s × counts in its notice only the
   expect(vi.mocked(toast).mock.calls.map(([said]) => said)).toEqual(['已删除这张结果', '已删除 1 张未喜欢的结果'])
 })
 
+/** A page of a person who may edit, whose copy has pictures `p` and `q`, at the kernel's revision 0. */
+function cardsPage(): Store {
+  const p = picture('灯塔')
+  const session = { document: { nodes: { p, q: { ...p, id: 'q' } }, edges: {} }, rev: 0, runs: [], principal: EDITS }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
 it.each([
-  ['one card by its name, and takes the deletion back', ['p'], NODES_DELETED, '已删除「图」', 1, []],
-  ['several by how many', ['p', 'q'], NODES_DELETED, '已删除 2 张', 1, []],
+  ['one card by its name, and takes the deletion back', ['p'], 1, '已删除「图」', [[1]], []],
+  ['several by how many', ['p', 'q'], 1, '已删除 2 张', [[1]], []],
   [
-    'one card, and says to undo step by step once the person has changed something since',
+    'one card, and takes nothing back once a later step of the same name is the newest, as a cut',
     ['p'],
-    '改名',
+    2,
     '已删除「图」',
-    0,
-    ['之后又改过项目，请用工具栏的「撤销」逐步撤销'],
+    [],
+    [STEP_BY_STEP],
   ],
 ])('deleting cards says so with 撤销: %s', async (_, ids, newest, said, undos, told) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: NODES_DELETED, kept: 0 }, rev: 2 } as never)
-  const p = picture('灯塔')
-  const session = { document: { nodes: { p, q: { ...p, id: 'q' } }, edges: {} }, rev: 0, runs: [], principal: EDITS }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除', kept: 0 }, rev: 3 } as never)
+  const store = cardsPage()
   await removeCards(store, ids)
   const [notice, , action] = vi.mocked(toast).mock.calls[0] ?? []
-  store.set({ history: { undo: newest } })
+  landed(store, newest, { undo: '删除', undoRev: newest })
   action?.run()
-  expect({
-    sent: execute.mock.calls.map(([request]) => request),
-    notice,
-    undos: undo.mock.calls.length,
-    told: vi
-      .mocked(toast)
-      .mock.calls.slice(1)
-      .map(([text]) => text),
-  }).toEqual({ sent: [{ command: 'node.delete', args: { ids } }], notice: said, undos, told })
+  expect({ sent: execute.mock.calls.map(([request]) => request), notice, undos: undo.mock.calls, told: toldAfter() }).toEqual({
+    sent: [{ command: 'node.delete', args: { ids } }],
+    notice: said,
+    undos,
+    told,
+  })
+})
+
+it.each<[string, History, boolean]>([
+  ['goes once a later step of the person’s is the newest, as a cut', { undo: '删除', undoRev: 2 }, true],
+  ['goes once the person undoes it from the toolbar', {}, true],
+  ['stays while what changes is no step of the person’s, as a run storing its results', DELETED, false],
+])('the notice of a deletion %s', async (_, history, gone) => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  vi.mocked(toast).mockReturnValueOnce(7)
+  const store = cardsPage()
+  await removeCards(store, ['p'])
+  vi.mocked(dismiss).mockClear()
+  landed(store, 1, DELETED)
+  landed(store, 2, history)
+  expect(vi.mocked(dismiss).mock.calls).toEqual(gone ? [[7]] : [])
+})
+
+it('the notice of a deletion stays until the page has the deletion, as the history the page has is of before it till then', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const store = cardsPage()
+  await removeCards(store, ['p'])
+  vi.mocked(dismiss).mockClear()
+  store.set({ onlyLiked: true })
+  expect(dismiss).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['tries again once the page has what landed, when that was no step of the person’s', DELETED, [[1], [2]], []],
+  ['says to undo step by step when that was a step of the person’s', { undo: '删除', undoRev: 2 }, [[1]], [STEP_BY_STEP]],
+])('撤销 on the notice of a deletion, refused as a change was on its way to the page, %s', async (_, history, undos, told) => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const store = cardsPage()
+  await removeCards(store, ['p'])
+  const [, , action] = vi.mocked(toast).mock.calls[0] ?? []
+  landed(store, 1, DELETED)
+  const undo = vi
+    .spyOn(api, 'undo')
+    .mockImplementationOnce(() => {
+      landed(store, 2, history)
+      return Promise.resolve({ ok: false, code: 'stale', message: '', rev: 2 })
+    })
+    .mockResolvedValueOnce({ ok: true, result: { label: '删除', kept: 0 }, rev: 3 })
+  action?.run()
+  await vi.waitFor(() => expect({ undos: undo.mock.calls, told: toldAfter() }).toEqual({ undos, told }))
 })
 
 it('撤销 on the notice of a deletion, once the project is view-only for the person, says to ask the owner and takes nothing back', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: NODES_DELETED, kept: 0 }, rev: 2 } as never)
-  const store = withResults('a')
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: '删除', kept: 0 }, rev: 3 } as never)
+  const store = cardsPage()
   await removeCards(store, ['p'])
   const [, , action] = vi.mocked(toast).mock.calls[0] ?? []
-  store.set({ history: { undo: NODES_DELETED }, principal: { ...store.state.principal, scopes: ['view'] } })
+  landed(store, 1, DELETED)
+  store.set({ principal: { ...store.state.principal, scopes: ['view'] } })
   action?.run()
-  expect({
-    undos: undo.mock.calls.length,
-    told: vi
-      .mocked(toast)
-      .mock.calls.slice(1)
-      .map(([text]) => text),
-  }).toEqual({ undos: 0, told: ['仅查看：向所有者申请编辑'] })
+  expect({ undos: undo.mock.calls.length, told: toldAfter() }).toEqual({ undos: 0, told: ['仅查看：向所有者申请编辑'] })
 })
 
 it('删除这段 of a video’s clip says so in 段', async () => {

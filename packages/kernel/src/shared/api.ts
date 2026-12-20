@@ -655,6 +655,8 @@ export interface LogBatch {
 
 export interface History {
   undo?: string
+  /** The revision the step `undo` names last wrote at, which tells it from another step of the same name. */
+  undoRev?: number
   redo?: string
 }
 

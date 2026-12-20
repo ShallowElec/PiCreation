@@ -1538,7 +1538,7 @@ describe('Session', () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
       const id = create(params())
       const set = (change: Partial<ImageParams>) => ({ command: 'node.setParams', args: { id, params: change } })
-      session.execute(set({ name: '夜景' }), pageOf('ann', 'ann'))
+      const night = session.execute(set({ name: '夜景' }), pageOf('ann', 'ann'))
       session.bus.execute({
         ...set({ size: 300 }),
         actor: 'agent:ann',
@@ -1546,11 +1546,11 @@ describe('Session', () => {
         turnLabel: 'Agent：放大',
         ...session.stepAccount('ann'),
       })
-      session.execute(set({ name: '雪景' }), pageOf('bob', 'bob'))
+      const snow = session.execute(set({ name: '雪景' }), pageOf('bob', 'bob'))
       session.bus.undoByAccount('ann', { actor: ann.actor })
       expect([session.history(ann.actor, ann.account), session.history(bob.actor, bob.account)]).toEqual([
-        { undo: '修改', redo: 'Agent：放大' },
-        { undo: '修改', redo: undefined },
+        { undo: '修改', undoRev: night.rev, redo: 'Agent：放大' },
+        { undo: '修改', undoRev: snow.rev, redo: undefined },
       ])
     })
 

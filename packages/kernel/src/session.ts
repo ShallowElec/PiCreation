@@ -338,7 +338,7 @@ export class Session {
   /** The steps the undo and redo of `actor`, at a page of the person `account`, would take (`undoTarget`). */
   history(actor: Actor = 'user', account?: string): History {
     const target = undoTarget(actor, this.stepAccount(account).account)
-    return { undo: this.bus.undoLabelOf(target), redo: this.bus.redoLabelOf(target) }
+    return { undo: this.bus.undoLabelOf(target), undoRev: this.bus.undoRevOf(target), redo: this.bus.redoLabelOf(target) }
   }
 
   /**
