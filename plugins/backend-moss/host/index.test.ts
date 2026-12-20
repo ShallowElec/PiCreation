@@ -8,9 +8,10 @@ import { activate } from './index.ts'
 
 /**
  * A moss-server that knows no file it inspects, and exits when it is asked to inspect one named `crash`; asked to
- * inspect `die.safetensors`, it exits and does not start again, as an engine whose GPU went away would not. It makes a
- * picture after one step, and notes each load, generate, release and unload in notes.txt beside it; it can `release`
- * when a file named `release` is there, and takes a while to stop when one named `slow-stop` is.
+ * inspect `die.safetensors`, it exits and does not start again, as an engine whose GPU went away would not. It answers
+ * an inspect of `bad.safetensors` with an error, and of `busy.safetensors` with `busy`. It makes a picture after one
+ * step, and notes each load, generate, release and unload in notes.txt beside it; it can `release` when a file named
+ * `release` is there, and takes a while to stop when one named `slow-stop` is.
  */
 const SERVER = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -30,7 +31,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       fs.writeFileSync(path.join(__dirname, 'dead'), '')
       process.exit(1)
     }
-    send({ id, result: { path: params.path, kind: 'unknown', loadable: false } })
+    const refused = { 'bad.safetensors': 'model', 'busy.safetensors': 'busy' }[path.basename(params.path)]
+    if (refused) send({ id, error: { code: refused, message: refused } })
+    else send({ id, result: { path: params.path, kind: 'unknown', loadable: false } })
   }
   if (['load', 'generate', 'release', 'unload'].includes(method)) {
     note(method)
@@ -246,6 +249,20 @@ describe('the moss backend', () => {
       problem: undefined,
       engines: 1,
     })
+  })
+
+  it.each([
+    ['answered with an error as unknown', 'bad', ['unknown']],
+    ['was too busy to read as nothing, so the next scan reads it', 'busy', []],
+    ['stopped or died before it answered as nothing, so the next scan reads it', 'crash', []],
+  ])('keeps a file the engine %s', async (_, name, kept) => {
+    backend([file(`${name}.safetensors`), file('a.safetensors')])
+    // Written once the scan has read every file.
+    const cache = await vi.waitFor(
+      async () => JSON.parse(await readFile(join(dir, 'inspect.json'), 'utf8')) as Record<string, { path: string; kind: string }>,
+      { timeout: 3000 },
+    )
+    expect(Object.values(cache).flatMap((i) => (i.path === join(dir, `${name}.safetensors`) ? [i.kind] : []))).toEqual(kept)
   })
 
   it('has its turn on the GPU only while a run is under way', async () => {

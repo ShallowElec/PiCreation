@@ -316,9 +316,16 @@ class MossBackend implements Backend {
       for (let f = queue.shift(); f; f = queue.shift()) {
         if (stale()) return
         const engine = await this.#ready()
-        cache[key(f)] = await engine
+        // Only an answer is kept: an engine too busy to read the file, or stopped or dead before it answered, said
+        // nothing of it, and kept as unknown the file would stay out of the models until the engine changes.
+        const inspected = await engine
           .request<Inspected>('inspect', { path: f.path })
-          .catch((error: unknown): Inspected => ({ path: f.path, kind: 'unknown', loadable: false, note: String(error) }))
+          .catch((error: unknown): Inspected | undefined =>
+            error instanceof EngineError && error.code !== 'busy'
+              ? { path: f.path, kind: 'unknown', loadable: false, note: String(error) }
+              : undefined,
+          )
+        if (inspected) cache[key(f)] = inspected
         done++
         report()
       }
