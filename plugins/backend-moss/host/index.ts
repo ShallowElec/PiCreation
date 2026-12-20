@@ -338,9 +338,10 @@ class MossBackend implements Backend {
       )
       for (const line of this.#found.skipped) this.#context.log(`skipped ${line}`)
     } catch (error) {
-      // The engine died while it read the files and did not start again; a problem it had already is why.
-      if (stale()) return
-      this.#problem ??= `引擎无法启动：${error instanceof Error ? error.message : String(error)}`
+      // The engine died while it read the files and did not start again; a problem it had already is why, logged when
+      // it was found, not again at each rescan that runs into it.
+      if (stale() || this.#problem !== undefined) return
+      this.#problem = `引擎无法启动：${error instanceof Error ? error.message : String(error)}`
       this.#context.log(this.#problem, 'error')
       return
     } finally {

@@ -76,12 +76,13 @@ const file = (name: string): ModelEntry => ({
 })
 
 /**
- * The backend over `models`, with `listed` holding the programs it supervises that settings would list, and `engine`
- * the moss-server its settings name, as `settings` holds it; `changed` tells whoever listens that its settings or the
- * library changed, as the app would.
+ * The backend over `models`, with `listed` holding the programs it supervises that settings would list, `logged` what
+ * it logs, and `engine` the moss-server its settings name, as `settings` holds it; `changed` tells whoever listens that
+ * its settings or the library changed, as the app would.
  */
 function backend(models: ModelEntry[], engine = join(dir, 'moss-server.cjs')) {
   const listed = new Set<Supervised>()
+  const logged: string[] = []
   const settings = { enginePath: engine }
   const listeners = { settings: new Set<() => void>(), models: new Set<() => void>() }
   const listen = (to: keyof typeof listeners) => (listener: () => void) => {
@@ -106,7 +107,7 @@ function backend(models: ModelEntry[], engine = join(dir, 'moss-server.cjs')) {
   activate({
     id: 'picreation.backend-moss',
     dataDir: dir,
-    log: () => {},
+    log: (message: string) => void logged.push(message),
     settings: {
       get: (key: string) => (key === 'enginePath' ? settings.enginePath : undefined),
       onChange: listen('settings'),
@@ -126,7 +127,7 @@ function backend(models: ModelEntry[], engine = join(dir, 'moss-server.cjs')) {
     process,
   } as unknown as PluginContext)
   const changed = (what: keyof typeof listeners) => listeners[what].forEach((listener) => listener())
-  return { backend: registered.backend!, listed, settings, changed }
+  return { backend: registered.backend!, listed, logged, settings, changed }
 }
 
 /** Resolves once the backend has looked at every file and found none it can offer. */
@@ -212,6 +213,18 @@ describe('the moss backend', () => {
     const { backend: b } = backend(['die', 'a', 'b', 'c'].map((name) => file(`${name}.safetensors`)))
     await vi.waitFor(() => expect(b.catalog().problem).toMatch(/^引擎无法启动：/), { timeout: 3000 })
     expect(b.catalog().busy).toBeUndefined()
+  })
+
+  it('logs why its engine cannot start once, not again at each rescan that runs into it', async () => {
+    const models = ['die', 'a', 'b', 'c'].map((name) => file(`${name}.safetensors`))
+    const { backend: b, logged, changed } = backend(models)
+    await vi.waitFor(() => expect(b.catalog().problem).toMatch(/^引擎无法启动：/), { timeout: 3000 })
+    const told = [b.catalog()]
+    b.onCatalog(() => told.push(b.catalog()))
+    models.push(file('e.safetensors'))
+    changed('models')
+    await vi.waitFor(() => expect(told.some((c) => c.busy) && !b.catalog().busy).toBe(true), { timeout: 3000 })
+    expect(logged.filter((line) => line.startsWith('引擎无法启动'))).toHaveLength(1)
   })
 
   it('restarted while its old engine stops and the library brings files, ends ready with one engine and no problem', async () => {
