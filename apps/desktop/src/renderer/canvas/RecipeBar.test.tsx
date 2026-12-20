@@ -9,6 +9,7 @@ import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { machineCard } from '../chrome/settings/MachineBilling'
 import { mount } from '../fakeDom'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
@@ -281,6 +282,23 @@ it.each<[string, BackendInfo, (store: Store) => act.Draft['recipe']]>([
   const { page, seen } = drafting(store, { recipe: recipe(store) })
   await page.settle()
   expect(seen.draft?.recipe.model).toBe('sdxl-base')
+})
+
+it('a new picture from a disconnected remote model opens that machine’s card', async () => {
+  const info = unready()
+  const remote = {
+    ...info,
+    backends: info.backends.map((b) =>
+      b.id === 'engine' ? { ...b, machine: 'm1', machineOffline: true as const, problem: '连接中断，正在重连' } : b,
+    ),
+  }
+  const store = firstRun()
+  store.set({ backend: remote })
+  const { page } = drafting(store, { recipe: act.modelRecipe(store, { ref, model: 'sdxl-base' }) })
+  await page.settle()
+  await page.fire('click', 'card2d-run')
+  await page.settle()
+  expect(store.state.place).toEqual({ ...machineCard('m1'), from: CANVAS })
 })
 
 it.each([

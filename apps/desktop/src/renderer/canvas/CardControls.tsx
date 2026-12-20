@@ -384,7 +384,7 @@ function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose'
 }
 
 /** The place that can fix an engine on this machine or one on a remote machine. */
-function engineWay(stop: Pick<PlaceBlocker, 'machine' | 'plugin'> | null | undefined) {
+export function engineWay(stop: Pick<PlaceBlocker, 'machine' | 'plugin'> | null | undefined) {
   return stop?.machine === undefined ? placeAt('engine', stop?.plugin) : machineCard(stop.machine)
 }
 

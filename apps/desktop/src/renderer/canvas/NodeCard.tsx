@@ -47,7 +47,7 @@ import {
 import { hueOf } from '../chrome/TopClusters'
 import { RenameField } from '../chrome/ViewMenu'
 import { StartProgress } from '../firstRun/start'
-import { jump, placeAt } from '../places/places'
+import { jump } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { useEditSteps } from '../registry'
 import { holds, useStore, type Store } from '../store'
@@ -60,6 +60,7 @@ import {
   DraftGo,
   draftBlocker,
   draftText,
+  engineWay,
   Failed,
   LacksMenu,
   LikeButton,
@@ -965,7 +966,7 @@ export function DraftCard({
     else if (blocked.fix === 'choose') choosing[1](true)
     else if (blocked.fix === 'swap' || starts) setMenu(true)
     // A workflow that waits for its server's owner has nothing for the person to do.
-    else if (blocked.fix !== 'wait') jump(store, placeAt('engine', blocked.plugin))
+    else if (blocked.fix !== 'wait') jump(store, engineWay(blocked))
   }
   useEffect(() => {
     if (!runKey) return
