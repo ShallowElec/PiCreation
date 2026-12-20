@@ -219,9 +219,9 @@ export class Dispatcher {
     const written = caller.turn === undefined ? 0 : session.bus.turnChanges(caller.turn).length
     const { spent, ...result } = await def.run(args, ctx)
     // The receipt names the cards a call changed, as the one 添加图片 made rather than the one it went beside; a call
-    // that changed none, such as one that starts a run, names those it was pointed at.
+    // that changed none, such as one that starts a run, names those it was pointed at, unless it only looked at them.
     const changed = caller.turn === undefined ? [] : cardsOf(session.bus.turnChanges(caller.turn).slice(written))
-    const named = changed.length ? changed : targets
+    const named = changed.length || def.effect === 'read' ? changed : targets
     // Every call goes in the turn's receipt, with what it spent itself; what its runs spend is in their own entries.
     session.ledger
       .add({

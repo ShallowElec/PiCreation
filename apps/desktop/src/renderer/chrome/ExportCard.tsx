@@ -750,6 +750,23 @@ function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[
   const picked = picks.length > 0
   const [warned, setWarned] = useState(false)
   const liked = likedPicks(store.state.doc)
+  // What can be sent instead of a link only this computer opens: a contact sheet of several pictures, or the liked ones.
+  const ways = [
+    ...(picks.length > 1
+      ? [
+          <button key="sheet" className="link" onClick={() => onTurn({ kind: 'sheet', picks, liked: false })}>
+            拼图
+          </button>,
+        ]
+      : []),
+    ...(liked.length > 0
+      ? [
+          <button key="liked" className="link" onClick={() => onTurn({ kind: 'export', picks: liked, liked: true })}>
+            导出喜欢的图片
+          </button>,
+        ]
+      : []),
+  ]
 
   const create = async () => {
     setBusy(true)
@@ -804,19 +821,8 @@ function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[
       </div>
       {warned && (
         <div className="deliver-done deliver-warn" role="status">
-          <span>这个链接只能在这台电脑上打开，发给别人请改用</span>
-          <span className="links">
-            {picks.length > 1 && (
-              <button className="link" onClick={() => onTurn({ kind: 'sheet', picks, liked: false })}>
-                拼图
-              </button>
-            )}
-            {liked.length > 0 && (
-              <button className="link" onClick={() => onTurn({ kind: 'export', picks: liked, liked: true })}>
-                导出喜欢的图片
-              </button>
-            )}
-          </span>
+          <span>{ways.length ? '这个链接只能在这台电脑上打开，发给别人请改用' : '这个链接只能在这台电脑上打开。'}</span>
+          {ways.length > 0 && <span className="links">{ways}</span>}
         </div>
       )}
       {owner === undefined && <ShareLinks origin={lan.origin} copy={(address) => void copyOut(address)} />}

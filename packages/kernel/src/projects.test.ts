@@ -233,10 +233,13 @@ it('moves projects into another folder, under a free name where theirs is taken,
   expect([await readdir(folder), (await library.list(OWNER)).map((p) => p.dir)]).toEqual([[], [join(into, 'A')]])
 })
 
-it('leaves the open project where it is when moving projects into another folder', async () => {
-  open = await project(join(folder, 'A'))
-  expect(await library.relocate([open], join(root, 'bigger'), OWNER)).toEqual([])
-  expect(await readdir(open)).toContain('project.json')
+it.each([
+  ['the open one', async () => (open = await project(join(folder, 'A')))],
+  ['one no longer there', () => Promise.resolve(join(folder, 'Gone'))],
+])('moves the other projects into another folder and leaves %s out', async (_, made) => {
+  const left = await made()
+  const b = await project(join(folder, 'B'))
+  expect(await library.relocate([left, b], join(root, 'bigger'), OWNER)).toEqual([{ from: b, to: join(root, 'bigger', 'B') }])
 })
 
 it('counts the videos among a project’s pictures, which the library counts apart', async () => {

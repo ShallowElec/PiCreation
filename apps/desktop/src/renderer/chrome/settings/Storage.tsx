@@ -35,9 +35,13 @@ export function Storage({ store }: { store: Store }) {
     const dirs = before.filter((p) => !p.elsewhere && !p.open && !p.missing).map((p) => p.dir)
     setLeft(dirs.length ? { from: app.projects, to: dir, dirs } : null)
   }
-  const bring = async ({ from, to, dirs }: Left) => {
-    await act.bringProjects(dirs, from, to)
+  // The row goes at once, so a second press moves nothing twice; it comes back to try again when moving failed.
+  const bring = (moving: Left) => {
     setLeft(null)
+    act.bringProjects(moving.dirs, moving.from, moving.to).catch((error: unknown) => {
+      setLeft(moving)
+      act.failed(error)
+    })
   }
   return (
     <Group title="数据位置">
@@ -57,7 +61,7 @@ export function Storage({ store }: { store: Store }) {
           note={`原来的文件夹里还有 ${left.dirs.length} 个项目。`}
           detail={<span className="path">{shownPath(left.from, root)}</span>}
         >
-          <button className="link" onClick={() => void bring(left).catch(act.failed)}>
+          <button className="link" onClick={() => bring(left)}>
             移过来
           </button>
         </Row>

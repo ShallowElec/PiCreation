@@ -348,6 +348,22 @@ describe('Dispatcher', () => {
     expect(session.ledger.turn('t1').entries.at(-1)).toMatchObject({ title: '添加', targets: [made] })
   })
 
+  it('names no card in the ledger for a call that only looked at one', async () => {
+    const { call, registry } = await setup()
+    registry.register({
+      name: 'glance',
+      title: '查看',
+      description: 'Looks at a picture.',
+      effect: 'read',
+      input: z.object({ items: z.array(handle('p')).min(1) }),
+      source: 'builtin',
+      targets: ({ items }) => items,
+      run: () => Promise.resolve({ text: 'seen' }),
+    })
+    await call('glance', { items: ['p1'] })
+    expect(session.ledger.turn('t1').entries.at(-1)).not.toHaveProperty('targets')
+  })
+
   it('records what a tool spent outside any run in its ledger entry and keeps it out of the result', async () => {
     const { call, registry } = await setup()
     registry.register({

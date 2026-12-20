@@ -72,6 +72,19 @@ async function holdsProject(dir: string): Promise<void> {
   })
 }
 
+/** Whether the project at `dir` stays where it is when projects move: it is no longer there, or another kernel has it open. */
+async function stays(dir: string): Promise<boolean> {
+  return holdsProject(dir)
+    .then(() => refuseInUse(dir))
+    .then(
+      () => false,
+      (error: unknown) => {
+        if (error instanceof KernelError && (error.code === 'not-found' || error.code === 'refused')) return true
+        throw error
+      },
+    )
+}
+
 /** The pictures of a project file in the current format: how many, the box around them and the miniature. */
 function miniature(file: RawProject): Pick<Contents, 'pictures' | 'videos' | 'bounds' | 'layout'> {
   const document = file['document']
@@ -302,8 +315,8 @@ export class Projects {
 
   /**
    * Moves the projects in `dirs` into `into`, each under its own folder name or one free there, and answers where each
-   * went; the person's recent projects follow them. The open project, one another kernel has open and one already there
-   * stay where they are and are left out of the answer. Across disks a folder is copied and then deleted. Not on a
+   * went; the person's recent projects follow them. The open project, one another kernel has open, one already there and
+   * one no longer where it was are left out of the answer. Across disks a folder is copied and then deleted. Not on a
    * server, whose gateway knows each person's projects by their folders.
    */
   async relocate(dirs: readonly string[], into: string, account: string): Promise<MovedProject[]> {
@@ -313,31 +326,28 @@ export class Projects {
     try {
       for (const dir of dirs) {
         const from = resolve(dir)
-        if (this.isOpen(from) || dirname(from) === folder) continue
-        await holdsProject(from)
-        const held = await refuseInUse(from).then(
-          () => false,
-          (error: unknown) => {
-            if (error instanceof KernelError && error.code === 'refused') return true
-            throw error
-          },
-        )
-        if (held) continue
+        if (this.isOpen(from) || dirname(from) === folder || (await stays(from))) continue
         await mkdir(folder, { recursive: true })
         const to = join(folder, await this.#o.workspace.freeName(basename(from), folder))
-        await rename(from, to).catch(async (error: unknown) => {
-          // Another disk: rename cannot move across one, so the folder is copied, its files' times kept, then deleted.
-          // A copy that fails partway is taken away again, leaving the project whole where it was.
-          if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+        // Another disk: rename cannot move across one, so the folder is copied, its files' times kept, then deleted.
+        const across = await rename(from, to).then(
+          () => false,
+          (error: unknown) => {
+            if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+            return true
+          },
+        )
+        // A copy that fails partway is taken away again, leaving the project whole where it was.
+        if (across)
           await cp(from, to, { recursive: true, preserveTimestamps: true, errorOnExist: true, force: false }).catch(
             async (copying: unknown) => {
               await rm(to, { recursive: true, force: true })
               throw copying
             },
           )
-          await rm(from, { recursive: true, force: true })
-        })
+        // Once the copy is whole the project is where it went, though deleting the one it came from then fails.
         moved.push({ from, to })
+        if (across) await rm(from, { recursive: true, force: true })
       }
     } finally {
       // What did move is found where it went, though a later one failed.
