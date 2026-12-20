@@ -1,6 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { OWNER } from './auth'
 import { bringsSource, changesSource } from './carried'
 import { gpuRunner } from './gpu/fixes'
@@ -23,8 +23,8 @@ import { newPictureRecipe } from './shared/standing'
 export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Promise<Session>> {
   const { dataDir, version, logs, persons } = parts
   const project = await Project.open(dir, name, version, (message) => logs.add('kernel', 'warn', message))
-  const keptFile = join(dataDir, 'runs', `${createHash('sha256').update(dir).digest('hex').slice(0, 16)}.json`)
-  await mkdir(join(dataDir, 'runs'), { recursive: true })
+  const keptFile = KeptRuns.fileOf(dataDir, dir)
+  await mkdir(dirname(keptFile), { recursive: true })
   const kept = await KeptRuns.open(keptFile, (error) =>
     logs.add('kernel', 'warn', `gave up the runs kept for ${dir}: ${error instanceof Error ? error.message : String(error)}`),
   )

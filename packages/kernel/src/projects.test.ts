@@ -62,6 +62,7 @@ beforeEach(async () => {
       open = null
       return Promise.resolve()
     },
+    moved: () => Promise.resolve(),
     warn: (message) => warn(message),
   })
 })

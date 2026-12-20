@@ -123,6 +123,11 @@ export interface ProjectsOptions {
   open(): string | null
   /** Closes the open project after its last save, so nothing saves it again; nothing is open afterwards. */
   close(): Promise<void>
+  /**
+   * Hears that `relocate` moved the project in `from` whole to `to`, before the one it came from is deleted: what is
+   * kept about a project by its folder outside it, such as its share links, goes with it.
+   */
+  moved(from: string, to: string): Promise<void>
   warn(message: string): void
 }
 
@@ -334,9 +339,9 @@ export class Projects {
 
   /**
    * Moves the projects in `dirs` into `into`, each under its own folder name or one free there, and answers where each
-   * went; the person's recent projects follow them. The open project, one another kernel has open, one already there and
-   * one no longer where it was are left out of the answer. Across disks a folder is copied and then deleted. Not on a
-   * server, whose gateway knows each person's projects by their folders.
+   * went; the person's recent projects follow them, and `moved` hears of each. The open project, one another kernel has
+   * open, one already there and one no longer where it was are left out of the answer. Across disks a folder is copied
+   * and then deleted. Not on a server, whose gateway knows each person's projects by their folders.
    */
   async relocate(dirs: readonly string[], into: string, account: string): Promise<MovedProject[]> {
     if (this.#o.gateway) throw new KernelError('unavailable', '服务器上的项目不能一起移动')
@@ -359,6 +364,7 @@ export class Projects {
         if (across) await copyAcross(from, to)
         // Once the copy is whole the project is where it went, though deleting the one it came from then fails.
         moved.push({ from, to })
+        await this.#o.moved(from, to)
         if (across) await rm(from, { recursive: true, force: true })
       }
     } finally {

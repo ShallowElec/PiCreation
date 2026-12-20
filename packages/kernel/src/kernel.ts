@@ -31,6 +31,7 @@ import { GpuArbiter } from './gpu/arbiter'
 import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
+import { KeptRuns } from './keptRuns'
 import { KeptSources } from './keptSources'
 import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
@@ -1191,6 +1192,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const closing = session
       session = null
       await closing?.close()
+    },
+    async moved(from, to) {
+      await shares.move(from, to)
+      await KeptRuns.move(dataDir, from, to)
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })

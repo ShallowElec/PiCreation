@@ -195,3 +195,15 @@ describe('share links on the local network', () => {
     expect((await request()).status).toBe(404)
   })
 })
+
+describe('share links of a project moved to another folder', () => {
+  it('keep showing its pictures, from there, and its share card lists them', async () => {
+    const before = (await kernel.session()).project.dir
+    await kernel.newProject()
+    const [moved] = await kernel.relocateProjects([before], join(dir, 'bigger'))
+    const full = await fetch(at('/p/0'))
+    const width = full.ok ? (await sharp(Buffer.from(await full.arrayBuffer())).metadata()).width : full.status
+    await kernel.openProject(moved?.to ?? '')
+    expect([width, (await kernel.listShares()).map((s) => s.id)]).toEqual([40, [share.id]])
+  })
+})

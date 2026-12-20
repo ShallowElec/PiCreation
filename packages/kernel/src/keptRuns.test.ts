@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -31,5 +31,23 @@ describe('KeptRuns.open', () => {
     const damaged: unknown[] = []
     const kept = await KeptRuns.open(file, (error) => damaged.push(error))
     expect([kept.list(), damaged.length]).toEqual([[run], 1])
+  })
+})
+
+describe('KeptRuns.move', () => {
+  it('gives a project that moved the runs and failures kept for it where it was', async () => {
+    const damaged = (error: unknown) => {
+      throw error
+    }
+    const run = { job: { node: 'a', recipe, inputs: [] }, results: [], index: 0 }
+    const failure = { node: 'b', kind: 'generate' as const, message: '显存不足' }
+    await mkdir(join(dir, 'runs'))
+    const kept = await KeptRuns.open(KeptRuns.fileOf(dir, '/old/海报'), damaged)
+    await kept.set(run)
+    await kept.fail([failure])
+    await KeptRuns.move(dir, '/old/海报', '/big/海报')
+    const moved = await KeptRuns.open(KeptRuns.fileOf(dir, '/big/海报'), damaged)
+    const left = await KeptRuns.open(KeptRuns.fileOf(dir, '/old/海报'), damaged)
+    expect([moved.list(), moved.failures(), left.list(), left.failures()]).toEqual([[run], [failure], [], []])
   })
 })
