@@ -311,7 +311,7 @@ export function takesOf(graph: Graph, marks?: Marks): ModelSetting[] {
 }
 
 /** A model file's name as people name the model: without its folder and extension. */
-const stem = (file: string) => file.replace(/^.*[\\/]/, '').replace(/\.(safetensors|sft|ckpt|pt|pth|gguf|bin)$/i, '')
+export const stem = (file: string) => file.replace(/^.*[\\/]/, '').replace(/\.(safetensors|sft|ckpt|pt|pth|gguf|bin)$/i, '')
 
 /**
  * What `graph` runs with that no request sets: the checkpoint or diffusion model its first sampler's model comes from,

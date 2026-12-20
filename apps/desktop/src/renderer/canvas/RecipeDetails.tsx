@@ -86,10 +86,11 @@ function LackedRow({ store, id, part }: { store: Store; id: string; part: ModelR
 
 /**
  * The settings of picture `id`'s own parts of the recipe, by index (1 sampling, 2 LoRA, 4 inputs; 0, the picture
- * itself, and 3, the model, whose chips are its card's, have none), and its VAE field, which the inspector's 模型
- * section holds; each with only the fields the model takes (`takes`); null for a picture without a recipe.
+ * itself, and 3, the model, whose chips are its card's, have none), and its VAE field, which the inspector holds; each
+ * with only the fields the model takes (`takes`); null for a picture without a recipe. `lackedVae`: the field is the
+ * row of a VAE the recipe names that no file here answers to, which the inspector keeps in sight.
  */
-export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]; vae: ReactNode } | null {
+export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]; vae: ReactNode; lackedVae: boolean } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
@@ -297,7 +298,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       })}
     </>,
   ]
-  return { bodies, vae }
+  return { bodies, vae, lackedVae: lackedVae !== undefined }
 }
 
 /** The chip of a choice made for another base model than the recipe's model, once 显示全部 lists it: which one. */

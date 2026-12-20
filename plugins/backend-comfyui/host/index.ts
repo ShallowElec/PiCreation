@@ -42,7 +42,7 @@ import type {
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
 import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
-import { carried, Dropped, rough, type Stored } from './importer.ts'
+import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
 import { marksOf, picturesLacking, type Marks } from './marks.ts'
 import type { Nodes } from './nodes.ts'
@@ -249,6 +249,8 @@ export class ComfyBackend implements Backend {
   #base = DEFAULT_URL
   /** Bumped by every refresh, so a slower earlier one does not overwrite a later one. */
   #refreshes = 0
+  /** The newest refresh, which every one it replaced settles with. */
+  #newest: Promise<void> = Promise.resolve()
   /** Runs under way, so the plugin's own ComfyUI is never restarted under one. */
   #runs = 0
   /** The ComfyUI the last run used, which holds the models it loaded until asked to free them. */
@@ -392,9 +394,17 @@ export class ComfyBackend implements Backend {
     return managed ? { url: managed, managed: true } : { url: DEFAULT_URL, managed: false }
   }
 
-  /** Asks ComfyUI what it offers and reads the workflow folders again; tells listeners when that changed. */
-  async refresh(): Promise<void> {
-    const refresh = ++this.#refreshes
+  /**
+   * Asks ComfyUI what it offers and reads the workflow folders again; tells listeners when that changed. One that a newer
+   * refresh replaced settles once that one has applied what it read, so whoever waits on it, as a save of the address
+   * does, finds the catalog of the address saved last.
+   */
+  refresh(): Promise<void> {
+    this.#newest = this.#refresh(++this.#refreshes)
+    return this.#newest
+  }
+
+  async #refresh(refresh: number): Promise<void> {
     const saved = this.#host.credentials.get('url')
     let comfy = this.#comfy(saved || DEFAULT_URL)
     let offers: Offers | null = null
@@ -450,7 +460,7 @@ export class ComfyBackend implements Backend {
       const classes = [...new Set([...loaded.map((f) => f.loader), ...chosen.map((f) => f.type)])]
       loaders = (await comfy.objectInfo(AbortSignal.timeout(LIST_TIMEOUT_MS), classes).catch(failed)) ?? {}
     }
-    if (refresh !== this.#refreshes) return
+    if (refresh !== this.#refreshes) return this.#newest
     this.#update(() => {
       this.#base = comfy.base
       this.#offers = offers
@@ -896,8 +906,8 @@ export class ComfyBackend implements Backend {
    * answers, so a card made from it is not shown lacking its model meanwhile, without waiting on ComfyUI, which may still
    * be starting. Its values are read at its marked inputs from the graph that made the picture it came in, else from it as
    * converted; one that cannot be converted yet, as ComfyUI is not reached or lacks its nodes, is read at its core nodes.
-   * It names no models in `refs`: a workflow brings its own, and the app would offer to remove them from the card as if
-   * they were the card's. Nothing it lacks is installed or downloaded from here.
+   * `refs` name the checkpoint and LoRAs it runs with (`refsIn`), which a picture goes by where no ComfyUI lists its
+   * workflow; a card on the workflow takes none of them. Nothing it lacks is installed or downloaded from here.
    */
   async importWorkflow(file: string, mime: string): Promise<{ settings: ImportedSettings; refs: ModelRef[] } | null> {
     const found = await carried(file, mime)
@@ -919,7 +929,7 @@ export class ComfyBackend implements Backend {
     // Marks name the inputs of the workflow as converted, which a rough reading has not.
     const { fields, ...values } = valuesIn(graph, exact && workflow?.marks)
     const plugins = fields && Object.keys(fields).length ? { plugins: fields } : {}
-    return { settings: { prompt: '', ...values, model: { backend: this.id, id, name: kept.name }, ...plugins }, refs: [] }
+    return { settings: { prompt: '', ...values, model: { backend: this.id, id, name: kept.name }, ...plugins }, refs: refsIn(graph) }
   }
 
   /**

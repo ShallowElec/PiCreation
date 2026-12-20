@@ -17,6 +17,7 @@ type Handler = (received: Received) => unknown
 let server: Server | undefined
 afterEach(async () => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   server?.closeAllConnections()
   await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
 })
@@ -151,6 +152,38 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     } as unknown as PluginContext)
     await changed()
     expect(registered?.catalog().ready).toBe(true)
+  })
+
+  it('settles a refresh a newer one replaced once that one has applied, so whoever waits on it finds the address saved last', async () => {
+    const lists = (model: (typeof MODELS)[number]): Record<string, unknown> => ({
+      '/sdapi/v1/sd-models': [model],
+      '/sdapi/v1/samplers': SAMPLERS,
+      '/sdapi/v1/schedulers': SCHEDULERS,
+    })
+    const answers: Record<string, Record<string, unknown>> = {
+      [`Basic ${btoa('old:1')}`]: lists(MODELS[0]!),
+      [`Basic ${btoa('new:2')}`]: lists(MODELS[1]!),
+    }
+    // The WebUI answers the first refresh at once, and the second only once let through.
+    const held: (() => void)[] = []
+    vi.stubGlobal('fetch', (url: string, init: { headers: Record<string, string> }) => {
+      const auth = init.headers['authorization']!
+      const response = { ok: true, status: 200, json: async () => answers[auth]![new URL(url).pathname] }
+      if (auth === `Basic ${btoa('old:1')}`) return Promise.resolve(response)
+      return new Promise((resolve) => held.push(() => resolve(response)))
+    })
+    const values: Record<string, string> = { url: 'http://webui.test', auth: 'old:1' }
+    const backend = new WebUiBackend(credentials(values))
+    const first = backend.refresh()
+    values.auth = 'new:2'
+    const second = backend.refresh()
+    let shown: string[] | undefined
+    void first.then(() => (shown = backend.catalog().models.map((m) => m.id)))
+    // By the next turn the first has read all it asked for.
+    await new Promise(setImmediate)
+    for (const release of held) release()
+    await Promise.all([first, second])
+    expect(shown).toEqual(['dreamshaper_8'])
   })
 
   it('makes a picture on the chosen checkpoint with the sampler the app names, and passes on progress and the preview', async () => {

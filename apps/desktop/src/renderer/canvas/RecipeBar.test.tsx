@@ -596,6 +596,65 @@ it('a picture kept from a new picture waiting on a start shows that start come i
   expect(page.text()).toContain('下载中')
 })
 
+/** Picture `n` waiting on a start (`AwaitedStart`) on `store`, its card on the page, with its states' dots and tips. */
+async function startCard(store: Store, start: Omit<State['awaitingStart'] & object, 'ask' | 'picture'>) {
+  const recipe = { ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, reported(false)), prompt: '雾中灯塔' }
+  const params = { name: '雾中灯塔', recipe, results: [], current: 0, size: 260 }
+  store.set({
+    doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    awaitingStart: { ask: 1, picture: 'n', ...start },
+  })
+  const page = pictureCard(store)
+  await page.settle()
+  const spans = page.tagged('span')
+  return {
+    text: page.text(),
+    tones: spans.flatMap((a) => /^ui-dot ui-(\w+)$/.exec(a.class ?? '')?.slice(1) ?? []),
+    tips: spans.flatMap((a) => (a.class?.includes('ui-status') && a['data-tip']) || []),
+  }
+}
+
+it('a start whose download was cancelled in 下载 says 已取消 in the neutral tone 下载 gives it', async () => {
+  const store = firstRun()
+  const cancelled = { id: 'd', name: 'SDXL Turbo', state: 'cancelled', parts: [], bytes: 0, starter: 'diffusers/sdxl-turbo' }
+  store.set({ backend: reported(false), downloads: { ...store.state.downloads, downloads: [cancelled] } as State['downloads'] })
+  const { text, tones } = await startCard(store, { call: 'taken', plan: 'diffusers/sdxl-turbo' })
+  expect({ said: text.includes('已取消'), tones }).toEqual({ said: true, tones: ['neutral'] })
+})
+
+/** `local` with its recommended engine and model installed and no model it runs, as `problem`, if it tells one, says why. */
+const installed = (problem: string | undefined) => {
+  const items = [
+    { id: 'engine', kind: 'engine', name: '引擎', state: 'installed', recommended: true },
+    { id: 'model', kind: 'model', name: 'SD 1.5', state: 'installed', recommended: true },
+  ]
+  const info = reported(false)
+  return { ...info, backends: [{ ...info.backends[0], problem, library: { items } }, info.backends[1]] } as unknown as BackendInfo
+}
+
+it.each<[string, string | undefined, State['components'], string, string[]]>([
+  [
+    'failed to start says 安装失败, with why as its tip',
+    '引擎无法启动：缺少 libvulkan.so.1',
+    [],
+    '安装失败',
+    ['安装失败：引擎无法启动，缺少 libvulkan.so.1'],
+  ],
+  [
+    'fetches a runtime it needs says 安装中, though it tells that as its problem',
+    '正在下载 CUDA 运行库：进度见「引擎与平台」',
+    [{ id: 'cuda-12', owner: 'p', name: 'CUDA 12', purpose: '', state: 'downloading' }] as unknown as State['components'],
+    '安装中',
+    [],
+  ],
+  ['identifies the model that came, telling no problem, says 安装中', undefined, [], '安装中', []],
+])('a start with nothing left to come whose engine %s', async (_, problem, components, word, tips) => {
+  const store = firstRun()
+  store.set({ backend: installed(problem), components })
+  const shown = await startCard(store, { call: 'taken', backend: 'local' })
+  expect({ said: shown.text.includes(word), tips: shown.tips }).toEqual({ said: true, tips })
+})
+
 /** The ways a model nothing here offers once had, none of which it has now. */
 const GONE = ['下载', '请求下载', '使用本机文件', '在模型库查找']
 

@@ -59,7 +59,8 @@ export interface ImportedSettings {
   scheduler?: string
   /**
    * The model it was made with as a backend lists it, such as a workflow the importer's own plugin keeps: the recipe's
-   * model, from a picture as from the workflow file itself, shown as lacking until that backend lists it, by `name`
+   * model when that backend lists it now. Else, for a picture, the model goes by `refs` as another tool's does; a file
+   * without one, such as the workflow itself, keeps it, shown as lacking until that backend lists it, by `name`
    * meanwhile, as its id means nothing to a person. Reading the same file again names the same model: the app has the
    * importer read a project's file again where that backend does not list the model, as on another computer.
    */

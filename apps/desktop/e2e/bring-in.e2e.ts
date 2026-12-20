@@ -166,23 +166,41 @@ test('the run button of a picture that lacks its model opens what it lacks, and 
   }
 })
 
+/** Drops the stand-in engine's workflow file 雨夜.json onto the canvas, which sets its 风格 to 油画. */
+async function dropWorkflow(window: Page) {
+  await window.locator('.canvas').waitFor()
+  const workflow = JSON.stringify({ kind: 'fake-workflow', prompt: '雨夜的灯塔', fields: { style: 'oil' } })
+  const dataTransfer = await window.evaluateHandle((text) => {
+    const data = new DataTransfer()
+    data.items.add(new File([text], '雨夜.json', { type: 'application/json' }))
+    return data
+  }, workflow)
+  const at = { clientX: 480, clientY: 320 }
+  await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
+  await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
+}
+
 test('a workflow file dropped onto the canvas becomes a card on its model, with the values the file sets', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    const workflow = JSON.stringify({ kind: 'fake-workflow', prompt: '雨夜的灯塔', fields: { style: 'oil' } })
-    const dataTransfer = await window.evaluateHandle((text) => {
-      const data = new DataTransfer()
-      data.items.add(new File([text], '雨夜.json', { type: 'application/json' }))
-      return data
-    }, workflow)
-    const at = { clientX: 480, clientY: 320 }
-    await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
-    await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
+    await dropWorkflow(window)
     const panel = window.getByRole('complementary', { name: '参数面板' })
     const section = panel.locator('.inspector-section', { has: window.locator('.inspector-section-name', { hasText: '演示工作流' }) })
     await expect(section.getByRole('radio', { name: '油画' })).toHaveAttribute('aria-checked', 'true')
+  } finally {
+    await app.close()
+  }
+})
+
+test('the card of a dropped workflow offers 在 演示引擎 中打开 in its toolbar’s ⋯, as the engine opens that workflow', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await dropWorkflow(window)
+    await expect(window.getByRole('complementary', { name: '参数面板' })).toBeVisible()
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await expect(window.getByRole('menuitem', { name: '在 演示引擎 中打开' })).toBeVisible()
   } finally {
     await app.close()
   }

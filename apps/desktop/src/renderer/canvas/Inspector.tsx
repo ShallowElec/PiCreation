@@ -377,6 +377,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
           lastSeed={p.results[p.current]?.made?.seed}
           bodies={own.bodies}
           vae={own.vae}
+          lackedVae={own.lackedVae}
           others={others}
           setOthers={(also) => setPicks(id, also)}
           choosing={choosing}
@@ -446,9 +447,9 @@ function Fixed({ fixed }: { fixed: NonNullable<ModelChoice['fixed']> }) {
  * maps, and says what it keeps in 模型设置 instead (Fixed). 高级 holds the sampler's settings, the seed and the VAE, which
  * a first picture needs none of: it starts folded, and stays as the person last left it, wherever they sign in
  * (`Preferences.advanced`); a model that takes none of them has no 高级, and a VAE the recipe names that no file here
- * answers to stays in sight in 模型设置, as what the picture lacks. `bodies`
- * are its detail cards' settings by layer (useDetailBodies); `go` runs it, as Enter in its description does, on a page
- * that may run.
+ * answers to stays in sight in 模型设置, as what the picture lacks. `bodies`, `vae` and `lackedVae` are its detail cards'
+ * settings by layer, its VAE field and whether that field is such a VAE (useDetailBodies); `go` runs it, as Enter in its
+ * description does, on a page that may run.
  */
 function RecipeSections({
   store,
@@ -457,6 +458,7 @@ function RecipeSections({
   lastSeed,
   bodies,
   vae,
+  lackedVae,
   others,
   setOthers,
   choosing,
@@ -471,6 +473,7 @@ function RecipeSections({
   lastSeed: number | undefined
   bodies: ReactNode[]
   vae: ReactNode
+  lackedVae: boolean
   others: ModelPick[]
   setOthers(others: ModelPick[]): void
   choosing: readonly [boolean, (open: boolean) => void]
@@ -512,7 +515,6 @@ function RecipeSections({
   }, [swept])
   const prompted = wordsTaken(doc, id, recipe, backend)
   const lackedLoras = recipe.refs.some((r) => r.kind === 'lora')
-  const lackedVae = recipe.refs.some((r) => r.kind === 'vae')
   const advanced = useStore(store, (s) => s.preferences.advanced)
   return (
     <>

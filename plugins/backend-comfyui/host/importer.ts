@@ -9,9 +9,10 @@ import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
+import type { ModelRef } from '@picreation/plugin-api'
 import { isEditor, isRecord, linksOf, originOf, SUBGRAPH_INPUTS, type Editor, type EditorNode } from './editor.ts'
 import { nodeAt } from './marks.ts'
-import { capabilitiesOf, fill, isGraph, isLink, type Asked, type Graph, type Uploaded } from './workflows.ts'
+import { capabilitiesOf, fill, isGraph, isLink, stem, type Asked, type Graph, type Uploaded } from './workflows.ts'
 
 /**
  * A workflow a file carries: its text as kept, and what it parses to; and, from a picture that holds the workflow beside
@@ -208,9 +209,10 @@ export class Dropped {
     return {
       sha,
       path: join(this.dir, `${sha}.json`),
-      // One that came without a name of its own, as in a picture, goes by the start of its hash.
+      // One that came without a name of its own, as in a picture, goes by the start of its hash alone: wherever its kind
+      // matters, the app and this plugin say 工作流「…」 around the name, which would then say it twice.
       name: await readFile(join(this.dir, `${sha}.name`), 'utf8').catch((error: unknown) => {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return `工作流 ${sha.slice(0, 8)}`
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return sha.slice(0, 8)
         throw error
       }),
     }
@@ -222,6 +224,28 @@ export class Dropped {
     await rm(join(this.dir, `${sha}.json`), { force: true })
     await rm(join(this.dir, `${sha}.name`), { force: true })
   }
+}
+
+/**
+ * The models `graph` runs with, as another tool's picture names them: the checkpoint or diffusion model its first sampler's
+ * model comes from, and the LoRA loaders on the way, nearest the checkpoint first. The app finds them in its library
+ * when no ComfyUI lists the workflow of a picture.
+ */
+export function refsIn(graph: Graph): ModelRef[] {
+  const sampler = Object.values(graph).find((n) => isLink(n.inputs['positive']) && isLink(n.inputs['negative']))
+  const refs: ModelRef[] = []
+  const seen = new Set<string>()
+  for (let link = sampler?.inputs['model']; isLink(link) && !seen.has(link[0]); link = graph[link[0]]?.inputs['model']) {
+    seen.add(link[0])
+    const { class_type: type, inputs } = graph[link[0]] ?? { class_type: '', inputs: {} }
+    const model = inputs['ckpt_name'] ?? inputs['unet_name']
+    if (typeof model === 'string') return [{ kind: 'model', name: stem(model) }, ...refs]
+    const lora = inputs['lora_name']
+    const strength = inputs['strength_model']
+    if (type.startsWith('LoraLoader') && typeof lora === 'string')
+      refs.unshift({ kind: 'lora', name: stem(lora), strength: typeof strength === 'number' ? strength : 1 })
+  }
+  return refs
 }
 
 /**

@@ -285,7 +285,7 @@ async function workflowMenu(b: Partial<BackendSummary>, { server = false, envs =
   const comfy = { id: 'comfyui', name: 'ComfyUI', plugin: 'picreation.comfyui', ready: true, offers, edits: true }
   const engine = { name: 'ComfyUI', version: '0.45.0', page: 'http://127.0.0.1:8188/' }
   const info = { models: listed ? [model] : [], backends: [{ ...comfy, engine, ...b }], runsOn: {} }
-  const kept = { kind: 'model', name: model.id, backend: 'comfyui', title: '工作流 1a2b3c4d' }
+  const kept = { kind: 'model', name: model.id, backend: 'comfyui', title: '1a2b3c4d' }
   const recipe = { ...defaultRecipe({ model: '', tier: '', width: 512, height: 384, count: 1 }, info as never, '灯塔'), model: model.id }
   const params = {
     name: '灯塔',

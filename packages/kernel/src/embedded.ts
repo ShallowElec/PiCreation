@@ -4,8 +4,8 @@
  * file (`imageFormats.ts`; the built-in ones are `plugins/formats-basic`);
  * here what they found becomes a recipe. Another tool's settings replace those fields of a recipe the backend would
  * start from: a sampler or scheduler the backend does not offer keeps the backend's, and the models the picture names
- * go into `refs`, for `applyRefs` to put the ones this machine has in place, unless the settings name a model as a
- * backend lists it, such as a workflow the importer's own plugin keeps.
+ * go into `refs`, for `applyRefs` to put the ones this machine has in place, unless the settings name a model a
+ * backend lists, such as a workflow the importer's own plugin keeps, or the file is that model's alone.
  */
 import type { ImportedSettings } from '@picreation/plugin-api'
 import { z } from 'zod'
@@ -92,10 +92,12 @@ export interface Listed {
 /**
  * The recipe an importer's answer gives, read by plugin `plugin` from the file the project keeps as `asset`, built on
  * `base` with what the backends `here` list; null for PiCreation's own recipe that this version cannot read, so the next
- * importer can read the same picture's `parameters` instead. A model the settings name stays the recipe's, from a
- * picture as from a file `alone`, with no picture, named so without its type: while its backend does not list it, what
- * it lacks shows, under the name the importer gives it, else the file's. A recipe that keeps the model names the file as
- * its `source`, which that model can be read from again. What the file sets that the recipe does not take is `unread`.
+ * importer can read the same picture's `parameters` instead. A model the settings name stays the recipe's where its
+ * backend lists it once the importer answered. A picture whose model no backend lists goes by its `refs`, as another
+ * tool's picture does, so its description lands on a model this machine has; a file `alone`, with no picture, named so
+ * without its type, keeps the model all the same, as it is nothing but that model: what it lacks shows, under the name
+ * the importer gives it, else the file's. A recipe that keeps the model names the file as its `source`, which that model
+ * can be read from again. What the file sets that the recipe does not take is `unread`.
  */
 function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
   return (answer: unknown, plugin: string): Omit<FoundRecipe, 'importer'> | null => {
@@ -105,14 +107,17 @@ function fromAnswer(base: Recipe, here: Listed, asset: string, alone?: string) {
       const { model, plugins, sampler, scheduler } = found.settings
       const now = model && here.current(model.id)
       const listed = now !== undefined && here.info.models.some((m) => m.id === now && m.backend === model?.backend) ? now : undefined
-      // The model it names is the one it was made with, so what the refs name for it stands for nothing more.
-      const others = found.refs.filter((r) => r.kind !== 'model')
+      const keeps = model !== undefined && (listed !== undefined || alone !== undefined)
       const title = model?.name ?? found.name ?? alone
-      const kept: RecipeRef | undefined = model && { kind: 'model', name: model.id, backend: model.backend, ...(title ? { title } : {}) }
-      const refs = !kept ? found.refs : listed === undefined ? [kept, ...others] : others
+      const kept: RecipeRef | undefined = keeps
+        ? { kind: 'model', name: model.id, backend: model.backend, ...(title ? { title } : {}) }
+        : undefined
+      // A model kept is the one it was made with, and brings its own checkpoint and LoRAs, so what the refs name stands
+      // for nothing more: the card would offer to take them out as if they were its own.
+      const refs = !kept ? found.refs : listed === undefined ? [kept] : []
       const on = listed === undefined ? base : { ...base, model: listed }
       const made = recipeFromFields(found.settings, refs, on, offersFor(here.info, on.model))
-      const recipe = model ? { ...made, source: { model: model.id, plugin, asset } } : made
+      const recipe = keeps ? { ...made, source: { model: model.id, plugin, asset } } : made
       const unread = [
         ...(found.settings.unread ?? []),
         ...(sampler && made.sampler !== sampler ? [`采样器 ${sampler}`] : []),

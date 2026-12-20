@@ -49,6 +49,8 @@ export interface AwaitedStart {
   plan?: string
   /** The Python environment its engine builds: a build that fails fails the start. */
   env?: { plugin: string; id: string }
+  /** The backend that runs what it starts: once nothing is left to come, an engine there that failed fails the start. */
+  backend?: string
   /**
    * The picture waiting on it: none while that is the new picture being written; once a press away keeps the new
    * picture, the id of the picture it became, or '' while that is being made, when no card shows the start.

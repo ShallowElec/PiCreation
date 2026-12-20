@@ -10,7 +10,9 @@ import {
   promptSource,
   readImage,
   runnableModels,
+  runRecipe,
   takes,
+  type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
 import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
@@ -18,6 +20,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mayContinue } from '../../chrome/queue'
+import { modelName } from '../../labels'
 import { covered } from '../../modal'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -57,6 +60,18 @@ const draftSize = (recipe: act.Draft['recipe']) => ({ w: act.NODE_SIZE, h: (act.
 const draftRect = (d: act.Draft): Rect => {
   const { w, h } = draftSize(d.recipe)
   return { x: d.at.x - w / 2, y: d.at.y - h / 2, w, h }
+}
+
+/**
+ * Says which of `others`, picked in 对比 to make `recipe` with too, takes words while the copy it would get has none,
+ * `copied` being the words it would get, and is true then: the kernel would refuse to run that copy (`runBlocker`), so
+ * nothing is made.
+ */
+function wantsWords(store: Store, recipe: Recipe, others: readonly act.ModelPick[], copied: string): boolean {
+  const { backend, models } = store.state
+  const wanting = copied.trim() ? undefined : others.find((o) => takes(backend, fitChange(recipe, o, backend)).prompt)
+  if (wanting) toast(`「${modelName(backend, models.models, { ...wanting, refs: [] })}」需要提示词：从对比中去掉它再生成`)
+  return wanting !== undefined
 }
 
 interface Drafting {
@@ -106,13 +121,15 @@ export interface DraftState {
   /**
    * Leaves the draft by Escape: one with words typed into it stays as a picture not run, as a press away keeps it, so
    * Escape loses nothing typed, which undo takes away, and nothing is selected after. One without, whose words if any
-   * are a text's, goes with its lines, as Escape always took a draft back.
+   * are a text's, goes with its lines, as Escape always took a draft back. One whose model takes no words, which has no
+   * field to type them into, is left as a press away leaves it, with nothing selected after.
    */
   leaveDraft(): Promise<void>
   /**
    * Starts a new picture at `at`, or the nearest place there clear of the cards on the canvas, with `inputs`, from a
    * fresh recipe unless given one, feeding the picture `feeds` names once made, and selects nothing. Without words of its
-   * own, it takes those of the draft closed last, else `suggested`.
+   * own, one whose model takes words takes those of the draft closed last, else `suggested`; those of the draft closed
+   * last wait for such a draft.
    */
   startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe'], feeds?: act.Draft['feeds'], suggested?: string): void
   /**
@@ -221,9 +238,12 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   )
   const runModels = useCallback((id: string, others: act.ModelPick[]) => withModels(id, others, moves.current), [withModels])
   const start = (id: string) => {
-    const recipe = readImage(store.state.doc.nodes[id])?.recipe
-    const taking = inputEdges(store.state.doc, id).map((e) => e.role)
-    const others = recipe ? othersOf(picks[id], recipe, store.state.backend, taking) : []
+    const { doc, backend } = store.state
+    const recipe = readImage(doc.nodes[id])?.recipe
+    const taking = inputEdges(doc, id).map((e) => e.role)
+    const others = recipe ? othersOf(picks[id], recipe, backend, taking) : []
+    // Each copy gets the picture's words, or its text's, as it gets the picture's lines.
+    if (recipe && wantsWords(store, recipe, others, runRecipe(doc, id, recipe).prompt)) return
     if (others.length) void runModels(id, others)
     else void act.run(store, [id])
   }
@@ -270,9 +290,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (!d) return
       // A text it takes its description from gives the words, as they are now; its own field is not shown.
       const text = d.inputs.find((i) => i.role === PROMPT)?.from
-      const words = text ? act.latestText(store, text) : d.recipe.prompt
-      // A model that takes no prompt runs without one (`wordsTaken`), as a workflow that marks none does.
+      // A model that takes no prompt runs without one (`wordsTaken`), as a workflow that marks none does; words typed
+      // for another model before it was picked keep nothing, as nothing shows them.
       const prompted = text !== undefined || takes(store.state.backend, d.recipe).prompt
+      const words = text ? act.latestText(store, text) : prompted ? d.recipe.prompt : ''
       if (!words.trim()) {
         if (start && prompted) {
           toast(text ? '先在文本里写提示词' : '先输入提示词')
@@ -287,6 +308,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
           return
         }
       }
+      // Each copy for another model picked in 对比 gets the draft's recipe, its words included, and its lines.
+      if (start && wantsWords(store, d.recipe, others, text ? words : d.recipe.prompt)) return
       setDraft(null)
       kept.current = ''
       // Run, it spends the start it waited on; kept as a picture not run, that picture waits on it in its place, shown
@@ -315,8 +338,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       suggested = '',
     ) => {
       select(NOTHING)
-      const words = !recipe.prompt && !inputs.some((i) => i.role === PROMPT) ? kept.current || suggested : ''
-      kept.current = ''
+      // Words go only to a draft that shows them: one whose model takes none would hide them, run with them and be named
+      // after them, and they would not come back to the next draft.
+      const shown = takes(store.state.backend, recipe).prompt
+      const words = shown && !recipe.prompt && !inputs.some((i) => i.role === PROMPT) ? kept.current || suggested : ''
+      if (shown) kept.current = ''
       const own = words ? { ...recipe, prompt: words } : recipe
       setDraft({ at: clearSpot(at, draftSize(own), act.allRects(store)), recipe: own, inputs, ...(feeds && { feeds }) })
     },
@@ -384,8 +410,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       // Sends what is still being typed into the draft, which is what decides whether it stays.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       const d = draftRef.current
-      const typed = !!d?.recipe.prompt.trim() && !d.inputs.some((i) => i.role === PROMPT)
-      if (!typed) {
+      if (!d) return
+      // Words typed for another model before one that takes none was picked are not shown, so they keep nothing.
+      const prompted = takes(store.state.backend, d.recipe).prompt
+      const typed = prompted && !!d.recipe.prompt.trim() && !d.inputs.some((i) => i.role === PROMPT)
+      if (prompted && !typed) {
         setDraft(null)
         dropStart()
         return

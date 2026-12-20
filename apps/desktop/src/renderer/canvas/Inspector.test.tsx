@@ -1477,20 +1477,23 @@ it.each([
     { ...offers, vaes: [{ id: 'ft-mse', name: 'vae-ft-mse' }], samplers: ['euler'], schedulers: ['normal'] },
     true,
   ],
-])('the inspector shows the settings a model takes, and 种子 always: %s', async (_, given, taken) => {
-  const info = { ...three, backends: [{ id: 'a', name: '本机', ready: true, offers: given }] } as unknown as BackendInfo
-  const store = storeWith([picture('n1')], [], info)
-  // 高级, which holds them, opened as the person left it.
-  store.set({ preferences: { ...store.state.preferences, advanced: true } })
-  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
-  await page.settle()
-  const text = page.text()
-  expect({ sampler: text.includes('采样器'), vae: text.includes('VAE'), seed: text.includes('种子') }).toEqual({
-    sampler: taken,
-    vae: taken,
-    seed: true,
-  })
-})
+])(
+  'the inspector shows the sampler and the VAE only where the model is offered them, and the seed both take: %s',
+  async (_, given, taken) => {
+    const info = { ...three, backends: [{ id: 'a', name: '本机', ready: true, offers: given }] } as unknown as BackendInfo
+    const store = storeWith([picture('n1')], [], info)
+    // 高级, which holds them, opened as the person left it.
+    store.set({ preferences: { ...store.state.preferences, advanced: true } })
+    const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+    await page.settle()
+    const text = page.text()
+    expect({ sampler: text.includes('采样器'), vae: text.includes('VAE'), seed: text.includes('种子') }).toEqual({
+      sampler: taken,
+      vae: taken,
+      seed: true,
+    })
+  },
+)
 
 it('the 参数网格… command on the one picture selected unfolds 对比与网格 with its grid form open, brought into view', async () => {
   const store = storeWith([picture('n1')])

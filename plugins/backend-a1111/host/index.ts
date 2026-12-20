@@ -118,6 +118,8 @@ export class WebUiBackend implements Backend {
   #base = DEFAULT_URL
   /** Bumped by every refresh, so a slower earlier one does not overwrite a later one. */
   #refreshes = 0
+  /** The newest refresh, which every one it replaced settles with. */
+  #newest: Promise<void> = Promise.resolve()
 
   constructor(credentials: PluginContext['credentials'], options: Options = {}) {
     this.#credentials = credentials
@@ -146,9 +148,17 @@ export class WebUiBackend implements Backend {
     return () => this.#listeners.delete(listener)
   }
 
-  /** Asks the WebUI what it offers now, and tells listeners when that changed. */
-  async refresh(): Promise<void> {
-    const refresh = ++this.#refreshes
+  /**
+   * Asks the WebUI what it offers now, and tells listeners when that changed. One that a newer refresh replaced settles
+   * once that one has applied what it read, so whoever waits on it, as a save of the address does, finds the catalog
+   * of the address saved last.
+   */
+  refresh(): Promise<void> {
+    this.#newest = this.#refresh(++this.#refreshes)
+    return this.#newest
+  }
+
+  async #refresh(refresh: number): Promise<void> {
     const server = serverOf((key) => this.#credentials.get(key))
     const signal = AbortSignal.timeout(LIST_TIMEOUT_MS)
     let listed: Listed | null = null
@@ -177,7 +187,7 @@ export class WebUiBackend implements Backend {
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
     }
-    if (refresh !== this.#refreshes) return
+    if (refresh !== this.#refreshes) return this.#newest
     const before = JSON.stringify(this.catalog())
     this.#base = server.base
     this.#listed = listed

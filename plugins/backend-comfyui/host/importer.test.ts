@@ -165,11 +165,11 @@ describe('a dropped ComfyUI workflow', () => {
         cfg: 7,
         width: 1024,
         height: 1024,
-        model: { backend: 'comfyui', id, name: `工作流 ${id.slice(9, 17)}` },
+        model: { backend: 'comfyui', id, name: id.slice(9, 17) },
       },
-      refs: [],
+      refs: [{ kind: 'model', name: 'sd_xl_base_1.0' }],
     })
-    expect(comfy.catalog().models.find((m) => m.id === id)).toMatchObject({ name: `工作流 ${id.slice(9, 17)}`, note: '工作流' })
+    expect(comfy.catalog().models.find((m) => m.id === id)).toMatchObject({ name: id.slice(9, 17), note: '工作流' })
   })
 
   it('a picture ComfyUI made, dropped while ComfyUI cannot be reached, brings the values it was made with', async () => {
@@ -456,6 +456,14 @@ describe('a dropped ComfyUI workflow', () => {
       state: 'available',
     })
     expect([asked, enqueued, added]).toEqual([[], [], []])
+  })
+
+  it('a picture’s workflow lacking a node pack is named as 工作流 once in what needs the pack', async () => {
+    const comfy = await backend()
+    const file = join(await mkdtemp(join(tmpdir(), 'picreation-import-')), 'picture')
+    await writeFile(file, pngWith({ workflow: JSON.stringify(LACKING) }))
+    const id = (await comfy.importWorkflow(file, 'image/png'))!.settings.model!.id
+    expect(comfy.library!.state().items.find((i) => i.kind === 'node')?.note).toBe(`工作流「${id.slice(9, 17)}」需要`)
   })
 
   it('a workflow ComfyUI cannot convert yet brings the values its core nodes were saved with', async () => {

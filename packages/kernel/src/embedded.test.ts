@@ -68,9 +68,15 @@ describe('a recipe from settings that name a backend’s model', () => {
       readText: <T>(_text: string, _name: string, _mime: string, use: (found: unknown, plugin: string) => T | null) => answer(use),
     }
   }
+  /** The models a workflow runs with, as its importer names them for another tool's picture. */
+  const refs = [
+    { kind: 'model', name: 'flux1-dev' },
+    { kind: 'lora', name: 'ink', strength: 0.7 },
+    { kind: 'vae', name: 'ae' },
+  ]
   /**
    * What plugin `test.flows` reads from a picture: settings on its workflow `workflow:<id>`, named `name`, with the
-   * workflow’s values.
+   * workflow’s values, and the models it runs with as `refs`.
    */
   const read = (id: string, name?: string) =>
     answering({
@@ -80,7 +86,7 @@ describe('a recipe from settings that name a backend’s model', () => {
         model: { backend: 'comfyui', id: `workflow:${id}`, ...(name ? { name } : {}) },
         plugins: { '12.text': '雾' },
       },
-      refs: [{ kind: 'model', name: 'flux1-dev' }],
+      refs,
     })
   const flow = { id: 'workflow:flow', name: 'flow', tiers: ['standard'], backend: 'comfyui', capabilities: [] }
   const picture = `${'a'.repeat(64)}.png`
@@ -92,7 +98,7 @@ describe('a recipe from settings that name a backend’s model', () => {
     current: (id: string) => (id === flow.id ? id : undefined),
   }
 
-  it('an imported picture whose settings name a listed backend model gets that model and its plugin values', async () => {
+  it('an imported picture whose settings name a listed backend model gets that model and its plugin values, and no model its refs name', async () => {
     const found = await embeddedRecipe(read('flow'), 'a.png', 'image/png', picture, base, here)
     expect(found?.recipe).toMatchObject({
       prompt: '灯塔',
@@ -100,32 +106,33 @@ describe('a recipe from settings that name a backend’s model', () => {
       model: flow.id,
       plugins: { 'test.flows': { '12.text': '雾' } },
       refs: [],
+      loras: [],
       source: { model: flow.id, plugin: 'test.flows', asset: picture },
     })
   })
 
+  it('an imported picture whose settings name a model no backend lists goes by the models its refs name', async () => {
+    const found = await embeddedRecipe(read('gone', 'gone'), 'a.png', 'image/png', picture, base, here)
+    expect(found?.recipe).toMatchObject({ prompt: '灯塔', model: 'flux1-dev', refs })
+    expect(found?.recipe.source).toBeUndefined()
+  })
+
   const file = `${'b'.repeat(64)}.json`
   it.each([
-    [
-      'a picture, named as its importer names it',
-      () => embeddedRecipe(read('gone', '工作流 gone'), 'a.png', 'image/png', picture, base, here),
-      '工作流 gone',
-      picture,
-    ],
-    [
-      'a workflow file, named as the file',
-      () => textRecipe(read('gone'), '{}', '雨夜.json', 'application/json', file, base, here),
-      '雨夜',
-      file,
-    ],
-  ])('%s whose settings name a model its backend does not list keeps it, as that backend’s to set up', async (_, find, title, asset) => {
-    expect((await find())?.recipe).toMatchObject({
-      prompt: '灯塔',
-      model: 'workflow:gone',
-      refs: [{ kind: 'model', name: 'workflow:gone', backend: 'comfyui', title }],
-      source: { model: 'workflow:gone', plugin: 'test.flows', asset },
-    })
-  })
+    ['named as its importer names it', 'Lighthouse', 'Lighthouse'],
+    ['named as the file, when its importer names it not', undefined, '雨夜'],
+  ])(
+    'a workflow file whose settings name a model its backend does not list keeps it, %s, as that backend’s to set up',
+    async (_, name, title) => {
+      const found = await textRecipe(read('gone', name), '{}', '雨夜.json', 'application/json', file, base, here)
+      expect(found?.recipe).toMatchObject({
+        prompt: '灯塔',
+        model: 'workflow:gone',
+        refs: [{ kind: 'model', name: 'workflow:gone', backend: 'comfyui', title }],
+        source: { model: 'workflow:gone', plugin: 'test.flows', asset: file },
+      })
+    },
+  )
 
   it('names what the file sets that the recipe does not take: what its importer read into nothing, and a sampler not offered', async () => {
     const found = await embeddedRecipe(
@@ -307,24 +314,28 @@ describe('importing a picture ComfyUI made', () => {
   it.each([
     ['the workflow and the graph it saves', {}],
     ['A1111 parameters beside them, as some ComfyUI nodes write', { parameters: 'a boat\nSteps: 9, Seed: 5' }],
-  ])('a picture with %s is read by the ComfyUI plugin, as a card on its own workflow with its values', async (_, more) => {
-    // The walkthrough's picture: Z-Image Turbo's template, whose subgraph takes the description from outside it.
-    const workflow = ascii(await fixture('image_z_image_turbo'))
-    const made = ascii(await fixture('image_z_image_turbo.api'))
-    const png = await pngWith({ ...more, prompt: made, workflow })
-    const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(png)))
-    expect(info).toMatchObject({
-      importer: 'ComfyUI 工作流',
-      recipe: {
-        prompt: expect.stringMatching(/^Latina female with thick wavy hair/),
-        seed: 0,
-        width: 1024,
-        height: 1024,
-        model: expect.stringMatching(/^workflow:/),
-        refs: [{ kind: 'model', name: expect.stringMatching(/^workflow:/), title: expect.stringMatching(/^工作流 /) }],
-      },
-    })
-  })
+  ])(
+    'a picture with %s is read by the ComfyUI plugin, its values on the model it names, as no ComfyUI here lists its workflow',
+    async (_, more) => {
+      // The walkthrough's picture: Z-Image Turbo's template, whose subgraph takes the description from outside it.
+      const workflow = ascii(await fixture('image_z_image_turbo'))
+      const made = ascii(await fixture('image_z_image_turbo.api'))
+      const png = await pngWith({ ...more, prompt: made, workflow })
+      const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(png)))
+      expect(info).toMatchObject({
+        importer: 'ComfyUI 工作流',
+        recipe: {
+          prompt: expect.stringMatching(/^Latina female with thick wavy hair/),
+          seed: 0,
+          width: 1024,
+          height: 1024,
+          model: 'z_image_turbo_bf16',
+          refs: [{ kind: 'model', name: 'z_image_turbo_bf16' }],
+        },
+      })
+      expect(info.recipe?.source).toBeUndefined()
+    },
+  )
 })
 
 describe('a dropped JSON workflow', () => {

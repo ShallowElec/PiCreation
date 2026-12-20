@@ -508,6 +508,18 @@ export function activate(context) {
     ]).toEqual(['API 密钥', { apiKey: 'sk-bob-0123456789' }, 1])
   })
 
+  it('a credential saved is answered once the plugin’s listener has taken it up, which finishes a turn later', async () => {
+    const source = `export function activate(context) {
+  context.credentials.onChange(() => new Promise((resolve) => setImmediate(() => {
+    context.log('taken up', 'info')
+    resolve()
+  })))
+}`
+    const { plugins, logs } = await start({ keys: source })
+    await plugins.saveCredential('test.keys', 'apiKey', 'sk-0123456789', OWNER)
+    expect(logs.state().entries.some((e) => e.message === 'taken up')).toBe(true)
+  })
+
   it.each([
     ['the last four characters of a long key', 'sk-0123456789abcd', 'abcd'],
     ['nothing of a key so short that four characters would give much of it away', 'sk-12345', null],

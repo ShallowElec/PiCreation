@@ -10,6 +10,7 @@ import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { toast } from '../../toast'
 import { cardRect, intersects } from '../geometry'
+import type { Picture } from '../layers/NodesLayer'
 import { DRAFT, useDraft, withDraft, type DraftState } from './useDraft'
 import { NOTHING } from './useScene'
 
@@ -56,8 +57,8 @@ const storeOf = (nodes: Record<string, NodeRecord>) => {
 }
 
 /**
- * Mounts a canvas drafting into `store`, with the pictures' runs `runs`, handing each render's draft state and selection
- * to `see`, and its flashes to `pulse`.
+ * Mounts a canvas drafting into `store`, with the pictures' runs `runs` and the pictures `byId` it shows, handing each
+ * render's draft state and selection to `see`, and its flashes to `pulse`.
  */
 const mountDrafting = (
   store: Store,
@@ -65,13 +66,14 @@ const mountDrafting = (
   pulse: (id: string) => void = () => undefined,
   runs: ReadonlyMap<string, RunState> = new Map(),
   firstPicture = false,
+  byId: ReadonlyMap<string, Picture> = new Map(),
 ) => {
   const Canvas = () => {
     const [selection, setSelection] = useState(NOTHING)
     const drafting = useDraft({
       store,
       runs,
-      byId: new Map(),
+      byId,
       selection,
       setSelection,
       elsewhere: false,
@@ -180,6 +182,90 @@ it.each([
   await page.settle(() => seen.drafting.startDraft({ x: 400, y: 0 }, [], undefined, undefined, '黄昏时分海边的灯塔'))
   expect(seen.drafting.draft?.recipe.prompt).toBe(prompt)
 })
+
+/** A backend running `m`, SDXL, which takes words, and `w`, a workflow that takes only a size. */
+const wordsAndNone = () => {
+  const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+  const model = (id: string, name: string, takes?: string[]) => ({
+    id,
+    name,
+    backend: 'b',
+    tiers: [''],
+    capabilities: ['text-to-image'],
+    ...(takes && { takes }),
+  })
+  return {
+    models: [model('m', 'SDXL'), model('w', '工作流', ['size'])],
+    backends: [{ id: 'b', name: 'b', ready: true, offers }],
+    runsOn: {},
+  } as unknown as BackendInfo
+}
+
+it('a closed draft’s words go to the next draft whose model takes words, not to one whose model takes none', async () => {
+  const store = storeOf({})
+  store.set({ backend: wordsAndNone() })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  const on = (model: string) => ({ ...act.newRecipe(store), model, prompt: '' })
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], { ...on('m'), prompt: '雾中灯塔' }))
+  await page.settle(() => seen.drafting.cancelDraft())
+  await page.settle(() => seen.drafting.startDraft({ x: 400, y: 0 }, [], on('w')))
+  const wordless = seen.drafting.draft?.recipe.prompt
+  await page.settle(() => seen.drafting.cancelDraft())
+  await page.settle(() => seen.drafting.startDraft({ x: 800, y: 0 }, [], on('m')))
+  expect([wordless, seen.drafting.draft?.recipe.prompt]).toEqual(['', '雾中灯塔'])
+})
+
+it.each<[string, act.Draft['inputs'], string, string[]]>([
+  ['with nothing wired to it, goes', [], '', []],
+  ['with words typed for another model before it, goes, as nothing shows them', [], '雾中灯塔', []],
+  ['fed by a picture, stays as a picture not run', [{ from: 'p', role: 'reference' }], '', ['node.create']],
+])('a draft whose model takes no words, left by Escape, does as a click elsewhere: %s', async (_, inputs, prompt, sent) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const store = storeOf({})
+  store.set({ backend: wordsAndNone() })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, inputs, { ...act.newRecipe(store), model: 'm', prompt }))
+  await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, model: 'w' } })))
+  await react(() => seen.drafting.leaveDraft())
+  expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft }).toEqual({ sent, draft: null })
+})
+
+it.each([
+  ['a new picture', true],
+  ['a picture on the canvas', false],
+])(
+  '%s whose model takes no words, run with a model picked in 对比 that takes them, says which one needs words and makes nothing',
+  async (_, drafting) => {
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'b' } })
+    execute.mockClear()
+    const run = vi.spyOn(api, 'run').mockResolvedValue({})
+    run.mockClear()
+    const recipe = { ...defaultRecipe({ model: 'w', tier: '', width: 64, height: 64, count: 1 }, wordsAndNone()), prompt: '' }
+    const params: ImageParams = { name: '工作流', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+    const store = storeOf(drafting ? {} : { a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params } })
+    store.set({ backend: wordsAndNone(), models: { models: [] } as never, plugins: { plugins: [] } as never })
+    let seen = {} as Seen
+    const shown = new Map(drafting ? [] : [['a', {} as Picture]])
+    const page = mountDrafting(store, (s) => (seen = s), undefined, undefined, false, shown)
+    const others = [{ model: 'm', tier: '' }]
+    if (drafting) {
+      await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe))
+      await react(() => seen.drafting.finishDraft(true, others))
+    } else {
+      await page.settle(() => seen.drafting.setPicks({ a: others }))
+      await react(async () => seen.drafting.runPicture('a'))
+    }
+    expect({
+      told: vi.mocked(toast).mock.calls.at(-1)?.[0],
+      sent: execute.mock.calls.length,
+      ran: run.mock.calls.length,
+      kept: !!seen.drafting.draft,
+    }).toEqual({ told: '「SDXL」需要提示词：从对比中去掉它再生成', sent: 0, ran: 0, kept: drafting })
+  },
+)
 
 /** `local` running `sketch` once the start asked for has come in (`ready`), and nothing before. */
 const startedBackend = (ready: boolean) => {

@@ -28,7 +28,7 @@ import { runnableBy } from './stage'
 export type Lookup = FirstRunInfo | Error | undefined
 
 /** A start asked for: the kernel's call, which fails when nothing was queued, and what of the start a card follows. */
-export type StartAsk = Pick<AwaitedStart, 'plan' | 'env'> & { call: Promise<unknown> }
+export type StartAsk = Pick<AwaitedStart, 'plan' | 'env' | 'backend'> & { call: Promise<unknown> }
 
 /**
  * The first run's facts about this machine, asked for once; `recheck` reads the space left on the models' disk again,
@@ -627,7 +627,7 @@ function StartPlan({
   const download = () => {
     const call = Promise.all(parts.map((p) => api.libraryCall('download', [p.key], backend.id)))
     void call.catch(act.failed)
-    started?.({ call })
+    started?.({ call, backend: backend.id })
   }
   return (
     <>
@@ -769,7 +769,7 @@ export function LocalPath({
     setStarting(true)
     const call = api.startStarter(p.id)
     void call.catch(act.failed).finally(() => setStarting(false))
-    started?.({ call, plan: p.id, env: { plugin: p.engine.plugin, id: p.engine.env } })
+    started?.({ call, plan: p.id, env: { plugin: p.engine.plugin, id: p.engine.env }, backend: p.engine.backend })
   }
 
   const ways = plans.length + (lead ? 1 : 0)
