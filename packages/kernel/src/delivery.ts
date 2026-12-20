@@ -30,12 +30,14 @@ import {
   readImage,
   shownResult,
   stepChain,
+  type ImageParams,
   type Provenance,
   type Recipe,
   type Result,
 } from './shared/image'
 import { exportedMade, exportedStep, type StepFields } from './shared/exported'
 import { pathFree } from './shared/models'
+import { shownSettings } from './shared/recipe'
 import { callOf, type StepCallRecord } from './shared/steps'
 import { ZipWriter } from './zip'
 
@@ -100,13 +102,8 @@ export async function resolvePictures(
     if (!there) throw new Error(`「${p.name}」的图片文件不在项目文件夹里`)
     const recipe = result?.made?.recipe ?? p.recipe
     const poster = 'poster' in file && file.poster ? assetPath(file.poster) : null
-    // What it shows went through the steps that are on, up to the first one out of date; a candidate went through none.
-    const edits: StepCallRecord[] = []
-    for (const link of shows ? stepChain(p) : []) {
-      if (!link.step.on) continue
-      if (!link.fresh) break
-      edits.push(callOf(exportedStep(link.step, fields, p)))
-    }
+    // A candidate went through none of the steps.
+    const edits = shows ? shownEdits(p, fields) : []
     const kind = kindOf(file)
     const made = result?.made
     const described = describe && made && kind === 'image' ? await describe(made, pick.node) : null
@@ -179,7 +176,7 @@ function sized(image: Sharp, p: Picture, size: ExportOptions['size']): Sharp {
   return image
 }
 
-const metaOf = (p: Picture): ExportMeta => ({
+const metaOf = (p: Pick<Picture, 'name' | 'recipe' | 'seed' | 'modelName' | 'edits' | 'provenance' | 'request'>): ExportMeta => ({
   name: p.name,
   recipe: p.recipe,
   ...(p.seed === undefined ? {} : { seed: p.seed }),
@@ -188,6 +185,43 @@ const metaOf = (p: Picture): ExportMeta => ({
   ...(p.provenance ? { provenance: p.provenance } : {}),
   ...(p.request ? { request: p.request } : {}),
 })
+
+/**
+ * The edit steps what picture `p` shows went through: those that are on, up to the first one out of date, without the
+ * files their settings name and with no path.
+ */
+function shownEdits(p: ImageParams, fields: StepFields): StepCallRecord[] {
+  const edits: StepCallRecord[] = []
+  for (const link of stepChain(p)) {
+    if (!link.step.on) continue
+    if (!link.fresh) break
+    edits.push(callOf(exportedStep(link.step, fields, p)))
+  }
+  return edits
+}
+
+/**
+ * What an export of what each picture among `ids` shows writes into its file (`metaOf`), with the settings a copy of
+ * them takes (`shownSettings`), for the text of them other tools read: an imported picture has none and is left out.
+ * It carries no `request`, which would ask each picture's backend, and a copy does not wait for that.
+ */
+export function settingsMetas(
+  doc: ProjectDocument,
+  ids: string[],
+  modelName: (recipe: Recipe) => string,
+  fields: StepFields,
+): ExportMeta[] {
+  return shownSettings(doc, ids).map(({ p, recipe, seed, provenance }) =>
+    metaOf({
+      name: p.name,
+      ...exportedMade(recipe, provenance, p),
+      ...(seed === undefined ? {} : { seed }),
+      // A model nothing names but its id goes by that, which may hold a path.
+      modelName: pathFree('model', modelName(recipe), p),
+      edits: shownEdits(p, fields),
+    }),
+  )
+}
 
 /** One picture as a file, in the format, size and with the metadata asked for; a video or sound as it is. */
 async function encode(p: Picture, o: Pick<ExportOptions, 'format' | 'quality' | 'size' | 'metadata'>, embed: Embed): Promise<Uint8Array> {

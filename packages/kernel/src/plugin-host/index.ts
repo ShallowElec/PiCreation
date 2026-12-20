@@ -365,9 +365,10 @@ function editStepTarget(target: string, runner: EditStepRunner): TargetHandler {
   }
 }
 
-/** Target `exporter:<id>`: `embed(from, to, mime, meta)`. */
+/** Target `exporter:<id>`: `embed(from, to, mime, meta)` and `text(meta)`, which is null for an exporter without it. */
 function exporterTarget(target: string, exporter: Exporter): TargetHandler {
   return async (method, args) => {
+    if (method === 'text') return exporter.text ? ((await exporter.text(args[0] as ExportMeta)) ?? null) : null
     if (method !== 'embed') throw unsupported(target, method)
     const [from, to, mime, meta] = args as [string, string, string, ExportMeta]
     await exporter.embed(from, to, mime, meta)

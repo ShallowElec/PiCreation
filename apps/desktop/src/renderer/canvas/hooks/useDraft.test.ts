@@ -233,6 +233,47 @@ it.each<[string, act.Draft['inputs'], string, string[]]>([
   expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft }).toEqual({ sent, draft: null })
 })
 
+it.each<[string, (drafting: DraftState) => Promise<void>]>([
+  ['left by Escape', (drafting) => drafting.leaveDraft()],
+  ['left by a click elsewhere', (drafting) => drafting.finishDraft(false)],
+])(
+  'a draft whose model takes no words, %s with nothing wired, gives the words typed for another model before it to the next draft that takes words',
+  async (_, leave) => {
+    vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+    const store = storeOf({})
+    store.set({ backend: wordsAndNone() })
+    let seen = {} as Seen
+    const page = mountDrafting(store, (s) => (seen = s))
+    await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], { ...act.newRecipe(store), model: 'm', prompt: '雾中灯塔' }))
+    await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, model: 'w' } })))
+    await react(() => leave(seen.drafting))
+    await page.settle(() => seen.drafting.startDraft({ x: 400, y: 0 }, [], { ...act.newRecipe(store), model: 'm', prompt: '' }))
+    expect(seen.drafting.draft?.recipe.prompt).toBe('雾中灯塔')
+  },
+)
+
+it.each<[string, act.Draft['inputs'], boolean]>([
+  ['kept, fed by a picture', [{ from: 'p', role: 'reference' }], false],
+  ['run', [], true],
+])(
+  'a draft whose model takes no words, %s, is made without the words typed for another model before it, which go to the next draft that takes words',
+  async (_, inputs, start) => {
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+    execute.mockClear()
+    vi.spyOn(api, 'run').mockResolvedValue({})
+    const store = storeOf({})
+    store.set({ backend: wordsAndNone() })
+    let seen = {} as Seen
+    const page = mountDrafting(store, (s) => (seen = s))
+    await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, inputs, { ...act.newRecipe(store), model: 'm', prompt: '雾中灯塔' }))
+    await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, model: 'w' } })))
+    await react(() => seen.drafting.finishDraft(start))
+    const made = execute.mock.calls.find(([r]) => r.command === 'node.create')?.[0].args as { params: ImageParams } | undefined
+    await page.settle(() => seen.drafting.startDraft({ x: 400, y: 0 }, [], { ...act.newRecipe(store), model: 'm', prompt: '' }))
+    expect({ made: made?.params.recipe?.prompt, next: seen.drafting.draft?.recipe.prompt }).toEqual({ made: '', next: '雾中灯塔' })
+  },
+)
+
 it.each([
   ['a new picture', true],
   ['a picture on the canvas', false],
@@ -266,6 +307,32 @@ it.each([
     }).toEqual({ told: '「SDXL」需要提示词：从对比中去掉它再生成', sent: 0, ran: 0, kept: drafting })
   },
 )
+
+it('a picture on the canvas refused for a model picked in 对比 that needs words opens alone in the inspector at 对比与网格, marked', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'b' } })
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  const recipe = { ...defaultRecipe({ model: 'w', tier: '', width: 64, height: 64, count: 1 }, wordsAndNone()), prompt: '' }
+  const params: ImageParams = { name: '工作流', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const store = storeOf({ a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params } })
+  store.set({ backend: wordsAndNone(), models: { models: [] } as never, plugins: { plugins: [] } as never })
+  store.set({ inspectorFolded: true, foldedSections: ['提示词', '对比与网格'] })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s), undefined, undefined, false, new Map([['a', {} as Picture]]))
+  await page.settle(() => seen.drafting.setPicks({ a: [{ model: 'm', tier: '' }] }))
+  await react(async () => seen.drafting.runPicture('a'))
+  const { inspectorFolded, foldedSections, refusedPick } = store.state
+  expect({
+    selected: [...seen.selection],
+    inspectorFolded,
+    foldedSections,
+    refused: refusedPick && [refusedPick.id, refusedPick.model],
+  }).toEqual({
+    selected: ['a'],
+    inspectorFolded: false,
+    foldedSections: ['提示词'],
+    refused: ['a', 'm'],
+  })
+})
 
 /** `local` running `sketch` once the start asked for has come in (`ready`), and nothing before. */
 const startedBackend = (ready: boolean) => {

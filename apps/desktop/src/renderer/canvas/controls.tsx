@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { ChevronDown, Off } from '../icons'
 import { isEnter } from '../keys'
+import { duration } from '../motion'
 import { place, Popover, type Box, type Placement, type Size } from '../popover'
 import { clearOfPanel } from './geometry'
 import { blockedTip, Chip as Tag, StateBadge } from '../ui/labels'
@@ -297,6 +298,7 @@ export function Chip({
   ofRun,
   menuClass,
   shown,
+  pulse,
   children,
 }: {
   label: ReactNode
@@ -308,6 +310,8 @@ export function Chip({
   menuClass?: string
   /** Whether the menu is open and how to open or close it, for a chip whose menu something else opens too. */
   shown?: readonly [boolean, (open: boolean) => void]
+  /** Counts the times it was asked to flash, to say "here": each new count flashes it once. */
+  pulse?: number | undefined
   children: (close: () => void) => ReactNode
 }) {
   const own = useState(false)
@@ -325,6 +329,7 @@ export function Chip({
   }
   return (
     <span className="chip-wrap" ref={root}>
+      {pulse !== undefined && <Flash key={pulse} />}
       <button
         className={warn ? 'chip warn' : 'chip'}
         aria-expanded={open}
@@ -350,6 +355,15 @@ export function Chip({
       )}
     </span>
   )
+}
+
+/**
+ * The glow round a chip flashed once, at the camera's speed as a picture's flash (`View.pulse`). With motion off there
+ * is none: a chip flashed says why in its own tone, such as 对比's warn while the model refused is picked.
+ */
+function Flash() {
+  const ms = duration('glide', 1200)
+  return ms > 0 ? <span className="pulse" style={{ animationDuration: `${ms}ms` }} aria-hidden="true" /> : null
 }
 
 /**

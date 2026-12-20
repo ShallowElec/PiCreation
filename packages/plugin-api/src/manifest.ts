@@ -11,7 +11,8 @@ import { explainIssues } from './issues'
  * the root, and a recipe field of a type other than text, number, boolean and choice. 0.7.1 adds a model's own
  * fields and former ids, an imported recipe's model and plugin values, the request an export carries, and an engine's
  * page and editor. 0.7.2 adds a credential field's steps, a credential listener that the app waits for, the settings
- * a model takes, keeps fixed and opens in its engine, and an imported model's name and what an import left unread.
+ * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
+ * unread, and an exporter's recipe as text other tools read.
  */
 export const API_VERSION = '0.7.2'
 

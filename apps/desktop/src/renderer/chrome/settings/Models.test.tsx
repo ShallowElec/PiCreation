@@ -55,15 +55,16 @@ const ROOM = machine('m-aaaaaaaaaa', '机房')
 
 /**
  * A backend of this machine, named after its id, whose engine is a build it offers: on disk and running, not on disk,
- * or on disk and not reported yet.
+ * on disk and not reported yet, or on disk and busy starting it.
  */
-const engine = (id: string, name: string, how: 'ready' | 'absent' | 'starting') =>
+const engine = (id: string, name: string, how: 'ready' | 'absent' | 'starting' | 'busy') =>
   ({
     id,
     name,
     plugin: `picreation.${id}`,
     ready: how === 'ready',
     ...(how === 'starting' && { starting: true }),
+    ...(how === 'busy' && { busy: '正在启动引擎' }),
     library: { items: [{ kind: 'engine', id: `${id}-build`, name, state: how === 'absent' ? 'available' : 'installed' }] },
   }) as unknown as BackendSummary
 
@@ -134,6 +135,13 @@ it.each([
   [
     'the engine that lists it is installed and starting',
     [engine('sdcpp', SDCPP, 'starting')],
+    {},
+    '未启动',
+    [`未启动：「${SDCPP}」正在启动`, SDCPP],
+  ],
+  [
+    'the engine that lists it is installed and busy starting',
+    [engine('sdcpp', SDCPP, 'busy')],
     {},
     '未启动',
     [`未启动：「${SDCPP}」正在启动`, SDCPP],

@@ -30,6 +30,7 @@ import {
   type ImageParams,
   type Recipe,
   type Result,
+  type Taken,
 } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { readText } from '@picreation/kernel/shared/text'
@@ -91,6 +92,7 @@ import {
   TierItems,
   Triggers,
   useQueuePlace,
+  useRefusedPick,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
 import { SweepFields } from './SweepFields'
@@ -496,6 +498,8 @@ function RecipeSections({
   const choosingModel = [modelChosen, (open: boolean) => store.set({ choosingModel: open ? id : null })] as const
   const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
+  // A run refused for a model picked in 对比 flashes 对比, whose menu marks the model.
+  const refused = useRefusedPick(store, id, others)
   const model = backend.models.find((m) => m.id === recipe.model)
   const offers = offersFor(backend, recipe.model)
   const taken = takes(backend, recipe)
@@ -640,13 +644,19 @@ function RecipeSections({
       <Section store={store} name="对比与网格" locked={locked}>
         {field(
           '对比',
-          <Chip label={others.length ? `另用 ${others.length} 个模型` : '不对比'} title="同时用其他模型生成">
+          <Chip
+            label={others.length ? `另用 ${others.length} 个模型` : '不对比'}
+            title="同时用其他模型生成"
+            warn={!!refused}
+            pulse={refused?.n}
+          >
             {() => (
               <CompareMenu
                 backend={backend}
                 recipe={recipe}
                 roles={roles}
                 also={others}
+                refused={refused}
                 toggle={(pick) =>
                   setOthers(
                     others.some((o) => o.model === pick.model && o.tier === pick.tier)
@@ -760,7 +770,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
         {still && <img className="inspector-still" src={thumbUrl(still, 512)} alt="" draggable={false} />}
         <MadeStats store={store} made={made} />
       </Section>
-      {made && <MadeWith store={store} p={p} result={r} />}
+      {made && <MadeWith store={store} id={id} p={p} result={r} />}
     </Panel>
   )
 }
@@ -801,14 +811,32 @@ function madeFree(info: BackendInfo, made: NonNullable<Result['made']>): boolean
   return at ? !at.cloud && !at.billed : runsFree(info, [made.recipe.model])
 }
 
+/** What `takes` says of the recipe field a difference is in, for each it tells; the prompt goes by `wordsTaken`. */
+const TAKEN_AS: Partial<Record<string, keyof Taken>> = {
+  negative: 'negative',
+  seed: 'seed',
+  size: 'size',
+  steps: 'steps',
+  cfg: 'cfg',
+  duration: 'duration',
+  fps: 'duration',
+  sampler: 'sampler',
+  scheduler: 'sampler',
+  shift: 'sampler',
+  vae: 'vae',
+  loras: 'loras',
+}
+
 /**
- * The recipe result `result` of picture `p` was made with, to read, not to change: each field it was made with
+ * The recipe result `result` of picture `id`, `p`, was made with, to read, not to change: each field it was made with
  * differently from `against` marked, with its value then and now on hover. By default against the current result, as a
  * history card of the focus view is; against the picture's own recipe (`asRun`) for the older result it shows, with the
- * seed as set, random or fixed, which is what 用这张的参数 (`children`) sets.
+ * seed as set, random or fixed, which is what 用这张的参数 (`children`) sets. Only the settings its model took show and
+ * are marked, as the recipe's sections show only those its model takes: a workflow takes only what it maps.
  */
 function MadeWith({
   store,
+  id,
   p,
   result,
   against,
@@ -816,6 +844,7 @@ function MadeWith({
   children,
 }: {
   store: Store
+  id: string
   p: ImageParams
   result: Result
   against?: Result
@@ -834,12 +863,25 @@ function MadeWith({
   // Either result may have recorded the name of a VAE neither its backend nor the library knows any longer.
   const recorded = [...(made.provenance?.models ?? []), ...(now?.made?.provenance?.models ?? [])]
   const vaeOf = (r: Recipe) => vaeName(offersFor(backend, r.model), library, recorded, r.vae)
+  // Only those its model took, as its recipe's fields show them: a cloud platform's result was made with no sampler.
+  const taken = takes(backend, recipe)
+  const prompted = wordsTaken(doc, id, recipe, backend)
+  const took = (field: string) => {
+    if (field === 'prompt') return prompted
+    const as = TAKEN_AS[field]
+    if (as) return taken[as]
+    // A value set for another model's own field is that model's (`currentValues`); a plugin's field goes with any model.
+    const [, plugin, key] = /^plugins (\S+) (.+)$/.exec(field) ?? []
+    if (plugin === undefined || key === undefined) return true
+    const of = recipe.modelFields?.[plugin]?.[key]?.model ?? now?.made?.recipe.modelFields?.[plugin]?.[key]?.model
+    return of === undefined || of === recipe.model
+  }
   const diffs = differences(against ? asSet(result) : result, now, {
     model: (r) => modelTitle(backend, library, r),
     vae: vaeOf,
     node: nodeName,
     field: recipeFieldOf(backend.models, entries),
-  })
+  }).filter((d) => took(d.field))
   const row = (key: string, label: string, fields: readonly string[], value: ReactNode, wide = false) => {
     const marked = diffs.filter((d) => fields.includes(d.field))
     return (
@@ -855,23 +897,22 @@ function MadeWith({
   const at = made.provenance?.backend.id
   const sampling = ['sampler', 'scheduler', 'vae', 'steps', 'cfg'] as const
   const samplingName = { sampler: '采样器', scheduler: '调度器', vae: 'VAE', steps: '步数', cfg: 'CFG' }
-  // Only those its model took, as its recipe's fields show them: a cloud platform's result was made with no sampler.
-  const taken = takes(backend, recipe)
-  const used = sampling.filter((f) => (f === 'vae' || f === 'steps' || f === 'cfg' ? taken[f] : taken.sampler))
+  const used = sampling.filter(took)
   // The settings without a row of their own say what differs in a row each, with their value then.
   const others = diffs.filter((d) => d.kind === 'settings' && !(sampling as readonly string[]).includes(d.field))
   return (
     <Section store={store} name={name}>
       <div className="inspector-recipe">
-        {row('prompt', '提示词', ['prompt'], recipe.prompt || '无', true)}
+        {prompted && row('prompt', '提示词', ['prompt'], recipe.prompt || '无', true)}
         {row('model', '模型', ['model'], modelTitle(backend, library, recipe), true)}
         {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
-        {row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
+        {taken.size && row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
         {/* A platform that draws its own seed tells none: a number here would not make the picture again. As set, the
             seed drawn is the 结果 section's. */}
-        {against
-          ? row('seed', '种子', ['seed'], recipe.seed ?? '随机')
-          : made.seed !== undefined && row('seed', '种子', ['seed'], made.seed)}
+        {taken.seed &&
+          (against
+            ? row('seed', '种子', ['seed'], recipe.seed ?? '随机')
+            : made.seed !== undefined && row('seed', '种子', ['seed'], made.seed))}
         {used.map((f) => row(f, samplingName[f], [f], f === 'vae' ? vaeOf(recipe) : recipe[f]))}
         {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
         {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
@@ -894,7 +935,7 @@ function OlderSettings({ store, id, p, recipe, mayEdit }: { store: Store; id: st
   const made = result?.made
   if (!result || !made || !(restored || olderMade(doc, id))) return null
   return (
-    <MadeWith store={store} p={p} result={result} against={asRun(doc, id, recipe)} name="这张的参数">
+    <MadeWith store={store} id={id} p={p} result={result} against={asRun(doc, id, recipe)} name="这张的参数">
       {mayEdit && <UseSettings store={store} id={id} made={made.recipe} used={() => setRestored(true)} />}
     </MadeWith>
   )

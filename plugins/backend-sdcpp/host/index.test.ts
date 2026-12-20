@@ -5,7 +5,16 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { localGpu, localProcesses, type LocalGpu } from '@picreation/kernel/testing'
-import type { Backend, GenerateRequest, JobContext, ModelEntry, PluginContext, ProcessSpec, Supervised } from '@picreation/plugin-api'
+import type {
+  Backend,
+  BackendCatalog,
+  GenerateRequest,
+  JobContext,
+  ModelEntry,
+  PluginContext,
+  ProcessSpec,
+  Supervised,
+} from '@picreation/plugin-api'
 import { gguf } from './fixtures.ts'
 import { activate } from './index.ts'
 
@@ -68,6 +77,8 @@ interface Setup {
   gpu: LocalGpu
   /** The sd-servers the plugin supervises and has not let go of, with their programs. */
   programs: Map<Supervised, string>
+  /** Each catalog the backend told, from the one it started with. */
+  told: BackendCatalog[]
 }
 
 /** The backend with the fake sd-server installed as build `build` and in use, and `library` as the model library. */
@@ -114,12 +125,14 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}): P
     },
   } as unknown as PluginContext)
   const backend = registered! as Backend
+  const told = [backend.catalog()]
+  backend.onCatalog(() => told.push(backend.catalog()))
   await new Promise<void>((resolve) => {
     const check = () => backend.catalog().engine && resolve()
     backend.onCatalog(check)
     check()
   })
-  return { backend, work, gpu, programs }
+  return { backend, work, gpu, programs, told }
 }
 
 const request = (rest: Partial<GenerateRequest>): GenerateRequest => ({
@@ -155,6 +168,14 @@ const lines = async (file: string) =>
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as unknown)
+
+it('tells the start of its engine as what it is busy with, not as a problem, so the app shows it starting', async () => {
+  const { told } = await setUp('cpu', [SDXL])
+  const starting = told
+    .filter((c) => c.busy === '正在启动引擎' || c.problem === '正在启动引擎')
+    .map((c) => `${c.ready} ${c.problem ?? '-'} ${c.busy ?? '-'}`)
+  expect([...new Set(starting)]).toEqual(['false - 正在启动引擎'])
+})
 
 it('leaves one sd-server running, of the build chosen last, when the build is changed twice in a row', async () => {
   const { backend, programs } = await setUp('cpu', [])

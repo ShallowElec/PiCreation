@@ -102,6 +102,12 @@ describe('writing the recipe into a picture', () => {
     expect(fields['VAE']).toBe(name)
   })
 
+  it('the parameters line leaves out a setting left empty, as the tier of a model without tiers is', () => {
+    const line = parameters(meta({ recipe: { ...recipe, tier: '' } }))?.split('\n')[2] ?? ''
+    const fields = Object.fromEntries(line.split(/, (?=[A-Z][A-Za-z ]*: )/).map((f) => f.split(/: (.*)/s)))
+    expect({ tier: 'Tier' in fields, model: fields['Model id'] }).toEqual({ tier: false, model: 'sdxl-base' })
+  })
+
   const graph = { '3': { class_type: 'KSampler', inputs: { seed: 11 } } }
   it.each([
     ['a ComfyUI graph', 'comfy-api', graph],

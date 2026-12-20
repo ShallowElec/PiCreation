@@ -1,5 +1,5 @@
 import type { Scope } from '@picreation/kernel/shared/auth'
-import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendSummary, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE, readImage } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
@@ -13,19 +13,23 @@ import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
 import { Store, type State } from '../store'
 import { placeAt } from '../places/places'
+import { useDraft, type DraftState } from './hooks/useDraft'
+import { NOTHING } from './hooks/useScene'
 import { DraftCard, PictureCard } from './NodeCard'
 import { declared, RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
 import { noteStepChecks, runStepOf, stepChecksKey } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
-// for Escape on the window and fits itself to the window.
+// for Escape on the window and fits itself to the window. Making a new picture blurs the focused element, which it
+// tells from other things on the page by `HTMLElement`.
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('innerHeight', 900)
   vi.stubGlobal('innerWidth', 1600)
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('HTMLElement', class {})
 })
 
 const offered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
@@ -622,35 +626,36 @@ it('a start whose download was cancelled in 下载 says 已取消 in the neutral
   expect({ said: text.includes('已取消'), tones }).toEqual({ said: true, tones: ['neutral'] })
 })
 
-/** `local` with its recommended engine and model installed and no model it runs, as `problem`, if it tells one, says why. */
-const installed = (problem: string | undefined) => {
+/** `local` with its recommended engine and model installed and no model it runs, telling what `told` says of why. */
+const installed = (told: Pick<BackendSummary, 'problem' | 'busy'>) => {
   const items = [
     { id: 'engine', kind: 'engine', name: '引擎', state: 'installed', recommended: true },
     { id: 'model', kind: 'model', name: 'SD 1.5', state: 'installed', recommended: true },
   ]
   const info = reported(false)
-  return { ...info, backends: [{ ...info.backends[0], problem, library: { items } }, info.backends[1]] } as unknown as BackendInfo
+  return { ...info, backends: [{ ...info.backends[0], ...told, library: { items } }, info.backends[1]] } as unknown as BackendInfo
 }
 
-it.each<[string, string | undefined, State['components'], string, string[]]>([
+it.each<[string, Pick<BackendSummary, 'problem' | 'busy'>, State['components'], string, string[]]>([
   [
     'failed to start says 安装失败, with why as its tip',
-    '引擎无法启动：缺少 libvulkan.so.1',
+    { problem: '引擎无法启动：缺少 libvulkan.so.1' },
     [],
     '安装失败',
     ['安装失败：引擎无法启动，缺少 libvulkan.so.1'],
   ],
   [
     'fetches a runtime it needs says 安装中, though it tells that as its problem',
-    '正在下载 CUDA 运行库：进度见「引擎与平台」',
+    { problem: '正在下载 CUDA 运行库：进度见「引擎与平台」' },
     [{ id: 'cuda-12', owner: 'p', name: 'CUDA 12', purpose: '', state: 'downloading' }] as unknown as State['components'],
     '安装中',
     [],
   ],
-  ['identifies the model that came, telling no problem, says 安装中', undefined, [], '安装中', []],
-])('a start with nothing left to come whose engine %s', async (_, problem, components, word, tips) => {
+  ['is busy starting says 安装中', { busy: '正在启动引擎' }, [], '安装中', []],
+  ['identifies the model that came, telling no problem, says 安装中', {}, [], '安装中', []],
+])('a start with nothing left to come whose engine %s', async (_, told, components, word, tips) => {
   const store = firstRun()
-  store.set({ backend: installed(problem), components })
+  store.set({ backend: installed(told), components })
   const shown = await startCard(store, { call: 'taken', backend: 'local' })
   expect({ said: shown.text.includes(word), tips: shown.tips }).toEqual({ said: true, tips })
 })
@@ -920,6 +925,54 @@ it('a new picture whose row has no room for 比例 keeps ⚙, its only menu, and
   await page.click(SETTINGS)
   await page.click('16:91344×768')
   expect(seen.draft?.recipe).toMatchObject({ width: 1344, height: 768 })
+})
+
+it('a new picture run with a model picked in 对比 that needs the words it lacks flashes ⚙ and marks that model in 对比', async () => {
+  const store = firstRun()
+  const info = reported(true)
+  // `wordless` takes only a size, as a workflow that marks no prompt does; `sketch`, picked in 对比, takes words.
+  store.set({ backend: { ...info, models: [...info.models, { ...model('wordless', 'local'), takes: ['size'] }] } as BackendInfo })
+  let drafting = {} as DraftState
+  const Canvas = () => {
+    const [selection, setSelection] = useState(NOTHING)
+    drafting = useDraft({
+      store,
+      runs: new Map(),
+      byId: new Map(),
+      selection,
+      setSelection,
+      elsewhere: false,
+      compare: () => undefined,
+      pulse: () => undefined,
+    })
+    const { draft, ghost } = drafting
+    return draft && ghost ? (
+      <DraftCard
+        store={store}
+        draft={draft}
+        rect={ghost}
+        change={drafting.changeDraft}
+        create={(start, others) => void drafting.finishDraft(start, others)}
+        cancel={drafting.cancelDraft}
+        leave={() => void drafting.leaveDraft()}
+      />
+    ) : null
+  }
+  const page = mount(<Canvas />)
+  await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], { ...act.newRecipe(store), model: 'wordless', tier: 'high', prompt: '' }))
+  await page.settle(() => drafting.changeDraft((d) => ({ ...d, also: [{ model: 'sketch', tier: 'high' }] })))
+  await page.click('生成')
+  const settings = page.tagged('button').find((b) => b['data-tip'] === SETTINGS)
+  const flashed = page.styleOf('pulse') !== undefined
+  await page.click('对比 1')
+  const marked = page
+    .tagged('button')
+    .flatMap((b) => (b.class?.split(' ').includes('needs-words') ? [[b['aria-label'], b['data-tip']]] : []))
+  expect({ settings: settings?.class, flashed, marked }).toEqual({
+    settings: 'chip warn',
+    flashed: true,
+    marked: [['同时用 sketch 生成', '需要提示词：从对比中去掉它再生成']],
+  })
 })
 
 it.each<[string, boolean, act.ModelPick[]]>([

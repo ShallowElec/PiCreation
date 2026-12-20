@@ -120,7 +120,9 @@ class MossBackend implements Backend {
   /** The engine being started in its place, which every caller that finds it dead waits for. */
   #starting: Promise<Engine> | null = null
   #hello: Hello | null = null
-  #problem: string | undefined = '正在启动引擎'
+  /** What its engine is doing while it starts, which is no problem: the app shows the backend as starting. */
+  #phase: string | undefined = '正在启动引擎'
+  #problem: string | undefined
   #busy: string | undefined
   #found: Found = choicesFrom([], [])
   /** The `load` the engine has now, so a run with the same one does not load again. */
@@ -176,14 +178,15 @@ class MossBackend implements Backend {
     const values = this.#hello?.values ?? {}
     const f = this.#found
     const noModels = this.#hello && !this.#busy && f.models.length === 0
+    const busy = this.#phase ?? this.#busy
     return {
-      ready: !this.#problem && !noModels && f.models.length > 0,
+      ready: !this.#problem && !this.#phase && !noModels && f.models.length > 0,
       ...(this.#problem
         ? { problem: this.#problem }
         : noModels
           ? { problem: '未找到模型：在「模型库」中下载推荐模型或导入', noModels: true }
           : {}),
-      ...(this.#busy ? { busy: this.#busy } : {}),
+      ...(busy ? { busy } : {}),
       note: this.#hello ? `moss-server ${this.#hello.version}，使用本机显卡生成图片。` : '使用本机显卡通过 moss-server 生成图片。',
       models: f.models,
       capabilities: [
@@ -218,30 +221,33 @@ class MossBackend implements Backend {
     this.#engine = null
     this.#hello = null
     this.#loaded = null
-    this.#problem = '正在启动引擎'
+    this.#problem = undefined
+    this.#phase = '正在启动引擎'
     this.#changed()
     const path = await findEngine(this.library.engine(), this.#context.settings.get('enginePath'))
     if (stale()) return
     if (!path) {
+      this.#phase = undefined
       this.#problem = '未安装引擎：在「引擎与平台」中安装推荐版本'
       this.#changed()
       return
     }
     if (/-system-cuda[\\/]/.test(path)) {
-      this.#problem = '正在下载 CUDA 运行库：进度见「引擎与平台」'
+      this.#phase = '正在下载 CUDA 运行库：进度见「引擎与平台」'
       this.#changed()
     }
     try {
       await this.#start(path)
     } catch (error) {
       if (stale()) return
+      this.#phase = undefined
       this.#problem = `引擎无法启动：${error instanceof Error ? error.message : String(error)}`
       this.#context.log(this.#problem, 'error')
       this.#changed()
       return
     }
     if (stale()) return
-    this.#problem = undefined
+    this.#phase = undefined
     await this.#scan(stale)
   }
 
@@ -264,7 +270,8 @@ class MossBackend implements Backend {
 
   /** The running engine, started again if it died since. */
   async #ready(): Promise<Engine> {
-    if (this.#problem) throw new Error(this.#problem)
+    const unready = this.#problem ?? this.#phase
+    if (unready) throw new Error(unready)
     if (this.#engine?.alive) return this.#engine
     // Two inspects that find it dead at once would otherwise start two, one of which nothing stops.
     return (this.#starting ??= this.#replace().finally(() => (this.#starting = null)))

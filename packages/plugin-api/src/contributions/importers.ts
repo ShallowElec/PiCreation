@@ -61,8 +61,9 @@ export interface ImportedSettings {
    * The model it was made with as a backend lists it, such as a workflow the importer's own plugin keeps: the recipe's
    * model when that backend lists it now. Else, for a picture, the model goes by `refs` as another tool's does; a file
    * without one, such as the workflow itself, keeps it, shown as lacking until that backend lists it, by `name`
-   * meanwhile, as its id means nothing to a person. Reading the same file again names the same model: the app has the
-   * importer read a project's file again where that backend does not list the model, as on another computer.
+   * meanwhile, as its id means nothing to a person. A recipe that keeps the model takes none of `refs`, as the model
+   * brings its own, such as a workflow's checkpoint and LoRAs. Reading the same file again names the same model: the app
+   * has the importer read a project's file again where that backend does not list the model, as on another computer.
    */
   model?: { backend: string; id: string; name?: string }
   /** Values of the importer's plugin's own fields, which become the recipe's `plugins[<that plugin's id>]`. */

@@ -92,6 +92,7 @@ import {
   TierItems,
   Triggers,
   useQueuePlace,
+  useRefusedPick,
   waiting,
 } from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
@@ -931,6 +932,8 @@ export function DraftCard({
   const model = backend.models.find((m) => m.id === recipe.model)
   const setPrompt = (prompt: string) => edit.set({ prompt })
   const comparing = others.length > 0 ? `对比 ${others.length}` : undefined
+  // A run refused for a model picked in 对比 flashes ⚙, which holds 对比, and its menu marks the model.
+  const refused = useRefusedPick(store, DRAFT, others)
   // Only the settings its model takes, as the inspector shows them: a workflow keeps the rest as it has them.
   const taken = takes(backend, recipe)
   // A draft has no inspector, so what its row leaves out (`left`) is set in this menu.
@@ -944,6 +947,8 @@ export function DraftCard({
       }
       name={others.length ? undefined : '更多设置'}
       title="更多设置"
+      warn={!!refused}
+      pulse={refused?.n}
     >
       {(close) => (
         <>
@@ -1020,6 +1025,7 @@ export function DraftCard({
               recipe={recipe}
               roles={roles}
               also={others}
+              refused={refused}
               toggle={(pick) =>
                 change((d) => ({
                   ...d,

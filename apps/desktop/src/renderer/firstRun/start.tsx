@@ -114,9 +114,8 @@ export function StartProgress({ store }: { store: Store }) {
     : model?.progress?.fraction
   const lost = asked?.call === 'failed' || tagged.some((d) => d.state === 'failed') || start?.model?.state === 'failed'
   // The engine failed as its card says it, and tells why: one not installed yet, or lacking only the model that just
-  // came, has not, though it tells a problem meanwhile; one that tells none, as MOSS while it identifies the model that
-  // came, is still at work. Nor has one fetching a runtime it needs, as MOSS its CUDA libraries once installed, which it
-  // tells as its problem as well.
+  // came, has not, though it tells a problem meanwhile; one busy, as while it starts or identifies the model that came,
+  // is still at work. Nor has one fetching a runtime it needs, though it may tell that as its problem.
   const at = backends.find((b) => b.id === asked?.backend)
   const itsEnvs = envs.filter((e) => e.plugin === at?.plugin)
   const fetching = at && components.some((c) => c.state === 'downloading' && uses(entries, at, c))

@@ -79,4 +79,10 @@ export interface ExportMeta {
 export interface Exporter {
   /** Writes the picture in `from`, a file of type `mime`, to the new file `to` with `meta` inside; `from` is only read. */
   embed(from: string, to: string, mime: string, meta: ExportMeta): Promise<void>
+  /**
+   * The recipe in `meta` as text other tools read, such as A1111's `parameters`; null when it has none. The app puts the
+   * first exporter's text on the clipboard when 复制参数 copies a picture's settings; an exporter without this method
+   * has none.
+   */
+  text?(meta: ExportMeta): Promise<string | null>
 }

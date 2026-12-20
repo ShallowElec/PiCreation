@@ -90,7 +90,9 @@ class SdcppBackend implements Backend {
   readonly #headers = new Map<string, { size: number; modified: number; header: Header | null }>()
   #running: Running | null = null
   #version: string | undefined
-  #problem: string | undefined = '正在启动引擎'
+  #problem: string | undefined
+  /** What it is doing while it starts its engine, which is no problem: the app shows the backend as starting. */
+  #phase: string | undefined = '正在启动引擎'
   /** Bumped by every restart, so one that a newer one follows in the queue knows to leave the work to it. */
   #generation = 0
   /** Starts and stops of the server, one after another: two at once would each start a server and only one would be stopped. */
@@ -148,12 +150,13 @@ class SdcppBackend implements Backend {
   }
 
   catalog(): BackendCatalog {
-    const noModels = this.#problem === undefined && this.#found.models.length === 0
+    const noModels = this.#problem === undefined && this.#phase === undefined && this.#found.models.length === 0
     const problem = this.#problem ?? (noModels ? NO_MODELS : undefined)
     return {
-      ready: !problem,
+      ready: !problem && !this.#phase,
       ...(problem ? { problem } : {}),
       ...(noModels ? { noModels: true as const } : {}),
+      ...(this.#phase ? { busy: this.#phase } : {}),
       note: '使用 stable-diffusion.cpp 在本机运行 GGUF 等量化模型，支持 NVIDIA、AMD、Intel 显卡和 Apple 芯片。',
       models: this.#found.models,
       capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
@@ -175,8 +178,10 @@ class SdcppBackend implements Backend {
     for (const listener of this.#listeners) listener()
   }
 
-  #say(problem: string | undefined): void {
+  /** Says why it cannot run, or, with `phase`, what it is doing while it starts; neither once it runs. */
+  #say(problem: string | undefined, phase?: string): void {
     this.#problem = problem
+    this.#phase = phase
     this.#changed()
   }
 
@@ -208,7 +213,7 @@ class SdcppBackend implements Backend {
         this.#say(NO_ENGINE)
         return
       }
-      this.#say('正在启动引擎')
+      this.#say(undefined, '正在启动引擎')
       try {
         await this.#launch([])
         if (stale()) return

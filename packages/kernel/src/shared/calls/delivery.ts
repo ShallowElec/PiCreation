@@ -1,7 +1,7 @@
 /** Calls that get pictures out of the app: exports, contact sheets and share links. */
 import { z } from 'zod'
 import { exportSchema, sheetSchema, shareSchema, type ExportResult, type ShareInfo } from '../delivery'
-import { absolutePath, call, type CallTable } from '../rpc'
+import { absolutePath, call, nodeIds, type CallTable } from '../rpc'
 
 export const deliveryCalls = {
   /** Writes pictures as files into `folder`, never over a file there; `job` names the export in its `export` events. */
@@ -13,6 +13,11 @@ export const deliveryCalls = {
    * address on this kernel, which serves it, made as it is sent, for 10 minutes.
    */
   prepareDownload: call('view', z.enum(['zip', 'file', 'sheet']), z.union([exportSchema, sheetSchema])).returns<string>(),
+  /**
+   * The settings of the pictures among the ids that have them, as 复制参数 copies them, in the text other tools read
+   * (A1111's `parameters`): the first text the exporters give, a blank line between pictures; null when none gives one.
+   */
+  recipeText: call('view', nodeIds).returns<string | null>(),
   /** Makes a read-only share link of the pictures, as they show now. */
   createShare: call('own', shareSchema.shape.pictures, shareSchema.shape.title).returns<ShareInfo>(),
   /** The open project's shares, newest first. */

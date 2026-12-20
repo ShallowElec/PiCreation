@@ -185,7 +185,11 @@ export interface BackendCatalog {
   problem?: string
   /** It runs but finds no model, and that alone keeps it from being ready: `problem` says where to get one. */
   noModels?: true
-  /** What it is busy with that the user should know about, e.g. 正在识别模型文件 3/12. */
+  /**
+   * What it is busy with that the user should know about, e.g. 正在识别模型文件 3/12. A phase that passes by itself, such
+   * as starting its engine, goes here rather than in `problem`: while it is not ready and tells no problem, the app shows
+   * it as starting, not failed.
+   */
   busy?: string
   /** One sentence on what this backend is, for the models panel. */
   note?: string

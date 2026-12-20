@@ -134,6 +134,11 @@ export interface BackendSummary {
   problem?: string
   /** Its catalog says it runs but has no model, which is all it lacks. */
   noModels?: true
+  /**
+   * What it is busy with while it cannot run yet and tells no problem, as its catalog says it, such as starting its
+   * engine: it is starting, not failed.
+   */
+  busy?: string
   /** It has not reported yet. */
   starting?: true
   /** The program that runs its models, and the address of the program's own page, when the backend tells. */

@@ -1405,6 +1405,27 @@ it.each<[string, Contribution[], BackendInfo, Partial<Recipe>, Partial<Recipe>]>
   },
 )
 
+it('这张的参数 of a workflow that takes only a prompt and a size shows and marks only those, beside its model and where it ran', () => {
+  const info = { ...flowing, models: [{ ...flowing.models[0], takes: ['prompt', 'size'] }] } as unknown as BackendInfo
+  const then = made({ model: 'flow', prompt: '雪山', negative: '文字', shift: 3 })
+  const now = made({ model: 'flow', prompt: '海边的灯塔', negative: '', shift: 5, width: 768, height: 512 })
+  const result = (seed: number, recipe: Recipe) => ({
+    asset: `${String(seed).repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe, inputs: [], seed },
+  })
+  const node = picture('n1', now)
+  const store = storeWith([{ ...node, params: { ...node.params, results: [result(8, then), result(7, now)], current: 0 } }], [], info)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  const text = page.text()
+  const marked = page.tagged('span').flatMap((a) => (a.class?.split(' ').includes('differs') ? [a['data-tip']] : []))
+  expect({ shown: text.slice(text.indexOf('这张的参数') + '这张的参数'.length, text.indexOf('用这张的参数')), marked }).toEqual({
+    shown: '提示词雪山模型山水运行于未记录尺寸512 × 384',
+    marked: ['提示词不同', '尺寸：512×384 → 768×512'],
+  })
+})
+
 /** Picture `n1` of `recipe` in the inspector, with 山水 offered and its plugin turned on. */
 function flowed(recipe: Partial<Recipe>) {
   const store = storeWith([picture('n1', made(recipe))], [], flowing)

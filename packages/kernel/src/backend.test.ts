@@ -935,6 +935,43 @@ describe('Backends', () => {
     expect(backends.info(OWNER).backends[0]?.noModels).toBe(lacks)
   })
 
+  it.each([
+    ['is busy starting and tells no problem says what it is busy with', { ready: false, busy: '正在启动引擎' }, '正在启动引擎'],
+    ['is busy but failed says only its problem', { ready: false, problem: '引擎无法启动', busy: '正在识别模型文件（1/2）' }, undefined],
+    ['is busy while it runs says nothing of it', { ready: true, busy: '正在识别模型文件（1/2）' }, undefined],
+  ])('tells the page what a backend that %s', (_, told, busy) => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
+    backends.catalog('local', { ...told, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] })
+    expect(backends.info(OWNER).backends[0]?.busy).toBe(busy)
+  })
+
+  it('refuses a run on a backend busy starting in the words it is busy with', async () => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], { check: vi.fn() } as unknown as BackendCalls)
+    const models = [{ id: 'm', name: 'M', tiers: ['high'] }]
+    backends.catalog('local', {
+      ready: false,
+      busy: '正在启动引擎',
+      models,
+      capabilities: [],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [],
+    })
+    await expect(backends.check(job([]), files)).rejects.toThrow('正在启动引擎')
+  })
+
   describe('where a model runs', () => {
     const catalogOf = (models: string[], ready = true) => ({
       ready,

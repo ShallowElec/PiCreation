@@ -484,6 +484,8 @@ function EngineCard({
   const here = b.problem ? sectionsNamedIn(b.problem, sections) : []
   const sendsHere = unlisted && here.length > 0 && here.every((id) => id === 'engine')
   const told = state === 'failed' || state === 'starting' || (connects && connecting) || (unlisted && !sendsHere)
+  // Why it does not run, or what it is busy with while it starts.
+  const why = b.problem ?? b.busy
   const install = lead ? 'pill primary engine-install' : 'pill engine-install'
   return (
     <Card className={`engine-card ${state}`}>
@@ -520,9 +522,9 @@ function EngineCard({
           {builds.some((i) => i.active) ? <Stat label="来源">PiCreation 安装</Stat> : b.ready && <Stat label="来源">自行安装</Stat>}
         </span>
       )}
-      {told && b.problem && (
+      {told && why && (
         <p className={state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
-          <SettingsText store={store} text={failed?.problem ?? b.problem} />
+          <SettingsText store={store} text={failed?.problem ?? why} />
         </p>
       )}
       {(envs.length > 0 || components.length > 0) && (

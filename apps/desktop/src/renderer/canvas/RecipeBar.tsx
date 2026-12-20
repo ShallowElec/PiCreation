@@ -216,21 +216,36 @@ export const othersOf = (
   )
 
 /**
+ * The model picked in 对比 among `others` that the last run of picture `id` was refused for (`refusedPick`), with the
+ * count that flashes its 对比 control; null without one, or once it is no longer picked.
+ */
+export function useRefusedPick(store: Store, id: string, others: readonly act.ModelPick[]): State['refusedPick'] {
+  const refused = useStore(store, (s) => (s.refusedPick?.id === id ? s.refusedPick : null))
+  return refused && others.some((o) => o.model === refused.model && o.tier === refused.tier) ? refused : null
+}
+
+/** What a model picked in 对比 that a run was refused for says, after its name in the run's notice. */
+export const NEEDS_WORDS = '需要提示词：从对比中去掉它再生成'
+
+/**
  * The 对比 chip's menu: every other model and tier that can make what the recipe makes, each a toggle that adds it to
  * the run, so the recipe is made with each one added too, each into a picture of its own, then shown side by side. One
- * that cannot take the recipe's inputs, or cannot run where it runs, cannot be added and says why.
+ * that cannot take the recipe's inputs, or cannot run where it runs, cannot be added and says why. The one a run was
+ * refused for (`refused`) is marked, saying why.
  */
 export function CompareMenu({
   backend,
   recipe,
   roles,
   also,
+  refused,
   toggle,
 }: {
   backend: BackendInfo
   recipe: Recipe
   roles: Role[]
   also: act.ModelPick[]
+  refused?: act.ModelPick | null
   toggle(pick: act.ModelPick): void
 }) {
   // A model several backends offer is listed once, by the entry of the backend it runs on.
@@ -241,16 +256,18 @@ export function CompareMenu({
       if (m.id === recipe.model && tier === recipe.tier) return []
       const name = modelName(backend, [], { model: m.id, tier, refs: [] })
       const added = also.some((a) => a.model === m.id && a.tier === tier)
+      const wants = added && refused?.model === m.id && refused.tier === tier
+      const why = blocker ?? (wants ? NEEDS_WORDS : undefined)
       return [
         <button
           key={`${m.id}/${tier}`}
-          className="menu-item"
+          className={wants ? 'menu-item needs-words' : 'menu-item'}
           role="menuitemcheckbox"
           aria-checked={added}
           aria-label={`同时用 ${name} 生成`}
           aria-disabled={blocker ? 'true' : undefined}
-          aria-description={blocker ?? undefined}
-          data-tip={blocker ?? undefined}
+          aria-description={why}
+          data-tip={why}
           onClick={blocker ? undefined : () => toggle({ model: m.id, tier })}
         >
           <NameChip name={m.name} chip={pickTier(backend, { model: m.id, tier })} />

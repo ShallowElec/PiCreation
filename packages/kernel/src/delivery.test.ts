@@ -13,7 +13,7 @@ import { NAMING, type ExportOptions } from './shared/delivery'
 import { defaultRecipe, fitChange, fitRecipe, IMAGE, inputEdges, PROMPT, readImage, type ImageParams, type Recipe } from './shared/image'
 import { TEXT, TEXT_OUT } from './shared/text'
 import { readiness } from './shared/readiness'
-import { importRecipes, infotext, recipeFile } from './shared/recipe'
+import { importRecipes, recipeFile } from './shared/recipe'
 
 let dir = ''
 let kernel: Kernel
@@ -473,12 +473,13 @@ describe('recipe files', () => {
     ['the seed its recipe fixes once it was changed after its result', 2, { seed: 9, cfg: 4 }, 'Seed: 9, '],
     ['no seed once its recipe, leaving the seed random, was changed after its result', null, { cfg: 4 }, ''],
   ])('read as A1111 text, with the model by its name and short hash, carry %s', async (_, seed, change, said) => {
-    const model = `sha256:${'e'.repeat(64)}`
-    const a = await picture('甲', { ...recipe('雪中灯塔', 0), seed, model })
+    const sha256 = 'e'.repeat(64)
+    const model = `sha256:${sha256}`
+    const a = await picture('甲', { ...recipe('雪中灯塔', 0), seed, model, refs: [{ kind: 'model', name: 'Juggernaut XL', sha256 }] })
     if (Object.keys(change).length) await kernel.execute({ command: 'image.setRecipe', args: { id: a, recipe: change } })
-    const text = infotext((await kernel.session()).document, [a], [{ id: model, name: 'Juggernaut XL' }])
+    const text = await kernel.recipeText([a])
     const cfg = change.cfg ?? 3
-    expect(text.split('\n')).toEqual([
+    expect(text?.split('\n')).toEqual([
       '雪中灯塔',
       'Negative prompt: 模糊',
       `Steps: 30, Sampler: euler, Schedule type: moss, CFG scale: ${cfg}, Shift: 5, ${said}Size: 128x96, Model hash: eeeeeeeeee, Model: Juggernaut XL, Model id: ${model}, Tier: high`,
@@ -497,7 +498,7 @@ describe('recipe files', () => {
     const provenance = { app: '1.2.3', backend: { id: 'local', plugin: 'acme.local', version: '1' }, models }
     const results = [{ ...first, made: { ...first.made, provenance } }]
     await kernel.execute({ command: 'node.setParams', args: { id: a, params: { results } } })
-    const line = infotext((await kernel.session()).document, [a], []).split('\n')[2]
+    const line = (await kernel.recipeText([a]))?.split('\n')[2]
     expect(line).toBe(
       'Steps: 30, Sampler: euler, Schedule type: moss, CFG scale: 3, Shift: 5, Seed: 5, Size: 128x96, Model: moss-image, ' +
         'Model id: moss-image, Tier: high, VAE hash: 2222222222, VAE: vae-ft-mse, LoRAs: ink:0.8, ' +

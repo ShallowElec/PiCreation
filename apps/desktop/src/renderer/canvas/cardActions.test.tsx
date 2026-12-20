@@ -24,12 +24,12 @@ vi.hoisted(() => {
     platform: 'Linux',
     clipboard: { writeText: vi.fn(() => Promise.resolve()), write: vi.fn(() => Promise.resolve()) },
   })
-  // What a page puts on the clipboard, each type as the Blob it was given.
+  // What a page puts on the clipboard, each type as the Blob, or the promise of one, it was given.
   vi.stubGlobal(
     'ClipboardItem',
     class {
-      items: Record<string, Blob>
-      constructor(items: Record<string, Blob>) {
+      items: Record<string, Blob | Promise<Blob>>
+      constructor(items: Record<string, Blob | Promise<Blob>>) {
         this.items = items
       }
       getType(type: string) {
@@ -109,22 +109,38 @@ it.each([
   })
 })
 
-it('复制参数 in the toolbar’s ⋯ copies the picture’s settings as A1111 text, beside the recipe file a paste here takes back in', async () => {
-  const toolbar = mount(
-    <CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, same: none, reference: none }} />,
-  )
-  await toolbar.click('更多')
-  await toolbar.click(toolbar.said().find((name) => name.startsWith('复制参数')) ?? '')
-  const [item] = (vi.mocked(navigator.clipboard.write).mock.calls[0]?.[0] ?? []) as ClipboardItem[]
-  const read = async (type: string) => (await item?.getType(type))?.text() ?? ''
-  const [text, html] = await Promise.all([read('text/plain'), read('text/html')])
-  const pasted = incoming([], (type) => (type === 'text/plain' ? text : type === 'text/html' ? html : ''))
-  const names = pasted?.kind === 'recipes' && (JSON.parse(pasted.text) as { pictures: { name: string }[] }).pictures.map((p) => p.name)
-  expect({ text: text.split('\n'), names }).toEqual({
-    text: ['灯塔', 'Steps: 30, Sampler: euler, Schedule type: moss, CFG scale: 3, Shift: 5, Size: 512x512, Model: m, Model id: m'],
-    names: ['灯塔'],
-  })
-})
+it.each<[string, () => Promise<string | null>, 'given' | 'file']>([
+  ['as the text the kernel’s exporters give', () => Promise.resolve('灯塔\nSteps: 30, Model: m'), 'given'],
+  ['as the recipe file when no exporter gives text, as with the formats plugin off', () => Promise.resolve(null), 'file'],
+  ['as the recipe file when the kernel fails to answer', () => Promise.reject(new Error('连接已断开')), 'file'],
+])(
+  '复制参数 in the toolbar’s ⋯ copies the picture’s settings %s, beside the recipe file a paste here takes back in',
+  async (_, answer, plain) => {
+    vi.mocked(navigator.clipboard.write).mockClear()
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const asked = vi.spyOn(api, 'recipeText').mockImplementation(answer)
+    asked.mockClear()
+    const toolbar = mount(
+      <CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, same: none, reference: none }} />,
+    )
+    await toolbar.click('更多')
+    await toolbar.click(toolbar.said().find((name) => name.startsWith('复制参数')) ?? '')
+    const [item] = (vi.mocked(navigator.clipboard.write).mock.calls[0]?.[0] ?? []) as ClipboardItem[]
+    const read = async (type: string) => (await item?.getType(type))?.text() ?? ''
+    const [text, html] = await Promise.all([read('text/plain'), read('text/html')])
+    const pasted = incoming([], (type) => (type === 'text/plain' ? text : type === 'text/html' ? html : ''))
+    const file = pasted?.kind === 'recipes' ? pasted.text : ''
+    expect({
+      asked: asked.mock.calls,
+      text,
+      names: (JSON.parse(file) as { pictures: { name: string }[] }).pictures.map((p) => p.name),
+    }).toEqual({
+      asked: [[['p']]],
+      text: plain === 'given' ? '灯塔\nSteps: 30, Model: m' : file,
+      names: ['灯塔'],
+    })
+  },
+)
 
 it('参数网格… in the toolbar’s ⋯ opens the folded inspector at 对比与网格, with the picture’s grid form open', async () => {
   const store = page(['view', 'edit', 'run'], true)

@@ -115,11 +115,11 @@ const NOT_OPEN: Partial<Record<Blocker['state'], keyof typeof BLOCKED>> = {
 /**
  * 在 {engine} 中打开 for picture `id` made with `recipe`, whose model runs on a backend with `edit` that says its engine
  * opens it (`opensInEngine`), as ComfyUI's editor does a workflow in its own format, or whose model such a backend names
- * while it lists no such model, as a workflow brought in with a picture before ComfyUI is reached: puts what the picture
- * would run as into the engine's own editor, such as a workflow into ComfyUI's list, and opens the engine's page in a
- * browser. Greyed, with its state's word, where that page cannot be opened from here (`pageBlocked`), which starting the
- * engine does not change, and while the engine cannot take it (`NOT_OPEN`); null for any other model, as a checkpoint,
- * whose workflow is built in.
+ * while it lists no such model, as a workflow file dropped before ComfyUI is reached, or a project opened on another
+ * computer: puts what the picture would run as into the engine's own editor, such as a workflow into ComfyUI's list, and
+ * opens the engine's page in a browser. Greyed, with its state's word, where that page cannot be opened from here
+ * (`pageBlocked`), which starting the engine does not change, and while the engine cannot take it (`NOT_OPEN`); null for
+ * any other model, as a checkpoint, whose workflow is built in.
  */
 function openInEngine(store: Store, id: string, recipe: Recipe): CardAction | null {
   const { backend: info, envs } = store.state

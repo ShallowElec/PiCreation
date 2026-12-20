@@ -104,6 +104,54 @@ describe('ImageFormats', () => {
   })
 })
 
+describe('the recipe as text other tools read', () => {
+  it.each<[string, [id: string, answer: string | null | Error, enabled?: boolean][], string | null, string[]]>([
+    [
+      'past one that gives none, as one without the method does',
+      [
+        ['plain', null],
+        ['a1111', 'Steps: 30'],
+      ],
+      'Steps: 30',
+      [],
+    ],
+    [
+      'past one of a plugin turned off',
+      [
+        ['off', 'Off: 1', false],
+        ['a1111', 'Steps: 30'],
+      ],
+      'Steps: 30',
+      [],
+    ],
+    [
+      'past one that fails, which the log names',
+      [
+        ['broken', new Error('crashed')],
+        ['a1111', 'Steps: 30'],
+      ],
+      'Steps: 30',
+      ['exporter broken of p gave no text: crashed'],
+    ],
+    ['none when none gives one', [['plain', null]], null, []],
+  ])('is the first text the exporters give, in their order: %s', async (_, answers, text, warned) => {
+    const entries = answers.map(([id, , enabled]) => exporter('p', id, ['image/png'], enabled))
+    const warnings: string[] = []
+    const f = new ImageFormats({
+      contributions: { list: (_kind, o) => entries.filter((e) => o?.enabled === undefined || e.enabled === o.enabled) as never },
+      invoke: async (_plugin, target, method) => {
+        if (method !== 'text') throw new Error(`asked ${method}`)
+        const answer = answers.find(([id]) => `exporter:${id}` === target)?.[1] ?? null
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+      warn: (message) => warnings.push(message),
+      requests,
+    })
+    expect({ text: await f.text(meta), warnings }).toEqual({ text, warnings: warned })
+  })
+})
+
 describe('reading the recipe in a picture', () => {
   /** Formats over `entries`, whose importers answer as `answers` says by id, and the importers asked in turn. */
   function readers(entries: Contribution<'importers'>[], answers: Record<string, string | null | Error>) {

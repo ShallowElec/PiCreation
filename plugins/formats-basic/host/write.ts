@@ -3,10 +3,10 @@
  * picture again:
  * - PNG: two iTXt chunks (UTF-8 text) right after the header, in place of any text chunks of the same names.
  *   `parameters` is the recipe in A1111's text form (the description, `Negative prompt: …`, then `Steps, Sampler,
- *   Schedule type, CFG scale, Shift, Seed, Size, Model hash, Model, Model id, Tier`, and `VAE hash`, `VAE`, `LoRAs`,
- *   `Lora hashes` and `Version` when known); `picreation` is JSON `{ app, name, recipe, seed, edits, provenance }`, the
- *   edits being the edit steps' settings as in a recipe file. A picture whose backend ran a ComfyUI graph also gets
- *   `prompt`, that graph as JSON, which ComfyUI opens as a workflow.
+ *   Schedule type, CFG scale, Shift, Seed, Size, Model hash, Model, Model id, Tier, VAE hash, VAE, LoRAs, Lora hashes,
+ *   Version`, each left out when empty or unknown); `picreation` is JSON `{ app, name, recipe, seed, edits,
+ *   provenance }`, the edits being the edit steps' settings as in a recipe file. A picture whose backend ran a ComfyUI
+ *   graph also gets `prompt`, that graph as JSON, which ComfyUI opens as a workflow.
  * - JPEG and WebP: one XMP packet, in place of any there was, with the name as `dc:title`, the `parameters` text as
  *   `dc:description` and the same JSON as `picreation:recipe`. A JPEG gets it as an APP1 segment after its JFIF and
  *   EXIF ones, a WebP as an `XMP ` chunk of the extended format.
@@ -17,7 +17,10 @@ import type { ExportMeta } from '@picreation/plugin-api'
 
 const autoV2 = (sha256: string) => sha256.slice(0, 10).toLowerCase()
 
-/** The recipe as A1111 writes it into `parameters`; null for an imported picture. */
+/**
+ * The recipe as A1111 writes it into `parameters`, which the app also puts on the clipboard for 复制参数; null for an
+ * imported picture.
+ */
 export function parameters(m: ExportMeta): string | null {
   const r = m.recipe
   if (!r) return null
@@ -27,6 +30,8 @@ export function parameters(m: ExportMeta): string | null {
     const sha256 = file(kind, id)?.sha256
     return sha256 && autoV2(sha256)
   }
+  // A model the library hashed goes by `sha256:<hex>` (`ModelEntry.id`), which tells its hash where its result recorded none.
+  const model = file('model', r.model)?.sha256 ?? /^sha256:([0-9a-f]{64})$/.exec(r.model)?.[1]
   const loraHashes = r.loras.flatMap((l) => {
     const lora = file('lora', l.id)
     return lora?.sha256 ? [`${lora.name}: ${autoV2(lora.sha256)}`] : []
@@ -39,7 +44,7 @@ export function parameters(m: ExportMeta): string | null {
     ['Shift', r.shift],
     ['Seed', m.seed ?? r.seed ?? undefined],
     ['Size', `${r.width}x${r.height}`],
-    ['Model hash', hash('model', r.model)],
+    ['Model hash', model && autoV2(model)],
     ['Model', m.modelName ?? r.model],
     ['Model id', r.model],
     ['Tier', r.tier],
@@ -51,7 +56,8 @@ export function parameters(m: ExportMeta): string | null {
     ['Lora hashes', loraHashes.length ? `"${loraHashes.join(', ')}"` : undefined],
     ['Version', m.provenance ? `PiCreation ${m.provenance.app}` : undefined],
   ]
-  const line = fields.flatMap(([k, v]) => (v === undefined ? [] : [`${k}: ${v}`])).join(', ')
+  // A setting left empty, such as the tier of a model that has none, is no setting to another tool.
+  const line = fields.flatMap(([k, v]) => (v === undefined || v === '' ? [] : [`${k}: ${v}`])).join(', ')
   return [r.prompt, ...(r.negative ? [`Negative prompt: ${r.negative}`] : []), line].join('\n')
 }
 

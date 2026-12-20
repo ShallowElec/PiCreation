@@ -29,7 +29,7 @@ import type { Point, Rect } from '../camera'
 import { clearSpot } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import { askNeeds, choosePlace, runOrFix } from '../CardControls'
-import { othersOf } from '../RecipeBar'
+import { NEEDS_WORDS, othersOf } from '../RecipeBar'
 import { NOTHING } from './useScene'
 
 /** The node the new picture's card stands for on the canvas, as its `data-node`, so its ports respond as a card's do. */
@@ -63,14 +63,18 @@ const draftRect = (d: act.Draft): Rect => {
 }
 
 /**
- * Says which of `others`, picked in 对比 to make `recipe` with too, takes words while the copy it would get has none,
- * `copied` being the words it would get, and is true then: the kernel would refuse to run that copy (`runBlocker`), so
- * nothing is made.
+ * Says which of `others`, picked in 对比 to make picture `id`'s `recipe` with too, takes words while the copy it would
+ * get has none, `copied` being the words it would get, and is true then: the kernel would refuse to run that copy
+ * (`runBlocker`), so nothing is made. The picture's 对比 control then flashes and its menu marks that model
+ * (`refusedPick`), which a run that goes clears.
  */
-function wantsWords(store: Store, recipe: Recipe, others: readonly act.ModelPick[], copied: string): boolean {
-  const { backend, models } = store.state
+function wantsWords(store: Store, id: string, recipe: Recipe, others: readonly act.ModelPick[], copied: string): boolean {
+  const { backend, models, refusedPick } = store.state
   const wanting = copied.trim() ? undefined : others.find((o) => takes(backend, fitChange(recipe, o, backend)).prompt)
-  if (wanting) toast(`「${modelName(backend, models.models, { ...wanting, refs: [] })}」需要提示词：从对比中去掉它再生成`)
+  if (wanting) {
+    toast(`「${modelName(backend, models.models, { ...wanting, refs: [] })}」${NEEDS_WORDS}`)
+    store.set({ refusedPick: { id, model: wanting.model, tier: wanting.tier, n: (refusedPick?.n ?? 0) + 1 } })
+  } else if (refusedPick?.id === id) store.set({ refusedPick: null })
   return wanting !== undefined
 }
 
@@ -135,7 +139,8 @@ export interface DraftState {
   /**
    * Makes the drafted picture. Leaving a draft with words or lines in it keeps it as a picture not run yet, which then
    * waits on the start the draft waited on (`awaitingStart`) and runs once something can; one with neither goes, and the
-   * start with it.
+   * start with it. Words typed for another model before one that takes none was picked stay out of the picture and come
+   * back in the next draft, as a closed draft's do.
    */
   finishDraft(start: boolean, others?: act.ModelPick[]): Promise<void>
   /**
@@ -152,7 +157,8 @@ export interface DraftState {
   /**
    * Runs picture `id` as its run button does, Ctrl+Enter too: with the other models picked in its bar, when it has any,
    * or to what fixes what keeps it from running (`runOrFix`). One held after a restart goes on; one already queued or
-   * under way is not queued again, and says so.
+   * under way is not queued again, and says so. One refused for a model picked in 对比 that needs words it lacks opens
+   * alone in the inspector at 对比与网格, whose 对比 marks that model.
    */
   runPicture(id: string): void
   /**
@@ -166,7 +172,10 @@ export interface DraftState {
 export function useDraft({ store, runs, byId, selection, setSelection, elsewhere, compare, pulse, firstPicture }: Drafting): DraftState {
   const [draft, setDraftState] = useState<act.Draft | null>(null)
   const draftRef = useRef<act.Draft | null>(null)
-  /** The words of the draft last closed, which the next draft without words of its own starts with. */
+  /**
+   * The words of the draft last closed, or those one left out as its model takes none, which the next draft without
+   * words of its own starts with.
+   */
   const kept = useRef('')
   const draftRun = useRef<(() => void) | null>(null)
   const setDraft = useCallback((next: act.Draft | null) => {
@@ -243,7 +252,12 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     const taking = inputEdges(doc, id).map((e) => e.role)
     const others = recipe ? othersOf(picks[id], recipe, backend, taking) : []
     // Each copy gets the picture's words, or its text's, as it gets the picture's lines.
-    if (recipe && wantsWords(store, recipe, others, runRecipe(doc, id, recipe).prompt)) return
+    if (recipe && wantsWords(store, id, recipe, others, runRecipe(doc, id, recipe).prompt)) {
+      // Its 对比 control is in the inspector, which shows it for the picture alone selected, as for its prompt field.
+      select(new Set([id]))
+      store.set({ inspectorFolded: false, foldedSections: store.state.foldedSections.filter((n) => n !== '对比与网格') })
+      return
+    }
     if (others.length) void runModels(id, others)
     else void act.run(store, [id])
   }
@@ -290,10 +304,12 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (!d) return
       // A text it takes its description from gives the words, as they are now; its own field is not shown.
       const text = d.inputs.find((i) => i.role === PROMPT)?.from
-      // A model that takes no prompt runs without one (`wordsTaken`), as a workflow that marks none does; words typed
-      // for another model before it was picked keep nothing, as nothing shows them.
+      // A model that takes no prompt runs without one (`wordsTaken`), as a workflow that marks none does. Words typed for
+      // another model before it was picked are not its own, as nothing shows them: they go to the next draft whose model
+      // takes words, as a closed draft's do, and not into the picture, which they would name and go out with.
       const prompted = text !== undefined || takes(store.state.backend, d.recipe).prompt
       const words = text ? act.latestText(store, text) : prompted ? d.recipe.prompt : ''
+      const hidden = !prompted && d.recipe.prompt.trim() ? d.recipe.prompt : ''
       if (!words.trim()) {
         if (start && prompted) {
           toast(text ? '先在文本里写提示词' : '先输入提示词')
@@ -303,15 +319,16 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         // Left with nothing wired to it, it goes; one fed or feeding stays as a picture not run, keeping its lines, which
         // undo takes away.
         if (!start && !d.inputs.length && !d.feeds) {
+          if (hidden) kept.current = hidden
           setDraft(null)
           dropStart()
           return
         }
       }
       // Each copy for another model picked in 对比 gets the draft's recipe, its words included, and its lines.
-      if (start && wantsWords(store, d.recipe, others, text ? words : d.recipe.prompt)) return
+      if (start && wantsWords(store, DRAFT, d.recipe, others, words)) return
       setDraft(null)
-      kept.current = ''
+      kept.current = hidden
       // Run, it spends the start it waited on; kept as a picture not run, that picture waits on it in its place, shown
       // on no card while it is being made.
       const asked = store.state.awaitingStart
@@ -320,7 +337,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       else if (start) dropStart()
       const several = start && others.length > 0
       const mark = moves.current
-      const id = await act.createPicture(store, d, start && !several)
+      const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, start && !several)
       const now = store.state.awaitingStart
       if (carried && now?.ask === carried.ask) store.set({ awaitingStart: id ? { ...now, picture: id } : null })
       if (firstPicture && id) store.set({ inspectorFolded: true })
@@ -338,6 +355,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       suggested = '',
     ) => {
       select(NOTHING)
+      // What a run of the draft before was refused for is not this one's.
+      if (store.state.refusedPick?.id === DRAFT) store.set({ refusedPick: null })
       // Words go only to a draft that shows them: one whose model takes none would hide them, run with them and be named
       // after them, and they would not come back to the next draft.
       const shown = takes(store.state.backend, recipe).prompt

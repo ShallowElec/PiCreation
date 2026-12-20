@@ -126,3 +126,17 @@ it.each([
     .find((attrs) => attrs['aria-label']?.startsWith(label))
   expect(button ? ('disabled' in button ? 'greyed' : 'offered') : 'missing').toBe(state)
 })
+
+/** Picture 灯塔 as `p` with three video clips, and as `q` with only its first. */
+const clips = (id: string) => {
+  const shown = withSingle(id)
+  return shown && ({ ...shown, results: shown.results.map((r) => ({ ...r, kind: 'video' })) } as unknown as ImageParams)
+}
+
+it.each([
+  ['one of three', ['p'], '删除这段'],
+  ['its picture’s only one, greyed', ['q', 'p'], '只剩一段结果，不能单独删除'],
+])('review’s remove button on a video clip, %s, calls it a clip', (_, ids, label) => {
+  const said = reviewing(openReview(ids, clips)!, undefined, clips).said()
+  expect(said.some((name) => name.startsWith(label))).toBe(true)
+})

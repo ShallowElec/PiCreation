@@ -1,11 +1,11 @@
 /**
  * The kernel's side of the `exporters` and `importers` contributions: writing a picture's recipe into its file through
- * the first exporter of a plugin turned on that takes the file's type, and reading it back through the importers that
- * take it (the built-in ones are `plugins/formats-basic`). Writers and readers run in their plugin's process and
- * exchange files by path; the kernel only picks them and puts a written file in place. A file brought in without a
- * picture, such as a workflow, is read the same way, from a copy the kernel writes for each importer. On a server, the
- * importers of the plugins only its worker runs, such as an engine's workflow reader, take their turn in the same order,
- * reading the file on the worker (`RemoteImporter`).
+ * the first exporter of a plugin turned on that takes the file's type, giving it as text other tools read for the
+ * clipboard, and reading it back through the importers that take it (the built-in ones are `plugins/formats-basic`).
+ * Writers and readers run in their plugin's process and exchange files by path; the kernel only picks them and puts a
+ * written file in place. A file brought in without a picture, such as a workflow, is read the same way, from a copy the
+ * kernel writes for each importer. On a server, the importers of the plugins only its worker runs, such as an engine's
+ * workflow reader, take their turn in the same order, reading the file on the worker (`RemoteImporter`).
  */
 import { copyFile, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -207,6 +207,26 @@ export class ImageFormats {
       }
     }
     if (rejects && failures.length) throw failures[0]
+    return null
+  }
+
+  /**
+   * The recipe in `meta` as text other tools read, such as A1111's `parameters`: the first text the exporters of the
+   * plugins turned on give, asked in their order; null when none gives one, as an exporter without text gives none. One
+   * that fails is passed over, as a copy of the settings still goes without its text; the log says why.
+   */
+  async text(meta: ExportMeta): Promise<string | null> {
+    for (const exporter of this.#d.contributions.list('exporters', { enabled: true })) {
+      try {
+        const text = await this.#d.invoke(exporter.plugin, `exporter:${exporter.id}`, 'text', [meta])
+        if (text !== null && typeof text !== 'string') throw new Error('its text is not a string')
+        if (text) return text
+      } catch (error) {
+        this.#d.warn(
+          `exporter ${exporter.id} of ${exporter.plugin} gave no text: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
     return null
   }
 

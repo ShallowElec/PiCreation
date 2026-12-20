@@ -312,6 +312,8 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   const shownLiked = !!(current && pictures(current.node)?.results[current.result]?.liked)
   const shownPicture = current && pictures(current.node)
   const removable = !!current && !!shownPicture && act.removable(shownPicture, current.result)
+  // A video's result is a clip, as its card's menu calls it.
+  const unit = current && shownPicture?.results[current.result]?.kind === 'video' ? '段' : '张'
   const picks = pickable(review, pictures)
   // The result its picture already shows is a state to read, not a button that does nothing.
   const isCurrent = !!current && pictures(current.node)?.current === current.result
@@ -421,7 +423,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           </TextButton>
           {mayEdit && (
             <IconButton
-              label={removable || !current ? `删除这张 ${key('reviewRemove')}` : '只剩一张结果，不能单独删除'}
+              label={removable || !current ? `删除这${unit} ${key('reviewRemove')}` : `只剩一${unit}结果，不能单独删除`}
               disabled={!removable}
               onClick={commands.remove}
             >

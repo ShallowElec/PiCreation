@@ -2,7 +2,7 @@
 import { readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
-import { importRecipes, infotext, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
+import { importRecipes, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
 import { api, uploadPluginArchive } from '../bridge'
 import { recipesTransfer } from '../canvas/clipboard'
 import { stepFieldsOf } from '../registry'
@@ -72,17 +72,26 @@ export function exportRecipeFile(store: Store, ids: string[]): void {
 }
 
 /**
- * Puts the settings of the pictures among `ids` on the clipboard: as text in A1111's form (`infotext`), which other
- * tools read, and as the recipe file in the HTML beside it (`recipesTransfer`), which a paste here brings back as new
- * pictures.
+ * Puts the settings of the pictures among `ids` on the clipboard: as the text other tools read, which the kernel has a
+ * plugin's exporter write (`recipeText`, A1111's form from the built-in formats), and as the recipe file in the HTML
+ * beside it (`recipesTransfer`), which a paste here brings back as new pictures. With no exporter giving text, or the
+ * kernel not answering, the text is the recipe file too.
  */
 export function copyRecipes(store: Store, ids: string[]): void {
   const file = recipesOf(store, ids)
   if (!file) return
-  const { text, html } = recipesTransfer(JSON.stringify(file), infotext(store.state.doc, ids, store.state.backend.models))
+  const json = JSON.stringify(file)
+  const copied = api.recipeText(ids).then(
+    (text) => recipesTransfer(json, text ?? json),
+    (error: unknown) => {
+      console.warn('[clipboard] copied the recipe file as the text, as the kernel gave none:', error)
+      return recipesTransfer(json, json)
+    },
+  )
+  // The write starts within the click with the text still to come: a browser tab allows a write only while it lasts.
   const item = new ClipboardItem({
-    'text/plain': new Blob([text], { type: 'text/plain' }),
-    'text/html': new Blob([html], { type: 'text/html' }),
+    'text/plain': copied.then(({ text }) => new Blob([text], { type: 'text/plain' })),
+    'text/html': copied.then(({ html }) => new Blob([html], { type: 'text/html' })),
   })
   void navigator.clipboard.write([item]).then(() => toast(`已复制 ${file.pictures.length} 张图片的参数`), failed)
 }

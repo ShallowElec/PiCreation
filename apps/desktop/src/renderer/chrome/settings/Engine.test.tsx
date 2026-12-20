@@ -43,7 +43,12 @@ it('groups the node packs under 节点包, to install or remove, without the eng
 const build = (state: LibraryItem['state']): LibraryState => ({ items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state }] })
 
 it.each<
-  [string, Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'modelCount' | 'noModels' | 'problem'>, EngineState, EnvInfo['state'][]?]
+  [
+    string,
+    Pick<BackendSummary, 'ready' | 'starting' | 'busy' | 'library' | 'modelCount' | 'noModels' | 'problem'>,
+    EngineState,
+    EnvInfo['state'][]?,
+  ]
 >([
   ['ready', { ready: true }, 'ready'],
   ['building its Python environment', { ready: false }, 'installing', ['installing']],
@@ -68,6 +73,7 @@ it.each<
   ['with its Python environment built and not running', { ready: false }, 'failed', ['ready']],
   ['not ready with nothing to install, such as a WebUI the user runs that is not running', { ready: false }, 'unset'],
   ['not reported yet', { ready: false, starting: true }, 'starting'],
+  ['with its installed build busy starting', { ready: false, library: build('installed'), busy: '正在启动引擎' }, 'starting'],
 ])('a local engine %s shows as %s', (_, backend, state, envs = []) => {
   expect(
     engineState(
@@ -399,6 +405,13 @@ it('an installed engine with no model says so on hover and leads to the model li
 it('an installed engine that fails to start shows 未启动 and why, though it lists no model', () => {
   const text = mount(<Engines store={placeStore({ problem: 'ComfyUI 启动超时', modelCount: 0, library: build('installed') }, [])} />).text()
   expect([text.includes('未启动'), text.includes('ComfyUI 启动超时'), text.includes('打开模型库')]).toEqual([true, true, false])
+})
+
+it('an installed engine busy starting shows 启动中 and what it is busy with, not 未启动', () => {
+  const text = mount(
+    <Engines store={placeStore({ busy: '正在下载 CUDA 运行库：进度见「引擎与平台」', library: build('installed') }, [])} />,
+  ).text()
+  expect([text.includes('启动中'), text.includes('正在下载 CUDA 运行库'), text.includes('未启动')]).toEqual([true, true, false])
 })
 
 it.each([

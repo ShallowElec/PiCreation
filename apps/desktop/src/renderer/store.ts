@@ -220,6 +220,12 @@ export interface State {
   quietSample: boolean
   /** The picture whose prompt field in the inspector is to take the keys, as a run with no prompt asks; null once it has. */
   writePrompt: string | null
+  /**
+   * The model and tier picked in 对比 that the last run of picture `id` (the new picture's card, as `DRAFT`) was refused
+   * for, as it takes words its copy would lack: the picture's 对比 control flashes once for each refusal, counted by `n`,
+   * and its menu marks the model while it is still picked. Null once that picture runs, or a new picture is started.
+   */
+  refusedPick: { id: string; model: string; tier: string; n: number } | null
   /** A new picture with this model to draft in the middle of the canvas, as the 模型库's 新建图片 asks; null once drafted. */
   draftModel: DraggedModel | null
   /**
@@ -392,6 +398,7 @@ export class Store {
       awaitingStart: null,
       quietSample: false,
       writePrompt: null,
+      refusedPick: null,
       edited: null,
       pickTool: null,
       offerTool: null,

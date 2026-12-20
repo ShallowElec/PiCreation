@@ -66,8 +66,11 @@ const file = (name: string): ModelEntry => ({
   card: { name },
 })
 
-/** The backend over `models`, with `listed` holding the programs it supervises that settings would list. */
-function backend(models: ModelEntry[]): { backend: Backend; listed: Set<Supervised> } {
+/**
+ * The backend over `models`, with `listed` holding the programs it supervises that settings would list, and `engine`
+ * the moss-server its settings name.
+ */
+function backend(models: ModelEntry[], engine = join(dir, 'moss-server.cjs')): { backend: Backend; listed: Set<Supervised> } {
   const listed = new Set<Supervised>()
   const process: ProcessService = {
     ...processes,
@@ -88,7 +91,7 @@ function backend(models: ModelEntry[]): { backend: Backend; listed: Set<Supervis
     id: 'picreation.backend-moss',
     dataDir: dir,
     log: () => {},
-    settings: { get: (key: string) => (key === 'enginePath' ? join(dir, 'moss-server.cjs') : undefined), onChange: () => () => {} },
+    settings: { get: (key: string) => (key === 'enginePath' ? engine : undefined), onChange: () => () => {} },
     backends: { register: (b: Backend) => (registered = b) },
     models: { dir, list: () => models, onChange: () => () => {}, classify: () => {}, register: () => Promise.resolve() },
     downloads: { list: () => [], onProgress: () => () => {} },
@@ -154,6 +157,25 @@ const job = (progress: JobContext['progress'] = () => {}): JobContext => ({
 const noted = async () => (await readFile(join(dir, 'notes.txt'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean)
 
 describe('the moss backend', () => {
+  it.each([
+    ['starting its engine', 'moss-server.cjs', '正在启动引擎'],
+    [
+      'fetching the CUDA libraries a -system-cuda build loads',
+      'cu12-system-cuda/moss-server.cjs',
+      '正在下载 CUDA 运行库：进度见「引擎与平台」',
+    ],
+  ])('tells %s as what it is busy with, not as a problem, so the app shows it starting', async (_, engine, phase) => {
+    await mkdir(join(dir, 'cu12-system-cuda'))
+    await writeFile(join(dir, 'cu12-system-cuda', 'moss-server.cjs'), SERVER)
+    await chmod(join(dir, 'cu12-system-cuda', 'moss-server.cjs'), 0o755)
+    const { backend: b } = backend([], join(dir, engine))
+    const told = [b.catalog()]
+    b.onCatalog(() => told.push(b.catalog()))
+    await scanned(b)
+    const phases = told.filter((c) => c.busy === phase || c.problem === phase).map((c) => `${c.ready} ${c.problem ?? '-'} ${c.busy ?? '-'}`)
+    expect([...new Set(phases)]).toEqual([`false - ${phase}`])
+  })
+
   it('lets a crashed engine go when it starts the next, so one engine is listed', async () => {
     const { backend: b, listed } = backend([file('crash.safetensors'), file('a.safetensors'), file('b.safetensors'), file('c.safetensors')])
     await scanned(b)

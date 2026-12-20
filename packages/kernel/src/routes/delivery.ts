@@ -2,11 +2,22 @@ import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { accountOf, OWNER } from '../auth'
-import { contactSheet, exportFile, exportToFolder, exportZip, freeName, resolvePictures, type MadeRecord, type Picture } from '../delivery'
+import {
+  contactSheet,
+  exportFile,
+  exportToFolder,
+  exportZip,
+  freeName,
+  resolvePictures,
+  settingsMetas,
+  type MadeRecord,
+  type Picture,
+} from '../delivery'
 import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
 import { day, extensionOf, type PicturePick } from '../shared/delivery'
+import type { Recipe } from '../shared/image'
 import { modelTitle } from '../shared/models'
 import { KernelError, type Handlers } from '../shared/rpc'
 
@@ -49,6 +60,9 @@ export class PreparedDownloads {
 export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof deliveryCalls> {
   const { current, backends, library, shares, emit, formats, steps, logs } = parts
   const embed = formats.embed.bind(formats)
+  // Which models there are is the same for everyone; whose choices order them does not matter here.
+  const modelName = (recipe: Recipe) => modelTitle(backends.info(OWNER).models, library.list(), recipe)
+  const fields = (kind: string) => steps.contribution(kind)
 
   /**
    * The pictures picked, resolved in the open project. With `describedFor`, the account exporting them with their
@@ -74,9 +88,8 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       s.bus.document,
       picks,
       assetPath,
-      // Which models there are is the same for everyone; whose choices order them does not matter here.
-      (recipe) => modelTitle(backends.info(OWNER).models, library.list(), recipe),
-      (kind) => steps.contribution(kind),
+      modelName,
+      fields,
       describedFor === undefined ? undefined : describe,
     )
     if (found.length === 0) throw new KernelError('refused', '所选图片都还没有结果')
@@ -125,6 +138,11 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
         }
       } else throw new KernelError('invalid', `the options are not those of a ${kind} download`)
       return prepared.add(download)
+    },
+    async recipeText(ids) {
+      const texts = await Promise.all(settingsMetas(current().bus.document, ids, modelName, fields).map((meta) => formats.text(meta)))
+      const found = texts.filter((text) => text !== null)
+      return found.length ? found.join('\n\n') : null
     },
     async createShare(picks, title, ctx) {
       const s = current()

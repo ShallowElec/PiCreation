@@ -668,6 +668,10 @@ body,
   background: var(--sr-warn-soft);
 }
 
+.card2d-row .chip-wrap > .pulse {
+  border-radius: 999px;
+}
+
 .card2d-row .chip svg {
   flex: none;
   width: 14px;

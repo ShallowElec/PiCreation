@@ -324,6 +324,20 @@ a.link {
   opacity: 1;
 }
 
+/* A chip flashed to say "here", as 对比 when a model picked there is why a run was refused, glows round it once. */
+.chip-wrap > .pulse {
+  position: absolute;
+  inset: -3px;
+  border-radius: 11px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2px var(--sr-star),
+    0 0 16px 3px oklch(0.975 0.014 85 / 0.45);
+  opacity: 0;
+  animation-name: pulse;
+  animation-timing-function: ease-out;
+}
+
 @keyframes pulse {
   20% {
     opacity: 1;
@@ -756,6 +770,12 @@ a.link {
 
 .menu-item[aria-checked='true'] .menu-check {
   color: var(--sr-star);
+}
+
+/* A model picked in 对比 that a run was refused for; its tip says what to do. */
+.menu-item.needs-words,
+.menu-item.needs-words .menu-check {
+  color: var(--sr-warn);
 }
 
 /* The model picker: groups of one row per model, set apart by space alone. */

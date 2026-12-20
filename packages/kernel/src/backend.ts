@@ -1148,6 +1148,7 @@ export class Backends {
           ...(d.billed ? { billed: true as const } : {}),
           ...(!c?.ready && problem ? { problem } : {}),
           ...(!c?.ready && c?.noModels ? { noModels: true as const } : {}),
+          ...(!c?.ready && !problem && c?.busy ? { busy: c.busy } : {}),
           ...(!this.#reported.has(d.id) ? { starting: true as const } : {}),
           ...(c?.engine ? { engine: c.engine } : {}),
           ...(this.#edits.has(d.id) ? { edits: true as const } : {}),
@@ -1849,7 +1850,7 @@ export class Backends {
     const catalog = this.#catalogOf(backend)
     const declared = this.#declared.find((d) => d.id === backend)
     const waits = handed && declared?.machine !== undefined
-    if ((!catalog.ready && !waits) || !this.#reachable(backend)) return catalog.problem ?? '引擎尚未就绪'
+    if ((!catalog.ready && !waits) || !this.#reachable(backend)) return catalog.problem ?? catalog.busy ?? '引擎尚未就绪'
     const credentials = this.#credentialsOf(declared, account)
     if (credentials.missing) return `先在「引擎与平台」中填写「${declared?.name ?? backend}」的${credentials.missing}`
     return { backend, catalog, calls: this.#calls, credentials: credentials.values }

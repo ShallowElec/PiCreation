@@ -40,8 +40,8 @@ import {
   type ImageParams,
   type Recipe,
 } from './image'
-import { exportedMade, exportedStep, type StepFields } from './exported'
-import { autoV2, pathFreeRecipe, refHash } from './models'
+import { exportedStep, type StepFields } from './exported'
+import { pathFreeRecipe, refHash } from './models'
 import { migrateStep } from './stepMigration'
 import { stepSchema } from './steps'
 
@@ -118,7 +118,7 @@ const FILE_TITLES: FieldTitles = {
  * shows (`olderMade`). `seed` is the seed its shown result was drawn with when made from those, which a random seed
  * leaves out of the recipe, and `provenance` what that result recorded of the files it was made with.
  */
-function shownSettings(doc: ProjectDocument, ids: readonly string[]) {
+export function shownSettings(doc: ProjectDocument, ids: readonly string[]) {
   return ids.flatMap((id) => {
     const node = doc.nodes[id]
     const p = readImage(node)
@@ -175,53 +175,6 @@ export function recipeFile(
       }
     }),
   }
-}
-
-/**
- * The settings of the pictures among `ids` that have a recipe, as the recipe file writes them (`shownSettings`), in the
- * text A1111 writes into a picture's `parameters` and other tools read, with the fields an exported picture's metadata
- * has (the `parameters` of plugin picreation.formats-basic): the prompt, `Negative prompt: …`, then the settings on one
- * line, with the seed the shown result was drawn with where it was made from them, the model, VAE and LoRAs by their
- * names and short hashes (AutoV2) as that result recorded them, and never a path. A blank line parts the pictures. Only
- * the recipe file is read back here.
- */
-export function infotext(doc: ProjectDocument, ids: readonly string[], models: readonly { id: string; name: string }[]): string {
-  return shownSettings(doc, ids)
-    .map(({ p, recipe, seed, provenance }) => {
-      const exported = exportedMade(recipe, provenance, p)
-      const r = exported.recipe ?? recipe
-      const files = exported.provenance?.models ?? []
-      const file = (kind: string, id: string) => files.find((f) => f.kind === kind && f.id === id)
-      const short = (sha256: string | undefined) => sha256 && autoV2(sha256)
-      const name =
-        models.find((m) => m.id === recipe.model)?.name ?? file('model', r.model)?.name ?? r.refs.find((ref) => ref.kind === 'model')?.name
-      const loraHashes = r.loras.flatMap((l) => {
-        const lora = file('lora', l.id)
-        return lora?.sha256 ? [`${lora.name}: ${autoV2(lora.sha256)}`] : []
-      })
-      const fields: [string, string | number | null | undefined][] = [
-        ['Steps', r.steps],
-        ['Sampler', r.sampler],
-        ['Schedule type', r.scheduler],
-        ['CFG scale', r.cfg],
-        ['Shift', r.shift],
-        ['Seed', seed ?? r.seed],
-        ['Size', `${r.width}x${r.height}`],
-        ['Model hash', short(file('model', r.model)?.sha256 ?? refHash(r.model))],
-        ['Model', name ?? r.model],
-        ['Model id', r.model],
-        ['Tier', r.tier],
-        ['VAE hash', r.vae ? short(file('vae', r.vae)?.sha256) : undefined],
-        ['VAE', r.vae ? file('vae', r.vae)?.name : undefined],
-        ['LoRAs', r.loras.map((l) => `${l.id}:${l.strength}`).join(' ')],
-        // Quoted, as A1111 does, since the list has commas of its own.
-        ['Lora hashes', loraHashes.length ? `"${loraHashes.join(', ')}"` : undefined],
-        ['Version', exported.provenance && `PiCreation ${exported.provenance.app}`],
-      ]
-      const line = fields.flatMap(([k, v]) => (v === undefined || v === null || v === '' ? [] : [`${k}: ${v}`])).join(', ')
-      return [r.prompt, ...(r.negative ? [`Negative prompt: ${r.negative}`] : []), line].join('\n')
-    })
-    .join('\n\n')
 }
 
 /**

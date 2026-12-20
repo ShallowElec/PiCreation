@@ -77,7 +77,7 @@ export function transfer(copied: Copied): { text: string; html: string } {
 const RECIPES = 'data-picreation-recipes'
 
 /**
- * What 复制参数 puts on the clipboard: `text`, the settings as other tools read them (`infotext`), as plain text, and
+ * What 复制参数 puts on the clipboard: `text`, the settings as other tools read them (`recipeText`), as plain text, and
  * the recipe file `json` in HTML around it, which a paste here reads back (`readRecipes`) rather than the text.
  */
 export function recipesTransfer(json: string, text: string): { text: string; html: string } {

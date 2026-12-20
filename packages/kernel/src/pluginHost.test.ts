@@ -262,6 +262,15 @@ export function activate(context) {
       expect(await host.invoke('backend:b', 'describe', [{ prompt: 'a fox' }])).toBeNull()
     })
 
+    it('answers text with null for an exporter that leaves the optional method out', async () => {
+      const plain = `export function activate(context) {
+  context.exporters.register('e', { embed: async () => { throw new Error('not used') } })
+}`
+      const host = await start(plain, events(), { exporters: ['e'] })
+      await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+      expect(await host.invoke('exporter:e', 'text', [{ name: '灯塔', recipe: null, edits: [] }])).toBeNull()
+    })
+
     it.each([
       ['backend:none', 'check', '插件没有提供 backend:none'],
       ['library:b', 'download', '插件没有提供 library:b'],
