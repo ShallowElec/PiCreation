@@ -402,26 +402,26 @@ it.each([
   expect({ runs: page.run.mock.calls, said: page.said.mock.calls.map(([text]) => text) }).toEqual({ runs, said })
 })
 
-const FREE: StepCheck = { id: 'a', costs: [] }
-const ENGINE: StepCheck = { id: 'a', costs: [], runs: [{ model: 'm', backend: 'b' }] }
+const FREE: StepCheck = { id: 'a', costs: [], output: { width: 4, height: 4 } }
+const ENGINE: StepCheck = { id: 'a', costs: [], output: { width: 4, height: 4 }, runs: [{ model: 'm', backend: 'b' }] }
 
 /** A video's clip as picture `p`'s result. */
 const CLIP = { results: [{ asset: `${'a'.repeat(64)}.mp4`, width: 4, height: 4, kind: 'video' as const, duration: 5 }] }
 
 /**
  * The runs picture `p`'s step `a` starts by itself, chosen as checked `before`, then set anew and checked `after`, or
- * not set anew without it; a step with a crop frame whose tool is in hand while `held`; of a video's clip with `video`;
- * on a page that holds `scopes`.
+ * not set anew without it; a step with a crop frame whose tool is in hand while `held`; with the picture's params
+ * `over`, a video's clip say; on a page that holds `scopes`.
  */
 async function liveRuns(
   before: StepCheck,
   after: StepCheck | null,
   held: boolean,
-  video = false,
+  over: Partial<ImageParams> = {},
   scopes: Scope[] = ['view', 'edit', 'run'],
 ) {
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
-  const page = await timeline([before], [], 'a', held ? { crop: { type: 'crop', title: '裁剪' } } : {}, false, video ? CLIP : {})
+  const page = await timeline([before], [], 'a', held ? { crop: { type: 'crop', title: '裁剪' } } : {}, false, over)
   page.store.set({ principal: { ...page.store.state.principal, scopes } })
   if (held) await page.settle(() => page.store.set({ tool: 'edit' }))
   if (after) {
@@ -445,12 +445,21 @@ it.each<[string, StepCheck, StepCheck | null, boolean, string[][], boolean?]>([
   ['set anew with its tool in hand waits for Enter, as a crop does', FREE, FREE, true, []],
   ['on a video waits for its run button, though it costs nothing, as a clip takes long to cut', FREE, FREE, false, [], true],
 ])('a step not yet run %s', async (_, before, after, held, runs, video) => {
-  expect(await liveRuns(before, after, held, video)).toEqual(runs)
+  expect(await liveRuns(before, after, held, video ? CLIP : {})).toEqual(runs)
+})
+
+it.each([
+  ['of at most 16 MP from a smaller picture runs by itself', 4, 4096, [['p', 'a']]],
+  ['past 16 MP from a smaller picture waits for its run button, as a resize to 64 MP takes long', 4, 8192, []],
+  ['past 16 MP from a larger picture runs by itself, as a crop of a large picture takes a moment', 8192, 6000, [['p', 'a']]],
+])('a step not yet run set to make a picture %s', async (_, from, side, runs) => {
+  const picture = { results: [{ asset: `${'a'.repeat(64)}.png`, width: from, height: from }] }
+  expect(await liveRuns(FREE, { ...FREE, output: { width: side, height: side } }, false, picture)).toEqual(runs)
 })
 
 it('a step not yet run starts nothing by itself, and says nothing, on a page that may edit but not run', async () => {
   const said = vi.spyOn(toasts, 'toast')
-  expect(await liveRuns(FREE, FREE, false, false, ['view', 'edit'])).toEqual([])
+  expect(await liveRuns(FREE, FREE, false, {}, ['view', 'edit'])).toEqual([])
   expect(said).not.toHaveBeenCalled()
 })
 

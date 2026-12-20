@@ -29,6 +29,7 @@ import {
   staleUpTo,
   type Link,
   type Output,
+  type Size,
   type Step,
   type StepCheck,
 } from '@picreation/kernel/shared/steps'
@@ -775,21 +776,29 @@ export async function applyStep(store: Store, id: string, step: string): Promise
   else await act.runSteps(id, step)
 }
 
+/** The most pixels a step that makes a picture larger than it reads may make and still run by itself (`instant`). */
+const INSTANT_PIXELS = 16 * 1024 * 1024
+
 /**
  * Whether step `link` of `links` of a picture of `media` runs by itself as soon as it changes: its check names no engine
  * call, cost or blocker, so it is pixel work here, and it works on a picture, so it takes a moment, as a crop or a turn
- * does, where a video's clip is cut and encoded again; and it is the only step out of date up to it, so no step before
- * it runs or costs with it.
+ * does, where a video's clip is cut and encoded again; what it makes has no more pixels than what it reads, or at most
+ * 16 MP, as a resize to 64 MP takes long enough to wait for its run button; and it is the only step out of date up to
+ * it, so no step before it runs or costs with it.
  */
-const instant = (links: Link[], link: Link, check: StepCheck | undefined, media: 'image' | 'video'): boolean =>
+const instant = (links: Link[], link: Link & { in: Size | undefined }, check: StepCheck | undefined, media: 'image' | 'video'): boolean =>
   media === 'image' &&
   !!check &&
   check.blocker === undefined &&
   !check.runs?.length &&
   !check.costs.length &&
+  !!check.output &&
+  (pixels(check.output) <= INSTANT_PIXELS || (!!link.in && pixels(check.output) <= pixels(link.in))) &&
   link.step.on &&
   !link.fresh &&
   staleUpTo(links, link.step.id).length === 1
+
+const pixels = ({ width, height }: Size): number => width * height
 
 /**
  * Runs the chosen step `link` of picture `id` once it is set anew or the picture it reads changes, while it is `instant`,
@@ -803,7 +812,7 @@ function useLiveStep(
   store: Store,
   id: string,
   links: Link[],
-  link: Link | undefined,
+  link: (Link & { in: Frame | undefined }) | undefined,
   check: StepCheck | undefined,
   media: 'image' | 'video',
   run: RunState | undefined,
