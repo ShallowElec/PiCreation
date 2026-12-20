@@ -17,6 +17,7 @@ import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { SpendGate, type Spending } from '../spend'
 import { Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
+import { write } from './edit'
 import { handle } from './handles'
 import { ToolRegistry } from './registry'
 
@@ -324,6 +325,27 @@ describe('Dispatcher', () => {
       expect.objectContaining({ actor: 'agent:a', kind: 'tool', title: '查看', cost: [] }),
       expect.objectContaining({ actor: 'agent:a', kind: 'tool', title: '删除图片', targets: [a], cost: [] }),
     ])
+  })
+
+  it('names in the ledger the card a call made, rather than the one it was pointed at', async () => {
+    const { a, call, registry } = await setup()
+    registry.register({
+      name: 'beside',
+      title: '添加',
+      description: 'Adds a note beside a picture.',
+      effect: 'edit',
+      input: z.object({ items: z.array(handle('p')).min(1) }),
+      source: 'builtin',
+      targets: ({ items }) => items,
+      async run(_args, ctx) {
+        write(ctx, 'node.create', { type: 'note', position: { x: 400, y: 0 }, params: { name: '新' } }, [])
+        return { text: 'added' }
+      },
+    })
+    await call('beside', { items: ['p1'] })
+    const made = Object.entries(session.bus.document.nodes).find(([, n]) => (n.params as { name?: string }).name === '新')?.[0]
+    expect(made).not.toBe(a)
+    expect(session.ledger.turn('t1').entries.at(-1)).toMatchObject({ title: '添加', targets: [made] })
   })
 
   it('records what a tool spent outside any run in its ledger entry and keeps it out of the result', async () => {
