@@ -743,11 +743,13 @@ export async function applyStep(store: Store, id: string, step: string): Promise
 }
 
 /**
- * Whether step `link` of `links` runs by itself as soon as it changes: its check names no engine call, cost or blocker,
- * so it is pixel work here and takes a moment, as a crop or a turn is; and it is the only step out of date up to it, so
- * no step before it runs or costs with it.
+ * Whether step `link` of `links` of a picture of `media` runs by itself as soon as it changes: its check names no engine
+ * call, cost or blocker, so it is pixel work here, and it works on a picture, so it takes a moment, as a crop or a turn
+ * does, where a video's clip is cut and encoded again; and it is the only step out of date up to it, so no step before
+ * it runs or costs with it.
  */
-const instant = (links: Link[], link: Link, check: StepCheck | undefined): boolean =>
+const instant = (links: Link[], link: Link, check: StepCheck | undefined, media: 'image' | 'video'): boolean =>
+  media === 'image' &&
   !!check &&
   check.blocker === undefined &&
   !check.runs?.length &&
@@ -768,12 +770,13 @@ function useLiveStep(
   links: Link[],
   link: Link | undefined,
   check: StepCheck | undefined,
+  media: 'image' | 'video',
   run: RunState | undefined,
   held: boolean,
 ) {
   // The chosen step's settings and input as it was chosen or last run: a change of them is what runs it.
   const seen = useRef<{ step: string; key: string } | null>(null)
-  const live = !!link && !held && !isBusy(run) && instant(links, link, check)
+  const live = !!link && !held && !isBusy(run) && instant(links, link, check, media)
   const key = link && `${JSON.stringify(link.step.settings)}\n${link.input ?? ''}`
   useEffect(() => {
     if (!link || key === undefined) return
@@ -873,7 +876,7 @@ function Timeline({
 
   // Only by a check of the step as it is set now: as it was set before, it may have cost nothing where it now does.
   const chosenCheck = checked ? chosen && checks.get(chosen.step.id) : undefined
-  useLiveStep(id, links, chosen, chosenCheck, run, inHand && !!chosen && !!toolOf(kinds, chosen.step.kind))
+  useLiveStep(id, links, chosen, chosenCheck, media, run, inHand && !!chosen && !!toolOf(kinds, chosen.step.kind))
 
   const add = (c: Contribution<'editSteps'>) => {
     const created = newStep(c)

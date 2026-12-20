@@ -18,6 +18,7 @@ import {
   editShown,
   insertStep,
   letGo,
+  mediaOf,
   pullInside,
   railBlocker,
   stepForTool,
@@ -355,7 +356,9 @@ async function timeline(
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
   const session = { document, rev: 0, runs, backend: { models: [], backends: [] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  const data = { name: '指令编辑', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: fields }
+  // A kind of step for what the picture is, as a video's steps are for videos.
+  const media = [mediaOf(params as ImageParams)]
+  const data = { name: '指令编辑', hue: 0, version: 1, media, needs: [], defaults: {}, settings: fields }
   const kind = { kind: 'editSteps', plugin: 'test.steps', id: 'x', enabled: true, data }
   store.set({ contributions: { entries: [kind as unknown as Contribution] } })
   vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
@@ -401,13 +404,16 @@ it.each([
 const FREE: StepCheck = { id: 'a', costs: [] }
 const ENGINE: StepCheck = { id: 'a', costs: [], runs: [{ model: 'm', backend: 'b' }] }
 
+/** A video's clip as picture `p`'s result. */
+const CLIP = { results: [{ asset: `${'a'.repeat(64)}.mp4`, width: 4, height: 4, kind: 'video' as const, duration: 5 }] }
+
 /**
  * The runs picture `p`'s step `a` starts by itself, chosen as checked `before`, then set anew and checked `after`, or
- * not set anew without it; a step with a crop frame whose tool is in hand while `held`.
+ * not set anew without it; a step with a crop frame whose tool is in hand while `held`; of a video's clip with `video`.
  */
-async function liveRuns(before: StepCheck, after: StepCheck | null, held: boolean) {
+async function liveRuns(before: StepCheck, after: StepCheck | null, held: boolean, video = false) {
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
-  const page = await timeline([before], [], 'a', held ? { crop: { type: 'crop', title: '裁剪' } } : {})
+  const page = await timeline([before], [], 'a', held ? { crop: { type: 'crop', title: '裁剪' } } : {}, false, video ? CLIP : {})
   if (held) await page.settle(() => page.store.set({ tool: 'edit' }))
   if (after) {
     vi.useFakeTimers()
@@ -422,14 +428,15 @@ async function liveRuns(before: StepCheck, after: StepCheck | null, held: boolea
   return run.mock.calls
 }
 
-it.each<[string, StepCheck, StepCheck | null, boolean, string[][]]>([
+it.each<[string, StepCheck, StepCheck | null, boolean, string[][], boolean?]>([
   ['runs by itself once set anew, as it costs nothing and needs no engine', FREE, FREE, false, [['p', 'a']]],
   ['runs not as it is chosen, as a step just added changes nothing yet', FREE, null, false, []],
   ['waits for its run button when it needs an engine', ENGINE, ENGINE, false, []],
   ['set so it needs an engine runs not on the check of how it was set before', FREE, ENGINE, false, []],
   ['set anew with its tool in hand waits for Enter, as a crop does', FREE, FREE, true, []],
-])('a step not yet run %s', async (_, before, after, held, runs) => {
-  expect(await liveRuns(before, after, held)).toEqual(runs)
+  ['on a video waits for its run button, though it costs nothing, as a clip takes long to cut', FREE, FREE, false, [], true],
+])('a step not yet run %s', async (_, before, after, held, runs, video) => {
+  expect(await liveRuns(before, after, held, video)).toEqual(runs)
 })
 
 /** The state each step's card on the timeline says, and whether in the error colour. */
