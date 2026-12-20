@@ -290,8 +290,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   )
 
   // The keys and the wheel of the focus view.
-  // The editor the focus bar's empty 编辑 opens, and so its key.
-  const openEditor = focus && canEdit(focus.id) ? () => enterEdit(focus.id) : undefined
+  // The editor the focus bar's empty 编辑 opens, and so its key; none for a page that may only look.
+  const openEditor = focus && mayEdit && canEdit(focus.id) ? () => enterEdit(focus.id) : undefined
   const focusKeys = inFocus ? focusKeysOf(focus, { mayEdit, edit: enterEdit, open: openEditor }) : null
   const focusKeysRef = useRef(focusKeys)
   focusKeysRef.current = focusKeys

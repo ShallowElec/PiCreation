@@ -31,7 +31,7 @@ import { useWhenContext, visible } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import * as icon from '../icons'
 import { toast } from '../toast'
-import { CountBadge } from '../ui/labels'
+import { ASK_TO_EDIT, BLOCKED, CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
 import { BusyRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
@@ -174,7 +174,7 @@ export function useFocusView({
 /**
  * What the keys do in focus view `focus`: choose group `i`, step `by` through the chosen group's cards (from group
  * `start` with none chosen), and take the card chosen: an older result becomes the current one where the page may
- * edit, and a step opens in the editor (`edit`).
+ * edit, and a step opens in the editor (`edit`) where the page may edit, or else says to ask the owner.
  */
 export function focusKeysOf(
   focus: FocusView,
@@ -184,14 +184,17 @@ export function focusKeysOf(
     // The key of a group does what its button on the bar does; an empty group's button says why under the pointer, and
     // its key, which has no pointer to show that by, says it as a notice.
     group: (i: number) => {
-      const why = pressGroup(focus, i, open)
+      const why = pressGroup(focus, i, open, mayEdit)
       if (why) toast(why)
     },
     step: (by: -1 | 1, start: number) => focus.choose(stepChoice(focus.groups, focus.choice, by, start)),
     use: () => {
       const card = focus.choice && focus.groups[focus.choice.group]?.cards[focus.choice.card]
       if (card?.kind === 'result' && mayEdit) void act.setCurrent(focus.id, card.index)
-      else if (card?.kind === 'step') edit(focus.id, card.step)
+      else if (card?.kind === 'step') {
+        if (mayEdit) edit(focus.id, card.step)
+        else toast(ASK_TO_EDIT)
+      }
     },
   }
 }
@@ -606,11 +609,13 @@ const STEPS_GROUP = 2
 
 /**
  * Group `i` of `focus` pressed, on the bar or by its key: its first card is chosen. An empty 编辑 group opens the editor
- * while the picture can be edited (`edit`), as E does; another empty group chooses nothing and returns why it is empty.
+ * while the picture can be edited (`edit`), as E does, on a page that may edit (`mayEdit`), and on one that may only
+ * look returns that it may not; another empty group chooses nothing and returns why it is empty.
  */
-function pressGroup(focus: FocusView, i: number, edit: (() => void) | undefined): string | undefined {
+function pressGroup(focus: FocusView, i: number, edit: (() => void) | undefined, mayEdit: boolean): string | undefined {
   const { groups, choice, choose } = focus
   if (groups[i]?.cards.length) choose(chooseGroup(groups, choice, i))
+  else if (i === STEPS_GROUP && !mayEdit) return ASK_TO_EDIT
   else if (i === STEPS_GROUP && edit) edit()
   else return EMPTY_GROUP[i]
   return undefined
@@ -619,19 +624,21 @@ function pressGroup(focus: FocusView, i: number, edit: (() => void) | undefined)
 /**
  * The bar along the bottom of the focus view: a group per button, its key, its name and how many it holds; over it,
  * while every group is empty, what fills them, in one sentence. Not after a failed run, whose reason under the picture
- * is what to read then. An empty group is greyed with why, except 编辑 while the picture can be edited (`edit`): it
- * opens the editor, as E does.
+ * is what to read then. An empty group is greyed with why, except 编辑 while the picture can be edited (`edit`) on a
+ * page that may edit: it opens the editor, as E does. On a page that may only look, an empty 编辑 is greyed as 仅查看.
  */
 export function FocusBar({ store, focus, edit }: { store: Store; focus: FocusView; edit: (() => void) | undefined }) {
   const { groups, choice } = focus
   const failed = useStore(store, (s) => s.runs.get(focus.id)?.state === 'failed')
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   return (
     <nav className="focus-groups cluster" aria-label="聚焦分组">
       {!failed && groups.every((g) => !g.cards.length) && (
         <p className="focus-hint">把别的图连进来、再生成一次或按 E 加编辑步骤，它们会排在这张图周围。</p>
       )}
       {groups.map((g, i) => {
-        const opens = !g.cards.length && i === STEPS_GROUP && edit
+        const viewOnly = !g.cards.length && i === STEPS_GROUP && !mayEdit
+        const opens = !g.cards.length && i === STEPS_GROUP && mayEdit && edit
         // Greyed with aria-disabled, as disabled would keep its tip from the pointer.
         const empty = !g.cards.length && !opens
         return (
@@ -641,12 +648,18 @@ export function FocusBar({ store, focus, edit }: { store: Store; focus: FocusVie
             className={choice?.group === i ? 'on' : undefined}
             aria-pressed={choice?.group === i}
             aria-disabled={empty ? 'true' : undefined}
-            data-tip={empty ? EMPTY_GROUP[i] : undefined}
-            onClick={() => void pressGroup(focus, i, edit)}
+            data-tip={viewOnly ? ASK_TO_EDIT : empty ? EMPTY_GROUP[i] : undefined}
+            onClick={() => void pressGroup(focus, i, edit, mayEdit)}
           >
             <kbd>{i + 1}</kbd>
             {g.name}
             {g.count > 0 && <CountBadge count={g.count} />}
+            {viewOnly && (
+              <span className="unavailable-badge" aria-hidden="true">
+                <icon.Eye />
+                <span className="unavailable-word">{BLOCKED.viewer}</span>
+              </span>
+            )}
           </button>
         )
       })}
