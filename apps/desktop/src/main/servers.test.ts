@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { WebContents } from 'electron'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
+import { GESTURE_MS, takeGesture, watchGestures } from './pasteGate'
 import { Servers, type Tunnels } from './servers'
 
 // A server's session refuses its certificate as the network service does once a refusal is kept: without asking again;
@@ -176,29 +178,32 @@ it('drags out each picture’s own bytes when two pictures share a name', async 
 /** A download project 0123456789abcdef readied on a server, served under `name` as the kernel encodes it. */
 const download = (name: string) => `/p/0123456789abcdef/export/0b1c2d3e-4f50-4617-8899-aabbccddeeff/${encodeURIComponent(name)}`
 
+/** A click in the server's window a moment ago, which each save uses up. */
+const clicked = () => 0
+
 /** One server with a download from it saved into folder `into` through the save dialog, which stays the one saved into last. */
 async function savedOnce() {
   const { servers, id } = await oneServer()
   const into = join(folders[0]!, '交付')
   await mkdir(into)
   net.served = { [download('首张.png')]: 'first' }
-  await servers.saveDownload(servers.list.get(id)!, download('首张.png'), false, (name) => Promise.resolve(join(into, name)))
+  await servers.saveDownload(servers.list.get(id)!, download('首张.png'), false, clicked, (name) => Promise.resolve(join(into, name)))
   return { servers, id, into }
 }
 
 it.each([
   ['a name as it is', '灯塔.png', '灯塔.png'],
   ['what a system refuses in a name', 'a:b?*<>|".png', 'a_b______.png'],
-  ['dots and spaces at the ends', ' .灯塔. ', '灯塔'],
+  ['dots and spaces at the ends', ' .灯塔.png. ', '灯塔.png'],
   ['a name Windows keeps for a device', 'CON.png', '_CON.png'],
-  ['another one, without an extension', 'lpt1', '_lpt1'],
+  ['another one, in lower case', 'lpt1.zip', '_lpt1.zip'],
 ])('saves a server’s download into the folder saved into last under %s, made safe for the system', async (_, served, saved) => {
   const { servers, id, into } = await savedOnce()
   net.served = { [download(served)]: 'picture' }
 
-  expect(await servers.saveDownload(servers.list.get(id)!, download(served), true, () => Promise.reject(new Error('no dialog')))).toBe(
-    saved,
-  )
+  expect(
+    await servers.saveDownload(servers.list.get(id)!, download(served), true, clicked, () => Promise.reject(new Error('no dialog'))),
+  ).toBe(saved)
   expect(await readFile(join(into, saved), 'utf8')).toBe('picture')
 })
 
@@ -210,7 +215,7 @@ it.each([
   const { servers, id, into } = await savedOnce()
   net.served = { [download(served)]: 'picture' }
 
-  await servers.saveDownload(servers.list.get(id)!, download(served), true, () => Promise.reject(new Error('no dialog')))
+  await servers.saveDownload(servers.list.get(id)!, download(served), true, clicked, () => Promise.reject(new Error('no dialog')))
   expect([(await readdir(into)).sort(), (await readdir(folders[0]!)).sort()]).toEqual([
     ['灯塔.png', '首张.png'],
     ['servers.json', '交付'],
@@ -220,7 +225,8 @@ it.each([
 it('never saves over a file in the folder saved into last, numbering the name instead', async () => {
   const { servers, id, into } = await savedOnce()
   net.served = { [download('首张.png')]: 'second' }
-  const again = () => servers.saveDownload(servers.list.get(id)!, download('首张.png'), true, () => Promise.reject(new Error('no dialog')))
+  const again = () =>
+    servers.saveDownload(servers.list.get(id)!, download('首张.png'), true, clicked, () => Promise.reject(new Error('no dialog')))
 
   expect([await again(), await again()]).toEqual(['首张 (2).png', '首张 (3).png'])
   expect(await readFile(join(into, '首张.png'), 'utf8')).toBe('first')
@@ -235,17 +241,127 @@ it.each([
   const { servers, id } = await oneServer()
   const choose = vi.fn(() => Promise.resolve(null))
 
-  await expect(servers.saveDownload(servers.list.get(id)!, path, false, choose)).rejects.toThrow('expected a download of a project')
+  await expect(servers.saveDownload(servers.list.get(id)!, path, false, clicked, choose)).rejects.toThrow(
+    'expected a download of a project',
+  )
   expect(choose).not.toHaveBeenCalled()
 })
+
+it.each([
+  ['a picture', '灯塔.png', true],
+  ['a JPEG, in capitals', 'DSC_0001.JPEG', true],
+  ['another JPEG', '灯塔.jpg', true],
+  ['a WebP', '灯塔.webp', true],
+  ['a GIF', '灯塔.gif', true],
+  ['a video', '灯塔.mp4', true],
+  ['a WebM', '灯塔.webm', true],
+  ['a sound', '海浪.wav', true],
+  ['an MP3', '海浪.mp3', true],
+  ['a zip of several', '灯塔 2026-12-20.zip', true],
+  ['settings', '灯塔.json', true],
+  ['text', '灯塔.txt', true],
+  ['a program', '灯塔.exe', false],
+  ['a program, in capitals', '灯塔.EXE', false],
+  ['a shortcut', '灯塔.lnk', false],
+  ['a script', '灯塔.bat', false],
+  ['a program named as a picture', '灯塔.png.exe', false],
+  ['a file of no type', '灯塔', false],
+])('saves a server’s download only of a type an export makes: %s', async (_, served, saved) => {
+  const { servers, id, into } = await savedOnce()
+  net.served = { [download(served)]: 'bytes' }
+
+  const answer = await servers
+    .saveDownload(servers.list.get(id)!, download(served), true, clicked, () => Promise.reject(new Error('no dialog')))
+    .catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
+  expect([answer, (await readdir(into)).sort()]).toEqual(
+    saved ? [served, [served, '首张.png'].sort()] : [`不能保存这种文件：${served}`, ['首张.png']],
+  )
+})
+
+type Save = [again: boolean, at: number]
+
+/**
+ * One server with a folder saved into last, whose window main watches as it does (pasteGate.ts) and the person clicks
+ * at each time of `clicks` (ms); then each of `calls` at its time, the page asking to save a download into that folder
+ * (`again`) or through 保存…: whether it was saved there unasked, asked about in the dialog there, or refused, which
+ * writes nothing.
+ */
+async function saves(clicks: number[], calls: Save[]): Promise<string[]> {
+  const { servers, id, into } = await savedOnce()
+  net.served = { [download('灯塔.png')]: 'picture' }
+  const listeners = new Map<string, (event: unknown, input: { type: string }) => void>()
+  const window = {
+    on: (name: string, listener: (event: unknown, input: { type: string }) => void) => listeners.set(name, listener),
+    paste: () => undefined,
+  } as unknown as WebContents
+  let time = 0
+  watchGestures(window, () => time)
+  const events = [...clicks.map((at) => ({ at, again: null })), ...calls.map(([again, at]) => ({ at, again }))]
+  const said: string[] = []
+  for (const { at, again } of events.sort((a, b) => a.at - b.at)) {
+    time = at
+    if (again === null) {
+      listeners.get('before-mouse-event')!({}, { type: 'mouseDown' })
+      continue
+    }
+    const before = (await readdir(into)).length
+    let asked: string | undefined
+    const choose = (_name: string, folder: string | undefined) => {
+      asked = folder === into ? 'asked in the folder saved into last' : `asked in ${folder}`
+      return Promise.resolve(null)
+    }
+    const answer = await servers
+      .saveDownload(servers.list.get(id)!, download('灯塔.png'), again, () => takeGesture(window, () => time), choose)
+      .then(
+        () => asked ?? 'saved',
+        (error: unknown) => (error instanceof Error && error.message === '只在点按或按键之后保存' ? 'refused' : String(error)),
+      )
+    expect((await readdir(into)).length - before).toBe(answer === 'saved' ? 1 : 0)
+    said.push(answer)
+  }
+  return said
+}
+
+it.each<[string, number[], Save[], string[]]>([
+  ['saves into the folder saved into last right after one', [10], [[true, 20]], ['saved']],
+  ['saves nothing with none', [], [[true, 10]], ['refused']],
+  [
+    'saves once for one',
+    [10],
+    [
+      [true, 20],
+      [true, 30],
+    ],
+    ['saved', 'refused'],
+  ],
+  ['asks in the dialog once one is seconds old', [10], [[true, 10 + GESTURE_MS + 1]], ['asked in the folder saved into last']],
+  ['saves nothing once one is two minutes old', [10], [[true, 10 + 120_001]], ['refused']],
+  ['opens the dialog of 保存… right after one', [10], [[false, 20]], ['asked in the folder saved into last']],
+  [
+    'opens it once for one',
+    [10],
+    [
+      [false, 20],
+      [false, 30],
+    ],
+    ['asked in the folder saved into last', 'refused'],
+  ],
+  ['opens it with none', [], [[false, 10]], ['refused']],
+  ['opens it no more once one is two minutes old', [10], [[false, 10 + 120_001]], ['refused']],
+])(
+  'a server’s page saving a download asks for a click or key press of the person’s in the window: it %s',
+  async (_, clicks, calls, expected) => {
+    expect(await saves(clicks, calls)).toEqual(expected)
+  },
+)
 
 it('offers to save in the folder saved into last from that server alone', async () => {
   const { servers, id, into } = await savedOnce()
   const other = await servers.list.add({ url: 'https://render.example.com', name: '渲染', account }, TOKEN)
   const offered = vi.fn((_name: string, _folder: string | undefined) => Promise.resolve(null))
 
-  await servers.saveDownload(servers.list.get(id)!, download('灯塔.png'), false, offered)
-  await servers.saveDownload(other, download('灯塔.png'), false, offered)
+  await servers.saveDownload(servers.list.get(id)!, download('灯塔.png'), false, clicked, offered)
+  await servers.saveDownload(other, download('灯塔.png'), false, clicked, offered)
   expect(offered.mock.calls).toEqual([
     ['灯塔.png', into],
     ['灯塔.png', undefined],

@@ -36,7 +36,7 @@ import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePrefe
 import { siteBrowser } from './browser'
 import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
-import { pasteOnGesture, watchGestures } from './pasteGate'
+import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
 import { busyDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
@@ -444,17 +444,23 @@ function handleShellRequests(): void {
       const file = servers.fetched(text(path))
       startDrag(event.sender, file, file)
     },
-    saveDownload: (_event, path: unknown, again: unknown) =>
-      servers.saveDownload(shownServer(), text(path), again === true, async (name, folder) => {
-        // The Linux dialog replaces a file of the name typed without asking unless told to; Windows' and macOS's ask.
-        const options: Electron.SaveDialogOptions = {
-          defaultPath: join(folder ?? app.getPath('downloads'), name),
-          properties: ['showOverwriteConfirmation'],
-        }
-        const window = theWindow.window
-        const chosen = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options)
-        return chosen.canceled || !chosen.filePath ? null : chosen.filePath
-      }),
+    saveDownload: (event, path: unknown, again: unknown) =>
+      servers.saveDownload(
+        shownServer(),
+        text(path),
+        again === true,
+        () => takeGesture(event.sender),
+        async (name, folder) => {
+          // The Linux dialog replaces a file of the name typed without asking unless told to; Windows' and macOS's ask.
+          const options: Electron.SaveDialogOptions = {
+            defaultPath: join(folder ?? app.getPath('downloads'), name),
+            properties: ['showOverwriteConfirmation'],
+          }
+          const window = theWindow.window
+          const chosen = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options)
+          return chosen.canceled || !chosen.filePath ? null : chosen.filePath
+        },
+      ),
     hasSaveFolder: () => shownServer().folder !== undefined,
     backToLocal: () => choose(null),
     signOut: async () => {

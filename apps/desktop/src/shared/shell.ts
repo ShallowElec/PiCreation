@@ -167,10 +167,13 @@ export interface ServerShell {
   /** Drags the picture `prefetch` fetched out of the window; called as `Shell.dragOut` is. */
   dragOut(path: string): Promise<void>
   /**
-   * Fetches download `path` (a project's `<base>export/<id>/<name>`, as `prepareDownload` answers) from the server and
-   * saves it on this computer under the last part of its name there, made safe for the system: with `again`, into the
-   * folder one was saved into last from this server, never over a file there (「名字 (2).png」); else where the user
-   * chooses in the system's save dialog, whose folder that becomes. The name it went under; null when cancelled.
+   * Fetches download `path` (a project's `<base>export/<id>/<name>`, as `prepareDownload` answers, of a type an export
+   * makes) from the server and saves it on this computer under the last part of its name there, made safe for the
+   * system. Each save uses up a click or key press of the person's in the window, as `paste` does (`main/pasteGate.ts`):
+   * with `again` and within seconds of it, into the folder one was saved into last from this server, never over a file
+   * there (「名字 (2).png」); else, within minutes of it, where the user chooses in the system's save dialog, which starts
+   * in that folder and whose folder becomes the one saved into last; refused otherwise. The name it went under; null
+   * when cancelled.
    */
   saveDownload(path: string, again: boolean): Promise<string | null>
   /** Whether a download from this server was saved on this computer before; the folder stays on this computer. */

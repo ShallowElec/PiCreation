@@ -41,7 +41,8 @@ export const serverSaves = serverShell !== undefined && serverShell.version >= S
 
 /**
  * In a desktop window on a server, saves download `url` (`prepareDownload`) on this computer: with `again`, into the
- * folder saved into last from this server, else where the user chooses. The name it went under; null when cancelled.
+ * folder saved into last from this server, through the save dialog when the click that asked is seconds old by then;
+ * else where the user chooses. The name it went under; null when cancelled.
  */
 export async function saveHere(url: string, again: boolean): Promise<string | null> {
   if (!serverShell) throw new Error('only a desktop window on a server saves a download on this computer')

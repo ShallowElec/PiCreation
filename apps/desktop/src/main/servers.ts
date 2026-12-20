@@ -23,6 +23,7 @@ import { SHELL_HEADER, type AgentMcp, type AgentTokenInfo } from '@picreation/ke
 import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
 import type { SshServer } from '@picreation/kernel/shared/calls/machines'
 import type { ServerAdded, ServerProblem, ServerStatus, SshLogin } from '../shared/shell'
+import { GESTURE_MS } from './pasteGate'
 import {
   parseInvite,
   pinOf,
@@ -44,15 +45,24 @@ const UPLOAD = /^\/p\/[0-9a-f]{16}\/(assets|projects\/import)$/
 const DOWNLOAD = /^\/p\/[0-9a-f]{16}\/export\/[0-9a-f-]{36}\/([^/]+)$/
 /** The names Windows keeps for devices, which no file may have, with an extension or without. */
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i
+/** The types of file an export makes: a picture, a video or a sound alone, a zip of several, and text. */
+const EXPORTED = /\.(png|jpe?g|webp|gif|mp4|webm|wav|mp3|zip|json|txt)$/i
+/**
+ * How long after a click or key press a save may still open the save dialog with it, once: time for a slow server to
+ * ready the download, and no click of long ago opens one later.
+ */
+const DIALOG_MS = 2 * 60_000
 
 /**
  * The name to save download `path` of a server under on this computer: the last part of the name it is served under,
- * without what some system would refuse (`cleanName`), and never one Windows keeps for a device.
+ * without what some system would refuse (`cleanName`), and never one Windows keeps for a device. Only a type an export
+ * makes is saved, so no page has a program or a shortcut put among the person's files.
  */
 function downloadName(path: string): string {
   const served = DOWNLOAD.exec(path)?.[1]
   if (served === undefined) throw new Error('expected a download of a project')
   const name = cleanName(decodeURIComponent(served).split(/[\\/]/).at(-1) ?? '')
+  if (!EXPORTED.test(name)) throw new Error(`不能保存这种文件：${name}`)
   return RESERVED.test(name) ? `_${name}` : name
 }
 
@@ -465,18 +475,25 @@ export class Servers {
 
   /**
    * Saves download `path` of server `entry` (a project's `<base>export/<id>/<name>`, as `prepareDownload` answers) on
-   * this computer, fetched through the server's session as a picture to drag out is. With `again`, it goes into the
-   * folder one was saved into last from that server, under its name there (`downloadName`), never over a file; else
-   * to the file `choose` picks, offered that name in that folder, which becomes the folder saved into last. Answers the
-   * name it went under, null when `choose` picks none, and then fetches nothing.
+   * this computer, fetched through the server's session as a picture to drag out is. Each save uses up a click or key
+   * press of the person's in the window, as a paste does: `gesture` answers how long ago the last one nothing used was.
+   * With `again` and within `GESTURE_MS` of it, the download goes into the folder one was saved into last from that
+   * server, under its name there (`downloadName`), never over a file; else, within `DIALOG_MS`, to the file `choose`
+   * picks, offered that name in that folder, which becomes the folder saved into last. Answers the name it went under,
+   * null when `choose` picks none, and then fetches nothing.
    */
   async saveDownload(
     entry: ServerEntry,
     path: string,
     again: boolean,
+    gesture: () => number | undefined,
     choose: (name: string, folder: string | undefined) => Promise<string | null>,
   ): Promise<string | null> {
     const name = downloadName(path)
+    // Any script on the page can ask, its owner's plugins too: so a file goes into a folder unasked only right after the
+    // person's own click or key press, and the dialog opens no more often than they give one.
+    const since = gesture()
+    if (since === undefined || since > DIALOG_MS) throw new Error('只在点按或按键之后保存')
     const bytes = async () => {
       const res = await this.#fetch(entry, path)
       if (!res.ok) throw new Error(`服务器出错（状态码 ${res.status}）`)
@@ -485,11 +502,14 @@ export class Servers {
     const { folder } = entry
     if (again) {
       if (folder === undefined) throw new Error('先用「保存…」选一个文件夹')
-      const written = await writeNew(folder, name, await bytes()).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') throw new Error('上次的文件夹已不在，请用「保存…」另选一个')
-        throw error
-      })
-      return basename(written)
+      // One the server readied too long after the click goes through the dialog instead, for the person to confirm.
+      if (since <= GESTURE_MS) {
+        const written = await writeNew(folder, name, await bytes()).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') throw new Error('上次的文件夹已不在，请用「保存…」另选一个')
+          throw error
+        })
+        return basename(written)
+      }
     }
     const file = await choose(name, folder)
     if (file === null) return null
