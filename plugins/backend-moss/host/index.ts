@@ -217,13 +217,15 @@ class MossBackend implements Backend {
   async restart(): Promise<void> {
     const generation = ++this.#generation
     const stale = () => generation !== this.#generation
-    await this.#engine?.stop()
-    this.#engine = null
+    // Starting from now, not once the old engine has stopped, which takes a while: a rescan or a run meanwhile would
+    // take the engine being stopped for the one that runs, and a scan's failure on it for a problem of the engine's.
     this.#hello = null
     this.#loaded = null
     this.#problem = undefined
     this.#phase = '正在启动引擎'
     this.#changed()
+    await this.#engine?.stop()
+    this.#engine = null
     const path = await findEngine(this.library.engine(), this.#context.settings.get('enginePath'))
     if (stale()) return
     if (!path) {
