@@ -2531,14 +2531,19 @@ input.number {
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* The facets stay in view beside a long list, under the place's heading. */
+/* The facets stay in view beside a long list, under the place's heading, and scroll on their own where they are taller
+   than the place, which stops above the star's row: their foot is never out of reach under it. */
 .model-facets {
   position: sticky;
-  top: 112px;
+  top: var(--head);
   align-self: start;
   display: flex;
   flex-direction: column;
   gap: 20px;
+  max-height: calc(100cqh - var(--head) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .model-facet {
@@ -2992,16 +2997,9 @@ input.number {
   scroll-margin-top: 124px;
 }
 
-/*
- * 可下载, brought to the top by 浏览推荐模型, below the place's heading as the fold above is. At least the rest of the
- * window tall, or the page, ending under a short list, could not scroll it that far.
- */
+/* 可下载, at the top of 获取模型, where 浏览推荐模型 brings it below the place's heading. */
 .models-offered {
-  scroll-margin-top: 124px;
-}
-
-.models-offered:not(:empty) {
-  min-height: calc(100cqh - 124px);
+  scroll-margin-top: calc(var(--head) + 12px);
 }
 
 .models-fold {
@@ -3099,7 +3097,7 @@ input.number {
 .place {
   position: absolute;
   inset: 0 0 calc(20px + var(--corner-height, 44px) + 20px);
-  /* Its height, which its inset sets, is what a stretch of a page fills (cqh), as .models-offered. */
+  /* Its height, which its inset sets, is what a part of a page that keeps within it measures by (cqh), as .model-facets. */
   container-type: size;
   translate: 100% 0;
   overflow: auto;
@@ -3112,6 +3110,8 @@ input.number {
   --nav: 200px;
   /* As wide in every place, so the heading and Esc 回到画布 stay put moving from one place to another. */
   --column: 1100px;
+  /* How far below the page's top what stays in view as the page scrolls keeps, clear of the heading over it. */
+  --head: 112px;
 }
 
 .place:focus {
@@ -3197,11 +3197,35 @@ input.number {
 /* The section list stays in view beside a long page, under the heading. */
 .place-nav {
   position: sticky;
-  top: 112px;
+  top: var(--head);
   align-self: start;
   display: flex;
   flex-direction: column;
   gap: 22px;
+}
+
+/* A laptop's height, such as 1280×800: the heading takes less of it, and the 模型库 leaves out each tab's intro and the
+   gaps above its toolbar and cards, so two rows of cards show under them. */
+@media (max-height: 860px) {
+  .place {
+    --head: 76px;
+  }
+
+  .place-head {
+    padding: 20px 0 12px;
+  }
+
+  .place[data-place='models'] .settings-head {
+    display: none;
+  }
+
+  .models-bar {
+    margin-top: 0;
+  }
+
+  .models-main {
+    margin-top: 16px;
+  }
 }
 
 .place-nav-group {
@@ -8280,10 +8304,13 @@ button.first-run-plan {
     gap: 20px;
   }
 
+  /* Above the models, all of them, scrolling with the page. */
   .model-facets {
     position: static;
     flex-flow: row wrap;
     gap: 12px 20px;
+    max-height: none;
+    overflow: visible;
   }
 
   .models-disk {
