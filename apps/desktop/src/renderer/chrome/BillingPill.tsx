@@ -12,7 +12,7 @@ import { money } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { Clock, IconButton } from '../icons'
-import { placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { shell } from '../shell'
 import { isReloading, useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, StatusDot } from '../ui/labels'
@@ -44,7 +44,7 @@ export function BillingPills({ store }: { store: Store }) {
           className="billing-more"
           aria-label={`另有 ${more} 台机器在计费`}
           data-tip={`另有 ${more} 台机器在计费`}
-          onClick={() => store.set({ place: placeAt('engine') })}
+          onClick={() => jump(store, placeAt('engine'))}
         >
           <CountBadge count={more} />
         </button>
@@ -61,7 +61,7 @@ function Pill({ m, now, store }: { m: MachineInfo; now: number; store: Store }) 
   const look = m.state.state === 'connected' ? { tone: 'ok' as const, label: '运行中' } : machineLook(m.state)
   return (
     <div className="billing-pill" role="group" aria-label={`${m.name} 计费中`}>
-      <button className="billing-pill-main" data-tip="在「引擎与平台」查看" onClick={() => store.set({ place: machineCard(m.id) })}>
+      <button className="billing-pill-main" data-tip="在「引擎与平台」查看" onClick={() => jump(store, machineCard(m.id))}>
         <StatusDot tone={look.tone} />
         <Stat label={look.label}>{m.name}</Stat>
         <NextTry state={m.state} now={now} />

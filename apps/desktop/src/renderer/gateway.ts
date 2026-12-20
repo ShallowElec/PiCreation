@@ -7,7 +7,7 @@ import { GATEWAY_CALLS, type GatewayChannel, type GatewayEvents, type JoinInfo }
 import { CLIENT_HEADER, type ClientCalls } from '@picreation/kernel/shared/rpc'
 import { answer, client } from './bridge'
 import { stayed } from './modal'
-import { placeAt } from './places/places'
+import { jump, placeAt } from './places/places'
 import type { Store } from './store'
 import { keep, toast } from './toast'
 
@@ -79,7 +79,7 @@ export function followGateway(store: Store): void {
         label: '查看',
         // A page that shows something once, such as a token just made, is not left by it.
         run: () => {
-          if (!stayed()) store.set({ place: placeAt('external-agents') })
+          if (!stayed()) jump(store, placeAt('external-agents'))
         },
       }),
     ),

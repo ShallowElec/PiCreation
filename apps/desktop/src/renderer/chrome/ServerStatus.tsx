@@ -3,7 +3,7 @@
  * disk below the floor refuses uploads and imports (`server` on the gateway's stream); while all is well it shows
  * nothing. Its tip says how much is left; for the server's owner, who can free room, it opens 设置 › 服务器.
  */
-import { placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { Stat, StatusDot } from '../ui/labels'
 import { bytes, ruleBytes } from './settings/primitives'
@@ -22,11 +22,7 @@ export function ServerStatus({ store }: { store: Store }) {
   return (
     <div className="billing-pill server-status" role="status">
       {owner ? (
-        <button
-          className="billing-pill-main"
-          data-tip={`${tip}。在「服务器」中查看`}
-          onClick={() => store.set({ place: placeAt('server') })}
-        >
+        <button className="billing-pill-main" data-tip={`${tip}。在「服务器」中查看`} onClick={() => jump(store, placeAt('server'))}>
           {shown}
         </button>
       ) : (

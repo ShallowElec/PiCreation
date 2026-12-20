@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { mount } from '../../fakeDom'
+import { CANVAS } from '../../places/places'
 import { Store } from '../../store'
 import { DownloadList, DownloadRow } from './Downloads'
 import { OFFERED } from './Models'
@@ -143,7 +144,7 @@ it('opens 网络 in settings from a link that says so, as how downloads reach th
   const { store, page } = emptyQueue()
   expect(page.text()).toContain('网络设置')
   await page.click('网络设置')
-  expect(store.state.place).toEqual({ place: 'settings', section: 'network' })
+  expect(store.state.place).toEqual({ place: 'settings', section: 'network', from: CANVAS })
 })
 
 it('offers no 清除已结束 when the only download was cancelled, which the list does not show', () => {
@@ -156,7 +157,7 @@ it('with nothing downloading, says what the tab is for and leads to the recommen
   const { store, page } = emptyQueue()
   expect(page.text()).toContain('没有下载任务')
   await page.click('浏览推荐模型')
-  expect(store.state.place).toEqual(OFFERED)
+  expect(store.state.place).toEqual({ ...OFFERED, from: CANVAS })
 })
 
 /** The 下载 tab on a server whose view lists `downloads` and `requests`, for a page of `account`, its owner's with `admin`. */

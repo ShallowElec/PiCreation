@@ -11,7 +11,7 @@ import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
 import { Close, Code, Download, Engine, FolderOpen, Globe, IconButton, Trash } from '../../icons'
 import { dateTime } from '../../labels'
-import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
+import { jump, PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
 import { useBackTo, useStepIn } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
@@ -174,7 +174,8 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
           <Tabs
             label="插件"
             value={tab}
-            onChange={(section) => store.set({ place: placeAt(section) })}
+            // The other tab is still this place, so it keeps the way back to where a link came from, as a section does.
+            onChange={(section) => store.set({ place: { ...placeAt(section), ...(where.from && { from: where.from }) } })}
             tabs={[
               {
                 value: 'plugins',
@@ -239,7 +240,11 @@ function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; u
   const noticed = useStore(store, (s) => s.preferences.pluginsNoticed)
   // A server's worker installs no plugin from a path of its own, only an archive sent from here.
   const onServer = useStore(store, (s) => s.serverState !== undefined)
-  const open = (where: Where) => store.set({ place: where })
+  // A plugin's page goes back to its `from`, else to the list: a list a link opened is that `from`, which keeps its 返回.
+  const open = (where: Where) => {
+    const list = store.state.place
+    store.set({ place: list.from ? { ...where, from: list } : where })
+  }
   const install = (kind: 'folder' | 'archive') =>
     void act.installPlugin(kind, onServer).then((name) => name && toast(`已安装「${name}」`), act.failed)
   return (
@@ -508,7 +513,7 @@ function PluginPage({
           ))}
           {elsewhere && (
             <Row label={card.cloud ? '密钥' : '连接'} note={`在「${PLACE_NAMES.engines}」中填写。`}>
-              <IconButton label={`打开${PLACE_NAMES.engines}`} onClick={() => store.set({ place: placeAt('engine', p.id) })}>
+              <IconButton label={`打开${PLACE_NAMES.engines}`} onClick={() => jump(store, placeAt('engine', p.id))}>
                 <Engine />
               </IconButton>
             </Row>
@@ -532,7 +537,7 @@ function PluginPage({
               }
             >
               {k.listed ? (
-                <button className="link plugin-count" onClick={() => store.set({ place: placeAt(k.listed ?? '') })}>
+                <button className="link plugin-count" onClick={() => jump(store, placeAt(k.listed ?? ''))}>
                   查看
                   <CountBadge count={k.count} />
                 </button>

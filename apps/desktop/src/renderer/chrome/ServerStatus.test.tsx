@@ -1,6 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { CANVAS } from '../places/places'
 import { Store } from '../store'
 import { ServerStatus } from './ServerStatus'
 
@@ -20,7 +21,7 @@ it('says the server’s disk is low only while it is', async () => {
 })
 
 it.each([
-  ['owner', ['admin'], { place: 'members', section: 'server' }],
+  ['owner', ['admin'], { place: 'members', section: 'server', from: CANVAS }],
   ['member', [], null],
 ])('the low-disk pill tells the room left, and to the %s opens 成员 › 服务器: %j', async (_, scopes, place) => {
   const disk = { free: 1e9, total: 500e9, floor: 25e9, low: true }

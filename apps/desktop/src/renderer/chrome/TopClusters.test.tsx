@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
+import { CANVAS } from '../places/places'
 import { Store } from '../store'
 import { PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
 
@@ -111,7 +112,7 @@ it('opens 共享给成员 from the menu of the owner’s project on a server', a
   const shown = mount(<ProjectCluster store={store} back={null} />)
   await shown.click('项目菜单')
   await shown.click('共享给成员')
-  expect(store.state.place).toEqual({ place: 'settings', section: 'sharing' })
+  expect(store.state.place).toEqual({ place: 'settings', section: 'sharing', from: CANVAS })
 })
 
 it('renames the project in place from its name', async () => {

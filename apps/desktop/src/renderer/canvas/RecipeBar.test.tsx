@@ -13,7 +13,7 @@ import { mount } from '../fakeDom'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
 import { Store, type State } from '../store'
-import { placeAt } from '../places/places'
+import { CANVAS, placeAt } from '../places/places'
 import { useDraft, type DraftState } from './hooks/useDraft'
 import { NOTHING } from './hooks/useScene'
 import { DraftCard, PictureCard } from './NodeCard'
@@ -398,7 +398,7 @@ it('a new picture whose model is kept on a backend that cannot run it is not mad
   expect(page.text()).toContain('需密钥')
   await page.click(reason)
   expect(create).not.toHaveBeenCalled()
-  expect(store.state.place).toEqual(placeAt('engine', 'q'))
+  expect(store.state.place).toEqual({ ...placeAt('engine', 'q'), from: CANVAS })
 })
 
 it('the model picker lists a model several backends offer once, saying how many places can run it', async () => {
@@ -736,7 +736,7 @@ it('a picture whose model is missing where no model can run greys 换成默认�
     greyed: true,
     gone: [],
     sent: [],
-    place: placeAt('engine'),
+    place: { ...placeAt('engine'), from: CANVAS },
   })
 })
 
@@ -767,7 +767,7 @@ it('a card whose dropped workflow its engine does not list yet names it by its f
     id: false,
     tip: true,
     ways: ['去引擎与平台'],
-    place: placeAt('engine', 'p'),
+    place: { ...placeAt('engine', 'p'), from: CANVAS },
   })
 })
 
@@ -788,7 +788,7 @@ it('a card on a model its engine lists as lacking two things counts both, names 
     rows: lacking.map((what) => words.includes(`缺少：${what}`)),
     ways,
     place: store.state.place,
-  }).toEqual({ rows: [true, true], ways: ['去引擎与平台', '去引擎与平台'], place: placeAt('engine', 'p') })
+  }).toEqual({ rows: [true, true], ways: ['去引擎与平台', '去引擎与平台'], place: { ...placeAt('engine', 'p'), from: CANVAS } })
 })
 
 it('a row of what a model lacks shows the model’s note on hover, as on a ComfyUI of the user’s own', async () => {

@@ -10,6 +10,7 @@ import { money } from '@picreation/kernel/shared/image'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
+import { jump } from '../places/places'
 import type { Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -88,7 +89,7 @@ export function RunStatus({
       {onFix &&
         run?.state === 'failed' &&
         run.fixes?.map((fix, i) => (
-          <button key={i} className="chip" onClick={() => (fix.machine ? store.set({ place: machineCard(fix.machine, 'cap') }) : onFix(i))}>
+          <button key={i} className="chip" onClick={() => (fix.machine ? jump(store, machineCard(fix.machine, 'cap')) : onFix(i))}>
             {fix.label}
           </button>
         ))}

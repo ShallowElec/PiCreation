@@ -1,6 +1,7 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
 import { CommandError, defineCommand, equal, removeAt, type Transaction } from '@picreation/core'
 import { z } from 'zod'
+import { readFrame } from './shared/frame'
 import { PROMPT, readImage, RESULTS_REMOVED, storedTextMode } from './shared/image'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 
@@ -297,6 +298,28 @@ const rewire = defineCommand({
   },
 })
 
+/**
+ * Moves pictures and grows frames to hold them, as one step: a tidy a frame was too small for (shared/tidy.ts
+ * `tidyGrowing`), which one undo takes back with the frames' sizes. A frame keeps its top-left.
+ */
+const arrange = defineCommand({
+  id: 'canvas.arrange',
+  title: '整理',
+  effect: 'edit',
+  args: z.strictObject({
+    moves: z.array(z.strictObject({ id: z.string(), position })),
+    frames: z.array(z.strictObject({ id: z.string(), w: z.number().positive(), h: z.number().positive() })).min(1),
+  }),
+  run(tx, { moves, frames }) {
+    for (const { id, position } of moves) tx.put('nodes', { ...tx.node(id), position })
+    for (const { id, w, h } of frames) {
+      const node = tx.node(id)
+      if (!readFrame(node)) throw new CommandError(`node ${id} is not a frame`)
+      tx.put('nodes', { ...node, params: { ...node.params, w, h } })
+    }
+  },
+})
+
 /** The app's commands, each step field's type read through `fieldType` to name step changes in the undo history. */
 export const appCommands = (fieldType: StepFieldType) => [
   setRecipe,
@@ -309,4 +332,5 @@ export const appCommands = (fieldType: StepFieldType) => [
   connectText,
   rewire,
   like,
+  arrange,
 ]

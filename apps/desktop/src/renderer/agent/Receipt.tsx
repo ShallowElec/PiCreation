@@ -13,7 +13,7 @@ import * as act from '../actions'
 import { client } from '../bridge'
 import * as icon from '../icons'
 import { SettingsText } from '../chrome/settings/sections'
-import { placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { Chip, CountBadge, Status, type Tone } from '../ui/labels'
 import { costsText, receiptCounts, receiptLine } from './receiptText'
@@ -42,7 +42,7 @@ export function RepairLink({ store, plugin }: { store: Store; plugin: Failing })
   if (!offered) return null
   if (signedOut)
     return (
-      <button className="link" onClick={() => store.set({ place: placeAt('agent') })}>
+      <button className="link" onClick={() => jump(store, placeAt('agent'))}>
         先登录模型提供商，再让 Agent 修复
       </button>
     )
@@ -129,7 +129,7 @@ export function ReceiptCard({
           </button>
         )}
         {receipt.outcome === 'capped' && (
-          <button className="link" onClick={() => store.set({ place: { ...placeAt('agent'), setting: 'turnCap' } })}>
+          <button className="link" onClick={() => jump(store, { ...placeAt('agent'), setting: 'turnCap' })}>
             调整上限
           </button>
         )}

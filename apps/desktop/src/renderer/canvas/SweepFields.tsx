@@ -387,9 +387,11 @@ export function SweepFields({
   const checks = useCheck(store, id, 'cells' in plan ? othersIn(fitting(plan.cells), recipe) : [])
   const library = useStore(store, (s) => s.models)
   const plugins = useStore(store, (s) => s.plugins)
+  const envs = useStore(store, (s) => s.envs)
+  const principal = useStore(store, (s) => s.principal)
   // What keeps a cell from running here, as a card says it, which the grid then adds without starting.
   const stop = (r: Recipe) => {
-    const why = recipeStop({ backend, models: library, plugins }, r)
+    const why = recipeStop({ backend, models: library, plugins, envs, principal }, r)
     return why === 'lacking' ? '缺少的模型和插件' : (why?.reason ?? null)
   }
   const status =

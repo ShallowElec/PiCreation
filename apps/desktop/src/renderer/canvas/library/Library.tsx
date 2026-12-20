@@ -13,7 +13,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import * as icon from '../../icons'
 import { isEnter } from '../../keys'
-import { placeAt } from '../../places/places'
+import { jump, placeAt } from '../../places/places'
 import { holds, useStore, type Store } from '../../store'
 import { Chip } from '../../ui/labels'
 import { framing, toScreen, toWorld, type Camera, type Point, type Rect } from '../camera'
@@ -223,7 +223,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
       ),
     [list],
   )
-  const share = useCallback(() => store.set({ place: placeAt('sharing') }), [store])
+  const share = useCallback(() => jump(store, placeAt('sharing')), [store])
 
   const named = useCallback(
     (name: string) => {

@@ -15,7 +15,7 @@ import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/ker
 import type { ModelKind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { Again, Close, Film, First, Globe, IconButton, Models as ModelIcon, Play } from '../../icons'
-import { placeAt } from '../../places/places'
+import { jump, placeAt } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
@@ -510,7 +510,7 @@ export function DownloadList({ store }: { store: Store }) {
         )}
         {listed.length === 0 ? (
           <Empty title="没有下载任务" text="模型与引擎的下载在这里排队，重启后自动继续。">
-            <button className="pill" onClick={() => store.set({ place: OFFERED })}>
+            <button className="pill" onClick={() => jump(store, OFFERED)}>
               浏览推荐模型
             </button>
           </Empty>
@@ -522,7 +522,7 @@ export function DownloadList({ store }: { store: Store }) {
         )}
       </section>
       <Foot text="下载请求附带的登录凭据仅保存在本机，不写入日志，也不在界面中显示。">
-        <button className="link" onClick={() => store.set({ place: placeAt('network') })}>
+        <button className="link" onClick={() => jump(store, placeAt('network'))}>
           网络设置
         </button>
         {ended && (

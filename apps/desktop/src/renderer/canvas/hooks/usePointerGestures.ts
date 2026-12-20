@@ -4,6 +4,8 @@ import { readText, readWords } from '@picreation/kernel/shared/text'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { holds, type Store } from '../../store'
+import { toast } from '../../toast'
+import { ASK_TO_EDIT } from '../../ui/labels'
 import { pinch, toWorld, type Point, type Rect } from '../camera'
 import { bounds, sameGuides, snap, spanned, type Guide } from '../geometry'
 import type { LibraryState } from '../library/Library'
@@ -497,22 +499,21 @@ export function usePointerGestures(input: Gestures) {
       else if (!dir && projects.creates) projects.create(toWorld(view.camera, local(e)))
       return
     }
-    // Each of these makes or changes something in the project, as editing a picture or a new one does.
-    if (!holds(store.state, 'edit')) return
     // A frame's name renames it, as a card's does; a press on it, as on the frame, selected the frame.
     const frame = target.closest('.frame-name') && target.closest('[data-frame]')?.getAttribute('data-frame')
-    if (frame) {
-      store.set({ renameNode: frame })
-      return
-    }
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
     // A double-click on a card's name renames it, a picture, a text or a note alike; on a picture's media it looks into
     // it; elsewhere on it, it opens to edit when a step can edit it (enterEdit). A card of another node has nothing to edit.
-    if (id && (p || readWords(doc.nodes[id])) && target.closest('.card2d-name')) store.set({ renameNode: id })
-    else if (id && p && target.closest('.card2d-media')) focus(id)
-    else if (id && p) enterEdit(id)
-    else if (!id) startDraft(toWorld(view.camera, local(e)))
+    const renamed = frame || (id && (p || readWords(doc.nodes[id])) && target.closest('.card2d-name') ? id : null)
+    // Looking into a picture changes nothing, so a page that may only look does it too.
+    if (!renamed && id && p && target.closest('.card2d-media')) return focus(id)
+    if (!renamed && id && !p) return
+    // The rest makes or changes something in the project, which a page that may only look says it may not.
+    if (!holds(store.state, 'edit')) toast(ASK_TO_EDIT)
+    else if (renamed) store.set({ renameNode: renamed })
+    else if (id) enterEdit(id)
+    else startDraft(toWorld(view.camera, local(e)))
   }
 
   return {

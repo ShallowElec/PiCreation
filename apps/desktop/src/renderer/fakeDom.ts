@@ -21,6 +21,12 @@ afterEach(() => {
   mounted.clear()
 })
 
+// Nor does a frame come, unless the test brings its own: what follows its anchor from frame to frame, as an open menu
+// does, stays where it was first put. Stubbed as the module loads, not as a test mounts, so a test may move the camera,
+// which cancels the frame it waits for, before it mounts anything.
+if (!('requestAnimationFrame' in globalThis)) vi.stubGlobal('requestAnimationFrame', () => 0)
+if (!('cancelAnimationFrame' in globalThis)) vi.stubGlobal('cancelAnimationFrame', () => undefined)
+
 /** The element `focus` was last called on. */
 const keyboard: { focused: FakeNode | null } = { focused: null }
 
@@ -151,10 +157,6 @@ export function mount(first: ReactNode) {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
   if (!('innerWidth' in globalThis)) vi.stubGlobal('innerWidth', 1600)
   if (!('innerHeight' in globalThis)) vi.stubGlobal('innerHeight', 900)
-  // Nor does a frame come, unless the test brings its own: what follows its anchor from frame to frame, as an open menu
-  // does, stays where it was first put.
-  if (!('requestAnimationFrame' in globalThis)) vi.stubGlobal('requestAnimationFrame', () => 0)
-  if (!('cancelAnimationFrame' in globalThis)) vi.stubGlobal('cancelAnimationFrame', () => undefined)
   const page = new FakeNode('DIV')
   const root = createRoot(page as unknown as HTMLElement)
   mounted.add(root)

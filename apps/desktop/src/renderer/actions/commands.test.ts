@@ -1,5 +1,7 @@
 import type { Actor, NodeRecord, Outcome } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
+import { logsCalls } from '@picreation/kernel/shared/calls/logs'
 import { defaultRecipe, IMAGE, RESULTS_REMOVED, type ImageParams } from '@picreation/kernel/shared/image'
 import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
@@ -9,7 +11,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { connect, keepLiked, latestPrompt, paste, removeResult, setRecipe, setSteps, tidy } from './commands'
+import { connect, failed, keepLiked, latestPrompt, logFrom, paste, removeResult, setRecipe, setSteps, tidy } from './commands'
 import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -201,6 +203,36 @@ it('a tidy brings the whole board it tidied into sight once the page shows it mo
   })
 })
 
+it('a tidy a frame is too small for says so and offers to grow the frame, which tidies and grows it in one command', async () => {
+  // A page of its own, as for the tidy above.
+  vi.resetModules()
+  const [{ Store }, { api }, { tidy }, { toast }] = await Promise.all([
+    import('../store'),
+    import('../bridge'),
+    import('./commands'),
+    import('../toast'),
+  ])
+  vi.mocked(toast).mockClear()
+  const at = (id: string, x: number): NodeRecord => ({ ...picture('a cat'), id, position: { x, y: x } })
+  const frame: NodeRecord = { id: 'f', type: 'frame', position: { x: 0, y: 0 }, params: { name: '组', w: 360, h: 300, collapsed: false } }
+  const session = { document: { nodes: { a: at('a', 0), b: at('b', 40), c: at('c', 80), f: frame }, edges: {} }, rev: 0, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const execute = vi.spyOn(api, 'execute').mockImplementation(async () => {
+    store.update({ broadcast: { rev: 1, actor: 'user', command: 'canvas.arrange', changes: [] }, history: {} })
+    return { ok: true, result: null, rev: 1 }
+  })
+  await tidy(store, { frame: 'f' })
+  const [said, , offer] = vi.mocked(toast).mock.calls[0] ?? []
+  offer?.run()
+  const sent = execute.mock.calls[0]?.[0] as { command: string; args: { frames: { id: string }[] } } | undefined
+  expect({ said, offer: offer?.label, command: sent?.command, grown: sent?.args.frames.map((f) => f.id) }).toEqual({
+    said: '未整理：画框放不下整理后的图片',
+    offer: '整理并扩大画框',
+    command: 'canvas.arrange',
+    grown: ['f'],
+  })
+})
+
 it('a tidy of a board already tidy moves nothing and says so', async () => {
   const execute = vi.spyOn(api, 'execute')
   const session = { document: { nodes: { a: picture('a cat') }, edges: {} }, rev: 0, runs: [] }
@@ -336,4 +368,49 @@ it('删除这段 of a video’s clip says so in 段', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
   await removeResult(withResults('ab', '', true), 'p', `${'a'.repeat(64)}.mp4`)
   expect(vi.mocked(toast).mock.calls[0]?.[0]).toBe('已删除这段结果')
+})
+
+it.each<[string, Error, unknown[]]>([
+  [
+    'in English says in Chinese it did not go through, its own words behind 详情',
+    new TypeError('Failed to fetch'),
+    ['操作未完成，请重试', 8000, undefined, 'Failed to fetch'],
+  ],
+  ['the kernel wrote in Chinese says it as it is', new Error('没有这个文件夹，请检查路径'), ['没有这个文件夹，请检查路径']],
+])('a failed call whose error is %s', (_, error, said) => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
+  failed(error)
+  expect(vi.mocked(toast).mock.calls).toEqual([said])
+})
+
+/** A page whose token holds `scopes`, as `logPage` asks whether it may write the log. */
+const pageWith = (scopes: Scope[]) => logFrom(new Store({ runs: [], principal: { scopes } } as unknown as Session, { state: 'idle' }))
+
+it('a failed call whose error is in English puts its own words in 日志 under the page’s lines, from its toast, as a warning', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
+  pageWith(['view', 'edit', 'run', 'own', 'admin'])
+  failed(new TypeError('Failed to fetch'))
+  expect(logged.mock.calls).toEqual([['toast', 'Failed to fetch', 'warn']])
+})
+
+it('a failed call on a page that may not read 日志 leaves the log alone, which would refuse its line', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
+  pageWith(['view', 'edit', 'run', 'own'])
+  failed(new TypeError('Failed to fetch'))
+  expect(logged.mock.calls).toEqual([])
+})
+
+it('a failed call whose English error is longer than 日志 takes reaches it cut to fit, the cut marked', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
+  pageWith(['view', 'edit', 'run', 'own', 'admin'])
+  failed(new TypeError('x'.repeat(6000)))
+  const [args] = logged.mock.calls
+  expect({ taken: logsCalls.logPageError.args.safeParse(args).success, words: args?.[1] }).toEqual({
+    taken: true,
+    words: `${'x'.repeat(3999)}…`,
+  })
 })

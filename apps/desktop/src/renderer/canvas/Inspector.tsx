@@ -40,7 +40,7 @@ import * as act from '../actions'
 import type { ModelPick } from '../actions'
 import { ChevronDown, Clock, Close, Copy, Film, Frame, Models, Pencil, Pick, Picture, Plugin, Text as TextGlyph, Unlink } from '../icons'
 import { modelTitle, tierName, vaeName } from '../labels'
-import { placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Switch } from '../ui/inputs'
@@ -53,6 +53,7 @@ import {
   modelNameOf,
   NoPlace,
   PlaceChip,
+  placeStop,
   PromptField,
   PromptWith,
   ResultsStrip,
@@ -72,7 +73,7 @@ import type { FocusCard } from './focus'
 import { pluginFields, PluginFieldRows, type PluginFields } from './PluginRecipeFields'
 import { SectionBody, useDetailBodies, useDetailSections } from './RecipeDetails'
 import type { CardTiers } from './lod'
-import { ModelMenu, placeName, recipeRows, runBlocker } from './ModelPicker'
+import { ModelMenu, placeName, recipeRows } from './ModelPicker'
 import {
   CompareMenu,
   CountItems,
@@ -285,6 +286,9 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const doc = useStore(store, (s) => s.doc)
   const run = useStore(store, (s) => s.runs.get(id))
   const backend = useStore(store, (s) => s.backend)
+  const plugins = useStore(store, (s) => s.plugins)
+  const envs = useStore(store, (s) => s.envs)
+  const principal = useStore(store, (s) => s.principal)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const own = useDetailBodies(store, id)
@@ -306,7 +310,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const { recipe } = p
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'
-  const blocked = recipe ? runBlocker(backend, recipe.model) : null
+  const blocked = recipe ? placeStop({ backend, plugins, envs, principal }, recipe) : null
   // A result that no longer matches says why here as well as on its card's badge.
   const status =
     blocked && !busy
@@ -579,7 +583,7 @@ function RecipeSections({
           hasPlace(backend, recipe.model) ? (
             <PlaceChip store={store} recipe={recipe} node={id} choosing={choosing} />
           ) : (
-            <NoPlace store={store} />
+            <NoPlace store={store} recipe={recipe} />
           ),
         )}
         {model &&
@@ -1084,7 +1088,7 @@ function SharedFields({
   const roles = [...new Set(recipes.flatMap(({ id }) => inputEdges(doc, id).map((e) => e.role)))]
   const toEngine = (close: () => void) => (plugin: string) => {
     close()
-    store.set({ place: placeAt('engine', plugin) })
+    jump(store, placeAt('engine', plugin))
   }
   return (
     <>

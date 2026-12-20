@@ -17,17 +17,18 @@ import {
 } from '@picreation/kernel/shared/image'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
+import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
-import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
+import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, withoutSources, type Copied } from '../canvas/clipboard'
 import { gridNames } from '../labels'
 import { stepFieldsOf } from '../registry'
-import { noteSending, type Store } from '../store'
+import { holds, noteSending, type Store } from '../store'
 import { dismiss, toast } from '../toast'
 
 /**
@@ -74,13 +75,47 @@ const SYSTEM_ERRORS: Record<string, string> = {
   EAI_AGAIN: '找不到这个地址，请检查网络',
 }
 
-/** Says in a toast why a call to the kernel or the shell failed; a system error in words, its own words behind 「详情」. */
+/**
+ * Says in a toast why a call to the kernel or the shell failed: the kernel's and the plugins' words as they are, and in
+ * their place a system error in words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」,
+ * that it did not go through, the error's own words behind 「详情」 and in 日志, under the page's lines as a warning: the
+ * toast has told the person, so the log keeps the words without counting them as a new error.
+ */
 export function failed(error: unknown): void {
   console.error(error)
   const text = reason(error)
-  const plain = SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? '']
-  if (plain) toast(plain, 8000, undefined, text)
-  else toast(text)
+  const plain =
+    SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? undefined : '操作未完成，请重试')
+  if (plain) {
+    toast(plain, 8000, undefined, text)
+    logPage('toast', text, 'warn')
+  } else toast(text)
+}
+
+/** `text` cut to `most` characters, the cut marked with an ellipsis, so a long error still shows how it starts. */
+const clip = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most - 1)}…` : text)
+
+/**
+ * Whether this page may write the log: only one that may read it may (`admin`), and anyone else's line is refused. The
+ * page's store tells once there is one (`logFrom`); until then nothing is sent.
+ */
+let mayLog = (): boolean => false
+
+/** Has `logPage` ask `store` whether this page may write the log. */
+export function logFrom(store: Store): void {
+  mayLog = () => holds(store.state, 'admin')
+}
+
+/**
+ * Puts a line of the page's own in 日志, under `page` (`logPageError`): where it comes from, such as a place of the canvas
+ * that failed to draw, and its words, each cut to what the log takes. A page that may not write the log (`mayLog`) sends
+ * nothing, and the console line the caller wrote is all there is; a failure to log goes there too.
+ */
+export function logPage(where: string, message: string, level: 'warn' | 'error' = 'error'): void {
+  if (!mayLog()) return
+  void api
+    .logPageError(clip(where, PAGE_LINE.where), clip(message, PAGE_LINE.message), level)
+    .catch((e: unknown) => console.error('[log] could not log:', e))
 }
 
 /** Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch. */
@@ -391,20 +426,44 @@ export async function bringIntoSight(store: Store, ids: readonly string[]): Prom
   store.set({ bringIntoSight: { ids, clear: null } })
 }
 
+/** How long the offer of a tidy that grows the frames shows: long enough to read it and take it, and closable. */
+const OFFER_MS = 8000
+
 /**
  * Tidies `target` (kernel shared/tidy.ts) as one undoable step, or says why it cannot, or that it already is. All it
  * tidied is then brought into sight, the cards it left where they were too: a tidy can spread them past the window's
  * edge, where the person would not see what it did, and the board is seen whole only with all of it.
  */
 export async function tidy(store: Store, target: TidyTarget): Promise<void> {
-  const { doc } = store.state
-  const moves = tidyMoves(doc, target)
-  if (!moves) toast('未整理：会改变画框中的图片。先把画框拉大')
+  const moves = tidyMoves(store.state.doc, target)
+  if (!moves) refuseTidy(store, target)
   else if (!moves.length) toast('已经整齐')
-  else if ((await move(moves)).ok) {
-    const tidied = target === 'canvas' ? Object.keys(doc.nodes) : 'ids' in target ? target.ids : [target.frame]
-    await bringIntoSight(store, [...new Set([...tidied, ...moves.map((m) => m.id)])])
-  }
+  else if ((await move(moves)).ok) await showTidied(store, target, moves)
+}
+
+/**
+ * Says in one sentence why a tidy was not made, as it would take pictures out of a frame or put them in. Where the
+ * frames grown to the right and down would hold their pictures tidied (`tidyGrowing`), it offers 整理并扩大画框.
+ */
+function refuseTidy(store: Store, target: TidyTarget): void {
+  if (!tidyGrowing(store.state.doc, target)) toast('未整理：整理会把图片移进或移出画框')
+  else toast('未整理：画框放不下整理后的图片', OFFER_MS, { label: '整理并扩大画框', run: () => void tidyGrowingFrames(store, target) })
+}
+
+/**
+ * Tidies `target` and grows the frames to hold their pictures, as one step to undo (`canvas.arrange`), from the board
+ * as it is when the offer is taken: one changed since so that a tidy fits, or no longer can, goes as a tidy does.
+ */
+async function tidyGrowingFrames(store: Store, target: TidyTarget): Promise<void> {
+  const grown = tidyGrowing(store.state.doc, target)
+  if (!grown) return tidy(store, target)
+  if ((await send('canvas.arrange', grown)).ok) await showTidied(store, target, grown.moves)
+}
+
+/** Brings what a tidy of `target` laid out into sight, the cards it left where they were too. */
+async function showTidied(store: Store, target: TidyTarget, moves: readonly Move[]): Promise<void> {
+  const tidied = target === 'canvas' ? Object.keys(store.state.doc.nodes) : 'ids' in target ? target.ids : [target.frame]
+  await bringIntoSight(store, [...new Set([...tidied, ...moves.map((m) => m.id)])])
 }
 
 /**

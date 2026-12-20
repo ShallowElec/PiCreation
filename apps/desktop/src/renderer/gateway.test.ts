@@ -6,6 +6,7 @@ import { pageAsks, visibleAsks } from './ask/asks'
 import { client } from './bridge'
 import { mount } from './fakeDom'
 import { followGateway, gateway } from './gateway'
+import { CANVAS, placeAt } from './places/places'
 import { Store } from './store'
 import { useToasts, type toast, type Toast } from './toast'
 
@@ -114,7 +115,7 @@ it('says an agent token made on another device of the person’s, with 查看 le
   const [text, , action] = toasted.mock.lastCall ?? []
   expect(text).toBe('新令牌已创建：「Claude Code」，来自「书房的电脑」；不是本人创建的请撤销')
   action?.run()
-  expect(store.state.place).toMatchObject({ place: 'settings', section: 'external-agents' })
+  expect(store.state.place).toEqual({ ...placeAt('external-agents'), from: CANVAS })
 })
 
 it('keeps saying an agent token was made on another device until the person closes it', async () => {

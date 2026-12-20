@@ -47,7 +47,7 @@ import {
 import { hueOf } from '../chrome/TopClusters'
 import { RenameField } from '../chrome/ViewMenu'
 import { StartProgress } from '../firstRun/start'
-import { placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { useEditSteps } from '../registry'
 import { holds, useStore, type Store } from '../store'
@@ -67,6 +67,7 @@ import {
   PanelButton,
   PromptField,
   PromptWith,
+  placeStop,
   ResultsStrip,
   startsFrom,
   stripFits,
@@ -504,15 +505,20 @@ function PictureCardView(props: CardProps) {
   const needing = useNeeding(store, [id], solo && tier === 'full' && !covered)
   const made = p?.results[p.current]?.made?.provenance
   // What it lacks shows whether or not the menu is open: in its control row while that shows, else by its title.
-  const lacks = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0
+  const lacked = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0
   // That its model cannot make its recipe as it stands shows the same way, as a grid's cell the model cannot make.
   const backend = useStore(store, (s) => s.backend)
+  const plugins = useStore(store, (s) => s.plugins)
+  const envs = useStore(store, (s) => s.envs)
+  const principal = useStore(store, (s) => s.principal)
   const unfit = useMemo(() => (p?.recipe ? (unsupported(backend, p.recipe)?.reason ?? null) : null), [backend, p])
-  // And that its server's owner holds its workflow back, 待批准 or 无权限, which no other card's state says.
+  // And that its server's owner holds its workflow back, 待批准 or 无权限, which no other card's state says, or that the
+  // engine its workflow was made for is not there to run it, which says what the workflow lacks by naming that engine.
   const held = useMemo(() => {
-    const blocked = p?.recipe ? runBlocker(backend, p.recipe.model) : null
-    return blocked && (blocked.fix === 'wait' || blocked.fix === 'swap') ? blocked : null
-  }, [backend, p])
+    const blocked = p?.recipe ? placeStop({ backend, plugins, envs, principal }, p.recipe) : null
+    return blocked && (blocked.fix === 'wait' || blocked.fix === 'swap' || blocked.engine) ? blocked : null
+  }, [backend, plugins, envs, principal, p])
+  const lacks = held?.engine ? 0 : lacked
   // A text that feeds its prompt shows by its own, before or after it, or in its place.
   const from = readInputs(wired).get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
@@ -938,7 +944,7 @@ export function DraftCard({
     else if (blocked.fix === 'choose') choosing[1](true)
     else if (blocked.fix === 'swap' || starts) setMenu(true)
     // A workflow that waits for its server's owner has nothing for the person to do.
-    else if (blocked.fix !== 'wait') store.set({ place: placeAt('engine', blocked.plugin) })
+    else if (blocked.fix !== 'wait') jump(store, placeAt('engine', blocked.plugin))
   }
   useEffect(() => {
     if (!runKey) return

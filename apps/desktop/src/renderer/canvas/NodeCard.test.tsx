@@ -1,4 +1,4 @@
-import type { PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
+import type { EnvInfo, PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { callOf } from '@picreation/kernel/shared/steps'
@@ -6,7 +6,9 @@ import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kern
 import type { ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { machineCard } from '../chrome/settings/MachineBilling'
 import { mount } from '../fakeDom'
+import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
 import { OtherCard, PictureCard, TextCard } from './NodeCard'
 
@@ -63,6 +65,7 @@ const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['
       contributions: { entries: [] },
       models: { models: [] },
       plugins: { plugins: [], problems: [] },
+      envs: [],
       preferences: {},
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     } as unknown as Session,
@@ -1152,6 +1155,175 @@ it.each<[string, 'waiting' | 'declined', string, string, string | undefined]>([
     clicked: 0,
     sent: swapped ? [swapped] : [],
   })
+})
+
+/** A ComfyUI workflow dropped on the canvas, which only ComfyUI runs, while ComfyUI does not run here. */
+const workflow = picture({
+  recipe: { ...recipe, model: 'workflow:x', refs: [{ kind: 'model', name: 'workflow:x', backend: 'comfyui', title: '工作流' }] },
+})
+const noComfy = {
+  models: [],
+  runsOn: {},
+  backends: [
+    {
+      id: 'comfyui',
+      name: 'ComfyUI',
+      plugin: 'picreation.comfyui',
+      ready: false,
+      offers: {},
+      library: { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'available' }] },
+    },
+  ],
+}
+const comfyPlugin = (saved: boolean) =>
+  ({
+    id: 'picreation.comfyui',
+    name: 'ComfyUI',
+    settings: [],
+    credentials: [{ plugin: 'picreation.comfyui', key: 'url', type: 'text', title: 'ComfyUI 地址', optional: true, saved }],
+  }) as unknown as PluginInfo
+
+it.each<[string, boolean, string]>([
+  ['with the address of a ComfyUI of the person’s own says 未连接', true, '未连接'],
+  ['not installed says 未安装', false, '未安装'],
+])(
+  'a ComfyUI workflow while ComfyUI does not run here %s, naming ComfyUI, and its run button opens ComfyUI’s card',
+  async (_, saved, word) => {
+    Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+    actions.run.mockClear()
+    vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+    const tip = `${word}：这个工作流需要 ComfyUI`
+    const withComfy = () => {
+      const store = storeWith(workflow, [], ['view', 'edit', 'run', 'own', 'admin'], noComfy)
+      store.set({ plugins: { plugins: [comfyPlugin(saved)], problems: [], allowsUnlisted: false } })
+      return store
+    }
+    const rest = mount(card(withComfy()))
+    await rest.settle()
+    const store = withComfy()
+    const page = mount(soloCard(store))
+    await page.settle()
+    const run = page.tagged('button').find((b) => b.class === 'card2d-run')
+    await page.fire('click', 'card2d-run')
+    await page.settle()
+    expect({
+      title: warnings(rest, word),
+      run: run?.['data-tip'],
+      lacks: said(rest).includes('缺 1 项'),
+      place: store.state.place,
+    }).toEqual({
+      title: { tips: [tip], word: true },
+      run: tip,
+      lacks: false,
+      place: { ...placeAt('engine', 'picreation.comfyui'), from: CANVAS },
+    })
+  },
+)
+
+it.each<[string, boolean, object, string]>([
+  ['with the address of a ComfyUI of the person’s own', true, noComfy.backends[0]!.library, '未连接：这个工作流需要 ComfyUI，请所有者连接'],
+  ['not installed', false, noComfy.backends[0]!.library, '未安装：这个工作流需要 ComfyUI，请所有者安装'],
+  [
+    'installed and not running',
+    false,
+    { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'installed' }] },
+    '未启动：这个工作流需要 ComfyUI，请所有者启动',
+  ],
+])(
+  'a ComfyUI workflow on a page that does not manage the engines, ComfyUI %s, asks the owner, and its run button goes nowhere',
+  async (_, saved, library, tip) => {
+    Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+    actions.run.mockClear()
+    vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+    const withComfy = () => {
+      const store = storeWith(workflow, [], ['view', 'edit', 'run', 'own'], { ...noComfy, backends: [{ ...noComfy.backends[0], library }] })
+      store.set({ plugins: { plugins: [comfyPlugin(saved)], problems: [], allowsUnlisted: false } })
+      return store
+    }
+    const rest = mount(card(withComfy()))
+    await rest.settle()
+    const store = withComfy()
+    const page = mount(soloCard(store))
+    await page.settle()
+    const run = page.tagged('button').find((b) => b.class === 'card2d-run')
+    const before = store.state.place
+    await page.fire('click', 'card2d-run')
+    await page.settle()
+    expect({
+      title: warnings(rest, tip.slice(0, 3)),
+      run: run?.['data-tip'],
+      ran: actions.run.mock.calls.length,
+      moved: store.state.place !== before,
+    }).toEqual({ title: { tips: [tip], word: true }, run: tip, ran: 0, moved: false })
+  },
+)
+
+it('a ComfyUI workflow made on a remote machine’s ComfyUI says 未启动, naming the machine, and its run button opens the machine’s card', async () => {
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const remote = picture({
+    recipe: { ...recipe, model: 'workflow:x', refs: [{ kind: 'model', name: 'workflow:x', backend: 'comfyui@m1', title: '工作流' }] },
+  })
+  const onMachine = {
+    ...noComfy,
+    backends: [{ ...noComfy.backends[0], id: 'comfyui@m1', name: 'ComfyUI（工作站）', ownName: 'ComfyUI', machine: 'm1' }],
+  }
+  const withComfy = () => {
+    const store = storeWith(remote, [], ['view', 'edit', 'run', 'own', 'admin'], onMachine)
+    store.set({ plugins: { plugins: [comfyPlugin(false)], problems: [], allowsUnlisted: false } })
+    return store
+  }
+  const tip = '未启动：这个工作流需要 ComfyUI（工作站）'
+  const rest = mount(card(withComfy()))
+  await rest.settle()
+  const store = withComfy()
+  const page = mount(soloCard(store))
+  await page.settle()
+  const run = page.tagged('button').find((b) => b.class === 'card2d-run')
+  await page.fire('click', 'card2d-run')
+  await page.settle()
+  expect({ title: warnings(rest, '未启动'), run: run?.['data-tip'], place: store.state.place }).toEqual({
+    title: { tips: [tip], word: true },
+    run: tip,
+    place: { ...machineCard('m1'), from: CANVAS },
+  })
+})
+
+it('a ComfyUI workflow while ComfyUI starts its engine says 未启动, ComfyUI starting, by its title and on its run button', async () => {
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const installed = { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'installed' }] }
+  const starting = { ...noComfy, backends: [{ ...noComfy.backends[0], library: installed, busy: '正在启动引擎' }] }
+  const withComfy = () => {
+    const store = storeWith(workflow, [], undefined, starting)
+    store.set({ plugins: { plugins: [comfyPlugin(false)], problems: [], allowsUnlisted: false } })
+    return store
+  }
+  const rest = mount(card(withComfy()))
+  await rest.settle()
+  const page = mount(soloCard(withComfy()))
+  await page.settle()
+  const run = page.tagged('button').find((b) => b.class === 'card2d-run')
+  expect({ title: warnings(rest, '未启动'), run: run?.['data-tip'], lacks: said(rest).includes('缺 1 项') }).toEqual({
+    title: { tips: ['未启动：「ComfyUI」正在启动'], word: true },
+    run: '未启动：「ComfyUI」正在启动',
+    lacks: false,
+  })
+})
+
+it.each<[string, object, EnvInfo[]]>([
+  ['its engine downloads', { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'downloading' }] }, []],
+  [
+    'a Python environment it is built on installs',
+    noComfy.backends[0]!.library,
+    [{ plugin: 'picreation.comfyui', id: 'comfyui', name: 'ComfyUI', state: 'installing', previous: false }],
+  ],
+])('a ComfyUI workflow while %s says 未安装, ComfyUI installing, by its title', async (_, library, envs) => {
+  const store = storeWith(workflow, [], undefined, { ...noComfy, backends: [{ ...noComfy.backends[0], library }] })
+  store.set({ plugins: { plugins: [comfyPlugin(false)], problems: [], allowsUnlisted: false }, envs })
+  const page = mount(card(store))
+  await page.settle()
+  expect(warnings(page, '未安装')).toEqual({ tips: ['未安装：「ComfyUI」正在安装'], word: true })
 })
 
 it.each<[string, object[], string, string]>([

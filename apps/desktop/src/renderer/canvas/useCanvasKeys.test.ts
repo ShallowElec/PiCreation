@@ -5,12 +5,15 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import { toast } from '../toast'
 import { runAll } from './CardControls'
 import { underWay } from './gesture'
+import type { Incoming } from './incoming'
 import { keyHandlers, useCanvasKeys, type CanvasKeys } from './useCanvasKeys'
 
 // What runs is the run button's business (CardControls.test); here, only which pictures the key hands it.
 vi.mock(import('./CardControls'), async (original) => ({ ...(await original()), runAll: vi.fn() }))
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 // The page's modules read the window and location at import. The window hears the keys the canvas listens for. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -111,7 +114,7 @@ it.each<[string, number, 'previousResult' | 'nextResult', number | null]>([
 })
 
 it('a paste the shell makes for a menu’s 粘贴 lands where the menu was, and the next ⌘V where the pointer is', () => {
-  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const store = new Store({ runs: [], preferences: {}, principal: { scopes: ['view', 'edit'] } } as unknown as Session, { state: 'idle' })
   const bringIn = vi.fn()
   const { paste } = keyHandlers({
     store,
@@ -128,6 +131,38 @@ it('a paste the shell makes for a menu’s 粘贴 lands where the menu was, and 
     { x: 40, y: 50 },
     { x: 0, y: 0 },
   ])
+})
+
+/** What a paste of `data` brings in, by kind, and what it says, on a page whose person holds `scopes` on its project. */
+function pasted(scopes: string[], data: { files: File[]; getData(type: string): string }) {
+  const store = new Store({ runs: [], preferences: {}, principal: { scopes } } as unknown as Session, { state: 'idle' })
+  const bringIn = vi.fn<(what: Incoming) => void>()
+  vi.mocked(toast).mockClear()
+  const { paste } = keyHandlers({
+    store,
+    scene: {},
+    pointer: { current: null },
+    center: () => ({ x: 0, y: 0 }),
+    menuPaste: { current: null },
+    bring: { bringIn, busyElsewhere: () => false },
+  } as unknown as Parameters<typeof keyHandlers>[0])
+  paste({ clipboardData: data, preventDefault() {} } as unknown as ClipboardEvent)
+  return { brought: bringIn.mock.calls.map(([what]) => what.kind), said: vi.mocked(toast).mock.calls.map(([text]) => text) }
+}
+
+it('a paste in a project shared to be looked at only brings nothing in and says to ask its owner', () => {
+  const words = { files: [], getData: (type: string) => (type === 'text/plain' ? '雾中灯塔' : '') }
+  expect(pasted(['view'], words)).toEqual({ brought: [], said: ['仅查看：向所有者申请编辑'] })
+})
+
+it('a project file pasted by a device that may only look does not come in, and says to ask the owner', () => {
+  const file = { files: [new File([], '海边.picreation')], getData: () => '' }
+  expect(pasted(['view'], file)).toEqual({ brought: [], said: ['仅查看：向所有者申请编辑'] })
+})
+
+it('a project file pasted in a project shared to be looked at only still comes in, as a project of its own', () => {
+  const file = { files: [new File([], '海边.picreation')], getData: () => '' }
+  expect(pasted(['view', 'own'], file)).toEqual({ brought: ['project'], said: [] })
 })
 
 it.each([

@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { connectBlocker, PROMPT, readImage, runnableModels, type Socket } from '@picreation/kernel/shared/image'
+import { connectBlocker, PROMPT, readImage, type Socket } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
@@ -15,7 +15,7 @@ import { isLocalGpuBusy } from '../gpuBusy'
 import { motionOff } from '../motion'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
-import { begun } from '../firstRun/stage'
+import { opensOnMap } from '../firstRun/stage'
 import { useNarrow, useSheet } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
@@ -116,15 +116,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const comparingRef = useRef<unknown>(comparing)
   /**
    * The first-run star map: shown when this project is empty and nothing can make a picture, which is known once the
-   * backends have started; it hides itself when done. A person who can already make pictures needs only the empty
-   * canvas's hint.
+   * backends have started, and the person may change it (`opensOnMap`); it hides itself when done. A person who can
+   * already make pictures needs only the empty canvas's hint.
    */
   const starting = useStore(store, (s) => !!s.backend.starting)
   const [onboarding, setOnboarding] = useState<boolean | null>(null)
   useEffect(() => {
     if (onboarding !== null || starting) return
     const { backend, doc } = store.state
-    setOnboarding(!begun(doc) && runnableModels(backend).length === 0)
+    setOnboarding(opensOnMap(backend, doc, holds(store.state, 'edit')))
   }, [starting, onboarding, store])
 
   const steps = useEditSteps(store)

@@ -277,3 +277,31 @@ describe('image.setSteps', () => {
     expect(bus.undoLabel).toBe(label)
   })
 })
+
+describe('canvas.arrange', () => {
+  it('moves pictures and grows their frame as one step, which one undo takes back whole', () => {
+    const document: ProjectDocument = {
+      nodes: {
+        a: { id: 'a', type: 'acme.note', position: { x: 40, y: 40 }, params: {} },
+        f: { id: 'f', type: 'frame', position: { x: 0, y: 0 }, params: { name: '组', w: 360, h: 300, collapsed: false } },
+      },
+      edges: {},
+    }
+    const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+      newId: () => 'x',
+      document,
+      onListenerError: (error) => {
+        throw error
+      },
+    })
+    const args = { moves: [{ id: 'a', position: { x: 66, y: 572 } }], frames: [{ id: 'f', w: 360, h: 820 }] }
+    const shown = () => ({ a: bus.document.nodes['a']!.position, f: bus.document.nodes['f']!.params['h'] })
+    expect(bus.execute({ command: 'canvas.arrange', args, actor: 'user' })).toMatchObject({ ok: true })
+    const arranged = shown()
+    bus.undo({ actor: 'user' })
+    expect([arranged, shown()]).toEqual([
+      { a: { x: 66, y: 572 }, f: 820 },
+      { a: { x: 40, y: 40 }, f: 300 },
+    ])
+  })
+})

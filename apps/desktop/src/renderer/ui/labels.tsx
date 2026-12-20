@@ -145,6 +145,9 @@ export const blockedTip = (state: Blocked, why?: string): string => stateTip(BLO
 /** Why a new video cannot be started, from the add panel or from a video's menu alike: no model that makes one can run. */
 export const NO_VIDEO = blockedTip('uninstalled', '没有能生成视频的模型')
 
+/** What the canvas of a project shared to be looked at only answers an edit with: a double-click, a paste or a drop. */
+export const ASK_TO_EDIT = blockedTip('viewer', '向所有者申请编辑')
+
 /**
  * A state of the set on something that is no control of its own, such as an option to pick: its icon and word, with
  * the tip of the word and why.

@@ -55,7 +55,14 @@ export function cloudVerdict(info: BackendInfo): 'ready' | 'unchecked' | 'none' 
 }
 
 /** Whether `doc` holds anything; a new picture being written is not in it until it is asked for. */
-export const begun = (doc: ProjectDocument): boolean => Object.keys(doc.nodes).length > 0
+const begun = (doc: ProjectDocument): boolean => Object.keys(doc.nodes).length > 0
+
+/**
+ * Whether a project opens on the map: it is empty, nothing can make a picture yet, and the person may change it
+ * (`mayEdit`). A project shared to be looked at only shows none, as the picture the map leads to is not theirs to make.
+ */
+export const opensOnMap = (info: BackendInfo, doc: ProjectDocument, mayEdit: boolean): boolean =>
+  mayEdit && !begun(doc) && runnableModels(info).length === 0
 
 export const factsOf = (info: BackendInfo, doc: ProjectDocument): Facts => ({
   cloud: cloudVerdict(info) !== 'none',
