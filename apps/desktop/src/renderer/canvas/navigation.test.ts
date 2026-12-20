@@ -150,6 +150,15 @@ it('a fit of a card in a narrow window, whose inspector is a sheet over the bott
   expect({ z: Number(z.toFixed(3)), clear: y + card.h * z <= 330 }).toEqual({ z: Number((165 / 420).toFixed(3)), clear: true })
 })
 
+it('a fit whose padding a short window cuts short shows what it goes to right of the tool rail, its ports too', () => {
+  const { view, nav } = setup()
+  // 240 px high: the padding is cut to a quarter of that, 60 px, which would leave the card's left under the rail.
+  view.viewport = { w: 1000, h: 240 }
+  const wide = { x: 0, y: 0, w: 1600, h: 200 }
+  nav.goTo(wide)
+  expect(view.camera.x + wide.x * view.camera.z).toBeGreaterThanOrEqual(96)
+})
+
 it('a fit shows what it goes to right of a panel open at the left edge', () => {
   const { view, nav } = setup()
   view.insets.left = 460

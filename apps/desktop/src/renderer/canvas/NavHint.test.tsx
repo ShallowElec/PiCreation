@@ -1,0 +1,72 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import { useRef } from 'react'
+import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { NavHint } from './NavHint'
+
+// The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
+// checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+/** The hint on a canvas whose person has moved round none yet, with the wheel set to `wheel`. */
+function canvas(wheel: 'zoom' | 'pan' = 'zoom') {
+  const store = new Store(
+    { document: { nodes: {}, edges: {} }, runs: [], preferences: { wheel, navNoticed: false } } as unknown as Session,
+    {
+      state: 'idle',
+    },
+  )
+  const saved = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  function Canvas() {
+    const root = useRef<HTMLDivElement>(null)
+    return (
+      <div ref={root} className="canvas">
+        <NavHint store={store} rootRef={root} />
+      </div>
+    )
+  }
+  return { page: mount(<Canvas />), saved }
+}
+
+it.each([
+  ['the wheel', 'wheel', {}],
+  ['a drag with the right button', 'pointermove', { buttons: 2 }],
+  ['a drag with the middle button', 'pointermove', { buttons: 4 }],
+])('the canvas says how to move round it until the person does, by %s, and then never again', async (_, type, init) => {
+  const { page, saved } = canvas()
+  await page.settle()
+  const said = page.text()
+  await page.fire(type, 'canvas', init)
+  expect({ said, now: page.text(), saved: saved.mock.calls.map(([p]) => p.navNoticed) }).toEqual({
+    said: '滚轮缩放，按住右键或中键拖动平移改为滚轮平移',
+    now: '',
+    saved: [true],
+  })
+})
+
+// The page's elements find no class above them, so a target in the inspector is one whose `closest` finds it.
+const inInspector = { closest: (panels: string) => (panels.split(', ').includes('.inspector') ? {} : null) }
+
+it.each([
+  ['a drag with the left button, which selects', 'pointermove', { buttons: 1 }, {}],
+  ['a right press, which opens the menu', 'pointerdown', { button: 2 }, {}],
+  ['the wheel scrolling the inspector', 'wheel', {}, inInspector],
+  ['a drag with the right button on the inspector', 'pointermove', { buttons: 2 }, inInspector],
+])('%s leaves the hint', async (_, type, init, own) => {
+  const { page, saved } = canvas()
+  await page.settle()
+  await page.fire(type, 'canvas', init, own)
+  expect({ shown: page.text() !== '', saved: saved.mock.calls.length }).toEqual({ shown: true, saved: 0 })
+})
+
+it('the hint sets the wheel to pan from where it says what the wheel does, and is gone', async () => {
+  const { page, saved } = canvas()
+  await page.click('改为滚轮平移')
+  expect({ saved: saved.mock.calls.map(([p]) => [p.wheel, p.navNoticed]), now: page.text() }).toEqual({ saved: [['pan', true]], now: '' })
+})

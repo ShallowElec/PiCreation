@@ -193,6 +193,38 @@ export async function cancelRuns(runs: readonly RunState[]): Promise<void> {
     .catch(failed)
 }
 
+/** How long a run's buttons say 已停止 in their place once the person's stop has ended it. */
+const STOPPED_MS = 1600
+
+/**
+ * Stops picture `id`'s run, or takes it out of the queue, from its stop button: its run buttons then say so in their
+ * place for a moment (`stopped`), from when the run has ended, which takes a moment after the kernel is told.
+ */
+export function stopRun(store: Store, id: string): void {
+  const run = store.state.runs.get(id)
+  const stopped = { id, said: run?.state === 'queued' ? '已取消' : '已停止' }
+  store.set({ stopped })
+  const clear = () => {
+    if (store.state.stopped === stopped) store.set({ stopped: null })
+  }
+  api.cancel(id).then(
+    () => {
+      const ended = () => store.state.runs.get(id)?.state !== 'running' && store.state.runs.get(id)?.state !== 'queued'
+      const look = () => {
+        if (!ended()) return
+        off()
+        setTimeout(clear, STOPPED_MS)
+      }
+      const off = store.subscribe(look)
+      look()
+    },
+    (error: unknown) => {
+      clear()
+      failed(error)
+    },
+  )
+}
+
 /** Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again. */
 export async function applyFix(id: string, index: number): Promise<void> {
   await api.applyFix(id, index).catch(failed)

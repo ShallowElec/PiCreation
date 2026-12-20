@@ -12,6 +12,7 @@ import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
 import { isLocalGpuBusy } from '../gpuBusy'
+import { howMany } from '../labels'
 import { motionOff } from '../motion'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
@@ -42,7 +43,8 @@ import { Mount } from './Mount'
 import { cardBox, drawnBox } from './NodeCard'
 import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
-import { CardTools, howMany, MoreMenu, SelectionToolbar } from './SelectionToolbar'
+import { NavHint } from './NavHint'
+import { CardTools, MoreMenu, SelectionToolbar } from './SelectionToolbar'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useQueuedStepChecks } from './hooks/useCheck'
@@ -288,7 +290,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   )
 
   // The keys and the wheel of the focus view.
-  const focusKeys = inFocus ? focusKeysOf(focus, { mayEdit, edit: enterEdit }) : null
+  // The editor the focus bar's empty 编辑 opens, and so its key.
+  const openEditor = focus && canEdit(focus.id) ? () => enterEdit(focus.id) : undefined
+  const focusKeys = inFocus ? focusKeysOf(focus, { mayEdit, edit: enterEdit, open: openEditor }) : null
   const focusKeysRef = useRef(focusKeys)
   focusKeysRef.current = focusKeys
   // The wheel steps along the history from the card chosen.
@@ -449,6 +453,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     edit: enterEdit,
     variant,
     chooseStepBy: edit.chooseStepBy,
+    applyStep: edit.applyChosen,
     moveStep: edit.moveChosen,
     holdCompare: edit.holdCompare,
     compare: compareSelected,
@@ -660,9 +665,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           .flatMap((id) => (hidden.has(id) ? [] : (routedAs(id, rectOf(id), selected.has(id)) ?? [])))
           .concat(frames.flatMap((f) => nameOf(f.node.id, 1) ?? []).filter((r) => intersects(r, area))),
       framesIn: (area) => frames.flatMap((f) => (!f.f.collapsed && intersects(f.box, area) ? [f.box] : [])),
-      // The page's own controls over the window, which the wires keep from under: measured once the canvas has drawn,
-      // since they stand still on screen while the camera moves.
-      chrome: measured([...document.querySelectorAll('.rail, .corner .star, .cluster')]),
+      // The page's own controls and panels over the window, which the wires keep from under, the inspector and the
+      // minimap too: measured once the canvas has drawn, since they stand still on screen while the camera moves.
+      chrome: measured([...document.querySelectorAll('.rail, .corner .star, .cluster, .inspector, .inspector-tab, .minimap-map')]),
       grids,
       selected,
       wire: edgeSelected,
@@ -957,7 +962,17 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       </div>
       {wiresShown && <WireLabels store={store} wires={wires} tiers={tiers} select={setEdgeSelected} />}
       {toolbar}
-      {inFocus && <FocusBar store={store} focus={focus} edit={canEdit(focus.id) ? () => enterEdit(focus.id) : undefined} />}
+      {inFocus && <FocusBar store={store} focus={focus} edit={openEditor} />}
+      {/* On a canvas with something on it to move round, while nothing takes it or the top's middle over; a phone's is
+          moved by touch. */}
+      {!narrow &&
+        !projects.shown &&
+        !editing &&
+        !openNode &&
+        !review &&
+        !comparing &&
+        !port.picking &&
+        (items.length > 0 || cards.length > 0) && <NavHint store={store} rootRef={rootRef} />}
       {inspected && (
         <Inspector
           store={store}

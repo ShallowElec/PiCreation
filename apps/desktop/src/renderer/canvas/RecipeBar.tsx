@@ -173,7 +173,47 @@ export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
         </span>
       </MenuItem>
     )),
+    // A model with exact sizes draws only those; another takes any size it can draw.
+    !mixed && !model?.limits?.sizes?.length ? <CustomSize key="custom" model={model} recipe={recipe} set={set} /> : null,
   ]
+}
+
+/** The least side of a size, in px, as a recipe takes it, and the step sizes are typed in, which models draw in. */
+const LEAST_SIDE = 64
+const SIDE_STEP = 8
+
+/**
+ * 自定义 under the size chip's shapes: a width and a height typed in, each sent with Enter or on leaving it, the menu
+ * staying open for the other. On multiples of SIDE_STEP, as models draw, and within what `model` can draw: its longest
+ * side, and its most pixels with the other side as it is.
+ */
+function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' | 'set'>) {
+  const side = Math.min(4096, model?.limits?.side ?? 4096)
+  const most = model?.limits?.pixels?.max ?? Infinity
+  const upTo = (other: number) => Math.min(side, Math.floor(most / other / SIDE_STEP) * SIDE_STEP)
+  const stepped = (v: number) => Math.max(LEAST_SIDE, Math.round(v / SIDE_STEP) * SIDE_STEP)
+  return (
+    <div className="menu-custom">
+      <span>自定义</span>
+      <NumberField
+        name="宽"
+        value={recipe.width}
+        min={LEAST_SIDE}
+        max={upTo(recipe.height)}
+        step={SIDE_STEP}
+        onCommit={(w) => set({ width: stepped(w) })}
+      />
+      <span aria-hidden="true">×</span>
+      <NumberField
+        name="高"
+        value={recipe.height}
+        min={LEAST_SIDE}
+        max={upTo(recipe.width)}
+        step={SIDE_STEP}
+        onCommit={(h) => set({ height: stepped(h) })}
+      />
+    </div>
+  )
 }
 
 /** The 时长 chip's menu: each length a video of the model can be. */

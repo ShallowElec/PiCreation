@@ -8,7 +8,7 @@ export {
   type UndoPreview,
   type UndoTarget,
 } from './bus'
-export { builtinCommands, removeAt } from './builtins'
+export { builtinCommands, NODES_DELETED, removeAt } from './builtins'
 export { defineCommand, type Actor, type CommandDef, type Effect } from './commands'
 export {
   emptyDocument,

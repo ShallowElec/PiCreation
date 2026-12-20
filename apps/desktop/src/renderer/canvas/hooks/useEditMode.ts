@@ -12,14 +12,15 @@ import {
   type SetStateAction,
 } from 'react'
 import * as act from '../../actions'
-import { api } from '../../bridge'
 import { motionOff } from '../../motion'
 import { isNarrow, isSheet } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
 import {
+  applyStep,
   editable,
   editShown,
+  insertStep,
   masking,
   moveStep,
   newStep,
@@ -192,7 +193,7 @@ export function useEditMode(m: EditMode) {
   const actions: NodeActions = useMemo(
     () => ({
       run: (id) => void act.run(store, [id]),
-      cancel: (id) => void api.cancel(id),
+      cancel: (id) => act.stopRun(store, id),
       fix: (id, index) => void act.applyFix(id, index),
     }),
     [store],
@@ -286,6 +287,11 @@ export function useEditMode(m: EditMode) {
     },
     [store, editingRef, chooseStep],
   )
+  /** Runs the edited picture's steps up to the chosen one, as Enter asks: what its 运行到这一步 does. */
+  const applyChosen = useCallback(() => {
+    const e = editingRef.current
+    if (e?.step) void applyStep(store, e.node, e.step).catch(act.failed)
+  }, [store, editingRef])
   /** Moves the chosen step one place earlier (-1) or later (1) on the timeline. */
   const moveChosen = useCallback(
     (by: -1 | 1) => {
@@ -321,7 +327,7 @@ export function useEditMode(m: EditMode) {
     }
     if ('add' in to) {
       const created = newStep(to.add)
-      void act.setSteps(store, e.node, [...p.steps, created])
+      void act.setSteps(store, e.node, insertStep(p.steps, e.step, created))
       chooseStep(created.id)
     } else chooseStep(to.choose)
     if (asked.tool === 'brush' || asked.tool === 'lasso' || asked.tool === 'object') {
@@ -557,6 +563,7 @@ export function useEditMode(m: EditMode) {
     exitEdit,
     chooseStep,
     chooseStepBy,
+    applyChosen,
     holdCompare,
     moveChosen,
     drawFrom,

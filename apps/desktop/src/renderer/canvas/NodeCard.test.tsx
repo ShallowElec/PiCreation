@@ -5,6 +5,7 @@ import { callOf } from '@picreation/kernel/shared/steps'
 import { TEXT, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
+import { stopRun } from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -786,6 +787,22 @@ it.each<[string, RunState, string]>([
   })
 })
 
+it('a card’s stop is its run button, worded, in that place, which says 已停止 once the stop has ended the run', async () => {
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const store = storeWith(picture(), [{ node: 'n1', state: 'running', kind: 'generate', progress: 0.9 }])
+  const page = mount(soloCard(store, { actions: { ...actions, cancel: (id: string) => stopRun(store, id) } }))
+  await page.settle()
+  const inPlace = () => page.tagged('button').filter((b) => b.class === 'card2d-run').length
+  const running = { inPlace: inPlace(), stop: page.said().filter((b) => b === '停止生成').length }
+  await page.click('停止生成')
+  await page.settle(() => store.set({ runs: new Map() }))
+  expect({ running, said: page.text().includes('已停止'), run: page.said().some((b) => b.startsWith('再生成')) }).toEqual({
+    running: { inPlace: 1, stop: 1 },
+    said: true,
+    run: false,
+  })
+})
+
 it.each([
   ['继续 lets it go', '继续', [[['n1']]], []],
   ['取消 cancels it', '取消', [], [['n1']]],
@@ -1212,6 +1229,21 @@ it('the one picture selected lists its results under its picture, one to show on
 
 /** Three results of the picture, each its own file, as a run lists them. */
 const three = [1, 2, 3].map((n) => ({ ...result, asset: `${String(n).repeat(64)}.png` }))
+
+it('the strip shows the result shown as its edit steps made it, as the card shows it, and the others as made', async () => {
+  const edited = `${'e'.repeat(64)}.png`
+  const output = {
+    asset: edited,
+    width: 512,
+    height: 384,
+    made: { input: three[1]!.asset, step: { kind: step('s1').kind, version: 1, settings: {} } },
+  }
+  const page = mount(soloCard(storeWith(picture({ results: three, current: 1, steps: [step('s1')], outputs: { s1: output } }))))
+  await page.settle()
+  // The strip's thumbnails are the pictures with no words of their own; the card's picture is named.
+  const strip = page.tagged('img').flatMap((a) => (a.alt === '' ? [a.src?.split('/').at(-1)?.[0]] : []))
+  expect(strip).toEqual(['1', 'e', '3'])
+})
 
 it.each<[string, Scope[], string[]]>([
   [

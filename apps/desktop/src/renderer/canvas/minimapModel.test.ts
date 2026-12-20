@@ -9,6 +9,7 @@ import {
   mapSize,
   outlierAt,
   scaleOf,
+  sightFor,
   viewOnMap,
   type MapFrame,
   type MapPicture,
@@ -140,6 +141,28 @@ describe('mapModel', () => {
   })
 })
 
+describe('sightFor', () => {
+  const own = { x: 0, y: 0, w: 2000, h: 1000 }
+  const was = { x: 2500, y: 0, w: 2000, h: 1000 }
+  const grown = { x: 0, y: 0, w: 4500, h: 2250 }
+  it.each([
+    ['nothing while the map of the work holds the window', { x: 500, y: 200, w: 1000, h: 500 }, null],
+    ['what it took in before while the map grown by it still holds the window', { x: 3000, y: 200, w: 1000, h: 500 }, was],
+    ['the window with half of itself around it once past both', { x: 6000, y: 0, w: 1000, h: 500 }, { x: 5500, y: -250, w: 2000, h: 1000 }],
+  ])('takes in %s', (_, seen, taken) => {
+    expect(sightFor(seen, own, was, grown)).toEqual(taken)
+  })
+
+  it('grows the map to hold what it takes in, in the window’s shape', () => {
+    const sight = { x: 6000, y: 3000, w: 2000, h: 1000 }
+    const { bounds } = mapModel({ pictures: cluster, frames: [], viewport, sight })
+    expect({ holds: contains(bounds, sight) && cluster.every((p) => contains(bounds, p.rect)), shape: bounds.w / bounds.h }).toEqual({
+      holds: true,
+      shape: viewport.w / viewport.h,
+    })
+  })
+})
+
 describe('hit', () => {
   const model = mapModel({
     pictures: [...cluster, picture('top', 100, 100), { ...picture('tiny', 2000, 0), rect: { x: 2000, y: 0, w: 4, h: 4 } }],
@@ -171,6 +194,8 @@ describe('mapShown', () => {
     ['auto', big, large, true],
     ['auto', big, laptop, true],
     ['auto', big, smallest, false],
+    // A 1280 × 800 laptop: the map would take a corner the cards need.
+    ['auto', big, { w: 1280, h: 800 }, false],
     ['shown', small, large, true],
     ['shown', big, smallest, true],
     ['hidden', big, large, false],

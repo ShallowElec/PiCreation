@@ -186,6 +186,34 @@ it('the queue closes once its last run has left it', async () => {
   expect(page.text()).not.toContain('队列为空')
 })
 
+it('a run that ends under the pointer keeps its row’s place, without actions, until the pointer leaves the queue', async () => {
+  let store: Store | undefined
+  const runs: RunState[] = [
+    { node: 'n1', state: 'running', kind: 'generate', progress: 0.9 },
+    { node: 'n2', state: 'queued', kind: 'generate' },
+    { node: 'n3', state: 'queued', kind: 'generate' },
+  ]
+  const names = { n1: '甲', n2: '乙', n3: '丙' }
+  const page = queued(1, runs, (s) => {
+    store = s
+    const nodes = Object.fromEntries(
+      Object.entries(s.state.doc.nodes).map(([id, n]) => [id, { ...n, params: { ...n.params, name: names[id as keyof typeof names] } }]),
+    )
+    s.set({ doc: { ...s.state.doc, nodes } })
+  })
+  await page.click('队列：1 项生成中，2 项排队中')
+  const rows = () => page.said().filter((b) => Object.values(names).includes(b) || b === '取消')
+  await page.fire('pointerover', 'queue-rows')
+  const next = runs.slice(1).map((r, i) => (i === 0 ? { ...r, state: 'running', progress: 0 } : r) as RunState)
+  await page.settle(() => store?.set({ runs: new Map(next.map((r) => [r.node, r])) }))
+  const under = { rows: rows(), ended: page.text().includes('已结束') }
+  await page.fire('pointerout', 'queue-rows', { relatedTarget: null })
+  expect({ under, left: rows() }).toEqual({
+    under: { rows: ['甲', '乙', '取消', '丙', '取消'], ended: true },
+    left: ['乙', '取消', '丙', '取消'],
+  })
+})
+
 it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each named by its tip', async () => {
   const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' })
   await page.click('队列：1 项失败')

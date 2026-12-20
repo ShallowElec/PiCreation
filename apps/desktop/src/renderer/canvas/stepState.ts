@@ -22,23 +22,35 @@ export function stepBadge(
   running?: RunState,
   failed?: string,
   queued?: boolean,
+  behind?: boolean,
 ): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string; busy?: Busy } | null {
   if (link.step.on && running)
     return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral', busy: 'running' }
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
-  // A step current now that the run comes to is out of date by then, as the run makes the picture it reads anew.
-  if (link.fresh && !queued) return null
+  // A step current now that the run comes to is out of date by then, as the run makes the picture it reads anew; so is
+  // one on a picture `behind` its recipe or inputs, which the next run makes anew.
+  if (link.fresh && !queued && !behind) return null
   const blocked = blockerWords(check)
-  // A missing model is the picture's to mend, not the step's fault.
-  const danger = (check?.cause !== undefined && check.cause !== 'missing') || failed !== undefined
-  if (blocked) return { text: blocked.word, tone: danger ? 'danger' : 'neutral', tip: blocked.tip }
+  if (blocked) return { text: blocked.word, tone: failingCause(check) || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
   if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
   if (queued) return { text: '排队中', tone: 'neutral', busy: 'queued' }
-  return { text: stepWord(link), tone: link.output ? 'warn' : 'neutral' }
+  return { text: stepWord(link, behind), tone: link.output ? 'warn' : 'neutral' }
 }
 
+/**
+ * Whether a check's blocker is the step's own fault, which reads in the error colour at once: not a missing model, the
+ * picture's to mend, nor a wait on a step before it.
+ */
+export const failingCause = (check: Pick<StepCheck, 'cause'> | undefined): boolean =>
+  check?.cause !== undefined && check.cause !== 'missing' && check.cause !== 'waiting'
+
 /** A step blocker's state word by its cause (`StepCheck.cause`); one it lacks, with no cause, is 待设置. */
-const CAUSE_WORDS: Record<StepCause, string> = { refused: BLOCKED.unsupported, fault: '异常', missing: BLOCKED.uninstalled }
+const CAUSE_WORDS: Record<StepCause, string> = {
+  refused: BLOCKED.unsupported,
+  fault: '异常',
+  missing: BLOCKED.uninstalled,
+  waiting: '等待上一步',
+}
 
 /** Step check `check`'s blocker as a state word and its 「状态：原因」 tip. */
 export function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undefined): { word: string; tip: string } | undefined {
@@ -47,8 +59,12 @@ export function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undef
   return { word, tip: stateTip(word, check.blocker) }
 }
 
-/** Step `link`'s state in one word, the same on its card and in its panel: whether it is on, current, and ran before. */
-export const stepWord = (link: Link): string => (!link.step.on ? '已停用' : link.fresh ? '已是最新' : link.output ? '待更新' : '未运行')
+/**
+ * Step `link`'s state in one word, the same on its card and in its panel: whether it is on, current, and ran before. On
+ * a picture `behind` its recipe or inputs it is not current, whatever it read last, as the next run makes it anew.
+ */
+export const stepWord = (link: Link, behind = false): string =>
+  !link.step.on ? '已停用' : link.fresh && !behind ? '已是最新' : link.output ? '待更新' : '未运行'
 
 export const isBusy = (run: RunState | undefined): boolean => run?.state === 'running' || run?.state === 'queued'
 

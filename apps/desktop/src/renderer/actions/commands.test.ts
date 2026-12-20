@@ -1,4 +1,4 @@
-import type { Actor, NodeRecord, Outcome } from '@picreation/core'
+import { NODES_DELETED, type Actor, type NodeRecord, type Outcome } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, RESULTS_REMOVED, type ImageParams } from '@picreation/kernel/shared/image'
 import { intersects } from '@picreation/kernel/shared/layout'
@@ -9,7 +9,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { connect, keepLiked, latestPrompt, paste, removeResult, setRecipe, setSteps, tidy } from './commands'
+import { connect, keepLiked, latestPrompt, paste, removeCards, removeResult, setRecipe, setSteps, tidy } from './commands'
 import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -319,6 +319,38 @@ it('只保留喜欢的 right after a result’s × counts in its notice only the
   await removeResult(store, 'p', `${'a'.repeat(64)}.png`)
   await keepLiked(store, 'p')
   expect(vi.mocked(toast).mock.calls.map(([said]) => said)).toEqual(['已删除这张结果', '已删除 1 张未喜欢的结果'])
+})
+
+it.each([
+  ['one card by its name, and takes the deletion back', ['p'], NODES_DELETED, '已删除「图」', 1, []],
+  ['several by how many', ['p', 'q'], NODES_DELETED, '已删除 2 张', 1, []],
+  [
+    'one card, and says to undo step by step once the person has changed something since',
+    ['p'],
+    '改名',
+    '已删除「图」',
+    0,
+    ['之后又改过项目，请用工具栏的「撤销」逐步撤销'],
+  ],
+])('deleting cards says so with 撤销: %s', async (_, ids, newest, said, undos, told) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: NODES_DELETED, kept: 0 }, rev: 2 } as never)
+  const p = picture('灯塔')
+  const session = { document: { nodes: { p, q: { ...p, id: 'q' } }, edges: {} }, rev: 0, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  await removeCards(store, ids)
+  const [notice, , action] = vi.mocked(toast).mock.calls[0] ?? []
+  store.set({ history: { undo: newest } })
+  action?.run()
+  expect({
+    sent: execute.mock.calls.map(([request]) => request),
+    notice,
+    undos: undo.mock.calls.length,
+    told: vi
+      .mocked(toast)
+      .mock.calls.slice(1)
+      .map(([text]) => text),
+  }).toEqual({ sent: [{ command: 'node.delete', args: { ids } }], notice: said, undos, told })
 })
 
 it('删除这段 of a video’s clip says so in 段', async () => {

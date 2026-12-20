@@ -557,15 +557,17 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
   const going = list.filter((r) => r.state !== 'failed')
   const server = useStore(store, (s) => s.server)
   const principal = useStore(store, (s) => s.principal)
-  const held = going.filter((r) => mayContinue({ doc, server, principal }, r))
+  const paused = going.filter((r) => mayContinue({ doc, server, principal }, r))
   // Rows that tell what became of a run the app was closed on, each cleared by its ×, all of them at once here.
   const interrupted = list.filter((r) => r.state === 'failed' && r.interrupted)
-  // A queue that empties while it shows has nothing left to show, so it closes; one opened empty says it is.
+  const { rows, held, hold } = useSteadyRows(list)
+  // A queue that empties while it shows has nothing left to show, so it closes, once the pointer has left its rows,
+  // where a click would otherwise land on the canvas behind; one opened empty says it is.
   const had = useRef(list.length > 0)
   useEffect(() => {
     if (list.length > 0) had.current = true
-    else if (had.current) close()
-  }, [list.length, close])
+    else if (had.current && !held) close()
+  }, [list.length, held, close])
   return (
     // Its top stays where it opened: grown or shrunk from the foot it opens level with, the head would move under the
     // pointer as rows come, go or gain a meter.
@@ -574,8 +576,8 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
         <h3>队列</h3>
         {mayRun && (
           <span className="queue-actions">
-            {held.length > 0 && (
-              <button className="link" onClick={() => void api.continueRuns(held.map((r) => r.node)).catch(act.failed)}>
+            {paused.length > 0 && (
+              <button className="link" onClick={() => void api.continueRuns(paused.map((r) => r.node)).catch(act.failed)}>
                 继续全部
               </button>
             )}
@@ -584,7 +586,7 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
                 清除已中断
               </button>
             )}
-            {(going.length > 1 || held.length > 0) && (
+            {(going.length > 1 || paused.length > 0) && (
               <button className="link" onClick={() => void act.cancelRuns(going)}>
                 全部取消
               </button>
@@ -592,10 +594,16 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
           </span>
         )}
       </div>
-      {list.length === 0 && <p className="quiet">队列为空</p>}
-      {list.map((r) => (
-        <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} mayContinue={held.some((h) => h.node === r.node)} show={show} />
-      ))}
+      {rows.length === 0 && <p className="quiet">队列为空</p>}
+      <div className="queue-rows" {...hold}>
+        {rows.map(({ run: r, ended }) =>
+          ended ? (
+            <EndedRow key={r.node} store={store} id={r.node} show={show} />
+          ) : (
+            <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} mayContinue={paused.some((h) => h.node === r.node)} show={show} />
+          ),
+        )}
+      </div>
       {list.length > 0 && (
         <p className="library-facts spent">
           <Stat label="进行中合计" mono>
@@ -690,7 +698,48 @@ function QueueRow({
           </icon.IconButton>
         </span>
       )}
-      {r.state === 'running' && !waiting(r) && <Meter value={r.progress} progress />}
+      {r.state === 'running' && !waiting(r) ? <Meter value={r.progress} progress /> : <span className="run-room" aria-hidden="true" />}
+    </div>
+  )
+}
+
+/**
+ * The queue's rows, or while the pointer is over them (`hold`), the rows as they stood when it came, in that order: a
+ * run that starts, fails or ends meanwhile keeps its row's place, an ended one as `ended`, and new ones join at the end,
+ * so the row under the pointer stays the one it was aimed at. Every row is as tall, its meter's line kept while it has
+ * none (QueueRow), so one that starts grows by nothing. `held` while the pointer is there.
+ */
+function useSteadyRows(list: readonly RunState[]) {
+  const [held, setHeld] = useState<readonly string[] | null>(null)
+  const last = useRef(new Map<string, RunState>())
+  for (const r of list) last.current.set(r.node, r)
+  const joined = held && list.filter((r) => !held.includes(r.node))
+  if (held && joined?.length) setHeld([...held, ...joined.map((r) => r.node)])
+  const now = new Map(list.map((r) => [r.node, r]))
+  const rows = held
+    ? held.flatMap((node) => {
+        const run = now.get(node) ?? last.current.get(node)
+        return run ? [{ run, ended: !now.has(node) }] : []
+      })
+    : list.map((run) => ({ run, ended: false }))
+  const hold = { onPointerEnter: () => setHeld(list.map((r) => r.node)), onPointerLeave: () => setHeld(null) }
+  return { rows, held: held !== null, hold }
+}
+
+/**
+ * A run that ended while the pointer was over the queue, in its row's place until the pointer leaves: its picture and
+ * 已结束, with nothing to click where its actions were.
+ */
+function EndedRow({ store, id, show }: { store: Store; id: string; show(id: string): void }) {
+  const name = readImage(useStore(store, (s) => s.doc.nodes[id]))?.name
+  return (
+    <div className="run">
+      <button className="link" onClick={() => show(id)}>
+        {name ?? '?'}
+      </button>
+      <span className="run-state quiet">已结束</span>
+      <span className="run-actions" />
+      <span className="run-room" aria-hidden="true" />
     </div>
   )
 }

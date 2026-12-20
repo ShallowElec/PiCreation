@@ -307,7 +307,16 @@ export function PlainField({ field: f, value, onChange }: { field: Plain; value:
       return (
         <Field label={f.title}>
           {f.min !== undefined && f.max !== undefined ? (
-            <Slider value={n} min={f.min} max={f.max} step={f.step ?? (f.integer ? 1 : 0.01)} format={formatOf(f)} onCommit={onChange} />
+            <Slider
+              name={f.title}
+              value={n}
+              min={f.min}
+              max={f.max}
+              step={f.step ?? (f.integer ? 1 : 0.01)}
+              format={formatOf(f)}
+              scale={f.format === 'percent' || f.format === 'signed' ? 100 : 1}
+              onCommit={onChange}
+            />
           ) : (
             <NumberField value={n} min={f.min ?? -(2 ** 31)} max={f.max ?? 2 ** 31} onCommit={onChange} />
           )}

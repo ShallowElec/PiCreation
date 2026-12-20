@@ -1117,6 +1117,33 @@ function olderShown(own: string, inputs: Input[] = [], older = '雪山') {
   const results = [result(8, older, inputs), result(7, '海边的灯塔')]
   return storeWith([{ ...node, params: { ...node.params, results, current: 0 } }])
 }
+it.each<[string, Inspected, Inspected]>([
+  [
+    'another card of a focus view',
+    { kind: 'focus', id: 'n1', card: { kind: 'result', index: 0, aspect: 0.75 } },
+    { kind: 'focus', id: 'n1', card: { kind: 'result', index: 1, aspect: 0.75 } },
+  ],
+  ['another step', { kind: 'step', id: 'n1', step: 'a' }, { kind: 'step', id: 'n1', step: 'b' }],
+])('the inspector opens %s on a panel of its own, at its top, not where the last was scrolled to', (_, first, then) => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const kind = {
+    kind: 'editSteps',
+    plugin: 'test.steps',
+    id: 'x',
+    enabled: true,
+    data: { name: '调整', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} },
+  } as unknown as Contribution
+  const shown = olderShown('海边的灯塔')
+  const node = shown.state.doc.nodes.n1 as ReturnType<typeof picture>
+  const steps = ['a', 'b'].map((id) => ({ id, on: true, kind: 'test.steps:x', version: 1, settings: {} }))
+  const store = storeWith([{ ...node, params: { ...node.params, steps } } as typeof node], [kind])
+  const page = mount(inspector(store, first))
+  const body = () => page.tagged('div').find((d) => d.class === 'inspector-body')
+  const before = body()
+  page.show(inspector(store, then))
+  expect({ before: !!before, same: body() === before }).toEqual({ before: true, same: false })
+})
+
 /** A picture `n1` showed an older result made with as its reference, no longer joined to it. */
 const gone: Input = { role: 'reference', node: 'n2', asset: `${'b'.repeat(64)}.png` }
 

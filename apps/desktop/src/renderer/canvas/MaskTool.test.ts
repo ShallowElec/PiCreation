@@ -238,9 +238,9 @@ it('[ and ] size the brush a step at a time, within its sizes', async () => {
     [1, 30],
   ] as const) {
     await page.settle(() => Array.from({ length: times }, () => resizeBrush(by)))
-    sizes.push(/(\d+)%/.exec(page.text())?.[1])
+    sizes.push(page.valueOf('笔刷大小数值'))
   }
-  expect(sizes).toEqual(['1', '2', '25'])
+  expect(sizes).toEqual(['1%', '2%', '25%'])
 })
 
 it('a mask step whose tool is put down still shows its mask, faintly, and offers nothing to draw with', () => {

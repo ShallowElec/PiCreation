@@ -27,8 +27,8 @@ type Gesture =
   | { kind: 'pinch' }
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
-const UI =
-  'button, input, textarea, select, label, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner'
+export const UI =
+  'button, input, textarea, select, label, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner, .nav-hint'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -223,16 +223,18 @@ export function usePointerGestures(input: Gestures) {
       return
     }
     // Editing one picture, the canvas only moves: the picture's own tools take the pointer before it gets here. The pan
-    // tool pans from anywhere, as a design tool's hand does.
+    // tool pans from anywhere, as a design tool's hand does. With a mask tool in hand, a stroke begun beside the
+    // picture pans no more than one on it: only Space, or the middle or right button, moves the canvas then.
     const panTool = store.state.tool === 'pan'
-    const panning = space.current || editingRef.current || panTool
+    const brush = !!editingRef.current && store.state.tool === 'edit' && store.state.focus.mask
+    const panning = space.current || (!!editingRef.current && !brush) || panTool
     if (e.button === 1 || e.button === 2 || (e.button === 0 && panning)) {
       e.preventDefault()
       rootRef.current?.setPointerCapture(e.pointerId)
       track({ kind: 'pan', last: at, trail: [{ t: e.timeStamp, at }] })
       return
     }
-    if (e.button !== 0) return
+    if (e.button !== 0 || brush) return
     rootRef.current?.setPointerCapture(e.pointerId)
     setEdgeSelected(null)
     // A page that may not edit selects and looks; nothing it presses moves, links or resizes.

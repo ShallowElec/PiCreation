@@ -59,9 +59,11 @@ import {
   stripFits,
   runOrFix,
   SoloControls,
+  Stopped,
   unsupported,
   useLacks,
   useNeeding,
+  useStopped,
   type CardActions,
   type LeftOut,
 } from './CardControls'
@@ -506,8 +508,12 @@ function PictureCardView(props: CardProps) {
   const [justMade, seen] = useJustMade(p, run, selected)
   // The start it waits on, carried over from the new picture a press away made it from (`awaitingStart`).
   const awaited = useStore(store, (s) => s.awaitingStart?.picture === id)
+  const stopped = useStopped(store, id)
   if (!p) return null
   const busy = run?.state === 'running' || run?.state === 'queued'
+  // Worded, in the run button's place in the control row, never at the prompt line's end: what the line ends with when
+  // idle would take its place under the pointer as the run ends.
+  const stop = busy && mayRun ? <BusyRun store={store} id={id} run={run} actions={actions} /> : undefined
   const liked = !!p.results[p.current]?.liked
   const video = (p.recipe?.output ?? result?.kind) === 'video'
   const className =
@@ -656,7 +662,7 @@ function PictureCardView(props: CardProps) {
                 {from && fromText && recipe ? (
                   <PromptFrom store={store} from={fromText} {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})} />
                 ) : !prompted(backend, p) ? (
-                  // The line keeps its room, which the card's size counts (CARD_CHROME), and a run's buttons at its end.
+                  // The line keeps its room, which the card's size counts (CARD_CHROME).
                   <span />
                 ) : controls && solo && recipe ? (
                   <fieldset disabled={!mayEdit}>
@@ -665,7 +671,6 @@ function PictureCardView(props: CardProps) {
                 ) : (
                   prompt
                 )}
-                {busy && mayRun && <BusyRun store={store} id={id} run={run} actions={actions} />}
               </div>
               {controls && recipe && (
                 <div className="card2d-controls">
@@ -684,6 +689,7 @@ function PictureCardView(props: CardProps) {
                       needing={needing}
                       select={actions.select}
                       locked={!mayEdit}
+                      stop={stop}
                     />
                   ) : (
                     <ControlRow
@@ -695,6 +701,7 @@ function PictureCardView(props: CardProps) {
                       choosing={choosing}
                       settings={panel}
                       locked={!mayEdit}
+                      stop={stop ?? (stopped && <Stopped said={stopped} />)}
                       run={
                         lacks && !solo ? (
                           <LacksMenu store={store} id={id} recipe={recipe} made={made} shown={needing} />

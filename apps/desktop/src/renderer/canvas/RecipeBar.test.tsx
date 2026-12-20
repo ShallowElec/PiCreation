@@ -1017,6 +1017,20 @@ it('the size menu of a model without the picture’s 1024×768 shows that size f
   ])
 })
 
+it.each([
+  ['sets the width typed, on the nearest multiple of 8', '宽', '1203', [{ width: 1200 }]],
+  ['refuses a height past the model’s most pixels with the width as it is', '高', '2048', []],
+])('the size menu of a model without exact sizes takes a size typed under 自定义: %s', async (_, name, typed, sets) => {
+  // At most 1.5 megapixels: 1536 px high with the width 1024, under its longest side of 2048.
+  const flux = { ...model('flux', 'local'), limits: { side: 2048, pixels: { native: 1048576, max: 1572864 } } }
+  const recipe = defaultRecipe({ model: 'flux', tier: 'high', width: 1024, height: 1024, count: 1 }, { ...offered, models: [] } as never)
+  const set = vi.fn()
+  const page = mount(<SizeItems model={flux as never} recipe={recipe} set={set} close={() => undefined} />)
+  await page.type(name, typed)
+  await page.press(name, 'Enter')
+  expect(set.mock.calls.map(([patch]) => patch)).toEqual(sets)
+})
+
 it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in order, 标准 greyed as 不支持', () => {
   const sketch = { ...model('sketch', 'local'), tiers: ['reference', 'high', 'low'] }
   const offers = { models: [], samplers: [], schedulers: [], controls: [] }

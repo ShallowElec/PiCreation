@@ -93,9 +93,11 @@ export function clearOf(card: Rect, room: Rect, cover: Rect | null, gap: number)
  * of them that stays in `room` and covers none of `others`, the other cards and labels on screen. When none does, it
  * goes above the selection, pushed into `room` if it must, so its actions are always in reach. A spot out of the room
  * never counts as clear: pushed in from below, the toolbar would lie on the selection's own control row, which it is
- * there to serve. Returns its top-left corner.
+ * there to serve. Returns its top-left corner; null while the selection lies wholly out of `room`, where a toolbar
+ * pushed in would stand at the edge for nothing in sight.
  */
-export function toolbarSpot(box: Rect, size: { w: number; h: number }, room: Rect, others: Rect[], gap: number): Point {
+export function toolbarSpot(box: Rect, size: { w: number; h: number }, room: Rect, others: Rect[], gap: number): Point | null {
+  if (!intersects(box, room)) return null
   const x = box.x + box.w / 2 - size.w / 2
   const above = { x, y: box.y - gap - size.h }
   const below = { x, y: box.y + box.h + gap }

@@ -112,6 +112,21 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
   return { view, said, send, doubleClick }
 }
 
+it.each([
+  ['a left drag beside it, which pans nothing', 0, { x: 0, y: 0 }],
+  ['a drag with the right button, which pans', 2, { x: 50, y: 40 }],
+])('a picture edited with a mask tool in hand takes %s', (_, button, moved) => {
+  const editing = { node: 'p', step: 's', held: false } as unknown as NonNullable<Input['editingRef']['current']>
+  const store = {
+    state: { principal: { scopes: ['view', 'edit'] }, preferences: {}, tool: 'edit', focus: { mask: true } },
+  } as unknown as Store
+  const { view, send } = canvas(() => [], 'select', { store, editingRef: { current: editing } })
+  send('onPointerDown', 0, 0, button)
+  send('onPointerMove', 50, 40, button, 16)
+  send('onPointerUp', 50, 40, button, 32)
+  expect({ x: view.camera.x, y: view.camera.y }).toEqual(moved)
+})
+
 it('a pan of 300 moves renders the canvas only as it starts and ends, and moves the camera all the way', () => {
   const { view, said, send } = canvas()
   send('onPointerDown', 0, 0, 2)

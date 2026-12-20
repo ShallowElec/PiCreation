@@ -5,10 +5,8 @@
  * only ⋯; several cards get the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
  * `selection.bar` or `frame.bar`.
  */
-import type { NodeRecord } from '@picreation/core'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { isVideo, readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import * as icon from '../icons'
 import { useKeyOf, useMenu } from '../registry'
@@ -23,24 +21,11 @@ import type { View } from './view'
 const GAP = 12
 
 /**
- * How many `nodes` there are, every kind counted: by 张 when all are pictures, by 段 when all are videos, else by 项, as
- * a text, or a picture beside a video, is not one of the other. The selection's label and a folded frame both say it.
- */
-export function howMany(nodes: readonly NodeRecord[]): string {
-  const units = new Set(
-    nodes.map((n) => {
-      const p = readImage(n)
-      return p ? (isVideo(p) ? '段' : '张') : '项'
-    }),
-  )
-  return `${nodes.length} ${units.size === 1 ? [...units][0] : '项'}`
-}
-
-/**
  * Holds `children` centred above `box()`, the world box of what is selected as drawn, at their size on screen at any
  * zoom; below it instead when above is out of `room()` or over a card of `others(near)`, the world boxes of the cards
- * near `near`, and inside `room()`, a screen box, whatever the camera does (`toolbarSpot`). Out of the world, it follows
- * the camera by one transform for each of its moves, reading the boxes then, as a card's tier may have changed them.
+ * near `near`, and inside `room()`, a screen box, whatever the camera does (`toolbarSpot`); hidden while what is
+ * selected lies wholly out of `room()`. Out of the world, it follows the camera by one transform for each of its moves,
+ * reading the boxes then, as a card's tier may have changed them.
  */
 export function SelectionToolbar({
   view,
@@ -71,7 +56,9 @@ export function SelectionToolbar({
       const near = { x: b.x + b.w / 2 - size.w / 2 / cam.z, y: b.y - reach, w: size.w / cam.z, h: b.h + 2 * reach }
       const covered = others(near).map((o) => ({ ...toScreen(cam, o), w: o.w * cam.z, h: o.h * cam.z }))
       const at = toolbarSpot(shown, size, room(), covered, GAP)
-      ref.current.style.transform = `translate(${at.x}px, ${at.y}px)`
+      // Hidden, not unmounted, while the selection is out of sight, so it is back as it comes back in.
+      ref.current.style.visibility = at ? '' : 'hidden'
+      if (at) ref.current.style.transform = `translate(${at.x}px, ${at.y}px)`
     }
     place()
     return view.subscribe(place)

@@ -1572,6 +1572,35 @@ body,
   text-align: center;
 }
 
+/*
+ * How to move round the canvas, once (canvas/NavHint.tsx): said quietly along the top, as the notices there are, clear
+ * of the agent's line and the toasts along the bottom; under the selection's toolbar, which may come up to it. Below
+ * 1080 px a long project name reaches the middle of the top, and the hint goes under the bars there.
+ */
+.nav-hint {
+  top: 12px;
+  left: 50%;
+  z-index: 3;
+  height: 36px;
+  margin: 0;
+  padding: 0 6px 0 14px;
+  gap: 10px;
+  transform: translateX(-50%);
+  color: var(--sr-t2);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+@media (width < 1080px) {
+  .nav-hint {
+    top: 56px;
+  }
+}
+
+.nav-hint .chip {
+  border-radius: 999px;
+}
+
 /* Picking what feeds a port: what to do, along the top of the canvas, with the way out. */
 .pick-banner {
   position: absolute;

@@ -11,6 +11,7 @@ import {
   currentResult,
   freshness,
   inputEdges,
+  isStale,
   readImage,
   remakesSame,
   roleName,
@@ -29,6 +30,7 @@ import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import * as icon from '../icons'
+import { toast } from '../toast'
 import { CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
 import { BusyRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
@@ -174,9 +176,17 @@ export function useFocusView({
  * `start` with none chosen), and take the card chosen: an older result becomes the current one where the page may
  * edit, and a step opens in the editor (`edit`).
  */
-export function focusKeysOf(focus: FocusView, { mayEdit, edit }: { mayEdit: boolean; edit(id: string, step: string): void }) {
+export function focusKeysOf(
+  focus: FocusView,
+  { mayEdit, edit, open }: { mayEdit: boolean; edit(id: string, step: string): void; open: (() => void) | undefined },
+) {
   return {
-    group: (i: number) => focus.choose(chooseGroup(focus.groups, focus.choice, i)),
+    // The key of a group does what its button on the bar does; an empty group's button says why under the pointer, and
+    // its key, which has no pointer to show that by, says it as a notice.
+    group: (i: number) => {
+      const why = pressGroup(focus, i, open)
+      if (why) toast(why)
+    },
     step: (by: -1 | 1, start: number) => focus.choose(stepChoice(focus.groups, focus.choice, by, start)),
     use: () => {
       const card = focus.choice && focus.groups[focus.choice.group]?.cards[focus.choice.card]
@@ -214,7 +224,7 @@ function FocusRun({
   const needing = useNeeding(store, [id], open)
   const p = readImage(doc.nodes[id])
   if (!p?.recipe || !mayRun) return null
-  if (run?.state === 'running' || run?.state === 'queued') return <BusyRun store={store} id={id} run={run} actions={actions} worded />
+  if (run?.state === 'running' || run?.state === 'queued') return <BusyRun store={store} id={id} run={run} actions={actions} />
   const roles = inputEdges(doc, id).map((e) => e.role)
   return (
     <>
@@ -354,6 +364,7 @@ export const FocusScene = memo(function FocusScene({
   const links = stepChain(p)
   const running = runningStep(links, run)
   const queued = queuedSteps(links, run, remakesSame(doc, id))
+  const behind = isStale(freshness(doc, id))
   const failed = failedStep(links, run)
   const ring = (key: string) => still && <span key={key} className="focus-ring" aria-hidden="true" />
 
@@ -406,6 +417,7 @@ export const FocusScene = memo(function FocusScene({
             running === link.step.id ? run : undefined,
             failed?.step === link.step.id ? failed.message : undefined,
             queued.has(link.step.id),
+            behind,
           )
         const state = badge === null ? 'ok' : (badge?.busy ?? badge?.tone ?? 'neutral')
         return {
@@ -593,13 +605,25 @@ const EMPTY_GROUP = ['暂无输入：把别的图连进来', '暂无历史：再
 const STEPS_GROUP = 2
 
 /**
+ * Group `i` of `focus` pressed, on the bar or by its key: its first card is chosen. An empty 编辑 group opens the editor
+ * while the picture can be edited (`edit`), as E does; another empty group chooses nothing and returns why it is empty.
+ */
+function pressGroup(focus: FocusView, i: number, edit: (() => void) | undefined): string | undefined {
+  const { groups, choice, choose } = focus
+  if (groups[i]?.cards.length) choose(chooseGroup(groups, choice, i))
+  else if (i === STEPS_GROUP && edit) edit()
+  else return EMPTY_GROUP[i]
+  return undefined
+}
+
+/**
  * The bar along the bottom of the focus view: a group per button, its key, its name and how many it holds; over it,
  * while every group is empty, what fills them, in one sentence. Not after a failed run, whose reason under the picture
  * is what to read then. An empty group is greyed with why, except 编辑 while the picture can be edited (`edit`): it
  * opens the editor, as E does.
  */
 export function FocusBar({ store, focus, edit }: { store: Store; focus: FocusView; edit: (() => void) | undefined }) {
-  const { groups, choice, choose } = focus
+  const { groups, choice } = focus
   const failed = useStore(store, (s) => s.runs.get(focus.id)?.state === 'failed')
   return (
     <nav className="focus-groups cluster" aria-label="聚焦分组">
@@ -618,7 +642,7 @@ export function FocusBar({ store, focus, edit }: { store: Store; focus: FocusVie
             aria-pressed={choice?.group === i}
             aria-disabled={empty ? 'true' : undefined}
             data-tip={empty ? EMPTY_GROUP[i] : undefined}
-            onClick={() => (opens ? opens() : choose(chooseGroup(groups, choice, i)))}
+            onClick={() => void pressGroup(focus, i, edit)}
           >
             <kbd>{i + 1}</kbd>
             {g.name}

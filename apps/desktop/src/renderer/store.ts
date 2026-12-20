@@ -242,6 +242,12 @@ export interface State {
   pickTool: { tool: RailTool; kind?: string } | null
   /** An edit tool asked for that several kinds of step could be added for: the rail offers them beside it. */
   offerTool: RailTool | null
+  /**
+   * The picture whose run the person just stopped or took out of the queue, and what its run buttons say in their place
+   * for a moment once it has (`act.stopRun`), so the stop confirms itself and a second click lands on no new run; null
+   * once that has shown.
+   */
+  stopped: { id: string; said: string } | null
 }
 
 /** The edit tools of the tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
@@ -402,6 +408,7 @@ export class Store {
       edited: null,
       pickTool: null,
       offerTool: null,
+      stopped: null,
     }
   }
 

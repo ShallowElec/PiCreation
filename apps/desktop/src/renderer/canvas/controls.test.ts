@@ -7,7 +7,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { Chip as Tag } from '../ui/labels'
-import { besideBar, Chip, Choice, MenuAction, MenuItem, offRun } from './controls'
+import { besideBar, Chip, Choice, MenuAction, MenuItem, NumberField, offRun, Slider } from './controls'
 import { ModelMenu, recipeRows } from './ModelPicker'
 import { CompareMenu } from './RecipeBar'
 
@@ -314,4 +314,41 @@ it('of a menu’s choices, the picked one shows ✓ in a column the others keep 
     check: true,
     same: row(false),
   })
+})
+
+it.each([
+  ['sends a number typed in with Enter, which stays in the field', '28', 'Enter', 28],
+  ['keeps a number typed past the slider’s end at its end', '99', 'Enter', 60],
+  ['puts a number typed between steps on the nearest one', '7.3', 'Enter', 7],
+  ['moves it a step with ↑', null, 'ArrowUp', 21],
+])('a slider’s value %s', async (_, typed, key, sent) => {
+  const commit = vi.fn()
+  const page = mount(createElement(Slider, { name: '步数', value: 20, min: 1, max: 60, step: 1, onCommit: commit }))
+  if (typed !== null) await page.type('步数数值', typed)
+  const kept = await page.press('步数数值', key)
+  expect({ sent: commit.mock.calls, kept }).toEqual({ sent: [[sent]], kept: true })
+})
+
+it.each([
+  ['↑', 'ArrowUp', 1032],
+  ['↓', 'ArrowDown', 1016],
+])('a whole number’s field moves it by its step with %s, and sends it', async (_, key, sent) => {
+  const commit = vi.fn()
+  const page = mount(createElement(NumberField, { name: '宽', value: 1024, min: 64, max: 2048, step: 8, onCommit: commit }))
+  const kept = await page.press('宽', key)
+  expect({ sent: commit.mock.calls, kept }).toEqual({ sent: [[sent]], kept: true })
+})
+
+it.each([
+  ['a number', '10'],
+  ['the number with its sign', '10%'],
+])('a percent slider’s value takes %s typed as it reads, in percent', async (_, typed) => {
+  const commit = vi.fn()
+  const percent = (v: number) => `${Math.round(v * 100)}%`
+  const page = mount(
+    createElement(Slider, { name: '强度', value: 0.25, min: 0, max: 1, step: 0.01, format: percent, scale: 100, onCommit: commit }),
+  )
+  await page.type('强度数值', typed)
+  await page.press('强度数值', 'Enter')
+  expect(commit.mock.calls).toEqual([[0.1]])
 })

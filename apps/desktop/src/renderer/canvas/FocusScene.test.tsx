@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import * as toasts from '../toast'
 import type { FocusChoice } from './focus'
 import type { CardActions } from './CardControls'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView, type FocusView } from './FocusScene'
@@ -104,10 +105,31 @@ it.each([
   const { handlers } = keyHandlers({
     store,
     scene: {},
-    focus: focusKeysOf(shown(), { mayEdit: true, edit }),
+    focus: focusKeysOf(shown(), { mayEdit: true, edit, open: undefined }),
   } as unknown as Parameters<typeof keyHandlers>[0])
   handlers.focusUse({ preventDefault: () => undefined } as unknown as KeyboardEvent)
   expect({ commands: execute.mock.calls.map(([sent]) => sent), edited: edit.mock.calls }).toEqual({ commands, edited })
+})
+
+it.each([
+  ['2 chooses 历史’s first card', 'Digit2', docOf(3, 2), { group: 1, card: 0 }, 0, []],
+  ['3 on an empty 编辑 opens the editor, as its button does', 'Digit3', docOf(1, 0), null, 1, []],
+  ['2 on an empty 历史 says why, as its button’s tip does', 'Digit2', docOf(1, 0), null, 0, ['暂无历史：再生成一次']],
+])('in a focus view, the key on a group’s button does what the button does: %s', async (_, code, doc, chosen, opened, said) => {
+  const notices = vi.spyOn(toasts, 'toast')
+  const { store, shown, settle } = await focused(doc)
+  const open = vi.fn()
+  const { handlers } = keyHandlers({
+    store,
+    scene: {},
+    focus: focusKeysOf(shown(), { mayEdit: true, edit: vi.fn(), open }),
+  } as unknown as Parameters<typeof keyHandlers>[0])
+  await settle(() => handlers.layer({ code, preventDefault: () => undefined } as unknown as KeyboardEvent))
+  expect({ chosen: shown().choice, opened: open.mock.calls.length, said: notices.mock.calls.map(([text]) => text) }).toEqual({
+    chosen,
+    opened,
+    said,
+  })
 })
 
 it('a card chosen in a focus view gives way to the picture as a run asks for the picture’s prompt', async () => {

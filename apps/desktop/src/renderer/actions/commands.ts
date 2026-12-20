@@ -1,5 +1,5 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
-import type { Actor, Outcome, Undone } from '@picreation/core'
+import { NODES_DELETED, type Actor, type Outcome, type Undone } from '@picreation/core'
 import {
   cardRects,
   connectBlocker,
@@ -24,7 +24,7 @@ import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, withoutSources, type Copied } from '../canvas/clipboard'
-import { gridNames } from '../labels'
+import { gridNames, howMany } from '../labels'
 import { stepFieldsOf } from '../registry'
 import { noteSending, type Store } from '../store'
 import { dismiss, toast } from '../toast'
@@ -193,8 +193,23 @@ export const likeResult = (id: string, index: number, liked: boolean) => send('i
 
 /** How long a notice with 撤销 stays: long enough to read what was done and reach back. */
 const UNDO_MS = 8000
-/** The notice of the newest removal of results: only its 撤销 is left, as an older one's would take back a newer one. */
+/**
+ * The notice of the newest removal of results or cards: only its 撤销 is left, as an older one's would take back a newer
+ * one.
+ */
 let removalNotice: number | undefined
+
+/** Shows `said` with 撤销, which takes back the step called `step` while it is still the person's newest. */
+function undoNotice(store: Store, said: string, step: string): void {
+  if (removalNotice !== undefined) dismiss(removalNotice)
+  removalNotice = toast(said, UNDO_MS, {
+    label: '撤销',
+    run: () => {
+      if (store.state.history.undo === step) void undo()
+      else toast('之后又改过项目，请用工具栏的「撤销」逐步撤销')
+    },
+  })
+}
 /**
  * The results each page has on their way out, by picture and file, until its copy no longer shows them: a removal
  * before then leaves them out, as a second click on a ×, or a second Delete, which the kernel would refuse as a result
@@ -224,14 +239,18 @@ async function removeResults(store: Store, id: string, assets: string[], said: (
     return
   }
   void store.caughtUp().then(gone)
-  if (removalNotice !== undefined) dismiss(removalNotice)
-  removalNotice = toast(said(sent), UNDO_MS, {
-    label: '撤销',
-    run: () => {
-      if (store.state.history.undo === RESULTS_REMOVED) void undo()
-      else toast('之后又改过项目，请用工具栏的「撤销」逐步撤销')
-    },
-  })
+  undoNotice(store, said(sent), RESULTS_REMOVED)
+}
+
+/**
+ * Deletes the cards `ids` as one undo step, and says so with 撤销, as a key or a menu leaves nothing in sight where
+ * they were: 「已删除「name」」 for one card, 「已删除 N 张」 for more. After another edit, 撤销 says where to undo.
+ */
+export async function removeCards(store: Store, ids: string[]): Promise<void> {
+  const nodes = ids.flatMap((id) => store.state.doc.nodes[id] ?? [])
+  if (!nodes.length || !(await remove(ids)).ok) return
+  const name = nodes.length === 1 ? (nodes[0]!.params as { name?: unknown }).name : undefined
+  undoNotice(store, typeof name === 'string' && name ? `已删除「${name}」` : `已删除 ${howMany(nodes)}`, NODES_DELETED)
 }
 
 /**

@@ -1,7 +1,18 @@
 /** How the backend's words are shown. */
+import type { NodeRecord } from '@picreation/core'
 import type { Capability, Choice, KnownCapability, ModelChoice, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
-import { levelOf, money, offersFor, sameFamily, type Provenance, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import {
+  isVideo,
+  levelOf,
+  money,
+  offersFor,
+  readImage,
+  sameFamily,
+  type Provenance,
+  type Recipe,
+  type Result,
+} from '@picreation/kernel/shared/image'
 import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
 import { autoV2, modelTitle as titleOf, refHash, type LibraryEntry } from '@picreation/kernel/shared/models'
 import type { Names } from '@picreation/kernel/shared/sweep'
@@ -200,3 +211,18 @@ export const pasteText = (title: string): string => before('粘贴', title)
 
 /** ⌘ on a Mac, Ctrl elsewhere, for shortcut hints. */
 export const MOD = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'
+
+/**
+ * How many `nodes` there are, every kind counted: by 张 when all are pictures, by 段 when all are videos, else by 项, as
+ * a text, or a picture beside a video, is not one of the other. The selection's label, a folded frame and the notice of
+ * a deletion say it.
+ */
+export function howMany(nodes: readonly NodeRecord[]): string {
+  const units = new Set(
+    nodes.map((n) => {
+      const p = readImage(n)
+      return p ? (isVideo(p) ? '段' : '张') : '项'
+    }),
+  )
+  return `${nodes.length} ${units.size === 1 ? [...units][0] : '项'}`
+}

@@ -72,7 +72,7 @@ test('Ctrl+D makes a variant of the selected picture beside it', async () => {
   }
 })
 
-test('L likes the selected picture, and Shift+L fades every picture not liked', async () => {
+test('L likes the selected picture, and F fades every picture not liked', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -83,7 +83,7 @@ test('L likes the selected picture, and Shift+L fades every picture not liked', 
     await window.keyboard.press('l')
     await expect(node(window, '乙').getByRole('img', { name: '喜欢', exact: true })).toHaveCount(1)
     await expect(node(window, '甲').getByRole('img', { name: '喜欢', exact: true })).toHaveCount(0)
-    await window.keyboard.press('Shift+L')
+    await window.keyboard.press('f')
     await expect(node(window, '甲')).toHaveCSS('opacity', '0.16')
     await expect(node(window, '乙')).toHaveCSS('opacity', '1')
   } finally {

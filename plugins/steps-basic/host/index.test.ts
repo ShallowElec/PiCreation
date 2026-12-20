@@ -97,6 +97,15 @@ describe('the basic steps', () => {
     expect(made?.outputs).toEqual([{ path: '/run/drawn.png', kind: 'image', width: 1, height: 1, seed: 5 }])
   })
 
+  it('a redraw stretches its mask, painted on the picture as it was, to the picture an earlier step has since resized', async () => {
+    const { ctx, redraws, pictures } = context({ '/project/assets/in.png': gray(160, 120), [MASK]: gray(80, 60) })
+    await runners()['inpaint']?.run(call(inpaint, 160, 120), ctx)
+    expect({ mask: redraws.map((r) => r.mask), size: `${pictures['/run/mask.png']?.width}×${pictures['/run/mask.png']?.height}` }).toEqual({
+      mask: ['/run/mask.png'],
+      size: '160×120',
+    })
+  })
+
   /** The box of a mask's pixels that are not black, as the app's redraw finds the region it draws. */
   function lit(mask: Bitmap) {
     const [xs, ys] = [[] as number[], [] as number[]]

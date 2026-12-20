@@ -33,6 +33,7 @@ export const preferencesSchema = z.object({
   // An empty list is a command the user took every chord from.
   keys: z.record(z.string().min(1), z.array(z.string().min(1))),
   pluginsNoticed: z.boolean(),
+  navNoticed: z.boolean(),
   remoteMachines: z.boolean(),
   modelsView: z.enum(['grid', 'list']),
   modelsSort: modelQuerySchema.shape.sort.unwrap(),
@@ -78,6 +79,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     agent: { provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } },
     keys: {},
     pluginsNoticed: false,
+    navNoticed: false,
     remoteMachines: true,
     modelsView: 'grid',
     modelsSort: 'name',

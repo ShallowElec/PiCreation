@@ -971,6 +971,20 @@ a.link {
   margin: 4px 6px 2px;
 }
 
+/* 自定义 under the size chip's shapes: its name, then the width and the height, on one line. */
+.menu-custom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 4px 10px;
+  color: var(--sr-t2);
+}
+
+.menu-custom input.number {
+  width: 64px;
+  margin: 0;
+}
+
 .input-row img {
   display: block;
   width: 100%;
@@ -1090,6 +1104,25 @@ input.rename {
   font-variant-numeric: tabular-nums;
   color: var(--sr-t2);
   font-size: 12.5px;
+}
+
+/* A slider's value, a field to type in that reads as its number until it has the keys. */
+input.num {
+  box-sizing: content-box;
+  width: 3.2em;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+input.num:hover,
+input.num:focus {
+  background: var(--sr-s2);
 }
 
 input.number {
@@ -5830,6 +5863,12 @@ input.frame-name {
   color: var(--sr-t1);
 }
 
+.step-tools .icon-button:disabled {
+  background: none;
+  color: var(--sr-t3);
+  opacity: 0.35;
+}
+
 /* 后移 is 前移's chevron turned over. */
 .step-later svg {
   rotate: 180deg;
@@ -5963,6 +6002,15 @@ input.frame-name {
   flex-wrap: wrap;
   gap: 8px 18px;
   min-height: 40px;
+}
+
+/* The picture a step's tool needs is not made yet: why, and the run of the steps before it, side by side. */
+.step-unmade {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
 }
 
 .step-body .quiet {

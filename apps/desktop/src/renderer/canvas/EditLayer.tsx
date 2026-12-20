@@ -11,6 +11,8 @@ import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import {
   currentResult,
+  freshness,
+  isStale,
   kindOf,
   money,
   readImage,
@@ -37,6 +39,7 @@ import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, 
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type RailTool, type Store } from '../store'
+import { toast } from '../toast'
 import { Switch } from '../ui/inputs'
 import { BLOCKED, Chip as Badge, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -49,7 +52,17 @@ import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
 import { phaseOf, SwapModel } from './RecipeBar'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
-import { blockerWords, isBusy, noteStepChecks, queuedSteps, runningStep, stepBadge, stepChecksKey, stepWord } from './stepState'
+import {
+  blockerWords,
+  failingCause,
+  isBusy,
+  noteStepChecks,
+  queuedSteps,
+  runningStep,
+  stepBadge,
+  stepChecksKey,
+  stepWord,
+} from './stepState'
 import { TrimBar, type Trim } from './TrimBar'
 
 /** The edit steps plugins contribute, by kind; see `useEditSteps`. */
@@ -227,6 +240,22 @@ export interface EditLook {
 const onInput = (link: Link, look: EditLook, kinds: StepKinds): boolean => look.inHand && !!toolOf(kinds, link.step.kind)
 
 /**
+ * The picture step `link`'s tool works on: the one the step reads, else, for a mask while a step before it has not made
+ * that yet, the latest picture made before it, so the mask is painted at once and not after every step before it has
+ * run; the step scales it to the picture it reads when it runs. A border or a crop is measured on the picture it reads,
+ * so theirs waits for it.
+ */
+function toolInput(p: ImageParams, link: Link & { in: Frame | undefined }, kinds: StepKinds): Frame | undefined {
+  if (link.in || toolOf(kinds, link.step.kind)?.type !== 'mask') return link.in
+  const { base, links } = frames(p)
+  const before = links.slice(
+    0,
+    links.findIndex((l) => l.step.id === link.step.id),
+  )
+  return before.findLast((l) => l.step.on && l.output)?.output ?? base
+}
+
+/**
  * What the big picture shows looked at as `look`. A step whose tool is in hand shows the input the tool works on (the
  * area to redraw, the edges to extend, the part to keep); otherwise its result once it is current, else its input.
  * Held up to compare, it shows its other side instead.
@@ -237,7 +266,7 @@ export function editFrame(p: ImageParams, look: EditLook, kinds: StepKinds): Fra
   const link = links.find((l) => l.step.id === look.step)
   if (!link) return shownResult(p)
   const result = link.fresh && link.output ? link.output : undefined
-  return onInput(link, look, kinds) !== look.held ? link.in : (result ?? link.in)
+  return onInput(link, look, kinds) !== look.held ? toolInput(p, link, kinds) : (result ?? link.in)
 }
 
 /**
@@ -293,6 +322,16 @@ export const newStep = (c: Contribution<'editSteps'>): Step => ({
   version: c.data.version,
   settings: c.data.defaults,
 })
+
+/**
+ * `steps` with `created` right after step `after`, the one chosen on the timeline, or first when the picture as made is
+ * chosen (`after` null), so a step added works on what is in sight; at the end when `after` is not there.
+ */
+export function insertStep(steps: readonly Step[], after: string | null, created: Step): Step[] {
+  const i = after === null ? -1 : steps.findIndex((s) => s.id === after)
+  const at = after !== null && i < 0 ? steps.length : i + 1
+  return [...steps.slice(0, at), created, ...steps.slice(at)]
+}
 
 /** Step `id` of `steps` one place earlier (-1) or later (1); null when it is already first or last, or not there. */
 export function moveStep(steps: readonly Step[], id: string, by: -1 | 1): Step[] | null {
@@ -455,6 +494,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
   const backend = useStore(store, (s) => s.backend)
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
+  const behind = useStore(store, (s) => isStale(freshness(s.doc, id)))
   const { checks, problem } = useStepChecks(store, id, p, kinds)
   const { links } = frames(p)
   const link = links.find((l) => l.step.id === step)
@@ -471,12 +511,14 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       running={runningStep(links, run) === step ? run : undefined}
       queued={queuedSteps(links, run, same).has(step)}
       unmade={!link.in && toolOf(kinds, link.step.kind) !== null}
+      before={p.steps[p.steps.findIndex((x) => x.id === step) - 1]?.id}
       media={mediaOf(p)}
       check={checks.get(step)}
       problem={problem}
       models={backend}
       cannotSelect={taskBlocker('segment', backend)}
       failed={failed?.step === step ? failed.message : undefined}
+      behind={behind}
       onChange={(patch) =>
         act.setSteps(
           store,
@@ -553,6 +595,7 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
   const backend = useStore(store, (s) => s.backend)
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
+  const behind = useStore(store, (s) => isStale(freshness(s.doc, id)))
   const kinds = useEditSteps(store)
   const { checks } = useStepChecks(store, id, p, kinds)
   const { links } = frames(p)
@@ -575,6 +618,7 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
               running === l.step.id ? run : undefined,
               failed?.step === l.step.id ? failed.message : undefined,
               queued.has(l.step.id),
+              behind,
             )
             return (
               <li key={l.step.id} className={l.step.on ? undefined : 'off'} style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}>
@@ -682,6 +726,52 @@ function runTo(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: stri
   return blocked === undefined ? {} : { blocked }
 }
 
+/**
+ * Runs picture `id`'s steps up to step `step`, as Enter in the edit view asks, which is what that step's 运行到这一步
+ * does: checked again first, once the page's own changes are in, as the last of them may be what the steps lacked;
+ * when a step up to it still cannot run, it says why instead. Nothing while the step is current or off, or a run is
+ * under way.
+ */
+export async function applyStep(store: Store, id: string, step: string): Promise<void> {
+  await store.settled()
+  const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
+  const p = readImage(store.state.doc.nodes[id])
+  const now = p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
+  if (!now) return
+  if (now.blocked) toast(now.blocked.tip)
+  else await act.runSteps(id, step)
+}
+
+/**
+ * Whether step `link` of `links` runs by itself as soon as it changes: its check names no engine call, cost or blocker,
+ * so it is pixel work here and takes a moment, as a crop or a turn is; and it is the only step out of date up to it, so
+ * no step before it runs or costs with it.
+ */
+const instant = (links: Link[], link: Link, check: StepCheck | undefined): boolean =>
+  !!check &&
+  check.blocker === undefined &&
+  !check.runs?.length &&
+  !check.costs.length &&
+  link.step.on &&
+  !link.fresh &&
+  staleUpTo(links, link.step.id).length === 1
+
+/**
+ * Runs the chosen step `link` of picture `id` once its settings or the picture it reads change, while it is `instant`
+ * and nothing runs: what it does shows as it is set, with nothing to press. Once for each of its settings and input, so
+ * a run that fails is not tried again until one of those changes.
+ */
+function useLiveStep(id: string, links: Link[], link: Link | undefined, check: StepCheck | undefined, run: RunState | undefined) {
+  const tried = useRef<string | null>(null)
+  const live = !!link && !isBusy(run) && instant(links, link, check)
+  const key = link && `${link.step.id}\n${JSON.stringify(link.step.settings)}\n${link.input ?? ''}`
+  useEffect(() => {
+    if (!live || !key || !link || tried.current === key) return
+    tried.current = key
+    void act.runSteps(id, link.step.id)
+  }, [id, live, key, link])
+}
+
 /** The order of a picture's steps, as one string. */
 const orderOf = (steps: readonly Step[]): string => JSON.stringify(steps.map((s) => s.id))
 
@@ -750,6 +840,7 @@ function Timeline({
   const backend = useStore(store, (s) => s.backend)
   const inHand = useStore(store, (s) => s.tool === 'edit')
   const same = useStore(store, (s) => remakesSame(s.doc, id))
+  const behind = useStore(store, (s) => isStale(freshness(s.doc, id)))
   const { checks, problem } = useStepChecks(store, id, p, kinds)
   const { base, links } = frames(p)
   const stale = staleSteps(links)
@@ -767,9 +858,11 @@ function Timeline({
   const still = base && stillOf(base)
   const { offered, unable } = addable(p, kinds, backend)
 
-  const add = (c: Contribution<'editSteps'>, at = p.steps.length) => {
+  useLiveStep(id, links, chosen, chosen && checks.get(chosen.step.id), run)
+
+  const add = (c: Contribution<'editSteps'>) => {
     const created = newStep(c)
-    setSteps(store, id, [...p.steps.slice(0, at), created, ...p.steps.slice(at)])
+    setSteps(store, id, insertStep(p.steps, step, created))
     onStep(created.id)
   }
   const change = (sid: string, patch: Partial<Step>) =>
@@ -890,16 +983,19 @@ function Timeline({
           running={running === chosen.step.id ? run : undefined}
           queued={queued.has(chosen.step.id)}
           unmade={!chosen.in && toolOf(kinds, chosen.step.kind) !== null}
+          before={p.steps[p.steps.findIndex((x) => x.id === chosen.step.id) - 1]?.id}
           media={media}
           check={checks.get(chosen.step.id)}
           problem={problem}
           models={backend}
           cannotSelect={taskBlocker('segment', backend)}
           failed={failed?.step === chosen.step.id ? failed.message : undefined}
+          behind={behind}
           onChange={(patch) => change(chosen.step.id, patch)}
           onRemove={() => remove(chosen.step.id)}
         />
       )}
+      {step === null && settings && p.recipe && <BasePanel store={store} onExit={onExit} />}
       <div className="timeline" role="list" aria-label="编辑步骤">
         <IconButton label={`回到${back} Esc`} onClick={onExit}>
           <span className="timeline-back">‹</span>
@@ -919,6 +1015,7 @@ function Timeline({
               running={running === l.step.id ? run : undefined}
               queued={queued.has(l.step.id)}
               failed={failed?.step === l.step.id ? failed.message : undefined}
+              behind={behind}
               onChoose={() => {
                 if (dragged.current) dragged.current = false
                 else onStep(l.step.id)
@@ -957,6 +1054,29 @@ function Timeline({
   )
 }
 
+/**
+ * The panel of the timeline's 生成 card: the picture's own settings are the parameter panel's, which the edit view does
+ * not show, so it leads back to them there, the picture still selected.
+ */
+function BasePanel({ store, onExit }: { store: Store; onExit(): void }) {
+  return (
+    <div className="step-panel">
+      <h3>生成</h3>
+      <div className="step-body">
+        <button
+          className="link"
+          onClick={() => {
+            store.set({ inspectorFolded: false })
+            onExit()
+          }}
+        >
+          在参数面板中编辑
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function StepCard({
   link,
   kind,
@@ -965,6 +1085,7 @@ function StepCard({
   running,
   queued,
   failed,
+  behind,
   first,
   last,
   shift,
@@ -984,6 +1105,8 @@ function StepCard({
   queued: boolean
   /** Why the picture's run failed on this step, when it did. */
   failed: string | undefined
+  /** The picture is behind its recipe or inputs, which its next run makes it from anew, and its steps after it. */
+  behind: boolean
   first: boolean
   last: boolean
   /** How far, in px, the card stands from its place while a card is dragged. */
@@ -999,7 +1122,7 @@ function StepCard({
   const { step, output, fresh } = link
   const still = output && stillOf(output)
   const name = kind?.data.name ?? MISSING
-  const state = stepBadge(link, check, running, failed, queued)
+  const state = stepBadge(link, check, running, failed, queued, behind)
   const card = useRef<HTMLDivElement>(null)
   // A timeline longer than the room beside the inspector scrolls: a step chosen, by its key or from the focus view,
   // comes into it, where in a small window it sat past the end with only its edge showing. In braces, as Chromium's
@@ -1028,22 +1151,20 @@ function StepCard({
         {state && <span className={`step-state${state.tone === 'danger' ? ' bad' : ''}`}>{state.text}</span>}
       </button>
       <span className="step-name">{name}</span>
+      {/* Every tool keeps its place, greyed where it cannot act: a step moved to an end would otherwise slide the next
+          tool under the pointer, and a second click on 前移 would turn the step off. */}
       <span className="step-tools">
-        {!first && (
-          <IconButton small label="前移" onClick={() => onMove(-1)}>
-            <Back />
-          </IconButton>
-        )}
+        <IconButton small label="前移" disabled={first} onClick={() => onMove(-1)}>
+          <Back />
+        </IconButton>
         <IconButton small label={step.on ? '停用此步骤' : '启用此步骤'} onClick={onToggle}>
           {step.on ? <Eye /> : <Off />}
         </IconButton>
-        {!last && (
-          <span className="step-later">
-            <IconButton small label="后移" onClick={() => onMove(1)}>
-              <Back />
-            </IconButton>
-          </span>
-        )}
+        <span className="step-later">
+          <IconButton small label="后移" disabled={last} onClick={() => onMove(1)}>
+            <Back />
+          </IconButton>
+        </span>
         <IconButton small label="删除此步骤" onClick={onRemove}>
           <Trash />
         </IconButton>
@@ -1080,12 +1201,14 @@ function StepPanel({
   running,
   queued,
   unmade,
+  before,
   media,
   check,
   problem,
   models,
   cannotSelect,
   failed,
+  behind,
   onChange,
   onRemove,
 }: {
@@ -1103,6 +1226,8 @@ function StepPanel({
   queued: boolean
   /** The step's tool works on the picture it reads, which the step before it has not made yet. */
   unmade: boolean
+  /** The step before it, which 运行前面的步骤 runs the steps up to while it is `unmade`. */
+  before: string | undefined
   /** What the picture is, and so what each of its steps reads. */
   media: 'image' | 'video'
   check: StepCheck | undefined
@@ -1112,6 +1237,8 @@ function StepPanel({
   cannotSelect: string | undefined
   /** Why the picture's run failed on this step, while that is still so (`failedStep`). */
   failed: string | undefined
+  /** The picture is behind its recipe or inputs (`stepWord`). */
+  behind: boolean
   /** Sends the change; resolves once the kernel has answered. */
   onChange(patch: Partial<Step>): Promise<void>
   onRemove(): void
@@ -1123,13 +1250,14 @@ function StepPanel({
   const chooser = !!kind && Object.values(kind.data.settings).some((f) => f.type === 'model')
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
   const selecting = useMaskTool().status
-  const tool = kind && Object.values(kind.data.settings).some((f) => f.type === 'mask') ? selecting : null
+  const masked = !!kind && Object.values(kind.data.settings).some((f) => f.type === 'mask')
+  const tool = masked ? selecting : null
   // A setting still to fill in is no error until a run stops on it (`failed`); a refusal or a fault (`cause`) is. A
   // model nothing offers is not the step's: the picture's model is changed for one that runs (SwapModel).
   const missing = check?.cause === 'missing'
-  const bad = tool ? tool.bad : failed !== undefined || (!!check?.cause && !missing) || (!check?.blocker && !!problem)
+  const bad = tool ? tool.bad : failed !== undefined || failingCause(check) || (!check?.blocker && !!problem)
   // Up to date or turned off, the step asks nothing of the person: its word is no warning.
-  const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && (link.fresh || !step.on)
+  const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && ((link.fresh && !behind) || !step.on)
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
   const variants = link.output?.variants ?? []
@@ -1157,8 +1285,18 @@ function StepPanel({
     >
       <h3>{kind?.data.name ?? MISSING}</h3>
       <div className="step-body">
-        {/* Else the tool has no picture to work on, and the one shown is not what the step will read. */}
-        {unmade && <p className="quiet">先运行上一步，才能在图上调整</p>}
+        {/* Else the tool works on an earlier picture than the step will read (a mask, which the step scales to it), or
+            on none: the steps before it run from here, in place. */}
+        {unmade && (
+          <p className="step-unmade">
+            {!masked && <span className="quiet">先运行前面的步骤，才能在图上调整</span>}
+            {before !== undefined && (
+              <button className="chip" onClick={() => void act.runSteps(id, before)}>
+                运行前面的步骤
+              </button>
+            )}
+          </p>
+        )}
         {variants.length > 1 && <VariantStrip variants={variants} shown={shownVariant} onChoose={choose} />}
         {kind ? (
           <StepSettings
@@ -1226,7 +1364,9 @@ function StepPanel({
           </>
         ) : (
           <span className={`bar-status${bad ? ' bad' : settled ? ' settled' : ''}`}>
-            {keepEnd(tool?.text ?? failed ?? (missing ? blockerWords(check)?.tip : blocker) ?? (queued ? '排队中' : stepWord(link)))}
+            {keepEnd(
+              tool?.text ?? failed ?? (missing ? blockerWords(check)?.tip : blocker) ?? (queued ? '排队中' : stepWord(link, behind)),
+            )}
           </span>
         )}
         {missing && !running && <SwapModel store={store} ids={[id]} />}

@@ -103,13 +103,19 @@ export function Text({
   )
 }
 
-/** A slider with its value beside it, sent once the user lets go. */
+/**
+ * A slider with its value beside it, sent once the user lets go. The value is a field too, for a number copied from
+ * elsewhere (`SliderValue`); `name` is what it is read out as. `scale` is how many of what `format` shows make one of
+ * the value, as 100 for a percent, so a number is typed as it reads.
+ */
 export function Slider({
   value,
   min,
   max,
   step,
   format = String,
+  scale = 1,
+  name,
   onCommit,
 }: {
   value: number
@@ -117,6 +123,8 @@ export function Slider({
   max: number
   step: number
   format?: (v: number) => string
+  scale?: number
+  name?: string
   onCommit: (v: number) => void
 }) {
   const [draft, setDraft] = useState(value)
@@ -130,17 +138,124 @@ export function Slider({
         max={max}
         step={step}
         value={draft}
+        aria-label={name}
         onChange={(e) => setDraft(Number(e.target.value))}
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={commit}
       />
-      <span className="num">{format(draft)}</span>
+      <SliderValue
+        value={draft}
+        min={min}
+        max={max}
+        step={step}
+        format={format}
+        scale={scale}
+        name={name && `${name}数值`}
+        onCommit={(v) => {
+          setDraft(v)
+          if (v !== value) onCommit(v)
+        }}
+      />
     </span>
   )
 }
 
-export function NumberField({ value, min, max, onCommit }: { value: number; min: number; max: number; onCommit: (v: number) => void }) {
+/**
+ * A slider's value as a field: a click selects it to type over; Enter sends it and keeps the field, so the key never
+ * reaches the canvas, where it would open the focus view; leaving it sends it too, and Escape takes it back. ↑ and ↓,
+ * or the wheel while it has the keys, move it a step. What is typed is read as `format` shows it, its unit or sign
+ * left off or not, and kept within `min`–`max`, on the slider's steps.
+ */
+function SliderValue({
+  value,
+  min,
+  max,
+  step,
+  format,
+  scale,
+  name,
+  onCommit,
+}: {
+  value: number
+  min: number
+  max: number
+  step: number
+  format: (v: number) => string
+  scale: number
+  name: string | undefined
+  onCommit: (v: number) => void
+}) {
+  // What is typed, while it is being typed; the value otherwise.
+  const [typed, setTyped] = useState<string | null>(null)
+  const ref = useRef<HTMLInputElement>(null)
+  const decimals = String(step).split('.')[1]?.length ?? 0
+  const kept = (v: number) => Number(Math.min(max, Math.max(min, min + Math.round((v - min) / step) * step)).toFixed(decimals))
+  const send = () => {
+    const n = typed === null ? NaN : Number.parseFloat(typed.replace(/[^\d.+-]/g, ''))
+    setTyped(null)
+    if (Number.isFinite(n)) onCommit(kept(n / scale))
+  }
+  const nudge = (by: number) => {
+    setTyped(null)
+    onCommit(kept(value + by * step))
+  }
+  const latest = useRef(nudge)
+  latest.current = nudge
+  // By hand, as React's wheel listener is passive and the panel would scroll as well.
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const wheel = (e: WheelEvent) => {
+      if (el.ownerDocument.activeElement !== el) return
+      e.preventDefault()
+      latest.current(e.deltaY < 0 ? 1 : -1)
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [])
+  return (
+    <input
+      ref={ref}
+      className="num"
+      inputMode="decimal"
+      aria-label={name}
+      value={typed ?? format(value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={send}
+      onKeyDown={(e) => {
+        if (isEnter(e)) {
+          e.preventDefault()
+          send()
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          nudge(e.key === 'ArrowUp' ? 1 : -1)
+        } else if (e.key === 'Escape' && typed !== null) {
+          e.stopPropagation()
+          setTyped(null)
+        }
+      }}
+    />
+  )
+}
+
+/** A whole number to type, sent with Enter or on leaving it; ↑ and ↓ move it by `step` and send it. */
+export function NumberField({
+  value,
+  min,
+  max,
+  step = 1,
+  name,
+  onCommit,
+}: {
+  value: number
+  min: number
+  max: number
+  step?: number
+  name?: string
+  onCommit: (v: number) => void
+}) {
   const [draft, setDraft] = useState(String(value))
   useEffect(() => setDraft(String(value)), [value])
   const n = Math.floor(Number(draft))
@@ -154,10 +269,19 @@ export function NumberField({ value, min, max, onCommit }: { value: number; min:
     <input
       className="number"
       inputMode="numeric"
+      aria-label={name}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
-      onKeyDown={(e) => isEnter(e) && commit()}
+      onKeyDown={(e) => {
+        if (isEnter(e)) commit()
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          const next = Math.min(max, Math.max(min, (valid ? n : value) + (e.key === 'ArrowUp' ? step : -step)))
+          setDraft(String(next))
+          if (next !== value) onCommit(next)
+        }
+      }}
     />
   )
 }
