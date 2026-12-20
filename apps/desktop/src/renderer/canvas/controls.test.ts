@@ -238,7 +238,16 @@ const GREYED: [string, (picked: string[]) => Promise<ReturnType<typeof mount>>, 
   [
     'a model in the 对比 menu',
     async (picked) =>
-      mount(createElement(CompareMenu, { backend: INFO, recipe: RECIPE, roles: [], also: [], toggle: ({ model }) => picked.push(model) })),
+      mount(
+        createElement(CompareMenu, {
+          backend: INFO,
+          envs: [],
+          recipe: RECIPE,
+          roles: [],
+          also: [],
+          toggle: ({ model }) => picked.push(model),
+        }),
+      ),
     '同时用 N 生成',
     STOPPED,
   ],

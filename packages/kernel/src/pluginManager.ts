@@ -658,7 +658,8 @@ export class PluginManager {
         if (wanted.has(id) && id !== restart) return []
         this.#hosts.delete(id)
         this.#closeGate(id)
-        return [this.#stopHost(id, host)]
+        // One restarted starts again below: its backends read as starting while its old process stops, not as gone.
+        return [this.#stopHost(id, host, wanted.has(id))]
       }),
     )
     for (const id of this.#startable.keys()) if (!wanted.has(id) || id === restart) this.#startable.delete(id)
@@ -712,9 +713,12 @@ export class PluginManager {
     this.#o.changed(this.info())
   }
 
-  /** Stops a plugin's process, then what still runs for it, and resolves once all of it has exited. */
-  async #stopHost(id: string, host: PluginHost | undefined): Promise<void> {
-    await host?.stop()
+  /**
+   * Stops a plugin's process, then what still runs for it, and resolves once all of it has exited. Its backends read
+   * as starting meanwhile if it `restarts`.
+   */
+  async #stopHost(id: string, host: PluginHost | undefined, restarts = false): Promise<void> {
+    await host?.stop(undefined, restarts)
     await this.#o.processes.stopOwner(id)
   }
 
@@ -1249,11 +1253,11 @@ export class PluginManager {
    */
   async #swapIn(id: string, root: string, previous: string): Promise<void> {
     const target = join(this.#installed, id)
-    // Its files are in use while it runs, and Windows refuses to move them.
+    // Its files are in use while it runs, and Windows refuses to move them. A copy starts next, the new one or the old.
     const host = this.#hosts.get(id)
     this.#hosts.delete(id)
     this.#closeGate(id)
-    await this.#stopHost(id, host)
+    await this.#stopHost(id, host, true)
     const had = await rename(target, previous).then(
       () => true,
       (error: NodeJS.ErrnoException) => {

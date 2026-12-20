@@ -83,6 +83,12 @@ const WAITS_FOR_MODELS = `export function activate(context) {
 
 const BACKENDS: Record<string, string> = { a: CRASHES_ON_CHECK, b: WAITS_FOR_MODELS }
 
+/** Backend `a`, whose plugin takes a while to stop, as one finishing what it was doing would. */
+const STOPS_SLOWLY = `export function activate(context) {
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, generate: async () => ({}) })
+}
+export function deactivate() { return new Promise((resolve) => setTimeout(resolve, 300)) }`
+
 /**
  * Plugin `test.cloud` declares backend `cloud`, which says it runs at a cloud provider, and a secret `apiKey`; `held`
  * answers the `apiKey` its process holds.
@@ -398,6 +404,29 @@ describe('PluginManager', () => {
     await plugins.enable('test.a', true)
     expect(backendA(backends)).toMatchObject({ ready: false, starting: true })
     await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+  })
+
+  it.each<[string, (plugins: PluginManager, catalog: PluginCatalog) => Promise<unknown>]>([
+    ['started afresh', (plugins) => plugins.enable('test.a', true)],
+    [
+      'updated',
+      async (plugins, catalog) => {
+        const newer = join(dir, 'src', 'a')
+        await cp(join(dir, 'plugins', 'a'), newer, { recursive: true })
+        const manifest = JSON.parse(await readFile(join(newer, 'manifest.json'), 'utf8')) as Record<string, unknown>
+        await writeFile(join(newer, 'manifest.json'), JSON.stringify({ ...manifest, version: '1.1.0' }))
+        await publish([newer])
+        await catalog.refresh()
+        return plugins.updatePlugin('test.a')
+      },
+    ],
+  ])('a backend whose plugin is %s reads as starting while its old process stops, not as gone', async (_, restart) => {
+    const { plugins, backends, catalog } = await start({ a: STOPS_SLOWLY }, { builtIn: join(dir, 'plugins'), pluginDirs: [] })
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(true)
+    const restarted = restart(plugins, catalog)
+    await expect.poll(() => backendA(backends)?.ready, { timeout: 10_000 }).toBe(false)
+    expect(backendA(backends)).toMatchObject({ starting: true })
+    await restarted
   })
 
   /** Starts plugin `test.proc`'s program, and answers its pid. */

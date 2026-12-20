@@ -7,6 +7,7 @@
  */
 import type { LibraryItem, ModelKind } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, BackendSummary, EnvInfo } from './api'
+import { SERVER_MACHINE } from './calls/machines'
 import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
 import type { LibraryModel, ModelState } from './models'
 
@@ -51,6 +52,14 @@ export function engineState(
  * one with nothing of its own to install, such as a WebUI of the user's own that is not running, is not there either.
  */
 const installed = (state: EngineState): boolean => state !== 'absent' && state !== 'unset' && state !== 'installing'
+
+/**
+ * Whether `b` runs on the machine whose Python environments a page or kernel holds: this computer, or on a server's
+ * page the server, whose owner installs and manages its engines and their environments as one does this computer's.
+ * Its owner's page hears the worker's environments in place of the kernel's, and a member's page none, as its engine
+ * cards read them. An engine on a remote machine was set up there, and those environments say nothing of it.
+ */
+const ownMachine = (b: Pick<BackendSummary, 'machine'>): boolean => b.machine === undefined || b.machine === SERVER_MACHINE
 
 /**
  * Why engine `name`, installed and not ready, runs nothing now, by its `state`: starting, being installed, as one on a
@@ -118,14 +127,14 @@ export function keyReason(b: Pick<BackendSummary, 'name' | 'missing' | 'key'>): 
 export const keyAction = (b: Pick<BackendSummary, 'missing' | 'key'>): string => (platformState(b) === 'invalid' ? '更换密钥' : '填写密钥')
 
 /**
- * Why `model` cannot run on `backend` now, or null when it can; `envs` are the Python environments of this machine's
- * plugins. A key the platform lacks or refused blocks it, since a run there would fail. A platform the last check did
- * not reach does not (`unreached`): the kernel asks only once a session, and the network may be back, so a run tries.
- * An engine of this machine that is not ready is 未安装 until it is `installed`, and 未启动 after. One on a remote
- * machine was set up there, so it is only not running, starting or installing a build. Each is starting as
- * `engineState` says, which the 模型库 and the engine cards read; an SSH machine's engine has no card, only the dot of
- * its chip on its machine's card. One that runs it holds it back while its owner has not approved it
- * (`approvalBlocker`).
+ * Why `model` cannot run on `backend` now, or null when it can; `envs` are the Python environments of the plugins of
+ * the page's own machine (`ownMachine`). A key the platform lacks or refused blocks it, since a run there would fail. A
+ * platform the last check did not reach does not (`unreached`): the kernel asks only once a session, and the network
+ * may be back, so a run tries. An engine of the page's own machine, a server's on its page, that is not ready is 未安装
+ * until it is `installed`, and 未启动 after. One on a remote machine was set up there, so it is only not running,
+ * starting or installing a build. Each is starting as `engineState` says, which the 模型库 and the engine cards read;
+ * an SSH machine's engine has no card, only the dot of its chip on its machine's card. One that runs it holds it back
+ * while its owner has not approved it (`approvalBlocker`).
  */
 export function placeBlocker(
   info: BackendInfo,
@@ -139,10 +148,7 @@ export function placeBlocker(
   const key = keyReason(b)
   if (key) return { state: 'key', why: key, plugin, ...(platformState(b) === 'invalid' ? { refused: true as const } : {}) }
   if (!b.ready) {
-    // This machine's Python environments say nothing of an engine on another. A server's engines are judged without
-    // the server's environments too, though its owner's page hears them: one whose environment is being built reads as
-    // starting or not running, not as installing.
-    const here = b.machine === undefined
+    const here = ownMachine(b)
     const state = engineState(b, here ? envs.filter((e) => e.plugin === plugin) : [])
     if (here && !installed(state)) {
       return { state: 'uninstalled', why: state === 'installing' ? `「${b.name}」正在安装` : `需要「${b.name}」`, plugin }
@@ -252,10 +258,11 @@ const ON_DISK = new Set<ModelState>(['ready', 'partial', 'update'])
 const envsOf = (b: Pick<BackendSummary, 'plugin'>, envs: Envs) => envs.filter((e) => e.plugin === b.plugin)
 
 /**
- * Whether `b` runs the files it lists: a platform does, and an engine once it is on disk. One on a remote machine is
- * there because its machine set the engine up, so it is installed whether it answers or not.
+ * Whether `b` runs the files it lists: a platform does, and an engine of the page's own machine (`ownMachine`) once it
+ * is on disk. One on a remote machine is there because its machine set the engine up, so it is installed whether it
+ * answers or not.
  */
-const runsListed = (b: BackendSummary, envs: Envs) => !!b.cloud || b.machine !== undefined || installed(engineState(b, envsOf(b, envs)))
+const runsListed = (b: BackendSummary, envs: Envs) => !!b.cloud || !ownMachine(b) || installed(engineState(b, envsOf(b, envs)))
 
 /**
  * Whether `b` recommends a build of its engine for its machine. One whose plugin builds a Python environment is left
@@ -307,10 +314,10 @@ function platformStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>):
 
 /**
  * How model `m` of the 模型库 stands, as its card, its row, its details and the 状态 filter show it; `envs` are the
- * Python environments of this machine's plugins. A platform's model stands as its platforms' keys do. A backend lists
- * the files it finds whether or not a build of its engine is installed, as sd.cpp does, so only an installed one runs
- * a file. A file no backend lists, as sd.cpp lists no LoRA, cannot be told about while some engine is installed; with
- * none installed, nothing runs it.
+ * Python environments of the plugins of the page's own machine (`ownMachine`). A platform's model stands as its
+ * platforms' keys do. A backend lists the files it finds whether or not a build of its engine is installed, as sd.cpp
+ * does, so only an installed one runs a file. A file no backend lists, as sd.cpp lists no LoRA, cannot be told about
+ * while some engine is installed; with none installed, nothing runs it.
  */
 export function modelStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>, envs: Envs): ModelStanding {
   if (m.source === 'cloud') return platformStanding(m, info)

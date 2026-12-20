@@ -840,12 +840,12 @@ it('a member of a server sees the server first, its GPU, its owner’s rate and 
 const built = { library: { items: [{ id: 'cu13', kind: 'engine' as const, name: 'MOSS 引擎', size: 4e8, state: 'installed' as const }] } }
 
 it.each<[string, Partial<BackendSummary>, string]>([
-  ['is starting', { ...built, busy: '引擎启动中' }, '服务器上的引擎正在启动'],
-  ['started with no model', { ...built, noModels: true }, '所有者还没准备模型'],
-])('a member of a server is told why it runs nothing when the engine its owner installed %s', async (_, engine, said) => {
-  const page = mount(
-    <FirstRun store={firstRun({ role: 'member', engines: [{ ...engine, machine: 'server' }] })} onFirstPicture={none} onDone={none} />,
-  )
+  ['the engine its owner installed is starting', { ...built, busy: '引擎启动中', machine: 'server' }, '服务器上的引擎正在启动'],
+  ['the engine its owner installed started with no model', { ...built, noModels: true, machine: 'server' }, '所有者还没准备模型'],
+  ['only an engine not on the server is starting', { ...built, busy: '引擎启动中' }, '所有者还没安装引擎'],
+  ['only an engine not on the server is installed', { ...built, noModels: true }, '所有者还没安装引擎'],
+])('a member of a server is told why it runs nothing when %s', async (_, engine, said) => {
+  const page = mount(<FirstRun store={firstRun({ role: 'member', engines: [engine] })} onFirstPicture={none} onDone={none} />)
   await page.settle()
   const why = ['服务器上的引擎正在启动', '所有者还没准备模型', '所有者还没安装引擎']
   expect(why.filter((part) => page.text().includes(part))).toEqual([said])

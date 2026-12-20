@@ -12,6 +12,7 @@ import { Net } from './net/service'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type Payer, type PluginApiServices } from './pluginApi'
 import { PluginError, PluginHost, type HostEvents } from './pluginHost'
+import { STRUCK_REASON } from './shared/api'
 import type { AskAnswer } from './shared/ask'
 import { DEFAULT_NET } from './shared/prefs'
 import { SpendGate, type Spending } from './spend'
@@ -146,6 +147,21 @@ describe('PluginHost', () => {
     await status().toEqual({ state: 'crashed', restartIn: 2_000 })
     vi.advanceTimersByTime(2_000)
     await status().toEqual({ state: 'struck' })
+  })
+
+  it('gives the backends of a plugin it strikes the reason the plugins page gives, rather than none', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const told: (string | null)[] = []
+    const host = await start(CRASHES, events({ catalog: (_, catalog) => told.push(catalog?.problem ?? null) }), {
+      backends: [{ id: 'b', name: 'B' }],
+    })
+    const status = () => expect.poll(() => host.status(), { timeout: 10_000 })
+    await status().toEqual({ state: 'crashed', restartIn: 1_000 })
+    vi.advanceTimersByTime(1_000)
+    await status().toEqual({ state: 'crashed', restartIn: 2_000 })
+    vi.advanceTimersByTime(2_000)
+    await status().toEqual({ state: 'struck' })
+    expect(told).toEqual([STRUCK_REASON])
   })
 
   it('does not strike a plugin whose crashes are more than ten minutes apart', async () => {

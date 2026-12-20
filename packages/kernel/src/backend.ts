@@ -1041,11 +1041,17 @@ export class Backends {
   }
 
   /**
-   * The plugins are still being found or a backend has not reported yet, so which models can run is not known: the
+   * The plugins are still being found or a backend has not said yet which models it runs: it has not reported, or has
+   * told only what it is busy with, listing none, as while it starts its engine. Which models can run is not known: the
    * one the person's default model runs on may be the slowest to start, and an id none knows yet may be one it offers.
+   * One busy that lists models has said which it runs; it is not ready, as its blockers say.
    */
   starting(): boolean {
-    return !this.#plugins || !this.#declared.every((d) => this.#reported.has(d.id))
+    const told = (backend: string) => {
+      const c = this.#catalogs.get(backend)
+      return this.#reported.has(backend) && !(c && !c.ready && !c.problem && c.busy !== undefined && c.models.length === 0)
+    }
+    return !this.#plugins || !this.#declared.every((d) => told(d.id))
   }
 
   /**
@@ -1885,10 +1891,13 @@ export class Backends {
     return this.#ready(recipe, account, handed)
   }
 
-  /** Waits until `found` holds or every backend has reported, for at most START_WAIT_MS. */
+  /**
+   * Waits until `found` holds or no backend is `starting`, for at most START_WAIT_MS: a backend that reports, or ends
+   * being busy, ready or with a problem, wakes it to look again.
+   */
   async #settled(signal: AbortSignal, found: () => boolean): Promise<void> {
     const deadline = Date.now() + START_WAIT_MS
-    // Until every backend has reported, the one that offers the model may still be starting.
+    // Until every backend has said which models it runs, the one that offers the model may still be starting.
     while ((!this.#plugins || (!found() && this.starting())) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
         const wake = () => {

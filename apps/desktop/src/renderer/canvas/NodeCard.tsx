@@ -921,6 +921,7 @@ export function DraftCard({
   runKey?: RefObject<(() => void) | null> | undefined
 }) {
   const backend = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
   const doc = useStore(store, (s) => s.doc)
   const library = useStore(store, (s) => s.models.models)
   const choosing = useState(false)
@@ -945,7 +946,7 @@ export function DraftCard({
   const edit: act.RecipeEdit = { set: (patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } })), roles: () => roles }
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
-  const blocked = draftBlocker(backend, recipe)
+  const blocked = draftBlocker(backend, recipe, envs)
   const starts = startsFrom(backend, blocked)
   const awaited = useStore(store, (s) => s.awaitingStart !== null && s.awaitingStart.picture === undefined)
   // Its run button's menu: the way out of a workflow its server's owner declined, where nothing changes the recipe until
@@ -1081,6 +1082,7 @@ export function DraftCard({
           <MenuGroup name="对比">
             <CompareMenu
               backend={backend}
+              envs={envs}
               recipe={recipe}
               roles={roles}
               also={others}

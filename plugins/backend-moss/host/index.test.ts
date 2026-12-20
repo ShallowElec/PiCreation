@@ -8,9 +8,10 @@ import { activate } from './index.ts'
 
 /**
  * A moss-server that knows no file it inspects, and exits when it is asked to inspect one named `crash`; asked to
- * inspect `die.safetensors`, it exits and does not start again, as an engine whose GPU went away would not. It makes a
- * picture after one step, and notes each load, generate, release and unload in notes.txt beside it; it can `release`
- * when a file named `release` is there.
+ * inspect `die.safetensors`, it exits and does not start again, as an engine whose GPU went away would not. It answers
+ * an inspect of `bad.safetensors` with an error, and of `busy.safetensors` with `busy`. It makes a picture after one
+ * step, and notes each load, generate, release and unload in notes.txt beside it; it can `release` when a file named
+ * `release` is there, and takes a while to stop when one named `slow-stop` is.
  */
 const SERVER = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -30,7 +31,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       fs.writeFileSync(path.join(__dirname, 'dead'), '')
       process.exit(1)
     }
-    send({ id, result: { path: params.path, kind: 'unknown', loadable: false } })
+    const refused = { 'bad.safetensors': 'model', 'busy.safetensors': 'busy' }[path.basename(params.path)]
+    if (refused) send({ id, error: { code: refused, message: refused } })
+    else send({ id, result: { path: params.path, kind: 'unknown', loadable: false } })
   }
   if (['load', 'generate', 'release', 'unload'].includes(method)) {
     note(method)
@@ -40,7 +43,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     send({ event: 'progress', id, phase: 'denoise', fraction: 0.5 })
     send({ event: 'done', id, status: 'ok', report: { seed_used: 3 } })
   }
-  if (method === 'shutdown') process.exit(0)
+  if (method === 'shutdown') {
+    if (fs.existsSync(path.join(__dirname, 'slow-stop'))) setTimeout(() => process.exit(0), 200)
+    else process.exit(0)
+  }
 })
 `
 
@@ -73,11 +79,20 @@ const file = (name: string): ModelEntry => ({
 })
 
 /**
- * The backend over `models`, with `listed` holding the programs it supervises that settings would list, and `engine`
- * the moss-server its settings name.
+ * The backend over `models`, with `listed` holding the programs it supervises that settings would list, `logged` what
+ * it logs, and `engine` the moss-server its settings name, as `settings` holds it; `changed` tells whoever listens that
+ * its settings or the library changed, as the app would.
  */
-function backend(models: ModelEntry[], engine = join(dir, 'moss-server.cjs')): { backend: Backend; listed: Set<Supervised> } {
+function backend(models: ModelEntry[], engine = join(dir, 'moss-server.cjs')) {
   const listed = new Set<Supervised>()
+  const logged: string[] = []
+  const settings = { enginePath: engine }
+  const listeners = { settings: new Set<() => void>(), models: new Set<() => void>() }
+  const listen = (to: keyof typeof listeners) => (listener: () => void) => {
+    listeners[to].add(listener)
+    return () => listeners[to].delete(listener)
+  }
+  const registered: { backend?: Backend } = {}
   const process: ProcessService = {
     ...processes,
     supervise: (spec) => {
@@ -92,21 +107,30 @@ function backend(models: ModelEntry[], engine = join(dir, 'moss-server.cjs')): {
       }
     },
   }
-  let registered: Backend | null = null
   activate({
     id: 'picreation.backend-moss',
     dataDir: dir,
-    log: () => {},
-    settings: { get: (key: string) => (key === 'enginePath' ? engine : undefined), onChange: () => () => {} },
-    backends: { register: (b: Backend) => (registered = b) },
-    models: { dir, list: () => models, onChange: () => () => {}, classify: () => {}, register: () => Promise.resolve() },
+    log: (message: string) => void logged.push(message),
+    settings: {
+      get: (key: string) => (key === 'enginePath' ? settings.enginePath : undefined),
+      onChange: listen('settings'),
+    },
+    backends: { register: (b: Backend) => (registered.backend = b) },
+    models: {
+      dir,
+      list: () => models,
+      onChange: listen('models'),
+      classify: () => {},
+      register: () => Promise.resolve(),
+    },
     downloads: { list: () => [], onProgress: () => () => {} },
     gpu,
     // The library looks for a newer catalog and engine release online; these tests are offline.
     net: { fetch: () => Promise.reject(new Error('offline')) },
     process,
   } as unknown as PluginContext)
-  return { backend: registered!, listed }
+  const changed = (what: keyof typeof listeners) => listeners[what].forEach((listener) => listener())
+  return { backend: registered.backend!, listed, logged, settings, changed }
 }
 
 /** Resolves once the backend has looked at every file and found none it can offer. */
@@ -192,6 +216,53 @@ describe('the moss backend', () => {
     const { backend: b } = backend(['die', 'a', 'b', 'c'].map((name) => file(`${name}.safetensors`)))
     await vi.waitFor(() => expect(b.catalog().problem).toMatch(/^引擎无法启动：/), { timeout: 3000 })
     expect(b.catalog().busy).toBeUndefined()
+  })
+
+  it('logs why its engine cannot start once, not again at each rescan that runs into it', async () => {
+    const models = ['die', 'a', 'b', 'c'].map((name) => file(`${name}.safetensors`))
+    const { backend: b, logged, changed } = backend(models)
+    await vi.waitFor(() => expect(b.catalog().problem).toMatch(/^引擎无法启动：/), { timeout: 3000 })
+    const told = [b.catalog()]
+    b.onCatalog(() => told.push(b.catalog()))
+    models.push(file('e.safetensors'))
+    changed('models')
+    await vi.waitFor(() => expect(told.some((c) => c.busy) && !b.catalog().busy).toBe(true), { timeout: 3000 })
+    expect(logged.filter((line) => line.startsWith('引擎无法启动'))).toHaveLength(1)
+  })
+
+  it('restarted while its old engine stops and the library brings files, ends ready with one engine and no problem', async () => {
+    await writeFile(join(dir, 'moss-server-2.cjs'), SERVER)
+    await chmod(join(dir, 'moss-server-2.cjs'), 0o755)
+    const models = [await bundle()]
+    const { backend: b, listed, settings, changed } = backend(models)
+    await ready(b)
+    const told = [b.catalog()]
+    b.onCatalog(() => told.push(b.catalog()))
+    await writeFile(join(dir, 'slow-stop'), '')
+    settings.enginePath = join(dir, 'moss-server-2.cjs')
+    changed('settings')
+    models.push(...['a', 'b', 'c', 'd'].map((name) => file(`${name}.safetensors`)))
+    changed('models')
+    await vi.waitFor(() => expect(told.some((c) => c.busy?.startsWith('正在识别')) && !b.catalog().busy).toBe(true), { timeout: 3000 })
+    expect({ ready: b.catalog().ready, problem: b.catalog().problem, engines: listed.size }).toEqual({
+      ready: true,
+      problem: undefined,
+      engines: 1,
+    })
+  })
+
+  it.each([
+    ['answered with an error as unknown', 'bad', ['unknown']],
+    ['was too busy to read as nothing, so the next scan reads it', 'busy', []],
+    ['stopped or died before it answered as nothing, so the next scan reads it', 'crash', []],
+  ])('keeps a file the engine %s', async (_, name, kept) => {
+    backend([file(`${name}.safetensors`), file('a.safetensors')])
+    // Written once the scan has read every file.
+    const cache = await vi.waitFor(
+      async () => JSON.parse(await readFile(join(dir, 'inspect.json'), 'utf8')) as Record<string, { path: string; kind: string }>,
+      { timeout: 3000 },
+    )
+    expect(Object.values(cache).flatMap((i) => (i.path === join(dir, `${name}.safetensors`) ? [i.kind] : []))).toEqual(kept)
   })
 
   it('has its turn on the GPU only while a run is under way', async () => {

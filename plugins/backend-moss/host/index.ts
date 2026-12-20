@@ -217,13 +217,15 @@ class MossBackend implements Backend {
   async restart(): Promise<void> {
     const generation = ++this.#generation
     const stale = () => generation !== this.#generation
-    await this.#engine?.stop()
-    this.#engine = null
+    // Starting from now, not once the old engine has stopped, which takes a while: a rescan or a run meanwhile would
+    // take the engine being stopped for the one that runs, and a scan's failure on it for a problem of the engine's.
     this.#hello = null
     this.#loaded = null
     this.#problem = undefined
     this.#phase = '正在启动引擎'
     this.#changed()
+    await this.#engine?.stop()
+    this.#engine = null
     const path = await findEngine(this.library.engine(), this.#context.settings.get('enginePath'))
     if (stale()) return
     if (!path) {
@@ -314,9 +316,16 @@ class MossBackend implements Backend {
       for (let f = queue.shift(); f; f = queue.shift()) {
         if (stale()) return
         const engine = await this.#ready()
-        cache[key(f)] = await engine
+        // Only an answer is kept: an engine too busy to read the file, or stopped or dead before it answered, said
+        // nothing of it, and kept as unknown the file would stay out of the models until the engine changes.
+        const inspected = await engine
           .request<Inspected>('inspect', { path: f.path })
-          .catch((error: unknown): Inspected => ({ path: f.path, kind: 'unknown', loadable: false, note: String(error) }))
+          .catch((error: unknown): Inspected | undefined =>
+            error instanceof EngineError && error.code !== 'busy'
+              ? { path: f.path, kind: 'unknown', loadable: false, note: String(error) }
+              : undefined,
+          )
+        if (inspected) cache[key(f)] = inspected
         done++
         report()
       }
@@ -336,9 +345,10 @@ class MossBackend implements Backend {
       )
       for (const line of this.#found.skipped) this.#context.log(`skipped ${line}`)
     } catch (error) {
-      // The engine died while it read the files and did not start again; a problem it had already is why.
-      if (stale()) return
-      this.#problem ??= `引擎无法启动：${error instanceof Error ? error.message : String(error)}`
+      // The engine died while it read the files and did not start again; a problem it had already is why, logged when
+      // it was found, not again at each rescan that runs into it.
+      if (stale() || this.#problem !== undefined) return
+      this.#problem = `引擎无法启动：${error instanceof Error ? error.message : String(error)}`
       this.#context.log(this.#problem, 'error')
       return
     } finally {
