@@ -1127,6 +1127,7 @@ describe('a gateway naming the person a request is for', () => {
     ['listFolder', 'listFolder', [outside]],
     ['moveModels', 'moveModels', [['m'], outside]],
     ['moveProjects', 'moveProjects', [outside]],
+    ['relocateProjects', 'relocateProjects', [[outside], outside]],
     ['openProject', 'openProject', [outside]],
     ['renameProject', 'renameProject', ['新名字', outside]],
     [

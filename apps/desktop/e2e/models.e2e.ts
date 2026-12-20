@@ -37,7 +37,7 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
     await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
     const cards = place.locator('.model-cell:not(.model-import) .model-name')
     await expect(cards).toHaveText(['ae', 'film-grain', 'sdxl-base'])
-    await expect(place.getByRole('tab', { name: '模型' })).toContainText('4')
+    await expect(place.getByRole('tab', { name: /^模型/ })).toContainText('4')
 
     const facets = place.getByRole('complementary', { name: '筛选' })
     await facets.getByRole('button', { name: /^LoRA/ }).click()
@@ -93,7 +93,7 @@ test('未识别 in the 模型库’s filters opens the unrecognised files and br
     const place = window.getByRole('region', { name: '模型库' })
     await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
     // The grid draws only the rows near the window, so the tab's count says when all are in.
-    await expect(place.getByRole('tab', { name: '模型' })).toContainText('17')
+    await expect(place.getByRole('tab', { name: /^模型/ })).toContainText('17')
     const fold = place.getByRole('button', { name: /未识别的文件/ })
     await expect(fold).not.toBeInViewport()
 
@@ -237,39 +237,24 @@ test('a platform that refused its key keeps its models in the 模型库, which s
   }
 })
 
-test('浏览推荐模型 in an empty 下载 tab slides to the 模型 tab and brings the recommended models into view', async () => {
-  // Enough models that the recommended ones, under them, start below the window.
-  const folder = join(newHome(), 'many-loras')
-  // Each with tensors of its own, as files with the same bytes are one model.
-  for (let i = 0; i < 14; i++)
-    safetensors(join(folder, `lora-${i}.safetensors`), [`lora_unet_double_blocks_${i}_img_attn_qkv.lora_down.weight`])
+test('浏览推荐模型 in an empty 下载队列 slides to 获取模型, with the recommended models in view', async () => {
   const app = await launch()
   try {
-    await app.evaluate(({ dialog }, path) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as unknown as typeof dialog.showOpenDialog
-    }, folder)
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     await unfoldPlaces(window)
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
-    await place.getByRole('button', { name: '导入文件夹', exact: true }).first().dispatchEvent('click')
-    await expect(place.getByRole('tab', { name: '模型' })).toContainText('14')
-    const offered = place.locator('[data-setting="offered"]')
-    await expect(offered).not.toBeInViewport()
-    await place.getByRole('tab', { name: '下载' }).click()
+    await place.getByRole('tab', { name: '下载队列' }).click()
     await place.getByRole('button', { name: '浏览推荐模型' }).click()
-    await expect(place.getByRole('tab', { name: '模型' })).toHaveAttribute('aria-selected', 'true')
-    await expect(offered).toBeInViewport()
-    // At the top, under the heading (its scroll margin), not in the middle with the models under it out of sight.
-    const top = async () => (await offered.boundingBox())!.y - (await place.boundingBox())!.y
-    await expect.poll(top).toBeLessThan(130)
+    await expect(place.getByRole('tab', { name: '获取模型' })).toHaveAttribute('aria-selected', 'true')
+    await expect(place.locator('[data-setting="offered"]')).toBeInViewport()
   } finally {
     await app.close()
   }
 })
 
-test('a model site is four clicks from the folded ✦ at first, and three once the 模型库 was left at 发现, after a restart too', async () => {
+test('a model site is four clicks from the folded ✦ at first, and three once the 模型库 was left at 获取模型, after a restart too', async () => {
   const home = newHome()
   /** Opens the app on `home` and its 模型库 in `clicks` clicks, the last on the site, which opens the site's window. */
   const openSite = async (clicks: 3 | 4) => {
@@ -288,7 +273,7 @@ test('a model site is four clicks from the folded ✦ at first, and three once t
       await unfoldPlaces(window)
       await window.getByRole('button', { name: '模型库', exact: true }).click()
       const place = window.getByRole('region', { name: '模型库' })
-      if (clicks === 4) await place.getByRole('tab', { name: '发现' }).click()
+      if (clicks === 4) await place.getByRole('tab', { name: '获取模型' }).click()
       await place.locator('.site-finder').getByRole('button', { name: 'Hugging Face' }).click()
       await opened
       await expect.poll(() => app.windows().some((w) => URL.parse(w.url())?.host === 'huggingface.co')).toBe(true)
@@ -319,7 +304,7 @@ test('a model site’s window goes back, forward, to a typed address and closes 
     await unfoldPlaces(window)
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
-    await place.getByRole('tab', { name: '发现' }).click()
+    await place.getByRole('tab', { name: '获取模型' }).click()
     await place.locator('.site-finder').getByRole('button', { name: 'Hugging Face' }).click()
     const pageOn = (test: (url: string) => boolean) => app.windows().find((p) => test(p.url()))
     const onSite = (url: string) => URL.parse(url)?.host === 'huggingface.co'

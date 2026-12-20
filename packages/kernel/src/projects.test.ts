@@ -8,7 +8,7 @@ import { OWNER } from './auth'
 import { PrefsPersons } from './person'
 import { PrefsStore } from './prefs'
 import { Projects } from './projects'
-import { IMAGE } from './shared/image'
+import { defaultRecipe, IMAGE } from './shared/image'
 import { Workspace } from './workspace'
 
 let root = ''
@@ -195,6 +195,48 @@ it('puts a restored project back where it was among the recent ones', async () =
     [a, 0],
     [b, 1],
   ])
+})
+
+const NO_BACKEND = { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] }
+
+/** A picture made with `model` and the LoRA `lora`. */
+const madeWith = (n: number, model: string, lora: string): NodeRecord => {
+  const recipe = {
+    ...defaultRecipe({ model, tier: 'high', width: 512, height: 512, count: 1 }, NO_BACKEND),
+    loras: [{ id: lora, strength: 1 }],
+  }
+  return { ...picture(n, 256), params: { ...picture(n, 256).params, recipe } }
+}
+
+it('lists each project with the models and LoRAs its recipes name, the open one as it stands rather than as saved', async () => {
+  await project(join(folder, 'A'), '海报', [madeWith(1, 'sha256:aa', 'path:/loras/ink.safetensors')])
+  open = await project(join(folder, 'B'), '封面', [madeWith(2, 'sha256:aa', 'sha256:bb')])
+  const live = { nodes: { p3: madeWith(3, 'sha256:cc', 'sha256:dd') }, edges: {} }
+  const named = await library.models(OWNER, live)
+  expect(named.sort((x, y) => x.name.localeCompare(y.name))).toEqual([
+    { name: '封面', refs: ['sha256:cc', 'sha256:dd'] },
+    { name: '海报', refs: ['sha256:aa', 'path:/loras/ink.safetensors'] },
+  ])
+})
+
+it('moves projects into another folder, under a free name where theirs is taken, and the recent ones follow them', async () => {
+  const a = await project(join(folder, 'A'), 'A')
+  const b = await project(join(folder, 'B'), 'B')
+  const into = join(root, 'bigger')
+  await project(join(into, 'B'), 'Other B')
+  await library.opened(a, OWNER)
+  const moved = await library.relocate([a, b], into, OWNER)
+  expect(moved).toEqual([
+    { from: a, to: join(into, 'A') },
+    { from: b, to: join(into, 'B 2') },
+  ])
+  expect([await readdir(folder), (await library.list(OWNER)).map((p) => p.dir)]).toEqual([[], [join(into, 'A')]])
+})
+
+it('leaves the open project where it is when moving projects into another folder', async () => {
+  open = await project(join(folder, 'A'))
+  expect(await library.relocate([open], join(root, 'bigger'), OWNER)).toEqual([])
+  expect(await readdir(open)).toContain('project.json')
 })
 
 it('counts the videos among a project’s pictures, which the library counts apart', async () => {

@@ -60,6 +60,7 @@ export {
 } from './image'
 export { importPictures, placeIncoming } from './incoming'
 export {
+  bringProjects,
   copyImage,
   copyRecipes,
   download,

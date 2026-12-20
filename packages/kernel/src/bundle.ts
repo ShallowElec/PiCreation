@@ -86,7 +86,7 @@ interface Ref {
 }
 
 /** The models, LoRAs and VAEs named by the pictures' recipes and the recipes their results were made from, once each. */
-function refsOf(document: ProjectDocument): Ref[] {
+export function refsOf(document: ProjectDocument): Ref[] {
   const refs = new Map<string, Ref>()
   for (const node of Object.values(document.nodes)) {
     const p = readImage(node)

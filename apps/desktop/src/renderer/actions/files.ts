@@ -9,7 +9,7 @@ import { stepFieldsOf } from '../registry'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
 import { toast } from '../toast'
-import { failed, send } from './commands'
+import { failed, send, UNDO_MS } from './commands'
 import { pngOf } from './incoming'
 import { projects } from './projects'
 
@@ -23,6 +23,27 @@ export async function openProject(): Promise<void> {
 export async function moveProjects(): Promise<string | null> {
   const dir = await pickPath('folder', '新项目放在哪里')
   return dir && api.moveProjects(dir)
+}
+
+/**
+ * Moves the projects in `dirs`, left in `from` when the projects folder moved, into `to`, the new one. A notice says
+ * how many moved, and those the kernel left where they were, with 撤销, which moves them back.
+ */
+export async function bringProjects(dirs: string[], from: string, to: string): Promise<void> {
+  const moved = await api.relocateProjects(dirs, to)
+  const kept = dirs.length - moved.length
+  const back = () =>
+    void api
+      .relocateProjects(
+        moved.map((m) => m.to),
+        from,
+      )
+      .catch(failed)
+  toast(
+    kept ? `已移动 ${moved.length} 个项目，${kept} 个未移动` : `已移动 ${moved.length} 个项目`,
+    UNDO_MS,
+    moved.length ? { label: '撤销', run: back } : undefined,
+  )
 }
 
 /**

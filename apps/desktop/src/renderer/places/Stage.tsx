@@ -212,7 +212,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
     if (!current) return
     const last = store.state.lastSection
     if (last[place] !== current.id) store.set({ lastSection: { ...last, [place]: current.id } })
-    // Only the 模型库's is kept across restarts: its 发现 is otherwise a click further every first visit.
+    // Only the 模型库's is kept across restarts: its 获取模型 is otherwise a click further every first visit.
     if (place === 'models' && store.state.preferences.modelsTab !== current.id) act.savePreferences(store, { modelsTab: current.id })
   }, [store, place, current])
   // As one string, which stays the same while the sections with a change do, so the page draws again only then.

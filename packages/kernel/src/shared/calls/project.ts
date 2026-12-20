@@ -1,6 +1,6 @@
 /** Calls that open, name, place, list and trash projects, say which app version ran before, and save what the user likes. */
 import { z } from 'zod'
-import type { Install, Navigation, ProjectSummary } from '../api'
+import type { Install, MovedProject, Navigation, ProjectSummary } from '../api'
 import { preferencesSchema, settingsSchema } from '../prefs'
 import { absolutePath, call, type CallTable } from '../rpc'
 
@@ -22,6 +22,11 @@ export const projectCalls = {
   renameProject: call('own', z.string().trim().min(1, 'a project needs a name'), absolutePath('项目文件夹').optional()).returns(),
   /** Makes new projects in `dir` from now on; returns it. */
   moveProjects: call('own', absolutePath('项目位置')).returns<string>(),
+  /**
+   * Moves the projects in `dirs` into `folder`, each under its own folder name or one free there, and answers where each
+   * went; the open project and one another kernel has open stay where they are. Not on a server.
+   */
+  relocateProjects: call('own', z.array(absolutePath('项目文件夹')).min(1), absolutePath('项目位置')).returns<MovedProject[]>(),
   /** Every project in the projects folder and every one opened from elsewhere, those opened last first. */
   listProjects: call('own').returns<ProjectSummary[]>(),
   /** Moves a project in the projects folder, not the open one, to its trash; `batch` brings it back. */

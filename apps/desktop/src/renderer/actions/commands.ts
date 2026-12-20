@@ -196,7 +196,7 @@ export async function like(store: Store, ids: string[], liked: boolean): Promise
 export const likeResult = (id: string, index: number, liked: boolean) => send('image.like', { items: [{ id, index }], liked })
 
 /** How long a notice with 撤销 stays: long enough to read what was done and reach back. */
-const UNDO_MS = 8000
+export const UNDO_MS = 8000
 /** The notice of the newest removal of results: only its 撤销 is left, as an older one's would take back a newer one. */
 let removalNotice: number | undefined
 /**

@@ -153,7 +153,7 @@ function Places({ store, manage }: { store: Store; manage: Servers }) {
 }
 
 /** The command that starts a server from the release's server archive, unpacked as the README says. */
-export const SERVE_COMMAND = '~/picreation-server/bin/picreation-server serve --root ~/picreation-data --host 0.0.0.0'
+const SERVE_COMMAND = '~/picreation-server/bin/picreation-server serve --root ~/picreation-data --host 0.0.0.0'
 
 /**
  * 和同事一起用, both ways in plain words: joining a colleague's server with what its owner sent, or opening one, which

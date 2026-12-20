@@ -546,6 +546,18 @@ export interface IslandItem {
   thumb: string | null
 }
 
+/** One of a person's own projects, with the ids its recipes name models, LoRAs and VAEs by. */
+export interface ProjectModels {
+  name: string
+  refs: string[]
+}
+
+/** Where a project went when it was moved into another folder. */
+export interface MovedProject {
+  from: string
+  to: string
+}
+
 /** A project in the library: one in the projects folder, or one opened from elsewhere. */
 export interface ProjectSummary {
   /** Stands for the folder in addresses, so a thumbnail is never fetched by path: `library/<key>/thumbs/<width>/<asset>`. */

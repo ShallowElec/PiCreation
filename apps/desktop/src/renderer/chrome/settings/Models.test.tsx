@@ -4,7 +4,7 @@ import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
 import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
@@ -24,6 +24,7 @@ import {
   ModelTile,
   OFFERED,
   Offered,
+  OfferedModels,
 } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
@@ -34,6 +35,11 @@ vi.hoisted(() => {
   vi.stubGlobal('Element', class {})
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+// None of the person's projects uses a model, unless a test says otherwise.
+beforeEach(() => {
+  vi.spyOn(api, 'projectModels').mockResolvedValue([])
 })
 
 /** A family `id` named `name` that a plugin, turned on or not, contributes. */
@@ -610,16 +616,12 @@ it('an empty library offers each way in: the recommended models, a folder to imp
   expect(share).toHaveBeenCalledWith(['/home/me/ComfyUI/models'])
 })
 
-it.each([
-  ['at 可下载 brings them into view once its first page has given the grid its height, and not again', OFFERED, 1],
-  ['at its top leaves 可下载 where it is', placeAt('models'), 0],
-])('the library opened %s', async (_, where, times) => {
-  let answer!: (page: ModelsPage) => void
-  vi.spyOn(api, 'queryModels').mockReturnValue(new Promise((resolve) => (answer = resolve)))
+it('下载推荐模型 in an empty library opens 获取模型 at the recommended models', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [], total: 0 })
   const session = {
     runs: [],
     backend: { models: [], backends: [backend('moss', 'MOSS-Image')] },
-    models: { models: [model({})], folders: [], found: [] },
+    models: { models: [], folders: [], found: [] },
     downloads: { downloads: [] },
     envs: [],
     contributions: { entries: [] },
@@ -627,13 +629,10 @@ it.each([
     principal: { scopes: ['view', 'own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  store.set({ place: where })
   const shown = mount(<Models store={store} />)
-  expect(shown.scrolled()).toEqual([])
-  await shown.settle(() => answer(PAGE))
-  await shown.settle(() => store.set({ downloads: { ...store.state.downloads } }))
-  const offered = shown.scrolled().filter((s) => s.attrs['data-setting'] === OFFERED.setting)
-  expect(offered.map((s) => s.times)).toEqual(times ? [times] : [])
+  await shown.settle()
+  await shown.click('下载推荐模型')
+  expect(store.state.place).toEqual({ place: 'models', section: 'sites', setting: OFFERED.setting })
 })
 
 it('Escape on the 模型库 lets go of the selected models first, and leaves the place only when nothing is selected', async () => {
@@ -851,7 +850,7 @@ it.each([
   const store = holding([model({})], [backend('comfyui@server', 'Wan 2.2')])
   store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'own'] } })
   store.set({ serverState: { view: { anyone } } as never })
-  const shown = mount(<Models store={store} />)
+  const shown = mount(<OfferedModels store={store} />)
   await shown.settle()
   await shown.click(label)
   expect(call).toHaveBeenCalledExactlyOnceWith('download', ['Wan 2.2'], 'comfyui@server')
@@ -870,7 +869,7 @@ it.each([
     const offered = itemOffered('comfyui', 'Wan 2.2')
     const request = { id: 'r', account: { id: 'm', name: '成员' }, name: 'Wan 2.2', offered, at: 1, pickle: false, declinedAt }
     store.set({ serverState: { view: { anyone: false, requests: [request] } } as never })
-    const shown = mount(<Models store={store} />)
+    const shown = mount(<OfferedModels store={store} />)
     await shown.settle()
     expect({
       says: shown.text().split(says).length - 1,
@@ -967,6 +966,23 @@ it.each([
   await shown.click('删除')
   expect(shown.text()).toContain('选中的 1 个云端模型不受影响')
   expect(shown.said().includes('同时删除原文件')).toBe(switched)
+})
+
+it('a model says how many of the person’s projects use it, by its hash or its path, and deleting it names them', async () => {
+  const entry = { format: 'file', source: {}, sha256: 'a', card: { name: 'FLUX.1 dev' } }
+  const flux = model({ id: 'sha256:a', entry: entry as unknown as LibraryEntry })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [flux], total: 1 })
+  vi.spyOn(api, 'projectModels').mockResolvedValue([
+    { name: '海报', refs: ['sha256:a'] },
+    { name: '封面', refs: ['path:/models/flux.safetensors', 'sha256:lora'] },
+    { name: '草稿', refs: ['sha256:other'] },
+  ])
+  const shown = mount(<Models store={holding([flux])} />)
+  await shown.settle()
+  expect(shown.text()).toContain('用于 2 个项目')
+  await shown.click('选择 FLUX.1 dev')
+  await shown.click('删除')
+  expect(shown.text()).toContain('「海报」「封面」仍在使用')
 })
 
 it('a model’s recommended settings are named as the app names those parameters', async () => {

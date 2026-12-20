@@ -16,7 +16,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import type { BackendInfo, Contribution, EnvInfo } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import { money } from '@picreation/kernel/shared/image'
@@ -76,8 +76,8 @@ export const KINDS: Record<ModelKind, string> = {
   other: '其他',
 }
 
-/** The models the backends recommend, at the foot of the 模型 tab, which the place scrolls to when it opens there. */
-export const OFFERED: Where = { ...placeAt('models'), setting: 'offered' }
+/** The models the backends recommend, at the top of 获取模型, which the place scrolls to when it opens there. */
+export const OFFERED: Where = { ...placeAt('sites'), setting: 'offered' }
 
 /**
  * Whether the page may change the library: its machine's owner may. A member of a server sees the server's models,
@@ -208,8 +208,32 @@ interface Names {
   envs: readonly EnvInfo[]
   /** The page is a server's, where this kernel's own machine is the server. */
   server?: boolean
+  /** The person's own projects with the ids their recipes name models by; absent until the kernel has said. */
+  uses?: readonly ProjectModels[]
 }
 type Facets = ModelSearch['facets']
+
+/**
+ * The ids a recipe may name `m` by: its library id, its file's hash, and each place it is, as a project not opened since
+ * the file was hashed still names it by its path.
+ */
+const idsOf = (m: LibraryModel) => [m.id, ...(m.entry?.sha256 ? [`sha256:${m.entry.sha256}`] : []), ...m.locations.map((p) => `path:${p}`)]
+
+/** The names of the person's own projects whose recipes name any of `models`. */
+function projectsUsing(models: readonly LibraryModel[], uses: readonly ProjectModels[] = []): string[] {
+  const ids = new Set(models.flatMap(idsOf))
+  return uses.filter((p) => p.refs.some((r) => ids.has(r))).map((p) => p.name)
+}
+
+/** How many projects a confirm names before it counts the rest. */
+const NAMED_PROJECTS = 3
+
+/** 「海报」「封面」, or 「海报」「封面」「草稿」等 5 个项目 past three. */
+const projectList = (names: readonly string[]) =>
+  names
+    .slice(0, NAMED_PROJECTS)
+    .map((n) => `「${n}」`)
+    .join('') + (names.length > NAMED_PROJECTS ? `等 ${names.length} 个项目` : '')
 
 /** The cards' and the list's rows: each one's height with the gap under it, and a card's narrowest width. */
 const GRID = { row: 276, min: 232, gap: 16 }
@@ -261,12 +285,14 @@ export function draggedOf(m: LibraryModel, info: BackendInfo): DraggedModel | nu
  * The model's chips: what kind it is, a licence that keeps it from commercial use, its family and what it can make. The
  * licence comes before the chips a card may have too many of to show.
  */
-function Chips({ model: m, families }: { model: LibraryModel; families: Names['families'] }) {
+function Chips({ model: m, names: { families, uses } }: { model: LibraryModel; names: Pick<Names, 'families' | 'uses'> }) {
   const licence = m.entry?.card.licence
+  const used = projectsUsing([m], uses).length
   return (
     <span className="model-chips">
       {m.kind !== 'model' && <Chip tone={m.kind === 'video' ? 'video' : 'neutral'}>{KINDS[m.kind]}</Chip>}
       {licence && NON_COMMERCIAL.test(licence) && <Chip tone="danger">非商用许可</Chip>}
+      {used > 0 && <Chip tone="accent">用于 {used} 个项目</Chip>}
       {m.architecture && <Chip>{families.get(m.architecture) ?? m.architecture}</Chip>}
       {m.capabilities.flatMap((c) => {
         const name = capabilityName(c)
@@ -402,7 +428,7 @@ function Fill({ model }: { model: LibraryModel }) {
   if (!part) return null
   const offer = part.offers[0]
   if (!offer) return <Chip tone="warn">缺 {PARTS[part.kind]}</Chip>
-  // A member's download of what the server's engine offers is theirs to ask for, as a model found in 发现 is.
+  // A member's download of what the server's engine offers is theirs to ask for, as a model found in 获取模型 is.
   const fill = () => void (manages ? act.library.download(offer.item, offer.backend) : act.library.request(offer.item, offer.backend, asks))
   return (
     <button type="button" className="model-fill" {...(!manages && asks && { 'data-tip': ASKED, 'aria-description': ASKED })} onClick={fill}>
@@ -478,7 +504,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
             <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
           </div>
           <Progress model={model} />
-          <Chips model={model} families={names.families} />
+          <Chips model={model} names={names} />
           <span className="model-runs">
             {fill && <Fill model={model} />}
             {!(fill && fetchable(model)) && (
@@ -511,7 +537,7 @@ export function ModelLine({ model, names, selected, onSelect, onDragStart, onEng
       <span className="model-name" data-tip={model.name} aria-description={model.name}>
         {model.name}
       </span>
-      <Chips model={model} families={names.families} />
+      <Chips model={model} names={names} />
       <span className="model-runs">
         {filling(model, standing) ? (
           <Fill model={model} />
@@ -628,14 +654,6 @@ function useWindowRows(ref: RefObject<HTMLDivElement | null>, layout: Layout, ce
 
 type Result = { page: ModelsPage; offset: number } | { error: string } | null
 
-/**
- * Brings `el` to the top of the window, under the place's heading (its `scroll-margin`). 可下载 starts at a mark of no
- * height, which the middle of the window would leave at its foot, with the models under it out of sight.
- */
-const toTop = (el: HTMLElement | null) => {
-  el?.scrollIntoView({ block: 'start' })
-}
-
 /** The families' names by id: the text encoders the library itself names, and the families the plugins turned on contribute. */
 export const familyNames = (entries: readonly Contribution[]): Names['families'] =>
   new Map([
@@ -643,8 +661,20 @@ export const familyNames = (entries: readonly Contribution[]): Names['families']
     ...entries.flatMap((e) => (e.kind === 'modelFamilies' && e.enabled ? [[e.id, e.data.name] as const] : [])),
   ])
 
-/** The names of the backends and of the families, the remote machines while they are on, the backends and the envs. */
+/**
+ * The names of the backends and of the families, the remote machines while they are on, the backends and the envs, and
+ * the person's projects with the models they use, asked again whenever the library changes.
+ */
 function useNames(store: Store): Names {
+  const library = useStore(store, (s) => s.models)
+  const [uses, setUses] = useState<readonly ProjectModels[]>()
+  useEffect(() => {
+    let current = true
+    api.projectModels().then((answer) => current && setUses(answer), act.failed)
+    return () => {
+      current = false
+    }
+  }, [library])
   const backends = useStore(store, (s) => s.backend.backends)
   const envs = useStore(store, (s) => s.envs)
   const { entries } = useStore(store, (s) => s.contributions)
@@ -661,19 +691,38 @@ function useNames(store: Store): Names {
       info: { backends },
       envs,
       server,
+      ...(uses && { uses }),
     }),
-    [backends, envs, entries, machines, server],
+    [backends, envs, entries, machines, server, uses],
+  )
+}
+
+/** What the page may do with the library: change it (`Manages`), and on a member's page whether a download asks (`Asks`). */
+function Rights({ store, children }: { store: Store; children: ReactNode }) {
+  return (
+    <Manages.Provider value={useStore(store, (s) => holds(s, 'admin'))}>
+      <Asks.Provider value={useStore(store, (s) => s.serverState?.view?.anyone !== true)}>{children}</Asks.Provider>
+    </Manages.Provider>
   )
 }
 
 /** The 模型 tab, whose controls that change the library a page that may not change it shows greyed (`Manages`). */
 export function Models({ store }: { store: Store }) {
   return (
-    <Manages.Provider value={useStore(store, (s) => holds(s, 'admin'))}>
-      <Asks.Provider value={useStore(store, (s) => s.serverState?.view?.anyone !== true)}>
-        <ModelsTab store={store} />
-      </Asks.Provider>
-    </Manages.Provider>
+    <Rights store={store}>
+      <ModelsTab store={store} />
+    </Rights>
+  )
+}
+
+/** 可下载, at the top of 获取模型, which 浏览推荐模型 and 下载推荐模型 lead to (`OFFERED`). */
+export function OfferedModels({ store }: { store: Store }) {
+  return (
+    <Rights store={store}>
+      <div className="models-offered" data-setting={OFFERED.setting}>
+        <Offered store={store} />
+      </div>
+    </Rights>
   )
 }
 
@@ -697,7 +746,6 @@ function ModelsTab({ store }: { store: Store }) {
   const [result, setResult] = useState<Result>(null)
   const layout = view === 'grid' ? GRID : LIST
   const listRef = useRef<HTMLDivElement>(null)
-  const offeredRef = useRef<HTMLDivElement>(null)
   const unrecognisedRef = useRef<HTMLElement>(null)
   const total = result && 'page' in result ? result.page.total : 0
   const filtered = text.trim() !== '' || Object.keys(facets).length > 0
@@ -804,16 +852,6 @@ function ModelsTab({ store }: { store: Store }) {
     }
   }
 
-  // A place asked for at 可下载 brings it into view as it opens, before the library's first page has given the grid its
-  // height; so it is brought there again once the page is in, and not after, as the person may have scrolled. A page
-  // still sliding in is left to the place, which moves on to 可下载 once it has landed (places/Stage.tsx).
-  const loaded = result !== null
-  useLayoutEffect(() => {
-    const asked = store.state.place
-    const sliding = offeredRef.current?.closest('.place-pages.sliding')
-    if (loaded && !sliding && asked.place === OFFERED.place && asked.setting === OFFERED.setting) toTop(offeredRef.current)
-  }, [loaded, store])
-
   const page = result && 'page' in result ? result : null
   const shownRows = Math.ceil(cells / rows.columns)
   const first = rows.first * rows.columns
@@ -917,7 +955,7 @@ function ModelsTab({ store }: { store: Store }) {
               </button>
             </p>
           )}
-          {empty && <EmptyLibrary store={store} onOffered={() => toTop(offeredRef.current)} />}
+          {empty && <EmptyLibrary store={store} onOffered={() => store.set({ place: OFFERED })} />}
           {manages && !empty && <EngineForImported store={store} />}
           {page && total === 0 && filtered && (
             <p className="models-note">
@@ -951,6 +989,7 @@ function ModelsTab({ store }: { store: Store }) {
               store={store}
               models={[...selected.values()]}
               machines={[...names.machines.values()]}
+              uses={names.uses}
               onChanged={() => setTries((t) => t + 1)}
               onClear={() => setSelected(new Map())}
             />
@@ -968,10 +1007,6 @@ function ModelsTab({ store }: { store: Store }) {
           )}
           {manages && <Folders store={store} disk={page?.page.disk.folders} withFound={!empty} />}
           {manages && <Held store={store} />}
-          {/* The recommended models, which 浏览推荐模型 brings to the top of the window. */}
-          <div ref={offeredRef} className="models-offered" data-setting={OFFERED.setting}>
-            <Offered store={store} />
-          </div>
         </div>
       </div>
     </div>
@@ -1036,8 +1071,8 @@ const offeredItems = (b: BackendInfo['backends'][number], models: BackendInfo['m
   runsThere(b) ? (b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node' && !heldBy(b, models, i)) ?? []) : []
 
 /**
- * An empty library, and the ways in: the models the backends recommend, further down the page; a folder of models
- * imported where it is; and each other tool's models folder found on this machine, shared where it is.
+ * An empty library, and the ways in: the models the backends recommend, in 获取模型; a folder of models imported where
+ * it is; and each other tool's models folder found on this machine, shared where it is.
  */
 function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void }) {
   const found = useStore(store, (s) => s.models.found)
@@ -1046,7 +1081,7 @@ function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void })
   const manages = useContext(Manages)
   if (!manages)
     return (
-      <Empty title="服务器上还没有模型" text="在「发现」中找到模型后请求下载，所有者批准后加入模型库。">
+      <Empty title="服务器上还没有模型" text="在「获取模型」中找到模型后请求下载，所有者批准后加入模型库。">
         <OwnerOnly look="pill">导入文件夹</OwnerOnly>
       </Empty>
     )
@@ -1135,12 +1170,14 @@ function SelectionBar({
   store,
   models,
   machines,
+  uses,
   onChanged,
   onClear,
 }: {
   store: Store
   models: LibraryModel[]
   machines: MachineInfo[]
+  uses: Names['uses']
   onChanged(): void
   onClear(): void
 }) {
@@ -1154,6 +1191,7 @@ function SelectionBar({
   const files = models.filter((m) => m.source !== 'cloud')
   const local = files.map((m) => m.id)
   const cloud = models.length - files.length
+  const using = projectsUsing(files, uses)
   const own = folders.find((f) => f.own)?.path
   // Deleting a model the app downloaded deletes its files anyway: the switch would change nothing.
   const downloaded = own !== undefined && files.every((m) => m.locations.every((p) => within(p, own)))
@@ -1182,6 +1220,7 @@ function SelectionBar({
                 ? `删除选中的 ${local.length} 个模型？文件会被删除。`
                 : `删除选中的 ${local.length} 个模型？应用下载的文件会被删除，其他文件夹中的只从模型库移除。`}
               {cloud > 0 && `选中的 ${cloud} 个云端模型不受影响。`}
+              {using.length > 0 && `${projectList(using)}仍在使用，删除后其中的图会缺少模型。`}
             </span>
             {!downloaded && (
               <label className="models-switch">
@@ -1765,7 +1804,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
           </span>
         )
       })}
-      <Chips model={model} families={families} />
+      <Chips model={model} names={{ families }} />
       <NewPicture store={store} model={model} standing={standing} />
     </div>
   )
@@ -1812,7 +1851,7 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
           </li>
         ))}
       </ul>
-      <Chips model={model} families={families} />
+      <Chips model={model} names={{ families }} />
       {model.entry && <ModelSiteInfo model={model.entry} update={updates?.[model.id]} />}
       <span className="models-about-actions">
         <NewPicture store={store} model={model} standing={standing} />

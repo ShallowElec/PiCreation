@@ -57,6 +57,12 @@ export function projectRoutes({
       await persons.patch(account, { projects: folder })
       return folder
     },
+    relocateProjects: async (dirs, folder, ctx) =>
+      projects.relocate(
+        await Promise.all(dirs.map((dir) => jailed(ctx.principal, dir))),
+        await jailed(ctx.principal, folder),
+        accountOf(ctx.principal),
+      ),
     listProjects: (ctx) => projects.list(accountOf(ctx.principal)),
     trashProject: async (dir, ctx) => projects.trash(await jailed(ctx.principal, dir), accountOf(ctx.principal)),
     restoreProject: (batch, ctx) => projects.restore(batch, accountOf(ctx.principal)),

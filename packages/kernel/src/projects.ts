@@ -3,15 +3,17 @@
  * its miniature, and the trash a project in the projects folder goes to before it is gone for good.
  */
 import { createHash } from 'node:crypto'
-import { lstat, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
+import { cp, lstat, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import type { ProjectDocument } from '@picreation/core'
 import { OWNER } from './auth'
+import { refsOf } from './bundle'
 import { migrate, type RawProject } from './formats'
 import { refuseInUse } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
 import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile } from './project'
-import type { ProjectSummary } from './shared/api'
+import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
 import { TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
 import { miniatureOf } from './shared/miniature'
@@ -127,6 +129,8 @@ export class Projects {
   #listed = new Map<string, string>()
   /** Where a trashed project stood among the recent ones, by batch, so bringing it back puts it there again. */
   #trashedAt = new Map<string, number>()
+  /** By folder: project.json's mtime when the ids its recipes name models by were read, and those ids. */
+  #refs = new Map<string, { mtime: number; refs: string[] }>()
 
   constructor(options: ProjectsOptions) {
     this.#o = options
@@ -265,6 +269,89 @@ export class Projects {
       ? (await gateway.ask('list', { account })).map((p) => p.dir)
       : [...this.#recent(account), ...(await this.#inFolder())]
     return [...new Set([...(open === null ? [] : [open]), ...listed])]
+  }
+
+  /**
+   * The person's own projects, each with the ids its recipes name models, LoRAs and VAEs by (`refsOf`): the open project
+   * as it stands, `open`, the others as last saved, each read again only once its project.json changed. A project shared
+   * with the person is someone else's; one this app cannot read is skipped with a warning.
+   */
+  async models(account: string, open: ProjectDocument): Promise<ProjectModels[]> {
+    const own = (await this.list(account)).filter((p) => p.owner === undefined && !p.missing && p.problem === undefined)
+    const read = new Map<string, { mtime: number; refs: string[] }>()
+    const named = await Promise.all(
+      own.map(async ({ dir, name, open: isOpen, modified }): Promise<ProjectModels | null> => {
+        if (isOpen) return { name, refs: refsOf(open).map((r) => r.ref) }
+        const kept = this.#refs.get(dir)
+        try {
+          const refs =
+            kept?.mtime === modified
+              ? kept.refs
+              : refsOf(parseProjectFile(JSON.parse(await readProjectFile(dir)) as RawProject).document).map((r) => r.ref)
+          read.set(dir, { mtime: modified, refs })
+          return { name, refs }
+        } catch (error) {
+          this.#o.warn(`could not read ${dir} for the models it uses: ${messageOf(error)}`)
+          return null
+        }
+      }),
+    )
+    this.#refs = read
+    return named.filter((p) => p !== null)
+  }
+
+  /**
+   * Moves the projects in `dirs` into `into`, each under its own folder name or one free there, and answers where each
+   * went; the person's recent projects follow them. The open project, one another kernel has open and one already there
+   * stay where they are and are left out of the answer. Across disks a folder is copied and then deleted. Not on a
+   * server, whose gateway knows each person's projects by their folders.
+   */
+  async relocate(dirs: readonly string[], into: string, account: string): Promise<MovedProject[]> {
+    if (this.#o.gateway) throw new KernelError('unavailable', '服务器上的项目不能一起移动')
+    const folder = resolve(into)
+    const moved: MovedProject[] = []
+    try {
+      for (const dir of dirs) {
+        const from = resolve(dir)
+        if (this.isOpen(from) || dirname(from) === folder) continue
+        await holdsProject(from)
+        const held = await refuseInUse(from).then(
+          () => false,
+          (error: unknown) => {
+            if (error instanceof KernelError && error.code === 'refused') return true
+            throw error
+          },
+        )
+        if (held) continue
+        await mkdir(folder, { recursive: true })
+        const to = join(folder, await this.#o.workspace.freeName(basename(from), folder))
+        await rename(from, to).catch(async (error: unknown) => {
+          // Another disk: rename cannot move across one, so the folder is copied, its files' times kept, then deleted.
+          // A copy that fails partway is taken away again, leaving the project whole where it was.
+          if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+          await cp(from, to, { recursive: true, preserveTimestamps: true, errorOnExist: true, force: false }).catch(
+            async (copying: unknown) => {
+              await rm(to, { recursive: true, force: true })
+              throw copying
+            },
+          )
+          await rm(from, { recursive: true, force: true })
+        })
+        moved.push({ from, to })
+      }
+    } finally {
+      // What did move is found where it went, though a later one failed.
+      if (moved.length > 0) {
+        const to = new Map(moved.map((m) => [m.from, m.to]))
+        const { lastProject } = this.#o.persons.get(account)
+        const last = lastProject === undefined ? undefined : to.get(lastProject)
+        await this.#o.persons.patch(account, {
+          recentProjects: this.#recent(account).map((d) => to.get(d) ?? d),
+          ...(last ? { lastProject: last } : {}),
+        })
+      }
+    }
+    return moved
   }
 
   /** The project folders in the projects folder. */

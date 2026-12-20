@@ -1,7 +1,8 @@
 /**
- * 发现, the 模型库's tab of the model sites the plugins turned on: the sites and the field a model page's address is
- * pasted into (SiteFinder), pairing the browser extension, then one group per site: opening it, the API token the
- * kernel signs in to it with, and signing out of it, in the kernel and in the desktop app's window for it.
+ * 获取模型, the 模型库's tab for getting models: the models the engines recommend (可下载), then the model sites the
+ * plugins turned on: the sites and the field a model page's address is pasted into (SiteFinder), pairing the browser
+ * extension, then one group per site: opening it, the API token the kernel signs in to it with, and signing out of it,
+ * in the kernel and in the desktop app's window for it.
  */
 import { useState } from 'react'
 import type { CredentialInfo } from '@picreation/kernel/shared/api'
@@ -13,6 +14,7 @@ import { useSiteRules } from '../../registry'
 import { shell } from '../../shell'
 import { holds, useStore, type Store } from '../../store'
 import { Empty } from '../../ui/labels'
+import { OfferedModels } from './Models'
 import { CredentialRow } from './pluginFields'
 import { Group, Row } from './primitives'
 import { ExtensionPairing, OpenSite, ServerExtensionPairing, SiteFinder, useAsked } from './SiteFinder'
@@ -75,6 +77,15 @@ export function SiteLogin({ site, token }: { site: SiteShellRule; token: Credent
 }
 
 export function SitesSection({ store }: { store: Store }) {
+  return (
+    <>
+      <OfferedModels store={store} />
+      <Sites store={store} />
+    </>
+  )
+}
+
+function Sites({ store }: { store: Store }) {
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const page = useStore(store, (s) => s.place.page)
   const onServer = useStore(store, (s) => s.server !== undefined)

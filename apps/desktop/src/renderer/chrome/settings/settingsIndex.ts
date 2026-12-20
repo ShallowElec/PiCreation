@@ -117,9 +117,15 @@ export const SETTINGS = {
   },
   projects: {
     section: 'general',
-    label: '新项目位置',
-    note: '更改后，已有项目保留在原位置。',
-    synonyms: ['文件夹', '存储', '路径', '保存位置'],
+    label: '项目位置',
+    note: '新项目放在这里，更改后可以把已有项目移过来。',
+    synonyms: ['数据', '数据位置', '文件夹', '存储', '路径', '保存位置', '磁盘'],
+  },
+  modelsFolder: {
+    section: 'general',
+    label: '模型位置',
+    note: '应用下载的模型放在这里，已下载的留在原处。',
+    synonyms: ['数据', '数据位置', '文件夹', '存储', '下载', '路径', '磁盘'],
   },
   wheel: {
     section: 'canvas',

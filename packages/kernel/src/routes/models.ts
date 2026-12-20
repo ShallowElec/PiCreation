@@ -82,6 +82,8 @@ export function modelsRoutes({
   envs,
   dataDir,
   persons,
+  projects,
+  current,
 }: KernelParts): Handlers<typeof modelsCalls> {
   const listed = () =>
     libraryModels({
@@ -109,6 +111,7 @@ export function modelsRoutes({
       const account = accountOf(ctx.principal)
       return queryModels(models(account), query, library.state().folders, backends.info(account), envs.list())
     },
+    projectModels: (ctx) => projects.models(accountOf(ctx.principal), current().bus.document),
     importModels: async (paths, ctx) => library.import(await Promise.all(paths.map((path) => jailed(ctx.principal, path)))),
     forgetModels: (path) => library.forget(path),
     removeModels: (ids, options) => library.remove(ids, options?.files === true),

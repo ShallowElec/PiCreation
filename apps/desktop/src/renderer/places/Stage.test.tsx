@@ -53,7 +53,7 @@ vi.mock('@picreation/starry', async (actual) => ({
   },
 }))
 
-it('showing the 模型库’s 发现 keeps it as the tab to open at, saved once', async () => {
+it('showing the 模型库’s 获取模型 keeps it as the tab to open at, saved once', async () => {
   vi.spyOn(api, 'siteRules').mockResolvedValue([])
   const save = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
   const store = new Store(
@@ -77,7 +77,7 @@ it('showing the 模型库’s 发现 keeps it as the tab to open at, saved once'
     </Stage>,
   )
   await page.settle()
-  await page.click('发现')
+  await page.click('获取模型')
   expect(save.mock.calls).toEqual([[expect.objectContaining({ modelsTab: 'sites' })]])
 })
 
@@ -209,6 +209,7 @@ it.each([
       contributions: { entries: [] },
       app: { version: '1.0.0', projects: '/srv/picreation/people/a/projects' },
       project: { dir: '/srv/picreation/people/a/projects/未命名项目' },
+      models: { models: [], folders: [], found: [] },
       preferences: defaultPreferences('1.0.0'),
       settings: defaultSettings([]),
       downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },

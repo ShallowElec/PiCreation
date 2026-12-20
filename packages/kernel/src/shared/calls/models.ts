@@ -1,5 +1,6 @@
 /** Calls on the app's model library. */
 import { z } from 'zod'
+import type { ProjectModels } from '../api'
 import { cardSchema, modelQuerySchema, modelTypeSchema, type ModelsPage } from '../models'
 import { absolutePath, call, type CallTable } from '../rpc'
 
@@ -9,6 +10,11 @@ const ids = z.array(z.string()).min(1)
 export const modelsCalls = {
   /** Searches the 模型库 whole: the page of models asked for, with the count of every facet value and the disk use. */
   queryModels: call('view', modelQuerySchema).returns<ModelsPage>(),
+  /**
+   * The person's own projects, each with the ids its recipes name models, LoRAs and VAEs by, so a model can say which
+   * projects use it; on a server, the projects shared with the person are left out.
+   */
+  projectModels: call('own').returns<ProjectModels[]>(),
   /** Uses model files or folders where they are, never copying them. */
   importModels: call('admin', z.array(modelPath)).returns(),
   /** Stops using an imported folder or file; nothing is deleted. */
