@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { launch, makePicture, node, test } from './app'
+import { draftAt, launch, makePicture, node, test } from './app'
 
 test('a piece of the canvas that fails while drawing goes away alone, leaving a mark that opens the log, and the pictures stay', async () => {
   const app = await launch()
@@ -46,7 +46,7 @@ test('a layer of the world that fails leaves its mark on screen, where moving th
       }
     })
     const [w = 0, h = 0] = await window.evaluate(() => [innerWidth, innerHeight])
-    await window.mouse.dblclick(w / 2, h / 2)
+    await draftAt(window, [0.5, 0.5])
     const mark = window.locator('.mount-failed[data-mount="canvas.world.bars"]')
     await expect(mark).toHaveAttribute('data-tip', /the bar cannot take the keys/)
     const before = await mark.boundingBox()

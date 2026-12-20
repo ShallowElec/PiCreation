@@ -7,6 +7,7 @@ import {
   MEDIA_ID,
   nameFromPrompt,
   OUT,
+  PROMPT,
   readImage,
   replacedLine,
   RESULTS_REMOVED,
@@ -14,7 +15,7 @@ import {
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
+import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
@@ -163,7 +164,7 @@ export const createdId = (outcome: Outcome | Declined): string | null => {
 
 /**
  * Connects picture or text `from` to picture `to` at `role`, or says why it cannot. A socket that takes one line and has
- * one gets the new line in its place, in the same undo step.
+ * one gets the new line in its place, in the same undo step. A text's words go after the picture's own prompt.
  */
 export async function connect(store: Store, from: string, to: string, role: Socket): Promise<void> {
   const { doc, backend } = store.state
@@ -172,12 +173,15 @@ export async function connect(store: Store, from: string, to: string, role: Sock
     toast(blocker)
     return
   }
-  const out = readText(doc.nodes[from]) ? TEXT_OUT : OUT
   const replace = replacedLine(doc, to, role)?.id
-  await sendSeen(store, 'edge.connect', { from: { node: from, port: out }, to: { node: to, port: role }, ...(replace && { replace }) })
+  if (role === PROMPT) await sendSeen(store, 'edge.connectText', { from, to, mode: NEW_TEXT_MODE, ...(replace && { replace }) })
+  else await sendSeen(store, 'edge.connect', { from: { node: from, port: OUT }, to: { node: to, port: role }, ...(replace && { replace }) })
 }
 
 export const disconnect = (store: Store, edge: string) => sendSeen(store, 'edge.disconnect', { id: edge })
+
+/** Has the words of the text feeding picture `id` go before, after or in place of its own prompt. */
+export const joinText = (id: string, mode: TextMode) => send('node.setParams', { id, params: { textMode: mode } })
 
 /** Likes (or unlikes) the current result of each of these pictures, as one undo step. */
 export async function like(store: Store, ids: string[], liked: boolean): Promise<void> {

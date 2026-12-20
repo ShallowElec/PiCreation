@@ -4,7 +4,7 @@ import { defaultRecipe, IMAGE, RESULTS_REMOVED, type ImageParams } from '@picrea
 import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
 import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
-import { textBox } from '@picreation/kernel/shared/text'
+import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
@@ -145,6 +145,17 @@ it('connects a picture into a taken port that takes one line in place of the lin
       command: 'edge.connect',
       args: { from: { node: 'b', port: 'image' }, to: { node: 'c', port: 'init' }, replace: 'e' },
     }),
+  )
+})
+
+it('connects a text into a picture’s prompt with its words going after the picture’s own', async () => {
+  const words = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } }
+  const session = { document: { nodes: { t: words, c: { ...picture('a cat'), id: 'c' } }, edges: {} }, rev: 1, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'f' }, rev: 2 })
+  await connect(store, 't', 'c', 'prompt')
+  expect(execute).toHaveBeenCalledWith(
+    expect.objectContaining({ command: 'edge.connectText', args: { from: 't', to: 'c', mode: 'after' } }),
   )
 })
 

@@ -16,7 +16,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const FIELD = '搜索图片和文本'
+const FIELD = '搜索画布'
 
 const text = (id: string, words: string) => ({ id, type: TEXT, position: { x: 0, y: 0 }, params: { name: id, text: words } })
 

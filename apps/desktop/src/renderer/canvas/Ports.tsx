@@ -16,13 +16,13 @@ import type { CardTiers } from './lod'
 import type { View } from './view'
 import { inputPort, portName, readInputs, type Wires } from './wires'
 
-/** What a port is called, that a reference takes several, and that a text there gives the description. */
+/** What a port is called, that a reference takes several, and that a snippet there joins the picture's prompt. */
 function PortTitle({ role }: { role: Socket }) {
   return (
     <>
       {portName[role]}
       {role === 'reference' && <small>可接多张</small>}
-      {role === PROMPT && <small>作为提示词</small>}
+      {role === PROMPT && <small>加进提示词</small>}
     </>
   )
 }
@@ -236,7 +236,7 @@ export function PortPopover({
               {add && (
                 <button className="port-pop-action" onClick={add}>
                   <Plus />
-                  {role === PROMPT ? '新建文本' : '添加'}
+                  {role === PROMPT ? '新建提示词片段' : '添加'}
                 </button>
               )}
               {/* Greyed rather than gone, so it says why there is nothing to pick; aria-disabled keeps its tip in reach. */}
@@ -266,7 +266,7 @@ export function PickBanner({ role, cancel }: { role: Socket; cancel(): void }) {
     <div className="pick-banner" role="status" style={{ '--hue': roleHue[role] } as CSSProperties}>
       <Crosshair />
       <span>
-        点选{role === PROMPT ? '一段文本' : '一张图'}连到「{portName[role]}」
+        点选{role === PROMPT ? '一个提示词片段' : '一张图'}连到「{portName[role]}」
       </span>
       <button className="pick-banner-cancel" onClick={cancel}>
         取消

@@ -101,9 +101,7 @@ test('interpolating a video doubles its frame rate', async () => {
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    const size = await window.evaluate(() => [innerWidth, innerHeight])
-    await window.mouse.dblclick((size[0] ?? 0) * 0.5, (size[1] ?? 0) * 0.4)
+    await draftAt(window, [0.5, 0.4])
     const draft = window.locator('.draft-card')
     await draft.locator(`[data-tip="${MORE}"]`).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
@@ -190,8 +188,7 @@ test('weighs a video made with a second priced model against the budget as a who
   try {
     const window = await app.firstWindow()
     await setBudget(window, '1.5')
-    const size = await window.evaluate(() => [innerWidth, innerHeight])
-    await window.mouse.dblclick((size[0] ?? 0) * 0.3, (size[1] ?? 0) * 0.15)
+    await draftAt(window, [0.3, 0.15])
     const draft = window.locator('.draft-card')
     await draft.locator(`[data-tip="${MORE}"]`).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()

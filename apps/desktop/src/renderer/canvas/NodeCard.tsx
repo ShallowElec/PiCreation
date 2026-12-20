@@ -17,6 +17,7 @@ import {
   shownResult,
   stepChain,
   stillOf,
+  storedTextMode,
   takes,
   type Freshness,
   type ImageParams,
@@ -26,11 +27,23 @@ import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { staleSteps, type Link } from '@picreation/kernel/shared/steps'
-import { readText, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
+import { NOTE, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
-import { CancelButton, Close, Film, Generate, Heart, Pencil, Picture, Plugin, Settings, Text as TextGlyph } from '../icons'
+import {
+  CancelButton,
+  Close,
+  Film,
+  Generate,
+  Heart,
+  Note as NoteGlyph,
+  Pencil,
+  Picture,
+  Plugin,
+  Settings,
+  Text as TextGlyph,
+} from '../icons'
 import { hueOf } from '../chrome/TopClusters'
 import { RenameField } from '../chrome/ViewMenu'
 import { StartProgress } from '../firstRun/start'
@@ -53,7 +66,7 @@ import {
   OVER_STYLE,
   PanelButton,
   PromptField,
-  PromptFrom,
+  PromptWith,
   ResultsStrip,
   startsFrom,
   stripFits,
@@ -100,7 +113,7 @@ import { InputPorts } from './Ports'
 import { runLook } from './runLook'
 import { blockerWords, type RunStep } from './stepState'
 import { useRunStep } from './hooks/useCheck'
-import { DRAFT } from './hooks/useDraft'
+import { DRAFT, ownWordsShown } from './hooks/useDraft'
 import type { Pulse } from './view'
 import { readInputs } from './wires'
 
@@ -500,7 +513,7 @@ function PictureCardView(props: CardProps) {
     const blocked = p?.recipe ? runBlocker(backend, p.recipe.model) : null
     return blocked && (blocked.fix === 'wait' || blocked.fix === 'swap') ? blocked : null
   }, [backend, p])
-  // A text that gives the picture its description shows in place of its own, which stays under it.
+  // A text that feeds its prompt shows by its own, before or after it, or in its place.
   const from = readInputs(wired).get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
   const [justMade, seen] = useJustMade(p, run, selected)
@@ -548,8 +561,15 @@ function PictureCardView(props: CardProps) {
   const unfitInRow = controls && solo && mayRun && !lacks && !runBlocker(backend, p.recipe?.model ?? '')
   // Held back is said by the one selected's run button, which comes first in `recipeStop`'s order.
   const heldInRow = controls && solo && mayRun
-  const prompt = <Prompt p={p} />
   const go = () => runOrFix(store, id, actions, { choose: () => choosing[1](true), lacking: () => needing[1](true) })
+  const own =
+    controls && solo && recipe ? (
+      <fieldset disabled={!mayEdit}>
+        <PromptField store={store} id={id} recipe={recipe} line {...(mayRun ? { run: go } : {})} />
+      </fieldset>
+    ) : (
+      <Prompt p={p} fed={!!fromText} />
+    )
   // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
   // the edit steps is retried by running the steps alone, never by making the picture again, which the run button does;
   // an imported picture has no recipe to make it again from.
@@ -654,16 +674,19 @@ function PictureCardView(props: CardProps) {
             <div className="card2d-body">
               <div className="card2d-line">
                 {from && fromText && recipe ? (
-                  <PromptFrom store={store} from={fromText} {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})} />
+                  <PromptWith
+                    store={store}
+                    from={fromText}
+                    mode={storedTextMode(node)}
+                    prompt={recipe.prompt}
+                    own={own}
+                    {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})}
+                  />
                 ) : !prompted(backend, p) ? (
                   // The line keeps its room, which the card's size counts (CARD_CHROME), and a run's buttons at its end.
                   <span />
-                ) : controls && solo && recipe ? (
-                  <fieldset disabled={!mayEdit}>
-                    <PromptField store={store} id={id} recipe={recipe} line {...(mayRun ? { run: go } : {})} />
-                  </fieldset>
                 ) : (
-                  prompt
+                  own
                 )}
                 {busy && mayRun && <BusyRun store={store} id={id} run={run} actions={actions} />}
               </div>
@@ -831,11 +854,14 @@ function StaleSteps({ store, id, p, stale, compact }: { store: Store; id: string
  */
 const prompted = (backend: Offering, p: ImageParams): boolean => !p.recipe || takes(backend, p.recipe).prompt
 
-/** The prompt, one line; an imported picture, which has none, says its size instead. */
-function Prompt({ p }: { p: ImageParams }) {
+/**
+ * The prompt, one line; an imported picture, which has none, says its size instead. One a text feeds says nothing of a
+ * blank prompt, the text's words beside it being what it is made from.
+ */
+function Prompt({ p, fed }: { p: ImageParams; fed: boolean }) {
   const result = p.results[p.current]
-  if (p.recipe)
-    return <span className={`card2d-prompt${p.recipe.prompt.trim() ? '' : ' none'}`}>{p.recipe.prompt.trim() || '无提示词'}</span>
+  const words = p.recipe?.prompt.trim()
+  if (p.recipe) return words || !fed ? <span className={`card2d-prompt${words ? '' : ' none'}`}>{words || '无提示词'}</span> : null
   return result && <span className="card2d-tag">{`${result.width} × ${result.height}`}</span>
 }
 
@@ -890,7 +916,7 @@ export function DraftCard({
     given.current = model
     change((d) => ({ ...d, recipe: fitChange(d.recipe, { model, tier }, store.state.backend) }))
   }, [refill, store, change])
-  // A text the draft was drawn from gives it its description, as a picture's 文本 port does once it is made.
+  // A text the draft was drawn from joins its words to the draft's own, as on the picture it becomes.
   const fromText = draft.inputs.find((i) => i.role === PROMPT)?.from
   const pictures = draft.inputs.flatMap(({ from, role }) => (role === PROMPT ? [] : [{ from, role }]))
   const roles = pictures.map((i) => i.role)
@@ -931,6 +957,17 @@ export function DraftCard({
   const video = recipe.output === 'video'
   const model = backend.models.find((m) => m.id === recipe.model)
   const setPrompt = (prompt: string) => edit.set({ prompt })
+  const field = (
+    <Text
+      className="card2d-field"
+      value={recipe.prompt}
+      placeholder="描述你想要的画面，回车生成"
+      autoFocus
+      onCommit={setPrompt}
+      onSubmit={go}
+      onEscape={leave}
+    />
+  )
   const comparing = others.length > 0 ? `对比 ${others.length}` : undefined
   // A run refused for a model picked in 对比 flashes ⚙, which holds 对比, and its menu marks the model.
   const refused = useRefusedPick(store, DRAFT, others)
@@ -1055,26 +1092,19 @@ export function DraftCard({
           <div className="card2d-body">
             <div className="card2d-line">
               {fromText ? (
-                <PromptFrom
+                <PromptWith
                   store={store}
                   from={fromText}
-                  unlink={() => change((d) => ({ ...d, inputs: d.inputs.filter((i) => i.role !== PROMPT) }))}
+                  mode={act.draftTextMode(draft)}
+                  prompt={recipe.prompt}
+                  own={field}
+                  unlink={() => change(({ textMode: _kept, ...d }) => ({ ...d, inputs: d.inputs.filter((i) => i.role !== PROMPT) }))}
                 />
               ) : (
-                taken.prompt && (
-                  <Text
-                    className="card2d-field"
-                    value={recipe.prompt}
-                    placeholder="描述你想要的画面，回车生成"
-                    autoFocus
-                    onCommit={setPrompt}
-                    onSubmit={go}
-                    onEscape={leave}
-                  />
-                )
+                taken.prompt && field
               )}
             </div>
-            {(fromText !== undefined || taken.prompt) && (
+            {(fromText !== undefined || taken.prompt) && ownWordsShown(store, draft) && (
               <Triggers
                 words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
                 prompt={recipe.prompt}
@@ -1136,7 +1166,8 @@ const COMPACT_WORDS = 2
 
 /**
  * The card of a text: its words, to write in while it is selected, and the port its line leaves by for the 文本 port of
- * each picture that takes them as its description. `feeds` says some picture does.
+ * each picture that adds them to its prompt. `feeds` says some picture does. A note's card is the same but for the port:
+ * its words feed nothing.
  */
 export const TextCard = memo(function TextCard({
   store,
@@ -1170,7 +1201,9 @@ export const TextCard = memo(function TextCard({
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const text = useMemo(() => readText(node), [node])
+  const text = useMemo(() => readWords(node), [node])
+  const note = node?.type === NOTE
+  const Glyph = note ? NoteGlyph : TextGlyph
   // Near enough to read its words, it is near enough to write them: a text added zoomed out takes what is typed next.
   const near = tier === 'full' || tier === 'compact'
   const writable = near && selected && mayEdit
@@ -1200,16 +1233,16 @@ export const TextCard = memo(function TextCard({
   // The whole lines the card holds at the size its words are drawn: its words, written or read, are boxed to them, so a
   // card twice as tall as its lines at `compact` never shows part of one as its field scrolls.
   const lines = Math.max(1, Math.floor((rect.h - TEXT_WORDS.inset) / (TEXT_WORDS.line * scale)))
-  const hint = '写一段提示词，连到图片的文本插口'
+  const hint = note ? '写下备注' : '写一段提示词，连到图片的文本插口'
   return (
     <div
-      className={`node card2d text${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}`}
+      className={`node card2d text${note ? ' note' : ''}${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}`}
       data-node={id}
       data-tier={tier}
       style={placed(rect, tier, seenBy)}
     >
       {near && (
-        <TitleRow icon={<TextGlyph />} name={text.name} rename={{ store, id }} titled={titled}>
+        <TitleRow icon={<Glyph />} name={text.name} rename={{ store, id }} titled={titled}>
           <SeenTag by={seenBy} />
         </TitleRow>
       )}
@@ -1217,7 +1250,7 @@ export const TextCard = memo(function TextCard({
         {/* Too far to read its words, it shows what it is, as a picture shows its thumbnail. */}
         {tier === 'block' && (
           <span className="card2d-kind" role="img" aria-label={text.name}>
-            <TextGlyph />
+            <Glyph />
           </span>
         )}
         {near && (
@@ -1255,7 +1288,7 @@ export const TextCard = memo(function TextCard({
           </div>
         )}
         {/* Too far to draw a line from, as a picture's card at that tier has no port either. */}
-        {near && (
+        {near && !note && (
           <span
             className={`card2d-out text${feeds ? ' fed' : ''}`}
             style={{ top: rect.h / 2 }}

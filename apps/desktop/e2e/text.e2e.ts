@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import { cameraOf, launch, makePicture, node, stillCamera, test, TWO_RUNS } from './app'
 
-test('a picture’s description made into a text gives a second picture its description, which a run then draws from', async () => {
+test('a prompt snippet made at one picture’s port adds its words after a second picture’s prompt, which a run then draws from', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -13,17 +13,21 @@ test('a picture’s description made into a text gives a second picture its desc
     const cabin = node(window, '海边的小屋')
     await expect(cabin).toBeVisible(TWO_RUNS)
     await lighthouse.locator('[data-port-in="prompt"]').click()
-    await window.getByRole('button', { name: '新建文本' }).click()
+    await window.getByRole('button', { name: '新建提示词片段' }).click()
     const text = window.locator('.card2d.text')
-    await expect(text).toContainText('雾中灯塔')
+    await expect(text.locator('.card2d-field')).toBeFocused()
+    await window.keyboard.type('水彩')
+    await expect(text.locator('.card2d-field')).toHaveValue('水彩')
+    await window.keyboard.press('Escape')
     await window.keyboard.press('Shift+Digit1')
     await text.locator('.card2d-out').hover()
     await window.mouse.down()
     await cabin.locator('[data-port-in="prompt"]').hover()
     await expect(cabin.locator('.port2d.target .port2d-tag')).toContainText('文本')
     await window.mouse.up()
-    // Its own description is no longer what it would be drawn from, so it is out of date until it runs from the text.
-    await expect(cabin.locator('.prompt-from')).toContainText('提示词来自「文本 1」')
+    // It keeps its own words, the snippet's going after them, so it is out of date until it runs with both.
+    await expect(cabin.locator('.prompt-with')).toContainText('海边的小屋')
+    await expect(cabin.locator('.prompt-snippet')).toContainText('提示词片段 1')
     await expect(cabin.locator('.card2d-tag.warn')).toHaveText('已改动')
     await cabin.locator('.card2d-media').click()
     await cabin.locator('.card2d-run').click()
@@ -33,15 +37,16 @@ test('a picture’s description made into a text gives a second picture its desc
   }
 })
 
-test('a text’s line let go on empty canvas drops a new picture described by the text, which Esc takes away with its line', async () => {
+test('a text’s line let go on empty canvas drops a new picture the text adds to, which Esc takes away with its line', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
     await node(window, '雾中灯塔').locator('[data-port-in="prompt"]').click()
-    await window.getByRole('button', { name: '新建文本' }).click()
+    await window.getByRole('button', { name: '新建提示词片段' }).click()
     const text = window.locator('.card2d.text')
-    await expect(text).toContainText('雾中灯塔')
+    await expect(text.locator('.card2d-field')).toBeFocused()
+    await window.keyboard.press('Escape')
     await window.keyboard.press('Shift+Digit1')
     await text.locator('.card2d-out').hover()
     const box = await text.boundingBox()
@@ -51,7 +56,7 @@ test('a text’s line let go on empty canvas drops a new picture described by th
     await window.mouse.move(box.x + box.width / 2, box.y + box.height + 120, { steps: 8 })
     await window.mouse.up()
     const draft = window.locator('.draft-card')
-    await expect(draft.locator('.prompt-from')).toContainText('提示词来自「文本 1」')
+    await expect(draft.locator('.prompt-snippet')).toContainText('提示词片段 1')
     await expect(draft.locator('.port2d.connected')).toHaveCount(1)
     await window.keyboard.press('Escape')
     await expect(draft).toHaveCount(0)
@@ -68,10 +73,27 @@ test('a text added from the add panel takes what is typed next, not the canvas�
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     await window.keyboard.press('a')
-    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建提示词片段', exact: true }).click()
     await expect(window.locator('.card2d.text .card2d-field')).toBeFocused()
     await window.keyboard.type('misty mountains')
     await expect(window.locator('.card2d.text .card2d-field')).toHaveValue('misty mountains')
+  } finally {
+    await app.close()
+  }
+})
+
+test('a note added from the add panel takes what is typed next, and has no port to draw a line from', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.keyboard.press('a')
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建便签', exact: true }).click()
+    const note = window.locator('.card2d.note')
+    await expect(note.locator('.card2d-field')).toBeFocused()
+    await window.keyboard.type('周五前交给客户')
+    await expect(note.locator('.card2d-field')).toHaveValue('周五前交给客户')
+    await expect(note.locator('.card2d-out')).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -84,10 +106,13 @@ test('the name of a port fed by a text just left of it slides out clear of the t
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
     const lighthouse = node(window, '雾中灯塔')
     await lighthouse.locator('[data-port-in="prompt"]').click()
-    await window.getByRole('button', { name: '新建文本' }).click()
+    await window.getByRole('button', { name: '新建提示词片段' }).click()
     const text = window.locator('.card2d.text')
     const port = lighthouse.locator('.port2d.connected')
     await expect(port).toHaveCount(1)
+    // The first Escape leaves the new snippet's field, the second its selection.
+    await expect(text.locator('.card2d-field')).toBeFocused()
+    await window.keyboard.press('Escape')
     await window.keyboard.press('Escape')
     /** Which of the text's box and output the port's name tag lies over, once it shows. */
     const tagOver = async () => {
@@ -113,7 +138,7 @@ test('the name of a port fed by a text just left of it slides out clear of the t
 /** Adds a text from the add panel in the middle of the window and lets go of its field, leaving it selected. */
 async function addText(window: Page) {
   await window.keyboard.press('a')
-  await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+  await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建提示词片段', exact: true }).click()
   await expect(window.locator('.card2d.text .card2d-field')).toBeFocused()
   await window.keyboard.press('Escape')
 }
@@ -124,7 +149,7 @@ test('a text’s card grows with its words, which past its 12 lines the wheel sc
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     await window.keyboard.press('a')
-    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建提示词片段', exact: true }).click()
     const text = window.locator('.card2d.text')
     const field = text.locator('.card2d-field')
     await expect(field).toBeFocused()
@@ -164,7 +189,7 @@ test('a text added zoomed out to about 30% comes near enough for its field to be
     }
     expect((await cameraOf(window)).z).toBeLessThanOrEqual(0.35)
     await window.keyboard.press('a')
-    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建提示词片段', exact: true }).click()
     const field = window.locator('.card2d.text .card2d-field')
     await expect(field).toBeFocused()
     // Its two empty lines, 40 px at 100%, are as tall on screen: at 30% they were 12 px, one word wide.
@@ -180,7 +205,7 @@ test('a text’s card grows with the lines being typed, before its field is left
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     await window.keyboard.press('a')
-    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建提示词片段', exact: true }).click()
     const text = window.locator('.card2d.text')
     await expect(text.locator('.card2d-field')).toBeFocused()
     const height = async () => (await text.locator('.card2d-box').boundingBox())?.height ?? 0

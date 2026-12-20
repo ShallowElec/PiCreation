@@ -28,6 +28,7 @@ import {
   madeFrom,
   madeNow,
   projectCost,
+  promptSource,
   readImage,
   runBlocker,
   runRecipe,
@@ -44,6 +45,7 @@ import {
   type Result,
 } from './shared/image'
 import { choicesNamed, exportedMade } from './shared/exported'
+import { replacesOwn } from './shared/text'
 import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
 import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
@@ -83,6 +85,18 @@ function spentOn(results: Result[]): Cost | undefined {
 
 /** The pictures a run of `node` uses now: its inputs that have one. */
 const usedInputs = (doc: ProjectDocument, node: string): Input[] => currentInputs(doc, node).filter((i): i is Input => i.asset !== null)
+
+/**
+ * What picture `node`, of recipe `recipe`, runs as now: the recipe as it runs (`runRecipe`), with its own prompt beside
+ * it, which a text that feeds the picture, now or once it is connected later, joins again (`ownRecipe`), and the inputs
+ * it uses. While a text's words take the place of the picture's own (`replacesOwn`), its own prompt has no part in the
+ * run and none is kept, so taking the result's settings back later leaves the picture's own prompt as it is then.
+ */
+function jobOf(doc: ProjectDocument, node: string, recipe: Recipe): Job {
+  const source = promptSource(doc, node)
+  const own = source && replacesOwn(source.text.text, source.mode) ? {} : { ownPrompt: recipe.prompt }
+  return { node, recipe: runRecipe(doc, node, recipe), ...own, inputs: usedInputs(doc, node) }
+}
 
 /**
  * `nodes` in the order asked, except that each comes after those of them it takes an input from: a run reads its inputs
@@ -595,7 +609,7 @@ export class Session {
     const doc = this.bus.document
     const p = readImage(doc.nodes[node])
     if (!p?.recipe) throw new Error(p ? '导入的图片没有生成流程' : '这不是图片')
-    return forAccount({ node, recipe: runRecipe(doc, node, p.recipe), inputs: usedInputs(doc, node) }, account)
+    return forAccount(jobOf(doc, node, p.recipe), account)
   }
 
   /**
@@ -799,7 +813,7 @@ export class Session {
     const blocker = runBlocker(doc, node, this.#backends.offering(account))
     const p = readImage(doc.nodes[node])
     if (blocker || !p?.recipe) return blocker ?? '这不是图片'
-    return { node, recipe: runRecipe(doc, node, p.recipe), inputs: usedInputs(doc, node) }
+    return jobOf(doc, node, p.recipe)
   }
 
   #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
@@ -937,6 +951,7 @@ export class Session {
         ...(poster ? { poster } : {}),
         made: {
           recipe: job.recipe,
+          ...(job.ownPrompt === undefined ? {} : { ownPrompt: job.ownPrompt }),
           inputs: job.inputs,
           // A document holds JSON, which has no undefined: a platform that told no seed leaves the key out.
           ...(made.seed === undefined ? {} : { seed: made.seed }),
@@ -952,8 +967,8 @@ export class Session {
   }
 
   /**
-   * What edit `steps` of picture `node`, `p`, read, first `input`, and draw with: its recipe as it runs, a text's
-   * description in place of its own; an imported picture's, the recipe a new one would get.
+   * What edit `steps` of picture `node`, `p`, read, first `input`, and draw with: its recipe as it runs, its prompt
+   * joined with the words of a text that feeds it; an imported picture's, the recipe a new one would get.
    */
   #stepJob(node: string, p: ImageParams, input: StepInput | null, steps: Step[]): StepJob {
     const recipe = p.recipe && runRecipe(this.bus.document, node, p.recipe)

@@ -29,6 +29,7 @@ export const TILES: Record<AddRow['tile'], () => ReactNode> = {
   image: icon.Picture,
   video: icon.Film,
   text: icon.Text,
+  note: icon.Note,
   frame: icon.Frame,
   plugin: icon.Plugin,
   step: icon.Pencil,

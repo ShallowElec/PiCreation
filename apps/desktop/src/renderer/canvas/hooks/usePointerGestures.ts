@@ -1,6 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import { PROMPT, readImage, sockets, type Socket } from '@picreation/kernel/shared/image'
-import { readText } from '@picreation/kernel/shared/text'
+import { readText, readWords } from '@picreation/kernel/shared/text'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { holds, type Store } from '../../store'
@@ -469,10 +469,9 @@ export function usePointerGestures(input: Gestures) {
           // Let go on empty canvas: a new picture there, its ports where the line ends, fed by this one.
           const world = toWorld(view.camera, at)
           const middle = { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }
-          const text = readText(doc.nodes[g.from])
-          // A text feeds pictures only, so its line makes a new picture's card at once, the text as its description;
-          // a picture's asks in the add panel what to make.
-          if (text) startDraft(middle, [{ from: g.from, role: PROMPT }], { ...act.newRecipe(store), prompt: text.text })
+          // A text feeds pictures only, so its line makes a new picture's card at once, its words going after the card's
+          // own; a picture's asks in the add panel what to make.
+          if (readText(doc.nodes[g.from])) startDraft(middle, [{ from: g.from, role: PROMPT }])
           else input.wireDropped(at, g.from, middle)
         }
       }
@@ -508,9 +507,9 @@ export function usePointerGestures(input: Gestures) {
     }
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
-    // A double-click on a card's name renames it, a picture or a text alike; on a picture's media it looks into it;
-    // elsewhere on it, it opens to edit when a step can edit it (enterEdit). A card of another node has nothing to edit.
-    if (id && (p || readText(doc.nodes[id])) && target.closest('.card2d-name')) store.set({ renameNode: id })
+    // A double-click on a card's name renames it, a picture, a text or a note alike; on a picture's media it looks into
+    // it; elsewhere on it, it opens to edit when a step can edit it (enterEdit). A card of another node has nothing to edit.
+    if (id && (p || readWords(doc.nodes[id])) && target.closest('.card2d-name')) store.set({ renameNode: id })
     else if (id && p && target.closest('.card2d-media')) focus(id)
     else if (id && p) enterEdit(id)
     else if (!id) startDraft(toWorld(view.camera, local(e)))

@@ -1,7 +1,8 @@
-import type { NodeRecord } from '@picreation/core'
+import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
-import { IMAGE, readImage, stepChain, type Recipe } from './shared/image'
+import { IMAGE, PROMPT, readImage, runRecipe, stepChain, type Recipe } from './shared/image'
+import { NOTE, TEXT, TEXT_OUT, type TextMode } from './shared/text'
 
 const asset = (n: number, ext = 'png') => `${n.toString(16).padStart(64, '0')}.${ext}`
 
@@ -135,6 +136,49 @@ describe('downgrade', () => {
       },
     }
     expect(downgrade(file, to).lost.sort()).toEqual([...lost].sort())
+  })
+
+  describe('to format 4', () => {
+    const { nodes, edges } = plain['document'] as ProjectDocument
+    /** `plain` with a note, and text t's `words` joining picture a's prompt by `mode`; none for a line drawn before joins. */
+    const joined = (mode: TextMode | undefined, words = '水彩'): RawProject => ({
+      ...plain,
+      document: {
+        nodes: {
+          ...nodes,
+          a: { ...nodes['a']!, params: { ...nodes['a']!.params, ...(mode && { textMode: mode }) } },
+          t: { id: 't', type: TEXT, position: { x: 0, y: 400 }, params: { name: '提示词片段 1', text: words } },
+          n: { id: 'n', type: NOTE, position: { x: 400, y: 400 }, params: { name: '便签 1', text: '客户要暖色' } },
+        },
+        edges: { ...edges, p: { id: 'p', from: { node: 't', port: TEXT_OUT }, to: { node: 'a', port: PROMPT } } },
+      },
+    })
+    const prompt = (file: RawProject) => {
+      const doc = file['document'] as ProjectDocument
+      return runRecipe(doc, 'a', readImage(doc.nodes['a'])!.recipe!).prompt
+    }
+
+    it.each<[TextMode | undefined, string]>([
+      ['after', '水彩'],
+      ['before', '水彩'],
+      ['replace', '水彩'],
+      [undefined, '水彩'],
+      ['replace', '一幅{prompt}的水彩画'],
+      [undefined, '一幅{prompt}的水彩画'],
+    ])('leaves a picture fed by a text joining it by %s with 「%s」 drawn from the same prompt', (mode, words) => {
+      const file = joined(mode, words)
+      expect(prompt(downgrade(file, 4).file)).toBe(prompt(file))
+    })
+
+    it.each<[TextMode, string, string[]]>([
+      ['after', '水彩', ['1 条和图片提示词拼接的连线', '1 张便签']],
+      ['replace', '一幅{prompt}的水彩画', ['1 条和图片提示词拼接的连线', '1 张便签']],
+      ['replace', '水彩', ['1 张便签']],
+    ])('says what going down drops with a line joining by %s with 「%s」: %s', (mode, words, lost) => {
+      const down = downgrade(joined(mode, words), 4)
+      expect(down.lost).toEqual(lost)
+      expect(Object.keys((down.file['document'] as ProjectDocument).nodes)).toEqual(['a', 'b', 't'])
+    })
   })
 
   it('goes on showing a picture once the video it showed is dropped', () => {

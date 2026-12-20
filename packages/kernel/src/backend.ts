@@ -87,6 +87,12 @@ import {
 export interface Job {
   node: string
   recipe: Recipe
+  /**
+   * The node's own prompt, which `recipe`'s holds joined with the words of a text that feeds it, and its results keep
+   * (`made.ownPrompt`). None while the text's words take its place, as it has no part in the run, and none in a run kept
+   * from an app older than that.
+   */
+  ownPrompt?: string
   inputs: Input[]
   /** The account it runs for: whose keys it signs in with and where they chose its model to run. */
   account?: string

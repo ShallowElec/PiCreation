@@ -8,7 +8,7 @@ import type { ModelField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import {
   inputEdges,
-  promptSource,
+  ownRecipe,
   readImage,
   RECIPE_TITLES,
   roleName,
@@ -37,7 +37,7 @@ export interface Difference {
   /** The recipe field, or `seed`, `size`, or `input <node>` for one input. */
   field: string
   label: string
-  /** Absent for the description, which is too long to show twice: it only says that it differs. */
+  /** Absent for the prompt, which is too long to show twice: it only says that it differs. */
   values?: { then: string; now: string }
 }
 
@@ -164,41 +164,68 @@ export function recipeFieldOf(models: BackendInfo['models'], entries: readonly C
 const SETS: readonly (keyof Recipe)[] = ['plugins', 'modelFields']
 
 /**
- * What 用这张的参数 sends to make picture `id`'s recipe `made`, the one a result of it was made with: each field that
- * differs, as it was then. The description stays out while a text gives it, as the picture's own lies under the text's.
- * A set of plugins' values the result was made without goes as an empty one, which `image.setRecipe` leaves out, so the
- * recipe is the result's again and the result is up to date. Empty when nothing it would set differs.
+ * What 用这张的参数 sends to give picture `id` back the recipe that result `made` of it was made with, as the picture takes
+ * it back (`ownRecipe`): each field that differs, as it was then, the prompt the picture's own, which the words of a
+ * text that feeds it join again rather than twice, and only where the picture's own differs: words of a text that take
+ * its place leave it as it is. A set of plugins' values the result was made without goes as an empty one, which
+ * `image.setRecipe` leaves out, so the recipe is the result's again and the result is up to date.
+ * Empty when nothing it would set differs.
  */
-export function settingsPatch(doc: ProjectDocument, id: string, made: Recipe): Partial<Recipe> {
+export function settingsPatch(doc: ProjectDocument, id: string, made: NonNullable<Result['made']>): Partial<Recipe> {
   const own = readImage(doc.nodes[id])?.recipe
   if (!own) return {}
-  const fed = promptSource(doc, id) !== null
+  const then = ownRecipe(doc, id, made)
   const patch: Record<string, unknown> = {}
-  for (const key of new Set([...Object.keys(own), ...Object.keys(made)] as (keyof Recipe)[])) {
-    if ((key === 'prompt' && fed) || equal(own[key], made[key])) continue
-    const value = made[key] === undefined && SETS.includes(key) ? {} : made[key]
+  for (const key of new Set([...Object.keys(own), ...Object.keys(then)] as (keyof Recipe)[])) {
+    if (equal(own[key], then[key])) continue
+    const value = then[key] === undefined && SETS.includes(key) ? {} : then[key]
     if (value !== undefined) patch[key] = value
   }
   return patch as Partial<Recipe>
 }
 
 /**
- * Picture `id`'s own recipe as it would run now, with the inputs it would use, as a result made from it: what the older
- * result it shows is marked against (`asSet` of it), in the inspector and in 流程.
+ * What is left between the prompt result `made` of picture `id` was made with and the one the picture runs with once
+ * 用这张的参数 has set what it sets (`settingsPatch`): the words of a text that feeds it, or fed it then, and how they
+ * join, which no setting of its own brings back. Told on the prompt as the text's; undefined when nothing is left.
+ */
+export function snippetDifference(doc: ProjectDocument, id: string, made: NonNullable<Result['made']>): Difference | undefined {
+  const own = readImage(doc.nodes[id])?.recipe
+  if (!own || runRecipe(doc, id, { ...own, ...settingsPatch(doc, id, made) }).prompt === made.recipe.prompt) return undefined
+  return { kind: 'prompt', field: 'prompt', label: '提示词片段不同' }
+}
+
+/**
+ * What result `result` of picture `id` was made with differently from the picture's own recipe `recipe`: the result as
+ * 用这张的参数 sets it (`asSet`) against that recipe (`asRun`), and what only the words of a text that feeds it make
+ * differ (`snippetDifference`), which no setting of its own brings back. What the inspector's 这张的参数 and 流程 mark
+ * on the older result a picture shows.
+ */
+export function resultDifferences(doc: ProjectDocument, id: string, result: Result, recipe: Recipe, name: Names): Difference[] {
+  const snippet = result.made && snippetDifference(doc, id, result.made)
+  return [...differences(asSet(doc, id, result), asRun(doc, id, recipe), name), ...(snippet ? [snippet] : [])]
+}
+
+/**
+ * Picture `id`'s own recipe, with the inputs it would use, as a result made from it: what the older result it shows is
+ * marked against (`resultDifferences`). Its prompt is the picture's own, not joined with the words of a text that feeds
+ * it, as 用这张的参数 sets the picture's own.
  */
 export function asRun(doc: ProjectDocument, id: string, recipe: Recipe): Result {
   // `differences` tells inputs apart by their picture and role, not by the file each shows, which a source may lack yet.
   const inputs = inputEdges(doc, id).map(({ edge, role }) => ({ role, node: edge.from.node, asset: '' }))
-  const made = { recipe: runRecipe(doc, id, recipe), inputs, seed: recipe.seed ?? undefined }
+  const made = { recipe, inputs, seed: recipe.seed ?? undefined }
   return { asset: '', width: recipe.width, height: recipe.height, made }
 }
 
 /**
- * `result` with the seed its recipe set, random or fixed, in place of the one its run drew: what 用这张的参数 sets, so
- * what is marked against a picture's recipe (`asRun`).
+ * Result `result` of picture `id` as 用这张的参数 sets it: its recipe as the picture takes it back (`ownRecipe`), with the
+ * seed that recipe set, random or fixed, in place of the one its run drew; so what is marked against the picture's own
+ * recipe (`asRun`).
  */
-export function asSet(result: Result): Result {
-  return result.made ? { ...result, made: { ...result.made, seed: result.made.recipe.seed ?? undefined } } : result
+function asSet(doc: ProjectDocument, id: string, result: Result): Result {
+  const { made } = result
+  return made ? { ...result, made: { ...made, recipe: ownRecipe(doc, id, made), seed: made.recipe.seed ?? undefined } } : result
 }
 
 /** The chips for `diffs`: one per kind that differs, in order, at most three, the third saying how many more when they are more. */

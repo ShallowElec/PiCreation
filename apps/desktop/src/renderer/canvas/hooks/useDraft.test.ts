@@ -1,7 +1,7 @@
 import type { NodeRecord, Outcome } from '@picreation/core'
 import type { BackendInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import { connectBlocker, defaultRecipe, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
-import { TEXT } from '@picreation/kernel/shared/text'
+import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { act as react, createElement, useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
@@ -415,31 +415,98 @@ it('a draft with nothing typed, its words a text’s, left by Escape goes with i
   const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: '雾中灯塔' } } })
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
-  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 't', role: PROMPT }], act.newRecipe(store, '雾中灯塔')))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 't', role: PROMPT }]))
   await react(() => seen.drafting.leaveDraft())
   expect({ sent: execute.mock.calls.length, draft: seen.drafting.draft }).toEqual({ sent: 0, draft: null })
 })
 
-it('a draft run while the text it takes its words from is empty says to write there, flashes the text and stays', async () => {
+/** A store holding text `t`, of `words`. */
+const withText = (words: string) =>
+  storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: words } } })
+const fromText: act.Draft['inputs'] = [{ from: 't', role: PROMPT }]
+
+it('a closed copy whose own words a text’s take the place of gives them to no next draft', async () => {
+  const store = withText('水彩')
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, fromText, act.newRecipe(store, '雾'), undefined, undefined, 'replace'))
+  await page.settle(() => seen.drafting.cancelDraft())
+  await page.settle(() => seen.drafting.startDraft({ x: 400, y: 0 }))
+  expect(seen.drafting.draft?.recipe.prompt).toBe('')
+})
+
+it('a copy whose own words a text’s take the place of, left, goes with its line as one with nothing typed', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const store = withText('水彩')
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, fromText, act.newRecipe(store, '雾'), undefined, undefined, 'replace'))
+  await react(() => seen.drafting.leaveDraft())
+  expect({ sent: execute.mock.calls.length, draft: seen.drafting.draft }).toEqual({ sent: 0, draft: null })
+})
+
+it('a draft with words of its own runs though the text that adds to them is empty', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
   execute.mockClear()
   const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: ' ' } } })
-  const flashed: string[] = []
   let seen = {} as Seen
-  const page = mountDrafting(
-    store,
-    (s) => (seen = s),
-    (id) => flashed.push(id),
-  )
+  const page = mountDrafting(store, (s) => (seen = s))
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 't', role: PROMPT }], act.newRecipe(store, '雾')))
   await react(() => seen.drafting.finishDraft(true))
-  expect({ told: vi.mocked(toast).mock.calls.at(-1)?.[0], flashed, sent: execute.mock.calls.length, kept: !!seen.drafting.draft }).toEqual({
-    told: '先在文本里写提示词',
-    flashed: ['t'],
+  expect({ sent: execute.mock.calls.map(([r]) => r.command).slice(0, 1), kept: !!seen.drafting.draft }).toEqual({
+    sent: ['node.create'],
+    kept: false,
+  })
+})
+
+it('a draft run with no words of its own and an empty text says to write a prompt and stays', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: ' ' } } })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 't', role: PROMPT }]))
+  await react(() => seen.drafting.finishDraft(true))
+  expect({ told: vi.mocked(toast).mock.calls.at(-1)?.[0], sent: execute.mock.calls.length, kept: !!seen.drafting.draft }).toEqual({
+    told: '先输入提示词',
     sent: 0,
     kept: true,
   })
 })
+
+it.each<[string, TextMode | null]>([
+  ['an old line', null],
+  ['a line whose words take their place', 'replace'],
+])(
+  'a copy whose own words a text hides on %s, run while the text is empty, says to write there, flashes the text and stays',
+  async (_, mode) => {
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+    execute.mockClear()
+    const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: ' ' } } })
+    const flashed: string[] = []
+    let seen = {} as Seen
+    const page = mountDrafting(
+      store,
+      (s) => (seen = s),
+      (id) => flashed.push(id),
+    )
+    const inputs: act.Draft['inputs'] = [{ from: 't', role: PROMPT }]
+    await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, inputs, act.newRecipe(store, '雾'), undefined, undefined, mode))
+    await react(() => seen.drafting.finishDraft(true))
+    expect({
+      told: vi.mocked(toast).mock.calls.at(-1)?.[0],
+      flashed,
+      sent: execute.mock.calls.length,
+      kept: !!seen.drafting.draft,
+    }).toEqual({
+      told: '先写提示词片段',
+      flashed: ['t'],
+      sent: 0,
+      kept: true,
+    })
+  },
+)
 
 it.each<[string, string[] | undefined, { sent: string[]; ran: string[][]; kept: boolean }]>([
   ['takes one says to write it and stays', undefined, { sent: [], ran: [], kept: true }],

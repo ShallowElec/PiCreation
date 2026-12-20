@@ -27,6 +27,8 @@ import {
   replacedLine,
   roles,
   sockets,
+  storedTextMode,
+  textModeOf,
   type ImageParams,
   type Offering,
   type Recipe,
@@ -36,10 +38,22 @@ import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Ali
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
 import { KernelError } from '../shared/rpc'
 import type { Step } from '../shared/steps'
-import { nextTextName, readText, TEXT, TEXT_ROOM, textBox, TEXT_OUT, type TextParams } from '../shared/text'
+import {
+  NEW_TEXT_MODE,
+  nextTextName,
+  readText,
+  replacesOwn,
+  TEXT,
+  TEXT_MODES,
+  TEXT_ROOM,
+  textBox,
+  TEXT_OUT,
+  type TextParams,
+} from '../shared/text'
 import { frameAroundCards, tidyMoves } from '../shared/tidy'
 import type { Views } from '../views'
 import { handle } from './handles'
+import { JOINED, nodeHandle } from './read'
 import type { Confirm, ToolContext, ToolDef, ToolResult } from './registry'
 
 export interface EditToolsOptions {
@@ -95,10 +109,9 @@ function refusal(outcome: Extract<Outcome, { ok: false }>): KernelError {
 /** The person a call acts for, whose 运行于 choices it reads and keeps: the owner's when it names no one. */
 const personOf = (ctx: ToolContext): string => ctx.account ?? OWNER
 
-/** The handle a record goes by: frames are `f`, texts `x`, everything else on the canvas a picture. */
+/** The handle a record goes by, as the read tools give it (`nodeHandle`); an answer names any other as a picture. */
 export function handleOf(ctx: ToolContext, id: string): string {
-  const type = ctx.session.bus.document.nodes[id]?.type
-  return ctx.handles.of(type === FRAME ? 'f' : type === TEXT ? 'x' : 'p', id)
+  return nodeHandle(ctx.session.bus.document, id, ctx.handles) ?? ctx.handles.of('p', id)
 }
 
 /**
@@ -224,9 +237,15 @@ const connectInput = z.object({
           role: z
             .enum(sockets)
             .describe(
-              `${ROLES} prompt: a text gives the picture its description in place of its own; only a text feeds prompt, and a text feeds nothing else.`,
+              `${ROLES} prompt: a text's words join the picture's own prompt; only a text feeds prompt, and a text feeds nothing else.`,
             ),
           strength: z.number().optional().describe('For init (0–1, how far the redraw may move) and control (0–2) lines.'),
+          join: z
+            .enum(TEXT_MODES)
+            .optional()
+            .describe(
+              "For a prompt line: the text's words go after the picture's own prompt (a new line's way), before it, or replace it. Where the text says {prompt}, the picture's own prompt goes there, whichever the join.",
+            ),
         }),
         z.object({ from: z.union([picture, text]), to: picture, disconnect: z.literal(true) }),
       ]),
@@ -240,16 +259,16 @@ const textsInput = z.object({
       z.union([
         z.object({
           create: z.string().describe('The words of a new text.'),
-          name: z.string().min(1).optional().describe('Left out, 文本 and a number.'),
+          name: z.string().min(1).optional().describe('Left out, 提示词片段 and a number.'),
           feeds: pictures
             .optional()
             .describe(
-              'Pictures that take its words as their description from now on, by a line into their prompt port; a picture another text feeds takes this one in its place.',
+              "Pictures whose prompt takes its words after their own from now on, by a line into their prompt port; a picture another text feeds takes this one in that one's place.",
             ),
         }),
         z.object({
           item: text,
-          text: z.string().optional().describe('Its new words, which every picture it feeds is then drawn from.'),
+          text: z.string().optional().describe('Its new words, which join the prompt of every picture it feeds.'),
           name: z.string().min(1).optional(),
         }),
       ]),
@@ -531,7 +550,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'edit_recipes',
     title: '修改参数',
     description:
-      'Changes fields of the recipes of pictures, keeping the rest. A new model, output or size is fitted to what the model can do, as the recipe bar does. The prompt of a picture a text on the canvas feeds comes from that text and cannot be changed here. Pictures are not made again until generate.',
+      "Changes fields of the recipes of pictures, keeping the rest. A new model, output or size is fitted to what the model can do, as the recipe bar does. The words a text on the canvas joins to a picture's prompt, or puts in its place, are changed by edit_texts, not here. Pictures are not made again until generate.",
     effect: 'edit',
     input: editInput,
     source: 'builtin',
@@ -557,10 +576,26 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
         if (!Object.keys(changed).length) return `${handleOf(ctx, id)}: already so.`
         write(ctx, 'image.setRecipe', { id, recipe: changed }, [id])
-        return `${handleOf(ctx, id)}: set ${Object.keys(changed).join(', ')} (${describe(next)}).`
+        return `${handleOf(ctx, id)}: set ${Object.keys(changed).join(', ')} (${describe(next)}).${leftInText(ctx, id, prompt)}`
       })
       return { ...result, text: result.text + (await runOn(placed, personOf(ctx))) }
     },
+  }
+
+  /**
+   * What an answer adds where the phrase `patch` replaced in the own prompt of picture `id` is in the words a text joins
+   * to it too, which stay as they are, so the agent knows where else to change it.
+   */
+  function leftInText(ctx: ToolContext, id: string, patch: z.infer<typeof promptPatch> | undefined): string {
+    if (!patch || !('replace' in patch)) return ''
+    const { find } = patch.replace
+    const source = promptSource(ctx.session.bus.document, id)
+    if (!source?.text.text.includes(find)) return ''
+    const from = handleOf(ctx, source.edge.from.node)
+    return (
+      ` "${find}" is in the words the text ${from} 「${source.text.name}」 joins to it too, which edit_recipes left as they are: ` +
+      `to change them in every picture ${from} feeds, call edit_texts {"texts":[{"item":"${from}","text":"…"}]}.`
+    )
   }
 
   /**
@@ -580,41 +615,53 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
 
   function patched(ctx: ToolContext, id: string, prompt: string, patch: z.infer<typeof promptPatch> | undefined): string {
     if (!patch) return prompt
-    // The description under a text is not the one the picture is drawn from, so changing it would change nothing.
+    // The prompt under a text that replaces it is not the one the picture is drawn from, so changing it would change nothing.
     const source = promptSource(ctx.session.bus.document, id)
-    if (source) {
+    if (source && replacesOwn(source.text.text, source.mode)) {
       const [own, from] = [handleOf(ctx, id), handleOf(ctx, source.edge.from.node)]
       throw new KernelError(
         'invalid',
-        `The description of ${own} comes from the text ${from} 「${source.text.name}」, which edit_recipes cannot change. ` +
+        `The prompt of ${own} is replaced by the words of the text ${from} 「${source.text.name}」, which edit_recipes cannot change. ` +
           `To change the words of every picture ${from} feeds, call edit_texts {"texts":[{"item":"${from}","text":"…"}]}; ` +
-          `to give ${own} a description of its own again, call connect {"links":[{"from":"${from}","to":"${own}","disconnect":true}]} first.`,
+          `to have ${own} draw on its own prompt again, call connect {"links":[{"from":"${from}","to":"${own}","role":"prompt","join":"after"}]} first.`,
       )
     }
     if ('set' in patch) return patch.set
     if ('append' in patch) return prompt + patch.append
-    if (!prompt.includes(patch.replace.find))
-      throw new KernelError('invalid', `The description of ${handleOf(ctx, id)} does not contain "${patch.replace.find}".`)
-    return prompt.replaceAll(patch.replace.find, patch.replace.with)
+    const { find } = patch.replace
+    if (source && !prompt.includes(find) && source.text.text.includes(find)) {
+      const [own, from] = [handleOf(ctx, id), handleOf(ctx, source.edge.from.node)]
+      throw new KernelError(
+        'invalid',
+        `"${find}" is not in the own prompt of ${own} but in the words the text ${from} 「${source.text.name}」 joins to it, which edit_recipes cannot change. ` +
+          `To change them in every picture ${from} feeds, call edit_texts {"texts":[{"item":"${from}","text":"…"}]}.`,
+      )
+    }
+    if (!prompt.includes(find)) throw new KernelError('invalid', `The own prompt of ${handleOf(ctx, id)} does not contain "${find}".`)
+    // Put in by a function, which reads `$&` or `$$` in the agent's words as written, not as a replacement pattern.
+    return prompt.replaceAll(find, () => patch.replace.with)
   }
 
   const connect: ToolDef<z.infer<typeof connectInput>> = {
     name: 'connect',
     title: '连线',
     description:
-      'Feeds one picture into another by a line of a role, or a text into a picture as its description (role prompt), changes the role or strength of a line there is, or takes a line away. Lines are checked as on the canvas: the model must take the role. A picture takes one line only as init, control, first, last and prompt; a new line there replaces the one there, as a drop on the canvas does, and the answer names it.',
+      "Feeds one picture into another by a line of a role, or a text's words into a picture's prompt (role prompt, joined by join), changes the role, strength or join of a line there is, or takes a line away. Lines are checked as on the canvas: the model must take the role. A picture takes one line only as init, control, first, last and prompt; a new line there replaces the one there, as a drop on the canvas does, and the answer names it.",
     effect: 'edit',
     input: connectInput,
     source: 'builtin',
     targets: ({ links }) => [...new Set(links.map((l) => l.to))],
     async run({ links }, ctx) {
       // Checked before anything is written: a refused strength must not leave a line behind that the model hears failed.
-      for (const link of links)
+      for (const link of links) {
         if (!('disconnect' in link) && link.strength !== undefined && !hasStrength(ctx, link.to, link.role))
           throw new KernelError(
             'invalid',
             `Nothing changed: only init and control lines into a made picture have a strength; ${link.role} has none.`,
           )
+        if (!('disconnect' in link) && link.join !== undefined && link.role !== PROMPT)
+          throw new KernelError('invalid', `Nothing changed: only prompt lines have a join; ${link.role} has none.`)
+      }
       return each(links, (link) => {
         const [from, to] = [handleOf(ctx, link.from), handleOf(ctx, link.to)]
         const doc = ctx.session.bus.document
@@ -627,7 +674,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           for (const { edge } of lines) write(ctx, 'edge.disconnect', { id: edge.id }, [link.from, link.to])
           return `${from} no longer feeds ${to}.`
         }
-        const { role, strength } = link
+        const { role, strength, join } = link
         let fed = `${from} feeds ${to} as ${role}`
         const line = lines[0]
         if (line?.role !== role) {
@@ -639,12 +686,19 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           const seen = { lines: [link.to] }
           if (line)
             write(ctx, 'edge.rewire', { id: line.edge.id, to: { node: link.to, port: role }, ...replace }, [link.from, link.to], seen)
-          else {
-            const port = readText(doc.nodes[link.from]) ? TEXT_OUT : OUT
-            const ends = { from: { node: link.from, port }, to: { node: link.to, port: role } }
+          else if (role === PROMPT) {
+            const args = { from: link.from, to: link.to, mode: join ?? NEW_TEXT_MODE, ...replace }
+            write(ctx, 'edge.connectText', args, [link.from, link.to], seen)
+          } else {
+            const ends = { from: { node: link.from, port: OUT }, to: { node: link.to, port: role } }
             write(ctx, 'edge.connect', { ...ends, ...replace }, [link.from, link.to], seen)
           }
           if (taken) fed += `, ${replacing(ctx, taken)}`
+        }
+        if (role === PROMPT) {
+          if (join !== undefined && join !== storedTextMode(ctx.session.bus.document.nodes[link.to]))
+            write(ctx, 'node.setParams', { id: link.to, params: { textMode: join } }, [link.to])
+          return `${fed}, ${JOINED[textModeOf(ctx.session.bus.document.nodes[link.to])]}.`
         }
         if (strength === undefined) return `${fed}.`
         try {
@@ -676,9 +730,9 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
 
   const editTexts: ToolDef<z.infer<typeof textsInput>> = {
     name: 'edit_texts',
-    title: '写文本',
+    title: '写提示词片段',
     description:
-      'Adds texts, or changes the words or name of texts there are. A text is a description written once on the canvas: each picture it feeds (by a line into its prompt port) is drawn from its words in place of its own, so changing a text changes every picture it feeds. A new text can feed pictures at once; connect feeds it to more or takes a line away. Pictures are not made again until generate.',
+      "Adds texts, or changes the words or name of texts there are. A text (提示词片段) is words written once on the canvas: each picture it feeds (by a line into its prompt port) has them joined to its own prompt, after it unless the line's join says before or replace, so changing a text changes every picture it feeds. A new text can feed pictures at once, after their own prompts; connect feeds it to more, changes a join or takes a line away. Pictures are not made again until generate.",
     effect: 'edit',
     input: textsInput,
     source: 'builtin',
@@ -711,15 +765,16 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           const taken = replacedLine(ahead, to, PROMPT)
           const edge = { id: `new-${to}`, from: { node: 'new', port: TEXT_OUT }, to: { node: to, port: PROMPT } }
           ahead = { ...ahead, edges: { ...without(ahead.edges, taken?.id), [edge.id]: edge } }
-          if (!taken) return { from: 'new', to, port: PROMPT, fromPort: TEXT_OUT }
+          const line = { from: 'new', to, port: PROMPT, fromPort: TEXT_OUT, mode: NEW_TEXT_MODE }
+          if (!taken) return line
           replaced.push(`, ${replacing(ctx, taken)}`)
-          return { from: 'new', to, port: PROMPT, fromPort: TEXT_OUT, replace: taken.id }
+          return { ...line, replace: taken.id }
         })
         const nodes = [{ key: 'new', type: TEXT, position, params }]
         const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, feeds) as { ids: string[] }
         ctx.handles.saw(ids, ctx.session.bus.rev)
         const made = handleOf(ctx, ids[0]!)
-        const described = feeds.length ? `, the description of ${feeds.map((id) => handleOf(ctx, id)).join(', ')}` : ''
+        const described = feeds.length ? `, after the prompt of ${feeds.map((id) => handleOf(ctx, id)).join(', ')}` : ''
         return `Added ${made} "${params.name}"${described}${replaced.join('')}.`
       })
     },

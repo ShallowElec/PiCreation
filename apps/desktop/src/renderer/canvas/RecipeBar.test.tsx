@@ -1,9 +1,10 @@
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { BackendInfo, BackendSummary, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
-import { defaultRecipe, IMAGE, readImage } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, PROMPT, readImage } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { chain } from '@picreation/kernel/shared/steps'
+import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
@@ -214,6 +215,32 @@ it('a new picture’s input is disconnected from its ⚙ menu', async () => {
   await page.click(SETTINGS)
   await page.click('断开「灯塔」')
   expect(seen.draft?.inputs).toEqual([])
+})
+
+it.each<[string, TextMode | null, boolean]>([
+  ['on a line that joins them', 'after', true],
+  ['not on a line whose words take their place', 'replace', false],
+  ['not on a line drawn before lines chose', null, false],
+])('a new picture fed a text shows the trigger words of its LoRAs only while it shows its own words: %s', async (_, mode, shown) => {
+  const store = firstRun()
+  const info = reported(true)
+  const lora = { id: 'chibi', name: 'Chibi', sha256: 'c'.repeat(64) }
+  const entry = {
+    id: `sha256:${lora.sha256}`,
+    sha256: lora.sha256,
+    copies: [],
+    source: {},
+    card: { name: 'Chibi', triggerWords: ['chibi'] },
+  }
+  store.set({
+    backend: { ...info, backends: info.backends.map((b) => ({ ...b, offers: { ...offered, loras: [lora] } })) } as BackendInfo,
+    models: { ...store.state.models, models: [entry as unknown as LibraryEntry] },
+    doc: { nodes: { t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } } }, edges: {} },
+  })
+  const recipe = { ...act.newRecipe(store, '猫'), model: 'sketch', loras: [{ id: lora.id, strength: 1 }] }
+  const { page, seen } = drafting(store, { recipe, inputs: [{ from: 't', role: PROMPT }] })
+  await page.settle(() => seen.change((d) => ({ ...d, textMode: mode })))
+  expect(page.text().includes('触发词')).toBe(shown)
 })
 
 it('a new picture opened while the backend is starting gets a model that can run once the backend reports', async () => {

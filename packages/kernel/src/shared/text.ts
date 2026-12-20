@@ -1,6 +1,8 @@
 /**
- * Text nodes: a description written once on the canvas and given to any number of pictures by a line into each one's
- * 文本 port, so changing it changes what all of them are drawn from. The text node itself makes nothing.
+ * Text nodes, which people know as 提示词片段 (prompt snippets): words written once on the canvas and given to any number
+ * of pictures by a line into each one's 文本 port, where they join the picture's own prompt, so changing them changes
+ * what all of those pictures are drawn from. The text node itself makes nothing. A note (便签) holds words the same way
+ * for the people on the canvas, and feeds nothing.
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
@@ -8,9 +10,60 @@ import { z } from 'zod'
 export const TEXT = 'text'
 /** The port a text leaves by. */
 export const TEXT_OUT = 'text'
+/** A note: words for the people working on the canvas, with no port, so never part of what a picture is made from. */
+export const NOTE = 'note'
 
 export const textParamsSchema = z.object({ name: z.string(), text: z.string() })
 export type TextParams = z.infer<typeof textParamsSchema>
+
+/**
+ * How a text joins the prompt of a picture it feeds: its words before the picture's own, after them, or in their place.
+ * Each line chooses, so one text can feed several pictures in different ways.
+ */
+export const TEXT_MODES = ['before', 'after', 'replace'] as const
+export type TextMode = (typeof TEXT_MODES)[number]
+/** The way a line drawn now joins: the text adds to the picture's subject rather than taking its place. */
+export const NEW_TEXT_MODE: TextMode = 'after'
+/** Where a text's words name it, the picture's own prompt goes, and neither comes before or after the other. */
+export const OWN_PROMPT = '{prompt}'
+
+/** Separators a part may end or start with, which a join puts its own in place of. */
+const EDGE_SEPARATORS = { end: /[\s,，、;；]+$/u, start: /^[\s,，、;；]+/u }
+/** The end of a clause or a sentence, after which a join needs no comma. */
+const CLAUSE_END = /[。．.!！?？]$/u
+const HAN = /\p{Script=Han}/u
+
+/**
+ * `first` and then `second`, as one prompt: separated by 「，」 when both are Chinese and by `, ` otherwise, the commas
+ * and spaces either brought to the join dropped, so the join never doubles one. After a full stop it adds only what
+ * the language puts between sentences. A part with no words leaves the other as it is.
+ */
+function joinPrompts(first: string, second: string): string {
+  const a = first.replace(EDGE_SEPARATORS.end, '').trim()
+  const b = second.replace(EDGE_SEPARATORS.start, '').trim()
+  if (!a || !b) return a || b
+  const chinese = HAN.test(a) && HAN.test(b)
+  if (CLAUSE_END.test(a)) return chinese ? a + b : `${a} ${b}`
+  return a + (chinese ? '，' : ', ') + b
+}
+
+/**
+ * The prompt of a picture whose own prompt is `own` and that text words `text` feed by `mode`, as the picture stores it.
+ * Where the text names `OWN_PROMPT`, the picture's own prompt goes there instead of before, after or out of it. With no
+ * mode, a line drawn before lines chose, the text's words stand as they are, `OWN_PROMPT` too, as every line took them
+ * then: a picture made from them stays as it was.
+ */
+export function composePrompt(own: string, text: string, mode: TextMode | undefined): string {
+  if (mode === undefined) return text
+  // Put in by a function, which reads `$&` or `$$` in the picture's own prompt as written, not as a replacement pattern.
+  if (text.includes(OWN_PROMPT)) return text.replaceAll(OWN_PROMPT, () => own.trim()).trim()
+  if (mode === 'replace') return text
+  return mode === 'before' ? joinPrompts(text, own) : joinPrompts(own, text)
+}
+
+/** Whether text words `text` that feed a picture by `mode` (`composePrompt`) leave out its own prompt, so it is not written there. */
+export const replacesOwn = (text: string, mode: TextMode | undefined): boolean =>
+  mode === undefined || (mode === 'replace' && !text.includes(OWN_PROMPT))
 
 /**
  * A text card's words in world px, as canvas2d.css draws them (`.card2d-words`): 14 px type on 20 px lines, and 12 px
@@ -85,11 +138,24 @@ export const textBox = (text: string) => ({ w: TEXT_WORDS.width, h: TEXT_WORDS.i
  */
 export const TEXT_ROOM = { w: TEXT_WORDS.width, h: TEXT_WORDS.inset + LINES.max * TEXT_WORDS.line }
 
-export function readText(node: NodeRecord | undefined): TextParams | null {
-  if (!node || node.type !== TEXT) return null
+/** Whether `node` is a text or a note: words drawn as a card, which grows with them. */
+export const holdsWords = (node: NodeRecord): boolean => node.type === TEXT || node.type === NOTE
+
+/** The name and words of a text or a note, which hold the same; null for any other node, or one whose params are damaged. */
+export function readWords(node: NodeRecord | undefined): TextParams | null {
+  if (!node || !holdsWords(node)) return null
   const parsed = textParamsSchema.safeParse(node.params)
   return parsed.success ? parsed.data : null
 }
 
-/** The name a new text gets, after how many texts there are, the same whether the person or an agent adds it. */
-export const nextTextName = (doc: ProjectDocument) => `文本 ${Object.values(doc.nodes).filter((n) => n.type === TEXT).length + 1}`
+export const readText = (node: NodeRecord | undefined): TextParams | null => (node?.type === TEXT ? readWords(node) : null)
+
+export const readNote = (node: NodeRecord | undefined): TextParams | null => (node?.type === NOTE ? readWords(node) : null)
+
+/** The name a new node of `type` gets: `word` and how many there are with it, the same whether the person or an agent adds it. */
+const nextName = (doc: ProjectDocument, type: string, word: string) =>
+  `${word} ${Object.values(doc.nodes).filter((n) => n.type === type).length + 1}`
+
+export const nextTextName = (doc: ProjectDocument) => nextName(doc, TEXT, '提示词片段')
+
+export const nextNoteName = (doc: ProjectDocument) => nextName(doc, NOTE, '便签')

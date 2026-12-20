@@ -54,7 +54,7 @@ import {
   NoPlace,
   PlaceChip,
   PromptField,
-  PromptFrom,
+  PromptWith,
   ResultsStrip,
   RunAll,
   RunGo,
@@ -65,7 +65,7 @@ import {
   type CardActions,
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
-import { asRun, asSet, differences, diffLine, recipeFieldOf, settingsPatch } from './differences'
+import { asRun, differences, diffLine, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
 import { StepInspector, StepList } from './EditLayer'
 import { useFailure, useRunStep } from './hooks/useCheck'
 import type { FocusCard } from './focus'
@@ -510,8 +510,8 @@ function RecipeSections({
   }
   const outputs = outputsOf(backend, recipe)
   const roles = inputEdges(doc, id).map((e) => e.role)
-  // A text that gives the picture its description takes the place of its own, which stays under it.
-  const from = promptSource(doc, id)?.edge
+  // A text that feeds the picture's prompt shows by its own, before or after it, or in its place.
+  const source = promptSource(doc, id)
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
@@ -524,23 +524,34 @@ function RecipeSections({
   const prompted = wordsTaken(doc, id, recipe, backend)
   const lackedLoras = recipe.refs.some((r) => r.kind === 'lora')
   const advanced = useStore(store, (s) => s.preferences.advanced)
+  const own = (
+    <>
+      <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
+      <Triggers
+        words={recipeTriggers(offers.loras, library, recipe.loras)}
+        prompt={recipe.prompt}
+        latestPrompt={() => act.latestPrompt(store, id)}
+        setPrompt={(prompt) => set({ prompt })}
+      />
+    </>
+  )
   return (
     <>
       {(prompted || taken.negative) && (
         <Section store={store} name="提示词" locked={locked}>
           {prompted &&
-            (from ? (
-              <PromptFrom store={store} from={from.from.node} {...(locked ? {} : { unlink: () => void act.disconnect(store, from.id) })} />
+            (source ? (
+              <PromptWith
+                store={store}
+                from={source.edge.from.node}
+                mode={source.mode}
+                prompt={recipe.prompt}
+                own={own}
+                stacked
+                {...(locked ? {} : { unlink: () => void act.disconnect(store, source.edge.id) })}
+              />
             ) : (
-              <>
-                <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
-                <Triggers
-                  words={recipeTriggers(offers.loras, library, recipe.loras)}
-                  prompt={recipe.prompt}
-                  latestPrompt={() => act.latestPrompt(store, id)}
-                  setPrompt={(prompt) => set({ prompt })}
-                />
-              </>
+              own
             ))}
           {taken.negative &&
             field(
@@ -679,7 +690,7 @@ function RecipeSections({
             <Value>参数网格</Value>
           </button>
         </span>
-        {/* A sweep of a picture a text gives its description varies the text's description, which each cell then holds as its own. */}
+        {/* A sweep of a picture a text feeds varies the prompt it runs with, which a cell it changes then holds as its own. */}
         {sweeping[0] && (
           <SweepFields store={store} id={id} recipe={runRecipe(doc, id, recipe)} backend={backend} roles={roles} create={sweep} />
         )}
@@ -697,9 +708,9 @@ function RecipeSections({
 }
 
 /**
- * A card chosen in picture `id`'s focus view: an input, with the picture's inputs to set; the text it takes its
- * description from, with its name, its words to write, which every picture it feeds is drawn from, and the way to take
- * its line away; or an older result, with the whole recipe it was made with, what differs from the current result
+ * A card chosen in picture `id`'s focus view: an input, with the picture's inputs to set; the text that feeds its
+ * prompt, with its name, its words to write, which every picture it feeds adds to its prompt, and the way to take its
+ * line away; or an older result, with the whole recipe it was made with, what differs from the current result
  * marked, and the way to make it the current one again or to take its recipe.
  */
 function FocusInspector({ store, id, card, deselect }: Props & { id: string; card: Extract<Inspected, { kind: 'focus' }>['card'] }) {
@@ -720,14 +731,14 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
           deselect={deselect}
           foot={
             mayEdit && (
-              <button className="chip quiet" data-tip="断开文本" onClick={() => void act.disconnect(store, card.edge)}>
+              <button className="chip quiet" onClick={() => void act.disconnect(store, card.edge)}>
                 <Unlink />
                 断开
               </button>
             )
           }
         >
-          <Section store={store} name="文本" locked={!mayEdit}>
+          <Section store={store} name="提示词片段" locked={!mayEdit}>
             <Text value={text.text} placeholder="写一段提示词" onCommit={(words) => void act.setText(store, card.from, words)} />
           </Section>
         </Panel>
@@ -761,7 +772,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
               <Pick />
               设为当前
             </button>
-            {made && <UseSettings store={store} id={id} made={made.recipe} />}
+            {made && <UseSettings store={store} id={id} made={made} />}
           </>
         )
       }
@@ -829,9 +840,10 @@ const TAKEN_AS: Partial<Record<string, keyof Taken>> = {
 
 /**
  * The recipe result `result` of picture `id`, `p`, was made with, to read, not to change: each field it was made with
- * differently from `against` marked, with its value then and now on hover. By default against the current result, as a
- * history card of the focus view is; against the picture's own recipe (`asRun`) for the older result it shows, with the
- * seed as set, random or fixed, which is what 用这张的参数 (`children`) sets. Only the settings its model took show and
+ * differently marked, with its value then and now on hover. By default against the current result, as a history card of
+ * the focus view is; against the picture's own recipe `own` for the older result it shows, as 用这张的参数 (`children`)
+ * sets it (`resultDifferences`): with the seed as set, random or fixed, the picture's own prompt, and the prompt marked
+ * as the text's where only the words of a text that feeds it make it differ. Only the settings its model took show and
  * are marked, as the recipe's sections show only those its model takes: a workflow takes only what it maps.
  */
 function MadeWith({
@@ -839,7 +851,7 @@ function MadeWith({
   id,
   p,
   result,
-  against,
+  own,
   name = '生成参数',
   children,
 }: {
@@ -847,7 +859,7 @@ function MadeWith({
   id: string
   p: ImageParams
   result: Result
-  against?: Result
+  own?: Recipe
   name?: string
   children?: ReactNode
 }) {
@@ -859,7 +871,7 @@ function MadeWith({
   if (!made) return null
   const { recipe } = made
   const nodeName = (n: string) => readImage(doc.nodes[n])?.name ?? '未命名'
-  const now = against ?? p.results[p.current]
+  const now = own ? asRun(doc, id, own) : p.results[p.current]
   // Either result may have recorded the name of a VAE neither its backend nor the library knows any longer.
   const recorded = [...(made.provenance?.models ?? []), ...(now?.made?.provenance?.models ?? [])]
   const vaeOf = (r: Recipe) => vaeName(offersFor(backend, r.model), library, recorded, r.vae)
@@ -876,12 +888,13 @@ function MadeWith({
     const of = recipe.modelFields?.[plugin]?.[key]?.model ?? now?.made?.recipe.modelFields?.[plugin]?.[key]?.model
     return of === undefined || of === recipe.model
   }
-  const diffs = differences(against ? asSet(result) : result, now, {
-    model: (r) => modelTitle(backend, library, r),
+  const names = {
+    model: (r: Recipe) => modelTitle(backend, library, r),
     vae: vaeOf,
     node: nodeName,
     field: recipeFieldOf(backend.models, entries),
-  }).filter((d) => took(d.field))
+  }
+  const diffs = (own ? resultDifferences(doc, id, result, own, names) : differences(result, now, names)).filter((d) => took(d.field))
   const row = (key: string, label: string, fields: readonly string[], value: ReactNode, wide = false) => {
     const marked = diffs.filter((d) => fields.includes(d.field))
     return (
@@ -910,7 +923,7 @@ function MadeWith({
         {/* A platform that draws its own seed tells none: a number here would not make the picture again. As set, the
             seed drawn is the 结果 section's. */}
         {taken.seed &&
-          (against
+          (own
             ? row('seed', '种子', ['seed'], recipe.seed ?? '随机')
             : made.seed !== undefined && row('seed', '种子', ['seed'], made.seed))}
         {used.map((f) => row(f, samplingName[f], [f], f === 'vae' ? vaeOf(recipe) : recipe[f]))}
@@ -935,17 +948,18 @@ function OlderSettings({ store, id, p, recipe, mayEdit }: { store: Store; id: st
   const made = result?.made
   if (!result || !made || !(restored || olderMade(doc, id))) return null
   return (
-    <MadeWith store={store} id={id} p={p} result={result} against={asRun(doc, id, recipe)} name="这张的参数">
-      {mayEdit && <UseSettings store={store} id={id} made={made.recipe} used={() => setRestored(true)} />}
+    <MadeWith store={store} id={id} p={p} result={result} own={recipe} name="这张的参数">
+      {mayEdit && <UseSettings store={store} id={id} made={made} used={() => setRestored(true)} />}
     </MadeWith>
   )
 }
 
 /**
- * 用这张的参数: makes picture `id`'s recipe `made`, a result's, in one undo step, setting only what differs
- * (`settingsPatch`), and greyed once nothing it would set differs, as when only an input or a text's description does.
+ * 用这张的参数: gives picture `id` back the recipe result `made` of it was made with, in one undo step, setting only what
+ * differs (`settingsPatch`), and greyed once nothing it would set differs, as when only an input or a text's words do,
+ * which its tip names.
  */
-function UseSettings({ store, id, made, used }: { store: Store; id: string; made: Recipe; used?: () => void }) {
+function UseSettings({ store, id, made, used }: { store: Store; id: string; made: NonNullable<Result['made']>; used?: () => void }) {
   const doc = useStore(store, (s) => s.doc)
   const patch = settingsPatch(doc, id, made)
   const sets = Object.keys(patch).length > 0
@@ -953,7 +967,7 @@ function UseSettings({ store, id, made, used }: { store: Store; id: string; made
     <button
       className="inspector-use"
       disabled={!sets}
-      data-tip={sets ? undefined : '已是这张的参数'}
+      data-tip={sets ? undefined : snippetDifference(doc, id, made) ? '参数相同，差异在提示词片段' : '已是这张的参数'}
       onClick={() => {
         used?.()
         void act.setRecipe(store, id, patch)

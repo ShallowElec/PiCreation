@@ -17,15 +17,16 @@ import type { AskAnswer, AskRequest } from '../shared/ask'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
 import { CARD_CHROME, cardRect, CONTROL_ROW, pictureFootprint } from '../shared/layout'
-import { readText, TEXT, textBox, TEXT_OUT } from '../shared/text'
+import { NOTE, readText, TEXT, textBox, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { undoAsking } from '../undo'
 import { Views } from '../views'
 import { Dispatcher, Plans, startTask, type ApprovedPlan } from './dispatcher'
-import { editTools } from './edit'
+import { editTools, handleOf } from './edit'
+import { Handles } from './handles'
 import { registerReadTools } from './read'
-import { ToolRegistry, type CallerContext } from './registry'
+import { ToolRegistry, type CallerContext, type ToolContext } from './registry'
 import { LOCAL_LANE } from '../runs'
 
 const unused = () => {
@@ -161,7 +162,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
     async run(_args, ctx) {
       const outcome = ctx.session.bus.execute({
         command: 'node.create',
-        args: { type: 'note', position: { x: 0, y: 0 }, params: {} },
+        args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '便签 1', text: '' } },
         actor: ctx.actor,
         ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
         ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
@@ -343,7 +344,7 @@ describe('edit tools', () => {
     expect(picture(first!)?.recipe).toMatchObject({ prompt: '夜里的灯塔', loras: [{ id: 'ink', strength: 1 }] })
   })
 
-  it('refuses to change the description of a picture a text feeds, as the picture is drawn from the text', async () => {
+  it('refuses to change the prompt of a picture whose text replaces it, as the picture is drawn from the text', async () => {
     const { call, user } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
     const [first] = pictureIds()
@@ -358,19 +359,74 @@ describe('edit tools', () => {
     expect(runRecipe(doc(), first!, picture(first!)!.recipe!).prompt).toBe('夜里的灯塔')
   })
 
-  it('adds a text that gives pictures their description by lines into their prompt ports, undone with the turn', async () => {
+  it('adds a text whose words go after pictures’ own prompts by lines into their prompt ports, undone with the turn', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
-    const added = await call('edit_texts', { texts: [{ create: '雪中灯塔', feeds: ['p1', 'p2'] }] })
-    expect(added.text).toBe('Added x1 "文本 1", the description of p1, p2.')
+    const added = await call('edit_texts', { texts: [{ create: '雪中', feeds: ['p1', 'p2'] }] })
+    expect(added.text).toBe('Added x1 "提示词片段 1", after the prompt of p1, p2.')
     const [text] = Object.values(doc().nodes).filter((n) => n.type === TEXT)
     expect(Object.values(doc().edges).map((e) => [e.from, e.to.port])).toEqual([
       [{ node: text!.id, port: TEXT_OUT }, PROMPT],
       [{ node: text!.id, port: TEXT_OUT }, PROMPT],
     ])
-    expect(pictureIds().map((id) => runRecipe(doc(), id, picture(id)!.recipe!).prompt)).toEqual(['雪中灯塔', '雪中灯塔'])
+    expect(pictureIds().map((id) => runRecipe(doc(), id, picture(id)!.recipe!).prompt)).toEqual(['灯塔，雪中', '海浪，雪中'])
     expect(session.bus.undoTurn('turn1', { actor: 'user' })).toMatchObject({ ok: true })
     expect(doc()).toEqual({ nodes: {}, edges: {} })
+  })
+
+  it('changes the own words of a picture a text adds to, which the text’s words still join', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '水彩', feeds: ['p1'] }] })
+    await call('edit_recipes', { items: ['p1'], prompt: { set: '雪中灯塔' } })
+    const [first] = pictureIds()
+    expect(runRecipe(doc(), first!, picture(first!)!.recipe!).prompt).toBe('雪中灯塔，水彩')
+  })
+
+  it.each([
+    ['plain words', '油画', '雪中灯塔，油画，油画'],
+    ['words with $$ and $&', '$$ $&', '雪中灯塔，$$ $&，$$ $&'],
+  ])('replaces a phrase everywhere in a picture’s own prompt with %s, as written', async (_, words, prompt) => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '雪中灯塔，水彩，水彩' }] })
+    await call('edit_recipes', { items: ['p1'], prompt: { replace: { find: '水彩', with: words } } })
+    expect(picture(pictureIds()[0]!)?.recipe?.prompt).toBe(prompt)
+  })
+
+  it('refuses to replace a phrase in the words a text joins to a picture’s prompt, naming the text to change instead', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '水彩，柔和的光', feeds: ['p1'] }] })
+    const result = await call('edit_recipes', { items: ['p1'], prompt: { replace: { find: '水彩', with: '油画' } } })
+    expect([result.isError, result.text]).toEqual([
+      true,
+      '"水彩" is not in the own prompt of p1 but in the words the text x1 「提示词片段 1」 joins to it, which edit_recipes cannot change. ' +
+        'To change them in every picture x1 feeds, call edit_texts {"texts":[{"item":"x1","text":"…"}]}.',
+    ])
+  })
+
+  it('replaces a phrase in a picture’s own prompt that the words a text joins to it hold too, naming the text to change them in', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔，水彩' }] })
+    await call('edit_texts', { texts: [{ create: '水彩，柔和的光', feeds: ['p1'] }] })
+    const result = await call('edit_recipes', { items: ['p1'], prompt: { replace: { find: '水彩', with: '油画' } } })
+    expect(picture(pictureIds()[0]!)?.recipe?.prompt).toBe('灯塔，油画')
+    expect(result.text).toContain(
+      ' "水彩" is in the words the text x1 「提示词片段 1」 joins to it too, which edit_recipes left as they are: ' +
+        'to change them in every picture x1 feeds, call edit_texts {"texts":[{"item":"x1","text":"…"}]}.',
+    )
+  })
+
+  it('puts the words of a text before a picture’s own by connect’s join', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '水彩', feeds: ['p1'] }] })
+    const joined = await call('connect', { links: [{ from: 'x1', to: 'p1', role: 'prompt', join: 'before' }] })
+    const [first] = pictureIds()
+    expect([joined.text, runRecipe(doc(), first!, picture(first!)!.recipe!).prompt]).toEqual([
+      'x1 feeds p1 as prompt, before its own.',
+      '水彩，灯塔',
+    ])
   })
 
   it('puts a text it adds left of the picture it feeds, its middle level with the picture’s by its own height', async () => {
@@ -394,7 +450,7 @@ describe('edit tools', () => {
     const [first] = pictureIds()
     expect([readText(text), runRecipe(doc(), first!, picture(first!)!.recipe!).prompt]).toEqual([
       { name: '天气', text: '雾中灯塔' },
-      '雾中灯塔',
+      '灯塔，雾中灯塔',
     ])
   })
 
@@ -568,14 +624,14 @@ describe('edit tools', () => {
       'connect feeding a text',
       'connect',
       { links: [{ from: 'x2', to: 'p4', role: 'prompt' }] },
-      'x2 feeds p4 as prompt, replacing the prompt line from x1 into p4.',
+      'x2 feeds p4 as prompt, replacing the prompt line from x1 into p4, after its own.',
       ['p1>p4:init', 'p2>p4:reference', 'x2>p4:prompt'],
     ],
     [
       'edit_texts adding a text',
       'edit_texts',
       { texts: [{ create: '雾中灯塔', feeds: ['p4'] }] },
-      'Added x3 "文本 3", the description of p4, replacing the prompt line from x1 into p4.',
+      'Added x3 "提示词片段 3", after the prompt of p4, replacing the prompt line from x1 into p4.',
       ['p1>p4:init', 'p2>p4:reference', 'x3>p4:prompt'],
     ],
   ])('%s replaces the line in a socket that takes one, says which, and undoes as one step', async (_, tool, args, answer, after) => {
@@ -648,6 +704,23 @@ describe('edit tools', () => {
     await call('find_items', {})
     expect(await call('set_liked', { items: ['p1'], liked: true })).toEqual({ text: 'Liked p1.' })
     expect(picture(id)?.results[0]?.liked).toBe(true)
+  })
+
+  it('names a note by the n handle the read tools give it, not by a picture’s', async () => {
+    const { user } = await setup()
+    const { id } = user('node.create', { type: NOTE, position: { x: 0, y: 0 }, params: { name: '便签 1', text: '客户要暖色' } })
+    // No edit tool takes a note, so its handle is asked for as a tool that came across one would.
+    expect(handleOf({ session, handles: new Handles() } as unknown as ToolContext, id)).toBe('n1')
+  })
+
+  it.each([
+    ['a text', TEXT, 'x1'],
+    ['a note', NOTE, 'n1'],
+    ['a frame', FRAME, 'f1'],
+  ])('names %s whose params fail to parse by the handle of its type, not by a picture’s', (_, type, named) => {
+    // Kept as it is in a project from an app that wrote its params otherwise.
+    const document = { nodes: { a: { id: 'a', type, position: { x: 0, y: 0 }, params: { name: 5 } } }, edges: {} }
+    expect(handleOf({ session: { bus: { document } }, handles: new Handles() } as unknown as ToolContext, 'a')).toBe(named)
   })
 
   it('gives an external agent a task whose changes, by any tool, undo as one step under its title', async () => {

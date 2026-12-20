@@ -14,13 +14,14 @@ import { FRAME, frameParamsSchema } from './shared/frame'
 import { IMAGE, imageParamsSchema, OUT, sockets } from './shared/image'
 import { APP } from './shared/nodeTypes'
 import { VIEW, viewParamsSchema } from './shared/savedView'
-import { TEXT, TEXT_OUT, textParamsSchema } from './shared/text'
+import { NOTE, TEXT, TEXT_OUT, textParamsSchema } from './shared/text'
 
 /** What the app's own node types hold and which lines they take; the kernel registers them before any plugin's. */
 export const APP_NODE_TYPES: NodeTypeDef[] = [
   { type: IMAGE, name: '图片', version: 1, params: imageParamsSchema, sockets: { in: sockets, out: [OUT] } },
   { type: FRAME, name: '画框', version: 1, params: frameParamsSchema, sockets: { in: [], out: [] } },
-  { type: TEXT, name: '文本', version: 1, params: textParamsSchema, sockets: { in: [], out: [TEXT_OUT] } },
+  { type: TEXT, name: '提示词片段', version: 1, params: textParamsSchema, sockets: { in: [], out: [TEXT_OUT] } },
+  { type: NOTE, name: '便签', version: 1, params: textParamsSchema, sockets: { in: [], out: [] } },
   { type: VIEW, name: '视图', version: 1, params: viewParamsSchema, sockets: { in: [], out: [] } },
 ]
 

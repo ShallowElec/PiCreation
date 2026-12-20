@@ -2,7 +2,7 @@ import type { PluginInfo, RunState, Session } from '@picreation/kernel/shared/ap
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { callOf } from '@picreation/kernel/shared/steps'
-import { TEXT, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
+import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import type { ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -1316,35 +1316,82 @@ it('a card left once its run of four is done shows its picture again', async () 
   expect(overview(page)).toEqual([])
 })
 
-/** Text `t1`, which gives picture `n1` its description along line `e1`. */
+/**
+ * Text `t1`, which feeds picture `n1`'s prompt along line `e1`, its words, `text`, joining the picture's own by
+ * `textMode`; none is a line drawn before lines joined, whose words take the place of the picture's own.
+ */
 const words = { id: 't1', type: TEXT, position: { x: -400, y: 0 }, params: { name: '文本 1', text: '雪中灯塔' } }
-const fed = () => {
+const fed = (textMode?: TextMode, text = words.params.text) => {
   const store = storeWith()
   store.set({
     doc: {
-      nodes: { n1: picture(), t1: words },
+      nodes: { n1: picture(textMode && { textMode }), t1: { ...words, params: { ...words.params, text } } },
       edges: { e1: { id: 'e1', from: { node: 't1', port: 'text' }, to: { node: 'n1', port: 'prompt' } } },
     },
   })
   return store
 }
 
-it('a picture a text gives its description says which text in place of its own, with no field to write one', async () => {
-  const page = mount(soloCard(fed(), { wired: 'prompt:e1' }))
+it.each<[string, TextMode | undefined, string, boolean]>([
+  ['its own prompt, then the text’s name, its words going after', 'after', '海边的灯塔文本 1', true],
+  ['the text’s name, then its own prompt, its words going before', 'before', '文本 1海边的灯塔', true],
+  ['the text’s name and words in place of its own prompt, by a line drawn before lines joined', undefined, '文本 1雪中灯塔', false],
+])('a picture a text feeds shows %s', async (_, textMode, shown, own) => {
+  const page = mount(card(fed(textMode), { wired: 'prompt:e1' }))
   await page.settle()
-  expect({
-    says: page.text().includes('提示词来自「文本 1」'),
-    own: page.text().includes('海边的灯塔'),
-    fields: page.tagged('textarea').length,
-  }).toEqual({ says: true, own: false, fields: 0 })
+  expect({ shown: page.text().includes(shown), own: page.text().includes('海边的灯塔') }).toEqual({ shown: true, own })
 })
 
-it('taking a text away from a picture’s description takes its line away', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = mount(card(fed(), { wired: 'prompt:e1' }))
+const wrapped = { shown: '文本 1{}海边的灯塔', marked: true, own: true, tip: '一幅海边的灯塔的水彩画' }
+it.each<[string, TextMode | undefined, typeof wrapped]>([
+  ['a line that joins after, shows first, marked, with the prompt they make in its tip', 'after', wrapped],
+  ['a line that joins before, shows first, marked, with the prompt they make in its tip', 'before', wrapped],
+  ['a line that joins in place, shows first, marked, with the prompt they make in its tip', 'replace', wrapped],
+  [
+    'an old line, shows its words as written in place of the picture’s own prompt, unmarked, with them in its tip',
+    undefined,
+    { shown: '文本 1一幅{prompt}的水彩画', marked: false, own: false, tip: '一幅{prompt}的水彩画' },
+  ],
+])('a text with {prompt} in its words, on %s', async (_, textMode, look) => {
+  const page = mount(card(fed(textMode, '一幅{prompt}的水彩画'), { wired: 'prompt:e1' }))
   await page.settle()
-  await page.click('断开文本')
+  const spans = page.tagged('span')
+  expect({
+    shown: page.text().includes(look.shown),
+    marked: spans.some((a) => a.class === 'prompt-snippet-wraps'),
+    own: page.text().includes('海边的灯塔'),
+    tip: spans.find((a) => a.class === 'prompt-snippet-name')?.['data-tip'],
+  }).toEqual({ ...look, shown: true })
+})
+
+it.each<[string, TextMode | undefined, number]>([
+  ['adds to keeps a field to write its own prompt in', 'after', 1],
+  ['takes the words of in place of its own has no field, as its own would not be used', undefined, 0],
+])('the one picture selected that a text %s', async (_, textMode, fields) => {
+  const page = mount(soloCard(fed(textMode), { wired: 'prompt:e1' }))
+  await page.settle()
+  expect(page.tagged('textarea').length).toBe(fields)
+})
+
+it('taking a text away from a picture’s prompt takes its line away', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(card(fed('after'), { wired: 'prompt:e1' }))
+  await page.settle()
+  await page.click('断开')
   expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ command: 'edge.disconnect', args: { id: 'e1' } })
+})
+
+it.each([
+  ['a text’s card has a port to draw a line from', TEXT, true],
+  ['a note’s card has none, as its words feed nothing', NOTE, false],
+])('%s', async (_, type, port) => {
+  const store = fed()
+  store.set({ doc: { nodes: { t1: { ...words, type } }, edges: {} } })
+  const page = mount(
+    <TextCard store={store} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier="full" selected={false} feeds={false} dimmed={false} />,
+  )
+  await page.settle()
+  expect(page.tagged('span').some((a) => a['data-port'] === 't1')).toBe(port)
 })
 
 it('a text’s card shows its words, and sends what is written in it once the card is left', async () => {

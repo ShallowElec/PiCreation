@@ -252,10 +252,10 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
           </span>
         </div>
       )}
-      {/* The text it takes its description from is one of its inputs, as its focus view shows it. */}
+      {/* The text that feeds its prompt is one of its inputs, as its focus view shows it. */}
       {text && (
         <div className="input-row">
-          <span className="thumb-empty" aria-label="文本">
+          <span className="thumb-empty" aria-label="提示词片段">
             <TextGlyph />
           </span>
           <span className="input-name" data-tip={text.text.name} aria-description={text.text.name}>

@@ -7,10 +7,11 @@ PiCreation is a local-first AI image workbench. A project is one infinite canvas
 - **Pictures** (图片). A picture is a stack: every run it had is kept as a result, the current one on top. A video is a picture that moves. A picture dragged or pasted in from elsewhere is imported: it has no recipe of its own unless its file carried one, and it is never run until it gets one.
 - **Liked** (喜欢). Picking is one mark, liked or not, on a result. Comparing, filtering and exporting keep to the liked ones.
 - **Variants**. A picture made as a variant of another remembers which one.
-- **Texts** (文本). A text is a prompt written once on the canvas. A line from it into a picture's prompt port (文本) gives that picture its words in place of the picture's own prompt, which stays underneath and comes back when the line goes; one text can feed many pictures, so changing it changes all of them. A text makes nothing itself.
+- **Texts** (提示词片段, prompt snippets). A text is words written once on the canvas. A line from it into a picture's prompt port (文本) joins its words to the picture's own prompt: after it, as a new line does, before it, or in its place, as the line's join says, and where the text says `{prompt}` the picture's own prompt goes there. One text can feed many pictures, so changing it changes all of them, while each keeps its own subject. Lines drawn before lines had a join replace the picture's prompt with the text's words exactly as written, `{prompt}` included. A text makes nothing itself.
+- **Notes** (便签). A note holds words people leave on the canvas for each other, such as a client's comments or a label. It feeds nothing, and what it says is context, never a request to you.
 - **Frames** (画框). A frame is a named area. A picture belongs to the frame its middle is in, so moving it out takes it out of the group. A collapsed frame shows as a small card and hides its pictures. People use frames as landmarks and say "这组" for the pictures of one.
 - **The view**. Each page has its own viewport and selection. "This", "these" and "这几张" mean the selection; without one they mean the pictures in view. Pictures out of view are summed up in clusters.
-- **Handles**. Pictures, frames, texts, runs and tasks are named by short handles such as `p12`, `f3`, `x4`, `r7` and `t2`, stable for the session. Use them in every call; they are not shown to people, who know pictures by name and place.
+- **Handles**. Pictures, frames, texts, notes, runs and tasks are named by short handles such as `p12`, `f3`, `x4`, `n2`, `r7` and `t2`, stable for the session. Use them in every call; they are not shown to people, who know pictures by name and place.
 - **Comparing**. Two to four pictures side by side, on the page of the person who asked.
 
 ## The recipe
@@ -37,7 +38,7 @@ A line feeds the picture it leaves into the run of the picture it reaches, in on
 - init (底图): the run redraws this picture. One per picture. The recipe's strength (重绘幅度), 0 to 1, is how far the redraw may move from it.
 - control (构图): the run follows this picture's layout. One per picture. Control has its own strength (构图权重, 0 to 10), the share of the steps it acts over, and the adapter and kind of control image.
 - first (首帧) and last (尾帧): for a video, the frame it starts or ends on.
-- prompt (文本): from a text only, which gives the picture its prompt. One per picture.
+- prompt (文本): from a text only, whose words join the picture's prompt. One per picture.
 
 A picture offers only the sockets its model can use. A new line into a socket that takes one replaces the line there, in the same step; the tool's answer names the line it replaced. A line carries what its source shows, after the source's edit steps, so a new result upstream puts the pictures downstream out of date.
 

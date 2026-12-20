@@ -1,7 +1,8 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
 import { CommandError, defineCommand, equal, removeAt, type Transaction } from '@picreation/core'
 import { z } from 'zod'
-import { readImage, RESULTS_REMOVED } from './shared/image'
+import { PROMPT, readImage, RESULTS_REMOVED, storedTextMode } from './shared/image'
+import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 
 /**
  * Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given.
@@ -193,11 +194,45 @@ const like = defineCommand({
 const position = z.strictObject({ x: z.number(), y: z.number() })
 
 /**
+ * Has picture `id` join the words of the text that feeds its 文本 port by `mode` (`ImageParams.textMode`); with none,
+ * as a line drawn before lines chose.
+ */
+function joinBy(tx: Transaction, id: string, mode: TextMode | undefined): void {
+  const node = tx.node(id)
+  if (!readImage(node)) throw new CommandError('only a picture takes a text')
+  const { textMode: _was, ...params } = node.params
+  tx.put('nodes', { ...node, params: mode === undefined ? params : { ...params, textMode: mode } })
+}
+
+/**
+ * Connects text `from` to picture `to`'s 文本 port, its words joining the picture's own prompt by `mode`, as one step:
+ * the line and how it joins, which the picture keeps as a line holds nothing, come and go together. With `replace`, the
+ * line already there goes in the same step, as `edge.connect` replaces one.
+ */
+const connectText = defineCommand({
+  id: 'edge.connectText',
+  title: '连线',
+  effect: 'edit',
+  args: z.strictObject({ from: z.string(), to: z.string(), mode: z.enum(TEXT_MODES), replace: z.string().optional() }),
+  run(tx, { from, to, mode, replace }) {
+    tx.node(from)
+    if (from === to) throw new CommandError('a node cannot connect to itself')
+    if (replace !== undefined) removeAt(tx, replace, { node: to, port: PROMPT })
+    if (Object.values(tx.document.edges).some((e) => e.from.node === from && e.to.node === to && e.to.port === PROMPT))
+      throw new CommandError('this text already feeds this picture')
+    joinBy(tx, to, mode)
+    const id = tx.newId()
+    tx.add('edges', { id, from: { node: from, port: TEXT_OUT }, to: { node: to, port: PROMPT } })
+    return { id }
+  },
+})
+
+/**
  * Adds copied pictures and the connections among them, as one step: undo takes the whole paste back. Each pasted
  * picture has a `key` that the connections use to name it, since its id is only made here. A connection may also come
  * from or go to a node already there, by its id, so pictures made beside another can take its inputs in the same step,
- * and a text made for a picture can give it its description. With `replace`, the line already arriving where a connection
- * goes leaves in the same step, as `edge.connect` replaces one.
+ * and a text made for a picture can feed its prompt, joining it by the connection's `mode`. With `replace`, the line
+ * already arriving where a connection goes leaves in the same step, as `edge.connect` replaces one.
  */
 const paste = defineCommand({
   id: 'canvas.paste',
@@ -212,6 +247,7 @@ const paste = defineCommand({
         port: z.string().min(1),
         fromPort: z.string().min(1),
         replace: z.string().optional(),
+        mode: z.enum(TEXT_MODES).optional(),
       }),
     ),
   }),
@@ -226,6 +262,8 @@ const paste = defineCommand({
       const from = ids.get(edge.from) ?? tx.node(edge.from).id
       const to = ids.get(edge.to) ?? tx.node(edge.to).id
       if (edge.replace !== undefined) removeAt(tx, edge.replace, { node: to, port: edge.port })
+      if (edge.mode !== undefined && edge.port !== PROMPT) throw new CommandError('only a line into a prompt port joins a prompt')
+      if (edge.mode !== undefined) joinBy(tx, to, edge.mode)
       tx.add('edges', { id: tx.newId(), from: { node: from, port: edge.fromPort }, to: { node: to, port: edge.port } })
     }
     return { ids: [...ids.values()] }
@@ -234,7 +272,9 @@ const paste = defineCommand({
 
 /**
  * Moves the end of a line to another picture or role, as one step, so undo puts it back rather than taking it away.
- * With `replace`, the line already there goes in the same step, as `edge.connect` replaces one.
+ * With `replace`, the line already there goes in the same step, as `edge.connect` replaces one. A text's line moved to
+ * another picture joins it the way it joined the first: by the mode that one stores, or by none, as a line drawn before
+ * lines chose.
  */
 const rewire = defineCommand({
   id: 'edge.rewire',
@@ -251,6 +291,8 @@ const rewire = defineCommand({
     if (edge.from.node === to.node) throw new CommandError('a node cannot connect to itself')
     if (replace === id) throw new CommandError('a line cannot replace itself')
     if (replace !== undefined) removeAt(tx, replace, to)
+    if (edge.to.port === PROMPT && to.port === PROMPT && edge.to.node !== to.node)
+      joinBy(tx, to.node, storedTextMode(tx.node(edge.to.node)))
     tx.put('edges', { ...edge, to })
   },
 })
@@ -264,6 +306,7 @@ export const appCommands = (fieldType: StepFieldType) => [
   setCurrent,
   removeResults,
   paste,
+  connectText,
   rewire,
   like,
 ]

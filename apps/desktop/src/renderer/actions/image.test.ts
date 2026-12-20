@@ -1,12 +1,12 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { pictureFootprint } from '@picreation/kernel/shared/layout'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
 import { Store } from '../store'
-import { createPicture, createSweep, runWithModels } from './image'
+import { createPicture, createSweep, createVariant, runWithModels } from './image'
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -98,6 +98,62 @@ it('a sweep of a picture a text describes keeps the text on the cells whose desc
   await createSweep(store, 'p', [cell(0, '雾中灯塔'), cell(1, '雪中灯塔')], '描述', () => true)
   const { edges } = execute.mock.calls.at(-1)?.[0].args as { edges: { to: string; port: string }[] }
   expect(edges).toEqual([{ from: 't', to: 'cell-0', port: 'prompt', fromPort: 'text' }])
+})
+
+/** Picture `p`, its own prompt 灯塔, and text `t`, 水彩, whose words go after it along line `e`. */
+function addedTo(): Store {
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
+  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [], outputs: {}, textMode: 'after' }
+  const session = {
+    document: {
+      nodes: {
+        p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
+        t: { id: 't', type: TEXT, position: { x: -400, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } },
+      },
+      edges: { e: { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'p', port: 'prompt' } } },
+    },
+    rev: 1,
+    runs: [],
+    backend,
+    models: { models: [] },
+    plugins: { plugins: [], problems: [] },
+  }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+it.each([
+  ['a variant', (store: Store) => createVariant(store, 'p')],
+  ['each picture compared with other models', (store: Store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }])],
+])('%s of a picture a text adds to joins the text’s words to its prompt as the original does', async (_, make) => {
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'v', ids: ['v'] }, rev: 1 })
+  execute.mockClear()
+  await make(addedTo())
+  const made = execute.mock.calls.flatMap(([r]) => {
+    const args = r.args as { params?: ImageParams; nodes?: { params: ImageParams }[] }
+    return r.command === 'node.create' ? [args.params] : r.command === 'canvas.paste' ? (args.nodes ?? []).map((n) => n.params) : []
+  })
+  expect(made.map((params) => params?.textMode)).toEqual(['after'])
+})
+
+it('a sweep of a picture a text adds to keeps its own prompt and the text on the cells whose prompt it did not change', async () => {
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1'] }, rev: 1 })
+  const store = addedTo()
+  const recipe = readImage(store.state.doc.nodes['p'])!.recipe!
+  const cell = (col: number, prompt: string) => ({ row: 0, col, name: prompt, recipe: { ...recipe, prompt } })
+  await createSweep(store, 'p', [cell(0, '灯塔，水彩'), cell(1, '雪中灯塔，水彩')], '提示词', () => true)
+  const { nodes, edges } = execute.mock.calls.at(-1)?.[0].args as { nodes: { params: ImageParams }[]; edges: { to: string }[] }
+  expect({
+    cells: nodes.slice(1).map(({ params }) => [params.recipe?.prompt, params.textMode]),
+    lines: edges.map((e) => e.to),
+  }).toEqual({
+    cells: [
+      ['灯塔', 'after'],
+      ['雪中灯塔，水彩', undefined],
+    ],
+    lines: ['cell-0'],
+  })
 })
 
 it('a sweep adds every cell but starts, and weighs against the budget, only those that can run here', async () => {

@@ -8,7 +8,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { PipelineInfo } from '@picreation/kernel/shared/api'
-import { currentInputs, olderMade, outputName, readImage, takes } from '@picreation/kernel/shared/image'
+import { currentInputs, olderMade, outputName, readImage, runRecipe, takes } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { modelTitle, tierName } from '../labels'
@@ -16,7 +16,6 @@ import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Chip, Stat } from '../ui/labels'
-import { asRun, asSet } from './differences'
 import { DiffChips } from './DiffChips'
 import { RoleTag } from './EdgeChip'
 import type { StepKinds } from './EditLayer'
@@ -210,7 +209,8 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   const recipe = p?.recipe
   const older = olderMade(doc, id)
   const result = older ? p?.current : undefined
-  const made = older ? [older.recipe, older.inputs] : recipe && [recipe, currentInputs(doc, id)]
+  // What it runs with: its own recipe with the words of a text that feeds it joined, which change on the text and the line.
+  const made = older ? [older.recipe, older.inputs] : recipe && [runRecipe(doc, id, recipe), currentInputs(doc, id)]
   const key = recipe ? JSON.stringify([made, result, p.steps, placesKey(backend, [(older?.recipe ?? recipe).model])]) : ''
   const [shown, setShown] = useState<{ info: PipelineInfo } | { error: string } | null>(null)
   const [raw, setRaw] = useState(false)
@@ -243,7 +243,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
       {older && p.results[p.current] && (
         <p className="flow-older">
           <span className="quiet-inline">这张结果的流程</span>
-          <DiffChips store={store} doc={doc} then={asSet(p.results[p.current]!)} now={asRun(doc, id, recipe)} />
+          <DiffChips store={store} doc={doc} then={p.results[p.current]} of={{ id, recipe }} />
         </p>
       )}
       <Stages

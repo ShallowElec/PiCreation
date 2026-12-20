@@ -72,10 +72,12 @@ describe('NodeTypes', () => {
   })
 
   it.each([
-    ['a line from a port the picture has not', 'image', 'frame', '图片没有插口 frame'],
-    ['a line to a port the picture has not', 'image', 'image', '图片没有插口 image'],
-  ])('refuses %s', (_, fromPort, toPort, reason) => {
-    const doc = { nodes: { a: node('image', picture), b: node('image', picture) }, edges: {} }
+    ['a line from a port the picture has not', 'image', 'image', 'frame', '图片没有插口 frame'],
+    ['a line to a port the picture has not', 'image', 'image', 'image', '图片没有插口 image'],
+    ['a line from a note into a prompt, as a note feeds nothing', 'note', 'text', 'prompt', '便签没有插口 text'],
+  ])('refuses %s', (_, from, fromPort, toPort, reason) => {
+    const words = { name: '便签 1', text: '客户要暖色' }
+    const doc = { nodes: { a: node(from, from === 'note' ? words : picture), b: node('image', picture) }, edges: {} }
     const change: Change = {
       table: 'edges',
       id: 'e',

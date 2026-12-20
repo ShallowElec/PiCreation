@@ -2,7 +2,7 @@ import type { ImportReport, Session } from '@picreation/kernel/shared/api'
 import type { LibraryModel } from '@picreation/kernel/shared/models'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
-import { PromptFrom } from './canvas/CardControls'
+import { PromptWith } from './canvas/CardControls'
 import { View } from './canvas/view'
 import { ImportNotice } from './chrome/ImportNotice'
 import { Problem } from './chrome/settings/Machines'
@@ -87,7 +87,11 @@ it.each([
     },
     'machine-problem',
   ],
-  ['the text a prompt comes from', () => mount(<PromptFrom store={store()} from="t" />), 'prompt-from-name'],
+  [
+    'the text a prompt takes words from',
+    () => mount(<PromptWith store={store()} from="t" mode="after" prompt="海边的灯塔" own={null} />),
+    'prompt-snippet-name',
+  ],
   ['whether the project is saved', () => mount(<ProjectCluster store={store()} back={null} />), 'save-dot'],
   [
     'a plugin an imported project lacks',

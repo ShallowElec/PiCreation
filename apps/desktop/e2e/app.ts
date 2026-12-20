@@ -192,7 +192,8 @@ export function personToken(home: string, role: 'editor' | 'viewer'): string {
 
 /**
  * Double-clicks empty canvas at a share of the window, which opens a new picture's card there. A picture still selected
- * has its inspector resting over the right of a small window, so it is let go of first: the click lands on canvas.
+ * has its inspector resting over the right of a small window, so it is let go of first: the click lands on canvas. On
+ * an empty canvas a share that falls on a starter is taken just clear of it (`clearOfStarters`).
  */
 export async function draftAt(window: Page, at: [number, number]) {
   await window.locator('.canvas').waitFor()
@@ -201,7 +202,36 @@ export async function draftAt(window: Page, at: [number, number]) {
     await expect(window.locator('.inspector')).toHaveCount(0)
   }
   const size = await window.evaluate(() => [innerWidth, innerHeight])
-  await window.mouse.dblclick((size[0] ?? 0) * at[0], (size[1] ?? 0) * at[1])
+  const point = await clearOfStarters(window, { x: (size[0] ?? 0) * at[0], y: (size[1] ?? 0) * at[1] })
+  await window.mouse.dblclick(point.x, point.y)
+}
+
+/** How far from a starter's button a press still counts as on it, in px: what rounding the boxes can move them by. */
+const NEAR = 2
+
+/**
+ * `point`, or, where it falls on a button of the empty canvas's starters, which would take the press, the nearest point
+ * straight above or below it that no button takes: their heading and the room between them let presses through to the
+ * canvas. It moves no further than it must, as what the picture made there meets later depends on where it is. Where
+ * the starters lie depends on their names and the font, so they are measured, once they have risen into place.
+ */
+async function clearOfStarters(window: Page, point: { x: number; y: number }): Promise<{ x: number; y: number }> {
+  const buttons = await window.locator('.starters').evaluateAll(async (starters) => {
+    await Promise.all(starters.flatMap((s) => s.getAnimations()).map((a) => a.finished))
+    return starters.flatMap((s) =>
+      [...s.querySelectorAll('button')].map((b) => {
+        const r = b.getBoundingClientRect()
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+      }),
+    )
+  })
+  const taken = (y: number) =>
+    buttons.some((b) => point.x > b.left - NEAR && point.x < b.right + NEAR && y > b.top - NEAR && y < b.bottom + NEAR)
+  if (!taken(point.y)) return point
+  // The topmost button's top is always clear above, so there is a height to take.
+  const clear = buttons.flatMap((b) => [b.top - NEAR - 1, b.bottom + NEAR + 1]).filter((y) => !taken(y))
+  const y = clear.reduce((best, y) => (Math.abs(y - point.y) < Math.abs(best - point.y) ? y : best))
+  return { x: point.x, y }
 }
 
 /**

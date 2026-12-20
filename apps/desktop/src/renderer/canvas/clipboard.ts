@@ -1,15 +1,16 @@
 /**
  * Pictures on the clipboard: what ⌘C puts there and ⌘V reads back, so a copy survives switching projects. Other apps
  * get the prompts as plain text; the cards travel as JSON inside the HTML beside it (`transfer`), as design tools keep
- * their own data there, so a text field pasted into gets words and never the data. The connections among the copied pictures go with them; connections to pictures left behind do not, so a
- * picture copied without the text that gives it its description carries that description in its own recipe instead.
+ * their own data there, so a text field pasted into gets words and never the data. The connections among the copied
+ * pictures go with them; connections to pictures left behind do not, so a picture copied without the text that feeds
+ * its prompt carries the words it is made from in its own recipe instead.
  * The text can be pasted anywhere, so it names no path: its models by hash or name (`pathFreeChanges`), and not the
  * project it was copied from, whose files a paste finds by their hashes among the person's projects.
  */
 import type { ProjectDocument } from '@picreation/core'
 import { choicesNamed, pathFreeChanges, type StepFields } from '@picreation/kernel/shared/exported'
-import { ASSET_ID, PROMPT, promptSource, readImage, runRecipe, type Offering } from '@picreation/kernel/shared/image'
-import { readText } from '@picreation/kernel/shared/text'
+import { ASSET_ID, PROMPT, promptSource, readImage, runRecipe, storedTextMode, type Offering } from '@picreation/kernel/shared/image'
+import { composePrompt, readText, readWords } from '@picreation/kernel/shared/text'
 import type { Point, Rect } from './camera'
 import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
 
@@ -58,15 +59,16 @@ const DATA = 'data-picreation-pictures'
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /**
- * What goes on the clipboard for `copied`: its prompts, once each, as plain text, and the cards in HTML around them. A
- * picture whose description comes from a copied text gives none of its own: the text's words are the ones it is drawn
- * from.
+ * What goes on the clipboard for `copied`: its prompts and notes, once each, as plain text, and the cards in HTML around
+ * them. A picture a copied text feeds gives the words it is drawn from, its own joined with the text's.
  */
 export function transfer(copied: Copied): { text: string; html: string } {
-  const described = new Set(copied.edges.flatMap((e) => (e.port === PROMPT ? [e.to] : [])))
-  const prompts = copied.nodes.flatMap((n) => {
-    const node = { id: n.key, type: n.type, position: n.position, params: n.params as never }
-    const words = readText(node)?.text ?? (described.has(n.key) ? '' : (readImage(node)?.recipe?.prompt ?? ''))
+  const nodes = new Map(copied.nodes.map((n) => [n.key, { id: n.key, type: n.type, position: n.position, params: n.params as never }]))
+  const fed = new Map(copied.edges.flatMap((e) => (e.port === PROMPT ? [[e.to, e.from] as const] : [])))
+  const prompts = [...nodes.values()].flatMap((node) => {
+    const own = readImage(node)?.recipe?.prompt ?? ''
+    const text = readText(nodes.get(fed.get(node.id) ?? ''))
+    const words = readWords(node)?.text ?? (text ? composePrompt(own, text.text, storedTextMode(node)) : own)
     return words.trim() ? [words.trim()] : []
   })
   const text = [...new Set(prompts)].join('\n\n')

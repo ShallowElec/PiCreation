@@ -1,7 +1,19 @@
+import type { EdgeRecord, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import type { Step } from '@picreation/kernel/shared/steps'
-import { defaultRecipe, IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
-import { act, useRef } from 'react'
+import {
+  defaultRecipe,
+  IMAGE,
+  nodeRect,
+  PROMPT,
+  promptSource,
+  readImage,
+  runRecipe,
+  storedTextMode,
+  type ImageParams,
+} from '@picreation/kernel/shared/image'
+import { TEXT, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
+import { act, useRef, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
@@ -11,14 +23,18 @@ import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
 import { focusState } from '../focus'
 import { View } from '../view'
+import { useDraft, type DraftState } from './useDraft'
 import { useEditing, useEditMode } from './useEditMode'
+import { NOTHING } from './useScene'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
-// commit, and `act` warns unless told it runs in a test.
+// commit, and `act` warns unless told it runs in a test. Finishing a draft blurs the focused element, which it tells
+// from other things on the page by `HTMLElement`.
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, innerWidth: 1600 })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('HTMLElement', class {})
 })
 
 /** The frames asked for and not yet drawn, by their ids; `frames(n)` draws n of them, 50 ms apart on the page's clock. */
@@ -529,4 +545,120 @@ it.each([
   ],
 ])('%s', (_, start, prompt, inputs) => {
   expect(startedFrom(start)).toEqual({ prompt, inputs })
+})
+
+/** What a copy is fed and runs with: the text's line into its prompt, how the line joins, and the prompt it runs with. */
+interface Copied {
+  line?: { node: string; port: string }
+  join?: TextMode
+  prompt: string
+}
+const fed = { node: 't', port: TEXT_OUT }
+it.each<[string, TextMode | undefined, { prompt: string; ownPrompt?: string }, Copied]>([
+  [
+    'after its own prompt makes a copy with the same line and join, which runs with its prompt',
+    'after',
+    { prompt: '猫，水彩', ownPrompt: '猫' },
+    { line: fed, join: 'after', prompt: '猫，水彩' },
+  ],
+  [
+    'on an old line, in place of its own prompt, makes a copy with the same old line, which runs with its prompt',
+    undefined,
+    { prompt: '水彩' },
+    { line: fed, prompt: '水彩' },
+  ],
+  [
+    'after its own prompt makes a copy of a result made before it was connected with that result’s prompt and no line',
+    'after',
+    { prompt: '猫', ownPrompt: '猫' },
+    { prompt: '猫' },
+  ],
+  [
+    'after its own prompt makes a copy of a result made with other words of it with that result’s prompt and no line',
+    'after',
+    { prompt: '猫，油画', ownPrompt: '猫' },
+    { prompt: '猫，油画' },
+  ],
+  [
+    'before its own prompt makes a copy of a result made while it joined after with that result’s prompt and no line',
+    'before',
+    { prompt: '猫，水彩', ownPrompt: '猫' },
+    { prompt: '猫，水彩' },
+  ],
+])('做同款 of a picture a snippet feeds %s', async (_, mode, then, copied) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'c' } })
+  const offers = { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] }
+  const recipe = (prompt: string) => defaultRecipe({ model: 'm', tier: '', width: 512, height: 384, count: 1 }, offers, prompt)
+  const made = { recipe: recipe(then.prompt), ...(then.ownPrompt === undefined ? {} : { ownPrompt: then.ownPrompt }), inputs: [], seed: 1 }
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3, made }]
+  const params = { ...picture.params, recipe: recipe('猫'), results, steps: [], outputs: {}, ...(mode && { textMode: mode }) }
+  const node = { ...picture, params }
+  const text = { id: 't', type: TEXT, position: { x: 0, y: 300 }, params: { name: '提示词片段 1', text: '水彩' } }
+  const line = { id: 'e', from: { node: 't', port: TEXT_OUT }, to: { node: 'p', port: PROMPT } }
+  const doc: ProjectDocument = { nodes: { p: node, t: text }, edges: { e: line } }
+  const p = readImage(node)
+  if (!p) throw new Error('not a picture')
+  const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
+  const items = new Map([['p', item]])
+  const session = { runs: [], preferences: {}, document: doc, rev: 1, backend: { models: [], backends: [], runsOn: {} } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const view = new View()
+  view.setViewport({ w: 1600, h: 1000 })
+  const seen: { edit?: ReturnType<typeof useEditMode>; drafting?: DraftState } = {}
+  function Probe() {
+    const [selection, setSelection] = useState(NOTHING)
+    const drafting = useDraft({
+      store,
+      runs: new Map(),
+      byId: items,
+      selection,
+      setSelection,
+      elsewhere: false,
+      compare: () => undefined,
+      pulse: () => undefined,
+    })
+    seen.drafting = drafting
+    seen.edit = useEditMode({
+      store,
+      view,
+      state: useEditing(),
+      rootRef: useRef(null),
+      itemsRef: useRef(items),
+      items: [item],
+      byId: items,
+      restOf: (id) => items.get(id)?.rect ?? null,
+      solo: null,
+      frame: null,
+      card: null,
+      ghost: drafting.ghost,
+      still: true,
+      setSelection,
+      startDraft: drafting.startDraft,
+      steps: new Map(),
+    })
+    return null
+  }
+  mount(<Probe />)
+  await act(async () => seen.edit?.sameAs('p'))
+  await act(() => seen.drafting?.finishDraft(false))
+  // The copy as the kernel holds it once it has made what was sent: a text's line drawn with a join stores it on the copy.
+  let copy: NodeRecord | undefined
+  const edges: Record<string, EdgeRecord> = {}
+  for (const [{ command, args }] of execute.mock.calls) {
+    if (command === 'node.create') copy = { id: 'c', type: IMAGE, position: { x: 0, y: 0 }, ...(args as { params: ImageParams }) }
+    if (command === 'edge.connect') edges[command] = { id: command, ...(args as Omit<EdgeRecord, 'id'>) }
+    if (command === 'edge.connectText' && copy) {
+      const { from, mode } = args as { from: string; mode: string }
+      edges[command] = { id: command, from: { node: from, port: TEXT_OUT }, to: { node: 'c', port: PROMPT } }
+      copy = { ...copy, params: { ...copy.params, textMode: mode } }
+    }
+  }
+  const own = readImage(copy)?.recipe
+  if (!copy || !own) throw new Error('no copy')
+  const after: ProjectDocument = { nodes: { ...doc.nodes, c: copy }, edges: { ...doc.edges, ...edges } }
+  expect({
+    line: promptSource(after, 'c')?.edge.from,
+    join: storedTextMode(copy),
+    prompt: runRecipe(after, 'c', own).prompt,
+  }).toEqual(copied)
 })

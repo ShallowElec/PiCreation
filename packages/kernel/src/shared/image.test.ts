@@ -24,6 +24,7 @@ import {
   replacedLine,
   resultSchema,
   runBlocker,
+  runRecipe,
   takes,
   type ImageParams,
   type Offering,
@@ -32,7 +33,7 @@ import {
   type Role,
   type Socket,
 } from './image'
-import { TEXT, TEXT_OUT } from './text'
+import { NOTE, TEXT, TEXT_OUT, type TextMode } from './text'
 
 const nothingOffered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 
@@ -591,7 +592,7 @@ describe('a text feeding a picture’s description', () => {
   })
 
   it.each([
-    ['an empty text over a description of its own', fed([text('t', ' '), picture('a')], 't', ['a']), '文本「t」还是空的'],
+    ['an empty text over a description of its own', fed([text('t', ' '), picture('a')], 't', ['a']), '提示词片段「t」还是空的'],
     [
       'no description of its own under a text',
       fed([text('t', '灯塔'), picture('a', { recipe: { ...recipe, prompt: '' } })], 't', ['a']),
@@ -603,16 +604,65 @@ describe('a text feeding a picture’s description', () => {
 
   it('keeps a picture fed an empty text from running, though its model takes no prompt', () => {
     const d = fed([text('t', ' '), picture('a', { recipe: { ...recipe, prompt: '' } })], 't', ['a'])
-    expect(runBlocker(d, 'a', sizeOnly)).toBe('文本「t」还是空的')
+    expect(runBlocker(d, 'a', sizeOnly)).toBe('提示词片段「t」还是空的')
   })
 
-  const board = fed([text('t', '灯塔'), text('u', '雪'), picture('a'), picture('b'), picture('photo', { recipe: null })], 't', ['a'])
+  /** Picture a with prompt `own`, fed text `words` by `mode`; with none, by a line drawn before lines had one. */
+  const joined = (own: string, words: string, mode?: TextMode) => {
+    const a = picture('a', { recipe: { ...recipe, prompt: own } })
+    return fed([text('t', words), { ...a, params: { ...a.params, ...(mode && { textMode: mode }) } }], 't', ['a'])
+  }
+  it.each<[string, string, string, TextMode | undefined, string]>([
+    ['after the picture’s own', '灯塔', '水彩，柔和的光', 'after', '灯塔，水彩，柔和的光'],
+    ['before it', '灯塔', '水彩', 'before', '水彩，灯塔'],
+    ['around it where they say {prompt}', '灯塔', '一幅{prompt}的水彩画', 'after', '一幅灯塔的水彩画'],
+    [
+      'around it where they say {prompt}, whichever way the line joins',
+      'a lighthouse',
+      'watercolour of {prompt}',
+      'before',
+      'watercolour of a lighthouse',
+    ],
+    [
+      'around it where they say {prompt}, a $ in the picture’s own as written',
+      'a $& sign, $$5',
+      'watercolour of {prompt}',
+      'after',
+      'watercolour of a $& sign, $$5',
+    ],
+    ['after English words by a comma and a space', 'a lighthouse', 'watercolour', 'after', 'a lighthouse, watercolour'],
+    ['after a prompt ending in a comma by that one comma', '灯塔，', '水彩', 'after', '灯塔，水彩'],
+    ['after a sentence by a space', 'A lighthouse.', 'Soft light.', 'after', 'A lighthouse. Soft light.'],
+    ['on their own when the picture has no prompt', '', '水彩', 'after', '水彩'],
+    ['in place of the picture’s own', '灯塔', '水彩', 'replace', '水彩'],
+    [
+      'in place of the picture’s own but around it where they say {prompt}',
+      'a lighthouse',
+      'watercolour of {prompt}',
+      'replace',
+      'watercolour of a lighthouse',
+    ],
+    ['in place of the picture’s own when the line was drawn before lines joined', '灯塔', '水彩', undefined, '水彩'],
+    [
+      'as they stand, {prompt} too, when the line was drawn before lines joined',
+      '灯塔',
+      '一幅{prompt}的水彩画',
+      undefined,
+      '一幅{prompt}的水彩画',
+    ],
+  ])('a picture runs with the words of its text %s', (_, own, words, mode, prompt) => {
+    expect(runRecipe(joined(own, words, mode), 'a', { ...recipe, prompt: own }).prompt).toBe(prompt)
+  })
+
+  const note = { id: 'n', type: NOTE, position: { x: 0, y: 0 }, params: { name: 'n', text: '客户要暖色' } }
+  const board = fed([text('t', '灯塔'), text('u', '雪'), note, picture('a'), picture('b'), picture('photo', { recipe: null })], 't', ['a'])
   it.each<[string, string | null, string, Socket, string | null]>([
     ['a text into a picture’s description', 'u', 'b', PROMPT, null],
-    ['a text as a reference', 'u', 'b', 'reference', '文本只能接到「文本」插口，不能作为参考'],
-    ['a picture into a description', 'a', 'b', PROMPT, '只有文本能接到这里'],
-    ['a dropped picture into a description', null, 'b', PROMPT, '只有文本能接到这里'],
-    ['a text into another text', 't', 'u', PROMPT, '文本只能接到图片上'],
+    ['a text as a reference', 'u', 'b', 'reference', '提示词片段只能接到「文本」插口，不能作为参考'],
+    ['a picture into a description', 'a', 'b', PROMPT, '只有提示词片段能接到这里'],
+    ['a dropped picture into a description', null, 'b', PROMPT, '只有提示词片段能接到这里'],
+    ['a note into a description', 'n', 'b', PROMPT, '只有提示词片段能接到这里'],
+    ['a text into another text', 't', 'u', PROMPT, '提示词片段只能接到图片上'],
     ['a text into an imported picture', 'u', 'photo', PROMPT, '导入的图片不能有输入'],
     ['a second text into one description, which replaces the first', 'u', 'a', PROMPT, null],
     ['the same text twice', 't', 'a', PROMPT, '已经连过了'],

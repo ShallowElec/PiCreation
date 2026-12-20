@@ -1,4 +1,14 @@
-import { currentResult, fitChange, inputEdges, isVideo, readImage, runRecipe, videoModel } from '@picreation/kernel/shared/image'
+import {
+  currentResult,
+  fitChange,
+  inputEdges,
+  isVideo,
+  ownRecipe,
+  PROMPT,
+  promptSource,
+  readImage,
+  videoModel,
+} from '@picreation/kernel/shared/image'
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import {
   useCallback,
@@ -17,6 +27,7 @@ import { motionOff } from '../../motion'
 import { isNarrow, isSheet } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
+import { snippetDifference } from '../differences'
 import {
   editable,
   editShown,
@@ -407,7 +418,11 @@ export function useEditMode(m: EditMode) {
   /**
    * A new picture beside `id` with the settings of its result `result`, by default the one it shows (做同款): the recipe
    * that result was made with and the inputs it was made from that are still on the canvas. A result not made here, as
-   * an imported picture's, gives the picture's own recipe and inputs.
+   * an imported picture's, gives the picture's own recipe and inputs. A text that feeds the picture feeds the new one,
+   * joined as it joins the picture's own prompt, which the new one takes as the picture takes it back (`ownRecipe`), so
+   * the text's words are not in it twice; unless the line no longer makes that result (`snippetDifference`), as it was
+   * made before the line or with other words or another join: the new one then takes the prompt the result was made
+   * with, and no line, so it makes another like it.
    */
   const sameAs = useCallback(
     (id: string, result?: number) => {
@@ -415,17 +430,22 @@ export function useEditMode(m: EditMode) {
       if (!item?.p.recipe) return
       const { doc } = store.state
       const made = item.p.results[result ?? item.p.current]?.made
-      const recipe = made?.recipe ?? runRecipe(doc, id, item.p.recipe)
-      const inputs = made
+      const source = promptSource(doc, id)
+      const text = source && !(made && snippetDifference(doc, id, made)) ? source : undefined
+      const recipe = made ? (text ? ownRecipe(doc, id, made) : made.recipe) : item.p.recipe
+      const pictures = made
         ? made.inputs.flatMap((i) => (doc.nodes[i.node] ? [{ from: i.node, role: i.role }] : []))
         : inputEdges(doc, id).map(({ edge, role }) => ({ from: edge.from.node, role }))
+      const inputs: act.Draft['inputs'] = text ? [...pictures, { from: text.edge.from.node, role: PROMPT }] : pictures
       const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
       const at = besides(
         item.rect,
         size,
         items.map((i) => i.rect),
       )
-      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe)
+      // A line drawn before lines chose stays one.
+      const join = text ? (text.mode ?? null) : undefined
+      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, undefined, undefined, join)
     },
     [byId, items, store, startDraft],
   )

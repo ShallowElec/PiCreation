@@ -231,11 +231,14 @@ export const Link = () => (
   </Icon>
 )
 
-/** Disconnect: the links apart. */
+/**
+ * Disconnect: a chain's two links pulled apart, with the break marked between them. Level, so it does not read as the
+ * diagonal arrows of expand, which the links drawn on a slant did at a small size.
+ */
 export const Unlink = () => (
   <Icon>
-    <path d="M14.5 9.5 18.7 5.3M9.5 14.5l-4.2 4.2" />
-    <path d="M13 6.3l.7-.7a4 4 0 0 1 5.7 5.7l-.7.7M11 17.7l-.7.7a4 4 0 0 1-5.7-5.7l.7-.7" />
+    <path d="M9 7H7a5 5 0 0 0 0 10h2M15 7h2a5 5 0 0 1 0 10h-2" />
+    <path d="M12 4.5v2.5M12 17v2.5" />
   </Icon>
 )
 
@@ -475,6 +478,14 @@ export const Frame = () => (
 export const Text = () => (
   <Icon>
     <path d="M5.5 6.5V5h13v1.5M12 5v14M9.5 19h5" />
+  </Icon>
+)
+
+/** A sticky note with its corner turned: words left on the canvas for people. */
+export const Note = () => (
+  <Icon>
+    <path d="M5 5h14v9l-5 5H5Z" />
+    <path d="M19 14h-5v5" />
   </Icon>
 )
 

@@ -63,7 +63,7 @@ export function useLinking({ view, doc, backend, items, hidden, draft }: Linking
       .filter(({ node, p }) => p.recipe && !hidden.has(node.id))
       .map(({ node, rect }) => ({ id: node.id, rect, ports: socketsOf(node.id) }))
     const { target, zone } = landOn(world, z, cards, null, (id, role) => !connectBlocker(doc, null, id, role, backend))
-    // A picture dropped feeds a role; only a text gives a description.
+    // A picture dropped feeds a role; only a text feeds the prompt.
     if (target && zone !== PROMPT) return { node: target, zone }
     const hit = items.find(({ node, p, rect }) => {
       if (!p.recipe || hidden.has(node.id)) return false

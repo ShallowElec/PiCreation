@@ -994,13 +994,17 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           connected={Object.values(pickDoc.edges).filter((e) => e.to.node === popped.node && e.to.port === popped.role).length}
           // Only a role can be one the model cannot take; every model takes a description.
           blocker={popped.role === PROMPT ? null : connectBlocker(pickDoc, null, popped.node, popped.role, backend)}
-          pickWhy={sources?.size ? null : `画布上没有能连到「${portName[popped.role]}」的${popped.role === PROMPT ? '文本' : '图片'}`}
+          pickWhy={sources?.size ? null : `画布上没有能连到「${portName[popped.role]}」的${popped.role === PROMPT ? '提示词片段' : '图片'}`}
           {...(popped.node !== DRAFT && {
             add: () => {
               port.close()
-              // A description becomes a text of its own beside the picture, which other pictures can then take too.
+              // A new text beside the picture, to write words in that go after its prompt and other pictures can take too.
               if (popped.role === PROMPT) {
-                void act.textFor(store, popped.node).then((id) => id && setSelection(new Set([id])))
+                void act.textFor(store, popped.node).then((id) => {
+                  if (!id) return
+                  setSelection(new Set([id]))
+                  store.set({ writeText: id })
+                })
                 return
               }
               // The panel left of the port; what it adds, left of the picture it feeds, as a picture dropped on the port lands.

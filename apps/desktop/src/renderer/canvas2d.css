@@ -1131,29 +1131,70 @@ body,
   color: var(--sr-t4);
 }
 
-/* In place of the prompt of a picture a text gives its description: which text, in text's colour, and its unlink. */
-.prompt-from {
+/*
+ * The prompt of a picture a text feeds: its own and the text's chip in the order they join, or the chip and the text's
+ * words where they take its place. The chip keeps its name whole up to half the line; its own words take the rest.
+ */
+.prompt-with {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--sr-type-text);
 }
 
-.prompt-from > svg {
+.prompt-with > :not(.prompt-snippet) {
+  flex: 1;
+  min-width: 0;
+}
+
+.prompt-with.stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.prompt-with.stacked > :not(.prompt-snippet) {
+  flex: none;
+}
+
+.prompt-snippet {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  max-width: 50%;
+  height: 24px;
+  padding: 0 8px 0 2px;
+  border-radius: 6px;
+  background: var(--sr-type-text-rest);
+  color: var(--sr-type-text);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.prompt-with.stacked .prompt-snippet {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.prompt-snippet > svg {
   flex: none;
   width: 14px;
   height: 14px;
+  margin: 0 2px 0 4px;
 }
 
-.prompt-from-name {
-  flex: 1;
+.prompt-snippet-name {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* After the name of a snippet whose words take the picture's own prompt inside them, where they say {prompt}. */
+.prompt-snippet-wraps {
+  flex: none;
+  margin-left: 2px;
+  opacity: 0.7;
 }
 
 .prompt-unlink {
@@ -1161,13 +1202,13 @@ body,
   display: grid;
   flex: none;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: none;
-  color: var(--sr-t3);
+  color: inherit;
   cursor: pointer;
 }
 
@@ -1179,6 +1220,24 @@ body,
 .prompt-unlink svg {
   width: 14px;
   height: 14px;
+}
+
+/* A text's words in place of the picture's prompt, read as its prompt is. */
+.prompt-words {
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--sr-t3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.prompt-with.stacked .prompt-words {
+  white-space: pre-wrap;
+}
+
+.prompt-words.none {
+  color: var(--sr-t4);
 }
 
 /*
@@ -1237,6 +1296,11 @@ body,
   display: grid;
   place-items: center;
   color: var(--sr-type-text);
+}
+
+/* A note feeds nothing, so it is not in the colour of what feeds a prompt. */
+.card2d.note .card2d-kind {
+  color: var(--sr-t3);
 }
 
 .card2d-kind svg {

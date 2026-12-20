@@ -14,7 +14,7 @@ import { readFrame } from './frame'
 import { cardRoom } from './layout'
 import { VIEW } from './savedView'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
-import { readText, type TextParams } from './text'
+import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type TextParams } from './text'
 
 export const IMAGE = 'image'
 /** The port a picture leaves by; the port it arrives at is its role. */
@@ -25,7 +25,7 @@ export const mediaKinds = ['image', 'video', 'audio'] as const satisfies readonl
 export const roles = ['reference', 'init', 'control', 'first', 'last'] as const
 export type Role = (typeof roles)[number]
 export const roleName: Record<Role, string> = { reference: '参考', init: '底图', control: '构图', first: '首帧', last: '尾帧' }
-/** The port a picture takes its description at, from a text node, in place of its own. */
+/** The port a picture takes a text node's words at, which join its own prompt as the picture's `textMode` says. */
 export const PROMPT = 'prompt'
 /** What a line arriving at a picture does there: feed it a picture in a role, or its description. */
 export const sockets = [...roles, PROMPT] as const
@@ -313,6 +313,13 @@ export const resultSchema = z.object({
   made: z
     .object({
       recipe: recipeSchema,
+      /**
+       * The picture's own prompt, which `recipe` holds joined with the words of a text that fed the run: what
+       * 用这张的参数 gives back to the picture while a text feeds it (`ownRecipe`), as the text's line joins them again.
+       * None where the text's words took its place (`replacesOwn`), as it had no part in the result, or the result was
+       * made before format 5.
+       */
+      ownPrompt: z.string().optional(),
       inputs: z.array(inputSchema),
       /** Absent when the backend told none and none was sent, as a platform that draws its own. */
       seed: z.int().optional(),
@@ -344,6 +351,12 @@ export const imageParamsSchema = z.object({
     .default([]),
   /** Each step's last output, by step id; kept when a step is removed, so undo brings it back current. */
   outputs: z.record(z.string(), outputSchema).default({}),
+  /**
+   * How the words of the text feeding this picture's 文本 port join its own prompt. It is the line's, kept here as a
+   * line holds nothing of its own and the port takes one line. A picture with no mode takes the text's words in place of
+   * its own, as every line did before lines chose (`textModeOf`).
+   */
+  textMode: z.enum(TEXT_MODES).optional(),
   /** On a server, where several people edit one project: who started the picture's newest run, by account and name. */
   startedBy: z.object({ account: z.string(), name: z.string() }).optional(),
   /**
@@ -405,8 +418,8 @@ export function nodeRect(node: NodeRecord, p: ImageParams): { x: number; y: numb
 
 /**
  * Where the cards on the canvas are, pictures, texts and other nodes' cards, so new ones, the page's and agents' alike,
- * are placed clear of them; a text with the room it may grow into (`cardRoom`). Frames are left out, as pictures are put
- * into them, and saved views, which are not drawn.
+ * are placed clear of them; a text or a note with the room it may grow into (`cardRoom`). Frames are left out, as
+ * pictures are put into them, and saved views, which are not drawn.
  */
 export function cardRects(doc: ProjectDocument): { x: number; y: number; w: number; h: number }[] {
   return Object.values(doc.nodes).flatMap((n) => {
@@ -441,17 +454,30 @@ export function shownAsset(doc: ProjectDocument, node: string): string | null {
   return result ? result.asset : null
 }
 
-/** The text node that gives picture `node` its description, with the line from it; null when none does. */
-export function promptSource(doc: ProjectDocument, node: string): { edge: EdgeRecord; text: TextParams } | null {
+/**
+ * How a text feeding picture node `node` joins its prompt as the picture stores it (`ImageParams.textMode`), read
+ * without checking the rest; none for a line drawn before lines chose, which `composePrompt` tells apart.
+ */
+export const storedTextMode = (node: NodeRecord | undefined): TextMode | undefined =>
+  TEXT_MODES.find((mode) => mode === node?.params['textMode'])
+
+/** How a text feeding picture node `node` joins its prompt as people are shown it: a line drawn before lines chose replaces. */
+export const textModeOf = (node: NodeRecord | undefined): TextMode => storedTextMode(node) ?? 'replace'
+
+/** The text node that feeds picture `node`'s prompt, with the line from it and how it joins as stored; null when none does. */
+export function promptSource(
+  doc: ProjectDocument,
+  node: string,
+): { edge: EdgeRecord; text: TextParams; mode: TextMode | undefined } | null {
   for (const edge of Object.values(doc.edges)) {
     if (edge.to.node !== node || edge.to.port !== PROMPT) continue
     const text = readText(doc.nodes[edge.from.node])
-    if (text) return { edge, text }
+    if (text) return { edge, text, mode: storedTextMode(doc.nodes[node]) }
   }
   return null
 }
 
-/** The pictures text `text` gives their description, by its lines into their 文本 ports. */
+/** The pictures text `text` feeds, by its lines into their 文本 ports. */
 export function feedsOf(doc: ProjectDocument, text: string): string[] {
   return Object.values(doc.edges).flatMap((edge) =>
     edge.from.node === text && edge.to.port === PROMPT && readImage(doc.nodes[edge.to.node]) ? [edge.to.node] : [],
@@ -459,12 +485,28 @@ export function feedsOf(doc: ProjectDocument, text: string): string[] {
 }
 
 /**
- * The recipe picture `node` runs with: `recipe`, its own, with the description of the text that feeds it, if one does.
- * The picture keeps its own description under the text's, so taking the line away gives it back.
+ * The recipe picture `node` runs with: `recipe`, its own, with the words of the text that feeds it, if one does, joined
+ * to its prompt (`composePrompt`). The picture's own prompt stays as it is, so taking the line away leaves it alone.
  */
 export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe): Recipe {
   const source = promptSource(doc, node)
-  return source ? { ...recipe, prompt: source.text.text } : recipe
+  return source ? { ...recipe, prompt: composePrompt(recipe.prompt, source.text.text, source.mode) } : recipe
+}
+
+/**
+ * The recipe picture `node` takes back from result `made` of its own (用这张的参数), so it makes that result again: the
+ * recipe the result was made with, but while a text feeds the picture, with the prompt of the picture's own that the
+ * result kept (`made.ownPrompt`), which the text's words join again, or, from a result that kept none, as it was made
+ * while a text's words took the place of the picture's own or before format 5, the picture's own prompt as it is; with
+ * none feeding it, the prompt the run was made from. While the text's words take the place of the picture's own
+ * (`replacesOwn`), its own prompt is out of sight and of what it runs with, and stays as it is.
+ */
+export function ownRecipe(doc: ProjectDocument, node: string, made: NonNullable<Result['made']>): Recipe {
+  const source = promptSource(doc, node)
+  if (!source) return made.recipe
+  const own = readImage(doc.nodes[node])?.recipe?.prompt
+  const prompt = replacesOwn(source.text.text, source.mode) ? own : (made.ownPrompt ?? own)
+  return { ...made.recipe, prompt: prompt ?? made.recipe.prompt }
 }
 
 /**
@@ -546,7 +588,7 @@ export function runBlocker(doc: ProjectDocument, node: string, info: Offering): 
   if (!p.recipe) return '导入的图片不需要生成'
   if (wordsTaken(doc, node, p.recipe, info) && !runRecipe(doc, node, p.recipe).prompt.trim()) {
     const source = promptSource(doc, node)
-    return source ? `文本「${source.text.name}」还是空的` : '还没有提示词'
+    return source && replacesOwn(source.text.text, source.mode) ? `提示词片段「${source.text.name}」还是空的` : '还没有提示词'
   }
   const { output } = p.recipe
   const inputs = currentInputs(doc, node)
@@ -618,7 +660,7 @@ export function replacedLine(doc: ProjectDocument, to: string, role: Socket, mov
 
 /**
  * Why `from` cannot feed `to` at `role`, or null when it can; a `from` of null is a picture not on the canvas yet, such
- * as one being dropped there. A text feeds only a picture's description, and only a text does. With `catalog`, a role
+ * as one being dropped there. A text feeds only a picture's prompt, and only a text does. With `catalog`, a role
  * the target's model cannot take is refused. A socket that takes one line and has one is not refused: the new line
  * replaces that one (`replacedLine`). `replacing` is a line being moved there, which does not count as already there.
  */
@@ -634,9 +676,9 @@ export function connectBlocker(
   const target = readImage(doc.nodes[to])
   const text = from !== null && !!readText(doc.nodes[from])
   if (role === PROMPT || text) {
-    if (!target) return '文本只能接到图片上'
-    if (role !== PROMPT) return `文本只能接到「文本」插口，不能作为${roleName[role]}`
-    if (!text) return '只有文本能接到这里'
+    if (!target) return '提示词片段只能接到图片上'
+    if (role !== PROMPT) return `提示词片段只能接到「文本」插口，不能作为${roleName[role]}`
+    if (!text) return '只有提示词片段能接到这里'
     if (!target.recipe) return '导入的图片不能有输入'
     const taken = promptSource(doc, to)
     return taken && taken.edge.id !== replacing && taken.edge.from.node === from ? '已经连过了' : null

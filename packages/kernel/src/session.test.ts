@@ -9,13 +9,15 @@ import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, ModelS
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
-import { TEXT } from './shared/text'
+import { TEXT, TEXT_OUT, type TextMode } from './shared/text'
 import {
   currentResult,
   freshness,
   IMAGE,
+  ownRecipe,
   projectCost,
   readImage,
+  runRecipe,
   shownResult,
   stepChain,
   sumCosts,
@@ -624,7 +626,7 @@ describe('Session', () => {
     expect(told).toEqual([['failed'], [], ['failed']])
   })
 
-  it('makes a picture a text feeds from the text’s description, keeping its own under it', async () => {
+  it('makes a picture a text feeds on an old line from the text’s description, keeping its own under it', async () => {
     const { session, create, idle } = await open()
     const id = create(params())
     const outcome = session.execute(
@@ -664,6 +666,95 @@ describe('Session', () => {
     session.bus.undo({ actor: 'user' })
     expect(Object.keys(session.bus.document.nodes)).toEqual([id])
     expect(session.bus.document.edges).toEqual({})
+  })
+
+  it('adds the words of one text connected to three pictures after each one’s own prompt, which their runs are made from', async () => {
+    const { session, create, idle } = await open()
+    const ids = ['雾中灯塔', '海边的小屋', '山间小路'].map((prompt) => create(params({ prompt, count: 1 })))
+    const text = { type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩，柔和的光' } }
+    const made = session.execute({ command: 'node.create', args: text }, undefined)
+    if (!made.ok) throw new Error(made.message)
+    const from = (made.result as { id: string }).id
+    for (const to of ids) {
+      const outcome = session.execute({ command: 'edge.connectText', args: { from, to, mode: 'after' } }, undefined)
+      if (!outcome.ok) throw new Error(outcome.message)
+    }
+    session.runs.start(ids)
+    await idle()
+    const prompts = ids.map((id) => readImage(session.bus.document.nodes[id])?.results.map((r) => r.made?.recipe.prompt))
+    expect(prompts).toEqual([['雾中灯塔，水彩，柔和的光'], ['海边的小屋，水彩，柔和的光'], ['山间小路，水彩，柔和的光']])
+  })
+
+  /** Text `words` made in `session`'s project, by its id. */
+  const textIn = (session: Session, words: string) => {
+    const made = session.execute(
+      { command: 'node.create', args: { type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: words } } },
+      undefined,
+    )
+    if (!made.ok) throw new Error(made.message)
+    return (made.result as { id: string }).id
+  }
+
+  it.each([
+    ['made from the text’s words', true],
+    ['made before the text was connected', false],
+  ])(
+    'gives a picture fed a text the recipe of an older result %s with its own prompt then, so the text’s words join it once',
+    async (_, fed) => {
+      const { session, create, idle } = await open()
+      const id = create(params({ prompt: '猫', count: 1 }))
+      const connect = () =>
+        session.execute({ command: 'edge.connectText', args: { from: textIn(session, '水彩'), to: id, mode: 'after' } }, undefined)
+      if (fed) connect()
+      session.runs.start([id])
+      await idle()
+      session.execute({ command: 'image.setRecipe', args: { id, recipe: { prompt: '狗' } } }, undefined)
+      if (!fed) connect()
+      const made = readImage(session.bus.document.nodes[id])?.results[0]?.made
+      if (!made) throw new Error('no result')
+      session.execute({ command: 'image.setRecipe', args: { id, recipe: ownRecipe(session.bus.document, id, made) } }, undefined)
+      const recipe = readImage(session.bus.document.nodes[id])?.recipe
+      expect(recipe && runRecipe(session.bus.document, id, recipe).prompt).toBe('猫，水彩')
+    },
+  )
+
+  it.each<[string, TextMode | undefined, string, string | undefined]>([
+    ['joins it', 'after', '水彩', '猫'],
+    ['places it where the words say {prompt}', 'replace', '一幅{prompt}的水彩画', '猫'],
+    ['puts its words in place of it', 'replace', '水彩', undefined],
+    ['was drawn before lines chose', undefined, '水彩', undefined],
+  ])(
+    'keeps the picture’s own prompt beside a result only where it had a part in it: a text’s line that %s',
+    async (_, mode, words, kept) => {
+      const { session, create, idle } = await open()
+      const id = create({ ...params({ prompt: '猫', count: 1 }), ...(mode && { textMode: mode }) })
+      const from = { node: textIn(session, words), port: TEXT_OUT }
+      const connected = session.execute({ command: 'edge.connect', args: { from, to: { node: id, port: 'prompt' } } }, undefined)
+      if (!connected.ok) throw new Error(connected.message)
+      session.runs.start([id])
+      await idle()
+      expect(readImage(session.bus.document.nodes[id])?.results.map((r) => r.made?.ownPrompt)).toEqual([kept])
+    },
+  )
+
+  it.each<[string, TextMode | undefined, string, string]>([
+    ['joining before its prompt joins the next one before its own', 'before', '水彩', '水彩，狗'],
+    ['drawn before lines chose gives the next one its words as they stand', undefined, '一幅{prompt}的水彩画', '一幅{prompt}的水彩画'],
+  ])('a text’s line %s, and one undo puts the line and both joins back', async (_, mode, words, prompt) => {
+    const { session, create } = await open()
+    const a = create({ ...params({ prompt: '猫' }), ...(mode && { textMode: mode }) })
+    const b = create({ ...params({ prompt: '狗' }), textMode: 'after' })
+    const from = { node: textIn(session, words), port: TEXT_OUT }
+    const connected = session.execute({ command: 'edge.connect', args: { from, to: { node: a, port: 'prompt' } } }, undefined)
+    if (!connected.ok) throw new Error(connected.message)
+    const edge = (connected.result as { id: string }).id
+    const joins = () => [a, b].map((id) => session.bus.document.nodes[id]?.params['textMode'])
+    const before = joins()
+    session.execute({ command: 'edge.rewire', args: { id: edge, to: { node: b, port: 'prompt' } } }, undefined)
+    const moved = readImage(session.bus.document.nodes[b])?.recipe
+    expect(moved && runRecipe(session.bus.document, b, moved).prompt).toBe(prompt)
+    session.bus.undo({ actor: 'user' })
+    expect([session.bus.document.edges[edge]?.to, joins()]).toEqual([{ node: a, port: 'prompt' }, before])
   })
 
   it('has the finished run forgotten on disk once a flush returns', async () => {

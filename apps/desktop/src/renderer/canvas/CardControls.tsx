@@ -27,7 +27,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
-import { readText } from '@picreation/kernel/shared/text'
+import { composePrompt, OWN_PROMPT, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
@@ -302,9 +302,9 @@ export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): Pla
 }
 
 /**
- * Whether picture `id` has no words to be made from: it runs with words (`wordsTaken`), and its prompt, or the text it
- * takes them from, as last written (`latestPrompt`, `latestText`: a field left a moment ago has sent them but the
- * document may not show them yet), is blank. The kernel refuses such a run (`runBlocker` of the document), so it is
+ * Whether picture `id` has no words to be made from: it runs with words (`wordsTaken`), and its prompt joined with those
+ * of the text that feeds it, as last written (`latestPrompt`, `latestText`: a field left a moment ago has sent them but
+ * the document may not show them yet), is blank. The kernel refuses such a run (`runBlocker` of the document), so it is
  * stopped before it is queued to fail.
  */
 function wordless(store: Store, id: string): boolean {
@@ -312,7 +312,8 @@ function wordless(store: Store, id: string): boolean {
   const recipe = readImage(doc.nodes[id])?.recipe
   if (!recipe || !wordsTaken(doc, id, recipe, backend)) return false
   const source = promptSource(doc, id)
-  return !(source ? act.latestText(store, source.edge.from.node) : act.latestPrompt(store, id)).trim()
+  const own = act.latestPrompt(store, id)
+  return !(source ? composePrompt(own, act.latestText(store, source.edge.from.node), source.mode) : own).trim()
 }
 
 /** What keeps a picture from running here: where it runs, what it lacks, or that it has no words to be made from. */
@@ -518,23 +519,59 @@ export function PromptField({
 }
 
 /**
- * In place of the prompt of a picture whose description text `from` gives it: which text, with what it says in the
- * tooltip, and, with `unlink`, the way to take the line away, which gives the picture its own description back.
+ * The prompt of a picture that text `from` feeds by `mode`, as the picture stores it: its own prompt `prompt`, shown as
+ * `own`, and the text as a chip with its name, its words in the tip, where they go, after it or else before it; or, when
+ * they leave its own out (`replacesOwn`), the chip and the words. Words that name `OWN_PROMPT` take its own inside them
+ * however the line joins, so their chip comes first, marked {}, with the prompt they make in its tip. With `unlink`, the
+ * chip starts with the way to take the line away, which leaves the picture its own prompt alone: never at the end of the
+ * line, where a busy card's stop button comes. `stacked` puts each on its own line, as a panel does.
  */
-export function PromptFrom({ store, from, unlink }: { store: Store; from: string; unlink?: () => void }) {
+export function PromptWith({
+  store,
+  from,
+  mode,
+  prompt,
+  own,
+  unlink,
+  stacked,
+}: {
+  store: Store
+  from: string
+  mode: TextMode | undefined
+  prompt: string
+  own: ReactNode
+  unlink?: () => void
+  stacked?: boolean
+}) {
   const node = useStore(store, (s) => s.doc.nodes[from])
   const text = useMemo(() => readText(node), [node])
-  return (
-    <span className="prompt-from">
-      <TextGlyph />
-      <span className="prompt-from-name" data-tip={text?.text} aria-description={text?.text}>
-        提示词来自「{text?.name}」
-      </span>
-      {unlink && (
-        <button className="prompt-unlink" aria-label="断开文本" data-tip="断开文本" onClick={unlink}>
+  const words = text?.text ?? ''
+  const wraps = mode !== undefined && words.includes(OWN_PROMPT)
+  const tip = wraps ? composePrompt(prompt, words, mode) : words
+  const chip = (
+    <span className="prompt-snippet">
+      {unlink ? (
+        <button className="prompt-unlink" aria-label="断开" data-tip="断开" onClick={unlink}>
           <Unlink />
         </button>
+      ) : (
+        <TextGlyph />
       )}
+      <span className="prompt-snippet-name" data-tip={tip || undefined} aria-description={tip || undefined}>
+        {text?.name}
+      </span>
+      {wraps && (
+        <span className="prompt-snippet-wraps" aria-hidden>
+          {'{}'}
+        </span>
+      )}
+    </span>
+  )
+  return (
+    <span className={`prompt-with${stacked ? ' stacked' : ''}`}>
+      {(mode !== 'after' || wraps) && chip}
+      {replacesOwn(words, mode) ? <span className={`prompt-words${words.trim() ? '' : ' none'}`}>{words.trim() || '无提示词'}</span> : own}
+      {mode === 'after' && !wraps && chip}
     </span>
   )
 }

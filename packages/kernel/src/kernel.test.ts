@@ -472,13 +472,14 @@ it('records the app versions it ran as with their project format', async () => {
 it('closes the open project it takes down, so a later change cannot save it in the newer format again', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
-  const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+  // A text, which the older format holds too, so the project goes down without anything dropped.
+  const text = { command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '' } } }
   try {
     let taken: { dir: string }[] = []
     try {
-      await kernel.execute(note)
+      await kernel.execute(text)
       taken = (await kernel.admin('projects.downgrade', [{ to: FORMAT - 1 }])) as { dir: string }[]
-      await expect(kernel.execute(note)).rejects.toThrow('没有打开的项目')
+      await expect(kernel.execute(text)).rejects.toThrow('没有打开的项目')
     } finally {
       // Closing waits for the last save, so a save that should not have happened has landed by now.
       await kernel.close()
@@ -1233,7 +1234,7 @@ describe('a plugin command', () => {
       },
     }
     const host = `export function activate(context) {
-      const note = () => context.document.execute('node.create', { type: 'note', position: { x: 0, y: 0 }, params: {} })
+      const note = () => context.document.execute('node.create', { type: 'note', position: { x: 0, y: 0 }, params: { name: '便签', text: '' } })
       context.commands.register('addNote', note)
       context.commands.register('addPair', async () => { await note(); await note() })
       let release

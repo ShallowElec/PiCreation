@@ -1,5 +1,6 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { fitRecipe, nodeRect, PROMPT, readImage, rolesFor, type Role } from '@picreation/kernel/shared/image'
+import { fitRecipe, nodeRect, PROMPT, readImage, rolesFor, textModeOf, type Role } from '@picreation/kernel/shared/image'
+import { TEXT_MODES } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { MOD } from '../../labels'
@@ -16,7 +17,7 @@ import { incoming, type Incoming } from '../incoming'
 import type { Navigation } from '../navigation'
 import type { CanvasKeys } from '../useCanvasKeys'
 import type { View } from '../view'
-import { portName } from '../wires'
+import { joinName, portName } from '../wires'
 import type { BringIn } from './useBringIn'
 import type { DraftState } from './useDraft'
 import type { Scene } from './useScene'
@@ -166,8 +167,8 @@ export function useAdding(a: Adding) {
         await placed(frame, middle, size)
         if (frame) setSelection(new Set([frame]))
       })
-    } else if (action.do === 'text') {
-      void act.createText(store, world, inView()).then((id) => {
+    } else if (action.do === 'text' || action.do === 'note') {
+      void (action.do === 'text' ? act.createText : act.createNote)(store, world, inView()).then((id) => {
         if (!id) return
         setSelection(new Set([id]))
         store.set({ writeText: id })
@@ -248,7 +249,10 @@ export function useAdding(a: Adding) {
     ]
   }
 
-  /** The entries of wire `edge`'s right-click menu: the roles its picture takes, then 断开; a text's line has only 断开. */
+  /**
+   * The entries of wire `edge`'s right-click menu: the roles its picture takes, or for a text's line where its words go
+   * in the picture's prompt, then 断开.
+   */
   const wireEntries = (edge: string): (MenuEntry | 'line')[] => {
     const e = store.state.doc.edges[edge]
     const recipe = e && readImage(store.state.doc.nodes[e.to.node])?.recipe
@@ -258,7 +262,14 @@ export function useAdding(a: Adding) {
       hint: keyOf('remove'),
       run: () => void act.disconnect(store, edge).then(() => a.setEdgeSelected(null)),
     }
-    if (e.to.port === PROMPT) return [cut]
+    if (e.to.port === PROMPT) {
+      const mode = textModeOf(store.state.doc.nodes[e.to.node])
+      return [
+        ...TEXT_MODES.map((m) => ({ label: joinName[m], picked: m === mode, run: () => void act.joinText(e.to.node, m) })),
+        'line',
+        cut,
+      ]
+    }
     return [
       ...rolesFor(recipe?.output ?? 'image').map((r) => ({
         label: portName[r],

@@ -26,7 +26,7 @@ export interface KeptRun {
 }
 
 const keptSchema = z.object({
-  job: z.object({ node: z.string(), recipe: recipeSchema, inputs: z.array(inputSchema) }),
+  job: z.object({ node: z.string(), recipe: recipeSchema, ownPrompt: z.string().optional(), inputs: z.array(inputSchema) }),
   results: z.array(resultSchema),
   index: z.int().min(0),
   state: z.json().optional(),
