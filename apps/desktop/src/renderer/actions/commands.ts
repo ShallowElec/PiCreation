@@ -37,10 +37,14 @@ import { ASK_TO_EDIT } from '../ui/labels'
  */
 const WORDED = /^[^：]*(参数|设置)无效：/
 
+/** Why 撤销 on a notice took nothing back: the step it names is no longer the one undo would take back. */
+const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
+
 /** A failure in words for the user; the core's own messages are for developers and stay in the log. */
 function explain(outcome: Extract<Outcome, { ok: false }>): string {
   if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
+  if (outcome.code === 'other_step') return STEP_BY_STEP
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
   console.warn('[command]', outcome.code, outcome.message)
   return '操作未生效，请重试'
@@ -265,17 +269,19 @@ function undoNotice(store: Store, said: string, rev: number): void {
 }
 
 /**
- * Takes back the step the person's command made at revision `rev` while it is still their newest (`History.undoRev`).
- * Based on the revision the page has, so a step that lands meanwhile, which the page has not seen, is never taken back
- * in its stead: the kernel refuses the undo as stale then, and the page looks again once it has what landed.
+ * Takes back the step the person's command made at revision `rev` while it is still the one their undo takes back
+ * (`History.undoRev`). Based on the revision the page has, so a step that lands meanwhile, which the page has not seen,
+ * is never taken back in its stead: the kernel refuses the undo as stale then, and the page looks again once it has
+ * what landed. The kernel also refuses it when another step would be taken back (`other_step`), as an older one is once
+ * this one has nothing left to take back.
  */
 async function undoStep(store: Store, rev: number): Promise<void> {
   // The project may have been made view-only for the person since, which the kernel would refuse the undo for.
   if (!holds(store.state, 'edit')) return void toast(ASK_TO_EDIT)
   for (;;) {
-    if (store.state.history.undoRev !== rev) return void toast('之后又改过项目，请用工具栏的「撤销」逐步撤销')
+    if (store.state.history.undoRev !== rev) return void toast(STEP_BY_STEP)
     const baseRev = store.state.rev
-    const outcome = await noteSending(api.undo(baseRev).catch(failed))
+    const outcome = await noteSending(api.undo(baseRev, { step: rev }).catch(failed))
     if (outcome?.ok !== false || outcome.code !== 'stale' || outcome.rev <= baseRev) return void undone(outcome)
     await store.reached(outcome.rev)
   }

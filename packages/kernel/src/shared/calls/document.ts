@@ -39,9 +39,10 @@ export const documentCalls = {
   execute: call('view', request).returns<Outcome | Declined>(),
   /**
    * Takes back the newest step, the owner's of anyone, anyone else's only of their own; when that is a turn whose undo
-   * deletes what the person edited since, it asks them first.
+   * deletes what the person edited since, it asks them first. With `step`, the revision the step the page means last
+   * wrote at (`History.undoRev`), it is refused as `other_step` when it would take back another.
    */
-  undo: call('edit', baseRev).returns<UndoOutcome>(),
+  undo: call('edit', baseRev, z.strictObject({ step: z.int().positive() }).optional()).returns<UndoOutcome>(),
   /** Brings back the newest undone step, of anyone for the owner and only one's own for anyone else, as `undo` takes them. */
   redo: call('edit', baseRev).returns<Outcome>(),
   /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */

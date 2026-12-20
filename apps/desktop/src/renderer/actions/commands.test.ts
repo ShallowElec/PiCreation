@@ -346,7 +346,7 @@ function withResults(files: string, liked = '', video = false): Store {
 }
 
 it.each([
-  ['takes the removal back while it is still the person’s newest step', 1, { undo: '删除结果', undoRev: 1 }, [[1]], []],
+  ['takes the removal back while it is still the person’s newest step', 1, { undo: '删除结果', undoRev: 1 }, [[1, { step: 1 }]], []],
   ['says to undo step by step once the person has changed something since', 2, { undo: '改名', undoRev: 2 }, [], [STEP_BY_STEP]],
 ])('删除这张 says so with 撤销, which %s', async (_, rev, history, undos, told) => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
@@ -387,8 +387,8 @@ function cardsPage(): Store {
 }
 
 it.each([
-  ['one card by its name, and takes the deletion back', ['p'], 1, '已删除「图」', [[1]], []],
-  ['several by how many', ['p', 'q'], 1, '已删除 2 张', [[1]], []],
+  ['one card by its name, and takes the deletion back', ['p'], 1, '已删除「图」', [[1, { step: 1 }]], []],
+  ['several by how many', ['p', 'q'], 1, '已删除 2 张', [[1, { step: 1 }]], []],
   [
     'one card, and takes nothing back once a later step of the same name is the newest, as a cut',
     ['p'],
@@ -438,8 +438,16 @@ it('the notice of a deletion stays until the page has the deletion, as the histo
 })
 
 it.each([
-  ['tries again once the page has what landed, when that was no step of the person’s', DELETED, [[1], [2]], []],
-  ['says to undo step by step when that was a step of the person’s', { undo: '删除', undoRev: 2 }, [[1]], [STEP_BY_STEP]],
+  [
+    'tries again once the page has what landed, when that was no step of the person’s',
+    DELETED,
+    [
+      [1, { step: 1 }],
+      [2, { step: 1 }],
+    ],
+    [],
+  ],
+  ['says to undo step by step when that was a step of the person’s', { undo: '删除', undoRev: 2 }, [[1, { step: 1 }]], [STEP_BY_STEP]],
 ])('撤销 on the notice of a deletion, refused as a change was on its way to the page, %s', async (_, history, undos, told) => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
   const store = cardsPage()
@@ -455,6 +463,17 @@ it.each([
     .mockResolvedValueOnce({ ok: true, result: { label: '删除', kept: 0 }, rev: 3 })
   action?.run()
   await vi.waitFor(() => expect({ undos: undo.mock.calls, told: toldAfter() }).toEqual({ undos, told }))
+})
+
+it('撤销 on the notice of a deletion that the kernel refuses as it would take back another step says to undo step by step', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'other_step', message: '', rev: 1 })
+  const store = cardsPage()
+  await removeCards(store, ['p'])
+  const [, , action] = vi.mocked(toast).mock.calls[0] ?? []
+  landed(store, 1, DELETED)
+  action?.run()
+  await vi.waitFor(() => expect(toldAfter()).toEqual([STEP_BY_STEP]))
 })
 
 it('撤销 on the notice of a deletion, once the project is view-only for the person, says to ask the owner and takes nothing back', async () => {

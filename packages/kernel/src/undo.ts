@@ -27,8 +27,8 @@ export const undoTarget = (actor: Actor, account: string | undefined): UndoTarge
 
 /**
  * Undoes as `actor`, the person at page `client`, the newest step of theirs (`undoTarget`), or with `turn` that turn's
- * newest step. A step whose undo deletes records someone else edited since is undone only once the person agrees; any
- * other at once.
+ * newest step; with `step`, only while that is the step that last wrote at that revision (`Travel.step`). A step whose
+ * undo deletes records someone else edited since is undone only once the person agrees; any other at once.
  */
 export async function undoAsking(
   parts: UndoParts,
@@ -36,6 +36,7 @@ export async function undoAsking(
   client: string | undefined,
   turn?: string,
   baseRev?: number,
+  step?: number,
 ): Promise<UndoOutcome> {
   const bus = parts.bus()
   const target: UndoTarget | undefined = turn !== undefined ? { turn } : undoTarget(actor, parts.account)
@@ -47,9 +48,11 @@ export async function undoAsking(
         : 'account' in target
           ? bus.undoByAccount(target.account, travel)
           : bus.undoByActor(target.actor, travel)
-  const given: Travel = { actor, ...(baseRev === undefined ? {} : { baseRev }) }
-  // A page behind the document would be asked about a step it has not seen; the bus refuses that as stale instead.
-  if (baseRev !== undefined && baseRev !== bus.rev) return undo(given)
+  const meant = step === undefined ? {} : { step }
+  const given: Travel = { actor, ...(baseRev === undefined ? {} : { baseRev }), ...meant }
+  // A page behind the document would be asked about a step it has not seen, and one naming another step about that
+  // other; the bus refuses those instead.
+  if ((baseRev !== undefined && baseRev !== bus.rev) || (step !== undefined && bus.undoRevOf(target) !== step)) return undo(given)
   const preview = bus.undoPreview(target)
   // Any undo but of the newest step can delete what was edited since: a turn's step, and anyone's plain step under the
   // later steps of people whose steps their undo skips.
@@ -70,7 +73,7 @@ export async function undoAsking(
     return { ok: false, code: 'declined', message: `undo of ${preview.label} not agreed (${answer.action})`, rev: now.rev }
   // The person agreed to the step they were shown, not to one in another project or one the document has moved past.
   if (now !== bus) return { ok: false, code: 'stale', message: 'another project opened while the person was asked', rev: now.rev }
-  return undo({ actor, baseRev: seen })
+  return undo({ actor, baseRev: seen, ...meant })
 }
 
 /** A record the undo deletes, as the person knows it: a picture or frame by its name, a line by the two it joins. */

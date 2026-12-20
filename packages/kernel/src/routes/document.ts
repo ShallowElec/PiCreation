@@ -123,7 +123,8 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while its file was taken', rev: now.bus.rev }
       return s.execute(sent, ctx.principal)
     },
-    undo: (baseRev, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev),
+    undo: (baseRev, options, ctx) =>
+      undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev, options?.step),
     redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal)),
     undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so

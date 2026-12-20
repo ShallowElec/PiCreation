@@ -1536,8 +1536,8 @@ describe('Session', () => {
 
     it("keeps each step under its person's account, so a person's undo takes their own and their agent's, never another's", async () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
-      const id = create(params())
-      const set = (change: Partial<ImageParams>) => ({ command: 'node.setParams', args: { id, params: change } })
+      const [id, other] = [create(params()), create(params())]
+      const set = (change: Partial<ImageParams>, on = id) => ({ command: 'node.setParams', args: { id: on, params: change } })
       const night = session.execute(set({ name: '夜景' }), pageOf('ann', 'ann'))
       session.bus.execute({
         ...set({ size: 300 }),
@@ -1546,7 +1546,8 @@ describe('Session', () => {
         turnLabel: 'Agent：放大',
         ...session.stepAccount('ann'),
       })
-      const snow = session.execute(set({ name: '雪景' }), pageOf('bob', 'bob'))
+      // Another picture: renaming ann's would leave her step nothing to take back, and her undo nothing to name.
+      const snow = session.execute(set({ name: '雪景' }, other), pageOf('bob', 'bob'))
       session.bus.undoByAccount('ann', { actor: ann.actor })
       expect([session.history(ann.actor, ann.account), session.history(bob.actor, bob.account)]).toEqual([
         { undo: '修改', undoRev: night.rev, redo: 'Agent：放大' },
