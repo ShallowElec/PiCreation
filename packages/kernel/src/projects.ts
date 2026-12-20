@@ -110,17 +110,23 @@ async function claim(dir: string): Promise<(() => Promise<void>) | null> {
  * Copies the project in `from` to `to`, on another disk, its files' times kept. The copy goes into a folder made for it
  * alone beside `to`, out of the listing while it is not whole, then takes `to`'s name in one step, which fails rather
  * than merge with a folder that took the name meanwhile. A copy that fails is taken away with that folder, and nothing
- * else is.
+ * else is. Once the copy is at `to` the folder is empty and hidden, and the project whole where it went: on Windows a
+ * program that looked into the folder, such as Explorer, an indexer or a virus scanner, may hold it a moment longer, so
+ * removing it is tried again a few times and, failing still, left with a `warn`.
  */
-async function copyAcross(from: string, to: string): Promise<void> {
+async function copyAcross(from: string, to: string, warn: (message: string) => void): Promise<void> {
   const holder = await mkdtemp(join(dirname(to), MOVING))
   try {
     const copy = join(holder, basename(to))
     await cp(from, copy, { recursive: true, preserveTimestamps: true, errorOnExist: true, force: false })
     await rename(copy, to)
-  } finally {
+  } catch (error) {
     await rm(holder, { recursive: true, force: true })
+    throw error
   }
+  await rm(holder, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) =>
+    warn(`could not remove ${holder} after moving a project to ${to}: ${messageOf(error)}`),
+  )
 }
 
 /** The pictures of a project file in the current format: how many, the box around them and the miniature. */
@@ -394,7 +400,7 @@ export class Projects {
             await this.#o.moved(from, to)
             continue
           }
-          await copyAcross(from, to)
+          await copyAcross(from, to, (message) => this.#o.warn(message))
           // Copying takes a while, and the project may have been opened meanwhile, here by a switch under way before it
           // was marked as moving, or by another kernel: then it stays where it is and the copy goes. Otherwise it is
           // locked until it is gone, so no kernel opens it while it is deleted.

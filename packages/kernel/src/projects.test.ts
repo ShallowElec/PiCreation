@@ -1,7 +1,7 @@
 import type * as FsPromises from 'node:fs/promises'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { basename, join, sep } from 'node:path'
 import type { NodeRecord } from '@picreation/core'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FORMAT } from './formats'
@@ -12,11 +12,13 @@ import { MOVING_NOW, Projects } from './projects'
 import { defaultRecipe, IMAGE } from './shared/image'
 import { Workspace } from './workspace'
 
-// Lets a test put a folder on another disk, which rename cannot move a folder onto or off, and have copying there end
-// with something more once the copy is written.
+// Lets a test put a folder on another disk, which rename cannot move a folder onto or off, have copying there end
+// with something more once the copy is written, and have removing a folder fail as Windows fails it while another
+// program holds it.
 const disk = vi.hoisted(() => ({
   other: undefined as string | undefined,
   afterCopy: undefined as (() => Promise<void>) | undefined,
+  busy: undefined as ((path: string) => boolean) | undefined,
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>()
@@ -32,6 +34,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       await actual.cp(...args)
       await disk.afterCopy?.()
     },
+    rm: (...args: Parameters<typeof actual.rm>) =>
+      disk.busy?.(String(args[0]))
+        ? Promise.reject(Object.assign(new Error(`EBUSY: resource busy or locked, rm '${String(args[0])}'`), { code: 'EBUSY' }))
+        : actual.rm(...args),
   }
 })
 
@@ -51,6 +57,7 @@ beforeEach(async () => {
   heard = []
   disk.other = undefined
   disk.afterCopy = undefined
+  disk.busy = undefined
   warn = (message) => {
     throw new Error(message)
   }
@@ -336,6 +343,22 @@ it.each([
     ['assets', join('assets', asset(1)), 'project.json'],
     'picture',
     there,
+  ])
+})
+
+it('counts a project copied whole to another disk as moved though the emptied folder it was copied in will not go', async () => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  disk.busy = (path) => basename(path).startsWith('.moving-')
+  const warned: string[] = []
+  warn = (message) => void warned.push(message)
+  const a = await project(join(folder, 'A'), 'A')
+  expect(await library.relocate([a], into, OWNER)).toEqual([{ from: a, to: join(into, 'A') }])
+  expect([heard, await readdir(folder), await contents(join(into, 'A')), warned.length]).toEqual([
+    [[a, join(into, 'A')]],
+    [],
+    ['assets', 'project.json'],
+    1,
   ])
 })
 
