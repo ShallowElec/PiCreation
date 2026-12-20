@@ -398,27 +398,38 @@ it.each([
   expect({ runs: page.run.mock.calls, said: page.said.mock.calls.map(([text]) => text) }).toEqual({ runs, said })
 })
 
-it.each([
-  ['runs by itself as soon as it is chosen, as it costs nothing and needs no engine', { id: 'a', costs: [] }, [['p', 'a']]],
-  ['waits for its run button when it needs an engine', { id: 'a', costs: [], runs: [{ model: 'm', backend: 'b' }] }, []],
-])('a step not yet run %s', async (_, check, runs) => {
-  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
-  await timeline([check], [], 'a')
-  expect(run.mock.calls).toEqual(runs)
-})
+const FREE: StepCheck = { id: 'a', costs: [] }
+const ENGINE: StepCheck = { id: 'a', costs: [], runs: [{ model: 'm', backend: 'b' }] }
 
-it('a step set so it needs an engine runs not by itself on the check of how it was set before, nor on its own', async () => {
+/**
+ * The runs picture `p`'s step `a` starts by itself, chosen as checked `before`, then set anew and checked `after`, or
+ * not set anew without it; a step with a crop frame whose tool is in hand while `held`.
+ */
+async function liveRuns(before: StepCheck, after: StepCheck | null, held: boolean) {
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
-  const page = await timeline([{ id: 'a', costs: [] }], [], 'a')
-  vi.useFakeTimers()
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 'a', costs: [], runs: [{ model: 'm', backend: 'b' }] }])
-  const p = page.store.state.doc.nodes.p!
-  const params = p.params as ImageParams
-  const steps = params.steps.map((s) => ({ ...s, settings: { model: 'm' } }))
-  await page.settle(() => page.store.set({ doc: { ...page.store.state.doc, nodes: { p: { ...p, params: { ...params, steps } } } } }))
-  await page.settle(() => vi.advanceTimersByTime(1000))
-  vi.useRealTimers()
-  expect(run.mock.calls).toEqual([['p', 'a']])
+  const page = await timeline([before], [], 'a', held ? { crop: { type: 'crop', title: '裁剪' } } : {})
+  if (held) await page.settle(() => page.store.set({ tool: 'edit' }))
+  if (after) {
+    vi.useFakeTimers()
+    vi.spyOn(api, 'checkSteps').mockResolvedValue([after])
+    const p = page.store.state.doc.nodes.p!
+    const params = p.params as ImageParams
+    const steps = params.steps.map((x) => ({ ...x, settings: { n: 1 } }))
+    await page.settle(() => page.store.set({ doc: { ...page.store.state.doc, nodes: { p: { ...p, params: { ...params, steps } } } } }))
+    await page.settle(() => vi.advanceTimersByTime(1000))
+    vi.useRealTimers()
+  }
+  return run.mock.calls
+}
+
+it.each<[string, StepCheck, StepCheck | null, boolean, string[][]]>([
+  ['runs by itself once set anew, as it costs nothing and needs no engine', FREE, FREE, false, [['p', 'a']]],
+  ['runs not as it is chosen, as a step just added changes nothing yet', FREE, null, false, []],
+  ['waits for its run button when it needs an engine', ENGINE, ENGINE, false, []],
+  ['set so it needs an engine runs not on the check of how it was set before', FREE, ENGINE, false, []],
+  ['set anew with its tool in hand waits for Enter, as a crop does', FREE, FREE, true, []],
+])('a step not yet run %s', async (_, before, after, held, runs) => {
+  expect(await liveRuns(before, after, held)).toEqual(runs)
 })
 
 /** The state each step's card on the timeline says, and whether in the error colour. */

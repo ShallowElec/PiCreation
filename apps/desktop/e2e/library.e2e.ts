@@ -323,7 +323,8 @@ test('cleaning unused files and undoing restores them', async () => {
     await clean.click()
     await expect(window.locator('.toasts')).toContainText(/已移走 \d+ 个未使用的文件/)
     await expect(clean).toHaveAttribute('aria-label', '清理未使用的文件')
-    await window.locator('.toasts').getByRole('button', { name: '撤销' }).click()
+    // The cleaning's own 撤销: the picture's deletion says so with one too, while it shows.
+    await window.locator('.toasts p', { hasText: '已移走' }).getByRole('button', { name: '撤销' }).click()
     await expect(clean).toHaveAttribute('aria-label', before ?? '')
   } finally {
     await app.close()

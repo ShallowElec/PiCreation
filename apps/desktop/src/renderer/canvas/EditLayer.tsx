@@ -757,18 +757,31 @@ const instant = (links: Link[], link: Link, check: StepCheck | undefined): boole
   staleUpTo(links, link.step.id).length === 1
 
 /**
- * Runs the chosen step `link` of picture `id` once its settings or the picture it reads change, while it is `instant`
- * and nothing runs: what it does shows as it is set, with nothing to press. Once for each of its settings and input, so
- * a run that fails is not tried again until one of those changes.
+ * Runs the chosen step `link` of picture `id` once it is set anew or the picture it reads changes, while it is `instant`,
+ * nothing runs and its tool is not in hand (`held`): what it does shows as it is set, with nothing to press. Not as it
+ * is chosen, as a step just added changes nothing yet. With its tool in hand, a crop frame say, it waits for Enter, as
+ * an image editor's crop does, or for the tool to be put down: a run puts the tool down, which each let-go of the frame
+ * would otherwise do. Once for each of its settings and input, so a run that fails is not tried again until one changes.
  */
-function useLiveStep(id: string, links: Link[], link: Link | undefined, check: StepCheck | undefined, run: RunState | undefined) {
-  const tried = useRef<string | null>(null)
-  const live = !!link && !isBusy(run) && instant(links, link, check)
-  const key = link && `${link.step.id}\n${JSON.stringify(link.step.settings)}\n${link.input ?? ''}`
+function useLiveStep(
+  id: string,
+  links: Link[],
+  link: Link | undefined,
+  check: StepCheck | undefined,
+  run: RunState | undefined,
+  held: boolean,
+) {
+  // The chosen step's settings and input as it was chosen or last run: a change of them is what runs it.
+  const seen = useRef<{ step: string; key: string } | null>(null)
+  const live = !!link && !held && !isBusy(run) && instant(links, link, check)
+  const key = link && `${JSON.stringify(link.step.settings)}\n${link.input ?? ''}`
   useEffect(() => {
-    if (!live || !key || !link || tried.current === key) return
-    tried.current = key
-    void act.runSteps(id, link.step.id)
+    if (!link || key === undefined) return
+    if (seen.current?.step !== link.step.id) seen.current = { step: link.step.id, key }
+    else if (live && seen.current.key !== key) {
+      seen.current = { step: link.step.id, key }
+      void act.runSteps(id, link.step.id)
+    }
   }, [id, live, key, link])
 }
 
@@ -859,7 +872,8 @@ function Timeline({
   const { offered, unable } = addable(p, kinds, backend)
 
   // Only by a check of the step as it is set now: as it was set before, it may have cost nothing where it now does.
-  useLiveStep(id, links, chosen, checked ? chosen && checks.get(chosen.step.id) : undefined, run)
+  const chosenCheck = checked ? chosen && checks.get(chosen.step.id) : undefined
+  useLiveStep(id, links, chosen, chosenCheck, run, inHand && !!chosen && !!toolOf(kinds, chosen.step.kind))
 
   const add = (c: Contribution<'editSteps'>) => {
     const created = newStep(c)

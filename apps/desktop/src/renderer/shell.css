@@ -5826,15 +5826,18 @@ input.frame-name {
   box-shadow: 0 0 0 2px var(--sr-t3);
 }
 
-/* Move, turn off and remove, shown on hover above the card. */
+/*
+ * Move, turn off and remove, shown on hover above the card: no wider than the card, as the last card's would otherwise
+ * reach past the end of the timeline and make it scroll.
+ */
 .step-tools {
   position: absolute;
   top: -14px;
   left: 50%;
   translate: -50% 0;
   display: flex;
-  gap: 2px;
-  padding: 2px 4px;
+  gap: 1px;
+  padding: 2px;
   border-radius: 999px;
   background: oklch(0.22 0.01 64 / 0.95);
   box-shadow: var(--sr-float);
