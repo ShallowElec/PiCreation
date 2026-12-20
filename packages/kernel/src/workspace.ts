@@ -129,17 +129,20 @@ export class Workspace {
     return person.projects ?? (root === undefined ? this.projects : join(root, 'projects'))
   }
 
-  /** A folder name in `folder`, the projects folder unless given, that nothing uses yet: `base`, `base 2`, … */
+  /**
+   * A folder name in `folder`, the projects folder unless given, that nothing uses yet: `base`, `base 2`, … A name only a
+   * letter's case apart from one in use counts as used: the file systems macOS and Windows use by default, and exFAT
+   * drives, take the two for one name.
+   */
   async freeName(base: string, folder = this.projects): Promise<string> {
-    const taken = new Set(
-      await readdir(folder).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return []
-        throw error
-      }),
-    )
+    const names = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    const taken = new Set(names.map((name) => name.toLowerCase()))
     for (let n = 1; ; n++) {
       const name = n === 1 ? base : `${base} ${n}`
-      if (!taken.has(name)) return name
+      if (!taken.has(name.toLowerCase())) return name
     }
   }
 

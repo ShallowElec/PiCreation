@@ -3,7 +3,7 @@
  * its miniature, and the trash a project in the projects folder goes to before it is gone for good.
  */
 import { createHash } from 'node:crypto'
-import { cp, lstat, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { ProjectDocument } from '@picreation/core'
 import { OWNER } from './auth'
@@ -24,6 +24,8 @@ import type { Workspace } from './workspace'
 const FILE = 'project.json'
 /** In the projects folder; the dot keeps it out of the listing. */
 const TRASH = '.trash'
+/** Starts the name of the folder a project going to another disk is copied into; the dot keeps it out of the listing. */
+const MOVING = '.moving-'
 const RECENT_LIMIT = 50
 
 /** Why a project outside the projects folder is not trashed, here and at a server's gateway. */
@@ -83,6 +85,23 @@ async function stays(dir: string): Promise<boolean> {
         throw error
       },
     )
+}
+
+/**
+ * Copies the project in `from` to `to`, on another disk, its files' times kept. The copy goes into a folder made for it
+ * alone beside `to`, out of the listing while it is not whole, then takes `to`'s name in one step, which fails rather
+ * than merge with a folder that took the name meanwhile. A copy that fails is taken away with that folder, and nothing
+ * else is.
+ */
+async function copyAcross(from: string, to: string): Promise<void> {
+  const holder = await mkdtemp(join(dirname(to), MOVING))
+  try {
+    const copy = join(holder, basename(to))
+    await cp(from, copy, { recursive: true, preserveTimestamps: true, errorOnExist: true, force: false })
+    await rename(copy, to)
+  } finally {
+    await rm(holder, { recursive: true, force: true })
+  }
 }
 
 /** The pictures of a project file in the current format: how many, the box around them and the miniature. */
@@ -329,7 +348,7 @@ export class Projects {
         if (this.isOpen(from) || dirname(from) === folder || (await stays(from))) continue
         await mkdir(folder, { recursive: true })
         const to = join(folder, await this.#o.workspace.freeName(basename(from), folder))
-        // Another disk: rename cannot move across one, so the folder is copied, its files' times kept, then deleted.
+        // Another disk: rename cannot move across one, so the folder is copied there, then the one it came from deleted.
         const across = await rename(from, to).then(
           () => false,
           (error: unknown) => {
@@ -337,14 +356,7 @@ export class Projects {
             return true
           },
         )
-        // A copy that fails partway is taken away again, leaving the project whole where it was.
-        if (across)
-          await cp(from, to, { recursive: true, preserveTimestamps: true, errorOnExist: true, force: false }).catch(
-            async (copying: unknown) => {
-              await rm(to, { recursive: true, force: true })
-              throw copying
-            },
-          )
+        if (across) await copyAcross(from, to)
         // Once the copy is whole the project is where it went, though deleting the one it came from then fails.
         moved.push({ from, to })
         if (across) await rm(from, { recursive: true, force: true })

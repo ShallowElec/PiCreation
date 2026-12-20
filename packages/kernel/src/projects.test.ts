@@ -1,8 +1,9 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import type * as FsPromises from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import type { NodeRecord } from '@picreation/core'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FORMAT } from './formats'
 import { OWNER } from './auth'
 import { PrefsPersons } from './person'
@@ -11,9 +12,33 @@ import { Projects } from './projects'
 import { defaultRecipe, IMAGE } from './shared/image'
 import { Workspace } from './workspace'
 
+// Lets a test put a folder on another disk, which rename cannot move a folder onto or off, and have copying there end
+// with something more once the copy is written.
+const disk = vi.hoisted(() => ({
+  other: undefined as string | undefined,
+  afterCopy: undefined as (() => Promise<void>) | undefined,
+}))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>()
+  const onOther = (path: Parameters<typeof actual.rename>[0]) =>
+    disk.other !== undefined && (String(path) === disk.other || String(path).startsWith(disk.other + sep))
+  return {
+    ...actual,
+    rename: (from: Parameters<typeof actual.rename>[0], to: Parameters<typeof actual.rename>[1]) =>
+      onOther(from) === onOther(to)
+        ? actual.rename(from, to)
+        : Promise.reject(Object.assign(new Error(`EXDEV: cross-device link not permitted, rename '${String(from)}'`), { code: 'EXDEV' })),
+    cp: async (...args: Parameters<typeof actual.cp>) => {
+      await actual.cp(...args)
+      await disk.afterCopy?.()
+    },
+  }
+})
+
 let root = ''
 let folder = ''
 let open: string | null = null
+let workspace: Workspace
 let library: Projects
 let warn: (message: string) => void
 
@@ -21,10 +46,12 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'picreation-projects-'))
   folder = join(root, 'projects')
   open = null
+  disk.other = undefined
+  disk.afterCopy = undefined
   warn = (message) => {
     throw new Error(message)
   }
-  const workspace = new Workspace(folder, join(root, 'prefs.json'))
+  workspace = new Workspace(folder, join(root, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
   await prefs.load()
   library = new Projects({
@@ -240,6 +267,69 @@ it.each([
   const left = await made()
   const b = await project(join(folder, 'B'))
   expect(await library.relocate([left, b], join(root, 'bigger'), OWNER)).toEqual([{ from: b, to: join(root, 'bigger', 'B') }])
+})
+
+it('moves a project in under a free name where only a letter’s case tells its name from a folder there', async () => {
+  const into = join(root, 'bigger')
+  await mkdir(join(into, 'poster'), { recursive: true })
+  const a = await project(join(folder, 'Poster'))
+  expect(await library.relocate([a], into, OWNER)).toEqual([{ from: a, to: join(into, 'Poster 2') }])
+})
+
+/** Every file and folder in `dir`, by its path there, in order. */
+const contents = async (dir: string) => (await readdir(dir, { recursive: true })).sort()
+
+it('moves a project to another disk by copying it, leaving it only at its new place, with its files and their times', async () => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  const a = await project(join(folder, 'A'), 'A')
+  await writeFile(join(a, 'assets', asset(1)), 'picture')
+  await utimes(join(a, 'assets', asset(1)), 1_000_000, 1_000_000)
+  expect(await library.relocate([a], into, OWNER)).toEqual([{ from: a, to: join(into, 'A') }])
+  const file = join(into, 'A', 'assets', asset(1))
+  expect([await readdir(folder), await contents(into), await readFile(file, 'utf8'), (await stat(file)).mtimeMs]).toEqual([
+    [],
+    ['A', join('A', 'assets'), join('A', 'assets', asset(1)), join('A', 'project.json')],
+    'picture',
+    1_000_000_000,
+  ])
+})
+
+it('lists no project in the projects folder a project is copied into from another disk until the copy is whole', async () => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  workspace.projects = into
+  const a = await project(join(folder, 'A'), 'A')
+  let listed: string[] | undefined
+  disk.afterCopy = async () => {
+    listed = (await library.list(OWNER)).map((p) => p.dir)
+  }
+  await library.relocate([a], into, OWNER)
+  expect(listed).toEqual([])
+})
+
+it.each([
+  ['copying it there fails', [], () => Promise.reject(Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }))],
+  [
+    'a folder takes its name there meanwhile',
+    ['A', join('A', 'mine.txt')],
+    async () => {
+      await mkdir(join(root, 'other disk', 'A'))
+      await writeFile(join(root, 'other disk', 'A', 'mine.txt'), 'mine')
+    },
+  ],
+])('leaves a project whole where it was, and the other disk as it was, when moving it to another disk %s', async (_, there, meanwhile) => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  disk.afterCopy = meanwhile
+  const a = await project(join(folder, 'A'), 'A')
+  await writeFile(join(a, 'assets', asset(1)), 'picture')
+  await expect(library.relocate([a], into, OWNER)).rejects.toThrow()
+  expect([await contents(a), await readFile(join(a, 'assets', asset(1)), 'utf8'), await contents(into)]).toEqual([
+    ['assets', join('assets', asset(1)), 'project.json'],
+    'picture',
+    there,
+  ])
 })
 
 it('counts the videos among a project’s pictures, which the library counts apart', async () => {
