@@ -1477,6 +1477,13 @@ describe('sharing a project', () => {
     expect((await get(url, `/p/${project}/rpc/session`, cookie)).status).toBe(404)
   })
 
+  it('tells the person a project is shared with, by its id, name and owner, on their streams', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    const told = await gatewayEvents(url, cookie)
+    await callGateway(url, owner, 'projects.share', project, memberId, 'view')
+    expect(await told.next('projectShared')).toEqual({ id: project, name: expect.any(String), owner: '阿明', role: 'view' })
+  })
+
   it("names the project's people to its kernel's client of the worker as it is shared", async () => {
     const { url, owner, project, ownerId, memberId } = await ownerAndMember()
     await opened(url, project, owner)

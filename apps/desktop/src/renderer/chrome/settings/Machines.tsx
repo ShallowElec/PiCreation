@@ -161,6 +161,9 @@ export function useMachines(store: Store, wanted = true) {
   return { machines, error, again: () => setAsked(asked + 1) }
 }
 
+/** The remote machines' part of 引擎与平台, which a place that leads to adding one scrolls to (`Where.setting`). */
+export const REMOTE_MACHINES = 'machines'
+
 export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }) {
   const server = useStore(store, (s) => s.serverState)
   // The heading already says 服务器: the card is named as the server's owner named it, as its join page is.
@@ -183,7 +186,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
       </section>
     )
   return (
-    <section className="engines-part" aria-label="远程机器">
+    <section className="engines-part" aria-label="远程机器" data-setting={REMOTE_MACHINES}>
       <h3 className="machines-title">
         远程机器
         {list.length > 0 && <CountBadge count={list.length} />}

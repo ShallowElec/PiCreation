@@ -60,7 +60,8 @@ export function onGatewayOpen(listener: () => void): () => void {
 /**
  * Keeps in `store` what the gateway tells this page: the server's disk, and the devices asking to join the person's
  * account, each until it is answered on any page of theirs or stops waiting. An agent token made on another device of
- * theirs is said at once, with the way to it, as one they did not make is someone else holding their account.
+ * theirs is said at once, with the way to it, as one they did not make is someone else holding their account; so is a
+ * project shared with them, with the way to it.
  */
 export function followGateway(store: Store): void {
   const without = (id: string) => store.set({ joins: store.state.joins.filter((j) => j.id !== id) })
@@ -83,6 +84,10 @@ export function followGateway(store: Store): void {
         },
       }),
     ),
+  )
+  // A project shared with the person turns up in their 所有项目 without a word otherwise; 打开 goes to its page.
+  onGateway('projectShared', ({ id, name, owner }) =>
+    toast(`${owner} 共享了项目「${name}」`, 10_000, { label: '打开', run: () => location.assign(`../${id}/`) }),
   )
   // Each time the stream (re)opens, take again what it may have told while it was down. A join answered meanwhile
   // stays until it lapses: the gateway has no call that lists the joins still waiting. The lapse timers above do not

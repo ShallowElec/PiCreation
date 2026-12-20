@@ -417,7 +417,14 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         now,
         log,
       }),
-      ...sharingHandlers({ accounts, projects, kernels, workerAccounts: (project) => worker.nameAccounts(project), log }),
+      ...sharingHandlers({
+        accounts,
+        projects,
+        kernels,
+        workerAccounts: (project) => worker.nameAccounts(project),
+        shared: (account, project) => streams.emit('projectShared', (c) => (c.account.id === account ? project : undefined)),
+        log,
+      }),
       ...agentTokenHandlers({
         tokens: agentTokens,
         accounts,

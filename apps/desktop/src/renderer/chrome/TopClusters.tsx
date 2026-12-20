@@ -13,11 +13,11 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import * as act from '../actions'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import * as icon from '../icons'
-import { placeAt } from '../places/places'
 import { holds, useProjectSpent, useStore, type Store } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
+import { openSharing } from './ExportCard'
 import { ServerStatus } from './ServerStatus'
 import { Flyout } from './Flyout'
 import { Reveal } from './Reveal'
@@ -53,7 +53,8 @@ export function ProjectCluster({
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const theirs = project.owner && `由 ${project.owner} 共享`
   const library = useStore(store, (s) => s.library)
-  const onServer = useStore(store, (s) => s.server !== undefined)
+  const server = useStore(store, (s) => s.server)
+  const onServer = server !== undefined
   const [renaming, setRenaming] = useState(false)
   const [menu, setMenu] = useState(false)
   const close = useCallback(() => setMenu(false), [])
@@ -80,6 +81,15 @@ export function ProjectCluster({
         <span className="project-name">{project.name}</span>
       )}
       <SaveDot store={store} />
+      {/* Work, machines and money are the server's in a window on one, which looks as one at home would otherwise. */}
+      {server && (
+        <span className="server-chip" data-tip={`这个窗口连着「${server.name}」`}>
+          <Chip icon={<icon.Machine />}>
+            {server.name}
+            <span className="quiet-inline">{SERVER_ROLE[server.role]}</span>
+          </Chip>
+        </span>
+      )}
       {/* A page that may only look says so where the project is named, as nothing on the canvas changes for it. */}
       {!mayEdit && (
         <span className="view-only" data-tip={blockedTip('viewer', '不能修改或生成')}>
@@ -123,9 +133,9 @@ export function ProjectCluster({
               </Unavailable>
             ) : (
               <Item
-                onClick={() => {
+                onClick={(e) => {
+                  openSharing(e.currentTarget.closest('.project-cluster'))
                   close()
-                  store.set({ place: placeAt('sharing') })
                 }}
               >
                 共享给成员
@@ -146,6 +156,9 @@ export function ProjectCluster({
     </div>
   )
 }
+
+/** The person's part on a server, as its 服务器 place names it. */
+export const SERVER_ROLE = { owner: '所有者', member: '成员' } as const
 
 /** Whether the project's changes are in its file, as a dot beside its name (design §4.2), saying why when they are not. */
 function SaveDot({ store }: { store: Store }) {

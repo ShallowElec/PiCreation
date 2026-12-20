@@ -11,9 +11,9 @@ import { miniatureOf } from '@picreation/kernel/shared/miniature'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { openSharing } from '../../chrome/ExportCard'
 import * as icon from '../../icons'
 import { isEnter } from '../../keys'
-import { placeAt } from '../../places/places'
 import { holds, useStore, type Store } from '../../store'
 import { Chip } from '../../ui/labels'
 import { framing, toScreen, toWorld, type Camera, type Point, type Rect } from '../camera'
@@ -60,8 +60,8 @@ export interface LibraryState {
   rename(dir: string | null): void
   /** Stops editing a name, renaming the project to `name` when it is a new one. */
   named(name: string): void
-  /** Opens 共享给成员 in 设置, where the open project's owner shares it on a server. */
-  share(): void
+  /** Opens the card that shares the open project on a server, unfolded from `from`, the button pressed. */
+  share(from: Element | null): void
   /** The page may change the open project, which cleaning up its files does. */
   editable: boolean
   /** The page may make a project, which is its person's own, whatever it may do to the open one. */
@@ -223,7 +223,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
       ),
     [list],
   )
-  const share = useCallback(() => store.set({ place: placeAt('sharing') }), [store])
+  const share = useCallback((from: Element | null) => openSharing(from), [])
 
   const named = useCallback(
     (name: string) => {

@@ -4,7 +4,7 @@
  * the project at once: its kernel ends the streams of the person whose rights changed, so their pages open them again
  * with what they may do now, or close when they lost it; and its client of the worker names only who may open it.
  */
-import type { GatewayCall } from '../shared/gateway'
+import type { GatewayCall, ProjectShared } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
 import type { Accounts } from './accounts'
 import type { Kernels } from './kernels'
@@ -19,6 +19,8 @@ export interface SharingOptions {
   kernels: Kernels
   /** Names the people who may open `project` to its kernel's client of the worker (`GatewayWorker.nameAccounts`). */
   workerAccounts(project: ProjectEntry): Promise<void>
+  /** Tells the person `account` of a project newly shared with them, which otherwise only turns up in their 所有项目. */
+  shared(account: string, project: ProjectShared): void
   log(line: string): void
 }
 
@@ -61,6 +63,7 @@ export function sharingHandlers(o: SharingOptions): Pick<GatewayHandlers, Sharin
       await o.projects.setMember(project, account, role)
       o.log(`shared the project ${project.id} with ${account} to ${role}`)
       await changed(project, account)
+      if (before === undefined) o.shared(account, { id: project.id, name: project.name, owner: nameOf(project.owner), role })
     },
     'projects.unshare': async (id, account, caller) => {
       const project = owned(id, caller)

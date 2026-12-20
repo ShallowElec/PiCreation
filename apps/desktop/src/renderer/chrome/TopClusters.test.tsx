@@ -4,6 +4,8 @@ import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import { Store } from '../store'
+import { gateway } from '../gateway'
+import { DeliveryHost } from './ExportCard'
 import { PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -105,13 +107,40 @@ it.each([
   expect(tips.filter((tip) => !tip?.startsWith('需桌面版'))).toEqual(unavailable)
 })
 
-it('opens 共享给成员 from the menu of the owner’s project on a server', async () => {
+it('shares the owner’s project on a server in place, under its name, adding people only to look unless chosen otherwise', async () => {
+  // The card is placed in the window's size and watches what it holds grow.
+  vi.stubGlobal('innerWidth', 1600)
+  vi.stubGlobal('innerHeight', 1000)
+  vi.stubGlobal('DOMRect', class {})
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = () => undefined
+      disconnect = () => undefined
+    },
+  )
+  vi.spyOn(gateway, 'projects.members').mockResolvedValue({ members: [], people: [{ id: 'c', name: '小刚' }] })
+  const share = vi.spyOn(gateway, 'projects.share').mockResolvedValue(undefined)
+  const store = page()
+  store.set({ server: { name: '机房', role: 'member' } })
+  const shown = mount(
+    <>
+      <ProjectCluster store={store} back={null} />
+      <DeliveryHost store={store} />
+    </>,
+  )
+  await shown.click('项目菜单')
+  await shown.click('共享给成员')
+  await shown.click('共享给 小刚')
+  expect([store.state.place, shown.headings()[0], share.mock.calls]).toEqual([{ place: 'canvas' }, '共享「海边灯塔」', [['', 'c', 'view']]])
+})
+
+it('names the server and the person’s part on it beside the project, in a window on a server', () => {
   const store = page()
   store.set({ server: { name: '机房', role: 'member' } })
   const shown = mount(<ProjectCluster store={store} back={null} />)
-  await shown.click('项目菜单')
-  await shown.click('共享给成员')
-  expect(store.state.place).toEqual({ place: 'settings', section: 'sharing' })
+  const chip = shown.tagged('span').find((a) => a.class === 'server-chip')
+  expect([chip?.['data-tip'], shown.text().includes('机房成员')]).toEqual(['这个窗口连着「机房」', true])
 })
 
 it('renames the project in place from its name', async () => {
