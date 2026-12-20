@@ -368,6 +368,22 @@ it('each turn of the wheel moves a slider’s value a step at least, as a slow n
   expect(commit.mock.calls).toEqual([[21], [22], [23]])
 })
 
+it('a slider’s value moved a step by a short turn of the wheel moves no further for a hand’s small back-and-forth in that turn', async () => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(createElement(Slider, { name: '步数', value: 20, min: 1, max: 60, step: 1, onCommit: commit }))
+  await page.fire('focusin', '步数数值')
+  await turnWheel(
+    page,
+    '步数数值',
+    [-4, 3, -2, 5, -3, 4].map((deltaY) => ({ deltaY, deltaMode: 0 })),
+  )
+  const shown = page.valueOf('步数数值')
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ shown, sent: commit.mock.calls }).toEqual({ shown: '21', sent: [[21]] })
+})
+
 it('a slider’s value turned past its end comes back as soon as the wheel turns back', async () => {
   const page = mount(createElement(Slider, { name: '步数', value: 58, min: 1, max: 60, step: 1, onCommit: vi.fn() }))
   await page.fire('focusin', '步数数值')

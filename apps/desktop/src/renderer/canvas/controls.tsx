@@ -164,9 +164,10 @@ export function Slider({
 
 /**
  * How far the wheel turns, in px, to move a slider's value a step: a mouse wheel's notch, which Chromium gives as 100 px
- * on Windows and 120 on Linux. A trackpad's swipe comes as many small turns, which move it by their length together.
- * A shorter turn moves it a step all the same: Chromium on macOS gives a slow notch as about 4 px, and the next notch
- * comes after the turn has ended.
+ * on Windows and 120 on Linux. A turn is every wheel event until the wheel rests (`WHEEL_REST_MS`): a trackpad's swipe
+ * is one turn of many small events, which move the value by their length together. A turn moves the value a step
+ * however short it is, as Chromium on macOS gives a slow notch as about 4 px and the next notch only after the wheel has
+ * rested; from the value it moved to, the turn counts px again, so a hand's small back-and-forth moves it no further.
  */
 const WHEEL_STEP_PX = 100
 
@@ -209,9 +210,9 @@ function SliderValue({
   // Whether the wheel moves the value: on from when the field gets the keys, `sent` once Enter has sent a value, and on
   // again with a click on the field.
   const wheels = useRef<'off' | 'on' | 'sent'>('off')
-  // The wheel's turn going on: the value it began at, how far it has turned in px, the value that comes to, and the
-  // wait for the wheel to rest.
-  const turn = useRef<{ from: number; travel: number; to: number; rest: ReturnType<typeof setTimeout> } | null>(null)
+  // The wheel's turn going on: the value its px count from, how far it has turned since in px, the value that comes to,
+  // whether it has moved the value, and the wait for the wheel to rest.
+  const turn = useRef<{ from: number; travel: number; to: number; moved: boolean; rest: ReturnType<typeof setTimeout> } | null>(null)
   const decimals = String(step).split('.')[1]?.length ?? 0
   const kept = (v: number) => Number(Math.min(max, Math.max(min, min + Math.round((v - min) / step) * step)).toFixed(decimals))
   /** Ends the wheel's turn, when one goes on, by sending the value it turned to. */
@@ -242,12 +243,16 @@ function SliderValue({
     // Turned past either end it goes no further, so turning back moves the value at once.
     const [down, up] = [Math.round((min - from) / step), Math.round((max - from) / step)]
     const travel = Math.min(up * WHEEL_STEP_PX, Math.max(down * WHEEL_STEP_PX, (t?.travel ?? 0) + by))
-    // Whole steps, past the float error that many small turns add up to, and a step at least however short the turn.
-    const whole = Math.trunc(travel / WHEEL_STEP_PX + Math.sign(travel) * 1e-9)
-    const steps = whole === 0 ? Math.sign(travel) : whole
-    const to = steps === 0 ? from : kept(from + steps * step)
+    // Whole steps, past the float error that many small events add up to.
+    const steps = Math.trunc(travel / WHEEL_STEP_PX + Math.sign(travel) * 1e-9)
+    // A step however short the turn, until it has moved the value; the turn counts its px from there on.
+    const short = steps === 0 && travel !== 0 && !t?.moved
+    const to = short ? kept(from + Math.sign(travel) * step) : steps === 0 ? from : kept(from + steps * step)
     if (t) clearTimeout(t.rest)
-    turn.current = { from, travel, to, rest: setTimeout(() => latest.current.rest(), WHEEL_REST_MS) }
+    const wait = setTimeout(() => latest.current.rest(), WHEEL_REST_MS)
+    turn.current = short
+      ? { from: to, travel: 0, to, moved: true, rest: wait }
+      : { from, travel, to, moved: !!t?.moved || to !== from, rest: wait }
     setTyped(null)
     onDraft(to)
   }
