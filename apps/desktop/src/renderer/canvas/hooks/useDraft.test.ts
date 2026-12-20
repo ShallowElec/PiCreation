@@ -288,6 +288,34 @@ it('a draft run while the text it takes its words from is empty says to write th
   })
 })
 
+it.each<[string, string[] | undefined, { sent: string[]; ran: string[][]; kept: boolean }]>([
+  ['takes one says to write it and stays', undefined, { sent: [], ran: [], kept: true }],
+  [
+    'takes none, as a workflow that marks none, is made and run without one',
+    ['size'],
+    { sent: ['node.create'], ran: [['a']], kept: false },
+  ],
+])('a draft run with no words whose model %s', async (_, takes, done) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  const store = storeOf({})
+  const recipe = { ...act.newRecipe(store), model: 'm', prompt: '' }
+  const model = { id: 'm', name: 'm', backend: 'b', tiers: [''], capabilities: ['text-to-image'], ...(takes && { takes }) }
+  const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+  store.set({ backend: { models: [model], backends: [{ id: 'b', name: 'b', ready: true, offers }], runsOn: {} } as never })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe))
+  await react(() => seen.drafting.finishDraft(true))
+  expect({
+    sent: execute.mock.calls.map(([r]) => r.command),
+    ran: run.mock.calls.map(([ids]) => ids),
+    kept: !!seen.drafting.draft,
+  }).toEqual(done)
+})
+
 it.each<[string, string | null]>([
   ['the picture it will feed, which would close a loop', '会连成一个圈'],
   ['another picture', null],

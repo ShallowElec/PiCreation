@@ -42,7 +42,7 @@ import type {
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
 import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
-import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
+import { carried, Dropped, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
 import { marksOf, picturesLacking, type Marks } from './marks.ts'
 import type { Nodes } from './nodes.ts'
@@ -52,8 +52,11 @@ import {
   builtIn,
   capabilitiesOf,
   fill,
+  fixedOf,
   frameLacking,
   isGraph,
+  SETTINGS,
+  takesOf,
   usesOf,
   valuesIn,
   whyNotOffered,
@@ -334,6 +337,9 @@ export class ComfyBackend implements Backend {
       ...(offers ? this.#workflows : []).flatMap((w) => {
         // One that cannot be converted never runs, so nothing set up would make it.
         const lacking = w.unsupported ? [] : this.#lacks(w, this.#needs)
+        // A run sets only what `fill` writes, which for one not converted yet may be any of it.
+        const takes = w.graph ? takesOf(w.graph, w.marks) : [...SETTINGS]
+        const fixed = w.graph && fixedOf(w.graph, w.marks)
         return w.capabilities
           ? [
               {
@@ -345,6 +351,10 @@ export class ComfyBackend implements Backend {
                 tiers: [],
                 capabilities: w.capabilities,
                 ...(w.marks?.fields.length ? { fields: w.marks.fields.map((f) => f.field) } : {}),
+                takes,
+                ...(fixed && Object.keys(fixed).length ? { fixed } : {}),
+                // What `edit` opens: the editor's own format, or an App ComfyUI lists already.
+                ...(w.editor || w.saved ? { opensInEngine: true as const } : {}),
               },
             ]
           : []
@@ -882,10 +892,12 @@ export class ComfyBackend implements Backend {
 
   /**
    * The settings of the workflow the dropped file `file` of type `mime` is or carries, on that workflow as a model of its
-   * own, kept first (see importer.ts); null when it carries none. The catalog lists it before this answers, so a card made
-   * from it is not shown lacking its model meanwhile, without waiting on ComfyUI, which may still be starting. Its values
-   * are read from it as converted, at its marked inputs; one that cannot be converted yet, as ComfyUI is not reached or
-   * lacks its nodes, is read at its core nodes. Nothing it lacks is installed or downloaded from here.
+   * own, kept first (see importer.ts) and named as kept; null when it carries none. The catalog lists it before this
+   * answers, so a card made from it is not shown lacking its model meanwhile, without waiting on ComfyUI, which may still
+   * be starting. Its values are read at its marked inputs from the graph that made the picture it came in, else from it as
+   * converted; one that cannot be converted yet, as ComfyUI is not reached or lacks its nodes, is read at its core nodes.
+   * It names no models in `refs`: a workflow brings its own, and the app would offer to remove them from the card as if
+   * they were the card's. Nothing it lacks is installed or downloaded from here.
    */
   async importWorkflow(file: string, mime: string): Promise<{ settings: ImportedSettings; refs: ModelRef[] } | null> {
     const found = await carried(file, mime)
@@ -901,11 +913,13 @@ export class ComfyBackend implements Backend {
     // The values are this file's, which the one kept may differ from in what a run fills in; converted as the kept one was.
     const made = workflow?.graph && isEditor(found.json) && this.#needs ? toApi(found.json, this.#needs.info) : undefined
     const converted = made && !('problem' in made) ? (made as Graph) : undefined
-    const graph = isGraph(found.json) ? found.json : (converted ?? rough(found.json))
+    // The graph a picture was made with has ComfyUI's own execution ids, which marks name, as a conversion does.
+    const exact = found.ran ?? converted
+    const graph = isGraph(found.json) ? found.json : (exact ?? rough(found.json))
     // Marks name the inputs of the workflow as converted, which a rough reading has not.
-    const { fields, ...values } = valuesIn(graph, converted && workflow?.marks)
+    const { fields, ...values } = valuesIn(graph, exact && workflow?.marks)
     const plugins = fields && Object.keys(fields).length ? { plugins: fields } : {}
-    return { settings: { prompt: '', ...values, model: { backend: this.id, id }, ...plugins }, refs: refsIn(graph) }
+    return { settings: { prompt: '', ...values, model: { backend: this.id, id, name: kept.name }, ...plugins }, refs: [] }
   }
 
   /**

@@ -436,6 +436,7 @@ export function MenuAction({
   label,
   hint,
   disabled,
+  badge,
   onPick,
   onDrag,
 }: {
@@ -447,6 +448,8 @@ export function MenuAction({
    * would keep the tip, the only place that says why, from both the pointer and the keyboard.
    */
   disabled?: string
+  /** The word of the app's set (`BLOCKED`) that says at a glance why it is `disabled`, whose tip opens with it. */
+  badge?: string
   onPick(): void
   /** Dragging the row starts this in place of the page's own drag, which would carry only a picture of the row. */
   onDrag?: () => void
@@ -472,11 +475,19 @@ export function MenuAction({
       <span className="menu-action-name">
         {icon}
         {label}
+        {badge && <MenuBadge word={badge} />}
       </span>
       {hint && <span className="quiet-inline">{hint}</span>}
     </button>
   )
 }
+
+/** A menu row's state word (`MenuAction`'s `badge`), which its tip already reads out. */
+export const MenuBadge = ({ word }: { word: string }) => (
+  <span className="unavailable-badge" aria-hidden="true">
+    <span className="unavailable-word">{word}</span>
+  </span>
+)
 
 /**
  * A choice's name with one fact about it after it as a chip, such as a model's 质量 or the base model a LoRA is made

@@ -102,8 +102,8 @@ export interface Spending {
     origin(node: string): RunOrigin | undefined
   }
   readonly ledger: Pick<Ledger, 'add' | 'spentBy' | 'total' | 'outsideRuns'>
-  /** What a generation of `node` would be sent as now, or why it would not run. */
-  job(node: string): Job | string
+  /** What a generation of `node` would be sent as now, or why it would not run, as the backends are for `account`. */
+  job(node: string, account: string | undefined): Job | string
   /** What a run of `node` for `account` would cost, with `recipe` in place of its own when given. */
   estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
@@ -313,7 +313,7 @@ export class SpendGate {
     const going = goingNodes(session)
     const fresh = [...new Set(nodes)].filter((node) => !going.includes(node))
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
-    const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node)]) : [])
+    const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
     const [own, more] = await Promise.all([
       Promise.all(fresh.map((node) => session.estimate(node, kind, request.account, undefined, request.until))),
       Promise.all(planned.map(({ on, recipe }) => session.estimate(on, 'generate', request.account, recipe))),

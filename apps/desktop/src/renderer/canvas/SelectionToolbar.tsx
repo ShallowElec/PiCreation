@@ -135,6 +135,7 @@ export function ActionRow({ action: a, close, anchor }: { action: CardAction; cl
       label={a.label}
       {...(a.hint ? { hint: a.hint } : {})}
       {...(a.disabled ? { disabled: a.disabled } : {})}
+      {...(a.badge ? { badge: a.badge } : {})}
       {...(a.drag ? { onDrag: a.drag } : {})}
       onPick={() => {
         close()
@@ -149,11 +150,13 @@ export function ActionRow({ action: a, close, anchor }: { action: CardAction; cl
  * plugins' `node.bar`; a text has only what ⋯ holds, as `verbs` are a picture's.
  */
 export function CardTools({ store, id, verbs }: { store: Store; id: string; verbs: PictureVerbs }) {
-  // The actions read the card and the page's token when listed; these draw them again as either changes.
+  // The actions read the card, the page's token and where its model runs when listed; these draw them again as any changes.
   const node = useStore(store, (s) => s.doc.nodes[id])
   useStore(store, (s) => holds(s, 'edit'))
   useStore(store, (s) => holds(s, 'run'))
   useStore(store, (s) => holds(s, 'own'))
+  useStore(store, (s) => s.backend)
+  useStore(store, (s) => s.envs)
   const key = useKeyOf(store)
   if (!node) return null
   const actions = cardActions(store, [id], verbs, key)

@@ -125,6 +125,8 @@ export interface SessionBackends {
   priced(job: Job): boolean
   /** Why a run of `recipe` for `account` would not start, so it is refused before it is queued; see Backends.blocked. */
   blocked(recipe: Recipe, account: string | undefined): string | null
+  /** The models the backends list as `account` sees them, with what each takes, and what each backend offers (`Backends.info`). */
+  offering(account: string | undefined): Offering
   /** The lane a generation with `model` for `account` waits in: the place it runs (`laneAt`). */
   laneOf(model: string, account: string | undefined): Lane
   /** Checks and runs edit steps in their plugins' processes; see editSteps.ts. */
@@ -524,7 +526,7 @@ export class Session {
    * check, with their keys.
    */
   check(node: string, account: string | undefined, recipe?: Recipe): Promise<CheckResult> {
-    const job = this.job(node)
+    const job = this.job(node, account)
     if (typeof job === 'string') return Promise.resolve({ ok: false, reason: job })
     return this.#backends.check(forAccount(recipe ? { ...job, recipe } : job, account), (asset) => this.project.assetPath(asset))
   }
@@ -541,7 +543,7 @@ export class Session {
    */
   async estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]> {
     if (kind === 'steps') return this.#stepsCost(node, account, (links) => staleUpTo(links, until))
-    const job = this.job(node)
+    const job = this.job(node, account)
     if (typeof job === 'string') return []
     const cost = await estimate(forAccount(recipe ? { ...job, recipe } : job, account), this.#pricing)
     const made = cost ? [cost] : []
@@ -576,7 +578,7 @@ export class Session {
     const doc = this.bus.document
     const p = readImage(doc.nodes[node])
     const job = this.runJob(node, account)
-    const blocker = runBlocker(doc, node)
+    const blocker = runBlocker(doc, node, this.#backends.offering(account))
     const sent = await this.#backends.pipeline(job, (asset) => this.project.assetPath(asset))
     return { ...sent, ...(blocker ? { blocker } : {}), inputs: job.inputs, steps: p?.steps.filter((s) => s.on) ?? [] }
   }
@@ -784,17 +786,17 @@ export class Session {
     return first && rest.every((l) => l.id === first.id) ? first : LOCAL_LANE
   }
 
-  /** What a generation of `node` would be sent as now, or why it would not run. */
-  job(node: string): Job | string {
+  /** What a generation of `node` would be sent as now, or why it would not run, as the backends are for `account`. */
+  job(node: string, account: string | undefined): Job | string {
     const doc = this.bus.document
-    const blocker = runBlocker(doc, node)
+    const blocker = runBlocker(doc, node, this.#backends.offering(account))
     const p = readImage(doc.nodes[node])
     if (blocker || !p?.recipe) return blocker ?? '这不是图片'
     return { node, recipe: runRecipe(doc, node, p.recipe), inputs: usedInputs(doc, node) }
   }
 
   #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
-    const job = this.#weighed.get(node)?.job ?? this.job(node)
+    const job = this.#weighed.get(node)?.job ?? this.job(node, origin?.account)
     if (typeof job === 'string') return job
     const blocked = this.#backends.blocked(job.recipe, origin?.account)
     if (blocked) return blocked

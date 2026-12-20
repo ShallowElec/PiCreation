@@ -15,6 +15,7 @@ import { holds, useStore, type Store } from '../store'
 import { Chip, Stat } from '../ui/labels'
 import { addRows, chipsOf, rolesAsked, SECTIONS, shownRows, type AddFrom, type AddRow, type Category } from './addRows'
 import type { Point, Rect } from './camera'
+import { MenuBadge } from './controls'
 import { intersects } from './geometry'
 import { portName } from './wires'
 
@@ -382,6 +383,8 @@ export interface MenuEntry {
   hint?: string
   picked?: boolean
   disabled?: string
+  /** The state word that says why it is `disabled` (MenuAction's `badge`). */
+  badge?: string
   run(): void
   /** Dragging the entry starts this in place of the page's own drag (MenuAction's `onDrag`). */
   drag?: () => void
@@ -439,7 +442,10 @@ export function ContextMenu({
               close()
             }}
           >
-            <span>{e.label}</span>
+            <span>
+              {e.label}
+              {e.badge && <MenuBadge word={e.badge} />}
+            </span>
             {e.hint && <kbd>{e.hint}</kbd>}
           </button>
         ),

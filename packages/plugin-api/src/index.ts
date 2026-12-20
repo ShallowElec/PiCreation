@@ -17,6 +17,7 @@ export type {
   MediaKind,
   ModelChoice,
   ModelField,
+  ModelSetting,
   Output,
   PluginFix,
   Price,

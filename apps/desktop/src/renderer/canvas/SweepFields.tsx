@@ -42,12 +42,19 @@ const KINDS: AxisKind[] = ['cfg', 'seed', 'steps', 'model', 'quality', 'lora', '
 /**
  * The kinds a grid of `recipe` sweeps, in KINDS's order: only the settings its model takes, as the inspector shows them
  * (`takes`), with LoRA where its backend offers any. A cloud platform's model is offered no CFG, steps, sampler or LoRA,
- * whose cells would all be the same run, each paid for.
+ * nor a workflow what it does not map, whose cells would all be the same run, each paid for.
  */
 function kindsOf(recipe: Recipe, backend: BackendInfo): AxisKind[] {
   const taken = takes(backend, recipe)
-  const loras = offersFor(backend, recipe.model).loras.length > 0
-  const offered: Partial<Record<AxisKind, boolean>> = { cfg: taken.sampler, sampler: taken.sampler, steps: taken.steps, lora: loras }
+  const loras = taken.loras && offersFor(backend, recipe.model).loras.length > 0
+  const offered: Partial<Record<AxisKind, boolean>> = {
+    cfg: taken.cfg,
+    sampler: taken.sampler,
+    steps: taken.steps,
+    lora: loras,
+    seed: taken.seed,
+    prompt: taken.prompt,
+  }
   return KINDS.filter((k) => offered[k] ?? true)
 }
 

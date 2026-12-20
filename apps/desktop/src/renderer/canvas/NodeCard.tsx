@@ -17,8 +17,10 @@ import {
   shownResult,
   stepChain,
   stillOf,
+  takes,
   type Freshness,
   type ImageParams,
+  type Offering,
 } from '@picreation/kernel/shared/image'
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
@@ -565,6 +567,9 @@ function PictureCardView(props: CardProps) {
               <div className="card2d-line">
                 {from && fromText && recipe ? (
                   <PromptFrom store={store} from={fromText} {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})} />
+                ) : !prompted(backend, p) ? (
+                  // The line keeps its room, which the card's size counts (CARD_CHROME), and a run's buttons at its end.
+                  <span />
                 ) : controls && solo && recipe ? (
                   <fieldset disabled={!mayEdit}>
                     <PromptField store={store} id={id} recipe={recipe} line {...(mayRun ? { run: go } : {})} />
@@ -732,6 +737,12 @@ function StaleSteps({ store, id, p, stale, compact }: { store: Store; id: string
   )
 }
 
+/**
+ * Whether the card of picture `p` shows a prompt: none for a model that takes none, as a workflow that marks none, as the
+ * inspector shows none (`wordsTaken`); a text wired in shows all the same, which the card asks first.
+ */
+const prompted = (backend: Offering, p: ImageParams): boolean => !p.recipe || takes(backend, p.recipe).prompt
+
 /** The prompt, one line; an imported picture, which has none, says its size instead. */
 function Prompt({ p }: { p: ImageParams }) {
   const result = p.results[p.current]
@@ -743,13 +754,13 @@ function Prompt({ p }: { p: ImageParams }) {
 export const PictureCard = memo(PictureCardView, sameProps)
 
 /**
- * The card of a new picture not made yet, where it will be: its picture empty, its description to write, focused, and
- * the control row and run button of the card it becomes, the settings the inspector would hold in ⚙'s menu. 生成 or
- * Enter makes it, 关闭 closes it, keeping what was typed for the next new picture, and Esc leaves it as a press away
- * from it does, which keeps it as a picture not run. It is the page's own until made, so a picture nobody went on to
- * write never reaches the project, its undo or the others on it. While nothing can run, its 生成 offers the ways to
- * start; a start asked for there shows in place of its empty picture, and the card runs once something can. Kept as a
- * picture not run, that picture waits on the start in its place; 关闭 drops it.
+ * The card of a new picture not made yet, where it will be: its picture empty, its description to write, focused, for a
+ * model that takes one, and the control row and run button of the card it becomes, the settings the inspector would hold
+ * in ⚙'s menu. 生成 or Enter makes it, 关闭 closes it, keeping what was typed for the next new picture, and Esc leaves it
+ * as a press away from it does, which keeps it as a picture not run. It is the page's own until made, so a picture
+ * nobody went on to write never reaches the project, its undo or the others on it. While nothing can run, its 生成 offers
+ * the ways to start; a start asked for there shows in place of its empty picture, and the card runs once something can.
+ * Kept as a picture not run, that picture waits on the start in its place; 关闭 drops it.
  */
 export function DraftCard({
   store,
@@ -833,6 +844,8 @@ export function DraftCard({
   const model = backend.models.find((m) => m.id === recipe.model)
   const setPrompt = (prompt: string) => edit.set({ prompt })
   const comparing = others.length > 0 ? `对比 ${others.length}` : undefined
+  // Only the settings its model takes, as the inspector shows them: a workflow keeps the rest as it has them.
+  const taken = takes(backend, recipe)
   // A draft has no inspector, so what its row leaves out (`left`) is set in this menu.
   const settings = (left: LeftOut) => (
     <Chip
@@ -863,29 +876,33 @@ export function DraftCard({
             </MenuGroup>
           )}
           {/* On the card a video's length takes its shape's place, as a narrow row leaves it out, so it is set here. */}
-          {(video || left.shape) && (
+          {(video ? taken.size : left.shape) && (
             <MenuGroup name="比例">
               <SizeItems model={model} recipe={recipe} set={edit.set} close={close} />
             </MenuGroup>
           )}
-          {video && (
+          {video && taken.duration && (
             <MenuGroup name="帧率">
               <FpsItems model={model} recipe={recipe} set={edit.set} close={close} />
             </MenuGroup>
           )}
-          <MenuGroup name="反向提示词">
-            <div className="menu-field">
-              <Text
-                className="card2d-field"
-                value={recipe.negative}
-                placeholder="例如：文字、水印"
-                onCommit={(negative) => edit.set({ negative })}
-              />
-            </div>
-          </MenuGroup>
-          <MenuGroup name="种子">
-            <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} />
-          </MenuGroup>
+          {taken.negative && (
+            <MenuGroup name="反向提示词">
+              <div className="menu-field">
+                <Text
+                  className="card2d-field"
+                  value={recipe.negative}
+                  placeholder="例如：文字、水印"
+                  onCommit={(negative) => edit.set({ negative })}
+                />
+              </div>
+            </MenuGroup>
+          )}
+          {taken.seed && (
+            <MenuGroup name="种子">
+              <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} />
+            </MenuGroup>
+          )}
           {pictures.length > 0 && (
             <MenuGroup name="输入">
               {pictures.map((input) => {
@@ -951,23 +968,27 @@ export function DraftCard({
                   unlink={() => change((d) => ({ ...d, inputs: d.inputs.filter((i) => i.role !== PROMPT) }))}
                 />
               ) : (
-                <Text
-                  className="card2d-field"
-                  value={recipe.prompt}
-                  placeholder="描述你想要的画面，回车生成"
-                  autoFocus
-                  onCommit={setPrompt}
-                  onSubmit={go}
-                  onEscape={leave}
-                />
+                taken.prompt && (
+                  <Text
+                    className="card2d-field"
+                    value={recipe.prompt}
+                    placeholder="描述你想要的画面，回车生成"
+                    autoFocus
+                    onCommit={setPrompt}
+                    onSubmit={go}
+                    onEscape={leave}
+                  />
+                )
               )}
             </div>
-            <Triggers
-              words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
-              prompt={recipe.prompt}
-              latestPrompt={() => recipe.prompt}
-              setPrompt={setPrompt}
-            />
+            {(fromText !== undefined || taken.prompt) && (
+              <Triggers
+                words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
+                prompt={recipe.prompt}
+                latestPrompt={() => recipe.prompt}
+                setPrompt={setPrompt}
+              />
+            )}
             <div className="card2d-controls">
               <ControlRow
                 store={store}

@@ -683,6 +683,14 @@ export const Share = () => (
   </Icon>
 )
 
+/** Out to another app's page: an arrow leaving a box by its corner. */
+export const ExternalLink = () => (
+  <Icon>
+    <path d="M13.5 4.5h6v6M19.5 4.5l-8 8" />
+    <path d="M17.5 13.5v4a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h4" />
+  </Icon>
+)
+
 /** A recipe: a page of lines. */
 export const Recipe = () => (
   <Icon>

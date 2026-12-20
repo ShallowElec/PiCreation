@@ -87,6 +87,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       check: (job, assetPath) => backends.check(job, assetPath),
       priced: (job) => backends.priced(job),
       blocked: (recipe, account) => backends.blocked(recipe, account),
+      offering: (account) => backends.info(account),
       laneOf: (model, account) => laneAt(placed(model, account)?.backend),
       steps: parts.steps,
       // A selection answers the page's call; nothing cancels it, and it reports no progress.

@@ -71,6 +71,15 @@ const fieldOf = (model: string, node: string, input: string) =>
 
 const OUTPUT = { '9': { images: [{ filename: 'ComfyUI_temp_00001_.png', subfolder: '', type: 'temp' }] } }
 
+/**
+ * What the catalog says of a run of an SDXL text-to-image workflow: the settings its sampler, text nodes and empty latent
+ * hold, and the checkpoint, sampler and scheduler it keeps.
+ */
+const SDXL_RUN = {
+  takes: ['prompt', 'negative', 'seed', 'steps', 'cfg', 'size'],
+  fixed: { model: 'sd_xl_base_1.0', sampler: 'dpmpp_2m', scheduler: 'karras' },
+}
+
 const backendOn = async (url: string | undefined, workflows: string[] = [], managed?: Runner, freeWaitMs?: number) => {
   const backend = new ComfyBackend(
     {
@@ -231,6 +240,8 @@ describe('the ComfyUI backend', () => {
       note: '工作流',
       tiers: [],
       capabilities: ['text-to-image'],
+      ...SDXL_RUN,
+      opensInEngine: true,
     })
     await backend.generate(await requestFor({ model: 'workflow:Lighthouse.json', steps: 12 }), job().context)
     expect(fake.queued[0]!.graph['3']!.inputs).toMatchObject({ seed: 7, steps: 12, sampler_name: 'dpmpp_2m', model: ['4', 0] })
@@ -483,6 +494,23 @@ describe('the ComfyUI backend', () => {
     const backend = await backendOn(fake.url, [folder])
     await expect(backend.edit(await requestFor({ model }))).rejects.toThrow('不支持：这个工作流是 API 格式，ComfyUI 打不开')
     expect(fake.received.filter((r) => r.method === 'POST')).toEqual([])
+  })
+
+  it.each([
+    ['a workflow file in its own format', 'workflow:Lighthouse.json', true],
+    ['an App saved in it', 'workflow:saved/Lighthouse.app.json', true],
+    ['an API-format workflow file', 'workflow:flux.json', undefined],
+    ['a checkpoint, whose workflow is built in', 'v1-5-pruned-emaonly.safetensors', undefined],
+  ])('the catalog says whether ComfyUI’s editor opens %s', async (_, model, opens) => {
+    fake.nodes = { ...fake.nodes, ...(fixture('object_info') as object) }
+    const editor = fixture('editor-txt2img') as { extra: object }
+    fake.saved['Lighthouse.app.json'] = { ...editor, extra: { ...editor.extra, linearMode: true } }
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    await writeFile(join(folder, 'Lighthouse.json'), JSON.stringify(editor))
+    await writeFile(join(folder, 'flux.json'), JSON.stringify(WORKFLOW))
+    const backend = await backendOn(fake.url, [folder])
+    const listed = backend.catalog().models.find((m) => m.id === model)
+    expect(listed && { opens: listed.opensInEngine }).toEqual({ opens })
   })
 
   it('says it cannot reach a ComfyUI that is not running', async () => {
@@ -1028,7 +1056,17 @@ describe('the templates ComfyUI serves', () => {
     serving(['SDXL/sd_xl_base_1.0.safetensors'])
     const backend = await backendOn(fake.url)
     const templates = backend.catalog().models.filter((m) => m.id.startsWith('template:'))
-    expect(templates).toEqual([{ id: MODEL, name: 'SDXL 文生图', note: 'ComfyUI 模板', tiers: [], capabilities: ['text-to-image'] }])
+    expect(templates).toEqual([
+      {
+        id: MODEL,
+        name: 'SDXL 文生图',
+        note: 'ComfyUI 模板',
+        tiers: [],
+        capabilities: ['text-to-image'],
+        ...SDXL_RUN,
+        opensInEngine: true,
+      },
+    ])
   })
 
   it('lists what a template lacks on its model, each node pack and each model file', async () => {

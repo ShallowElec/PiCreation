@@ -5,7 +5,7 @@
  * starts or ends on.
  */
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
-import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, ModelRef } from '@picreation/plugin-api'
+import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, ModelRef, ModelSetting } from '@picreation/plugin-api'
 import type { FieldTitles } from '@picreation/plugin-api/issues'
 import { QUALITY_LEVEL_IDS, qualityLevel, type QualityLevel } from '@picreation/plugin-api/quality'
 import { z } from 'zod'
@@ -462,6 +462,14 @@ export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe): R
 }
 
 /**
+ * Whether picture `node`, made with `recipe`, runs with words, its own or a text's: its model takes a prompt (`takes`), or
+ * a text is wired into its 文本 port, which stays in sight so the line is not left unexplained. A workflow that marks no
+ * prompt takes none, and so needs none to run.
+ */
+export const wordsTaken = (doc: ProjectDocument, node: string, recipe: Recipe, info: Offering): boolean =>
+  takes(info, recipe).prompt || promptSource(doc, node) !== null
+
+/**
  * `stale-recipe`: the description or parameters changed since; `stale-inputs`: an input picture did; `stale-both`: both
  * did, which is told apart so the page can say each.
  */
@@ -512,12 +520,12 @@ export function madeNow(doc: ProjectDocument, node: string): ReturnType<typeof m
 
 export const outputName: Record<MediaKind, string> = { image: '图片', video: '视频', audio: '声音' }
 
-/** Why `node` cannot run now, or null when it can. */
-export function runBlocker(doc: ProjectDocument, node: string): string | null {
+/** Why `node` cannot run now, or null when it can; `info` says whether its model takes words (`wordsTaken`). */
+export function runBlocker(doc: ProjectDocument, node: string, info: Offering): string | null {
   const p = readImage(doc.nodes[node])
   if (!p) return '这不是图片'
   if (!p.recipe) return '导入的图片不需要生成'
-  if (!runRecipe(doc, node, p.recipe).prompt.trim()) {
+  if (wordsTaken(doc, node, p.recipe, info) && !runRecipe(doc, node, p.recipe).prompt.trim()) {
     const source = promptSource(doc, node)
     return source ? `文本「${source.text.name}」还是空的` : '还没有提示词'
   }
@@ -837,24 +845,43 @@ export function offersFor(info: Offering, model: string): Offers {
   return info.backends.find((b) => b.id === owner)?.offers ?? { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 }
 
+/** Which of a recipe's settings its model takes (`takes`); `sampler` is the sampler, the scheduler and the shift. */
+export type Taken = Record<ModelSetting | 'sampler' | 'vae' | 'loras', boolean>
+
+/** Every setting a model that declares which it takes may take (`ModelChoice.takes`). */
+const SETTINGS: readonly ModelSetting[] = ['prompt', 'negative', 'seed', 'steps', 'cfg', 'size', 'duration']
+
 /**
- * Which of a recipe's settings its model takes, by what the backend that runs it offers, as LoRA goes by the LoRAs it
- * offers: a VAE for a picture when it offers any, or when the recipe names one; the sampler, scheduler, CFG and shift when it offers
- * samplers; the steps then too, or when the model declares their range. A cloud platform offers none of them. A model
- * no backend here offers, as one not installed, takes them all: nothing says otherwise, and its recipe's values are
- * what it runs with once it is.
+ * Which of a recipe's settings its model takes. One that declares them takes those, and never a sampler, VAE or LoRA of
+ * the recipe's, as it runs with its own; so does a model an importer named by the id its backend lists it by, such as a
+ * workflow, while that backend does not list it, with all the rest, as nothing says which. Any other goes by what the
+ * backend that runs it offers, as LoRA goes by the LoRAs it offers: a VAE for a picture when it offers any, or when the
+ * recipe names one; the sampler, scheduler, CFG and shift when it offers samplers; the steps then too, or when the model
+ * declares their range. A cloud platform offers none of them. A model no backend here offers, as one not installed,
+ * takes them all: nothing says otherwise, and its recipe's values are what it runs with once it is.
  */
-export function takes(
-  info: Offering,
-  recipe: Pick<Recipe, 'model' | 'vae' | 'output'>,
-): { vae: boolean; sampler: boolean; steps: boolean } {
+export function takes(info: Offering, recipe: Pick<Recipe, 'model' | 'vae' | 'output' | 'refs'>): Taken {
   const model = info.models.find((m) => m.id === recipe.model)
+  const whole = model
+    ? model.takes
+    : recipe.refs.some((r) => r.kind === 'model' && r.name === recipe.model && r.backend !== undefined)
+      ? SETTINGS
+      : undefined
+  const all = Object.fromEntries(SETTINGS.map((s) => [s, !whole || whole.includes(s)])) as Record<ModelSetting, boolean>
+  if (whole) return { ...all, sampler: false, vae: false, loras: false }
   // The VAEs a backend lists decode pictures; a video model decodes its frames with its own.
   const picture = recipe.output !== 'video'
-  if (!model) return { vae: picture || recipe.vae !== '', sampler: true, steps: true }
+  if (!model) return { ...all, vae: picture || recipe.vae !== '', sampler: true, loras: true }
   const offers = offersFor(info, recipe.model)
   const sampler = offers.samplers.length > 0
-  return { vae: (picture && offers.vaes.length > 0) || recipe.vae !== '', sampler, steps: sampler || model.limits?.steps !== undefined }
+  return {
+    ...all,
+    vae: (picture && offers.vaes.length > 0) || recipe.vae !== '',
+    sampler,
+    cfg: sampler,
+    steps: sampler || model.limits?.steps !== undefined,
+    loras: true,
+  }
 }
 
 /** Costs summed per currency, in the order the currencies first appear. */

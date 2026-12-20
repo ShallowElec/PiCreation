@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, StepMade } from '@picreation/plugin-api'
+import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, ModelSetting, StepMade } from '@picreation/plugin-api'
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
@@ -129,6 +129,7 @@ const backends: SessionBackends = {
   check: async () => ({ ok: true, cost: yuan(0.25) }),
   priced: (job) => job.recipe.model === 'cloud',
   blocked: () => null,
+  offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
   steps: stepsOf(),
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
@@ -461,7 +462,7 @@ describe('Session', () => {
     const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
     const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) })
     const [busy, id] = [create(params({ count: 1 })), create(params({ count: 1, model: 'cloud' }))]
-    const job = session.job(id)
+    const job = session.job(id, undefined)
     // The model is changed while the person is asked about the cost of the job weighed with the cloud one.
     session.execute({ command: 'image.setRecipe', args: { id, recipe: { model: params().recipe!.model } } }, undefined)
     session.runs.start([busy])
@@ -589,6 +590,25 @@ describe('Session', () => {
     expect(session.runs.states()).toEqual([{ node: id, state: 'failed', kind: 'generate', message: '没有能运行「moss-image-sft」' }])
     await session.runs.settled()
     expect(generate).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, ModelSetting[] | undefined, string | null]>([
+    ['takes one is refused', undefined, '还没有提示词'],
+    ['takes none, as a workflow that marks none, is sent without one', ['size'], null],
+  ])('a picture with no prompt whose model, as its account’s backends list it, %s', async (_, takes, refused) => {
+    const asked: (string | undefined)[] = []
+    const listing: SessionBackends = {
+      ...backends,
+      offering: (account) => {
+        asked.push(account)
+        const model = { id: 'moss-image-sft', name: 'MOSS', tiers: ['high'], capabilities: ['text-to-image' as const], backend: 'b' }
+        const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+        return { models: [{ ...model, ...(takes && { takes }) }], backends: [{ id: 'b', offers }] }
+      },
+    }
+    const { session, create } = await open(APP_NODE_TYPES, listing)
+    const job = session.job(create(params({ prompt: '' })), 'ann')
+    expect({ refused: typeof job === 'string' ? job : null, asked }).toEqual({ refused, asked: ['ann'] })
   })
 
   it('tells the pages a failed generation only while its picture is made from what it failed with, an undo bringing it back', async () => {

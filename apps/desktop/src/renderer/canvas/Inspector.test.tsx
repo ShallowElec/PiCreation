@@ -1839,3 +1839,84 @@ it('a grid with a cell its model cannot make as named says 不支持, not 缺 N 
     on: true,
   })
 })
+
+it('a workflow’s panel shows only the settings it takes, and what it keeps as labels over their values', async () => {
+  const workflow = {
+    ...textToImage,
+    id: 'workflow:1',
+    name: '工作流',
+    tiers: [],
+    takes: ['prompt', 'seed', 'size'],
+    fixed: { model: 'z_image_turbo_bf16', sampler: 'res_multistep', scheduler: 'simple' },
+  }
+  // ComfyUI offers samplers, VAEs and LoRAs, which its checkpoints take and a workflow does not.
+  const comfy = { ...engine, vaes: [{ id: 'v', name: 'sdxl-vae' }], loras: [{ id: 'l', name: 'ink' }] }
+  const info = {
+    models: [workflow],
+    backends: [{ id: 'a', name: 'ComfyUI', ready: true, offers: comfy }],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const store = storeWith([picture('n1', made({ model: workflow.id, seed: 7 }))], [], info)
+  // 高级, which holds the seed, opened as the person left it.
+  store.set({ preferences: { ...store.state.preferences, advanced: true } })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const said = page.said()
+  const fields = [...page.tagged('input'), ...page.tagged('textarea')]
+  expect({
+    seed: said.includes('7'),
+    shape: said.includes('4:3'),
+    sampler: said.includes('euler'),
+    vae: said.includes('模型自带'),
+    lora: said.includes('+ 添加 LoRA'),
+    sliders: fields.filter((f) => f.type === 'range').length,
+    negative: fields.some((f) => f.placeholder === '例如：文字、水印'),
+    kept: ['z_image_turbo_bf16', 'res_multistep', 'simple'].every((value) => page.text().includes(value)),
+  }).toEqual({ seed: true, shape: true, sampler: false, vae: false, lora: false, sliders: 0, negative: false, kept: true })
+})
+
+it.each([
+  ['takes the seed has 高级, to set it there', ['prompt', 'seed', 'size'], true],
+  ['keeps its own sampler, seed and VAE has no 高级, which would fold nothing', ['prompt', 'size'], false],
+])('a workflow that %s', async (_, takes, shown) => {
+  const workflow = { ...textToImage, id: 'workflow:1', name: '工作流', tiers: [], takes }
+  // The engine offers a sampler and a VAE, which a checkpoint of it would take in 高级.
+  const info = {
+    models: [workflow],
+    backends: [{ id: 'a', name: 'ComfyUI', ready: true, offers: { ...engine, vaes: [{ id: 'v', name: 'sdxl-vae' }] } }],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const page = mount(inspector(storeWith([picture('n1', made({ model: workflow.id }))], [], info), { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect(page.said().includes('高级')).toBe(shown)
+})
+
+it.each([
+  ['LoRA', { kind: 'lora' as const, name: 'ink wash', strength: 0.7 }, '0.70'],
+  ['VAE', { kind: 'vae' as const, name: 'sdxl_vae' }, ''],
+])(
+  'a %s the recipe names that no file here answers to shows in place, greyed with 缺 1 项, and its one way out removes it',
+  async (kind, ref, weight) => {
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+    const info = {
+      models: [{ ...textToImage, id: 'm', name: 'SDXL' }],
+      backends: [{ id: 'a', name: '本机', ready: true, offers: engine }],
+      runsOn: {},
+    }
+    const page = mount(
+      inspector(storeWith([picture('n1', made({ refs: [ref] }))], [], info as unknown as BackendInfo), { kind: 'picture', id: 'n1' }),
+    )
+    await page.settle()
+    const text = page.text()
+    const shown = {
+      name: text.includes(ref.name),
+      weight: text.includes(weight),
+      badge: page.tagged('span').some((s) => s['data-tip'] === `缺 1 项：模型库里没有这个 ${kind}`),
+    }
+    await page.click(`移除这个 ${kind}`)
+    expect({ shown, sent: execute.mock.calls.map(([call]) => call) }).toEqual({
+      shown: { name: true, weight: true, badge: true },
+      sent: [{ command: 'image.setRecipes', args: { items: [{ id: 'n1', recipe: expect.objectContaining({ refs: [] }) }] } }],
+    })
+  },
+)

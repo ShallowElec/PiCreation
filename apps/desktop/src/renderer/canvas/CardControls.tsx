@@ -18,6 +18,8 @@ import {
   runnableModels,
   stillOf,
   sumCosts,
+  takes,
+  wordsTaken,
   type Freshness,
   type ImageParams,
   type Provenance,
@@ -154,7 +156,10 @@ const GIVING = [
 ]
 const BARE = 2
 
-/** Which of 比例 (or a video's 时长) and 质量 a row left out, for a ⚙ menu that is the only other way to them. */
+/**
+ * Which of 比例 (or a video's 时长) and 质量 a row left out, for a ⚙ menu that is the only other way to them; neither when
+ * the model takes no such setting, as a workflow that keeps its own size.
+ */
 export interface LeftOut {
   shape: boolean
   tier: boolean
@@ -296,12 +301,16 @@ export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): Pla
 }
 
 /**
- * Whether picture `id` has no words to be made from: its prompt, or the text it takes them from, as last written
- * (`latestPrompt`, `latestText`: a field left a moment ago has sent them but the document may not show them yet), is
- * blank. The kernel refuses such a run (`runBlocker` of the document), so it is stopped before it is queued to fail.
+ * Whether picture `id` has no words to be made from: it runs with words (`wordsTaken`), and its prompt, or the text it
+ * takes them from, as last written (`latestPrompt`, `latestText`: a field left a moment ago has sent them but the
+ * document may not show them yet), is blank. The kernel refuses such a run (`runBlocker` of the document), so it is
+ * stopped before it is queued to fail.
  */
 function wordless(store: Store, id: string): boolean {
-  const source = promptSource(store.state.doc, id)
+  const { doc, backend } = store.state
+  const recipe = readImage(doc.nodes[id])?.recipe
+  if (!recipe || !wordsTaken(doc, id, recipe, backend)) return false
+  const source = promptSource(doc, id)
   return !(source ? act.latestText(store, source.edge.from.node) : act.latestPrompt(store, id)).trim()
 }
 
@@ -726,9 +735,10 @@ export function PanelButton({ store, id, solo, select }: { store: Store; id: str
 }
 
 /**
- * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例 or, for a video, 时长, `settings`, and
- * `run` at the end, which says `runText`. On a card too narrow for all of them in one row, each part measured by what
- * it says, it is two: 模型 and 运行于, then the rest. A row too narrow still gives up parts in the order GIVING says.
+ * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例 or, for a video, 时长 (for a model that
+ * takes it, `takes`), `settings`, and `run` at the end, which says `runText`. On a card too narrow for all of them in
+ * one row, each part measured by what it says, it is two: 模型 and 运行于, then the rest. A row too narrow still gives
+ * up parts in the order GIVING says.
  * `choosing` opens and closes the 运行于 chooser, which a run that must first be told where opens. `locked`, on a page
  * that may not edit, greys all but `settings`.
  */
@@ -774,6 +784,8 @@ export function ControlRow({
   const unit = video ? '段' : '张'
   const placed = hasPlace(backend, recipe.model)
   const tiered = !!model && model.tiers.length > 1
+  const taken = takes(backend, recipe)
+  const sized = video ? taken.duration : taken.size
   const shared = (
     <span className="card2d-shared">
       <ModelChip store={store} edit={edit} recipe={recipe} />
@@ -823,7 +835,7 @@ export function ControlRow({
   const shown = runText ?? longest
   const first = [PART.shared, placed && PART.shared]
   const tierWidth = tiered && chipWidth(tierWord)
-  const shapeWidth = chipWidth(shapeWord)
+  const shapeWidth = sized && chipWidth(shapeWord)
   const menu = typeof settings === 'function'
   const gearWidth = settingsText ? ICON + chipWidth(settingsText) : menu ? PART.menu : PART.more
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
@@ -844,7 +856,7 @@ export function ControlRow({
         g.tight ? TIGHT : GAP,
       ),
     ) ?? ways[ways.length - 1]!
-  const gear = room.gear && (menu ? settings({ shape: !room.shape, tier: tiered && !room.tier }) : settings)
+  const gear = room.gear && (menu ? settings({ shape: sized && !room.shape, tier: tiered && !room.tier }) : settings)
   const row = (
     <div className={room.tight ? 'card2d-row tight' : 'card2d-row'}>
       {lock(
@@ -852,7 +864,7 @@ export function ControlRow({
           {count}
           {one && shared}
           {tiered && room.tier && tier}
-          {room.shape && shape}
+          {sized && room.shape && shape}
         </>,
       )}
       {gear}

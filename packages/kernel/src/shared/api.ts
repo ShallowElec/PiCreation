@@ -781,13 +781,20 @@ export interface PictureInfo {
   importer?: string
   /** The name the file gives the picture. */
   name?: string
+  /** What the file sets that the recipe does not take, as the import notice names it (`FoundRecipe.unread`). */
+  unread?: string[]
 }
 
-/** The recipe an importer read in a file, by the name its plugin gives that importer, with the name the file gives it. */
+/**
+ * The recipe an importer read in a file, by the name its plugin gives that importer, with the name the file gives it,
+ * and what the file sets that the recipe does not take: what the importer reads into no setting, by the tool's names,
+ * and a sampler or scheduler the model's backend does not offer.
+ */
 export interface FoundRecipe {
   importer: string
   recipe: Recipe
   name?: string
+  unread?: string[]
 }
 
 /**

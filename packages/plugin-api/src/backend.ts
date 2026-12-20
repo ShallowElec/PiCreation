@@ -120,6 +120,9 @@ export interface ModelField {
   group?: string
 }
 
+/** A recipe setting a model may take: the description, what must not appear, the seed, steps, CFG, size and a video's length. */
+export type ModelSetting = 'prompt' | 'negative' | 'seed' | 'steps' | 'cfg' | 'size' | 'duration'
+
 /** A model the user can pick, with the quality tiers it can run at, best first. */
 export interface ModelChoice extends Choice {
   /**
@@ -138,6 +141,19 @@ export interface ModelChoice extends Choice {
   prices?: Price[]
   /** More fields of its own; a catalog with a field of a type `recipeFields` does not take is refused, naming it. */
   fields?: ModelField[]
+  /**
+   * The recipe settings it takes, for a model that runs with only some, such as a workflow, which keeps its own sampler,
+   * scheduler, VAE and LoRAs: the app shows controls for these and its `fields`, and none for a sampler, scheduler, shift,
+   * VAE or LoRA. Left out, it takes all its backend offers.
+   */
+  takes?: ModelSetting[]
+  /** What such a model runs with that no setting changes, by the names its files and options have: shown, not set. */
+  fixed?: { model?: string; sampler?: string; scheduler?: string }
+  /**
+   * The engine's own editor opens it (`Backend.edit`), as ComfyUI's does a workflow in the editor's format and not a
+   * checkpoint, whose workflow is built in. Left out, the app does not offer to open it there.
+   */
+  opensInEngine?: true
   /**
    * What it still needs before it can run, each a short phrase for the user such as 节点包 ComfyUI-KJNodes or 模型文件
    * umt5_xxl_fp8.safetensors. Absent or empty, nothing. The app counts each as a need on the cards that use the model,
@@ -401,7 +417,8 @@ export interface Backend {
   describe?(request: GenerateRequest): Promise<RequestDescription>
   /**
    * Puts what `request` would run into the engine's own editor, without running it, and resolves to the address of the
-   * page that shows it, which the app opens in a browser.
+   * page that shows it, which the app opens in a browser. The app offers it for the models that say it opens them
+   * (`ModelChoice.opensInEngine`).
    */
   edit?(request: GenerateRequest): Promise<{ url: string }>
 }

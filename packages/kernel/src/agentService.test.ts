@@ -42,6 +42,7 @@ const backends: SessionBackends = {
   check: unused,
   priced: () => false,
   blocked: () => null,
+  offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,

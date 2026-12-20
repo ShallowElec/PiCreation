@@ -225,10 +225,11 @@ export function useAdding(a: Adding) {
    */
   const cardEntries = (node: string): (MenuEntry | 'line')[] => {
     const ids = [...scene.selected]
-    const entry = ({ label, hint, disabled, run, drag }: CardAction): MenuEntry => ({
+    const entry = ({ label, hint, disabled, badge, run, drag }: CardAction): MenuEntry => ({
       label,
       ...(hint ? { hint } : {}),
       ...(disabled ? { disabled } : {}),
+      ...(badge ? { badge } : {}),
       ...(drag ? { drag } : {}),
       run: () => run(null),
     })

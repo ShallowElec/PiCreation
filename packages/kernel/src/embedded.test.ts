@@ -5,9 +5,11 @@ import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
 import { embeddedRecipe, recipeFromFields, textRecipe } from './embedded'
 import { createKernel, type Kernel } from './kernel'
 import { sourceId } from './project'
+import type { Plugins } from './shared/api'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
 
 const base = {
@@ -55,16 +57,10 @@ describe('a recipe from what another tool says', () => {
 })
 
 describe('a recipe from settings that name a backend’s model', () => {
-  /** What plugin `test.flows` reads from a picture: settings on its workflow `workflow:<id>`, with the workflow’s values. */
-  const read = (id: string) => {
+  /** Importers whose one answer, plugin `test.flows`'s, is `found`. */
+  const answering = (found: unknown) => {
     const answer = <T>(use: (found: unknown, plugin: string) => T | null) => {
-      const value = use(
-        {
-          settings: { prompt: '灯塔', seed: 7, model: { backend: 'comfyui', id: `workflow:${id}` }, plugins: { '12.text': '雾' } },
-          refs: [{ kind: 'model', name: 'flux1-dev' }],
-        },
-        'test.flows',
-      )
+      const value = use(found, 'test.flows')
       return Promise.resolve(value && { value, by: 'ComfyUI 工作流' })
     }
     return {
@@ -72,6 +68,20 @@ describe('a recipe from settings that name a backend’s model', () => {
       readText: <T>(_text: string, _name: string, _mime: string, use: (found: unknown, plugin: string) => T | null) => answer(use),
     }
   }
+  /**
+   * What plugin `test.flows` reads from a picture: settings on its workflow `workflow:<id>`, named `name`, with the
+   * workflow’s values.
+   */
+  const read = (id: string, name?: string) =>
+    answering({
+      settings: {
+        prompt: '灯塔',
+        seed: 7,
+        model: { backend: 'comfyui', id: `workflow:${id}`, ...(name ? { name } : {}) },
+        plugins: { '12.text': '雾' },
+      },
+      refs: [{ kind: 'model', name: 'flux1-dev' }],
+    })
   const flow = { id: 'workflow:flow', name: 'flow', tiers: ['standard'], backend: 'comfyui', capabilities: [] }
   const picture = `${'a'.repeat(64)}.png`
   const here = {
@@ -94,19 +104,39 @@ describe('a recipe from settings that name a backend’s model', () => {
     })
   })
 
-  it('an imported picture whose settings name a model no backend lists goes by its refs', async () => {
-    const found = await embeddedRecipe(read('gone'), 'a.png', 'image/png', picture, base, here)
-    expect(found?.recipe).toMatchObject({ model: 'flux1-dev', refs: [{ kind: 'model', name: 'flux1-dev' }] })
-    expect(found?.recipe.source).toBeUndefined()
+  const file = `${'b'.repeat(64)}.json`
+  it.each([
+    [
+      'a picture, named as its importer names it',
+      () => embeddedRecipe(read('gone', '工作流 gone'), 'a.png', 'image/png', picture, base, here),
+      '工作流 gone',
+      picture,
+    ],
+    [
+      'a workflow file, named as the file',
+      () => textRecipe(read('gone'), '{}', '雨夜.json', 'application/json', file, base, here),
+      '雨夜',
+      file,
+    ],
+  ])('%s whose settings name a model its backend does not list keeps it, as that backend’s to set up', async (_, find, title, asset) => {
+    expect((await find())?.recipe).toMatchObject({
+      prompt: '灯塔',
+      model: 'workflow:gone',
+      refs: [{ kind: 'model', name: 'workflow:gone', backend: 'comfyui', title }],
+      source: { model: 'workflow:gone', plugin: 'test.flows', asset },
+    })
   })
 
-  it('a workflow file whose settings name a model its backend does not list keeps it, named as the file, as that backend’s to set up', async () => {
-    const found = await textRecipe(read('gone'), '{}', '雨夜.json', 'application/json', `${'b'.repeat(64)}.json`, base, here)
-    expect(found?.recipe).toMatchObject({
-      model: 'workflow:gone',
-      refs: [{ kind: 'model', name: 'workflow:gone', backend: 'comfyui', title: '雨夜' }],
-      source: { model: 'workflow:gone', plugin: 'test.flows', asset: `${'b'.repeat(64)}.json` },
-    })
+  it('names what the file sets that the recipe does not take: what its importer read into nothing, and a sampler not offered', async () => {
+    const found = await embeddedRecipe(
+      answering({ settings: { prompt: '灯塔', sampler: 'heun', scheduler: 'karras', unread: ['Clip skip'] }, refs: [] }),
+      'a.png',
+      'image/png',
+      picture,
+      base,
+      here,
+    )
+    expect(found?.unread).toEqual(['Clip skip', '采样器 heun', '调度器 karras'])
   })
 })
 
@@ -232,6 +262,68 @@ describe('importing a picture that carries its recipe', () => {
     } finally {
       await kernel.enablePlugin('picreation.formats-basic', true)
     }
+  })
+})
+
+describe('importing a picture ComfyUI made', () => {
+  let dir = ''
+  let kernel: Kernel
+  const fixture = async (name: string) =>
+    JSON.parse(
+      await readFile(new URL(`../../../plugins/backend-comfyui/test/fixtures/editor/${name}.json`, import.meta.url), 'utf8'),
+    ) as unknown
+  // ComfyUI writes its JSON in ASCII, other characters escaped, as Python's json.dumps does.
+  const ascii = (json: unknown) =>
+    JSON.stringify(json).replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'picreation-embedded-comfy-'))
+    await mkdir(join(dir, 'plugins'))
+    for (const name of ['formats-basic', 'backend-comfyui'])
+      await symlink(fileURLToPath(new URL(`../../../plugins/${name}`, import.meta.url)), join(dir, 'plugins', name))
+    // A ComfyUI of the plugin's own that is not running, so it never looks for one at its usual address.
+    const comfy = await fakeComfy()
+    await comfy.close()
+    kernel = await createKernel({
+      dataDir: join(dir, 'data'),
+      projectsDir: join(dir, 'projects'),
+      builtInPlugins: join(dir, 'plugins'),
+      secrets: { load: async () => ({ 'picreation.comfyui': { url: comfy.url } }), save: async () => undefined },
+      version: '1.0.0',
+    })
+    const active = ({ plugins }: Plugins) =>
+      ['picreation.formats-basic', 'picreation.comfyui'].every((id) => plugins.some((p) => p.id === id && p.state === 'active'))
+    await new Promise<void>((resolve) => {
+      const off = kernel.on('plugins', (plugins) => active(plugins) && (off(), resolve()))
+      void kernel.session().then(({ plugins }) => active(plugins) && (off(), resolve()))
+    })
+  })
+
+  afterAll(async () => {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it.each([
+    ['the workflow and the graph it saves', {}],
+    ['A1111 parameters beside them, as some ComfyUI nodes write', { parameters: 'a boat\nSteps: 9, Seed: 5' }],
+  ])('a picture with %s is read by the ComfyUI plugin, as a card on its own workflow with its values', async (_, more) => {
+    // The walkthrough's picture: Z-Image Turbo's template, whose subgraph takes the description from outside it.
+    const workflow = ascii(await fixture('image_z_image_turbo'))
+    const made = ascii(await fixture('image_z_image_turbo.api'))
+    const png = await pngWith({ ...more, prompt: made, workflow })
+    const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(png)))
+    expect(info).toMatchObject({
+      importer: 'ComfyUI 工作流',
+      recipe: {
+        prompt: expect.stringMatching(/^Latina female with thick wavy hair/),
+        seed: 0,
+        width: 1024,
+        height: 1024,
+        model: expect.stringMatching(/^workflow:/),
+        refs: [{ kind: 'model', name: expect.stringMatching(/^workflow:/), title: expect.stringMatching(/^工作流 /) }],
+      },
+    })
   })
 })
 

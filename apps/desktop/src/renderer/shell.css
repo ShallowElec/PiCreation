@@ -1151,6 +1151,18 @@ input.number {
   white-space: nowrap;
 }
 
+/* A LoRA or VAE the recipe names that no file here answers to: greyed in its place, its weight read, not set. */
+.lora-row.missing .lora-name {
+  color: var(--sr-t4);
+}
+
+.lora-missing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sr-t4);
+}
+
 .input-row {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) auto auto;

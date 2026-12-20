@@ -25,6 +25,7 @@ import {
   runBlocker,
   takes,
   type ImageParams,
+  type Offering,
   type Recipe,
   type RecipeRef,
   type Role,
@@ -326,15 +327,46 @@ describe('fitChange keeps the 质量 level across models', () => {
 })
 
 describe('takes', () => {
+  const workflow = { id: 'workflow:1', name: '工作流', tiers: [], capabilities: ['text-to-image' as const], backend: 'local' }
   const info = {
     ...two,
-    models: [...two.models, { id: 'clip', name: 'clip', tiers: ['high'], capabilities: ['text-to-video' as const], backend: 'local' }],
+    models: [
+      ...two.models,
+      { id: 'clip', name: 'clip', tiers: ['high'], capabilities: ['text-to-video' as const], backend: 'local' },
+      { ...workflow, takes: ['prompt' as const, 'seed' as const, 'size' as const] },
+    ],
   }
   it.each<[string, Pick<Recipe, 'model' | 'output' | 'vae'>, boolean]>([
     ['a picture on a backend that lists VAEs takes one', { model: 'xl', output: 'image', vae: '' }, true],
     ['a video on that backend takes none, as it decodes with its own', { model: 'clip', output: 'video', vae: '' }, false],
   ])('%s', (_, r, vae) => {
-    expect(takes(info, r).vae).toBe(vae)
+    expect(takes(info, { ...r, refs: [] }).vae).toBe(vae)
+  })
+
+  it('takes only the settings a model declares, and no sampler, VAE or LoRA of the recipe’s', () => {
+    expect(takes(info, { model: 'workflow:1', output: 'image', vae: '', refs: [] })).toEqual({
+      prompt: true,
+      negative: false,
+      seed: true,
+      steps: false,
+      cfg: false,
+      size: true,
+      duration: false,
+      sampler: false,
+      vae: false,
+      loras: false,
+    })
+  })
+
+  it('takes no sampler, VAE or LoRA for a model an importer kept that its backend does not list yet', () => {
+    const kept = { kind: 'model' as const, name: 'workflow:2', backend: 'comfyui' }
+    expect(takes(info, { model: 'workflow:2', output: 'image', vae: '', refs: [kept] })).toMatchObject({
+      prompt: true,
+      steps: true,
+      sampler: false,
+      vae: false,
+      loras: false,
+    })
   })
 })
 
@@ -475,6 +507,14 @@ describe('money', () => {
   })
 })
 
+/** No backend's models: each model takes every setting. */
+const noModels: Offering = { models: [], backends: [] }
+/** A workflow on backend `b` that takes only a size, as an App that marks no prompt does. */
+const sizeOnly: Offering = {
+  models: [{ id: 'm', name: 'm', tiers: [], capabilities: ['text-to-image'], takes: ['size'], backend: 'b' }],
+  backends: [{ id: 'b', offers: nothingOffered }],
+}
+
 describe('runBlocker', () => {
   it.each([
     ['an imported picture', doc([picture('a', { recipe: null })]), '导入的图片不需要生成'],
@@ -491,7 +531,11 @@ describe('runBlocker', () => {
       '「src」不能作视频的底图：改接或断开',
     ],
   ])('keeps %s from running', (_, d, reason) => {
-    expect(runBlocker(d, 'a')).toBe(reason)
+    expect(runBlocker(d, 'a', noModels)).toBe(reason)
+  })
+
+  it('lets a picture whose model takes no prompt run without one', () => {
+    expect(runBlocker(doc([picture('a', { recipe: { ...recipe, prompt: '' } })]), 'a', sizeOnly)).toBeNull()
   })
 })
 
@@ -522,7 +566,12 @@ describe('a text feeding a picture’s description', () => {
       null,
     ],
   ])('a picture with %s runs as the text says', (_, d, reason) => {
-    expect(runBlocker(d, 'a')).toBe(reason)
+    expect(runBlocker(d, 'a', noModels)).toBe(reason)
+  })
+
+  it('keeps a picture fed an empty text from running, though its model takes no prompt', () => {
+    const d = fed([text('t', ' '), picture('a', { recipe: { ...recipe, prompt: '' } })], 't', ['a'])
+    expect(runBlocker(d, 'a', sizeOnly)).toBe('文本「t」还是空的')
   })
 
   const board = fed([text('t', '灯塔'), text('u', '雪'), picture('a'), picture('b'), picture('photo', { recipe: null })], 't', ['a'])

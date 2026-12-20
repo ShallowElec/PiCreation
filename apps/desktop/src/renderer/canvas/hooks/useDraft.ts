@@ -10,6 +10,7 @@ import {
   promptSource,
   readImage,
   runnableModels,
+  takes,
   type Socket,
 } from '@picreation/kernel/shared/image'
 import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
@@ -270,15 +271,17 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       // A text it takes its description from gives the words, as they are now; its own field is not shown.
       const text = d.inputs.find((i) => i.role === PROMPT)?.from
       const words = text ? act.latestText(store, text) : d.recipe.prompt
+      // A model that takes no prompt runs without one (`wordsTaken`), as a workflow that marks none does.
+      const prompted = text !== undefined || takes(store.state.backend, d.recipe).prompt
       if (!words.trim()) {
-        if (start) {
+        if (start && prompted) {
           toast(text ? '先在文本里写提示词' : '先输入提示词')
           if (text) pulse(text)
           return
         }
         // Left with nothing wired to it, it goes; one fed or feeding stays as a picture not run, keeping its lines, which
         // undo takes away.
-        if (!d.inputs.length && !d.feeds) {
+        if (!start && !d.inputs.length && !d.feeds) {
           setDraft(null)
           dropStart()
           return

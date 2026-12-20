@@ -4,7 +4,7 @@
  * such as the read-only 流程, drawn by the page or by the plugin that declares them.
  */
 import { useMemo, useState, type ReactNode } from 'react'
-import type { ControlChoice } from '@picreation/plugin-api'
+import type { ControlChoice, ModelRef } from '@picreation/plugin-api'
 import { thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import {
@@ -26,9 +26,11 @@ import { byFamily, familyName, loraName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
 import { useStore, type Store } from '../store'
+import { stateTip, Chip as Tag } from '../ui/labels'
 import { Chip, Choice, Field, MenuItem, NameChip, Slider } from './controls'
 import { hueOf, RoleItems, RoleTag } from './EdgeChip'
 import { PipelineView } from './PipelineView'
+import { RemovePart } from './RecipeBar'
 import { portName } from './wires'
 
 /** The detail sections the page draws, by their contribution's id. */
@@ -58,6 +60,29 @@ export function SectionBody({ store, id, entry }: { store: Store; id: string; en
 }
 
 const fixed = (digits: number) => (v: number) => v.toFixed(digits)
+
+/**
+ * A LoRA or VAE picture `id`'s recipe names that no file here answers to, as an imported picture brings one: greyed in
+ * its place, with its weight to read, a badge of the one thing it lacks, and the one way forward, its removal
+ * (RemovePart), never a download.
+ */
+function LackedRow({ store, id, part }: { store: Store; id: string; part: ModelRef & { kind: 'lora' | 'vae' } }) {
+  const kind = part.kind === 'lora' ? 'LoRA' : 'VAE'
+  return (
+    <div className="lora-row missing">
+      <span className="lora-name" data-tip={part.name} aria-description={part.name}>
+        {part.name}
+      </span>
+      <span className="lora-missing">
+        {part.kind === 'lora' && <span className="ui-mono">{(part.strength ?? 1).toFixed(2)}</span>}
+        <Tag tone="warn" tip={stateTip('缺 1 项', `模型库里没有这个 ${kind}`)}>
+          缺 1 项
+        </Tag>
+      </span>
+      <RemovePart store={store} ids={[id]} part={{ kind: part.kind, ref: part }} />
+    </div>
+  )
+}
 
 /**
  * The settings of picture `id`'s own parts of the recipe, by index (1 sampling, 2 LoRA, 4 inputs; 0, the picture
@@ -101,20 +126,29 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   const limits = backend.models.find((m) => m.id === recipe.model)?.limits
   // As LoRA, a field the model does not take is left out: a cloud platform offers no VAE or sampler to pick.
   const taken = takes(backend, recipe)
-  const vae = taken.vae && (
+  const lacking = (kind: 'lora' | 'vae') => recipe.refs.filter((r): r is ModelRef & { kind: typeof kind } => r.kind === kind)
+  const [lackedVae] = lacking('vae')
+  // One the recipe names that no file answers to shows wherever it came in, to be taken out.
+  const vae = (taken.vae || lackedVae) && (
     <Field label="VAE">
-      <Choice
-        value={recipe.vae}
-        options={[
-          { value: '', label: '模型自带' },
-          ...vaes.shown.map(({ choice: v, other }) => ({
-            value: v.id,
-            label: <NameChip name={v.name} chip={familyChip(v.family, other)} />,
-          })),
-        ]}
-        onChange={(vae) => set({ vae })}
-      />
-      <ShowAll others={vaes.others} all={all} onChange={setAll} />
+      {lackedVae ? (
+        <LackedRow store={store} id={id} part={lackedVae} />
+      ) : (
+        <>
+          <Choice
+            value={recipe.vae}
+            options={[
+              { value: '', label: '模型自带' },
+              ...vaes.shown.map(({ choice: v, other }) => ({
+                value: v.id,
+                label: <NameChip name={v.name} chip={familyChip(v.family, other)} />,
+              })),
+            ]}
+            onChange={(vae) => set({ vae })}
+          />
+          <ShowAll others={vaes.others} all={all} onChange={setAll} />
+        </>
+      )}
     </Field>
   )
 
@@ -150,19 +184,19 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
           />
         </Field>
       )}
+      {taken.cfg && (
+        <Field label="CFG">
+          <Slider value={recipe.cfg} min={0} max={12} step={0.5} format={fixed(1)} onCommit={(cfg) => set({ cfg })} />
+        </Field>
+      )}
       {taken.sampler && (
-        <>
-          <Field label="CFG">
-            <Slider value={recipe.cfg} min={0} max={12} step={0.5} format={fixed(1)} onCommit={(cfg) => set({ cfg })} />
-          </Field>
-          <Field label="偏移">
-            <Slider value={recipe.shift} min={1} max={12} step={0.5} format={fixed(1)} onCommit={(shift) => set({ shift })} />
-          </Field>
-        </>
+        <Field label="偏移">
+          <Slider value={recipe.shift} min={1} max={12} step={0.5} format={fixed(1)} onCommit={(shift) => set({ shift })} />
+        </Field>
       )}
     </>,
     <>
-      {recipe.loras.length === 0 && <p className="quiet">未使用 LoRA</p>}
+      {recipe.loras.length === 0 && lacking('lora').length === 0 && <p className="quiet">未使用 LoRA</p>}
       {recipe.loras.map((lora, i) => (
         <div key={lora.id} className="lora-row">
           <span className="lora-name" data-tip={loraName(offers, lora.id)} aria-description={loraName(offers, lora.id)}>
@@ -179,7 +213,10 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
           <CancelButton small label="去掉这个 LoRA" onClick={() => removeLora(i)} />
         </div>
       ))}
-      {(unused.shown.length > 0 || unused.others > 0) && (
+      {lacking('lora').map((ref) => (
+        <LackedRow key={`${ref.name} ${ref.strength}`} store={store} id={id} part={ref} />
+      ))}
+      {taken.loras && (unused.shown.length > 0 || unused.others > 0) && (
         <div className="family-row">
           {unused.shown.length > 0 && (
             <Chip label="+ 添加 LoRA">

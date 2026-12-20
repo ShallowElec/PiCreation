@@ -1,11 +1,14 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import type { BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
+import type { Shell } from '../../shared/shell'
 import { api } from '../bridge'
 import shellCss from '../shell.css?raw'
 import { mount } from '../fakeDom'
 import { canDragOut, dragOut } from '../shell'
 import { Store } from '../store'
+import { useToasts } from '../toast'
 import type { MenuEntry } from './AddPanel'
 import { useAdding } from './hooks/useAdding'
 import { incoming } from './incoming'
@@ -24,11 +27,16 @@ vi.hoisted(() => {
   vi.stubGlobal('innerHeight', 1080)
 })
 
+/** The desktop app's shell where a test sets one, the page being in a browser otherwise. */
+const desktop = vi.hoisted(() => ({ shell: undefined as Shell | undefined }))
 // The page as the desktop app's would be once a picture's file can be handed to the system, which a test turns on.
 vi.mock(import('../shell'), async (original) => ({
   ...(await original()),
   canDragOut: vi.fn(() => false),
   dragOut: vi.fn(() => Promise.resolve()),
+  get shell() {
+    return desktop.shell
+  },
 }))
 
 const none = () => undefined
@@ -253,4 +261,132 @@ it.each([
   const clip = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video', width: 4, height: 3 }
   store.set({ backend: info as never, doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...params, results: [clip] } } } } })
   expect(entry(await menuOf(store, ['p']), '以此新建视频')?.disabled).toBe(disabled)
+})
+
+const OPEN = '在 ComfyUI 中打开'
+
+/**
+ * The toolbar's ⋯, open, of picture `p` of a ComfyUI workflow, on a page that may run: the workflow runs on a backend
+ * that is `b` over one that edits, whose engine's page is on its loopback; the page is a server's with `server`; the
+ * Python environments are `envs`; and the workflow is `listed`, else one a picture brought in before ComfyUI listed
+ * it, and one ComfyUI's editor `opens`, else a model it does not, as a checkpoint. With its 在 ComfyUI 中打开 row, what
+ * `window.open` was asked and the toasts showing.
+ */
+async function workflowMenu(b: Partial<BackendSummary>, { server = false, envs = [] as EnvInfo[], listed = true, opens = true } = {}) {
+  const model = {
+    id: 'workflow:flux',
+    name: 'Flux',
+    tiers: [''],
+    capabilities: ['text-to-image'],
+    backend: 'comfyui',
+    ...(opens ? { opensInEngine: true } : {}),
+  }
+  const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+  const comfy = { id: 'comfyui', name: 'ComfyUI', plugin: 'picreation.comfyui', ready: true, offers, edits: true }
+  const engine = { name: 'ComfyUI', version: '0.45.0', page: 'http://127.0.0.1:8188/' }
+  const info = { models: listed ? [model] : [], backends: [{ ...comfy, engine, ...b }], runsOn: {} }
+  const kept = { kind: 'model', name: model.id, backend: 'comfyui', title: '工作流 1a2b3c4d' }
+  const recipe = { ...defaultRecipe({ model: '', tier: '', width: 512, height: 384, count: 1 }, info as never, '灯塔'), model: model.id }
+  const params = {
+    name: '灯塔',
+    recipe: { ...recipe, refs: listed ? [] : [kept] },
+    results: [],
+    current: 0,
+    size: 320,
+    steps: [],
+    outputs: {},
+  }
+  const store = new Store(
+    {
+      project: { name: '海', dir: '/projects/sea' },
+      document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+      runs: [],
+      backend: info,
+      envs,
+      contributions: { entries: [] },
+      downloads: { downloads: [] },
+      preferences: { keys: {} },
+      principal: { scopes: ['view', 'edit', 'run'] },
+      ...(server ? { server: { name: '算力机', role: 'member' } } : {}),
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const opened = vi.fn()
+  vi.stubGlobal('window', { ...window, open: opened })
+  const toasts: string[][] = [[]]
+  function Toasts() {
+    toasts[0] = useToasts().map((t) => t.text)
+    return null
+  }
+  const toolbar = mount(
+    <>
+      <CardTools store={store} id="p" verbs={{ variant: none, draw: none }} />
+      <Toasts />
+    </>,
+  )
+  await toolbar.click('更多')
+  // A greyed row reads out as its label and its state's word.
+  return { toolbar, row: toolbar.said().find((name) => name.startsWith(OPEN)), opened, toasts: () => toasts[0] }
+}
+
+it('在 ComfyUI 中打开 in the toolbar’s ⋯ puts the workflow in the editor and opens the engine’s page', async () => {
+  desktop.shell = undefined
+  const edit = vi.spyOn(api, 'engineEdit').mockResolvedValue({ url: 'http://127.0.0.1:8188/' })
+  const { toolbar, row, opened, toasts } = await workflowMenu({})
+  await toolbar.click(row ?? '')
+  expect({ row, edited: edit.mock.calls, opened: opened.mock.calls, told: toasts() }).toEqual({
+    row: OPEN,
+    edited: [['p']],
+    opened: [['http://127.0.0.1:8188/', '_blank', 'noopener']],
+    told: expect.arrayContaining(['已在 ComfyUI 中打开']),
+  })
+})
+
+const BUILT: EnvInfo[] = [{ plugin: 'picreation.comfyui', id: 'comfyui', name: 'ComfyUI', state: 'ready', previous: false }]
+const LAN = { name: 'ComfyUI', version: '0.45.0', page: 'http://192.168.1.5:8188/' }
+
+it.each<[string, Partial<BackendSummary>, Parameters<typeof workflowMenu>[1], string, Shell?]>([
+  ['on a server', { machine: SERVER_MACHINE }, { server: true }, '仅本机：ComfyUI 在服务器上运行，这台设备打不开它的页面'],
+  ['for a remote machine’s engine', { machine: 'm1' }, {}, '仅本机：ComfyUI 在远程机器上运行，这台设备打不开它的页面'],
+  [
+    'for a remote machine’s engine not running',
+    { machine: 'm1', ready: false },
+    {},
+    '仅本机：ComfyUI 在远程机器上运行，这台设备打不开它的页面',
+  ],
+  ['for a picture brought in while the engine is not installed', { ready: false }, { listed: false }, '未安装：需要「ComfyUI」'],
+  ['while the engine is not running', { ready: false }, { envs: BUILT }, '未启动：「ComfyUI」没有运行'],
+  ['while the engine that runs lists no such workflow', {}, { listed: false }, '不支持：「ComfyUI」没有这个模型，在「运行于」中换一个'],
+  ['for a plain http page on another address, in the desktop app', { engine: LAN }, {}, '不支持：只能打开本机或 https 地址', {} as Shell],
+])('在 ComfyUI 中打开 %s is greyed with its state’s word and tip, and opens nothing', async (_, b, page, tip, shell) => {
+  desktop.shell = shell
+  const edit = vi.spyOn(api, 'engineEdit').mockResolvedValue({ url: 'http://127.0.0.1:8188/' })
+  const { toolbar, row, opened } = await workflowMenu(b, page)
+  await toolbar.click(row ?? '')
+  const greyed = toolbar.tagged('button').find((a) => a['data-tip'] === tip)?.['aria-disabled']
+  expect({ row, greyed, edited: edit.mock.calls.length, opened: opened.mock.calls.length }).toEqual({
+    row: `${OPEN}${tip.slice(0, tip.indexOf('：'))}`,
+    greyed: 'true',
+    edited: 0,
+    opened: 0,
+  })
+})
+
+it.each<[string, Partial<BackendSummary>, Parameters<typeof workflowMenu>[1]]>([
+  ['whose backend has no editor', { edits: undefined }, {}],
+  ['whose model the engine’s editor does not open, as a checkpoint', {}, { opens: false }],
+])('a picture %s has no 在 ComfyUI 中打开', async (_, b, page) => {
+  desktop.shell = undefined
+  const { row } = await workflowMenu(b, page)
+  expect(row).toBeUndefined()
+})
+
+it('a failed edit shows its reason and opens nothing', async () => {
+  desktop.shell = undefined
+  const reason = '不支持：这个工作流是 API 格式，ComfyUI 打不开'
+  vi.spyOn(api, 'engineEdit').mockRejectedValue(new Error(reason))
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const { toolbar, row, opened, toasts } = await workflowMenu({})
+  await toolbar.click(row ?? '')
+  expect({ told: toasts(), opened: opened.mock.calls.length }).toEqual({ told: expect.arrayContaining([reason]), opened: 0 })
 })

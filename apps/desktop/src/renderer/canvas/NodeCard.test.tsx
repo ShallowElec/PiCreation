@@ -555,6 +555,29 @@ it.each<[string, () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   expect({ asked: actions.askPrompt.mock.calls, ran: actions.run.mock.calls }).toEqual({ asked: [['n1']], ran: [] })
 })
 
+/** What model `m` takes as a workflow that marks no prompt does: only a size. */
+const sizeOnly = { ...backend, models: [{ ...backend.models[0], takes: ['size'] }] }
+
+it.each<[string, Partial<ComponentProps<typeof PictureCard>>]>([
+  ['selected alone', { selected: true, solo: true }],
+  ['not selected', {}],
+])('a picture whose model takes no prompt shows none, %s', async (_, props) => {
+  const page = mount(card(storeWith(picture({ recipe: { ...recipe, prompt: '' } }), [], undefined, sizeOnly), props))
+  await page.settle()
+  expect({ field: page.tagged('textarea').length, none: page.text().includes('无提示词') }).toEqual({ field: 0, none: false })
+})
+
+it('a picture whose model takes no prompt runs from its run button without asking for one', async () => {
+  actions.run.mockClear()
+  actions.askPrompt.mockClear()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: '' } }), [], undefined, sizeOnly)))
+  await page.settle()
+  await page.fire('click', 'card2d-run')
+  await page.settle()
+  expect({ asked: actions.askPrompt.mock.calls, ran: actions.run.mock.calls }).toEqual({ asked: [], ran: [['n1']] })
+})
+
 it.each<[string, string, { warned: boolean; tip: string }]>([
   ['with no prompt is no refusal: it asks for one once pressed', ' ', { warned: false, tip: '重新生成' }],
   ['a backend refuses says 无法生成, and why in its tip', '海边的灯塔', { warned: true, tip: '无法生成：输入「海」还没有图片' }],

@@ -68,10 +68,10 @@ async function workflow(file: File): Promise<{ name: string; info: PictureInfo }
     toast('不是 ComfyUI 工作流')
     return null
   }
-  const { recipe, importer, name } = found
+  const { recipe, importer, name, unread } = found
   return {
     name: name ?? (file.name.replace(/\.[^.]+$/, '') || nameFromPrompt(recipe.prompt)),
-    info: { width: recipe.width, height: recipe.height, recipe, importer },
+    info: { width: recipe.width, height: recipe.height, recipe, importer, ...(unread ? { unread } : {}) },
   }
 }
 
@@ -147,6 +147,18 @@ export async function importPictures(store: Store, sources: Source[], landing: L
   // The refs are what no backend here offers; a PiCreation recipe names its model by id instead.
   const missing = read.reduce((n, r) => n + r.refs.length + (r.refs.some((ref) => ref.kind === 'model') || models.has(r.model) ? 0 : 1), 0)
   const unavailable = missing ? `，缺 ${missing} 个模型` : ''
-  if (read.length) toast(`${brought.length === 1 ? '已读取参数' : `已读取 ${read.length} 张图片的参数`}（${from}）${unavailable}`)
+  if (read.length)
+    toast(`${brought.length === 1 ? '已读取参数' : `已读取 ${read.length} 张图片的参数`}（${from}）${unreadText(brought)}${unavailable}`)
   return ids
+}
+
+/** The most settings the import notice names that the files set and no recipe took; it counts the rest. */
+const UNREAD_NAMED = 3
+
+/** What files `brought` set that their recipes do not take, as the import notice says it, after what was read. */
+function unreadText(brought: { info: PictureInfo }[]): string {
+  const unread = [...new Set(brought.flatMap((b) => b.info.unread ?? []))]
+  if (!unread.length) return ''
+  const more = unread.length > UNREAD_NAMED ? ` 等 ${unread.length} 项` : ''
+  return `，未读取 ${unread.slice(0, UNREAD_NAMED).join('、')}${more}`
 }

@@ -5,16 +5,21 @@
  * what is its own: plugins' entries for its menu, the menu 粘贴, and the bar's 全部喜欢, 排列 and 整理.
  */
 import type { ReactNode } from 'react'
-import { assetUrl } from '@picreation/kernel/shared/api'
+import { assetUrl, type BackendSummary } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
-import { isVideo, readImage, shownResult } from '@picreation/kernel/shared/image'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import { isVideo, placeOf, readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
+import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
+import { api } from '../bridge'
 import { openDelivery } from '../chrome/ExportCard'
+import { loopback } from '../chrome/LanShare'
 import * as icon from '../icons'
 import { MOD } from '../labels'
-import { canDragOut, dragOut, shell } from '../shell'
+import { canDragOut, dragOut, serverShell, shell } from '../shell'
 import { holds, type Store } from '../store'
 import { toast } from '../toast'
+import { BLOCKED, blockedTip } from '../ui/labels'
 import { videoBlocked } from './addRows'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
@@ -59,10 +64,83 @@ export interface CardAction {
   bar?: boolean
   /** Why it cannot be done now; it still shows. */
   disabled?: string
+  /** The word of the app's set (`BLOCKED`) that says at a glance why it is `disabled`, whose tip opens with it. */
+  badge?: string
   /** `from` is what it was picked from, which a card it opens opens beside. */
   run(from: Element | null): void
   /** Dragging its row hands the system this, as dragging the card with Alt does; a click only says so. */
   drag?: () => void
+}
+
+/**
+ * Why `page`, the address of backend `b`'s engine's page, cannot be opened from this page, as a state and why; null
+ * when it can. One on a loopback address is only on the kernel's machine (仅本机), and so out of reach of a page on a
+ * server, of an engine on a remote machine, and of a browser on another device. The gateway does not pass it on: it would hand
+ * people an engine that runs any code. The desktop app opens no plain http address but its own machine's
+ * (`opensExternally`).
+ */
+function pageBlocked(b: BackendSummary, page: string, server: boolean): { state: 'localOnly' | 'unsupported'; why: string } | null {
+  const { protocol, hostname } = URL.canParse(page) ? new URL(page) : { protocol: '', hostname: '' }
+  if (protocol === 'http:' || protocol === 'https:') {
+    if (loopback(hostname)) {
+      const here = shell !== undefined || (serverShell === undefined && loopback())
+      const onServer = b.machine === SERVER_MACHINE || (b.machine === undefined && server)
+      const at = onServer ? '服务器上' : b.machine !== undefined ? '远程机器上' : here ? undefined : '另一台电脑上'
+      return at === undefined ? null : { state: 'localOnly', why: pageElsewhere(b.engine?.name ?? b.name, at) }
+    }
+    if (protocol === 'https:' || (!shell && !serverShell)) return null
+  }
+  return { state: 'unsupported', why: '只能打开本机或 https 地址' }
+}
+
+/**
+ * The states of an engine that keep its editor from opening, as the run button says them: one not installed, not
+ * running or without its key, which the 引擎与平台 fixes, and one that is ready but lists no such model, which the
+ * kernel has no place to put in its editor. One its server's owner has not approved still opens: that holds back runs.
+ */
+const NOT_OPEN: Partial<Record<Blocker['state'], keyof typeof BLOCKED>> = {
+  uninstalled: 'uninstalled',
+  stopped: 'stopped',
+  key: 'key',
+  elsewhere: 'unsupported',
+}
+
+/**
+ * 在 {engine} 中打开 for picture `id` made with `recipe`, whose model runs on a backend with `edit` that says its engine
+ * opens it (`opensInEngine`), as ComfyUI's editor does a workflow in its own format, or whose model such a backend names
+ * while it lists no such model, as a workflow brought in with a picture before ComfyUI is reached: puts what the picture
+ * would run as into the engine's own editor, such as a workflow into ComfyUI's list, and opens the engine's page in a
+ * browser. Greyed, with its state's word, where that page cannot be opened from here (`pageBlocked`), which starting the
+ * engine does not change, and while the engine cannot take it (`NOT_OPEN`); null for any other model, as a checkpoint,
+ * whose workflow is built in.
+ */
+function openInEngine(store: Store, id: string, recipe: Recipe): CardAction | null {
+  const { backend: info, envs } = store.state
+  const named = recipe.refs.find((r) => r.kind === 'model' && r.name === recipe.model)?.backend
+  const b = info.backends.find((x) => x.id === (placeOf(info, recipe.model) ?? named))
+  const listed = info.models.find((m) => m.id === recipe.model && m.backend === b?.id)
+  if (!b?.edits || (listed && !listed.opensInEngine)) return null
+  const engine = b.engine?.name ?? b.name
+  const server = store.state.server !== undefined
+  const page = b.engine?.page === undefined ? null : pageBlocked(b, b.engine.page, server)
+  const standing = page ? null : placeBlocker(info, envs, recipe.model, b.id)
+  const state = page?.state ?? (standing?.refused ? 'invalidKey' : standing && NOT_OPEN[standing.state])
+  const why = page?.why ?? standing?.why
+  const open = () =>
+    void api.engineEdit(id).then(({ url }) => {
+      const refused = pageBlocked(b, url, server)
+      if (refused) return void toast(blockedTip(refused.state, refused.why))
+      window.open(url, '_blank', 'noopener')
+      toast(`已在 ${engine} 中打开`)
+    }, act.failed)
+  return {
+    id: 'openInEngine',
+    label: `在 ${engine} 中打开`,
+    group: 'export',
+    icon: <icon.ExternalLink />,
+    ...(state ? { disabled: blockedTip(state, why), badge: BLOCKED[state] } : {}),
+    run: open,
+  }
 }
 
 /** Puts what `copied` holds on the clipboard, as ⌘C does: one picture also as an image, for other apps. */
@@ -82,8 +160,8 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
  * `verbs`, first and on the toolbar, then 以此新建图片 (or 视频) and 参数网格…; for several cards, with `several`, 对比 of their pictures
  * and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the pictures among them (导出图片, 拼图,
- * 分享链接, 导出参数), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 置于顶层, 置于底层 and 删除, which
- * take every card, texts as much as pictures, as the keys do.
+ * 分享链接, 导出参数), 在 {engine} 中打开 for one picture whose engine opens its model, 下载 (in a browser) or 拖出到其他应用
+ * (in the desktop app), 置于顶层, 置于底层 and 删除, which take every card, texts as much as pictures, as the keys do.
  */
 export function cardActions(
   store: Store,
@@ -233,6 +311,7 @@ export function cardActions(
       icon: <icon.Recipe />,
       run: () => act.exportRecipeFile(store, pictures),
     },
+    one?.p.recipe && first !== undefined && holds(store.state, 'run') && openInEngine(store, first, one.p.recipe),
     // The desktop app drags a picture out with Alt; a browser saves it instead.
     one &&
       !shell &&

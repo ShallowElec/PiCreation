@@ -140,6 +140,18 @@ it.each([
   expect({ cancel: cancel.mock.calls.length, leave: leave.mock.calls.length }).toEqual(called)
 })
 
+it.each<[string, number, string[] | undefined]>([
+  ['takes one', 1, undefined],
+  ['takes none, as a workflow that marks none', 0, ['size']],
+])('a new picture whose model %s has %i prompt fields', async (_, fields, takes) => {
+  const store = firstRun()
+  const info = reported(true)
+  store.set({ backend: { ...info, models: info.models.map((m) => (takes ? { ...m, takes } : m)) } as BackendInfo })
+  const { page } = drafting(store)
+  await page.settle()
+  expect(page.tagged('textarea').length).toBe(fields)
+})
+
 it('a new picture hands the run key what its 生成 button does', async () => {
   const store = firstRun()
   store.set({ backend: reported(true) })

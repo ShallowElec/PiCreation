@@ -7,6 +7,7 @@
  * and the project only while something is selected, and checks a run only while it holds the run button.
  */
 import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import type { ModelChoice } from '@picreation/plugin-api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { thumbUrl, type BackendInfo } from '@picreation/kernel/shared/api'
 import {
@@ -24,6 +25,7 @@ import {
   stepChain,
   stillOf,
   takes,
+  wordsTaken,
   type ImageParams,
   type Recipe,
   type Result,
@@ -417,9 +419,34 @@ function modelFieldsOf(backend: BackendInfo, recipe: Recipe): PluginFields | nul
 }
 
 /**
+ * What a model that keeps them runs with (`ModelChoice.fixed`), such as a workflow's checkpoint, sampler and scheduler:
+ * each a label over its value, to read, as no setting changes them.
+ */
+function Fixed({ fixed }: { fixed: NonNullable<ModelChoice['fixed']> }) {
+  return (
+    <div className="inspector-stats">
+      {fixed.model && <Stat label="大模型">{fixed.model}</Stat>}
+      {fixed.sampler && (
+        <Stat label="采样器" mono>
+          {fixed.sampler}
+        </Stat>
+      )}
+      {fixed.scheduler && (
+        <Stat label="调度器" mono>
+          {fixed.scheduler}
+        </Stat>
+      )}
+    </div>
+  )
+}
+
+/**
  * The sections of a picture's recipe: 提示词, 模型设置, 输入, LoRA, 输出, 高级, the model's own fields under its name, 对比与网格,
- * then the plugins' fields. 高级 holds the sampler's settings, the seed and the VAE, which a first picture needs none of:
- * it starts folded, and stays as the person last left it, wherever they sign in (`Preferences.advanced`). `bodies`
+ * then the plugins' fields, each setting only where its model takes it (`takes`), as a workflow takes only those it
+ * maps, and says what it keeps in 模型设置 instead (Fixed). 高级 holds the sampler's settings, the seed and the VAE, which
+ * a first picture needs none of: it starts folded, and stays as the person last left it, wherever they sign in
+ * (`Preferences.advanced`); a model that takes none of them has no 高级, and a VAE the recipe names that no file here
+ * answers to stays in sight in 模型设置, as what the picture lacks. `bodies`
  * are its detail cards' settings by layer (useDetailBodies); `go` runs it, as Enter in its description does, on a page
  * that may run.
  */
@@ -464,6 +491,7 @@ function RecipeSections({
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   const model = backend.models.find((m) => m.id === recipe.model)
   const offers = offersFor(backend, recipe.model)
+  const taken = takes(backend, recipe)
   const fields = modelFieldsOf(backend, recipe)
   const setField = (id: string, value: FieldValue) => {
     const field = fields?.fields.find((f) => f.id === id)
@@ -482,33 +510,40 @@ function RecipeSections({
   useEffect(() => {
     if (swept) grid.current?.scrollIntoView({ block: 'start' })
   }, [swept])
+  const prompted = wordsTaken(doc, id, recipe, backend)
+  const lackedLoras = recipe.refs.some((r) => r.kind === 'lora')
+  const lackedVae = recipe.refs.some((r) => r.kind === 'vae')
   const advanced = useStore(store, (s) => s.preferences.advanced)
   return (
     <>
-      <Section store={store} name="提示词" locked={locked}>
-        {from ? (
-          <PromptFrom store={store} from={from.from.node} {...(locked ? {} : { unlink: () => void act.disconnect(store, from.id) })} />
-        ) : (
-          <>
-            <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
-            <Triggers
-              words={recipeTriggers(offers.loras, library, recipe.loras)}
-              prompt={recipe.prompt}
-              latestPrompt={() => act.latestPrompt(store, id)}
-              setPrompt={(prompt) => set({ prompt })}
-            />
-          </>
-        )}
-        {field(
-          '反向提示词',
-          <Text
-            className="card2d-field"
-            value={recipe.negative}
-            placeholder="例如：文字、水印"
-            onCommit={(negative) => set({ negative })}
-          />,
-        )}
-      </Section>
+      {(prompted || taken.negative) && (
+        <Section store={store} name="提示词" locked={locked}>
+          {prompted &&
+            (from ? (
+              <PromptFrom store={store} from={from.from.node} {...(locked ? {} : { unlink: () => void act.disconnect(store, from.id) })} />
+            ) : (
+              <>
+                <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
+                <Triggers
+                  words={recipeTriggers(offers.loras, library, recipe.loras)}
+                  prompt={recipe.prompt}
+                  latestPrompt={() => act.latestPrompt(store, id)}
+                  setPrompt={(prompt) => set({ prompt })}
+                />
+              </>
+            ))}
+          {taken.negative &&
+            field(
+              '反向提示词',
+              <Text
+                className="card2d-field"
+                value={recipe.negative}
+                placeholder="例如：文字、水印"
+                onCommit={(negative) => set({ negative })}
+              />,
+            )}
+        </Section>
+      )}
       <Section store={store} name="模型设置" locked={locked}>
         {outputs.length > 1 &&
           field(
@@ -534,23 +569,27 @@ function RecipeSections({
               {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>,
           )}
+        {lackedVae && vae}
+        {model?.fixed && <Fixed fixed={model.fixed} />}
       </Section>
       <Section store={store} name="输入" locked={locked}>
         {bodies[4]}
       </Section>
-      {/* Only where it applies: a recipe without LoRA, for a model that is offered none, has nothing to set there. */}
-      {(recipe.loras.length > 0 || offers.loras.length > 0) && (
+      {/* Only where it applies: a recipe without LoRA, for a model that is offered none, has nothing to set there; one
+          that names a LoRA no file here answers to shows it, to take it out. */}
+      {((taken.loras && (recipe.loras.length > 0 || offers.loras.length > 0)) || lackedLoras) && (
         <Section store={store} name="LoRA" locked={locked}>
           {bodies[2]}
         </Section>
       )}
       <Section store={store} name="输出" locked={locked}>
-        {field(
-          '比例',
-          <Chip label={shapeOf(recipe.width, recipe.height)} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
-            {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
-          </Chip>,
-        )}
+        {taken.size &&
+          field(
+            '比例',
+            <Chip label={shapeOf(recipe.width, recipe.height)} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
+              {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
+            </Chip>,
+          )}
         {field(
           '数量',
           <Chip label={`${recipe.count} ${unit}`} title="数量">
@@ -558,6 +597,7 @@ function RecipeSections({
           </Chip>,
         )}
         {video &&
+          taken.duration &&
           field(
             '时长',
             <Chip label={`${recipe.duration} 秒`} title="视频时长">
@@ -565,6 +605,7 @@ function RecipeSections({
             </Chip>,
           )}
         {video &&
+          taken.duration &&
           field(
             '帧率',
             <Chip label={`${recipe.fps} 帧/秒`} title="帧率">
@@ -572,16 +613,19 @@ function RecipeSections({
             </Chip>,
           )}
       </Section>
-      <Section store={store} name="高级" locked={locked} open={[advanced, (on) => act.savePreferences(store, { advanced: on })]}>
-        {bodies[1]}
-        {field(
-          '种子',
-          <Chip label={recipe.seed === null ? '随机' : String(recipe.seed)} title="固定种子可复现结果">
-            {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
-          </Chip>,
-        )}
-        {vae}
-      </Section>
+      {(taken.sampler || taken.steps || taken.cfg || taken.seed || (taken.vae && !lackedVae)) && (
+        <Section store={store} name="高级" locked={locked} open={[advanced, (on) => act.savePreferences(store, { advanced: on })]}>
+          {bodies[1]}
+          {taken.seed &&
+            field(
+              '种子',
+              <Chip label={recipe.seed === null ? '随机' : String(recipe.seed)} title="固定种子可复现结果">
+                {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
+              </Chip>,
+            )}
+          {!lackedVae && vae}
+        </Section>
+      )}
       {fields && (
         <Section store={store} name={fields.name} locked={locked}>
           <PluginFieldRows group={fields} set={setField} />
@@ -794,7 +838,7 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
   const samplingName = { sampler: '采样器', scheduler: '调度器', vae: 'VAE', steps: '步数', cfg: 'CFG' }
   // Only those its model took, as its recipe's fields show them: a cloud platform's result was made with no sampler.
   const taken = takes(backend, recipe)
-  const used = sampling.filter((f) => (f === 'vae' ? taken.vae : f === 'steps' ? taken.steps : taken.sampler))
+  const used = sampling.filter((f) => (f === 'vae' || f === 'steps' || f === 'cfg' ? taken[f] : taken.sampler))
   // The settings without a row of their own say what differs in a row each, with their value then.
   const others = diffs.filter((d) => d.kind === 'settings' && !(sampling as readonly string[]).includes(d.field))
   return (

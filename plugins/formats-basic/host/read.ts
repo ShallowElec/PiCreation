@@ -3,7 +3,8 @@
  * - PiCreation's own (`write.ts`): the `picreation` JSON in a PNG's text or in XMP as `picreation:recipe`.
  * - A1111 and Forge: the `parameters` text (the description, `Negative prompt: …`, then `Steps: …, Sampler: …` on the
  *   last line), in a PNG's text, in a JPEG's or WebP's EXIF UserComment, or as XMP `dc:description`. `Model hash`,
- *   `VAE hash` and `Lora hashes` name the files, and `<lora:name:weight>` in the description the LoRAs.
+ *   `VAE hash` and `Lora hashes` name the files, and `<lora:name:weight>` in the description the LoRAs. Its other keys
+ *   that set how the picture is made, such as `Clip skip`, are named as unread.
  * - ComfyUI: the API graph as `prompt` JSON in a PNG's text, or else the editor's `workflow` JSON. The first sampler
  *   node's settings are taken, and its inputs followed back to the descriptions, the model, its LoRA loaders and the size.
  * - InvokeAI 3 and later: the flat `invokeai_metadata` JSON in a PNG's text.
@@ -219,6 +220,28 @@ function samplerId(name: string): { sampler: string; scheduler?: string } {
 /** A schedule as backends name it: `Karras` is `karras`, `SGM Uniform` is `sgm_uniform`. */
 const scheduleId = (name: string) => name.toLowerCase().replace(/\s+/g, '_')
 
+/** A1111's keys a recipe takes; `Schedule type` and the hashes go with the sampler and the files they name. */
+const READ = new Set([
+  'Steps',
+  'Sampler',
+  'Schedule type',
+  'CFG scale',
+  'Shift',
+  'Seed',
+  'Size',
+  'Model',
+  'Model id',
+  'Model hash',
+  'VAE',
+  'VAE hash',
+  'Lora hashes',
+])
+/**
+ * A1111's keys that set nothing a picture is made with: the WebUI's version, the styles the description was built from,
+ * and the hashes of files the description names, such as its embeddings, which come along with its words.
+ */
+const ABOUT = new Set(['Version', 'Template', 'Negative Template', 'TI hashes', 'Hashes'])
+
 /** A1111's `key: value` pairs; a value with commas in it is quoted. */
 const PAIR = /\s*(\w[\w \-/]+):\s*("(?:\\.|[^\\"])+"|[^,]*)(?:,|$)/g
 /** A LoRA in an A1111 description: `<lora:name>`, `<lora:name:weight>`, or with a second weight for the text encoder. */
@@ -267,6 +290,8 @@ function a1111(texts: Map<string, string>): ImportedRecipe | null {
     ...(named ? { sampler: named.sampler } : {}),
     ...(scheduler ? { scheduler } : {}),
   }
+  const unread = [...pairs.keys()].filter((key) => key && !READ.has(key) && !ABOUT.has(key))
+  if (unread.length) settings.unread = unread
   const refs: ModelRef[] = []
   const model = pairs.get('Model id') ?? pairs.get('Model')
   if (model) refs.push({ kind: 'model', name: model, ...hashed(pairs.get('Model hash')) })

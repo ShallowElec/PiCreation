@@ -53,3 +53,19 @@ it('a workflow file over 16 MB adds nothing and says it is too large, without se
   expect(await importPictures(page(), [source!], { at: { x: 0, y: 0 } })).toEqual([])
   expect({ sent: read.mock.calls, said: vi.mocked(toast).mock.calls }).toEqual({ sent: [], said: [['无法导入：工作流文件超过 16 MB']] })
 })
+
+it.each([
+  ['the one setting', ['Clip skip'], '已读取参数（A1111 / Forge 参数），未读取 Clip skip，缺 1 个模型'],
+  [
+    'the first three settings, and how many in all',
+    ['Clip skip', 'ENSD', 'Hires upscale', 'Denoising strength'],
+    '已读取参数（A1111 / Forge 参数），未读取 Clip skip、ENSD、Hires upscale 等 4 项，缺 1 个模型',
+  ],
+])('the import notice names %s the file set that no recipe took', async (_, unread, said) => {
+  const recipe = { ...defaultRecipe({ model: '', tier: '', width: 768, height: 512, count: 1 }, backend, '雨夜'), model: 'fake-flow' }
+  vi.spyOn(api, 'jsonRecipe').mockResolvedValue({ importer: 'A1111 / Forge 参数', recipe, unread })
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['n'] } })
+
+  await importPictures(page(), dropped('{"kind":"fake-workflow"}'), { at: { x: 0, y: 0 } })
+  expect(vi.mocked(toast).mock.calls).toEqual([[said]])
+})

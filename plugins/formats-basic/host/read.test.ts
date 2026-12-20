@@ -260,6 +260,13 @@ describe('reading the recipe other tools write into a picture', () => {
     expect(readAll(await pngWith({ parameters: line }))['a1111']).toMatchObject({ refs: [{ kind: 'model', name: 'moss-image' }] })
   })
 
+  it('names the keys of a parameters line that set how the picture is made and that it does not read', async () => {
+    const line = 'a cat\nSteps: 9, Clip skip: 2, Seed: 5, Denoising strength: 0.4, TI hashes: "bad: 0123456789ab", Version: v1.10.1'
+    expect(readAll(await pngWith({ parameters: line }))['a1111']).toMatchObject({
+      settings: { unread: ['Clip skip', 'Denoising strength'] },
+    })
+  })
+
   it('finds nothing in a picture without generation data, or with text that only looks like it', async () => {
     const none = { a1111: null, comfyui: null, invoke: null, picreation: null }
     expect(readAll(await pixels().png().toBuffer())).toEqual(none)
