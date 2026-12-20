@@ -11,7 +11,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Check, Engine as EngineIcon, Folder, Globe, Terminal } from '../../icons'
-import { useBackTo, useStepIn } from '../../places/stepIn'
+import { useBackTo } from '../../places/stepIn'
 import { useStore, type State, type Store } from '../../store'
 import { SecretInput, Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
@@ -41,10 +41,8 @@ type InstallOptions = Parameters<typeof api.machineInstall>[1]
 /** The parts of an install as the kernel last told each. */
 type InstallSteps = Partial<Record<MachineInstallStep['step'], MachineInstallStep>>
 
+/** `onDone` leaves it, done or not; 引擎与平台, which shows it in place of its cards, says where the place shows then. */
 export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) {
-  // Back to the cards where they were left, the tile that opened this page in sight. Opened from 引擎与平台's own state
-  // and not by `where`, so the place does not scroll to this page's top unless told.
-  const done = useStepIn(onDone, { fromTop: true })
   const keyProtection = useStore(store, (s) => s.machines?.keyProtection)
   const [step, setStep] = useState<Step>('connect')
   const { name, command } = useStore(store, (s) => s.machineDraft)
@@ -61,7 +59,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
   // Leaving while the install runs asks first: it goes on in the kernel, but its progress and any failure show only here.
   const [leaving, setLeaving] = useState(false)
   const busy = step === 'install' && installError === null
-  const leave = () => (busy ? setLeaving(true) : done())
+  const leave = () => (busy ? setLeaving(true) : onDone())
   useBackTo('add-machine', leave)
   // Heard from the start, as the first part may be told before the install's card is drawn.
   const draft = scan?.draft
@@ -98,7 +96,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
       {leaving && busy && (
         <div className="machine-remove">
           <p>安装还没完成。离开后它在后台继续，完成后机器出现在远程机器里，但这里不再显示进度和出错原因。</p>
-          <button className="pill danger" onClick={done}>
+          <button className="pill danger" onClick={onDone}>
             离开
           </button>
           <button className="pill" onClick={() => setLeaving(false)}>
@@ -124,7 +122,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
           keychain={keyProtection === 'keychain'}
           onCancel={() => {
             discard()
-            done()
+            onDone()
           }}
           onTrusted={(found) => {
             setProbe(found)
@@ -152,7 +150,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
             error={installError}
             onRetry={() => install(scan.draft, installing)}
             onBack={() => setStep('check')}
-            onDone={done}
+            onDone={onDone}
           />
         ) : (
           <Later n={3} title="安装" text="在这台机器上下载 Node、上传远程程序并启动，之后就能在上面生成图片。" />

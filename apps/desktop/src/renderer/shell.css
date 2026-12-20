@@ -4283,6 +4283,11 @@ input.number {
 
 /* ---- 远程机器 in 引擎与平台: a card per machine, laid out as an engine's, and the tile that adds one ---- */
 
+/* Brought to the top on leaving 添加机器: below the place's heading, which stays over the page (as .models-offered). */
+.engines-machines {
+  scroll-margin-top: 124px;
+}
+
 .machines-title {
   display: flex;
   align-items: center;
