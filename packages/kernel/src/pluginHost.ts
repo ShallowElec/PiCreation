@@ -6,6 +6,7 @@ import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { pluginEnvironment } from './processes'
+import { STRUCK_REASON } from './shared/api'
 import { KernelError } from './shared/rpc'
 
 /** This many crashes within CRASH_WINDOW_MS leave a plugin struck, so a broken plugin cannot restart forever. */
@@ -37,8 +38,9 @@ let nextCall = 1
 
 export interface HostEvents {
   /**
-   * What the kernel says of the plugin's backends itself: not ready when the plugin failed to activate, `null` when
-   * they are gone because its process stopped. The plugin's own reports come through `api`.
+   * What the kernel says of the plugin's backends itself: not ready when the plugin failed to activate or was struck
+   * after crashing too often, `null` when they are gone because its process stopped. The plugin's own reports come
+   * through `api`.
    */
   catalog(backend: string, catalog: BackendCatalog | null): void
   /**
@@ -199,7 +201,7 @@ export class PluginHost {
     this.#quitting = true
     clearTimeout(this.#restart)
     for (const done of [...this.#settled]) done(this.#status)
-    this.#drop(new Error(reason), restarts)
+    this.#drop(new Error(reason), restarts ? 'restarts' : null)
     return this.#halt()
   }
 
@@ -410,14 +412,14 @@ export class PluginHost {
 
   /**
    * Rejects the calls under way with `error`, and takes the plugin's backends away: for good, or until it has started
-   * again if it `restarts`.
+   * again if it `restarts`, or leaves them not ready with the reason a `catalog` of nothing gives.
    */
-  #drop(error: Error, restarts = false): void {
+  #drop(error: Error, then: 'restarts' | BackendCatalog | null = null): void {
     for (const pending of this.#pending.values()) pending.reject(error)
     this.#pending.clear()
     for (const { id } of this.#plugin.backends) {
-      if (restarts) this.#events.restarting(id)
-      else this.#events.catalog(id, null)
+      if (then === 'restarts') this.#events.restarting(id)
+      else this.#events.catalog(id, then)
       this.#events.library(id, null)
     }
   }
@@ -428,12 +430,13 @@ export class PluginHost {
     this.#crashes = [...this.#crashes.filter((at) => now - at < CRASH_WINDOW_MS), now]
     const { id } = this.#plugin
     if (this.#crashes.length >= STRIKE_CRASHES) {
-      this.#drop(new Error('插件进程多次崩溃，已停用'))
+      // In the words of its row on the plugins page, rather than as gone, which reads as still starting.
+      this.#drop(new Error(STRUCK_REASON), nothing(STRUCK_REASON))
       this.#events.log('kernel', 'error', `plugin ${id} exited with code ${code}; ${STRIKE_CRASHES} crashes in 10 min, so it stays off`)
       this.#setStatus({ state: 'struck' })
       return
     }
-    this.#drop(new Error('插件进程意外退出，正在重启'), true)
+    this.#drop(new Error('插件进程意外退出，正在重启'), 'restarts')
     const restartIn = Math.min(BACKOFF_MS * 2 ** (this.#crashes.length - 1), MAX_BACKOFF_MS)
     this.#events.log('kernel', 'warn', `plugin ${id} exited with code ${code}; restarting in ${restartIn / 1000} s`)
     this.#setStatus({ state: 'crashed', restartIn })

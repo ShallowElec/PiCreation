@@ -387,6 +387,12 @@ export interface PluginInfo {
   ui?: { entry: string }
 }
 
+/**
+ * Why a plugin left off after crashing too often (`struck`) runs nothing, and how to try again: its row on the plugins
+ * page and its backends say it.
+ */
+export const STRUCK_REASON = '插件进程多次崩溃，已停止运行。停用后再启用即可重试。'
+
 /** A program kept running for a plugin, as settings show it. */
 export interface PluginProcess {
   name: string

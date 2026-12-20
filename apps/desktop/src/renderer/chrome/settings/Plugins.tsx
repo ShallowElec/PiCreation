@@ -4,7 +4,15 @@
  * sections it declares, what it brings, the programs it runs, and its version.
  */
 import { useEffect, useState } from 'react'
-import type { CatalogPlugin, Contribution, PluginCatalogInfo, PluginInfo, PluginProcess, Plugins } from '@picreation/kernel/shared/api'
+import {
+  STRUCK_REASON,
+  type CatalogPlugin,
+  type Contribution,
+  type PluginCatalogInfo,
+  type PluginInfo,
+  type PluginProcess,
+  type Plugins,
+} from '@picreation/kernel/shared/api'
 import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
@@ -86,9 +94,7 @@ function stateText(p: Pick<PluginInfo, 'state' | 'restartIn' | 'repair'>): strin
  * kernel gives no reason for a plugin struck off after its crashes, so the row says it and how to try again.
  */
 const whyText = (p: PluginInfo): string | undefined =>
-  p.repair
-    ? p.repair.errors.at(-1)
-    : (p.reason ?? (p.state === 'struck' ? '插件进程多次崩溃，已停止运行。停用后再启用即可重试。' : undefined))
+  p.repair ? p.repair.errors.at(-1) : (p.reason ?? (p.state === 'struck' ? STRUCK_REASON : undefined))
 
 /**
  * The catalog as the kernel has it, asked again whenever the plugins change, since what is installed decides what it
