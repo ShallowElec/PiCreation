@@ -10,7 +10,7 @@ import type { ShellMessage } from './cli'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
-import type { KeptRun } from './keptRuns'
+import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger } from './ledger'
 import { Session } from './session'
 import type { Channel, Session as SessionInfo } from './shared/api'
@@ -730,6 +730,31 @@ it('renames a project that is not open in its own file, and leaves the open one 
     const listed = await kernel.listProjects()
     expect(listed.find((p) => p.dir === first)?.name).toBe('海边')
     expect(listed.find((p) => p.open)?.name).toBe('未命名项目 2')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('takes the failures kept for a project along when it moves to another folder', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const dataDir = join(dir, 'data')
+  const kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  try {
+    const before = (await kernel.session()).project.dir
+    const params: ImageParams = { name: '灯塔', recipe: null, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const node = (outcome.result as { id: string }).id
+    await kernel.newProject()
+    // As a run of the picture failed before the project was closed.
+    const kept = await KeptRuns.open(KeptRuns.fileOf(dataDir, before), (error) => {
+      throw error
+    })
+    await kept.fail([{ node, kind: 'generate', message: '显存不足' }])
+    const [moved] = await kernel.relocateProjects([before], join(dir, 'bigger'))
+    await kernel.openProject(moved?.to ?? '')
+    expect((await kernel.session()).runs).toEqual([{ node, state: 'failed', kind: 'generate', message: '显存不足' }])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
