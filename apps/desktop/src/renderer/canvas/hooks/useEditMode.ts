@@ -242,8 +242,9 @@ export function useEditMode(m: EditMode) {
       // own 编辑 does: that step is what there is to fix.
       const links = chain(currentResult(item.p)?.asset ?? null, item.p.steps, item.p.outputs)
       const step = asked ?? failedStep(links, store.state.runs.get(id))?.step ?? null
-      // The picture as the editor shows it at `step`, whose shape its steps may have changed.
-      const shown = editShown(item.p, { step, held: false, inHand: false }, steps, item.rect)?.rect ?? item.rect
+      // The picture as the editor shows it at `step`, whose shape its steps may have changed. With no tool in hand it
+      // shows no tool's input, which is all the step checks decide, so none are read.
+      const shown = editShown(item.p, { step, held: false, inHand: false }, steps, new Map(), item.rect)?.rect ?? item.rect
       const target = fitInto(shown, editArea(view.viewport))
       // A step chosen along with this, as the add panel's new step is, reshapes the picture before the framing below
       // first looks: it sees the change and frames the picture again, where it had taken that shape for the one framed.

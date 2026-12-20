@@ -241,21 +241,46 @@ export interface EditLook {
 /** Whether, looked at as `look`, the chosen step `link` shows the input its tool works on rather than its result. */
 const onInput = (link: Link, look: EditLook, kinds: StepKinds): boolean => look.inHand && !!toolOf(kinds, link.step.kind)
 
-/** Whether steps of kind `kind` change the picture's shape: those that keep a part of it or add a border. */
-const reshapes = (kinds: StepKinds, kind: string): boolean => {
-  const type = toolOf(kinds, kind)?.type
-  return type === 'crop' || type === 'pad'
+/**
+ * Whether step `link` of `links` changes the picture's shape, so a mask after it waits for it to run: its tool keeps a
+ * part of the picture or adds a border, which may move the picture's pixels while its size stays, as a crop of the same
+ * shape, a mirror or a half turn do, and no check tells; or its check (`checks`) has it make a picture of another shape
+ * than the one it reads, as an engine step that widens the picture does.
+ */
+function reshapes(
+  links: readonly (Link & { in: Frame | undefined })[],
+  link: Link,
+  kinds: StepKinds,
+  checks: ReadonlyMap<string, StepCheck>,
+): boolean {
+  const type = toolOf(kinds, link.step.kind)?.type
+  if (type === 'crop' || type === 'pad') return true
+  const output = checks.get(link.step.id)?.output
+  const input = inputSize(links, checks, link.step.id)
+  return !!output && !!input && otherShape(output, input)
 }
+
+/**
+ * Whether pictures of sizes `a` and `b` have other shapes: they differ by more than rounding the larger one's sides to
+ * whole pixels can make, about a pixel at its size, so a step that scales a picture keeps its shape.
+ */
+const otherShape = (a: Size, b: Size): boolean =>
+  Math.abs(a.width * b.height - a.height * b.width) > Math.max(a.width + a.height, b.width + b.height) / 2
 
 /**
  * The picture step `link`'s tool works on: the one the step reads, else, for a mask while a step before it has not made
  * that yet, the latest picture made before it of the shape it will read, so the mask is painted at once and not after
  * every step before it has run; the step scales it to the picture it reads when it runs. An output out of date counts
  * only when made from the picture before it, as one made from another may have another shape; and there is none while
- * a step out of date before it changes the shape, which must run first. A border or a crop is measured on the picture
- * it reads, so theirs waits for it.
+ * a step out of date before it changes the shape (`reshapes`, as `checks` tell), which must run first. A border or a
+ * crop is measured on the picture it reads, so theirs waits for it.
  */
-function toolInput(p: ImageParams, link: Link & { in: Frame | undefined }, kinds: StepKinds): Frame | undefined {
+function toolInput(
+  p: ImageParams,
+  link: Link & { in: Frame | undefined },
+  kinds: StepKinds,
+  checks: ReadonlyMap<string, StepCheck>,
+): Frame | undefined {
   if (link.in || toolOf(kinds, link.step.kind)?.type !== 'mask') return link.in
   const { base, links } = frames(p)
   const at = links.findIndex((l) => l.step.id === link.step.id)
@@ -263,7 +288,7 @@ function toolInput(p: ImageParams, link: Link & { in: Frame | undefined }, kinds
   for (const l of links.slice(0, at)) {
     if (!l.step.on) continue
     if (l.fresh) latest = l.output
-    else if (reshapes(kinds, l.step.kind)) return undefined
+    else if (reshapes(links, l, kinds, checks)) return undefined
     else if (l.output && l.output.made.input === latest?.asset) latest = l.output
   }
   return latest
@@ -273,26 +298,26 @@ function toolInput(p: ImageParams, link: Link & { in: Frame | undefined }, kinds
  * Whether step `link`'s tool works on a picture not made yet: `paints` while its mask is painted on one made before it
  * meanwhile (`toolInput`), else `waits` for the steps before it to run.
  */
-const unmadeOf = (p: ImageParams, link: Link & { in: Frame | undefined }, kinds: StepKinds) =>
-  link.in || toolOf(kinds, link.step.kind) === null ? false : toolInput(p, link, kinds) ? 'paints' : 'waits'
+const unmadeOf = (p: ImageParams, link: Link & { in: Frame | undefined }, kinds: StepKinds, checks: ReadonlyMap<string, StepCheck>) =>
+  link.in || toolOf(kinds, link.step.kind) === null ? false : toolInput(p, link, kinds, checks) ? 'paints' : 'waits'
 
 /**
- * What the big picture shows looked at as `look`. A step whose tool is in hand shows the input the tool works on (the
- * area to redraw, the edges to extend, the part to keep); otherwise its result once it is current, else its input.
- * Held up to compare, it shows its other side instead.
+ * What the big picture shows looked at as `look`, its steps checked as `checks`. A step whose tool is in hand shows the
+ * input the tool works on (the area to redraw, the edges to extend, the part to keep); otherwise its result once it is
+ * current, else its input. Held up to compare, it shows its other side instead.
  */
-export function editFrame(p: ImageParams, look: EditLook, kinds: StepKinds): Frame | undefined {
+export function editFrame(p: ImageParams, look: EditLook, kinds: StepKinds, checks: ReadonlyMap<string, StepCheck>): Frame | undefined {
   const { base, links } = frames(p)
   if (look.step === null) return base
   const link = links.find((l) => l.step.id === look.step)
   if (!link) return shownResult(p)
   const result = link.fresh && link.output ? link.output : undefined
-  return onInput(link, look, kinds) !== look.held ? toolInput(p, link, kinds) : (result ?? link.in)
+  return onInput(link, look, kinds) !== look.held ? toolInput(p, link, kinds, checks) : (result ?? link.in)
 }
 
 /**
- * What the big picture shows looked at as `look` (`editFrame`) and where, the picture's box on the canvas being
- * `rect`, whose width it keeps. `rect` is the box it takes. `box`, set only while the result of a step whose tool is
+ * What the big picture shows looked at as `look` (`editFrame`, as `checks` tell) and where, the picture's box on the
+ * canvas being `rect`, whose width it keeps. `rect` is the box it takes. `box`, set only while the result of a step whose tool is
  * in hand is held up to compare, is where that result is drawn: where its pixels really are, so the input's stay
  * put and only what the step added or cut away changes. The border it added grows the input's box outward; the part it
  * kept turns about its own middle, as the step turns it.
@@ -301,9 +326,10 @@ export function editShown(
   p: ImageParams,
   look: EditLook,
   kinds: StepKinds,
+  checks: ReadonlyMap<string, StepCheck>,
   rect: Rect,
 ): { frame: Frame; rect: Rect; box?: Rect } | undefined {
-  const frame = editFrame(p, look, kinds)
+  const frame = editFrame(p, look, kinds, checks)
   if (!frame) return undefined
   const link = look.held ? frames(p).links.find((l) => l.step.id === look.step) : undefined
   const tool = link && onInput(link, look, kinds) ? toolOf(kinds, link.step.kind) : undefined
@@ -531,7 +557,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       runTo={runTo(links, checks, step, run)}
       running={runningStep(links, run) === step ? run : undefined}
       queued={queuedSteps(links, run, same).has(step)}
-      unmade={unmadeOf(p, link, kinds)}
+      unmade={unmadeOf(p, link, kinds, checks)}
       before={runBefore(links, checks, step, run)}
       media={mediaOf(p)}
       check={checks.get(step)}
@@ -1046,7 +1072,7 @@ function Timeline({
           runTo={runTo(links, checks, chosen.step.id, run)}
           running={running === chosen.step.id ? run : undefined}
           queued={queued.has(chosen.step.id)}
-          unmade={unmadeOf(p, chosen, kinds)}
+          unmade={unmadeOf(p, chosen, kinds, checks)}
           before={runBefore(links, checks, chosen.step.id, run)}
           media={media}
           check={checks.get(chosen.step.id)}

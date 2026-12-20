@@ -1,6 +1,7 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { readImage } from '@picreation/kernel/shared/image'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { useCallback, useMemo } from 'react'
 import type { Rect } from '../camera'
 import { editShown, type EditLook, type StepKinds } from '../EditLayer'
@@ -58,7 +59,7 @@ export interface Scene {
 
 /**
  * The document as the canvas draws it: pieces with their places, folded frames, the selection and the minimap.
- * `editing` is the picture being edited and how it is looked at, its steps of kinds among `steps`.
+ * `editing` is the picture being edited and how it is looked at, its steps of kinds among `steps`, checked as `checks`.
  */
 export function useScene(
   doc: ProjectDocument,
@@ -66,6 +67,7 @@ export function useScene(
   selection: ReadonlySet<string>,
   view: View,
   steps: StepKinds,
+  checks: ReadonlyMap<string, StepCheck>,
 ): Scene {
   const items = useMemo(
     () =>
@@ -74,10 +76,10 @@ export function useScene(
         if (!p) return []
         // The picture being edited takes the shape of the state its timeline shows.
         const rect = nodeRect(node, p)
-        const shown = editing?.node === node.id ? editShown(p, editing, steps, rect) : undefined
+        const shown = editing?.node === node.id ? editShown(p, editing, steps, checks, rect) : undefined
         return [{ node, p, rect: shown?.rect ?? rect, frame: shown?.frame, box: shown?.box }]
       }),
-    [doc, editing, steps],
+    [doc, editing, steps, checks],
   )
   const byId = useMemo(() => new Map(items.map((i) => [i.node.id, i])), [items])
   const cards = useMemo(

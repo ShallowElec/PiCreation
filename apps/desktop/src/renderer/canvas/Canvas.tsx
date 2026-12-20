@@ -26,7 +26,7 @@ import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { asDrawn, bounds, CARD_CHROME, clearOfPanel, freeOf, intersects, TOOLBAR_EDGE } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
-import { masking } from './EditLayer'
+import { masking, useStepChecks } from './EditLayer'
 import { Ground } from './Ground'
 import { chooseModel, recipeStop, type CardActions } from './CardControls'
 import type { PictureVerbs } from './cardActions'
@@ -133,7 +133,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // The picture edited as it is looked at: with the chosen step's tool in hand it shows what the tool works on.
   const inHand = useStore(store, (s) => s.tool === 'edit')
   const look = useMemo(() => editing && { node: editing.node, step: editing.step, held: editing.held, inHand }, [editing, inHand])
-  const scene = useScene(doc, look, selection, view, steps)
+  // Its step checks, which tell whether a mask is painted before the steps ahead of it run; shared with the timeline's.
+  const { checks: editChecks } = useStepChecks(store, editing?.node ?? '', editing ? readImage(doc.nodes[editing.node]) : null, steps)
+  const scene = useScene(doc, look, selection, view, steps, editChecks)
   const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId

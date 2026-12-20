@@ -1,7 +1,7 @@
 import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
-import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { callOf, type Size, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -133,7 +133,7 @@ it.each([
   ['put down, held up to compare, shows the input', 'mask', false, true, file(1)],
 ] as const)('a current step whose %s tool is %s', (_, tool, inHand, held, shown) => {
   const { p, kinds } = edited(tool)
-  expect(editFrame(p, { step: 's', held, inHand }, kinds)?.asset).toBe(shown)
+  expect(editFrame(p, { step: 's', held, inHand }, kinds, new Map())?.asset).toBe(shown)
 })
 
 it.each([
@@ -155,7 +155,7 @@ it.each([
 ] as const)('the held result of a step that works on its input lies where its pixels are: %s', (_, tool, area, size, box) => {
   const { p, kinds } = edited(tool, area, size)
   const rect = { x: 10, y: 20, w: 200, h: 999 }
-  expect(editShown(p, { step: 's', held: true, inHand: true }, kinds, rect)).toEqual({
+  expect(editShown(p, { step: 's', held: true, inHand: true }, kinds, new Map(), rect)).toEqual({
     frame: expect.objectContaining({ asset: file(2) }),
     rect: { ...rect, h: 150 },
     box,
@@ -709,7 +709,7 @@ const madeFrom = (input: string) => ({
   s0: { asset: file(5), width: 8, height: 6, made: { input, step: { kind: 'x', version: 1, settings: {} } } },
 })
 
-it.each<[string, string, object, string | undefined]>([
+it.each<[string, string, object, string | undefined, Size?]>([
   [
     'the latest picture a step before it made, though out of date, made from the picture before that step',
     'instruct',
@@ -724,10 +724,25 @@ it.each<[string, string, object, string | undefined]>([
     file(1),
   ],
   ['nothing, while a step before it that changes the picture’s shape is out of date', 'adjust', madeFrom(file(1)), undefined],
-])('a mask step that reads a picture not made yet takes its mask on %s', (_, before, outputs, shown) => {
+  [
+    'nothing, while an engine step before it, out of date, is checked to make a picture of another shape',
+    'engine',
+    {},
+    undefined,
+    { width: 1600, height: 667 },
+  ],
+  [
+    'the picture as made, when an engine step before it, out of date, is checked to make a picture of its shape to a pixel',
+    'engine',
+    {},
+    file(1),
+    { width: 1500, height: 1001 },
+  ],
+])('a mask step that reads a picture not made yet takes its mask on %s', (_, before, outputs, shown, output) => {
   const p = { ...withSteps(before, 'inpaint'), outputs } as unknown as ImageParams
-  p.results = [{ asset: file(1), width: 4, height: 3 }]
-  expect(editFrame(p, { step: 's1', held: false, inHand: true }, kinds)?.asset).toBe(shown)
+  p.results = [{ asset: file(1), width: 1000, height: 667 }]
+  const checks = new Map(output ? [['s0', { id: 's0', costs: [], output }]] : [])
+  expect(editFrame(p, { step: 's1', held: false, inHand: true }, kinds, checks)?.asset).toBe(shown)
 })
 
 it('a mask step after a step out of date that changes the picture’s shape says in its panel to run the steps before it first', async () => {
@@ -751,9 +766,27 @@ it('a mask step after a step out of date that changes the picture’s shape says
   })
 })
 
+it('a mask step after an engine step out of date checked to make a picture of another shape says in its panel to run the steps before it first', async () => {
+  const page = await timeline(
+    [
+      { id: 'e', costs: [], output: { width: 8, height: 4 }, runs: [{ model: 'm', backend: 'b' }] },
+      { id: 's', costs: [] },
+    ],
+    [],
+    's',
+    { mask: { type: 'mask', title: '遮罩' } },
+    false,
+    { steps: [{ id: 'e', on: true, kind: 'test.steps:engine', version: 1, settings: {} }, xStep('s')] },
+  )
+  const data = { name: '扩图', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} }
+  const engine = { kind: 'editSteps', plugin: 'test.steps', id: 'engine', enabled: true, data } as unknown as Contribution
+  await page.settle(() => page.store.set({ contributions: { entries: [...page.store.state.contributions.entries, engine] } }))
+  expect(page.text().includes('先运行前面的步骤，才能在图上调整')).toBe(true)
+})
+
 it('a crop step that reads a picture not made yet has nothing to work on until it is', () => {
   const p = withSteps('inpaint', 'adjust')
-  expect(editFrame(p, { step: 's1', held: false, inHand: true }, kinds)).toBeUndefined()
+  expect(editFrame(p, { step: 's1', held: false, inHand: true }, kinds, new Map())).toBeUndefined()
 })
 
 it.each<[string, Partial<StepCheck>, string]>([
