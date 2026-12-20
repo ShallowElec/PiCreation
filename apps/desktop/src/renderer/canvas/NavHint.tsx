@@ -1,11 +1,13 @@
 /**
  * How to move round the canvas, said once: zooming by the wheel follows node editors and Miro, not Figma, so a person
  * used to the other would find nothing telling them which is in use. Gone for good once they move round the canvas, by
- * the wheel, a trackpad or a drag with the right or middle button, or set what the wheel does from it.
+ * the wheel, a trackpad or a drag with the right or middle button, or set what the wheel does from it. A page that may
+ * not change the person's preferences (`own`), such as a guest's, keeps it gone for as long as it is open, and is not
+ * offered the wheel's setting, as 设置 does not offer it either.
  */
 import { useEffect, type RefObject } from 'react'
 import * as act from '../actions'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { UI } from './hooks/usePointerGestures'
 import { OWN_WHEEL } from './hooks/useWheel'
 
@@ -19,6 +21,7 @@ const MIDDLE = 4
 export function NavHint({ store, rootRef }: { store: Store; rootRef: RefObject<HTMLElement | null> }) {
   const noticed = useStore(store, (s) => s.preferences.navNoticed)
   const wheel = useStore(store, (s) => s.preferences.wheel)
+  const mayOwn = useStore(store, (s) => holds(s, 'own'))
   // The notice of a lost or paused link to the kernel has the top's middle then, and what it says matters more.
   const away = useStore(store, (s) => !s.online || s.paused)
   useEffect(() => {
@@ -26,7 +29,10 @@ export function NavHint({ store, rootRef }: { store: Store; rootRef: RefObject<H
     if (noticed || !root) return
     // Once: a gesture sends many events before the hint is gone.
     const done = () => {
-      if (!store.state.preferences.navNoticed) act.savePreferences(store, { navNoticed: true })
+      const { preferences } = store.state
+      if (preferences.navNoticed) return
+      if (holds(store.state, 'own')) act.savePreferences(store, { navNoticed: true })
+      else store.set({ preferences: { ...preferences, navNoticed: true } })
     }
     const scrolled = (e: WheelEvent) => {
       if (onCanvas(e, OWN_WHEEL)) done()
@@ -47,9 +53,11 @@ export function NavHint({ store, rootRef }: { store: Store; rootRef: RefObject<H
   return (
     <p className="nav-hint cluster">
       <span>{zooms ? '滚轮缩放，按住右键或中键拖动平移' : '滚轮平移，按住 Ctrl 滚动缩放'}</span>
-      <button className="chip" onClick={() => act.savePreferences(store, { wheel: zooms ? 'pan' : 'zoom', navNoticed: true })}>
-        {zooms ? '改为滚轮平移' : '改为滚轮缩放'}
-      </button>
+      {mayOwn && (
+        <button className="chip" onClick={() => act.savePreferences(store, { wheel: zooms ? 'pan' : 'zoom', navNoticed: true })}>
+          {zooms ? '改为滚轮平移' : '改为滚轮缩放'}
+        </button>
+      )}
     </p>
   )
 }

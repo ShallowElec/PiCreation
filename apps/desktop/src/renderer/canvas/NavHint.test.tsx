@@ -1,4 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
 import { useRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -14,10 +15,18 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-/** The hint on a canvas whose person has moved round none yet, with the wheel set to `wheel`. */
-function canvas(wheel: 'zoom' | 'pan' = 'zoom') {
+/**
+ * The hint on a canvas whose person has moved round none yet, with the wheel set to `wheel`, at a page whose token holds
+ * `scopes`: by default one that may change the person's preferences (`own`).
+ */
+function canvas(wheel: 'zoom' | 'pan' = 'zoom', scopes: Scope[] = ['view', 'edit', 'run', 'own']) {
   const store = new Store(
-    { document: { nodes: {}, edges: {} }, runs: [], preferences: { wheel, navNoticed: false } } as unknown as Session,
+    {
+      document: { nodes: {}, edges: {} },
+      runs: [],
+      preferences: { wheel, navNoticed: false },
+      principal: { scopes },
+    } as unknown as Session,
     {
       state: 'idle',
     },
@@ -79,4 +88,12 @@ it('the hint sets the wheel to pan from where it says what the wheel does, and i
   const { page, saved } = canvas()
   await page.click('改为滚轮平移')
   expect({ saved: saved.mock.calls.map(([p]) => [p.wheel, p.navNoticed]), now: page.text() }).toEqual({ saved: [['pan', true]], now: '' })
+})
+
+it('the hint at a page that may not change preferences, such as a guest’s, saves nothing: it goes once they move round the canvas, and offers no wheel setting', async () => {
+  const { page, saved } = canvas('zoom', ['view'])
+  await page.settle()
+  const offered = page.said()
+  await page.fire('wheel', 'canvas')
+  expect({ offered, now: page.text(), saved: saved.mock.calls.length }).toEqual({ offered: [], now: '', saved: 0 })
 })
