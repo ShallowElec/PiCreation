@@ -1,8 +1,8 @@
 /**
  * 我的设备, on a server: the person's own devices signed in to it, this one marked, each of which they can sign out; and
  * a code for adding another, which the new device types at the server's address under 我已有账号, or a desktop app
- * with that address in 连接服务器, and which a page of theirs then lets in (`joinAsk`), this one beside the code while it
- * waits. The server's owner sees everyone's devices in 成员 instead.
+ * with that address in 加入同事的服务器, and which a page of theirs then lets in (`joinAsk`), this one beside the code
+ * while it waits. The server's owner sees everyone's devices in 成员 instead.
  */
 import { useEffect, useState, type ComponentType } from 'react'
 import type { DeviceInfo, DeviceKind } from '@picreation/kernel/shared/gateway'
@@ -130,7 +130,7 @@ function AddDevice({ store, count }: { store: Store; count: number }) {
   return (
     <Group
       title="添加设备"
-      note={`在新设备的浏览器里打开 ${location.origin}，选「我已有账号」，或在桌面应用的「连接服务器」里填这个地址，输入配对码，然后在这里允许它加入。`}
+      note={`在新设备的浏览器里打开 ${location.origin}，选「我已有账号」，或在桌面应用的「加入同事的服务器」里填这个地址，输入配对码，然后在这里允许它加入。`}
     >
       <Row
         label="配对码"

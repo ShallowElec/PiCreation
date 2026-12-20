@@ -1,5 +1,5 @@
 /**
- * How 发现, the 模型库's tab of the model sites, finds a model: the sites of the plugins turned on, which the desktop app
+ * How 获取模型, the 模型库's tab for getting models, finds a model: the sites of the plugins turned on, which the desktop app
  * opens in their own windows, where a model page offers its files, and a browser in new tabs, where the browser
  * extension sends a model to the app; and a model page's address, pasted, listing the files the page offers, the one
  * clicked queued into the library. The address is the way in where there is no site window, as in a browser. The

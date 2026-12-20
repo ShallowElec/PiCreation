@@ -334,6 +334,13 @@ export interface Preferences {
   recentAdds: string[]
   /** The inspector's 高级 section is open, as the person last left it: the sampler's settings and the VAE. */
   advanced: boolean
+  /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */
+  exportFolder: string
+  /**
+   * The projects folder before the person last changed it, whose projects 设置 offers to bring along until it holds none
+   * or the person dismisses it; empty when there is none.
+   */
+  formerProjects: string
 }
 
 export interface AgentPreferences {
@@ -550,6 +557,18 @@ export interface IslandItem {
   w: number
   h: number
   thumb: string | null
+}
+
+/** One of a person's own projects, with the ids its recipes name models, LoRAs and VAEs by, as the 模型库 lists them. */
+export interface ProjectModels {
+  name: string
+  refs: string[]
+}
+
+/** Where a project went when it was moved into another folder. */
+export interface MovedProject {
+  from: string
+  to: string
 }
 
 /** A project in the library: one in the projects folder, or one opened from elsewhere. */

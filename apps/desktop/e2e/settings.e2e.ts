@@ -7,7 +7,7 @@ import { cameraOf, launch, makePicture, node, stillCamera, test, unfoldPlaces } 
  * its tabs: the 模型库's; a place of one page has neither. 插件 lays out its own tabs and pages (plugins.e2e.ts).
  */
 const PLACES: [string, string[]][] = [
-  ['模型库', ['模型', '下载', '发现']],
+  ['模型库', ['模型', '获取模型', '下载队列']],
   ['引擎与平台', []],
   ['设置', ['通用', '画布与输入', '外观与动画', '新图片默认值', '快捷键', '网络', 'Agent', '外部 Agent']],
 ]

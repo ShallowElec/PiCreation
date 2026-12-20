@@ -18,7 +18,7 @@ import { chooseFile, download } from './files'
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
 
 /** How long a toast with a button stays: long enough to read it and reach the button. */
-const ACTION_MS = 8000
+export const ACTION_MS = 8000
 
 /** Where the report of an import waits, across the reload, for the page of the project it opened. */
 const IMPORTED = 'picreation.imported'

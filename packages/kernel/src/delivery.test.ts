@@ -381,6 +381,19 @@ describe('contact sheets', () => {
 })
 
 describe('recipe files', () => {
+  it('are saved into a folder under the picture’s name, never over a file there', async () => {
+    const id = await picture('灯塔', recipe('灯塔的描述', 4))
+    const out = await folder()
+    await kernel.saveRecipes([id], out)
+    await kernel.saveRecipes([id], out)
+    const files = (await readdir(out)).sort()
+    const plan = importRecipes(await readFile(join(out, files[0] ?? ''), 'utf8'), { x: 0, y: 0 })
+    expect([files, typeof plan === 'string' ? plan : plan.nodes.map((n) => n.params.name)]).toEqual([
+      ['灯塔 (2).picreation-recipe.json', '灯塔.picreation-recipe.json'],
+      ['灯塔'],
+    ])
+  })
+
   /** An inpaint step's call, painted with `mask`. */
   const inpaint = (mask: string | null) => ({
     kind: 'picreation.steps-basic:inpaint',

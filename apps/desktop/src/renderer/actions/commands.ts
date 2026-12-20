@@ -235,7 +235,7 @@ export async function like(store: Store, ids: string[], liked: boolean): Promise
 export const likeResult = (id: string, index: number, liked: boolean) => send('image.like', { items: [{ id, index }], liked })
 
 /** How long a notice with 撤销 stays: long enough to read what was done and reach back. */
-const UNDO_MS = 8000
+export const UNDO_MS = 8000
 /**
  * Takes away the notice of the newest removal of results or cards: only its 撤销 is left, as an older one's would take
  * back a newer one.
@@ -291,7 +291,6 @@ async function undoStep(store: Store, rev: number): Promise<void> {
     await store.reached(outcome.rev)
   }
 }
-
 /**
  * The results each page has on their way out, by picture and file, until its copy no longer shows them: a removal
  * before then leaves them out, as a second click on a ×, or a second Delete, which the kernel would refuse as a result

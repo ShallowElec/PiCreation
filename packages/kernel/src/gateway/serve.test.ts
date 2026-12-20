@@ -987,7 +987,7 @@ describe("a server's members and their devices", () => {
     // Which the member's kernel on the server keeps as a request for the owner to approve.
     ['a member', 'downloadModel', 200],
     ['a member', 'captureDownload', 403],
-    // A model page read, as their page reads one in 发现, whose download is then such a request.
+    // A model page read, as their page reads one in 获取模型, whose download is then such a request.
     ['a member', 'siteStep', 200],
     ['a member', 'siteOffer', 200],
     ['a member', 'siteRules', 200],
@@ -1475,6 +1475,23 @@ describe('sharing a project', () => {
       expect(await heard(project)).toContainEqual({ type: 'revokeAccount', account: memberId, closed: '你已不能访问这个项目' }),
     )
     expect((await get(url, `/p/${project}/rpc/session`, cookie)).status).toBe(404)
+  })
+
+  it('tells the person a project is shared with, by its id, name and owner, on their streams, and no one else', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    const other = await member(url, owner, '小刚')
+    const otherId = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === '小刚')!.id
+    const [told, owners, others] = await Promise.all([gatewayEvents(url, cookie), gatewayEvents(url, owner), gatewayEvents(url, other)])
+    await callGateway(url, owner, 'projects.share', project, memberId, 'view')
+    // What each stream hears next shows what it heard before: 小刚 his own share, to edit; the owner a member added.
+    await callGateway(url, owner, 'projects.share', project, otherId, 'edit')
+    await callGateway(url, owner, 'members.invite', '小丽')
+    await owners.next('members')
+    expect([await told.next('projectShared'), await others.next('projectShared'), owners.passed.includes('projectShared')]).toEqual([
+      { id: project, name: expect.any(String), owner: '阿明', role: 'view' },
+      { id: project, name: expect.any(String), owner: '阿明', role: 'edit' },
+      false,
+    ])
   })
 
   it("names the project's people to its kernel's client of the worker as it is shared", async () => {

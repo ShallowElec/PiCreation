@@ -470,7 +470,7 @@ it('a server owner’s folded ✦ is marked while downloads members asked for wa
   expect([star?.class?.split(' ').includes('marked'), star?.['data-tip']]).toEqual([true, '页面：2 个请求等待批准'])
 })
 
-it('a page started after the 模型库 was left at 发现 opens it at 发现 again', async () => {
+it('a page started after the 模型库 was left at 获取模型 opens it at 获取模型 again', async () => {
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
   let started: Store | undefined
   const page = rail(

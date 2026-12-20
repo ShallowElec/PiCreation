@@ -18,6 +18,7 @@ import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
 import { day, extensionOf, type PicturePick } from '../shared/delivery'
 import type { Recipe } from '../shared/image'
+import { RECIPE_EXTENSION, recipeFile } from '../shared/recipe'
 import { modelTitle } from '../shared/models'
 import { KernelError, type Handlers } from '../shared/rpc'
 
@@ -110,6 +111,18 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       const name = `${await freeName(dir, `${options.title.trim() || current().project.name} ${day(new Date())}`, extension)}.${extension}`
       await writeFile(join(dir, name), sheet, { flag: 'wx' })
       return { files: 1, bytes: sheet.length, folder: dir }
+    },
+    async saveRecipes(ids, given, ctx) {
+      const dir = await jailed(ctx.principal, given)
+      const { bus, project } = current()
+      const file = recipeFile(bus.document, ids, backends.info(accountOf(ctx.principal)).models, fields)
+      if (!file) throw new KernelError('refused', '所选图片均为导入，没有生成参数')
+      const text = JSON.stringify(file, null, 2)
+      const [only] = file.pictures
+      const extension = RECIPE_EXTENSION.slice(1)
+      const name = `${await freeName(dir, file.pictures.length === 1 && only ? only.name : project.name, extension)}.${extension}`
+      await writeFile(join(dir, name), text, { flag: 'wx' })
+      return { files: 1, bytes: Buffer.byteLength(text), folder: dir }
     },
     async prepareDownload(kind, options, ctx) {
       const stamp = day(new Date())

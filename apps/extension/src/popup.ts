@@ -334,7 +334,7 @@ export function mount(root: HTMLElement): void {
     }
     form.append(
       element('h1', '连接 PiCreation'),
-      element('p', '在 PiCreation 的「模型库 › 发现」中点「连接浏览器扩展」，可看到地址和配对码', 'quiet'),
+      element('p', '在 PiCreation 的「模型库 › 获取模型」中点「连接浏览器扩展」，可看到地址和配对码', 'quiet'),
       field('PiCreation 地址', address),
       field('配对码', code),
       submit,

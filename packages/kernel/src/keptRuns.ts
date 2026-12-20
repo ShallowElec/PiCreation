@@ -5,7 +5,9 @@
  * project's failed runs (`RunQueue.failures`), so a picture whose run failed still says why after a restart. Kept in
  * the data folder, one file per project: it is the app's state, not part of the project.
  */
-import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { readFile, rename } from 'node:fs/promises'
+import { join } from 'node:path'
 import { z } from 'zod'
 import type { JobState } from '@picreation/plugin-api'
 import type { Job } from './backend'
@@ -57,6 +59,21 @@ export class KeptRuns {
     this.#file = file
     this.#runs = new Map(runs.map((r) => [r.job.node, r]))
     this.#failures = failures
+  }
+
+  /** The file in the data folder `dataDir` that keeps the runs of the project in `project`. */
+  static fileOf(dataDir: string, project: string): string {
+    return join(dataDir, 'runs', `${createHash('sha256').update(project).digest('hex').slice(0, 16)}.json`)
+  }
+
+  /**
+   * Gives the project now in `to` the runs and failures kept in the data folder `dataDir` for the one that was in
+   * `from`, which moved there; with none kept, nothing changes. Only for a project not open, whose runs nothing saves.
+   */
+  static async move(dataDir: string, from: string, to: string): Promise<void> {
+    await rename(KeptRuns.fileOf(dataDir, from), KeptRuns.fileOf(dataDir, to)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
   }
 
   /**

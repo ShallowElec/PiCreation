@@ -1,11 +1,12 @@
 /**
  * Getting pictures out: one card for exporting files, previewing and saving a contact sheet, and making share links and
- * keeping the ones given out.
+ * keeping the ones given out; on a server, the same card shares the open project with the server's people.
  * It unfolds out of the button that opened it and folds back into it; the canvas stays where it is, a little dimmed,
  * and takes no input while the card is open. The options are kept while the page is open, so the next export starts
  * where the last one left off.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import type { ProjectDocument } from '@picreation/core'
 import {
   extensionOf,
   fileName,
@@ -21,7 +22,7 @@ import {
   type ShareInfo,
 } from '@picreation/kernel/shared/delivery'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { kindOf, readImage } from '@picreation/kernel/shared/image'
+import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
@@ -33,15 +34,16 @@ import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { isNarrow } from '../narrow'
 import { sparkleOutline } from '../sparkle'
-import { pickPath, serverShell } from '../shell'
-import { LanShareOptions, useLanShare } from './LanShare'
+import { pickPath, savedHereBefore, saveHere, serverSaves, serverShell, shell } from '../shell'
+import { LanShareOptions, loopback, useLanShare, type LanShare } from './LanShare'
 import { Reveal } from './Reveal'
+import { Sharing } from './settings/Sharing'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { Chip, Stat, Unavailable } from '../ui/labels'
+import { BLOCKED, Chip, Stat, stateTip, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 
-export type DeliveryKind = 'export' | 'sheet' | 'share'
+export type DeliveryKind = 'export' | 'sheet' | 'share' | 'members'
 
 interface Request {
   kind: DeliveryKind
@@ -87,6 +89,14 @@ export function openShares(store: Store): void {
   show({ kind: 'share', picks: selectionPicks(doc, [...selected]), liked: false, from: null })
 }
 
+/**
+ * Opens the card that shares the open project with the server's people, under the project's name, over the canvas
+ * where the project is: unfolded from `from`, the button pressed.
+ */
+export function openSharing(from?: Element | null): void {
+  show({ kind: 'members', picks: [], liked: false, from: from?.getBoundingClientRect() ?? null })
+}
+
 function show(opening: Omit<Request, 'key'>) {
   request = { ...opening, key: ++opened }
   emit()
@@ -114,7 +124,7 @@ const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 const GAP = 14
 const EDGE = 16
 
-const TITLES: Record<DeliveryKind, string> = { export: '导出图片', sheet: '拼图', share: '分享链接' }
+const TITLES: Record<Exclude<DeliveryKind, 'members'>, string> = { export: '导出图片', sheet: '拼图', share: '分享链接' }
 
 /** Where a card goes: `left`, its top or its bottom (from the window's bottom edge), and how tall it may grow. */
 export type Placement = { left: number; maxHeight: number } & ({ top: number } | { bottom: number })
@@ -259,16 +269,20 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
     return () => window.removeEventListener('keydown', key, true)
   })
 
-  const count = request.picks.length
+  // What the card shows, which the share card turns to a contact sheet or an export in place (`Shown`).
+  const [shown, setShown] = useState<Shown>(request)
+  const project = useStore(store, (s) => s.project.name)
+  const count = shown.picks.length
+  const title = shown.kind === 'members' ? `共享「${project}」` : TITLES[shown.kind]
   return (
     <div className="deliver">
       <div ref={scrim} className="deliver-scrim" onPointerDown={fold} />
-      <div ref={card} className="deliver-card" role="dialog" aria-label={TITLES[request.kind]} onPointerDownCapture={pin}>
+      <div ref={card} className="deliver-card" role="dialog" aria-label={title} onPointerDownCapture={pin}>
         <header className="deliver-head">
-          <h2>{TITLES[request.kind]}</h2>
+          <h2>{title}</h2>
           {count > 0 && (
             <p>
-              {request.liked ? '全部喜欢的图片' : '所选图片'}
+              {shown.label ?? (shown.liked ? '全部喜欢的图片' : '所选图片')}
               <Chip>{count} 张</Chip>
             </p>
           )}
@@ -276,12 +290,93 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
             <CancelButton label="关闭 Esc" small onClick={fold} />
           </span>
         </header>
-        {request.kind === 'export' && <ExportPane store={store} picks={request.picks} />}
-        {request.kind === 'sheet' && <SheetPane store={store} picks={request.picks} />}
-        {request.kind === 'share' && <SharePane store={store} picks={request.picks} />}
+        {shown.kind === 'export' && <ExportPane store={store} picks={shown.picks} />}
+        {shown.kind === 'sheet' && <SheetPane store={store} picks={shown.picks} />}
+        {shown.kind === 'share' && <SharePane store={store} picks={shown.picks} onTurn={setShown} />}
+        {shown.kind === 'members' && (
+          <div className="deliver-body">
+            <Sharing />
+          </div>
+        )}
       </div>
     </div>
   )
+}
+
+/** What a card shows: its kind, and the pictures, liked ones from the whole project or those picked. */
+type Shown = Pick<Request, 'kind' | 'picks' | 'liked'> & { label?: string }
+
+/**
+ * The card's way out. The desktop app's own window saves through the system's folder chooser (保存…), or into the
+ * folder saved to last again, and downloads nothing: a download there would show a browser's save dialog and address.
+ * A desktop window on a server saves the same two ways, its shell fetching the file the server readies to this
+ * computer, where the folder saved into last stays, unknown to the page (`saveHere`); one whose app is older than that
+ * downloads. A browser downloads, or saves on the kernel's machine through the page's own folder chooser.
+ */
+function SaveActions({
+  store,
+  saving,
+  save,
+  download,
+}: {
+  store: Store
+  saving: boolean
+  /** Saves into the folder saved into last with `again`, else into one the user chooses. */
+  save(again: boolean): void
+  /** Starts the download; none while there is nothing to download yet. */
+  download: (() => void) | undefined
+}) {
+  const last = useStore(store, (s) => s.preferences.exportFolder)
+  const root = useStore(store, (s) => s.principal.root)
+  // Asked again once each save is done, which may have made the first folder.
+  const [savedHere, setSavedHere] = useState(false)
+  useEffect(() => {
+    if (!serverSaves) return
+    let live = true
+    savedHereBefore().then((before) => live && setSavedHere(before), act.failed)
+    return () => {
+      live = false
+    }
+  }, [saving])
+  const again = serverSaves ? savedHere : !serverShell && !!last
+  return (
+    <Actions>
+      {!shell && !serverSaves && (
+        <button className={serverShell ? 'deliver-primary' : 'link'} disabled={!download} onClick={() => download?.()}>
+          下载
+        </button>
+      )}
+      {again && (
+        <button className="link" disabled={saving} data-tip={serverSaves ? undefined : shownPath(last, root)} onClick={() => save(true)}>
+          保存到上次的文件夹
+        </button>
+      )}
+      {(!serverShell || serverSaves) && (
+        <button className="deliver-primary" disabled={saving} onClick={() => save(false)}>
+          保存…
+        </button>
+      )}
+    </Actions>
+  )
+}
+
+/** A file saved on this computer from the server the window is on, by the name it went under. */
+function SavedHere({ name }: { name: string }) {
+  return (
+    <div className="deliver-done" role="status">
+      <span>已保存</span>
+      <small className="path">{name}</small>
+    </div>
+  )
+}
+
+/** The folder chosen, or `given`; null when the user cancels the chooser or it fails, which is then said. */
+const folderFor = (given: string | undefined): Promise<string | null> =>
+  given !== undefined ? Promise.resolve(given) : pickPath('folder', '保存到文件夹').catch((error: unknown) => (act.failed(error), null))
+
+/** Keeps `folder` as the one saved to last, which 保存到上次的文件夹 saves to again. */
+function remember(store: Store, folder: string): void {
+  if (store.state.preferences.exportFolder !== folder) act.savePreferences(store, { exportFolder: folder })
 }
 
 /** One option: its name on the left, its control on the right; a sentence under both when it needs one. */
@@ -355,8 +450,8 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   })
   const example = `${fileName(o.naming, { name: first?.name ?? '', n: 1, total: picks.length, seed: first?.results[picks[0]?.result ?? first.current]?.made?.seed, date: new Date() })}.${extensionOf[o.format]}`
 
-  const toFolder = async () => {
-    const folder = await pickPath('folder', '导出到文件夹').catch((error: unknown) => (act.failed(error), null))
+  const toFolder = async (given?: string) => {
+    const folder = await folderFor(given)
     if (!folder) return
     // Not randomUUID: a page served over plain HTTP to another machine does not have it.
     const job = Math.random().toString(36).slice(2)
@@ -364,6 +459,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
     const stop = api.on('export', (p) => p.job === job && setState({ done: p.done, total: p.total }))
     try {
       setState(await api.exportPictures(options, folder, job))
+      remember(store, folder)
     } catch (error) {
       act.failed(error)
       setState(null)
@@ -375,6 +471,19 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   // meanwhile would pack and download it twice.
   const alone = picks.length === 1
   const [preparing, setPreparing] = useState(false)
+  // A desktop window on a server saves what a download would hand out, fetched by its shell to this computer.
+  const [savingHere, setSavingHere] = useState(false)
+  const toHere = async (again: boolean) => {
+    setSavingHere(true)
+    try {
+      const name = await saveHere(await api.prepareDownload(alone ? 'file' : 'zip', options), again)
+      if (name !== null) setStarted(name)
+    } catch (error) {
+      act.failed(error)
+    } finally {
+      setSavingHere(false)
+    }
+  }
   const download = async () => {
     setPreparing(true)
     try {
@@ -387,7 +496,6 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
       setPreparing(false)
     }
   }
-  const downloadLabel = alone ? '下载图片' : '下载 .zip'
 
   return (
     <>
@@ -467,12 +575,16 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
           />
         </Option>
       </div>
-      {started && !state && (
-        <div className="deliver-done" role="status">
-          <span>已开始下载</span>
-          <small className="path">{started}</small>
-        </div>
-      )}
+      {started &&
+        !state &&
+        (serverSaves ? (
+          <SavedHere name={started} />
+        ) : (
+          <div className="deliver-done" role="status">
+            <span>已开始下载</span>
+            <small className="path">{started}</small>
+          </div>
+        ))}
       {state && 'files' in state ? (
         <Written store={store} result={state} />
       ) : (
@@ -485,23 +597,12 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
           </div>
         )
       )}
-      <Actions>
-        {/* A desktop window on a server has no folder of this computer the server could write to: it downloads. */}
-        {serverShell ? (
-          <button className="deliver-primary" disabled={busy || preparing} onClick={() => void download()}>
-            {downloadLabel}
-          </button>
-        ) : (
-          <>
-            <button className="link" disabled={busy || preparing} onClick={() => void download()}>
-              {downloadLabel}
-            </button>
-            <button className="deliver-primary" disabled={busy} onClick={() => void toFolder()}>
-              导出到文件夹…
-            </button>
-          </>
-        )}
-      </Actions>
+      <SaveActions
+        store={store}
+        saving={busy || savingHere}
+        save={(again) => void (serverSaves ? toHere(again) : toFolder(again ? store.state.preferences.exportFolder : undefined))}
+        download={busy || preparing ? undefined : () => void download()}
+      />
     </>
   )
 }
@@ -515,10 +616,13 @@ const PREVIEW_WAIT_MS = 250
 function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const [o, setO] = useState(lastSheet)
   const [saved, setSaved] = useState<ExportResult | null>(null)
+  // The name a desktop window on a server saved the sheet under on this computer.
+  const [savedHere, setSavedHere] = useState<string | null>(null)
   // As in the export pane, a saved sheet made with other options is no longer what the card shows.
   const set = (patch: Partial<SheetSettings>) => {
     setO((now) => (lastSheet = { ...now, ...patch }))
     setSaved(null)
+    setSavedHere(null)
   }
   const [title, setTitle] = useState(store.state.project.name)
   const options: SheetOptions = { ...o, columns: Math.min(o.columns, picks.length), title, pictures: picks }
@@ -549,12 +653,25 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
     }
   }, [wanted, attempt])
 
-  const save = async () => {
-    const folder = await pickPath('folder', '保存拼图到文件夹').catch((error: unknown) => (act.failed(error), null))
+  const save = async (given?: string) => {
+    const folder = await folderFor(given)
     if (!folder) return
     setBusy(true)
     try {
       setSaved(await api.saveSheet(options, folder))
+      remember(store, folder)
+    } catch (error) {
+      act.failed(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  // A desktop window on a server saves the sheet the preview shows, fetched by its shell to this computer.
+  const toHere = async (again: boolean, sheet: string) => {
+    setBusy(true)
+    try {
+      const name = await saveHere(sheet, again)
+      if (name !== null) setSavedHere(name)
     } catch (error) {
       act.failed(error)
     } finally {
@@ -591,6 +708,7 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             onChange={(e) => {
               setTitle(e.target.value)
               setSaved(null)
+              setSavedHere(null)
             }}
           />
         </Option>
@@ -627,22 +745,15 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
         </Option>
       </div>
       {saved && <Written store={store} result={saved} />}
-      <Actions>
-        {serverShell ? (
-          <button className="deliver-primary" disabled={!preview} onClick={() => preview && act.download(preview)}>
-            下载
-          </button>
-        ) : (
-          <>
-            <button className="link" disabled={!preview} onClick={() => preview && act.download(preview)}>
-              下载
-            </button>
-            <button className="deliver-primary" disabled={busy} onClick={() => void save()}>
-              保存到文件夹…
-            </button>
-          </>
-        )}
-      </Actions>
+      {savedHere && <SavedHere name={savedHere} />}
+      <SaveActions
+        store={store}
+        saving={busy || (serverSaves && !preview)}
+        save={(again) =>
+          void (serverSaves ? preview && toHere(again, preview) : save(again ? store.state.preferences.exportFolder : undefined))
+        }
+        download={preview ? () => act.download(preview) : undefined}
+      />
     </>
   )
 }
@@ -663,11 +774,45 @@ export async function copyLink(url: string, field?: HTMLInputElement | null): Pr
 }
 
 /**
+ * How far a link made here reaches, where the page reaches the kernel at this machine's own address: this computer
+ * alone, or the local network once share links are open there. Elsewhere a link reaches whoever reaches the page.
+ */
+function Reach({ lan }: { lan: LanShare }) {
+  if (!loopback()) return null
+  return lan.address ? (
+    <Chip tone="accent" tip="同一网络中的设备能打开">
+      局域网
+    </Chip>
+  ) : (
+    <Chip tip={stateTip(BLOCKED.localOnly, '只有这台电脑能打开链接')}>{BLOCKED.localOnly}</Chip>
+  )
+}
+
+/**
+ * The pictures of `share` still on the canvas, in its order, each as the link shows it: a picture's shown version or one
+ * of its results.
+ */
+function sharedPicks(doc: ProjectDocument, share: ShareInfo): PicturePick[] {
+  return share.pictures.flatMap(({ asset }) => {
+    for (const [node, record] of Object.entries(doc.nodes)) {
+      const p = readImage(record)
+      if (!p) continue
+      if (shownResult(p)?.asset === asset) return [{ node }]
+      const result = p.results.findIndex((r) => r.asset === asset)
+      if (result !== -1) return [{ node, result }]
+    }
+    return []
+  })
+}
+
+/**
  * Making a link to the pictures picked, when there are any, the switch for the local network, and the links already
  * given out. A project another person shared on a server is theirs to publish: the kernel makes and shows its links to
- * no one else, so the card says so instead.
+ * no one else, so the card says so instead. A link copied that opens on this computer alone is no use to anyone it is
+ * sent to, so the card then says so and offers what can be sent instead, a contact sheet of the link's pictures or the
+ * liked ones among them, turning to it in place (`onTurn`), until the reach of links changes.
  */
-function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
+function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[]; onTurn(shown: Shown): void }) {
   const owner = useStore(store, (s) => s.project.owner)
   // One picture's link is about that picture: it is titled by it, as several pictures' by their project.
   const [title, setTitle] = useState(
@@ -679,6 +824,43 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const lan = useLanShare()
   const url = share && shareUrl(lan.origin, share)
   const picked = picks.length > 0
+  // The link copied that only this computer opens, warned of until links reach elsewhere, as once the local network may
+  // open them: set while rendering, as React keeps state from before, so it renders again at once, before painting.
+  const [warned, setWarned] = useState<ShareInfo | null>(null)
+  const [reach, setReach] = useState(lan.origin)
+  if (reach !== lan.origin) {
+    setReach(lan.origin)
+    setWarned(null)
+  }
+  // What can be sent instead: a contact sheet of the link's pictures, when several are still on the canvas, or the liked
+  // ones among them.
+  const { doc } = store.state
+  const theirs = warned ? sharedPicks(doc, warned) : []
+  const liked = likedPicks(doc).filter((l) => theirs.some((p) => p.node === l.node && p.result === l.result))
+  const ways = [
+    ...(theirs.length > 1
+      ? [
+          <button
+            key="sheet"
+            className="link"
+            onClick={() => onTurn({ kind: 'sheet', picks: theirs, liked: false, label: '链接中的图片' })}
+          >
+            拼图
+          </button>,
+        ]
+      : []),
+    ...(liked.length > 0
+      ? [
+          <button
+            key="liked"
+            className="link"
+            onClick={() => onTurn({ kind: 'export', picks: liked, liked: false, label: '链接中喜欢的图片' })}
+          >
+            导出喜欢的图片
+          </button>,
+        ]
+      : []),
+  ]
 
   const create = async () => {
     setBusy(true)
@@ -690,7 +872,11 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
       setBusy(false)
     }
   }
-  const copy = () => url && copyLink(url, link.current)
+  const copyOut = async (given: ShareInfo, field?: HTMLInputElement | null) => {
+    await copyLink(shareUrl(lan.origin, given), field)
+    setWarned(loopback() && !lan.address ? given : null)
+  }
+  const copy = () => share && copyOut(share, link.current)
 
   return (
     <>
@@ -706,11 +892,13 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
               value={url}
               onFocus={(e) => e.currentTarget.select()}
             />
+            <Reach lan={lan} />
           </Option>
         ) : (
           picked && (
             <Option label="标题">
               <input className="deliver-input" aria-label="标题" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} />
+              <Reach lan={lan} />
             </Option>
           )
         )}
@@ -725,7 +913,13 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
                 : '对方只能浏览这些图片的当前版本并标记喜欢，无法访问项目的其他内容。'}
         </p>
       </div>
-      {owner === undefined && <ShareLinks origin={lan.origin} />}
+      {warned && (
+        <div className="deliver-done deliver-warn" role="status">
+          <span>{ways.length ? '这个链接只能在这台电脑上打开，发给别人请改用' : '这个链接只能在这台电脑上打开。'}</span>
+          {ways.length > 0 && <span className="links">{ways}</span>}
+        </div>
+      )}
+      {owner === undefined && <ShareLinks copy={(given) => void copyOut(given)} />}
       {picked && (
         <Actions>
           {owner !== undefined ? (
@@ -751,7 +945,7 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
  * The open project's links given out, newest first, with what viewers did with them; they change as viewers like.
  * Revoking one asks once more, as a revoked link cannot be given back.
  */
-function ShareLinks({ origin }: { origin: string }) {
+function ShareLinks({ copy }: { copy(share: ShareInfo): void }) {
   const [shares, setShares] = useState<ShareInfo[] | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
   useEffect(() => {
@@ -805,7 +999,7 @@ function ShareLinks({ origin }: { origin: string }) {
                 </span>
               </div>
               <span className="deliver-share-actions">
-                <IconButton label="复制链接" small onClick={() => void copyLink(shareUrl(origin, s))}>
+                <IconButton label="复制链接" small onClick={() => copy(s)}>
                   <Copy />
                 </IconButton>
                 {revoking === s.id ? (

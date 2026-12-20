@@ -99,7 +99,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
         ) : (
           server &&
           p.open && (
-            <icon.IconButton label="共享给成员" onClick={library.share}>
+            <icon.IconButton label="共享给成员" onClick={(e) => library.share(e.currentTarget)}>
               <icon.People />
             </icon.IconButton>
           )

@@ -168,10 +168,10 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
  * `verbs`, first and on the toolbar, then 对比 of its results, 做同款, 用作参考 and 参数网格…; for several cards, with
  * `several`, 对比 of their pictures and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the
- * pictures among them (导出图片, 拼图, 分享链接, 导出参数), 在 {engine} 中打开 for one picture whose engine opens its
- * model, while it shows no older result made otherwise (`olderMade`), 下载 (in a browser) or 拖出到其他应用 (in the
- * desktop app), 置于顶层, 置于底层; then the one picture's 删除这张 and 只保留喜欢的, and 删除, which takes every card,
- * texts as much as pictures, as the keys do.
+ * pictures among them (导出图片, 拼图, 分享链接, 导出参数, and in the desktop app, once it saved into a folder,
+ * 保存参数到上次的文件夹), 在 {engine} 中打开 for one picture whose engine opens its model, while it shows no older result
+ * made otherwise (`olderMade`), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 置于顶层, 置于底层; then the
+ * one picture's 删除这张 and 只保留喜欢的, and 删除, which takes every card, texts as much as pictures, as the keys do.
  */
 export function cardActions(
   store: Store,
@@ -202,6 +202,7 @@ export function cardActions(
     return q && isVideo(q)
   }).length
   const exported = !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
+  const { exportFolder } = store.state.preferences
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -353,8 +354,18 @@ export function cardActions(
       label: '导出参数',
       group: 'export',
       icon: <icon.Recipe />,
-      run: () => act.exportRecipeFile(store, pictures),
+      run: () => void act.exportRecipeFile(store, pictures).catch(act.failed),
     },
+    // The desktop app's own window saves the recipes as its export cards save pictures: into the folder saved to last too.
+    delivered &&
+      shell &&
+      !!exportFolder && {
+        id: 'exportRecipesAgain',
+        label: '保存参数到上次的文件夹',
+        group: 'export',
+        icon: <icon.Recipe />,
+        run: () => void act.exportRecipeFile(store, pictures, exportFolder).catch(act.failed),
+      },
     // The engine's editor gets what the picture runs as now, which is not what an older result made otherwise shows.
     one?.p.recipe && first !== undefined && holds(store.state, 'run') && !olderMade(doc, first) && openInEngine(store, first, one.p.recipe),
     // The desktop app drags a picture out with Alt; a browser saves it instead.

@@ -118,6 +118,16 @@ it('says an agent token made on another device of the person’s, with 查看 le
   expect(store.state.place).toEqual({ ...placeAt('external-agents'), from: CANVAS })
 })
 
+it('says a project another person shared with this one, with 打开 going to its page', async () => {
+  await page()
+  const assign = vi.fn()
+  vi.stubGlobal('location', { assign })
+  stream.send('projectShared', { id: 'fedcba9876543210', name: '海报', owner: '阿明', role: 'view' })
+  const [text, , action] = toasted.mock.lastCall ?? []
+  action?.run()
+  expect([text, assign.mock.calls]).toEqual(['阿明 共享了项目「海报」', [['../fedcba9876543210/']]])
+})
+
 it('keeps saying an agent token was made on another device until the person closes it', async () => {
   const seen: { toasts: Toast[] } = { toasts: [] }
   function Seen() {

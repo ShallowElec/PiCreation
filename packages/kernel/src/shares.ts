@@ -83,6 +83,24 @@ export class Shares {
     return (this.#projects.get(project) ?? []).map(info).reverse()
   }
 
+  /**
+   * Gives the project now in `to` the shares of the one that was in `from`, which moved there: their links show its
+   * pictures from there, and its share card lists them.
+   */
+  async move(from: string, to: string): Promise<void> {
+    const moving = this.#projects.get(from)
+    if (!moving?.length) return
+    // A move may be replayed after its destination was kept but its source was not yet cleared. The destination has
+    // the newer viewers' activity in that case, so its copy of a share wins.
+    const there = this.#projects.get(to) ?? []
+    const known = new Set(there.map((share) => share.id))
+    this.#projects.set(to, [...there, ...moving.filter((share) => !known.has(share.id))])
+    this.#projects.delete(from)
+    // Kept under `to` before they are gone from `from`, so a stop between the two loses none.
+    await this.#save(to)
+    await this.#save(from)
+  }
+
   /** Ends a share: its link stops working at once. */
   async revoke(project: string, id: string): Promise<void> {
     const shares = this.#projects.get(project) ?? []

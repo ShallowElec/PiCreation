@@ -4,7 +4,7 @@
  * lines: the bus refuses the deletes of any actor but the person that carry no grant, and only this dispatcher issues
  * grants, once a plan or the person approved, so a call that comes around it is still stopped.
  */
-import type { Actor, Effect } from '@picreation/core'
+import type { Actor, Change, EdgeRecord, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
@@ -216,7 +216,12 @@ export class Dispatcher {
         if (answer.action !== 'accept') return { text: `${name} did not run. ${UNANSWERED[answer.action]}`, isError: true }
       }
     }
+    const written = caller.turn === undefined ? 0 : session.bus.turnChanges(caller.turn).length
     const { spent, ...result } = await def.run(args, ctx)
+    // The receipt names the cards a call changed, as the one 添加图片 made rather than the one it went beside; a call
+    // that changed none, such as one that starts a run, names those it was pointed at, unless it only looked at them.
+    const changed = caller.turn === undefined ? [] : cardsOf(session.bus.turnChanges(caller.turn).slice(written))
+    const named = changed.length || def.effect === 'read' ? changed : targets
     // Every call goes in the turn's receipt, with what it spent itself; what its runs spend is in their own entries.
     session.ledger
       .add({
@@ -226,7 +231,7 @@ export class Dispatcher {
         ...accountOf(caller),
         kind: 'tool',
         title: def.title,
-        ...(targets.length ? { targets } : {}),
+        ...(named.length ? { targets: named } : {}),
         cost: spent?.cost ?? [],
         estimated: spent?.estimated ?? false,
       })
@@ -335,4 +340,14 @@ function cap(def: ToolDef, schema: JsonSchema, args: unknown, result: ToolResult
     text: `${result.text.slice(0, MAX_TEXT)}\n[Cut short: ${left.join(' and ')} left out. Call ${def.name} ${next}.]`,
     ...(result.images ? { images: images.slice(0, most) } : {}),
   }
+}
+
+/** The cards `changes` wrote, each once, in the order first written: for a line, the card it leads into. */
+function cardsOf(changes: readonly Change[]): string[] {
+  const cards = changes.flatMap(({ table, id, before, after }) => {
+    if (table === 'nodes') return [id]
+    const edge = (after ?? before) as EdgeRecord | undefined
+    return edge ? [edge.to.node] : []
+  })
+  return [...new Set(cards)]
 }

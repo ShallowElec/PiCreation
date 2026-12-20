@@ -14,7 +14,7 @@ export function backendsRoutes({ backends, carried, prefs, serverLibrary }: Kern
       backends.updatePolicyChanged(id)
     },
     libraryCall: async (method, args, backend, ctx) => {
-      // On a server, a person who does not manage it asks for a model its engines offer, as for one found in 发现; the
+      // On a server, a person who does not manage it asks for a model its engines offer, as for one found in 获取模型; the
       // rest of what is done to a library, and everything elsewhere, is the machine's owner's.
       const [item] = args
       if (serverLibrary && method === 'download' && typeof item === 'string' && refusal(ctx.principal, 'admin'))

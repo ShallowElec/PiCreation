@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
@@ -10,9 +10,10 @@ import type { ShellMessage } from './cli'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
-import type { KeptRun } from './keptRuns'
+import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger } from './ledger'
 import { Session } from './session'
+import { Shares } from './shares'
 import type { Channel, Session as SessionInfo } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { currentValues, fieldPatch } from './shared/modelFields'
@@ -736,6 +737,74 @@ it('renames a project that is not open in its own file, and leaves the open one 
   }
 })
 
+it('takes the failures kept for a project along when it moves to another folder', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const dataDir = join(dir, 'data')
+  const kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  try {
+    const before = (await kernel.session()).project.dir
+    const params: ImageParams = { name: '灯塔', recipe: null, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const node = (outcome.result as { id: string }).id
+    await kernel.newProject()
+    // As a run of the picture failed before the project was closed.
+    const kept = await KeptRuns.open(KeptRuns.fileOf(dataDir, before), (error) => {
+      throw error
+    })
+    await kept.fail([{ node, kind: 'generate', message: '显存不足' }])
+    const [moved] = await kernel.relocateProjects([before], join(dir, 'bigger'))
+    await kernel.openProject(moved?.to ?? '')
+    expect((await kernel.session()).runs).toEqual([{ node, state: 'failed', kind: 'generate', message: '显存不足' }])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('recovers a same-disk rename interrupted before its shares and kept runs followed', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const dataDir = join(dir, 'data')
+  let kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  try {
+    const before = (await kernel.session()).project.dir
+    const asset = await kernel.importImage(Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
+    const params: ImageParams = {
+      name: '灯塔',
+      recipe: null,
+      results: [{ asset, width: 1, height: 1 }],
+      current: 0,
+      size: 100,
+      steps: [],
+      outputs: {},
+    }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const node = (outcome.result as { id: string }).id
+    const share = await kernel.createShare([{ node }], '分享')
+    const kept = await KeptRuns.open(KeptRuns.fileOf(dataDir, before), (error) => {
+      throw error
+    })
+    await kept.fail([{ node, kind: 'generate', message: '显存不足' }])
+    await kernel.newProject()
+    const stopped = vi.spyOn(Shares.prototype, 'move').mockRejectedValueOnce(new Error('stopped'))
+    await expect(kernel.relocateProjects([before], join(dir, 'bigger'))).rejects.toThrow('stopped')
+    stopped.mockRestore()
+    await kernel.close()
+    kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+    const moved = join(dir, 'bigger', basename(before))
+    expect((await kernel.listProjects()).map((project) => project.dir)).toContain(moved)
+    await kernel.openProject(moved)
+    expect([(await kernel.listShares()).map((item) => item.id), (await kernel.session()).runs]).toEqual([
+      [share.id],
+      [{ node, state: 'failed', kind: 'generate', message: '显存不足' }],
+    ])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it.each<[string, (kernel: Kernel, dir: string) => Promise<unknown>]>([
   ['renaming', (kernel, dir) => kernel.renameProject('海边', dir)],
   ['exporting', (kernel, dir) => kernel.exportProject({ folder: dir, dir })],
@@ -1054,6 +1123,73 @@ it('a recipe naming a choice’s former id is renamed when the project opens', a
     await kernel.newProject()
     await kernel.openProject(first)
     expect(readImage((await kernel.session()).document.nodes[id])?.recipe?.model).toBe('workflow:flux.json')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('names the models a project not open uses as the 模型库 lists them, though its recipes name one by an id it went by before', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.flows',
+    version: '0.1.0',
+    name: 'Flows',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id: 'flows', name: 'Flows' }] },
+  }
+  // A workflow once known by its path, now by its name in the folder.
+  const host = `export function activate(context) {
+    context.backends.register({
+      id: 'flows',
+      catalog: () => ({
+        ready: true,
+        models: [{ id: 'workflow:flux.json', name: 'Flux', tiers: ['high'], formerIds: ['workflow:/home/u/flows/flux.json'] }],
+        capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [],
+      }),
+      onCatalog: () => () => {},
+      generate: async () => { throw new Error('不出图') },
+    })
+  }`
+  await mkdir(join(dir, 'plugins/flows'), { recursive: true })
+  await writeFile(join(dir, 'plugins/flows/manifest.json'), JSON.stringify(manifest))
+  await writeFile(join(dir, 'plugins/flows/host.mjs'), host)
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  try {
+    await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0 && !backend.starting)
+    const recipe = { ...newPictureRecipe(defaultSettings([]), (await kernel.session()).backend), model: 'workflow:/home/u/flows/flux.json' }
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    await kernel.newProject()
+    expect((await kernel.projectModels()).flatMap((p) => p.refs)).toEqual(['workflow:flux.json'])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('names a file a project not open uses by its path as the 模型库 does once the file is hashed, though no engine lists it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const file = join(dir, 'data/models/film.safetensors')
+  await mkdir(join(dir, 'data/models'), { recursive: true })
+  await writeFile(file, 'weights')
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    const { models } = await sessionOnce(kernel, 'models', ({ models }) => models.models.some((m) => m.sha256 !== undefined))
+    const recipe = { ...newPictureRecipe(defaultSettings([]), (await kernel.session()).backend), model: `path:${file}` }
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    await kernel.newProject()
+    expect((await kernel.projectModels()).flatMap((p) => p.refs)).toEqual([`sha256:${models.models[0]?.sha256}`])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

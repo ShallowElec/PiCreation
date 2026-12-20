@@ -1,6 +1,7 @@
 /**
+ * What a page in a place reaches of it (places/Stage.tsx): its scroll, its way back, and room on its heading's line.
  * Pages a step in from a list in a place, such as a plugin's page under 插件's list or 添加机器 under 引擎与平台's
- * cards: each opens at its top, and going back shows the list where it was left, at the row that opened the page, not
+ * cards, each open at their top, and going back shows the list where it was left, at the row that opened the page, not
  * at the list's top.
  */
 import { createContext, use, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -14,6 +15,12 @@ export interface PlaceScroll {
 }
 
 export const PlaceScrollContext = createContext<PlaceScroll>({ top: () => 0, to: () => undefined })
+
+/**
+ * Room on the place's heading line, between its tabs and its way back, for a page's own tools, laid out in that line:
+ * the 模型库's toolbar in a short window (Models.tsx). None where the page is in no place.
+ */
+export const PlaceToolsContext = createContext<HTMLElement | null>(null)
 
 /**
  * The place's way back in its head (places/Stage.tsx), which a page a step in takes over until the returned release:

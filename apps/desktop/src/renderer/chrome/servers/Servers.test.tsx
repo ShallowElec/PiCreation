@@ -61,6 +61,16 @@ it('读取主机指纹 waits for an SSH command greyed in place, saying what it 
   expect(scan).not.toHaveBeenCalled()
 })
 
+it('offers opening a server beside joining one: the command for a server already there, or a remote machine to add', async () => {
+  store.set({ place: { place: 'servers' } })
+  const shown = mount(<ServersPlace store={store} />)
+  await shown.settle()
+  await shown.click('开一台服务器')
+  expect(shown.text()).toContain('picreation-server serve --root ~/picreation-data')
+  await shown.click('添加机器')
+  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: 'add-machine', from: { place: 'servers' } })
+})
+
 it('names 本机 once, with 当前 while the window is on it', async () => {
   const shown = mount(<ServersPlace store={store} />)
   await shown.settle()

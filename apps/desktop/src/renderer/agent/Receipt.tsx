@@ -2,13 +2,14 @@
  * A turn's receipt, above the prompt line: how the turn ended and what it spent, how many pictures it made and
  * changed, the model's last reply, 撤销这一轮 when it changed anything, the way on from how it ended (调整上限 for one
  * that reached its cap, 重试 for one that failed but for a login refused, which fails again until the login is changed
- * where its message leads), and 明细, which unfolds the turn's actions upward as the ledger has
- * them, each with what it was done to and what it cost, and what the model's provider said of a failed request. Below
+ * where its message leads), and 明细, which unfolds upward what the turn changed, each change with the cards it changed,
+ * which a click shows on the canvas, then what was spent, and what the model's provider said of a failed request. Below
  * the turn's line, each provider plugin an agent wrote that needs repair, with 让 Agent 修复.
  */
 import { useState } from 'react'
 import type { Receipt, ReceiptEntry } from '@picreation/kernel/shared/agent'
 import { readImage } from '@picreation/kernel/shared/image'
+import { readWords } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import { client } from '../bridge'
 import * as icon from '../icons'
@@ -16,7 +17,7 @@ import { SettingsText } from '../chrome/settings/sections'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { Chip, CountBadge, Status, type Tone } from '../ui/labels'
-import { costsText, receiptCounts, receiptLine } from './receiptText'
+import { costsText, detailLines, receiptCounts, receiptLine } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
 
 /** The colour of the dot that says how a turn ended. */
@@ -79,21 +80,34 @@ export function ReceiptCard({
   const doc = useStore(store, (s) => s.doc)
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const failing = plugins.flatMap((p): Failing[] => (p.repair ? [{ ...p, repair: p.repair }] : []))
-  const name = (id: string) => readImage(doc.nodes[id])?.name ?? '已删除的图'
+  // A card the turn changed is named as the canvas names it, picture, text or note; one deleted since is named as gone.
+  const name = (id: string) => {
+    const node = doc.nodes[id]
+    return node && (readImage(node)?.name ?? readWords(node)?.name ?? '卡片')
+  }
+  const lines = detailLines(receipt.entries)
   const line = receiptLine(receipt)
   const counts = receiptCounts(receipt.counts)
   return (
     <div className="flyout receipt" role="status" aria-label="Agent 这一轮的结果">
       {details && receipt.detail && <p className="receipt-detail">{receipt.detail}</p>}
-      {details && receipt.entries.length > 0 && (
+      {details && lines.length > 0 && (
         <ul className="receipt-entries">
-          {receipt.entries.map((e, i) => (
+          {lines.map((e, i) => (
             <li key={i}>
               <span className="receipt-entry">
                 {e.title}
-                {e.targets?.map((target, j) => (
-                  <Chip key={j}>{name(target)}</Chip>
-                ))}
+                {e.calls !== undefined && e.calls > 1 && <CountBadge count={e.calls} />}
+                {e.targets?.map((target, j) => {
+                  const shown = name(target)
+                  return shown ? (
+                    <Chip key={j} tip="在画布上查看" onClick={() => store.set({ showNode: target })}>
+                      {shown}
+                    </Chip>
+                  ) : (
+                    <Chip key={j}>已删除</Chip>
+                  )
+                })}
               </span>
               <span className="quiet">{entryCost(e)}</span>
             </li>
@@ -138,7 +152,7 @@ export function ReceiptCard({
             重试
           </button>
         )}
-        {(receipt.entries.length > 0 || receipt.detail) && (
+        {(lines.length > 0 || receipt.detail) && (
           <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>
             明细
           </button>

@@ -1,5 +1,6 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
 import type { Session } from '@picreation/kernel/shared/api'
+import { IMAGE } from '@picreation/kernel/shared/image'
 import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -18,9 +19,12 @@ vi.hoisted(() => {
 
 const FIELD = '让 Agent 做'
 
-/** The open line of a page with a provider logged in, whose one prompt went to a turn that ended with `receipt`. */
-function line(receipt?: Partial<Receipt>) {
-  const session = { document: { nodes: {}, edges: {} }, runs: [], plugins: { plugins: [] }, principal: { scopes: ['view', 'edit'] } }
+/**
+ * The open line of a page with a provider logged in, whose one prompt went to a turn that ended with `receipt`, on a
+ * canvas of `nodes`.
+ */
+function line(receipt?: Partial<Receipt>, nodes: object = {}) {
+  const session = { document: { nodes, edges: {} }, runs: [], plugins: { plugins: [] }, principal: { scopes: ['view', 'edit'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const ended: Receipt = {
     turn: 't1',
@@ -61,6 +65,22 @@ it.each<[string, Partial<Receipt>, string[]]>([
 ])('the receipt: %s', (_, receipt, offered) => {
   const { shown } = line(receipt)
   expect(shown.said().filter((name) => ['撤销这一轮', '调整上限', '重试'].includes(name))).toEqual(offered)
+})
+
+it('the receipt’s 明细 lists what the turn changed, each card leading to it on the canvas, and not what only looked', async () => {
+  const params = { name: '灯塔', recipe: null, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const { store, shown } = line(
+    {
+      entries: [
+        { kind: 'tool', title: '看画布', cost: [], estimated: false },
+        { kind: 'tool', title: '添加图片', targets: ['n1'], cost: [], estimated: false },
+      ],
+    },
+    { n1: { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params } },
+  )
+  await shown.click('明细')
+  await shown.click('灯塔')
+  expect([shown.text().includes('看画布'), shown.text().includes('添加图片'), store.state.showNode]).toEqual([false, true, 'n1'])
 })
 
 it('调整上限 opens the Agent settings at the turn cap', async () => {

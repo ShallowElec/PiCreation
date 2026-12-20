@@ -255,6 +255,8 @@ export const GATEWAY_EVENTS = {
   agentTokens: { scope: 'own' },
   /** An agent token of the person's was made, heard by their devices other than the one that made it. */
   agentTokenMade: { scope: 'own' },
+  /** A project was shared with the hearer, who had no part in it before: heard by that person's streams alone. */
+  projectShared: { scope: 'own' },
 } as const satisfies Record<string, { scope: Scope }>
 
 export interface GatewayEvents {
@@ -266,6 +268,15 @@ export interface GatewayEvents {
   agentTokens: { account: string; tokens: AgentTokenInfo[] }
   /** The token's name, and the name of the device it was made on. */
   agentTokenMade: { name: string; device: string }
+  projectShared: ProjectShared
+}
+
+/** A project shared with a person: its id, which its page's address holds, its name, its owner's name, and the role given. */
+export interface ProjectShared {
+  id: string
+  name: string
+  owner: string
+  role: ProjectRole
 }
 
 export type GatewayChannel = keyof GatewayEvents

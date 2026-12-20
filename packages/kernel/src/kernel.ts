@@ -31,6 +31,7 @@ import { GpuArbiter } from './gpu/arbiter'
 import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
+import { KeptRuns } from './keptRuns'
 import { KeptSources } from './keptSources'
 import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
@@ -1186,6 +1187,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   const projects = new Projects({
     workspace,
+    ...(!gateway && !options.worker ? { moveJournal: join(dataDir, 'local-project-moves') } : {}),
     persons,
     ...(gateway ? { gateway } : {}),
     open: () => session?.project.dir ?? null,
@@ -1194,6 +1196,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const closing = session
       session = null
       await closing?.close()
+    },
+    async moved(from, to) {
+      await shares.move(from, to)
+      await KeptRuns.move(dataDir, from, to)
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1208,6 +1214,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     const at = resolve(dir)
     if (options.project !== undefined && at !== resolve(options.project))
       throw new KernelError('refused', '在服务器上，每个项目在自己的页面里打开')
+    projects.refuseMoving(at)
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
     const unlock = locked?.dir === at ? null : await lockProject(at)
@@ -1660,9 +1667,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   await mkdir(dataDir, { recursive: true })
-  await shares.load()
   await principals.load()
   await prefs.load()
+  await shares.load()
+  if (!gateway && !options.worker) await projects.recoverRelocations()
   await carried.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
   notice = await plugins.loadSecrets()
@@ -1723,6 +1731,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // The server's models are its worker's, which its machine lists; this machine's folders are not looked through.
   if (!clientOf) await library.load()
   updates.start()
+  void projects
+    .sweep()
+    .catch((error: unknown) =>
+      logs.add('kernel', 'warn', `could not look for what moving projects left: ${error instanceof Error ? error.message : String(error)}`),
+    )
   // The kernel serves this machine all the same, and the error says why the network is not.
   await remote
     .start()

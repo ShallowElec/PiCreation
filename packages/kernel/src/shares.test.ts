@@ -5,6 +5,7 @@ import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
+import { Shares } from './shares'
 import type { ShareInfo, ShareView } from './shared/delivery'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 
@@ -193,5 +194,47 @@ describe('share links on the local network', () => {
     ['the share with a wrong key', () => fetch(link('/data', 'x'.repeat(share.key.length)))],
   ])('serve nothing else, %s', async (_, request) => {
     expect((await request()).status).toBe(404)
+  })
+})
+
+describe('share links of a project moved to another folder', () => {
+  it('keep showing its pictures, from there, and its share card lists them', async () => {
+    const before = (await kernel.session()).project.dir
+    await kernel.newProject()
+    const [moved] = await kernel.relocateProjects([before], join(dir, 'bigger'))
+    const full = await fetch(at('/p/0'))
+    const width = full.ok ? (await sharp(Buffer.from(await full.arrayBuffer())).metadata()).width : full.status
+    await kernel.openProject(moved?.to ?? '')
+    expect([width, (await kernel.listShares()).map((s) => s.id)]).toEqual([40, [share.id]])
+  })
+})
+
+describe('replaying a project share move', () => {
+  it('keeps the destination’s newer activity and clears the stale source copy', async () => {
+    const data = await mkdtemp(join(tmpdir(), 'picreation-share-move-'))
+    try {
+      const from = join(data, 'from')
+      const to = join(data, 'to')
+      const source = new Shares(data, () => {})
+      await source.load()
+      const made = await source.create(from, '作品', [{ name: '灯塔', asset: `${'a'.repeat(64)}.png`, width: 40, height: 30 }])
+      const stale = new Shares(data, () => {})
+      await stale.load()
+      await source.move(from, to)
+      const target = source.open(made.id, made.key)!
+      await target.visit()
+      await target.visit()
+      await target.like(0, 'viewer-one', true, '小王')
+      await stale.open(made.id, made.key)!.visit()
+      const replay = new Shares(data, () => {})
+      await replay.load()
+      await replay.move(from, to)
+      expect([replay.list(from), replay.list(to)]).toEqual([
+        [],
+        [expect.objectContaining({ id: made.id, views: 2, pictures: [expect.objectContaining({ likes: [{ name: '小王' }] })] })],
+      ])
+    } finally {
+      await rm(data, { recursive: true, force: true })
+    }
   })
 })

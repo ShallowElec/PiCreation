@@ -9,9 +9,9 @@ import { stepFieldsOf } from '../registry'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
 import { toast } from '../toast'
-import { failed, send } from './commands'
+import { failed, savePreferences, send, UNDO_MS } from './commands'
 import { pngOf } from './incoming'
-import { projects } from './projects'
+import { ACTION_MS, projects } from './projects'
 
 /** Asks for a project folder and opens it; the page loads anew with it. */
 export async function openProject(): Promise<void> {
@@ -23,6 +23,27 @@ export async function openProject(): Promise<void> {
 export async function moveProjects(): Promise<string | null> {
   const dir = await pickPath('folder', '新项目放在哪里')
   return dir && api.moveProjects(dir)
+}
+
+/**
+ * Moves the projects in `dirs`, left in `from` when the projects folder moved, into `to`, the new one. A notice says
+ * how many moved, and those the kernel left where they were, with 撤销, which moves them back.
+ */
+export async function bringProjects(dirs: string[], from: string, to: string): Promise<void> {
+  const moved = await api.relocateProjects(dirs, to)
+  const kept = dirs.length - moved.length
+  const back = () =>
+    void api
+      .relocateProjects(
+        moved.map((m) => m.to),
+        from,
+      )
+      .catch(failed)
+  toast(
+    kept ? `已移动 ${moved.length} 个项目，${kept} 个未移动` : `已移动 ${moved.length} 个项目`,
+    UNDO_MS,
+    moved.length ? { label: '撤销', run: back } : undefined,
+  )
 }
 
 /**
@@ -58,12 +79,24 @@ function recipesOf(store: Store, ids: string[]) {
 }
 
 /**
- * Saves the recipes of the pictures among `ids` as a recipe file; imported pictures have none and are left out. It says
- * nothing once the download starts: the page does not hear whether the file was saved or the save dialog cancelled.
+ * Saves the recipes of the pictures among `ids` as a recipe file; imported pictures have none and are left out. The
+ * desktop app's own window has the kernel save it into `folder`, else into one chosen in the system's chooser, as the
+ * export cards save, keeps that folder as the one saved to last, which 保存参数到上次的文件夹 saves to again, and says
+ * so with 在文件夹中显示: a download there would show a browser's save dialog and the file's address. Elsewhere it
+ * downloads, and says nothing once the download starts: the page does not hear whether the file was saved or the save
+ * dialog cancelled.
  */
-export function exportRecipeFile(store: Store, ids: string[]): void {
+export async function exportRecipeFile(store: Store, ids: string[], folder?: string): Promise<void> {
   const file = recipesOf(store, ids)
   if (!file) return
+  if (shell) {
+    const into = folder ?? (await pickPath('folder', '保存参数到文件夹'))
+    if (!into) return
+    const saved = await api.saveRecipes(ids, into)
+    if (store.state.preferences.exportFolder !== into) savePreferences(store, { exportFolder: into })
+    toast('已保存参数', ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(saved.folder).catch(failed) })
+    return
+  }
   const { project } = store.state
   const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }))
   download(url, `${file.pictures.length === 1 ? (file.pictures[0]?.name ?? '') : project.name}${RECIPE_EXTENSION}`)

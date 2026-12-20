@@ -18,8 +18,7 @@ const paid = (costs: readonly Cost[]): Cost[] => sumCosts([...costs]).filter((c)
 /**
  * A receipt's line: how the turn ended, and what it spent, with the model's share when something else spent too, as
  * `花费 ¥2.10（模型 US$0.12）`; no cost when nothing was paid. What the turn did to the canvas is not counted from the
- * entries, which name the pictures a tool was pointed at rather than what it did to them and leave out free runs, but
- * from `counts`.
+ * entries, which name the cards each call changed but not how, and leave out free runs, but from `counts`.
  */
 export function receiptLine({ outcome, entries, total }: Pick<Receipt, 'outcome' | 'entries' | 'total'>): {
   outcome: string
@@ -36,6 +35,26 @@ export function receiptLine({ outcome, entries, total }: Pick<Receipt, 'outcome'
     cost = onlyModels ? `模型花费 ${costsText(llm, guessed(models))}` : `花费 ${costsText(spent, guessed(entries))}${share}`
   }
   return { outcome: OUTCOME[outcome], cost }
+}
+
+/** One line of 明细: what was done, to which cards, and what it cost; `calls` counts the model calls a line sums up. */
+export type DetailLine = ReceiptEntry & { calls?: number }
+
+/**
+ * The lines 明细 lists, in the order they happened: each change with the cards it changed, and each run or tool that
+ * spent, then the model's calls as one line with what they cost together. A call that changed nothing and cost nothing,
+ * such as one that only looked at the canvas, is no change, and no line.
+ */
+export function detailLines(entries: readonly ReceiptEntry[]): DetailLine[] {
+  const models = entries.filter((e) => e.kind === 'llm')
+  const changes = entries.filter((e) => e.kind !== 'llm' && (e.targets?.length || e.billing === 'plan' || paid(e.cost).length > 0))
+  if (models.length === 0) return changes
+  const billing = models.every((e) => e.billing === 'plan') ? { billing: 'plan' as const } : {}
+  const cost = sumCosts(models.flatMap((e) => e.cost))
+  return [
+    ...changes,
+    { kind: 'llm', title: '模型对话', cost, estimated: models.some((e) => e.estimated), calls: models.length, ...billing },
+  ]
 }
 
 /** The count chips beside a receipt's line, as label and number: only what the turn did, in the order it does it. */

@@ -20,12 +20,14 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { IconButton, Machine, Terminal, Trash } from '../../icons'
+import { jump, placeAt } from '../../places/places'
 import { backToLocal, servers } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { SecretInput, Switch } from '../../ui/inputs'
 import { Chip, Stat, Status, type Tone } from '../../ui/labels'
-import { Problem } from '../settings/Machines'
+import { ADD_MACHINE, Problem } from '../settings/Machines'
+import { SERVER_ROLE } from '../TopClusters'
 import { Group, Row } from '../settings/primitives'
 
 const STATUS: Record<ServerStatus | 'checking', { tone: Tone; text: string }> = {
@@ -34,8 +36,6 @@ const STATUS: Record<ServerStatus | 'checking', { tone: Tone; text: string }> = 
   offline: { tone: 'warn', text: '离线' },
   changed: { tone: 'danger', text: '证书变更' },
 }
-
-const ROLE = { owner: '所有者', member: '成员' } as const
 
 /**
  * Whether the server chosen last could not be shown, which marks ✦. Read again whenever the window changes place, so
@@ -59,7 +59,7 @@ export function useServerTrouble(store: Store): boolean {
 
 export function ServersPlace({ store }: { store: Store }) {
   if (backToLocal) return <OnServer store={store} back={backToLocal} />
-  return servers ? <Places manage={servers} /> : null
+  return servers ? <Places store={store} manage={servers} /> : null
 }
 
 /** This machine's own kernel, by one name: the page's sentence above says what working there means. */
@@ -91,7 +91,7 @@ function OnServer({ store, back }: { store: Store; back: () => Promise<void> }) 
           </button>
         </Row>
         {server && (
-          <Row label={server.name} detail={<Chip>{ROLE[server.role]}</Chip>}>
+          <Row label={server.name} detail={<Chip>{SERVER_ROLE[server.role]}</Chip>}>
             <Chip tone="ok">当前</Chip>
           </Row>
         )}
@@ -106,7 +106,7 @@ type Choose = (id: string | null) => void
 /** Where the window is being moved to, server `to` or 本机 (null), whose row says so; none while it stays. */
 type Moving = { to: string | null } | null
 
-function Places({ manage }: { manage: Servers }) {
+function Places({ store, manage }: { store: Store; manage: Servers }) {
   const [state, setState] = useState<ServersState | null>(null)
   const [moving, setMoving] = useState<Moving>(null)
   const refresh = useCallback(() => void manage.list().then(setState, act.failed), [manage])
@@ -147,8 +147,68 @@ function Places({ manage }: { manage: Servers }) {
           />
         ))}
       </Group>
-      <AddServer manage={manage} choose={choose} />
+      <Together store={store} manage={manage} choose={choose} />
     </div>
+  )
+}
+
+/** The command that starts a server from the release's server archive, unpacked as the README says. */
+const SERVE_COMMAND = '~/picreation-server/bin/picreation-server serve --root ~/picreation-data --host 0.0.0.0'
+
+/**
+ * 和同事一起用, both ways in plain words: joining a colleague's server with what its owner sent, or opening one, which
+ * is otherwise only found on a remote machine's card once one works (开放给多人使用).
+ */
+function Together({ store, manage, choose }: { store: Store; manage: Servers; choose: Choose }) {
+  const [way, setWay] = useState('join')
+  return (
+    <Group
+      title="和同事一起用"
+      note={
+        way === 'host'
+          ? '在远程机器或已有的服务器上开一台，再在「成员」中邀请同事。'
+          : '粘贴所有者发来的邀请；已有账号时，也可以填服务器地址和已登录设备上生成的配对码。服务器只监听 127.0.0.1 时改用 SSH。'
+      }
+    >
+      <div className="servers-add">
+        <Choice
+          label="方式"
+          value={way}
+          options={[
+            { value: 'host', label: '开一台服务器' },
+            { value: 'join', label: '加入同事的服务器' },
+          ]}
+          onChange={setWay}
+        />
+        {way === 'host' ? <Host store={store} /> : <AddServer manage={manage} choose={choose} />}
+      </div>
+    </Group>
+  )
+}
+
+/** 开一台服务器: on a remote machine added in 引擎与平台, or by the command on a server the person already has. */
+function Host({ store }: { store: Store }) {
+  const copy = () => void navigator.clipboard.writeText(SERVE_COMMAND).then(() => toast('已复制命令'), act.failed)
+  return (
+    <>
+      <Row label="用远程机器" note="添加一台 SSH 机器，再在它的卡片上选「开放给多人使用」。">
+        <button className="pill" onClick={() => jump(store, { ...placeAt('engine'), setting: ADD_MACHINE })}>
+          添加机器
+        </button>
+      </Row>
+      <Row
+        label="已有服务器"
+        note="解压服务器压缩包后运行，它会启动 PiCreation，同事用邀请加入。"
+        detail={
+          <div className="copyable">
+            <pre className="mcp-config">{SERVE_COMMAND}</pre>
+            <button className="link" onClick={copy}>
+              复制
+            </button>
+          </div>
+        }
+      />
+    </>
   )
 }
 
@@ -197,7 +257,7 @@ function ServerRow({
             <Status tone={tone}>{text}</Status>
             {server.ssh && <Chip icon={<Terminal />}>SSH</Chip>}
             <Chip icon={<Machine size={14} />}>{server.account.name}</Chip>
-            <Chip>{ROLE[server.account.role]}</Chip>
+            <Chip>{SERVER_ROLE[server.account.role]}</Chip>
           </span>
         }
       >
@@ -320,27 +380,22 @@ function Go({ why, busy, onClick, children }: { why: string | undefined; busy: b
   )
 }
 
-/** 连接服务器: by an invite, or a person's own device by a pairing code, over the network or over SSH. */
+/** 加入同事的服务器: by an invite, or a person's own device by a pairing code, over the network or over SSH. */
 function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [via, setVia] = useState('network')
   return (
-    <Group
-      title="连接服务器"
-      note="粘贴所有者发来的邀请；已有账号时，也可以填服务器地址和已登录设备上生成的配对码。服务器只监听 127.0.0.1 时改用 SSH。"
-    >
-      <div className="servers-add">
-        <Choice
-          label="连接方式"
-          value={via}
-          options={[
-            { value: 'network', label: '通过网络' },
-            { value: 'ssh', label: '通过 SSH' },
-          ]}
-          onChange={setVia}
-        />
-        {via === 'ssh' ? <AddSshServer manage={manage} choose={choose} /> : <AddNetworkServer manage={manage} choose={choose} />}
-      </div>
-    </Group>
+    <>
+      <Choice
+        label="连接方式"
+        value={via}
+        options={[
+          { value: 'network', label: '通过网络' },
+          { value: 'ssh', label: '通过 SSH' },
+        ]}
+        onChange={setVia}
+      />
+      {via === 'ssh' ? <AddSshServer manage={manage} choose={choose} /> : <AddNetworkServer manage={manage} choose={choose} />}
+    </>
   )
 }
 

@@ -11,9 +11,14 @@
  * pinned there standing for the certificate's pin. The tunnel is open while the server is the one chosen and shown, or
  * while main asks it something, and closed otherwise.
  */
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { basename, extname, join } from 'node:path'
+import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, join } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
+import { promisify } from 'node:util'
 import { session, type Session } from 'electron'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { MEDIA_ID } from '@picreation/kernel/shared/image'
@@ -23,6 +28,7 @@ import { SHELL_HEADER, type AgentMcp, type AgentTokenInfo } from '@picreation/ke
 import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
 import type { SshServer } from '@picreation/kernel/shared/calls/machines'
 import type { ServerAdded, ServerProblem, ServerStatus, SshLogin } from '../shared/shell'
+import { GESTURE_MS, type Gesture } from './pasteGate'
 import {
   parseInvite,
   pinOf,
@@ -40,6 +46,85 @@ const HELLO_MS = 10_000
 const PICTURE = /^\/p\/[0-9a-f]{16}\/assets\/([^/]+)$/
 /** Where on a server an upload may go: a project's pictures, or its bundles to import. */
 const UPLOAD = /^\/p\/[0-9a-f]{16}\/(assets|projects\/import)$/
+/** A download a project's page readied on a server (`prepareDownload`), with the name it is served under. */
+const DOWNLOAD = /^\/p\/[0-9a-f]{16}\/export\/[0-9a-f-]{36}\/([^/]+)$/
+/**
+ * The names Windows keeps for devices, which no file may have, with an extension or without, and with spaces before
+ * it: the consoles, and the ports numbered 0 to 9 or with a superscript ¹, ² or ³.
+ */
+const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)/i
+/** The types of file an export makes: a picture, a video or a sound alone, a zip of several, and text. */
+const EXPORTED = /\.(png|jpe?g|webp|gif|mp4|webm|wav|mp3|zip|json|txt)$/i
+/**
+ * How long after a click or key press a save may still open the save dialog with it, once: time for a slow server to
+ * ready the download, and no click of long ago opens one later.
+ */
+const DIALOG_MS = 30_000
+
+/**
+ * The name to save download `path` of a server under on this computer: the last part of the name it is served under,
+ * without what some system would refuse (`cleanName`), and never one Windows keeps for a device. Only a type an export
+ * makes is saved, so no page saves a program or a shortcut as such. What is in a zip is not looked at, as a browser
+ * does not look: the mark the file gets (`markDownloaded`) has the system ask before running what comes out of it.
+ */
+function downloadName(path: string): string {
+  const served = DOWNLOAD.exec(path)?.[1]
+  if (served === undefined) throw new Error('expected a download of a project')
+  const name = cleanName(decodeURIComponent(served).split(/[\\/]/).at(-1) ?? '')
+  if (!EXPORTED.test(name)) throw new Error(`不能保存这种文件：${name}`)
+  return RESERVED.test(name) ? `_${name}` : name
+}
+
+/**
+ * Writes `body` to `file` as it arrives, so no download is ever held whole in memory; with `wx`, only where no file is.
+ * A file not written whole is deleted, so no part of a download is left to pass for all of it.
+ */
+async function writeStreamed(file: string, body: ReadableStream<Uint8Array>, flags: 'w' | 'wx'): Promise<void> {
+  const handle = await open(file, flags)
+  try {
+    await pipeline(Readable.fromWeb(body as NodeReadableStream), handle.createWriteStream())
+  } catch (error) {
+    await rm(file, { force: true })
+    throw error
+  }
+}
+
+/** What marking a saved download takes of the system: which one it is, and running a program, as macOS's xattr. */
+export interface DownloadMarks {
+  platform: NodeJS.Platform
+  run(file: string, args: string[]): Promise<unknown>
+}
+
+const THIS_SYSTEM: DownloadMarks = { platform: process.platform, run: promisify(execFile) }
+
+/**
+ * Marks `file`, saved from a server at `origin`, as a browser marks a download from the internet, so the system asks
+ * before running a program that is it or comes out of it, as out of a zip: on Windows with the Zone.Identifier stream
+ * of the Internet zone, as Chromium writes it (components/services/quarantine/quarantine_win.cc); on macOS with the
+ * quarantine attribute, flagged as downloaded, which Chromium leaves to a service Electron does not connect, so a
+ * download of Electron's own would have none. Linux has no such mark.
+ */
+async function markDownloaded(file: string, origin: string, { platform, run }: DownloadMarks): Promise<void> {
+  if (platform === 'win32') await writeFile(`${file}:Zone.Identifier`, `[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=${origin}\r\n`)
+  if (platform !== 'darwin') return
+  // Flags (0x0001 is downloaded, as browsers set it), when in seconds, and by what, each as the attribute keeps it.
+  const now = Math.floor(Date.now() / 1000).toString(16)
+  await run('/usr/bin/xattr', ['-w', 'com.apple.quarantine', `0081;${now};PiCreation;`, file])
+}
+
+/** Writes `body` into `folder` as `name`, or 「名字 (2).png」 and on, never over a file there; answers the file written. */
+async function writeNew(folder: string, name: string, body: ReadableStream<Uint8Array>): Promise<string> {
+  const ext = extname(name)
+  for (let n = 1; ; n++) {
+    const file = join(folder, n === 1 ? name : `${name.slice(0, name.length - ext.length)} (${n})${ext}`)
+    try {
+      await writeStreamed(file, body, 'wx')
+      return file
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
+}
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -98,6 +183,7 @@ export class Servers {
   readonly #temp: string
   readonly #ownProxy: (session: Session) => Promise<void>
   readonly #tunnels: Tunnels
+  readonly #marks: DownloadMarks
   /** How many of main's asks are under way, by server reached over SSH, each keeping its tunnel open. */
   readonly #asking = new Map<string, number>()
   /** The latest watch on a tunnel (`watch`); any before it stops. */
@@ -110,13 +196,21 @@ export class Servers {
 
   /**
    * `ownProxy` takes a session out of the proxy the user set for this machine's kernel: a server is reached the way the
-   * system reaches it, whether or not this machine's kernel runs.
+   * system reaches it, whether or not this machine's kernel runs. `marks` is how downloads saved are marked.
    */
-  constructor(file: string, keychain: Keychain, temp: string, ownProxy: (session: Session) => Promise<void>, tunnels: Tunnels) {
+  constructor(
+    file: string,
+    keychain: Keychain,
+    temp: string,
+    ownProxy: (session: Session) => Promise<void>,
+    tunnels: Tunnels,
+    marks: DownloadMarks = THIS_SYSTEM,
+  ) {
     this.list = new ServerList(file, keychain)
     this.#temp = temp
     this.#ownProxy = ownProxy
     this.#tunnels = tunnels
+    this.#marks = marks
   }
 
   /**
@@ -432,6 +526,68 @@ export class Servers {
     const file = join(folder, `${cleanName(basename(name))}${ext}`)
     await writeFile(file, Buffer.from(await res.arrayBuffer()))
     this.#fetched.set(path, file)
+  }
+
+  /**
+   * Saves download `path` of server `entry` (a project's `<base>export/<id>/<name>`, as `prepareDownload` answers) on
+   * this computer, fetched through the server's session as a picture to drag out is and written as it comes
+   * (`writeStreamed`). Each save uses up a click or key press of the person's in the window, as a paste does: `gesture`
+   * answers the last one nothing used. With `again`, within `GESTURE_MS` of one that presses a button, the download
+   * goes into the folder one was saved into last from that server, under its name there (`downloadName`), never over a
+   * file; else, within `DIALOG_MS` of any, to the file `choose` picks, offered that name in that folder, which becomes
+   * the folder saved into last. Answers the name it went under, null when `choose` picks none, and then fetches nothing.
+   */
+  async saveDownload(
+    entry: ServerEntry,
+    path: string,
+    again: boolean,
+    gesture: () => Gesture | undefined,
+    choose: (name: string, folder: string | undefined) => Promise<string | null>,
+  ): Promise<string | null> {
+    // Judged as fetched: resolved as a URL, `..` and a backslash, which a URL takes for a slash, have gone.
+    const url = new URL(path, entry.url)
+    if (url.origin !== new URL(entry.url).origin || url.search || url.hash) throw new Error('expected a download of a project')
+    const name = downloadName(url.pathname)
+    // Any script on the page can ask, its owner's plugins too: so a file goes into a folder unasked only right after the
+    // person's own click or key press, and the dialog opens no more often than they give one.
+    const given = gesture()
+    if (given === undefined || given.since > DIALOG_MS) throw new Error('请再点一次保存')
+    const fetched = async () => {
+      const res = await this.#fetch(entry, url.pathname)
+      if (!res.ok || !res.body) throw new Error(`服务器出错（状态码 ${res.status}），请稍后再试`)
+      return res.body
+    }
+    const { folder } = entry
+    if (again) {
+      if (folder === undefined) throw new Error('先用「保存…」选一个文件夹')
+      // Only what presses 保存到上次的文件夹 writes unasked, a click or Enter or Space on it, as the app has no shortcut
+      // for it: a key typed anywhere else, and one the server readied too long after, go through the dialog instead.
+      if (given.presses && given.since <= GESTURE_MS) {
+        const written = await writeNew(folder, name, await fetched()).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') throw new Error('上次的文件夹已不在，请用「保存…」另选一个')
+          throw error
+        })
+        await this.#markSaved(entry, written)
+        return basename(written)
+      }
+    }
+    const file = await choose(name, folder)
+    if (file === null) return null
+    await writeStreamed(file, await fetched(), 'w')
+    await this.#markSaved(entry, file)
+    if (dirname(file) !== folder) await this.list.keepFolder(entry.id, dirname(file))
+    return basename(file)
+  }
+
+  /**
+   * Marks `file`, saved from server `entry`, as downloaded (`markDownloaded`). A disk that takes no mark, such as a FAT
+   * drive, keeps the file unmarked, which is logged: Chromium lets a download finish then too, as such a failure does
+   * not pass and no server can bring it about (components/download/internal/common/base_file.cc).
+   */
+  async #markSaved(entry: ServerEntry, file: string): Promise<void> {
+    await markDownloaded(file, new URL(entry.url).origin, this.#marks).catch((error: unknown) =>
+      console.error(`[servers] could not mark ${file} as downloaded: ${message(error)}`),
+    )
   }
 
   /** The file `prefetch` fetched picture `path` to. */

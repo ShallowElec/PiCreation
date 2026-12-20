@@ -55,7 +55,7 @@ vi.mock('@picreation/starry', async (actual) => ({
   },
 }))
 
-it('showing the 模型库’s 发现 keeps it as the tab to open at, saved once', async () => {
+it('showing the 模型库’s 获取模型 keeps it as the tab to open at, saved once', async () => {
   vi.spyOn(api, 'siteRules').mockResolvedValue([])
   const save = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
   const store = new Store(
@@ -79,7 +79,7 @@ it('showing the 模型库’s 发现 keeps it as the tab to open at, saved once'
     </Stage>,
   )
   await page.settle()
-  await page.click('发现')
+  await page.click('获取模型')
   expect(save.mock.calls).toEqual([[expect.objectContaining({ modelsTab: 'sites' })]])
 })
 
@@ -211,6 +211,7 @@ it.each([
       contributions: { entries: [] },
       app: { version: '1.0.0', projects: '/srv/picreation/people/a/projects' },
       project: { dir: '/srv/picreation/people/a/projects/未命名项目' },
+      models: { models: [], folders: [], found: [] },
       preferences: defaultPreferences('1.0.0'),
       settings: defaultSettings([]),
       downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
@@ -348,4 +349,64 @@ it('a plugin’s page opened from 插件, which 引擎与平台’s 安装插件
   const listed = page.said().includes('返回')
   await page.click('返回')
   expect({ opened, listed, place: store.state.place }).toEqual({ opened: 'acme.stamp', listed: true, place: placeAt('engine') })
+})
+
+/**
+ * The owner's 模型库 at its 模型 tab, holding one model, in a window short and wide enough for the tab's toolbar on the
+ * place's heading line when `short`, else a taller one; the keys pressed on the window go to `keys`.
+ */
+async function modelsTab(short: boolean) {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({
+    models: [],
+    total: 1,
+    facets: { kind: {}, base: {}, makes: {}, runsOn: {}, source: {}, state: {}, licence: {}, favourite: {} },
+    disk: { kinds: {}, folders: {} },
+  })
+  vi.spyOn(api, 'projectModels').mockResolvedValue([])
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 300e9, total: 500e9 })
+  const keys = new Set<(e: object) => void>()
+  Object.assign(window, {
+    addEventListener: (type: string, listener: (e: object) => void) => type === 'keydown' && keys.add(listener),
+    removeEventListener: (_: string, listener: (e: object) => void) => keys.delete(listener),
+  })
+  vi.stubGlobal('HTMLElement', class {})
+  const store = ownPage()
+  store.set({ place: { place: 'models', section: 'models' } })
+  const page = mount(null)
+  // As a browser answers the page's media queries in such a window, after the fake DOM's, which match none.
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: short && query.includes('height <= 860px'),
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }))
+  page.show(
+    <Stage store={store} view={new View()}>
+      {null}
+    </Stage>,
+  )
+  await page.settle()
+  const press = (key: object) => page.settle(() => [...keys].forEach((listener) => listener({ target: null, ...key })))
+  return { page, press }
+}
+
+it.each([
+  ['a short window wide enough', true],
+  ['a taller one', false],
+])('the 模型库’s toolbar sits on the place’s heading line, between its tabs and Esc, only in %s', async (_, short) => {
+  const { page } = await modelsTab(short)
+  const said = page.said()
+  expect(said.indexOf('网格') > said.indexOf('下载队列') && said.indexOf('网格') < said.indexOf('回到画布')).toBe(short)
+})
+
+it.each([
+  ['a character', { key: 'f' }, 'models-search'],
+  ['an IME composition', { key: 'Process', isComposing: true }, 'models-search'],
+  ['a shortcut', { key: 'f', ctrlKey: true }, 'models-search folded'],
+  ['a space, which scrolls the place', { key: ' ' }, 'models-search folded'],
+])('only a character typed on the 模型库 opens its folded search: %s', async (_, key, after) => {
+  const { page, press } = await modelsTab(true)
+  const search = () => page.tagged('span').find((s) => s.class?.startsWith('models-search'))
+  const before = { ...search() }
+  await press(key)
+  expect([before.class, before['data-tip'], search()?.class]).toEqual(['models-search folded', '搜索模型', after])
 })

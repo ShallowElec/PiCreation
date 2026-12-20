@@ -179,25 +179,25 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     serverNeeds: 'own',
   },
   {
+    id: 'sites',
+    group: '生成',
+    name: '获取模型',
+    intro: '下载引擎推荐的模型，或在模型网站找模型、粘贴页面地址下载。',
+    Component: SitesSection,
+    needs: 'admin',
+    // A member finds a model there and asks the server's owner for its download (`downloadModel`).
+    serverNeeds: 'own',
+  },
+  {
     id: 'downloads',
     group: '生成',
-    name: '下载',
+    name: '下载队列',
     intro: '模型与引擎的下载任务。',
     Component: DownloadList,
     count: openDownloads,
     countTone: 'accent',
     needs: 'admin',
     server: true,
-  },
-  {
-    id: 'sites',
-    group: '生成',
-    name: '发现',
-    intro: '在模型网站找模型、粘贴页面地址下载，或填写访问令牌。',
-    Component: SitesSection,
-    needs: 'admin',
-    // A member finds a model there and asks the server's owner for its download (`downloadModel`).
-    serverNeeds: 'own',
   },
   {
     id: 'plugins',
@@ -310,16 +310,16 @@ const NAMED = (Object.entries(PLACE_NAMES) as [Away, string][]).filter(([place])
 const SEP = ' › '
 
 /**
- * Where a message names a place or a section in it, as 「模型库」, 「模型库 › 下载」 or 「设置 › 网络」, with what is
+ * Where a message names a place or a section in it, as 「模型库」, 「模型库 › 下载队列」 or 「设置 › 网络」, with what is
  * between the brackets captured.
  */
 const PATH = new RegExp(`「((?:${NAMED.map(([, name]) => name).join('|')})(?:${SEP}[^」]+)?)」`)
 
 /**
- * Sections whose settings moved into the 引擎与平台 place, which messages written before, a plugin's too, still name.
- * They open the place and are shown under its name.
+ * Sections whose settings moved into the 引擎与平台 place, or that were renamed, which messages written before, a
+ * plugin's too, still name. They open where the section is now and are shown under its name.
  */
-const MOVED: Record<string, string> = { 引擎: 'engine', 运行环境: 'engine' }
+const MOVED: Record<string, string> = { 引擎: 'engine', 运行环境: 'engine', 下载: 'downloads', 发现: 'sites' }
 
 /**
  * The section a path between the brackets names: the one of the name after the place's, wherever it is now, or the

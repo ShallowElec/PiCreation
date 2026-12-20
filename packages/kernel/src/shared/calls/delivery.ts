@@ -9,6 +9,11 @@ export const deliveryCalls = {
   /** Saves a contact sheet into `folder`. */
   saveSheet: call('own', sheetSchema, absolutePath('保存位置')).returns<ExportResult>(),
   /**
+   * Saves the recipe file of the pictures among the ids that have a recipe into `folder`, never over a file there, as
+   * 导出参数 saves it in the desktop app's own window: a download there would show a browser's save dialog and address.
+   */
+  saveRecipes: call('own', nodeIds, absolutePath('保存位置')).returns<ExportResult>(),
+  /**
    * Readies a download: an export as one zip, an export of one picture as its own file, or a contact sheet. Returns its
    * address on this kernel, which serves it, made as it is sent, for 10 minutes.
    */

@@ -137,13 +137,15 @@ export function ActionRow({ action: a, close, anchor }: { action: CardAction; cl
  * plugins' `node.bar`; a text has only what ⋯ holds, as `verbs` are a picture's.
  */
 export function CardTools({ store, id, verbs }: { store: Store; id: string; verbs: PictureVerbs }) {
-  // The actions read the card, the page's token and where its model runs when listed; these draw them again as any changes.
+  // The actions read the card, the page's token, where its model runs and the folder saved to last when listed; these
+  // draw them again as any changes.
   const node = useStore(store, (s) => s.doc.nodes[id])
   useStore(store, (s) => holds(s, 'edit'))
   useStore(store, (s) => holds(s, 'run'))
   useStore(store, (s) => holds(s, 'own'))
   useStore(store, (s) => s.backend)
   useStore(store, (s) => s.envs)
+  useStore(store, (s) => s.preferences.exportFolder)
   const key = useKeyOf(store)
   if (!node) return null
   const actions = cardActions(store, [id], verbs, key)

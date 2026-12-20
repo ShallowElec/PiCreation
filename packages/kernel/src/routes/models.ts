@@ -6,6 +6,7 @@ import { jailed } from '../jail'
 import { libraryModels, queryModels } from '../modelQuery'
 import type { KernelParts } from '../parts'
 import type { modelsCalls } from '../shared/calls/models'
+import { entryFor, type ChoiceKind } from '../shared/models'
 import { KernelError, type Handlers } from '../shared/rpc'
 import { systemFolders } from '../toolFolders'
 
@@ -22,6 +23,9 @@ const configFolders = (home: string): string[] =>
     process.env['ProgramData'],
     ...(process.platform === 'darwin' ? [join(home, 'Library')] : []),
   ].filter((p): p is string => p !== undefined && p !== '')
+
+/** What the 模型库 calls a file it has not hashed (yet), before the file's path. */
+const PATH_ID = 'path:'
 
 /** A path, its real one when that differs; undefined when it does not exist. */
 function forms(path: string): string[] | undefined {
@@ -82,6 +86,8 @@ export function modelsRoutes({
   envs,
   dataDir,
   persons,
+  projects,
+  current,
 }: KernelParts): Handlers<typeof modelsCalls> {
   const listed = () =>
     libraryModels({
@@ -108,6 +114,16 @@ export function modelsRoutes({
     queryModels: (query, ctx) => {
       const account = accountOf(ctx.principal)
       return queryModels(models(account), query, library.state().folders, backends.info(account), envs.list())
+    },
+    projectModels: (ctx) => {
+      // Named as the 模型库 lists them, so a project counts as using a model it names by an id the model went by before:
+      // a backend's own or former one, or the path of a file hashed since, which no backend may list now.
+      const entries = library.state().models
+      const listedAs = (kind: ChoiceKind, id: string) => {
+        const now = backends.current(kind, id) ?? id
+        return now.startsWith(PATH_ID) ? (entryFor(entries, now.slice(PATH_ID.length))?.id ?? now) : now
+      }
+      return projects.models(accountOf(ctx.principal), current().bus.document, listedAs)
     },
     importModels: async (paths, ctx) => library.import(await Promise.all(paths.map((path) => jailed(ctx.principal, path)))),
     forgetModels: (path) => library.forget(path),

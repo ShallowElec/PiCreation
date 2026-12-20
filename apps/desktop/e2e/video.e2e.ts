@@ -68,7 +68,7 @@ test('makes a short video from a picture connected as its first frame, plays and
 
     await window.keyboard.press('Control+e')
     const card = window.getByRole('dialog', { name: '导出图片' })
-    await card.getByRole('button', { name: '导出到文件夹…' }).click()
+    await card.getByRole('button', { name: '保存…' }).click()
     await expect(card.getByRole('status')).toContainText('已保存 1 个文件')
     expect(readdirSync(folder)).toEqual(['海浪.mp4'])
     // Copied as it is: the asset's name is the hash of its bytes.

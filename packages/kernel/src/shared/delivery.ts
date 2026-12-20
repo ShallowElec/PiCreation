@@ -46,9 +46,13 @@ export const day = (date: Date): string => `${date.getFullYear()}-${pad2(date.ge
 // eslint-disable-next-line no-control-regex -- control characters are among what it removes
 const UNSAFE = /[\u0000-\u001f<>:"/\\|?*]/g
 
-/** `text` as a file name, without what some system would refuse. */
+/**
+ * `text` as a file name, without what some system would refuse, and without the invisible characters that format text
+ * (`\p{Cf}`), which could turn its end around to show another type than it has: 灯塔\u202Egnp.zip shows as 灯塔piz.png.
+ */
 export const cleanName = (text: string): string =>
   text
+    .replace(/\p{Cf}/gu, '')
     .replace(UNSAFE, '_')
     .replace(/^[\s.]+|[\s.]+$/g, '')
     .slice(0, 120) || '未命名'

@@ -1,42 +1,105 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import type * as FsPromises from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import type { NodeRecord } from '@picreation/core'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FORMAT } from './formats'
 import { OWNER } from './auth'
 import { PrefsPersons } from './person'
 import { PrefsStore } from './prefs'
-import { Projects } from './projects'
-import { IMAGE } from './shared/image'
+import { lockProject } from './lock'
+import { MOVING_NOW, Projects } from './projects'
+import { defaultRecipe, IMAGE } from './shared/image'
 import { Workspace } from './workspace'
+
+// Lets a test put a folder on another disk, which rename cannot move a folder onto or off, have copying there end
+// with something more once the copy is written, have removing a folder fail as Windows fails it while another
+// program holds it, and have it never end, as when the app stops while it removes it.
+const disk = vi.hoisted(() => ({
+  other: undefined as string | undefined,
+  afterCopy: undefined as (() => Promise<void>) | undefined,
+  busy: undefined as ((path: string) => boolean) | undefined,
+  renameFails: undefined as ((from: string, to: string) => boolean) | undefined,
+  removeFails: undefined as ((path: string) => boolean) | undefined,
+  asideFails: undefined as ((from: string, to: string) => boolean) | undefined,
+  stops: undefined as ((path: string) => boolean) | undefined,
+}))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>()
+  const onOther = (path: Parameters<typeof actual.rename>[0]) =>
+    disk.other !== undefined && (String(path) === disk.other || String(path).startsWith(disk.other + sep))
+  return {
+    ...actual,
+    rename: (from: Parameters<typeof actual.rename>[0], to: Parameters<typeof actual.rename>[1]) =>
+      disk.renameFails?.(String(from), String(to)) || disk.asideFails?.(String(from), String(to))
+        ? Promise.reject(Object.assign(new Error(`EPERM: operation not permitted, rename '${String(from)}'`), { code: 'EPERM' }))
+        : onOther(from) === onOther(to)
+          ? actual.rename(from, to)
+          : Promise.reject(Object.assign(new Error(`EXDEV: cross-device link not permitted, rename '${String(from)}'`), { code: 'EXDEV' })),
+    cp: async (...args: Parameters<typeof actual.cp>) => {
+      await actual.cp(...args)
+      await disk.afterCopy?.()
+    },
+    rm: (...args: Parameters<typeof actual.rm>) =>
+      disk.stops?.(String(args[0]))
+        ? new Promise<void>(() => undefined)
+        : disk.removeFails?.(String(args[0])) || disk.busy?.(String(args[0]))
+          ? Promise.reject(Object.assign(new Error(`EBUSY: resource busy or locked, rm '${String(args[0])}'`), { code: 'EBUSY' }))
+          : actual.rm(...args),
+  }
+})
 
 let root = ''
 let folder = ''
 let open: string | null = null
+let workspace: Workspace
+let persons: PrefsPersons
 let library: Projects
 let warn: (message: string) => void
+let moved: (from: string, to: string) => Promise<void>
+/** Each move the library told of, from where to where. */
+let heard: [string, string][] = []
 
-beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'picreation-projects-'))
-  folder = join(root, 'projects')
-  open = null
-  warn = (message) => {
-    throw new Error(message)
-  }
-  const workspace = new Workspace(folder, join(root, 'prefs.json'))
-  const prefs = new PrefsStore(workspace)
-  await prefs.load()
-  library = new Projects({
+function newLibrary(moveJournal?: string): Projects {
+  return new Projects({
     workspace,
-    persons: new PrefsPersons(prefs),
+    ...(moveJournal ? { moveJournal } : {}),
+    persons,
     open: () => open,
     close: () => {
       open = null
       return Promise.resolve()
     },
+    moved,
     warn: (message) => warn(message),
   })
+}
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'picreation-projects-'))
+  folder = join(root, 'projects')
+  open = null
+  heard = []
+  disk.other = undefined
+  disk.afterCopy = undefined
+  disk.busy = undefined
+  disk.renameFails = undefined
+  disk.removeFails = undefined
+  disk.asideFails = undefined
+  disk.stops = undefined
+  moved = (from, to) => {
+    heard.push([from, to])
+    return Promise.resolve()
+  }
+  warn = (message) => {
+    throw new Error(message)
+  }
+  workspace = new Workspace(folder, join(root, 'prefs.json'))
+  const prefs = new PrefsStore(workspace)
+  await prefs.load()
+  persons = new PrefsPersons(prefs)
+  library = newLibrary()
 })
 
 /** A folder without permissions only keeps out a process that is not root, on a system with POSIX permissions. */
@@ -62,6 +125,12 @@ async function project(dir: string, name = 'P', nodes: NodeRecord[] = []): Promi
   return dir
 }
 
+/** A cross-volume move holder the app created before it stopped. */
+async function moving(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, '.picreation-moving'), 'PiCreation project move\n')
+}
+
 it('lists projects in the folder and recents outside it, which it marks as elsewhere', async () => {
   const a = await project(join(folder, 'A'))
   const b = await project(join(folder, 'B'))
@@ -76,6 +145,14 @@ it('lists projects in the folder and recents outside it, which it marks as elsew
     [a, 1, true, undefined],
     [b, undefined, false, undefined],
   ])
+})
+
+it('lists the folders holding a project in a folder, and none in one that is gone', async () => {
+  const before = join(root, 'before')
+  const a = await project(join(before, 'A'))
+  await mkdir(join(before, 'not a project'))
+  await project(join(before, '.moving-abcdef'))
+  expect([await library.projectsIn(before), await library.projectsIn(join(root, 'gone'))]).toEqual([[a], []])
 })
 
 it('marks a recent whose folder is gone as missing', async () => {
@@ -164,6 +241,17 @@ it('refuses to trash the open project', async () => {
   expect(await readdir(open)).toContain('project.json')
 })
 
+it('refuses to trash a project while it is copied to another disk, saying it moves', async () => {
+  disk.other = join(root, 'other disk')
+  const a = await project(join(folder, 'A'), 'A')
+  let said: unknown
+  disk.afterCopy = async () => {
+    said = await library.trash(a, OWNER).catch((error: unknown) => (error as Error).message)
+  }
+  await library.relocate([a], join(root, 'other disk'), OWNER)
+  expect(said).toBe(MOVING_NOW)
+})
+
 it.each([
   ['a project outside the projects folder', () => join(root, 'elsewhere', 'C')],
   ['the trash', () => join(folder, '.trash')],
@@ -195,6 +283,313 @@ it('puts a restored project back where it was among the recent ones', async () =
     [a, 0],
     [b, 1],
   ])
+})
+
+const NO_BACKEND = { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] }
+
+/** A picture made with `model` and the LoRA `lora`. */
+const madeWith = (n: number, model: string, lora: string): NodeRecord => {
+  const recipe = {
+    ...defaultRecipe({ model, tier: 'high', width: 512, height: 512, count: 1 }, NO_BACKEND),
+    loras: [{ id: lora, strength: 1 }],
+  }
+  return { ...picture(n, 256), params: { ...picture(n, 256).params, recipe } }
+}
+
+it('lists each project with the models and LoRAs its recipes name, the open one as it stands rather than as saved', async () => {
+  await project(join(folder, 'A'), '海报', [madeWith(1, 'sha256:aa', 'path:/loras/ink.safetensors')])
+  open = await project(join(folder, 'B'), '封面', [madeWith(2, 'sha256:aa', 'sha256:bb')])
+  const live = { nodes: { p3: madeWith(3, 'sha256:cc', 'sha256:dd') }, edges: {} }
+  const named = await library.models(OWNER, live, () => undefined)
+  expect(named.sort((x, y) => x.name.localeCompare(y.name))).toEqual([
+    { name: '封面', refs: ['sha256:cc', 'sha256:dd'] },
+    { name: '海报', refs: ['sha256:aa', 'path:/loras/ink.safetensors'] },
+  ])
+})
+
+it('moves projects into another folder, under a free name where theirs is taken, and the recent ones follow them', async () => {
+  const a = await project(join(folder, 'A'), 'A')
+  const b = await project(join(folder, 'B'), 'B')
+  const into = join(root, 'bigger')
+  await project(join(into, 'B'), 'Other B')
+  await library.opened(a, OWNER)
+  const moved = await library.relocate([a, b], into, OWNER)
+  expect(moved).toEqual([
+    { from: a, to: join(into, 'A') },
+    { from: b, to: join(into, 'B 2') },
+  ])
+  expect([await readdir(folder), (await library.list(OWNER)).map((p) => p.dir)]).toEqual([[], [join(into, 'A')]])
+})
+
+it('clears its local rename record after a same-volume move completes', async () => {
+  const journal = join(root, 'data', 'local-project-moves')
+  const a = await project(join(folder, 'A'), 'A')
+  library = newLibrary(journal)
+  await library.relocate([a], join(root, 'bigger'), OWNER)
+  expect(await readdir(journal)).toEqual([])
+})
+
+it('leaves an uncleared record without stopping recovery when its rename never happened', async () => {
+  const journal = join(root, 'data', 'local-project-moves')
+  const a = await project(join(folder, 'A'), 'A')
+  const to = join(root, 'bigger', 'A')
+  disk.renameFails = (from, destination) => from === a && destination === to
+  library = newLibrary(journal)
+  await expect(library.relocate([a], dirname(to), OWNER)).rejects.toThrow('EPERM')
+  disk.renameFails = undefined
+  disk.removeFails = (path) => dirname(path) === journal
+  const warnings: string[] = []
+  warn = (message) => void warnings.push(message)
+  await library.recoverRelocations()
+  expect([await readdir(journal), warnings]).toEqual([[expect.stringMatching(/\.json$/)], [expect.stringContaining('could not recover')]])
+})
+
+it('replays a renamed project’s outside state once after a restart', async () => {
+  const journal = join(root, 'data', 'local-project-moves')
+  const a = await project(join(folder, 'A'), 'A')
+  const to = join(root, 'bigger', 'A')
+  await library.opened(a, OWNER)
+  moved = () => Promise.reject(new Error('the app stopped'))
+  library = newLibrary(journal)
+  await expect(library.relocate([a], dirname(to), OWNER)).rejects.toThrow('the app stopped')
+  moved = (from, destination) => {
+    heard.push([from, destination])
+    return Promise.resolve()
+  }
+  library = newLibrary(journal)
+  await library.recoverRelocations()
+  await library.recoverRelocations()
+  expect([persons.get(OWNER).lastProject, persons.get(OWNER).recentProjects, heard, await readdir(journal)]).toEqual([
+    to,
+    [to],
+    [[a, to]],
+    [],
+  ])
+})
+
+it('leaves a rename record alone when another project replaced its destination', async () => {
+  const journal = join(root, 'data', 'local-project-moves')
+  const a = await project(join(folder, 'A'), 'A')
+  const to = join(root, 'bigger', 'A')
+  await library.opened(a, OWNER)
+  moved = () => Promise.reject(new Error('the app stopped'))
+  library = newLibrary(journal)
+  await expect(library.relocate([a], dirname(to), OWNER)).rejects.toThrow('the app stopped')
+  await rm(to, { recursive: true })
+  await project(to, 'Replacement')
+  const warnings: string[] = []
+  warn = (message) => void warnings.push(message)
+  library = newLibrary(journal)
+  await library.recoverRelocations()
+  expect([persons.get(OWNER).lastProject, heard, await readdir(journal), warnings]).toEqual([
+    a,
+    [],
+    [expect.stringMatching(/\.json$/)],
+    [expect.stringContaining('not the moved project')],
+  ])
+})
+
+/** What another computer sharing the projects folder writes in a project it has open. */
+const ELSEWHERE_LOCK = '4242\nanother-machine\n0\n工作室\n'
+
+it.each([
+  ['the open one', async () => (open = await project(join(folder, 'A')))],
+  ['one no longer there', () => Promise.resolve(join(folder, 'Gone'))],
+  [
+    'one another computer has open',
+    async () => {
+      const a = await project(join(folder, 'A'))
+      await writeFile(join(a, '.lock'), ELSEWHERE_LOCK)
+      return a
+    },
+  ],
+])('moves the other projects into another folder and leaves %s out', async (_, made) => {
+  const left = await made()
+  const b = await project(join(folder, 'B'))
+  expect(await library.relocate([left, b], join(root, 'bigger'), OWNER)).toEqual([{ from: b, to: join(root, 'bigger', 'B') }])
+})
+
+it('moves a project in under a free name where only a letter’s case tells its name from a folder there', async () => {
+  const into = join(root, 'bigger')
+  await mkdir(join(into, 'poster'), { recursive: true })
+  const a = await project(join(folder, 'Poster'))
+  expect(await library.relocate([a], into, OWNER)).toEqual([{ from: a, to: join(into, 'Poster 2') }])
+})
+
+/** Every file and folder in `dir`, by its path there, in order. */
+const contents = async (dir: string) => (await readdir(dir, { recursive: true })).sort()
+
+it('moves a project within a disk without the lock it takes to move it, which would tell another computer it is open', async () => {
+  const into = join(root, 'bigger')
+  const a = await project(join(folder, 'A'), 'A')
+  await library.relocate([a], into, OWNER)
+  expect(await contents(join(into, 'A'))).toEqual(['assets', 'project.json'])
+})
+
+it('moves a project to another disk by copying it, leaving it only at its new place, with its files and their times', async () => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  const a = await project(join(folder, 'A'), 'A')
+  await writeFile(join(a, 'assets', asset(1)), 'picture')
+  await utimes(join(a, 'assets', asset(1)), 1_000_000, 1_000_000)
+  expect(await library.relocate([a], into, OWNER)).toEqual([{ from: a, to: join(into, 'A') }])
+  const file = join(into, 'A', 'assets', asset(1))
+  expect([await readdir(folder), await contents(into), await readFile(file, 'utf8'), (await stat(file)).mtimeMs]).toEqual([
+    [],
+    ['A', join('A', 'assets'), join('A', 'assets', asset(1)), join('A', 'project.json')],
+    'picture',
+    1_000_000_000,
+  ])
+})
+
+it('lists no project in the projects folder a project is copied into from another disk until the copy is whole', async () => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  workspace.projects = into
+  const a = await project(join(folder, 'A'), 'A')
+  let listed: string[] | undefined
+  disk.afterCopy = async () => {
+    listed = (await library.list(OWNER)).map((p) => p.dir)
+  }
+  await library.relocate([a], into, OWNER)
+  expect(listed).toEqual([])
+})
+
+it.each([
+  ['copying it there fails', [], () => Promise.reject(Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }))],
+  [
+    'a folder takes its name there meanwhile',
+    ['A', join('A', 'mine.txt')],
+    async () => {
+      await mkdir(join(root, 'other disk', 'A'))
+      await writeFile(join(root, 'other disk', 'A', 'mine.txt'), 'mine')
+    },
+  ],
+])('leaves a project whole where it was, and the other disk as it was, when moving it to another disk %s', async (_, there, meanwhile) => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  disk.afterCopy = meanwhile
+  const a = await project(join(folder, 'A'), 'A')
+  await writeFile(join(a, 'assets', asset(1)), 'picture')
+  await expect(library.relocate([a], into, OWNER)).rejects.toThrow()
+  expect([await contents(a), await readFile(join(a, 'assets', asset(1)), 'utf8'), await contents(into)]).toEqual([
+    ['assets', join('assets', asset(1)), 'project.json'],
+    'picture',
+    there,
+  ])
+})
+
+it('counts a project copied whole to another disk as moved though the emptied folder it was copied in will not go', async () => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  disk.busy = (path) => dirname(path) === into && basename(path).startsWith('.picreation-moving-')
+  const warned: string[] = []
+  warn = (message) => void warned.push(message)
+  const a = await project(join(folder, 'A'), 'A')
+  expect(await library.relocate([a], into, OWNER)).toEqual([{ from: a, to: join(into, 'A') }])
+  expect([heard, await readdir(folder), await contents(join(into, 'A')), warned.length]).toEqual([
+    [[a, join(into, 'A')]],
+    [],
+    ['assets', 'project.json'],
+    1,
+  ])
+})
+
+it('has the projects opened last lead to a project copied to another disk, and nothing where it was, before deleting the folder it came from', async () => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  const a = await project(join(folder, 'A'), 'A')
+  await library.opened(a, OWNER)
+  const deleting = Promise.withResolvers<void>()
+  // The app stops as it deletes the folder the project came from.
+  disk.stops = (path) => {
+    if (dirname(path) !== folder) return false
+    deleting.resolve()
+    return true
+  }
+  void library.relocate([a], into, OWNER)
+  await deleting.promise
+  const there = await stat(a).then(
+    () => true,
+    () => false,
+  )
+  expect([persons.get(OWNER).lastProject, (await library.list(OWNER)).map((p) => p.dir), there]).toEqual([
+    join(into, 'A'),
+    [join(into, 'A')],
+    false,
+  ])
+})
+
+it('keeps the source whole when it cannot set it aside after copying across disks', async () => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  const a = await project(join(folder, 'A'), 'A')
+  await writeFile(join(a, 'assets', asset(1)), 'picture')
+  disk.asideFails = (from, to) => from === a && dirname(dirname(to)) === folder && basename(dirname(to)).startsWith('.picreation-moving-')
+  await expect(library.relocate([a], into, OWNER)).rejects.toThrow('EPERM')
+  expect([await contents(a), await readFile(join(a, 'assets', asset(1)), 'utf8'), await contents(join(into, 'A'))]).toEqual([
+    ['assets', join('assets', asset(1)), 'project.json'],
+    'picture',
+    ['assets', join('assets', asset(1)), 'project.json'],
+  ])
+})
+
+it('removes at start only old move holders it owns, in the projects folder and the one before it', async () => {
+  const before = join(root, 'before')
+  await persons.patch(OWNER, { preferences: { formerProjects: before } })
+  const weekAgo = (Date.now() - 7 * 24 * 60 * 60 * 1000 - 60_000) / 1000
+  for (const left of [
+    join(folder, '.picreation-moving-a1b2c3d4-e5f6-4a7b-8c9d-a1b2c3d4e5f6'),
+    join(before, '.picreation-moving-0b1c2d3e-4f50-4617-8899-aabbccddeeff'),
+  ]) {
+    await moving(left)
+    await project(join(left, 'A'))
+    await utimes(left, weekAgo, weekAgo)
+  }
+  const unmarked = join(folder, '.picreation-moving-d4e5f6a7-b8c9-4d0e-8f1a-b2c3d4e5f6a7')
+  const backup = join(folder, '.moving-backup')
+  const fresh = join(folder, '.picreation-moving-e5f6a7b8-c9d0-4e1f-8a2b-c3d4e5f6a7b8')
+  await mkdir(join(unmarked, 'B'), { recursive: true })
+  await mkdir(join(backup, 'B'), { recursive: true })
+  await moving(fresh)
+  await mkdir(join(fresh, 'B'))
+  await utimes(unmarked, weekAgo, weekAgo)
+  await utimes(backup, weekAgo, weekAgo)
+  await project(join(folder, 'C'))
+  await library.sweep()
+  expect([(await readdir(folder)).sort(), await readdir(before)]).toEqual([
+    [
+      '.moving-backup',
+      '.picreation-moving-d4e5f6a7-b8c9-4d0e-8f1a-b2c3d4e5f6a7',
+      '.picreation-moving-e5f6a7b8-c9d0-4e1f-8a2b-c3d4e5f6a7b8',
+      'C',
+    ],
+    [],
+  ])
+})
+
+it('refuses to open a project, here or in another kernel, while it is copied to another disk, which deletes the folder it is in once whole', async () => {
+  const into = join(root, 'other disk')
+  disk.other = into
+  const a = await project(join(folder, 'A'), 'A')
+  const tried = (opening: () => unknown) =>
+    Promise.resolve()
+      .then(opening)
+      .then(
+        () => '打开了',
+        (error: unknown) => (error as Error).message,
+      )
+  let said: string[] = []
+  disk.afterCopy = async () => {
+    said = [
+      await tried(() => library.refuseMoving(a)),
+      await tried(() => library.other(a, '1.2.3')),
+      // As another kernel opens it, which another computer's is refused at the same lock.
+      await tried(() => lockProject(a)),
+    ]
+  }
+  await library.relocate([a], into, OWNER)
+  expect(said).toEqual([MOVING_NOW, MOVING_NOW, '另一个 PiCreation 正在使用这个项目'])
 })
 
 it('counts the videos among a project’s pictures, which the library counts apart', async () => {

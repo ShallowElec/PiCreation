@@ -41,6 +41,8 @@ export const preferencesSchema = z.object({
   modelsTab: z.string().min(1),
   recentAdds: z.array(z.string().min(1)),
   advanced: z.boolean(),
+  exportFolder: z.string(),
+  formerProjects: z.string(),
 })
 
 /**
@@ -86,6 +88,8 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     modelsTab: 'models',
     recentAdds: [],
     advanced: false,
+    exportFolder: '',
+    formerProjects: '',
   }
 }
 
