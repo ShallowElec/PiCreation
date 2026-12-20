@@ -194,10 +194,11 @@ export async function run(store: Store, ids: string[]): Promise<void> {
 
 /**
  * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given; it shows in the runs
- * like making a picture.
+ * like making a picture. `free`, as an instant run sends it, has the kernel run them only while they spend nothing.
  */
-export async function runSteps(id: string, until?: string): Promise<void> {
-  await (until === undefined ? api.runSteps(id) : api.runSteps(id, until)).catch(failed)
+export async function runSteps(id: string, until?: string, options?: { free: true }): Promise<void> {
+  const sent = until === undefined ? api.runSteps(id) : options ? api.runSteps(id, until, options) : api.runSteps(id, until)
+  await sent.catch(failed)
 }
 
 /**

@@ -437,8 +437,14 @@ async function liveRuns(
   return run.mock.calls
 }
 
-it.each<[string, StepCheck, StepCheck | null, boolean, string[][], boolean?]>([
-  ['runs by itself once set anew, as it costs nothing and needs no engine', FREE, FREE, false, [['p', 'a']]],
+it.each<[string, StepCheck, StepCheck | null, boolean, unknown[][], boolean?]>([
+  [
+    'runs by itself once set anew, as a run the kernel holds to spending nothing, as it costs nothing and needs no engine',
+    FREE,
+    FREE,
+    false,
+    [['p', 'a', { free: true }]],
+  ],
   ['runs not as it is chosen, as a step just added changes nothing yet', FREE, null, false, []],
   ['waits for its run button when it needs an engine', ENGINE, ENGINE, false, []],
   ['set so it needs an engine runs not on the check of how it was set before', FREE, ENGINE, false, []],
@@ -449,9 +455,14 @@ it.each<[string, StepCheck, StepCheck | null, boolean, string[][], boolean?]>([
 })
 
 it.each([
-  ['of at most 16 MP from a smaller picture runs by itself', 4, 4096, [['p', 'a']]],
+  ['of at most 16 MP from a smaller picture runs by itself', 4, 4096, [['p', 'a', { free: true }]]],
   ['past 16 MP from a smaller picture waits for its run button, as a resize to 64 MP takes long', 4, 8192, []],
-  ['past 16 MP from a larger picture runs by itself, as a crop of a large picture takes a moment', 8192, 6000, [['p', 'a']]],
+  [
+    'past 16 MP from a larger picture runs by itself, as a crop of a large picture takes a moment',
+    8192,
+    6000,
+    [['p', 'a', { free: true }]],
+  ],
 ])('a step not yet run set to make a picture %s', async (_, from, side, runs) => {
   const picture = { results: [{ asset: `${'a'.repeat(64)}.png`, width: from, height: from }] }
   expect(await liveRuns(FREE, { ...FREE, output: { width: side, height: side } }, false, picture)).toEqual(runs)

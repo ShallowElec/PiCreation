@@ -1752,6 +1752,30 @@ describe('Session', () => {
       expect(Object.keys(image()?.outputs ?? {})).toEqual(['a', 'b'])
     })
 
+    /** Edit steps whose every check has an engine of this machine run it, for nothing. */
+    const onEngine: SessionBackends = {
+      ...backends,
+      steps: {
+        ...stepsOf(),
+        check: async (job) => (await stepsOf().check(job)).map((c) => ({ ...c, runs: [{ model: 'm', backend: 'b' }] })),
+      },
+    }
+
+    it.each<[string, string, SessionBackends, string[]]>([
+      ['runs a step that calls no engine and costs nothing', FREE, backends, ['a']],
+      ['runs no step that costs something, and spends nothing', PAID, backends, []],
+      ['runs no step that calls an engine, though it costs nothing', FREE, onEngine, []],
+    ])('a free run of edit steps, as an instant one is, %s', async (_, kind, using, made) => {
+      const { session, id, idle, image } = await edited([step('a', kind)], {}, using)
+      session.runSteps(id, undefined, [], 'a', true)
+      await idle()
+      expect({ made: Object.keys(image()?.outputs ?? {}), failed: session.runs.states(), spent: session.ledger.total() }).toEqual({
+        made,
+        failed: [],
+        spent: [],
+      })
+    })
+
     it('records on each output when it was stored', async () => {
       const { run, image } = await edited([step('a')])
       vi.useFakeTimers({ toFake: ['Date'] })

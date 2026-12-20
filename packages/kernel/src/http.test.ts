@@ -302,6 +302,7 @@ describe('the HTTP layer', () => {
     ['a model card with a field it does not have', 'setModelCard', ['m1', { colour: 'red' }], '[1]'],
     ['a malformed recipe', 'check', ['n1', { width: 'big' }], '[1]'],
     ['an undo naming a step by something other than a revision', 'undo', [0, { step: 'last' }], '[1].step'],
+    ['a run of edit steps marked free by something other than true', 'runSteps', ['n1', 's', { free: 'yes' }], '[2].free'],
   ])('refuses %s as invalid, naming the argument', async (_, name, args, at) => {
     const { status, body } = await call(name, ...args)
     expect(status).toBe(400)

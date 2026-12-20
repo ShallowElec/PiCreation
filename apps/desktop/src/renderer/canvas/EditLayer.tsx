@@ -854,7 +854,8 @@ function useLiveStep(
     if (seen.current?.step !== link.step.id) seen.current = { step: link.step.id, key }
     else if (live && seen.current.key !== key) {
       seen.current = { step: link.step.id, key }
-      void act.runSteps(id, link.step.id)
+      // The kernel, not this page, holds it to spending nothing.
+      void act.runSteps(id, link.step.id, { free: true })
     }
   }, [id, live, key, link])
 }

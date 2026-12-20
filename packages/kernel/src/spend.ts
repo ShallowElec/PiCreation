@@ -55,6 +55,11 @@ export interface SpendRequest extends Spender {
   grant?: string
   /** For a run of edit steps: the step it runs up to, of the ones out of date; all of them when absent. */
   until?: string
+  /**
+   * For a run of edit steps, as an instant one is: it spends nothing, which the run makes sure of by running none of
+   * its steps once one calls an engine or costs anything (`Spending.runSteps`); so it is not weighed, and nobody is asked.
+   */
+  free?: true
 }
 
 /**
@@ -116,9 +121,9 @@ export interface Spending {
   generate(nodes: string[], origin: RunOrigin, weighed: Map<string, Cost[]>, jobs: Map<string, Job | string>): void
   /**
    * Runs `node`'s edit steps for `origin`, up to step `until` when given; `weighed` is what the gate weighed them at,
-   * which their engine calls use up.
+   * which their engine calls use up. A `free` run runs none of them once one calls an engine or costs anything.
    */
-  runSteps(node: string, origin: RunOrigin, weighed: Cost[], until?: string): void
+  runSteps(node: string, origin: RunOrigin, weighed: Cost[], until?: string, free?: boolean): void
 }
 
 export interface SpendOptions {
@@ -266,7 +271,7 @@ export class SpendGate {
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'steps')
-        for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [], request.until)
+        for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [], request.until, request.free)
       else session.generate(request.nodes, origin, each, jobs)
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
@@ -366,6 +371,8 @@ export class SpendGate {
   }
 
   async #weigh(session: Spending, request: SpendRequest | OutsideSpend, allowance?: Allowance): Promise<Weighed> {
+    // A free run spends nothing, as the run itself makes sure (`Spending.runSteps`), so there is nothing to weigh.
+    if (request.kind === 'steps' && request.free) return { ask: null, adds: [], ...unpriced() }
     const user = isPerson(request.actor)
     const account = whose(request)
     const budget = this.#options.budget(account)

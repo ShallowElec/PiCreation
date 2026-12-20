@@ -132,13 +132,14 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     run: (nodes, options, ctx) => spend.run({ ...options, ...originOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
     continueRuns: (nodes, ctx) => current().continueRuns(nodes, accountOf(ctx.principal)),
-    runSteps: async (node, until, ctx) => {
+    runSteps: async (node, until, options, ctx) => {
       await spend.run({
         ...originOf(ctx.principal),
         kind: 'steps',
         nodes: [node],
         client: ctx.client,
         ...(until === undefined ? {} : { until }),
+        ...(options?.free ? { free: true } : {}),
       })
     },
     check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),
