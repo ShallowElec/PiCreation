@@ -86,6 +86,18 @@ const SETTINGS: Partial<Record<keyof Recipe, Setting>> = {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
+type Inputs = NonNullable<Result['made']>['inputs']
+type InputRoles = readonly Pick<Inputs[number], 'node' | 'role'>[]
+
+const inputRoles = (inputs: InputRoles, node: string) =>
+  inputs
+    .filter((input) => input.node === node)
+    .map((input) => roleName[input.role])
+    .sort()
+    .join('、') || '无'
+
+const inputNodes = (a: InputRoles, b: InputRoles) => new Set([...a, ...b].map((input) => input.node))
+
 /**
  * What result `then` was made with differently from `now`, in the order of DIFF_KINDS; none when either was not made
  * here (an imported picture). `name` reads a recipe's model and VAE and an input's picture as the user knows them.
@@ -106,14 +118,8 @@ export function differences(then: Result | undefined, now: Result | undefined, n
     out.push({ kind: 'size', field: 'size', label: '尺寸', values: { then: `${r.width}×${r.height}`, now: `${s.width}×${s.height}` } })
   }
   // An input differs when it was added, taken away or given another role; a new picture upstream is the same input.
-  const roles = (inputs: typeof a.inputs, node: string) =>
-    inputs
-      .filter((i) => i.node === node)
-      .map((i) => roleName[i.role])
-      .sort()
-      .join('、') || '无'
-  for (const node of new Set([...a.inputs, ...b.inputs].map((i) => i.node))) {
-    const [was, is] = [roles(a.inputs, node), roles(b.inputs, node)]
+  for (const node of inputNodes(a.inputs, b.inputs)) {
+    const [was, is] = [inputRoles(a.inputs, node), inputRoles(b.inputs, node)]
     if (was !== is)
       out.push({ kind: 'inputs', field: `input ${node}`, label: `输入「${name.node(node)}」`, values: { then: was, now: is } })
   }
@@ -193,6 +199,12 @@ export function snippetDifference(doc: ProjectDocument, id: string, made: NonNul
   const own = readImage(doc.nodes[id])?.recipe
   if (!own || runRecipe(doc, id, { ...own, ...settingsPatch(doc, id, made) }).prompt === made.recipe.prompt) return undefined
   return { kind: 'prompt', field: 'prompt', label: '提示词片段不同' }
+}
+
+/** Whether an older result's inputs differ from the picture's current input lines. */
+export function inputsDiffer(doc: ProjectDocument, id: string, made: NonNullable<Result['made']>): boolean {
+  const now = inputEdges(doc, id).map(({ edge, role }) => ({ node: edge.from.node, role }))
+  return [...inputNodes(made.inputs, now)].some((node) => inputRoles(made.inputs, node) !== inputRoles(now, node))
 }
 
 /**

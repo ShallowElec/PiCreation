@@ -375,7 +375,12 @@ function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose'
   if (stop.fix === 'choose') open.choose()
   else if (stop.fix === 'model') open.model()
   else if (stop.fix === 'swap' || startsFrom(store.state.backend, stop)) open.lacking()
-  else jump(store, stop.machine === undefined ? placeAt('engine', stop.plugin) : machineCard(stop.machine))
+  else jump(store, engineWay(stop))
+}
+
+/** The place that can fix an engine on this machine or one on a remote machine. */
+function engineWay(stop: Pick<PlaceBlocker, 'machine' | 'plugin'> | null | undefined) {
+  return stop?.machine === undefined ? placeAt('engine', stop?.plugin) : machineCard(stop.machine)
 }
 
 /**
@@ -759,19 +764,14 @@ export function NoPlace({ store, recipe }: { store: Store; recipe: Recipe }) {
   const engine = stop?.engine
   const told: NonNullable<PlaceBlocker['engine']> =
     engine ??
-    (backend.starting ? { state: 'stopped', why: '引擎和平台正在启动' } : { state: 'uninstalled', why: '没有能运行这个模型的引擎或平台' })
+    (backend.starting ? { state: 'stopped', why: '引擎与平台正在启动' } : { state: 'uninstalled', why: '没有能运行这个模型的引擎或平台' })
   return (
     <span className="need-ways">
       <Unavailable look="chip" reason={told.state} why={told.why}>
         <Value icon={<Monitor />}>选择位置</Value>
       </Unavailable>
       {stop?.fix !== 'wait' && (
-        <button
-          className="link"
-          onClick={() =>
-            jump(store, stop?.machine === undefined ? placeAt('engine', engine ? stop?.plugin : undefined) : machineCard(stop.machine))
-          }
-        >
+        <button className="link" onClick={() => jump(store, engineWay(stop))}>
           去引擎与平台
         </button>
       )}

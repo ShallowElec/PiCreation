@@ -6,6 +6,7 @@ import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { machineCard } from '../chrome/settings/MachineBilling'
 import { CANVAS, placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
 import { chooseModel, runAll } from './CardControls'
@@ -401,6 +402,30 @@ it('运行于 of a ComfyUI workflow on a page that does not manage the engines a
   })
 })
 
+it('运行于 of a workflow whose engine is on a remote machine opens that machine, with a way back to the canvas', async () => {
+  const comfy = {
+    ...backend,
+    backends: [
+      {
+        id: 'comfyui@m1',
+        name: 'ComfyUI（工作站）',
+        plugin: 'picreation.comfyui',
+        machine: 'm1',
+        ready: false,
+        offers: {},
+        library: { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'installed' }] },
+      },
+    ],
+  } as unknown as BackendInfo
+  const workflow = made({ model: 'workflow:x', refs: [{ kind: 'model', name: 'workflow:x', backend: 'comfyui@m1', title: '工作流' }] })
+  const store = storeWith([picture('n1', workflow)], [], comfy)
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.click('去引擎与平台')
+  expect(store.state.place).toEqual({ ...machineCard('m1'), from: CANVAS })
+})
+
 it('运行于 of a model while the engines and platforms are still starting says they are starting, not 未安装', async () => {
   const store = storeWith([picture('n1')], [], { ...backend, starting: true })
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
@@ -408,7 +433,7 @@ it('运行于 of a model while the engines and platforms are still starting says
   const place = page.tagged('button').find((b) => b.class === 'chip unavailable')
   expect({ named: page.said().includes('选择位置未启动'), tip: place?.['data-tip'] }).toEqual({
     named: true,
-    tip: '未启动：引擎和平台正在启动',
+    tip: '未启动：引擎与平台正在启动',
   })
 })
 
@@ -1304,6 +1329,42 @@ it.each([
     ])
   },
 )
+
+it('a disabled 这张的参数 names an input difference as well as a snippet difference', async () => {
+  const node = picture('n1', made({ prompt: '猫' }))
+  const result = {
+    asset: `${'a'.repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: made({ prompt: '猫' }), ownPrompt: '猫', inputs: [], seed: 7 },
+  }
+  const newest = {
+    ...result,
+    asset: `${'b'.repeat(64)}.png`,
+    made: {
+      recipe: made({ prompt: '猫，水彩' }),
+      ownPrompt: '猫',
+      inputs: [{ node: 'source', role: 'init', asset: `${'a'.repeat(64)}.png` }],
+      seed: 7,
+    },
+  }
+  const text = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } }
+  const source = picture('source')
+  const edges = {
+    text: { id: 'text', from: { node: 't', port: 'text' }, to: { node: 'n1', port: PROMPT } },
+    input: { id: 'input', from: { node: 'source', port: 'image' }, to: { node: 'n1', port: 'init' } },
+  }
+  const current = { ...node, params: { ...node.params, results: [result, newest], current: 0 } }
+  const store = storeWith([current, source, text as unknown as ReturnType<typeof picture>], [], backend, edges)
+  const page = mount(
+    inspector(store, {
+      kind: 'picture',
+      id: 'n1',
+    }),
+  )
+  const use = page.tagged('button').find((button) => button.class === 'inspector-use')
+  expect({ disabled: use?.disabled, tip: use?.['data-tip'] }).toEqual({ disabled: '', tip: '输入不同，需在画布上调整' })
+})
 
 it.each([
   ['its own prompt then, which the snippet still feeding it joins once', true, '猫，水彩', '猫', '猫，水彩'],

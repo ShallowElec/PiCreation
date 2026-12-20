@@ -66,7 +66,16 @@ import {
   type CardActions,
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
-import { asRun, differences, diffLine, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
+import {
+  asRun,
+  differences,
+  diffLine,
+  inputsDiffer,
+  recipeFieldOf,
+  resultDifferences,
+  settingsPatch,
+  snippetDifference,
+} from './differences'
 import { StepInspector, StepList } from './EditLayer'
 import { useFailure, useRunStep } from './hooks/useCheck'
 import type { FocusCard } from './focus'
@@ -979,7 +988,15 @@ function UseSettings({ store, id, made, used }: { store: Store; id: string; made
     <button
       className="inspector-use"
       disabled={!sets}
-      data-tip={sets ? undefined : snippetDifference(doc, id, made) ? '参数相同，差异在提示词片段' : '已是这张的参数'}
+      data-tip={
+        sets
+          ? undefined
+          : inputsDiffer(doc, id, made)
+            ? '输入不同，需在画布上调整'
+            : snippetDifference(doc, id, made)
+              ? '参数相同，差异在提示词片段'
+              : '已是这张的参数'
+      }
       onClick={() => {
         used?.()
         void act.setRecipe(store, id, patch)

@@ -389,7 +389,9 @@ function cropping(check: Partial<StepCheck>) {
   const said = vi.spyOn(toasts, 'toast')
   const params = { ...withSteps('adjust'), steps: [{ id: 'c', on: true, kind: 'test.steps:adjust', version: 1, settings: {} }] }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const store = new Store({ document, rev: 0, runs: [], principal: { scopes: ['view', 'edit', 'run'] } } as unknown as Session, { state: 'idle' })
+  const store = new Store({ document, rev: 0, runs: [], principal: { scopes: ['view', 'edit', 'run'] } } as unknown as Session, {
+    state: 'idle',
+  })
   return { store, run, said }
 }
 

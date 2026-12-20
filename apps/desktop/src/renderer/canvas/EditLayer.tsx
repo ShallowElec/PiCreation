@@ -1140,7 +1140,8 @@ function Timeline({
          */}
         {chosen && comparable(chosen) && <HoldButton onHold={onHold} />}
         {/* A stop's word in the run button's place, so a second click of the stop does not run the steps again. */}
-        {mayRun && stale.length > 0 &&
+        {mayRun &&
+          stale.length > 0 &&
           (busy ? (
             <CancelButton onClick={() => act.stopRun(store, id)} />
           ) : stopped ? (
