@@ -22,9 +22,10 @@ test('a piece of the canvas that fails while drawing goes away alone, leaving a 
     await expect(window.locator('.minimap')).toHaveCount(0)
     await expect(node(window, '雪山')).toBeVisible()
     await expect.poll(() => errors.some((e) => e.includes('[mount canvas.screen.corner]'))).toBe(true)
-    // It is not gone without a trace: a mark in its place says why and opens the log, where the error is too.
+    // It is not gone without a trace: a mark in its place says so in Chinese and opens the log at the page's lines,
+    // where the error's own words are.
     const mark = window.locator('.mount-failed')
-    await expect(mark).toHaveAttribute('data-tip', /the minimap cannot draw/)
+    await expect(mark).toHaveAttribute('data-tip', '界面出错：这部分没能显示，点按查看日志')
     await mark.click()
     await expect(window.getByRole('log')).toContainText('mount canvas.screen.corner: the minimap cannot draw')
   } finally {
@@ -48,7 +49,7 @@ test('a layer of the world that fails leaves its mark on screen, where moving th
     const [w = 0, h = 0] = await window.evaluate(() => [innerWidth, innerHeight])
     await draftAt(window, [0.5, 0.5])
     const mark = window.locator('.mount-failed[data-mount="canvas.world.bars"]')
-    await expect(mark).toHaveAttribute('data-tip', /the bar cannot take the keys/)
+    await expect(mark).toHaveAttribute('data-tip', '界面出错：这部分没能显示，点按查看日志')
     const before = await mark.boundingBox()
     expect(before).toMatchObject({ width: 18, height: 18 })
     expect(before && before.x >= 0 && before.y >= 0 && before.x + before.width <= w && before.y + before.height <= h).toBe(true)
@@ -62,10 +63,10 @@ test('a layer of the world that fails leaves its mark on screen, where moving th
     await window.mouse.wheel(0, -100)
     await expect.poll(camera).not.toBe(still)
     expect(await mark.boundingBox()).toEqual(before)
-    // Its tip, which says why the layer failed, opens inside the window, though the tray is in its corner.
+    // Its tip, which says the layer failed and leads to the log, opens inside the window, though the tray is in its corner.
     await mark.hover()
     const tip = window.locator('.tip')
-    await expect(tip).toContainText('the bar cannot take the keys')
+    await expect(tip).toContainText('界面出错：这部分没能显示')
     const inside = () =>
       tip.evaluate((element) => {
         const box = element.getBoundingClientRect()

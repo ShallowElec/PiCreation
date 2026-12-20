@@ -10,7 +10,7 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
-import { placeAt } from '../../places/places'
+import { CANVAS, placeAt } from '../../places/places'
 import type { PlatformState } from './Engine'
 import {
   DownloadTo,
@@ -629,6 +629,7 @@ it('下载推荐模型 in an empty library opens 获取模型 at the recommended
     principal: { scopes: ['view', 'own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ place: { place: 'models', section: 'models' } })
   const shown = mount(<Models store={store} />)
   await shown.settle()
   await shown.click('下载推荐模型')
@@ -782,7 +783,7 @@ it('selecting a platform’s model shows each platform it runs on with its price
   expect(shown.text()).toMatch(/Black Forest Labs.*US\$0\.04\/张.*fal\.ai.*US\$0\.05\/张/)
   expect(shown.said()).toContain('查看「fal.ai」的密钥和花费')
   await shown.click('查看「Black Forest Labs」的密钥和花费')
-  expect(store.state.place).toEqual(placeAt('engine', 'picreation.bfl'))
+  expect(store.state.place).toEqual({ ...placeAt('engine', 'picreation.bfl'), from: CANVAS })
 })
 
 it('sorting the 模型库 asks the kernel for the order picked', async () => {

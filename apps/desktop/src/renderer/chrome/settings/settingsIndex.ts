@@ -5,6 +5,7 @@
  * place, by more words than their names, and each plugin's settings and credentials, which open the plugin.
  */
 import type { AgentPreferences, AnimationId, Contribution, Preferences } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
 import * as act from '../../actions'
@@ -18,6 +19,8 @@ export interface SettingDef {
   note?: string
   /** Other words it is looked for by. */
   synonyms?: readonly string[]
+  /** What a page must hold to have it, beyond its section, as only one that may manage the machine reads the log. */
+  scope?: Scope
   /** The names of what the plugins bring to it, such as the mirrors, which it is looked for by too. */
   names?(state: State): readonly string[]
   /** Whether it differs from its default; absent where the default is the machine's, as a folder's is. */
@@ -252,6 +255,14 @@ export const SETTINGS = {
     note: '外部 Agent 的访问令牌，可以随时撤销。',
     synonyms: ['访问令牌', '撤销', 'MCP', 'token'],
   },
+  // Not a setting but where the app, its engines and its plugins say what went wrong, which a search for it is after.
+  logs: {
+    section: 'engine',
+    label: '日志',
+    note: 'PiCreation、各引擎和插件的运行记录与错误，可按来源筛选。',
+    synonyms: ['错误', '报错', '出错', '排查', 'log', '引擎日志'],
+    scope: 'admin',
+  },
   // The server's, whose defaults are the server's own, so none is marked 已修改.
   gpuRate: {
     section: 'server',
@@ -283,7 +294,7 @@ export type SettingId = keyof typeof SETTINGS
 
 /** Words beyond its name and intro that find a section, most of them for what moved out of settings to other places. */
 const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
-  models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '导入', '共用'],
+  models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '数据', '导入', '共用'],
   downloads: ['下载队列', '暂停', '继续'],
   sites: ['令牌', '访问令牌', 'token', '登录', '网站', '模型网站', '浏览器扩展', '模型页面'],
   engine: ['后端', '预算', '花费', '余额', '显卡', 'GPU', 'API 密钥', '密钥', 'key', '云端平台'],
@@ -362,7 +373,7 @@ export function search(query: string, state: State, sections: readonly Section[]
   }
   const found: [Hit, (string | undefined)[]][] = [
     ...Object.entries(SETTINGS as Record<string, SettingDef>).flatMap(([id, d]): [Hit, (string | undefined)[]][] =>
-      byId.has(d.section)
+      byId.has(d.section) && (!d.scope || holds(state, d.scope))
         ? [
             [
               { key: id, label: d.label, at: at(d.section), where: { ...placeAt(d.section), setting: id } },

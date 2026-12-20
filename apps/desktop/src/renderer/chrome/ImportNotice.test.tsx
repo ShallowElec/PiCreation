@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { View } from '../canvas/view'
-import { placeAt } from '../places/places'
+import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
 import { ImportNotice, READ_MS } from './ImportNotice'
 
@@ -206,7 +206,10 @@ it('greys 换成默认模型 as 未安装 when nothing here can run a picture, a
   await page.settle()
   const said = page.said()
   await page.click('去引擎与平台')
-  expect({ said, place: store.state.place }).toEqual({ said: ['关闭', '换成默认模型未安装', '去引擎与平台'], place: placeAt('engine') })
+  expect({ said, place: store.state.place }).toEqual({
+    said: ['关闭', '换成默认模型未安装', '去引擎与平台'],
+    place: { ...placeAt('engine'), from: CANVAS },
+  })
 })
 
 it.each([

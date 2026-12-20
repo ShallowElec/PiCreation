@@ -16,7 +16,7 @@ import { bounds } from '../canvas/geometry'
 import { isEnter } from '../keys'
 import * as icon from '../icons'
 import { duration } from '../motion'
-import { placeAt } from '../places/places'
+import { jump, placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
 import { Stat } from '../ui/labels'
 import { ReceiptCard } from './Receipt'
@@ -128,7 +128,7 @@ export function PromptLine({
                 className="link"
                 onClick={() => {
                   close()
-                  store.set({ place: placeAt('agent') })
+                  jump(store, placeAt('agent'))
                 }}
               >
                 去设置

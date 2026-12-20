@@ -5,7 +5,7 @@
  * log, which has no other home. Ready cards come first; each card that is not ready says what to do next. Adding a
  * machine takes the place's page over until it is done.
  */
-import { useCallback, useEffect, useState, type ClipboardEvent, type ReactNode } from 'react'
+import { useEffect, useState, type ClipboardEvent, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
@@ -20,7 +20,7 @@ import { Choice } from '../../canvas/controls'
 import { Again, Close, Engine as EngineIcon, Eye, IconButton, Key, Layers, Log, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
 import { dateTime, OWN_MACHINE, pasteText } from '../../labels'
-import { placeAt, type Where } from '../../places/places'
+import { jump, placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useProjectSpent, useStore, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -37,6 +37,7 @@ import { RemoteMachines } from './Machines'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitives'
 import { SettingsText, sectionsNamedIn, useSections } from './sections'
+import type { SettingId } from './settingsIndex'
 
 // The model library, the first-run keys and their tests import these from this page.
 export { engineState, platformState, type EngineState, type PlatformState }
@@ -99,8 +100,8 @@ export function monthSpent(doc: ProjectDocument, backend: string, now: Date): Co
   )
 }
 
-/** The whole log at the foot of the place, where the place's count of new lines and a page's error lead. */
-export const ENGINE_LOGS: Where = { ...placeAt('engine'), setting: 'logs' }
+/** The whole log at the foot of the place, where the place's count of new errors, a page's error and a search lead. */
+export const ENGINE_LOGS: Where = { ...placeAt('engine'), setting: 'logs' satisfies SettingId }
 
 /**
  * 引擎与平台. A page without `admin` is a person on someone else's machine: it shows the cloud platforms, with that
@@ -113,13 +114,12 @@ export function Engines({ store }: { store: Store }) {
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const envs = useStore(store, (s) => s.envs)
   const gpu = useStore(store, (s) => s.gpu)
-  // Opened for one plugin, such as a model whose platform needs its key: its card comes into view.
+  // Opened for one plugin, such as a model whose platform needs its key: the place brings its card into view by its
+  // plugin (places/Stage.tsx), and the card stays lit as what the way here led to.
   const wanted = useStore(store, (s) => s.place.plugin)
-  // In braces: a ref's callback that returns a function has it called as its cleanup, and Chromium's scrollIntoView
-  // returns a promise.
-  const inView = useCallback((el: HTMLElement | null) => {
-    el?.scrollIntoView({ block: 'nearest' })
-  }, [])
+  // Opened at the log, as a search or an error leads there, it is lit; an error opens it at the lines of what it came from.
+  const atLog = useStore(store, (s) => s.place.setting === ENGINE_LOGS.setting)
+  const logged = useStore(store, (s) => (s.place.setting === ENGINE_LOGS.setting ? s.place.log : undefined))
   // A kernel on a server shows its one machine, the server, whatever the preference.
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)
@@ -144,11 +144,13 @@ export function Engines({ store }: { store: Store }) {
   const local = ranked(own, (b) => (b.ready ? 0 : b.id === start ? 1 : 2))
   const here = OWN_MACHINE[useStore(store, (s) => (s.server ? 'server' : 'here'))]
   // One 安装 is the place's next step: the leading engine's, or without one the first engine that runs here; the
-  // others' are plain. While an engine installs, that install is the step, and no other 安装 takes its place.
-  const lead =
-    weighing || local.some((b) => state(b) === 'installing')
-      ? undefined
-      : local.find((b) => state(b) === 'absent' && !b.library?.unsupported && (start === undefined || b.id === start))
+  // others' are plain. While an engine installs, that install is the step, and no other 安装 takes its place. Opened
+  // for one engine, as a workflow that only it runs sends here, that engine's 安装 is the step, not the start's.
+  const installable = (b: BackendSummary) => state(b) === 'absent' && !b.library?.unsupported
+  const asked = local.find((b) => b.plugin === wanted && installable(b))
+  const lead = local.some((b) => state(b) === 'installing')
+    ? undefined
+    : (asked ?? (weighing ? undefined : local.find((b) => installable(b) && (start === undefined || b.id === start))))
   const cloud = useSteadyOrder(
     ranked(
       backend.backends.filter((b) => b.cloud),
@@ -175,7 +177,7 @@ export function Engines({ store }: { store: Store }) {
             )}
             <div className="engine-grid">
               {local.map((b) => (
-                <div key={b.id} ref={b.plugin === wanted ? inView : undefined}>
+                <div key={b.id} data-plugin={b.plugin} data-found={b.plugin === wanted || undefined}>
                   <EngineCard
                     store={store}
                     b={b}
@@ -203,7 +205,7 @@ export function Engines({ store }: { store: Store }) {
         )}
         <div className="engine-grid">
           {cloud.map((b) => (
-            <div key={b.id} ref={b.plugin === wanted ? inView : undefined}>
+            <div key={b.id} data-plugin={b.plugin} data-found={b.plugin === wanted || undefined}>
               <PlatformCard store={store} b={b} plugin={pluginOf(b)} keyed={mayAdmin || personal(b)} />
             </div>
           ))}
@@ -213,8 +215,9 @@ export function Engines({ store }: { store: Store }) {
       {/* The kernel's lines and the page's errors belong to no engine's card, so the log in full has a part of its own. */}
       {mayAdmin && (
         <section className="engines-part" aria-label="日志">
-          <div className="engine-log" data-setting={ENGINE_LOGS.setting}>
-            <LogPanel store={store} />
+          <div className="engine-log" data-setting={ENGINE_LOGS.setting} data-found={atLog || undefined}>
+            {/* Drawn afresh for another source, which its filter starts at. */}
+            <LogPanel key={logged ?? ''} store={store} source={logged} />
           </div>
         </section>
       )}
@@ -318,7 +321,7 @@ function Missing({ store, title, text }: { store: Store; title: string; text: st
   return (
     <Empty title={title} text={text}>
       {mayAdmin ? (
-        <button className="pill primary" onClick={() => store.set({ place: placeAt('plugins') })}>
+        <button className="pill primary" onClick={() => jump(store, placeAt('plugins'))}>
           安装插件
         </button>
       ) : (
@@ -437,7 +440,8 @@ function CardAction({ label, expanded, onClick, children }: { label: string; exp
  * to do with it. Opened for its plugin (`wanted`), as from 插件 to fill in where its engine runs, its settings show
  * unfolded. Its 安装 is the bright one only for the `lead` engine to install; the engine the machine's start runs on
  * is marked 推荐 (`recommended`). An engine the person may run themselves, as its plugin takes its address, offers 连接
- * while it is not reached, beside 安装 where the app can install it too.
+ * while it is not reached, beside 安装 where the app can install it too; once they gave its address, 连接 is the bright
+ * one, as reaching the engine they run is the next step, not installing another.
  */
 function EngineCard({
   store,
@@ -470,8 +474,9 @@ function EngineCard({
   // The plugin found that no build of its engine runs on this machine, such as one without an NVIDIA GPU.
   const unsupported = b.library?.unsupported
   const fetch = state === 'absent' ? engineInstall(b, envs) : null
-  // Its plugin takes the address of the engine where the person runs it.
+  // Its plugin takes the address of the engine where the person runs it, and they may have given it.
   const addressed = plugin?.credentials.some((c) => c.type === 'text') ?? false
+  const reaches = plugin?.credentials.some((c) => c.type === 'text' && c.saved) ?? false
   const connects = state === 'unset' || (state === 'absent' && addressed)
   const entries = useStore(store, (s) => s.contributions.entries)
   const runtimes = useStore(store, (s) => s.components).filter((c) => uses(entries, b, c))
@@ -486,7 +491,7 @@ function EngineCard({
   const told = state === 'failed' || state === 'starting' || (connects && connecting) || (unlisted && !sendsHere)
   // Why it does not run, or what it is busy with while it starts.
   const why = b.problem ?? b.busy
-  const install = lead ? 'pill primary engine-install' : 'pill engine-install'
+  const install = lead && !reaches ? 'pill primary engine-install' : 'pill engine-install'
   return (
     <Card className={`engine-card ${state}`}>
       <header className="engine-card-head">
@@ -555,7 +560,7 @@ function EngineCard({
       )}
       {connects && (
         <button
-          className="pill engine-install"
+          className={lead && reaches ? 'pill primary engine-install' : 'pill engine-install'}
           onClick={() => {
             setConnecting(true)
             if (configurable) setOpen('more')
@@ -565,7 +570,7 @@ function EngineCard({
         </button>
       )}
       {state === 'empty' && (
-        <button className="pill engine-install" onClick={() => store.set({ place: placeAt('models') })}>
+        <button className="pill engine-install" onClick={() => jump(store, placeAt('models'))}>
           <span>打开模型库</span>
         </button>
       )}

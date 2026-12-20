@@ -5,6 +5,7 @@ import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
 import { PromptLine } from './PromptLine'
 
@@ -85,7 +86,7 @@ it('the receipt’s 明细 lists what the turn changed, each card leading to it 
 it('调整上限 opens the Agent settings at the turn cap', async () => {
   const { store, shown } = line({ outcome: 'capped' })
   await shown.click('调整上限')
-  expect(store.state.place).toMatchObject({ place: 'settings', section: 'agent', setting: 'turnCap' })
+  expect(store.state.place).toEqual({ ...placeAt('agent'), setting: 'turnCap', from: CANVAS })
 })
 
 it('重试 asks the agent again in the failed turn’s words', async () => {

@@ -11,7 +11,7 @@ import { listedCloudModels } from '@picreation/kernel/shared/models'
 import { isSectionIcon } from '@picreation/plugin-api'
 import { PluginImage, SECTION_ICON } from '../../icons'
 import { stayed } from '../../modal'
-import { PLACE_NAMES, placeAt, sectionsAt, type Away } from '../../places/places'
+import { jump, PLACE_NAMES, placeAt, sectionsAt, type Away } from '../../places/places'
 import { useStore, type State, type Store } from '../../store'
 import type { Tab } from '../../ui/inputs'
 import { Agent } from './Agent'
@@ -368,7 +368,7 @@ export function SettingsText({ store, text, model }: { store: Store; text: strin
     const open = () => {
       // A page that shows something once, such as a token just made, is not left by a link in its own words either.
       if (stayed()) return
-      store.set({ place: model !== undefined && found.id === 'models' ? { ...at, search: model } : at })
+      jump(store, model !== undefined && found.id === 'models' ? { ...at, search: model } : at)
     }
     return createElement(Fragment, null, '「', createElement('button', { className: 'link', onClick: open }, pathOf(found, sections)), '」')
   })

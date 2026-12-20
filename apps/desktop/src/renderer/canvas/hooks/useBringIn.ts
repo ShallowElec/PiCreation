@@ -5,7 +5,9 @@ import * as act from '../../actions'
 import { duration } from '../../motion'
 import { canDragOut, dragOut, prepareDragOut } from '../../shell'
 import { sparkleOutline } from '../../sparkle'
-import type { Store } from '../../store'
+import { holds, type Store } from '../../store'
+import { toast } from '../../toast'
+import { ASK_TO_EDIT } from '../../ui/labels'
 import { toWorld, type Point, type Rect } from '../camera'
 import { bounds, bringInto, pictureFootprint, TOOLBAR_EDGE } from '../geometry'
 import { incoming, MODEL_TYPE, type Incoming } from '../incoming'
@@ -188,6 +190,11 @@ export function useBringIn(b: Bring): BringIn {
       return
     }
     e.dataTransfer.dropEffect = 'copy'
+    // A page that may only look lets the drop come, to say why it brings nothing in, and shows nowhere it would land.
+    if (!holds(store.state, 'edit')) {
+      if (dropping) setDropping(null)
+      return
+    }
     const world = toWorld(view.camera, local(e))
     if (model) {
       // A model drafts a picture right where it is dropped, at the size a new picture has.
@@ -220,7 +227,13 @@ export function useBringIn(b: Bring): BringIn {
     const what = incoming([...data.files], (type) => data.getData(type))
     const at = toWorld(view.camera, local(e))
     if (what?.kind === 'project' && projectsRef.current.shown) projectsRef.current.bring(what.file, at)
-    else if (what && !busyElsewhere()) bringIn(what, at)
+    else if (what && !busyElsewhere()) {
+      // A project file comes in as a project of its own and leaves this one as it is, so a page that may open projects
+      // (`own`) brings it in where it only looks. One that may edit but not open projects is refused by the kernel in its
+      // words; one that may do neither is told it only looks, as for anything else.
+      if (holds(store.state, 'edit') || (what.kind === 'project' && holds(store.state, 'own'))) bringIn(what, at)
+      else toast(ASK_TO_EDIT)
+    }
   }
 
   /**

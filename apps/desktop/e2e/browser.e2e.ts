@@ -324,11 +324,9 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
 
       await unfoldPlaces(viewer)
       await expect(viewer.getByRole('button', { name: '设置', exact: true })).toBeVisible()
-      await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|引擎日志|所有项目/ })).toHaveCount(0)
+      await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|所有项目/ })).toHaveCount(0)
 
-      // Nothing new starts where a viewer double-clicks, and a picture dropped in is refused, saying why.
-      await viewer.mouse.dblclick(1300, 800)
-      await expect(viewer.locator('.draft-card')).toHaveCount(0)
+      // A picture dropped in is refused, saying how to get to edit, and nothing new starts where a viewer double-clicks.
       const dataTransfer = await viewer.evaluateHandle((png) => {
         const data = new DataTransfer()
         data.items.add(new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], 'dot.png', { type: 'image/png' }))
@@ -336,7 +334,9 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
       }, PNG)
       await viewer.locator('.canvas').dispatchEvent('dragover', { dataTransfer, clientX: 1300, clientY: 800 })
       await viewer.locator('.canvas').dispatchEvent('drop', { dataTransfer, clientX: 1300, clientY: 800 })
-      await expect(viewer.getByRole('status')).toContainText('只读访问')
+      await expect(viewer.getByRole('status')).toContainText('仅查看：向所有者申请编辑')
+      await viewer.mouse.dblclick(1300, 800)
+      await expect(viewer.locator('.draft-card')).toHaveCount(0)
     } finally {
       await viewer.close()
     }

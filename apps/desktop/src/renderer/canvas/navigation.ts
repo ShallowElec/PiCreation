@@ -217,8 +217,9 @@ export class Navigation {
     this.#afterEdits(() => this.#fitAll())
   }
 
+  // The frames too, whose areas reach past the cards in them: the whole of each shows, its name and edges included.
   #fitAll(): void {
-    const box = bounds(this.places.all())
+    const box = bounds([...this.places.all(), ...this.places.groups()])
     if (box) this.goTo(box)
   }
 

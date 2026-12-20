@@ -6,7 +6,7 @@ export function logsRoutes({ logs, plugins }: KernelParts): Handlers<typeof logs
   return {
     logs: () => logs.state(),
     markLogsSeen: () => logs.markSeen(),
-    logPageError: (where, message) => logs.add('page', 'error', `${where}: ${message}`),
+    logPageError: (where, message, level = 'error') => logs.add('page', level, `${where}: ${message}`),
     pluginLog: (plugin, message) => {
       // Only a plugin's id names its file, so no other path can be written.
       if (!plugins.info().plugins.some((p) => p.id === plugin)) throw new KernelError('not-found', `没有插件 ${plugin}`)

@@ -3,6 +3,7 @@ import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { CANVAS } from '../places/places'
 import { Store } from '../store'
 import { BillingPills } from './BillingPill'
 import { idleLook, sessionNow, type IdleLook } from './settings/MachineBilling'
@@ -83,7 +84,7 @@ it('shows a billed machine in a session with its cost and idle countdown, and ta
   expect(shown.text()).toContain('5 分钟')
   expect(shown.text()).not.toContain('自己的')
   await shown.click(shown.said().find((name) => name.includes('机房'))!)
-  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: MACHINE.id })
+  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: MACHINE.id, from: CANVAS })
 })
 
 it('says 生成中 while a job holds the idle countdown', () => {

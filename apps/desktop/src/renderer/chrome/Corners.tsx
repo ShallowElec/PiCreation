@@ -31,7 +31,7 @@ import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { stayed } from '../modal'
-import { CANVAS, PLACE_NAMES, placeAt, reopen, type Away } from '../places/places'
+import { CANVAS, jump, PLACE_NAMES, placeAt, reopen, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
 import { EditTools } from './EditTools'
@@ -168,9 +168,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   }, [editing, open])
   const openLogs = useStore(store, (s) => s.openLogs)
   useEffect(() => {
-    if (!openLogs) return
-    // The log is the engines place's.
-    store.set({ place: ENGINE_LOGS, openLogs: false })
+    if (openLogs === false) return
+    // The log is the engines place's, shown for the source the error came from, with the way back to it.
+    store.set({ openLogs: false })
+    jump(store, { ...ENGINE_LOGS, log: openLogs })
   }, [openLogs, store])
   const closeAgent = useCallback(() => setAgentOpen(false), [setAgentOpen])
   const agentField = useRef<HTMLInputElement>(null)
@@ -288,12 +289,12 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       ...(downloading ? { mark: String(downloading) } : stalled ? { mark: '!' } : {}),
       ...(stalled ? { bad: true } : {}),
     },
-    // The place holds the log too, so it counts the log's new lines and opens at them.
+    // The place holds the log too, so it counts the log's new errors, the lines the person may act on, and opens at them.
     engines: {
       label: noBackend
         ? `${PLACE_NAMES.engines}：没有可用的引擎或平台`
         : newLogs
-          ? `${PLACE_NAMES.engines}：${unseenLogs} 条新日志`
+          ? `${PLACE_NAMES.engines}：${unseenLogs} 个新错误`
           : PLACE_NAMES.engines,
       icon: <icon.Engine />,
       onClick: () => (newLogs ? store.set({ place: ENGINE_LOGS }) : again('engines')),

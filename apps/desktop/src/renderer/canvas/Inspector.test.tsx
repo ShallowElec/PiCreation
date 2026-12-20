@@ -6,7 +6,7 @@ import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
-import { placeAt } from '../places/places'
+import { CANVAS, placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
 import { chooseModel, runAll } from './CardControls'
 import { FocusBar, FocusScene, useFocusView } from './FocusScene'
@@ -72,6 +72,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
       preferences: {},
       contributions: { entries },
       plugins: { plugins: [], problems: [] },
+      envs: [],
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },
@@ -372,7 +373,43 @@ it('运行于 of a model nothing here can run is greyed as 未安装, opens no c
   await page.click('选择位置未安装')
   const chooser = page.text().includes('第一次用这个模型时问一次')
   await page.click('去引擎与平台')
-  expect({ chooser, place: store.state.place }).toEqual({ chooser: false, place: placeAt('engine') })
+  expect({ chooser, place: store.state.place }).toEqual({ chooser: false, place: { ...placeAt('engine'), from: CANVAS } })
+})
+
+it('运行于 of a ComfyUI workflow on a page that does not manage the engines asks the owner to install ComfyUI, with no way there', async () => {
+  const comfy = {
+    ...backend,
+    backends: [
+      {
+        id: 'comfyui',
+        name: 'ComfyUI',
+        plugin: 'picreation.comfyui',
+        ready: false,
+        offers: {},
+        library: { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'available' }] },
+      },
+    ],
+  } as unknown as BackendInfo
+  const workflow = made({ model: 'workflow:x', refs: [{ kind: 'model', name: 'workflow:x', backend: 'comfyui', title: '工作流' }] })
+  const store = storeWith([picture('n1', workflow)], [], comfy)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const place = page.tagged('button').find((b) => b.class === 'chip unavailable')
+  expect({ tip: place?.['data-tip'], way: page.said().includes('去引擎与平台') }).toEqual({
+    tip: '未安装：这个工作流需要 ComfyUI，请所有者安装',
+    way: false,
+  })
+})
+
+it('运行于 of a model while the engines and platforms are still starting says they are starting, not 未安装', async () => {
+  const store = storeWith([picture('n1')], [], { ...backend, starting: true })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const place = page.tagged('button').find((b) => b.class === 'chip unavailable')
+  expect({ named: page.said().includes('选择位置未启动'), tip: place?.['data-tip'] }).toEqual({
+    named: true,
+    tip: '未启动：引擎和平台正在启动',
+  })
 })
 
 it('a video with no inputs says to wire pictures into the video', async () => {
@@ -845,7 +882,7 @@ it.each<[string, BackendInfo, string, (store: Store) => unknown, unknown]>([
     } as unknown as BackendInfo,
     '需密钥',
     (s) => s.state.place,
-    { place: 'engines', section: 'engine', plugin: 'cloud' },
+    { place: 'engines', section: 'engine', plugin: 'cloud', from: CANVAS },
   ],
 ])('what keeps a run from starting is a button in the inspector’s foot: %s', async (_, info, label, after, outcome) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
@@ -872,7 +909,7 @@ it('a failed run’s 状态 sends the person to the 模型库 searched for the p
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   await page.click('模型库')
-  expect(store.state.place).toEqual({ ...placeAt('models'), search: 'SDXL' })
+  expect(store.state.place).toEqual({ ...placeAt('models'), search: 'SDXL', from: CANVAS })
 })
 
 it('what several pictures lack is listed once, and 使用本机文件 puts it into all of them in one step', async () => {

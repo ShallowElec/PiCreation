@@ -9,7 +9,7 @@ import type { CredentialInfo } from '@picreation/kernel/shared/api'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import * as act from '../../actions'
 import { PluginImage } from '../../icons'
-import { placeAt } from '../../places/places'
+import { jump, placeAt } from '../../places/places'
 import { useSiteRules } from '../../registry'
 import { shell } from '../../shell'
 import { holds, useStore, type Store } from '../../store'
@@ -105,7 +105,7 @@ function Sites({ store }: { store: Store }) {
   if (sites.length === 0)
     return (
       <Empty title="还没有模型网站" text="模型网站由插件提供，安装后可在这里打开。">
-        <button className="pill primary" onClick={() => store.set({ place: placeAt('plugins') })}>
+        <button className="pill primary" onClick={() => jump(store, placeAt('plugins'))}>
           安装插件
         </button>
       </Empty>

@@ -6,7 +6,7 @@ import { api } from '../../bridge'
 import { Chip as Picker, Choice } from '../../canvas/controls'
 import { ModelMenu, recipeRows } from '../../canvas/ModelPicker'
 import { modelTitle, needsText, tierName } from '../../labels'
-import { placeAt } from '../../places/places'
+import { jump, placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { Chip } from '../../ui/labels'
 import { Group, Setting } from './primitives'
@@ -44,7 +44,7 @@ export function NewPictures({ store }: { store: Store }) {
         detail={
           // No model to start from: the one step that gives one is setting up an engine or a platform's key.
           !shown && (
-            <button className="link" onClick={() => store.set({ place: placeAt('engine') })}>
+            <button className="link" onClick={() => jump(store, placeAt('engine'))}>
               去引擎与平台
             </button>
           )
@@ -74,7 +74,7 @@ export function NewPictures({ store }: { store: Store }) {
                 close={close}
                 onKeys={(plugin) => {
                   close()
-                  store.set({ place: placeAt('engine', plugin) })
+                  jump(store, placeAt('engine', plugin))
                 }}
               />
             )}
@@ -93,7 +93,7 @@ export function NewPictures({ store }: { store: Store }) {
               <span className="links">
                 {where.cloud && <Chip>云端</Chip>}
                 {where.missing && (
-                  <button className="link" onClick={() => store.set({ place: placeAt('engine', where.plugin) })}>
+                  <button className="link" onClick={() => jump(store, placeAt('engine', where.plugin))}>
                     {needsText(where.missing)}
                   </button>
                 )}

@@ -6,8 +6,8 @@
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { api } from '../bridge'
-import { useStore, type Store } from '../store'
+import { logPage } from '../actions/commands'
+import { holds, useStore, type Store } from '../store'
 
 /** The places the app draws into. */
 type BuiltInMount =
@@ -62,8 +62,7 @@ class Boundary extends Component<Props & { rev: number }, State> {
   override componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error(`[mount ${this.props.id}]`, error, info.componentStack)
     const message = error instanceof Error ? error.message : String(error)
-    // Only the owner can read the log; for anyone else the console line above is all there is.
-    void api.logPageError(`mount ${this.props.id}`, message).catch((e: unknown) => console.error('[mount] could not log:', e))
+    logPage(`mount ${this.props.id}`, message)
   }
 
   override componentDidUpdate(previous: Props & { rev: number }) {
@@ -73,14 +72,18 @@ class Boundary extends Component<Props & { rev: number }, State> {
   override render() {
     const { error } = this.state
     if (error === null) return this.props.children
-    const tip = `界面出错：${error}，点按查看日志`
+    // The error's own words are English, for the log, where `componentDidCatch` put them. Only one who may read the log
+    // is offered it, at the page's lines.
+    const logged = holds(this.props.store.state, 'admin')
+    const tip = logged ? '界面出错：这部分没能显示，点按查看日志' : '界面出错：这部分没能显示'
     const mark = (
       <button
         className="mount-failed"
         data-mount={this.props.id}
         aria-label={tip}
         data-tip={tip}
-        onClick={() => this.props.store.set({ openLogs: true })}
+        aria-disabled={!logged || undefined}
+        onClick={() => logged && this.props.store.set({ openLogs: 'page' })}
       >
         !
       </button>

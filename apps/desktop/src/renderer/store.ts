@@ -141,8 +141,11 @@ export interface State {
   settingsQuery: string
   /** The plugins the page is installing from the plugin catalog, until the kernel answers; see `installFromCatalog`. */
   installing: ReadonlySet<string>
-  /** The log to open from elsewhere on the page, such as a part of the canvas that failed; false once open. */
-  openLogs: boolean
+  /**
+   * The log to open from elsewhere on the page, at the source whose lines it shows, such as `page` for a part of the
+   * canvas that failed to draw; false once open.
+   */
+  openLogs: string | false
   /** What the canvas is in, as the canvas last drew; a `when` is tested against it (registry.ts `whenContext`). */
   focus: Focus
   /** The cards selected on the canvas, as it last drew, for what opens away from it, such as the share card a search opens. */
@@ -541,7 +544,7 @@ export const quietSample = (state: Pick<State, 'quietSample' | 'backend'>): bool
   state.quietSample && runnableModels(state.backend).length === 0
 
 /** Whether the page's token holds `scope`; what it does not hold, the page does not offer. */
-export const holds = (state: State, scope: Scope): boolean => state.principal.scopes.includes(scope)
+export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean => state.principal.scopes.includes(scope)
 
 /** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
 const SWITCHED_BY = 'picreation.switchedBy'

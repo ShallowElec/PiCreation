@@ -62,6 +62,7 @@ it('读取主机指纹 waits for an SSH command greyed in place, saying what it 
 })
 
 it('offers opening a server beside joining one: the command for a server already there, or a remote machine to add', async () => {
+  store.set({ place: { place: 'servers' } })
   const shown = mount(<ServersPlace store={store} />)
   await shown.settle()
   await shown.click('开一台服务器')

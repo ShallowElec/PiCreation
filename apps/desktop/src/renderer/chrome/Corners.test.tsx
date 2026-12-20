@@ -15,6 +15,7 @@ import { useStay } from '../modal'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
 import { Corners } from './Corners'
+import { ENGINE_LOGS } from './settings/Engine'
 import { ZoomCluster } from './ViewMenu'
 
 // The page in a browser: its modules read the window, location and storage at import. React checks the window for a
@@ -91,6 +92,16 @@ it.each([
   const page = rail('canvas', {}, undefined, shown)
   await page.click(opener)
   expect(page.said().find((name) => name.startsWith('整理'))).toMatch(/^整理画布/)
+})
+
+it('a part of the canvas that failed to draw opens the log at the page’s lines, with 返回 to the canvas', async () => {
+  let store: Store | undefined
+  const page = rail('canvas', {}, (s) => {
+    store = s
+    s.set({ openLogs: 'page' })
+  })
+  await page.settle()
+  expect(store?.state.place).toEqual({ ...ENGINE_LOGS, log: 'page', from: CANVAS })
 })
 
 it.each([

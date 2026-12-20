@@ -20,7 +20,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { IconButton, Machine, Terminal, Trash } from '../../icons'
-import { placeAt } from '../../places/places'
+import { jump, placeAt } from '../../places/places'
 import { backToLocal, servers } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -192,10 +192,7 @@ function Host({ store }: { store: Store }) {
   return (
     <>
       <Row label="用远程机器" note="添加一台 SSH 机器，再在它的卡片上选「开放给多人使用」。">
-        <button
-          className="pill"
-          onClick={() => store.set({ place: { ...placeAt('engine'), setting: REMOTE_MACHINES, from: { place: 'servers' } } })}
-        >
+        <button className="pill" onClick={() => jump(store, { ...placeAt('engine'), setting: REMOTE_MACHINES })}>
           添加机器
         </button>
       </Row>
