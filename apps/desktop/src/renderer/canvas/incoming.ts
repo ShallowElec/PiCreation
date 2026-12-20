@@ -1,13 +1,13 @@
 /**
  * What a paste or a drop brings to the canvas, read from its data in this order: a model dragged from the 模型库;
- * pictures copied in PiCreation; a project file, imported as a project of its own; picture files (a screenshot, an image copied in a browser or another
+ * pictures copied in PiCreation; settings 复制参数 copied, as the recipe file beside their text; a project file, imported as a project of its own; picture files (a screenshot, an image copied in a browser or another
  * app, files from the file manager), among which a JSON file, such as a workflow, is a card with the recipe it carries; the images of a copied or dragged part of a web page, or an image's address; a
  * recipe file's text; any other text, as the description of a new picture.
  */
 import type { ModelRef } from '@picreation/plugin-api'
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
 import { modelRefSchema } from '@picreation/kernel/shared/image'
-import { readCopied, type Copied } from './clipboard'
+import { readCopied, readRecipes, type Copied } from './clipboard'
 
 /** The type a model dragged from the 模型库 travels under, as the JSON of a `DraggedModel`. */
 export const MODEL_TYPE = 'application/x-picreation-model'
@@ -79,6 +79,8 @@ export function incoming(files: readonly File[], get: (type: string) => string):
   if (model) return { kind: 'model', model }
   const copied = readCopied(get('text/html'))
   if (copied) return { kind: 'copied', copied }
+  const recipes = readRecipes(get('text/html'))
+  if (isRecipeFile(recipes)) return { kind: 'recipes', text: recipes }
   const text = get('text/plain').trim()
   // A system gives the file no type it knows, so its name says what it is.
   const project = files.find((f) => f.name.toLowerCase().endsWith(`.${BUNDLE_EXTENSION}`))

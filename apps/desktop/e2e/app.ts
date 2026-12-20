@@ -289,3 +289,19 @@ export async function unfoldPlaces(page: Page, press: 'click' | 'tap' = 'click')
  * both; on a loaded machine one fake run takes 2–2.6 s, and two outlast the 5 s an expect waits by default.
  */
 export const TWO_RUNS = { timeout: 10_000 }
+
+/**
+ * Puts back on `app`'s clipboard the recipe file 复制参数 copied with each picture `size` px square, as text, which a
+ * paste takes in as a recipe file too. 复制参数 keeps the file in the HTML beside the settings' text, and writes the
+ * clipboard once: Ctrl+C writes it again with the picture's PNG whenever that is read, which could undo the change.
+ */
+export async function resizeCopiedRecipes(app: ElectronApplication, size: number) {
+  await app.evaluate(async ({ clipboard }, size) => {
+    const [item] = (await clipboard.read()).filter((i) => i.types.includes('text/html'))
+    const html = item ? await (await item.getType('text/html')).text() : ''
+    const found = /data-picreation-recipes="([^"]*)"/.exec(html)?.[1] ?? ''
+    const file = JSON.parse(decodeURIComponent(found)) as { pictures: { recipe: object }[] }
+    for (const p of file.pictures) Object.assign(p.recipe, { width: size, height: size })
+    await clipboard.writeText(JSON.stringify(file))
+  }, size)
+}

@@ -107,7 +107,8 @@ test('review opened from the focus view’s 还有 N 张 hides the view’s bar 
     const draft = window.locator('.draft-card')
     for (let more = 0; more < 3; more++) await draft.getByRole('button', { name: '多一张' }).click()
     await draft.getByRole('button', { name: '生成', exact: true }).click()
-    await node(window, '海边').click()
+    // The four show two by two on the card once they are made: picking the first, which the picture shows, ends that.
+    await node(window, '海边').getByRole('button', { name: '第 1 张', exact: true }).click()
     await window.keyboard.press('Enter')
     await expect(window.locator('.focus-scene.open')).toHaveCount(1)
     for (const older of ['7', '11']) {
@@ -144,7 +145,7 @@ test('a picture open in its focus view runs from its own button and shows the ru
     const window = await app.firstWindow()
     await focused(window, 1)
     await mainOf(window)
-      .getByRole('button', { name: /^重新生成/ })
+      .getByRole('button', { name: /^再生成/ })
       .click()
     await expect(mainOf(window).locator('.card2d-state')).toBeVisible()
     await expect(mainOf(window).locator('.card2d-progress')).toBeVisible()
@@ -165,7 +166,7 @@ test('while a new run previews over a picture in its focus view, the picture’s
     const tab = mainOf(window).locator('.focus-tab')
     await expect(tab).toContainText(/种子 \d+/)
     await mainOf(window)
-      .getByRole('button', { name: /^重新生成/ })
+      .getByRole('button', { name: /^再生成/ })
       .click()
     await expect(mainOf(window).locator('.card2d-preview')).toBeVisible(WHOLE_RUN)
     // A new picture draws a new seed for each run, known only once it is made.

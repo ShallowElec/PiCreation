@@ -298,6 +298,41 @@ body,
   object-fit: cover;
 }
 
+/*
+ * A run of several's results two by two in the picture's place (NodeCard `JustMade`). Each cell is half the picture
+ * each way, less the gap, so a result of the picture's shape fills it all but uncut; two make one row across the middle.
+ */
+.card2d-overview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: calc(50% - 1px);
+  align-content: center;
+  gap: 2px;
+  height: 100%;
+}
+
+.card2d-overview button {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--sr-chip);
+}
+
+.card2d-overview button.current::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px var(--sr-star);
+}
+
+/* The pointer lights up a result only where a click shows it: on a page that may only view, a click ends the overview. */
+.card2d-overview.picks button:hover img,
+.card2d-overview button:focus-visible img {
+  filter: brightness(1.12);
+}
+
 .card2d-media .card2d-preview {
   position: absolute;
   inset: 0;
@@ -605,7 +640,7 @@ body,
   display: none;
 }
 
-/* Its word must still fit a tight row, 重新生成 3 张 the longest, so the button's padding and gap shrink there. */
+/* Its word must still fit a tight row, 再生成 3 张 the longest, so the button's padding and gap shrink there. */
 .card2d-row.tight .card2d-run {
   gap: 4px;
   padding: 0 8px;
@@ -945,6 +980,45 @@ body,
   width: 11px;
   height: 11px;
   color: var(--liked);
+}
+
+/*
+ * A thumbnail with its 删除这张 in the corner, clear of the middle a click on the thumbnail aims at, which shows while the
+ * pointer is on the thumbnail or the key is on it, and takes no click while it does not show: a tap on a thumbnail, with
+ * no pointer over it first, shows that result.
+ */
+.card2d-thumb {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+.card2d-strip .card2d-thumb > .card2d-thumb-remove {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #0e0c09c8;
+  color: var(--sr-t1);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.card2d-thumb:hover > .card2d-thumb-remove,
+.card2d-strip .card2d-thumb > .card2d-thumb-remove:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.card2d-strip .card2d-thumb-remove svg {
+  position: static;
+  width: 9px;
+  height: 9px;
+  color: inherit;
 }
 
 .card2d-strip .card2d-all {
@@ -2503,16 +2577,25 @@ body,
  * The inspector is narrower than the strip of a card's eight newest results with 全部: the thumbnails narrow to keep
  * them and 全部 on one row, rather than 全部 dropping to a row of its own or the strip scrolling sideways.
  */
-.inspector .card2d-strip button {
+.inspector .card2d-strip button,
+.inspector .card2d-thumb {
   flex: 0 1 40px;
   min-width: 16px;
+}
+
+/*
+ * The panel's thumbnails shrink with the results, to 16 px, where a × in the corner would cover the middle a click on
+ * the thumbnail aims at; there, ⋯ and 浏览结果 remove one.
+ */
+.inspector .card2d-strip .card2d-thumb > .card2d-thumb-remove {
+  display: none;
 }
 
 .inspector .card2d-strip .card2d-all {
   flex: none;
 }
 
-/* An older result's two actions, one height and one icon gap: 设为当前 the bright one, 套用参数 beside it. */
+/* An older result's two actions, one height and one icon gap: 设为当前 the bright one, 用这张的参数 beside it. */
 .inspector-use {
   display: inline-flex;
   align-items: center;
@@ -2538,6 +2621,22 @@ body,
   background: var(--sr-star);
   color: var(--sr-ink);
   font-weight: 600;
+}
+
+/* Under the older result's settings it restores, set apart from the last of them. */
+.inspector-fields > .inspector-use {
+  margin-top: 12px;
+}
+
+/* Greyed, still under the pointer, so its tip can say why. */
+.inspector-use:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.inspector-use:disabled:hover {
+  background: var(--sr-s2);
+  color: var(--sr-t2);
 }
 
 /*

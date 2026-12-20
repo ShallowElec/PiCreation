@@ -6,7 +6,7 @@
  * ‹ or I folds it to a tab on the edge, and it stays folded for every selection until opened again. It reads the backend
  * and the project only while something is selected, and checks a run only while it holds the run button.
  */
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { ModelChoice } from '@picreation/plugin-api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { thumbUrl, type BackendInfo } from '@picreation/kernel/shared/api'
@@ -17,6 +17,7 @@ import {
   isStale,
   money,
   offersFor,
+  olderMade,
   placesOf,
   promptSource,
   runRecipe,
@@ -63,7 +64,7 @@ import {
   type CardActions,
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
-import { differences, diffLine } from './differences'
+import { asRun, asSet, differences, diffLine, recipeFieldOf, settingsPatch } from './differences'
 import { StepInspector, StepList } from './EditLayer'
 import { useFailure, useRunStep } from './hooks/useCheck'
 import type { FocusCard } from './focus'
@@ -365,9 +366,12 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
       )}
       {p.results.length > 0 && (
         <Section store={store} name="结果">
-          <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
+          <ResultsStrip store={store} id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
           <MadeStats store={store} made={p.results[p.current]?.made} seed />
         </Section>
+      )}
+      {recipe && p.current < p.results.length - 1 && (
+        <OlderSettings key={p.results[p.current]?.asset} store={store} id={id} p={p} recipe={recipe} mayEdit={mayEdit} />
       )}
       {recipe && own && (
         <RecipeSections
@@ -747,12 +751,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
               <Pick />
               设为当前
             </button>
-            {made && (
-              <button className="inspector-use" onClick={() => void act.setRecipe(store, id, made.recipe)}>
-                <Copy />
-                套用参数
-              </button>
-            )}
+            {made && <UseSettings store={store} id={id} made={made.recipe} />}
           </>
         )
       }
@@ -803,25 +802,43 @@ function madeFree(info: BackendInfo, made: NonNullable<Result['made']>): boolean
 }
 
 /**
- * The recipe older result `result` of picture `p` was made with, to read, not to change: each field it was made with
- * differently from the current result marked, with its value then and now on hover.
+ * The recipe result `result` of picture `p` was made with, to read, not to change: each field it was made with
+ * differently from `against` marked, with its value then and now on hover. By default against the current result, as a
+ * history card of the focus view is; against the picture's own recipe (`asRun`) for the older result it shows, with the
+ * seed as set, random or fixed, which is what 用这张的参数 (`children`) sets.
  */
-function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: Result }) {
+function MadeWith({
+  store,
+  p,
+  result,
+  against,
+  name = '生成参数',
+  children,
+}: {
+  store: Store
+  p: ImageParams
+  result: Result
+  against?: Result
+  name?: string
+  children?: ReactNode
+}) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
+  const { entries } = useStore(store, (s) => s.contributions)
   const made = result.made
   if (!made) return null
   const { recipe } = made
   const nodeName = (n: string) => readImage(doc.nodes[n])?.name ?? '未命名'
-  const now = p.results[p.current]
+  const now = against ?? p.results[p.current]
   // Either result may have recorded the name of a VAE neither its backend nor the library knows any longer.
   const recorded = [...(made.provenance?.models ?? []), ...(now?.made?.provenance?.models ?? [])]
   const vaeOf = (r: Recipe) => vaeName(offersFor(backend, r.model), library, recorded, r.vae)
-  const diffs = differences(result, now, {
+  const diffs = differences(against ? asSet(result) : result, now, {
     model: (r) => modelTitle(backend, library, r),
     vae: vaeOf,
     node: nodeName,
+    field: recipeFieldOf(backend.models, entries),
   })
   const row = (key: string, label: string, fields: readonly string[], value: ReactNode, wide = false) => {
     const marked = diffs.filter((d) => fields.includes(d.field))
@@ -844,19 +861,66 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
   // The settings without a row of their own say what differs in a row each, with their value then.
   const others = diffs.filter((d) => d.kind === 'settings' && !(sampling as readonly string[]).includes(d.field))
   return (
-    <Section store={store} name="生成参数">
+    <Section store={store} name={name}>
       <div className="inspector-recipe">
         {row('prompt', '提示词', ['prompt'], recipe.prompt || '无', true)}
         {row('model', '模型', ['model'], modelTitle(backend, library, recipe), true)}
         {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
         {row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
-        {/* A platform that draws its own seed tells none: a number here would not make the picture again. */}
-        {made.seed !== undefined && row('seed', '种子', ['seed'], made.seed)}
+        {/* A platform that draws its own seed tells none: a number here would not make the picture again. As set, the
+            seed drawn is the 结果 section's. */}
+        {against
+          ? row('seed', '种子', ['seed'], recipe.seed ?? '随机')
+          : made.seed !== undefined && row('seed', '种子', ['seed'], made.seed)}
         {used.map((f) => row(f, samplingName[f], [f], f === 'vae' ? vaeOf(recipe) : recipe[f]))}
         {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
         {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
       </div>
+      {children}
     </Section>
+  )
+}
+
+/**
+ * The settings of the older result picture `id` shows while they are not what it runs now (`olderMade`), marked where
+ * they differ from its own recipe, and, on a page that may edit, 用这张的参数, which makes them its recipe in one undo
+ * step and greys once nothing it sets differs. That ends `olderMade`, but the section stays until another result is
+ * shown (the caller keys it by the result), so nothing moves up under the pointer that clicked it.
+ */
+function OlderSettings({ store, id, p, recipe, mayEdit }: { store: Store; id: string; p: ImageParams; recipe: Recipe; mayEdit: boolean }) {
+  const doc = useStore(store, (s) => s.doc)
+  const [restored, setRestored] = useState(false)
+  const result = p.results[p.current]
+  const made = result?.made
+  if (!result || !made || !(restored || olderMade(doc, id))) return null
+  return (
+    <MadeWith store={store} p={p} result={result} against={asRun(doc, id, recipe)} name="这张的参数">
+      {mayEdit && <UseSettings store={store} id={id} made={made.recipe} used={() => setRestored(true)} />}
+    </MadeWith>
+  )
+}
+
+/**
+ * 用这张的参数: makes picture `id`'s recipe `made`, a result's, in one undo step, setting only what differs
+ * (`settingsPatch`), and greyed once nothing it would set differs, as when only an input or a text's description does.
+ */
+function UseSettings({ store, id, made, used }: { store: Store; id: string; made: Recipe; used?: () => void }) {
+  const doc = useStore(store, (s) => s.doc)
+  const patch = settingsPatch(doc, id, made)
+  const sets = Object.keys(patch).length > 0
+  return (
+    <button
+      className="inspector-use"
+      disabled={!sets}
+      data-tip={sets ? undefined : '已是这张的参数'}
+      onClick={() => {
+        used?.()
+        void act.setRecipe(store, id, patch)
+      }}
+    >
+      <Copy />
+      用这张的参数
+    </button>
   )
 }
 

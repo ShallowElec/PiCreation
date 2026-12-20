@@ -73,6 +73,28 @@ export function transfer(copied: Copied): { text: string; html: string } {
   return { text, html: `<span ${DATA}="${encodeURIComponent(JSON.stringify(copied))}">${escapeHtml(text)}</span>` }
 }
 
+/** The HTML attribute that holds a recipe file 复制参数 copied, as URI-encoded JSON, as `DATA` holds copied cards. */
+const RECIPES = 'data-picreation-recipes'
+
+/**
+ * What 复制参数 puts on the clipboard: `text`, the settings as other tools read them (`infotext`), as plain text, and
+ * the recipe file `json` in HTML around it, which a paste here reads back (`readRecipes`) rather than the text.
+ */
+export function recipesTransfer(json: string, text: string): { text: string; html: string } {
+  return { text, html: `<span ${RECIPES}="${encodeURIComponent(json)}">${escapeHtml(text)}</span>` }
+}
+
+/** The recipe file in the clipboard's HTML, as `recipesTransfer` put it there; '' when there is none. */
+export function readRecipes(html: string): string {
+  const found = new RegExp(`${RECIPES}="([^"]*)"`).exec(html)?.[1]
+  if (!found) return ''
+  try {
+    return decodeURIComponent(found)
+  } catch {
+    return '' // mangled on the way: no recipe file to paste
+  }
+}
+
 /**
  * The clipboard's HTML as copied pictures, or null when it is anything else. The system may wrap the fragment in a
  * document of its own (Windows does), so the attribute is looked for rather than the whole HTML read.
@@ -113,7 +135,7 @@ type Sourced = { source?: { asset?: unknown } }
 
 /**
  * Every file the copied pictures refer to, so they can be brought over from another project: their pictures and the
- * workflow file a recipe's model came from, the card's own or the one a result was made with, which 套用参数 sends back.
+ * workflow file a recipe's model came from, the card's own or the one a result was made with, which 用这张的参数 sends back.
  */
 export function assetsOf(copied: Copied): string[] {
   const found = new Set<string>()
@@ -147,7 +169,7 @@ export function assetsOf(copied: Copied): string[] {
 /**
  * `copied` with no recipe naming a workflow file of `missing`, which no project had to bring over: the card then lacks
  * its model, as an imported recipe may, where the kernel would refuse a paste naming a file the project does not hold.
- * A result's recipe loses it too, so 套用参数 on it is not refused, and the result stays as fresh as the card's recipe.
+ * A result's recipe loses it too, so 用这张的参数 on it is not refused, and the result stays as fresh as the card's recipe.
  */
 export function withoutSources(copied: Copied, missing: readonly string[]): Copied {
   const strip = <R extends Sourced | null | undefined>(recipe: R): R => {

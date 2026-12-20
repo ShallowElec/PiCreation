@@ -3,11 +3,14 @@ import type { Actor, Outcome, Undone } from '@picreation/core'
 import {
   cardRects,
   connectBlocker,
+  isVideo,
   MEDIA_ID,
   nameFromPrompt,
   OUT,
   readImage,
   replacedLine,
+  RESULTS_REMOVED,
+  type ImageParams,
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
@@ -24,7 +27,7 @@ import { assetsOf, namedHere, placed, withoutSources, type Copied } from '../can
 import { gridNames } from '../labels'
 import { stepFieldsOf } from '../registry'
 import { noteSending, type Store } from '../store'
-import { toast } from '../toast'
+import { dismiss, toast } from '../toast'
 
 /**
  * The kernel's refusals of what a write leaves that are worded for the user, by their opening: a node's params, named
@@ -187,6 +190,83 @@ export async function like(store: Store, ids: string[], liked: boolean): Promise
 
 /** Likes (or unlikes) result `index` of picture `id`, whether the picture shows it or not. */
 export const likeResult = (id: string, index: number, liked: boolean) => send('image.like', { items: [{ id, index }], liked })
+
+/** How long a notice with 撤销 stays: long enough to read what was done and reach back. */
+const UNDO_MS = 8000
+/** The notice of the newest removal of results: only its 撤销 is left, as an older one's would take back a newer one. */
+let removalNotice: number | undefined
+/**
+ * The results each page has on their way out, by picture and file, until its copy no longer shows them: a removal
+ * before then leaves them out, as a second click on a ×, or a second Delete, which the kernel would refuse as a result
+ * no longer there.
+ */
+const removing = new WeakMap<Store, Set<string>>()
+
+/**
+ * Removes the results of picture `id` made as files `assets` as one undo step, and says with 撤销 what `said` makes of
+ * the files it sent, which leave out those already on their way out, as 撤销 brings back only the ones sent. 撤销 takes
+ * the step back while it is still the person's newest; after another edit it would take back that edit instead, so it
+ * says where to undo.
+ */
+async function removeResults(store: Store, id: string, assets: string[], said: (sent: string[]) => string): Promise<void> {
+  const pending = removing.get(store) ?? new Set<string>()
+  removing.set(store, pending)
+  const key = (asset: string) => `${id} ${asset}`
+  const sent = assets.filter((asset) => !pending.has(key(asset)))
+  if (!sent.length) return
+  for (const asset of sent) pending.add(key(asset))
+  const gone = () => {
+    for (const asset of sent) pending.delete(key(asset))
+  }
+  const outcome = await send('image.removeResults', { id, assets: sent })
+  if (!outcome.ok) {
+    gone()
+    return
+  }
+  void store.caughtUp().then(gone)
+  if (removalNotice !== undefined) dismiss(removalNotice)
+  removalNotice = toast(said(sent), UNDO_MS, {
+    label: '撤销',
+    run: () => {
+      if (store.state.history.undo === RESULTS_REMOVED) void undo()
+      else toast('之后又改过项目，请用工具栏的「撤销」逐步撤销')
+    },
+  })
+}
+
+/**
+ * Whether result `index` of picture `p` can be removed on its own (删除这张): one of several. The last one goes with its
+ * card (删除), so no card is left showing nothing.
+ */
+export const removable = (p: ImageParams, index: number): boolean => !!p.results[index] && p.results.length > 1
+
+/**
+ * Removes picture `id`'s result made as file `asset` (删除这张, or 这段 for a video), as one undo step with a notice
+ * offering 撤销. By its file, not its place: a menu names the result it opened on, and its place can hold another by the
+ * time it is picked; one the page's copy no longer has is gone already, and nothing is removed in its stead.
+ */
+export async function removeResult(store: Store, id: string, asset: string): Promise<void> {
+  const r = readImage(store.state.doc.nodes[id])?.results.find((x) => x.asset === asset)
+  if (r) await removeResults(store, id, [r.asset], () => `已删除这${r.kind === 'video' ? '段' : '张'}结果`)
+}
+
+/**
+ * Why picture `p` cannot keep only its liked results (只保留喜欢的), or null when it can: some are liked and some not.
+ * Worded for the menu entry it greys.
+ */
+export function keepLikedBlocker(p: ImageParams): string | null {
+  const liked = p.results.filter((r) => r.liked).length
+  if (liked === 0) return '先把要保留的结果标为喜欢'
+  return liked === p.results.length ? '结果都已标为喜欢' : null
+}
+
+/** Removes picture `id`'s results not liked (只保留喜欢的), as one undo step with a notice offering 撤销. */
+export async function keepLiked(store: Store, id: string): Promise<void> {
+  const p = readImage(store.state.doc.nodes[id])
+  if (!p || keepLikedBlocker(p)) return
+  const unliked = p.results.flatMap((r) => (r.liked ? [] : [r.asset]))
+  await removeResults(store, id, unliked, (sent) => `已删除 ${sent.length} ${isVideo(p) ? '段' : '张'}未喜欢的结果`)
+}
 
 /** Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. */
 export async function setSteps(store: Store, id: string, steps: Step[]): Promise<void> {

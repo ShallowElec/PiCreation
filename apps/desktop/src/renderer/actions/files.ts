@@ -2,8 +2,9 @@
 import { readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
-import { importRecipes, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
+import { importRecipes, infotext, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
 import { api, uploadPluginArchive } from '../bridge'
+import { recipesTransfer } from '../canvas/clipboard'
 import { stepFieldsOf } from '../registry'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
@@ -70,11 +71,20 @@ export function exportRecipeFile(store: Store, ids: string[]): void {
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
-/** Puts the recipe file of the pictures among `ids` on the clipboard as text, which a paste here brings back as new pictures. */
+/**
+ * Puts the settings of the pictures among `ids` on the clipboard: as text in A1111's form (`infotext`), which other
+ * tools read, and as the recipe file in the HTML beside it (`recipesTransfer`), which a paste here brings back as new
+ * pictures.
+ */
 export function copyRecipes(store: Store, ids: string[]): void {
   const file = recipesOf(store, ids)
-  if (file)
-    void navigator.clipboard.writeText(JSON.stringify(file)).then(() => toast(`已复制 ${file.pictures.length} 张图片的参数`), failed)
+  if (!file) return
+  const { text, html } = recipesTransfer(JSON.stringify(file), infotext(store.state.doc, ids, store.state.backend.models))
+  const item = new ClipboardItem({
+    'text/plain': new Blob([text], { type: 'text/plain' }),
+    'text/html': new Blob([html], { type: 'text/html' }),
+  })
+  void navigator.clipboard.write([item]).then(() => toast(`已复制 ${file.pictures.length} 张图片的参数`), failed)
 }
 
 /** Lets the user choose one file; null when they cancel. In the desktop app the chooser is the system's own. */

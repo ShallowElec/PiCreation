@@ -20,7 +20,23 @@ import { CardTools } from './SelectionToolbar'
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
-  vi.stubGlobal('navigator', { platform: 'Linux', clipboard: { writeText: vi.fn(() => Promise.resolve()) } })
+  vi.stubGlobal('navigator', {
+    platform: 'Linux',
+    clipboard: { writeText: vi.fn(() => Promise.resolve()), write: vi.fn(() => Promise.resolve()) },
+  })
+  // What a page puts on the clipboard, each type as the Blob it was given.
+  vi.stubGlobal(
+    'ClipboardItem',
+    class {
+      items: Record<string, Blob>
+      constructor(items: Record<string, Blob>) {
+        this.items = items
+      }
+      getType(type: string) {
+        return Promise.resolve(this.items[type])
+      }
+    },
+  )
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   // Where a menu opens is measured against the window.
   vi.stubGlobal('innerWidth', 1920)
@@ -72,7 +88,7 @@ it.each([
   ['an imported picture no step can edit', ['view', 'edit', 'run'], false, false],
 ])('the toolbar and the right-click menu of the one picture selected offer the same actions: %s', async (_, scopes, recipe, editable) => {
   const store = page(scopes, recipe)
-  const verbs = { variant: none, draw: none, focus: none, ...(editable && { edit: none }) }
+  const verbs = { variant: none, same: none, reference: none, focus: none, ...(editable && { edit: none }) }
   const got: { menu?: (MenuEntry | 'line')[] } = {}
   function Menu() {
     const adding = useAdding({ store, scene: { selected: new Set(['p']) }, verbs: () => verbs } as unknown as Parameters<
@@ -93,20 +109,27 @@ it.each([
   })
 })
 
-it('复制参数 in the toolbar’s ⋯ copies the picture’s recipe as a file a paste takes back in', async () => {
-  const toolbar = mount(<CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, draw: none }} />)
+it('复制参数 in the toolbar’s ⋯ copies the picture’s settings as A1111 text, beside the recipe file a paste here takes back in', async () => {
+  const toolbar = mount(
+    <CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, same: none, reference: none }} />,
+  )
   await toolbar.click('更多')
   await toolbar.click(toolbar.said().find((name) => name.startsWith('复制参数')) ?? '')
-  const text = String(vi.mocked(navigator.clipboard.writeText).mock.calls[0]?.[0])
-  const pasted = incoming([], (type) => (type === 'text/plain' ? text : ''))
+  const [item] = (vi.mocked(navigator.clipboard.write).mock.calls[0]?.[0] ?? []) as ClipboardItem[]
+  const read = async (type: string) => (await item?.getType(type))?.text() ?? ''
+  const [text, html] = await Promise.all([read('text/plain'), read('text/html')])
+  const pasted = incoming([], (type) => (type === 'text/plain' ? text : type === 'text/html' ? html : ''))
   const names = pasted?.kind === 'recipes' && (JSON.parse(pasted.text) as { pictures: { name: string }[] }).pictures.map((p) => p.name)
-  expect(names).toEqual(['灯塔'])
+  expect({ text: text.split('\n'), names }).toEqual({
+    text: ['灯塔', 'Steps: 30, Sampler: euler, Schedule type: moss, CFG scale: 3, Shift: 5, Size: 512x512, Model: m, Model id: m'],
+    names: ['灯塔'],
+  })
 })
 
 it('参数网格… in the toolbar’s ⋯ opens the folded inspector at 对比与网格, with the picture’s grid form open', async () => {
   const store = page(['view', 'edit', 'run'], true)
   store.set({ inspectorFolded: true, foldedSections: ['提示词', '对比与网格'] })
-  const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, draw: none }} />)
+  const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />)
   await toolbar.click('更多')
   await toolbar.click(toolbar.said().find((name) => name.startsWith('参数网格…')) ?? '')
   const { inspectorFolded, foldedSections, sweeping } = store.state
@@ -118,7 +141,9 @@ it.each([
   ['置于底层', 'back'],
 ])('%s in the toolbar’s ⋯ sends node.reorder to the %s for the picture', async (label, to) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: undefined, rev: 1 })
-  const toolbar = mount(<CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, draw: none }} />)
+  const toolbar = mount(
+    <CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, same: none, reference: none }} />,
+  )
   await toolbar.click('更多')
   await toolbar.click(label)
   expect(execute.mock.calls.map(([request]) => request)).toEqual([{ command: 'node.reorder', args: { ids: ['p'], to } }])
@@ -128,7 +153,7 @@ it.each([
 async function menuOf(store: Store, selected: string[], extra: object = {}): Promise<(MenuEntry | 'line')[]> {
   const got: { menu?: (MenuEntry | 'line')[] } = {}
   function Menu() {
-    const verbs = () => ({ variant: none, draw: none })
+    const verbs = () => ({ variant: none, same: none, reference: none })
     const adding = useAdding({ store, scene: { selected: new Set(selected) }, verbs, ...extra } as unknown as Parameters<
       typeof useAdding
     >[0])
@@ -152,6 +177,69 @@ it('the right-click menu of several pictures offers 对比, 编组 and what the 
     offered: ['对比', '编组', '导出图片', '拼图', '分享链接', '导出参数'],
     compared: 1,
   })
+})
+
+/** Picture `p` with three results, showing the second, those of `liked` liked; clips of video when `video`. */
+function threeResults(liked: number[], video = false) {
+  const store = page(['view', 'edit', 'run'], true)
+  const p = store.state.doc.nodes.p!
+  const results = [0, 1, 2].map((i) => ({
+    asset: `${String(i).repeat(64)}.${video ? 'mp4' : 'png'}`,
+    width: 4,
+    height: 3,
+    ...(video && { kind: 'video' as const, duration: 5 }),
+    ...(liked.includes(i) && { liked: true }),
+  }))
+  store.set({ doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...p.params, results, current: 1 } } } } })
+  return store
+}
+
+it.each([
+  ['some liked offers both', [0], { remove: 'offered', keep: 'offered' }],
+  ['none liked greys 只保留喜欢的, saying what to do first', [], { remove: 'offered', keep: '先把要保留的结果标为喜欢' }],
+])('the right-click menu of a picture with several results, %s', async (_, liked, offered) => {
+  const menu = await menuOf(threeResults(liked), ['p'])
+  const state = (label: string) => {
+    const e = entry(menu, label)
+    return e ? (e.disabled ?? 'offered') : 'missing'
+  }
+  expect({ remove: state('删除这张'), keep: state('只保留喜欢的') }).toEqual(offered)
+})
+
+it.each([
+  ['删除这张 removes the result shown', '删除这张', [1]],
+  ['只保留喜欢的 removes those not liked', '只保留喜欢的', [1, 2]],
+])('%s in one command, by their files', async (_, label, files) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: undefined, rev: 1 })
+  entry(await menuOf(threeResults([0]), ['p']), label)?.run()
+  const assets = files.map((i) => `${String(i).repeat(64)}.png`)
+  expect(execute.mock.calls.map(([request]) => request)).toEqual([{ command: 'image.removeResults', args: { id: 'p', assets } }])
+})
+
+it.each([
+  ['an earlier result went removes that one still', [1, 2], [1]],
+  ['that result went removes none in its stead', [0, 2], []],
+])('删除这张 in a menu opened before %s', async (_, left, files) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: undefined, rev: 1 })
+  const store = threeResults([])
+  const menu = await menuOf(store, ['p'])
+  // Another member's removal reaches the page's copy while the menu, opened on the second result, is open.
+  const p = store.state.doc.nodes.p!
+  const { results } = p.params as { results: object[] }
+  store.set({
+    doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...p.params, results: left.map((i) => results[i]), current: 0 } } } },
+  })
+  entry(menu, '删除这张')?.run()
+  const sent = files.map((i) => ({ command: 'image.removeResults', args: { id: 'p', assets: [`${String(i).repeat(64)}.png`] } }))
+  expect(execute.mock.calls.map(([request]) => request)).toEqual(sent)
+})
+
+it('the right-click menu of a video with several clips offers 删除这段 for the one it shows', async () => {
+  expect(entry(await menuOf(threeResults([], true), ['p']), '删除这段')).toBeDefined()
+})
+
+it('the right-click menu of a picture with one result has no 删除这张, its 删除 taking the card', async () => {
+  expect(entry(await menuOf(page(['view', 'edit', 'run'], true), ['p']), '删除这张')).toBeUndefined()
 })
 
 it('the right-click menu of a picture the desktop app can hand out offers 拖出到其他应用, whose drag hands over its file', async () => {
@@ -208,7 +296,9 @@ function tipSide(classes: string) {
 }
 
 it('拼图 greyed in the toolbar’s ⋯ of one picture says what to do in a tip beside the menu, not over the row above', async () => {
-  const toolbar = mount(<CardTools store={page(['view', 'edit', 'run', 'own'], true)} id="p" verbs={{ variant: none, draw: none }} />)
+  const toolbar = mount(
+    <CardTools store={page(['view', 'edit', 'run', 'own'], true)} id="p" verbs={{ variant: none, same: none, reference: none }} />,
+  )
   await toolbar.click('更多')
   const row = toolbar.tagged('button').find((b) => b['aria-disabled'] === 'true' && b['data-tip']?.includes('拼图'))
   expect({ tip: row?.['data-tip'], side: tipSide(row?.class ?? '') }).toEqual({ tip: '再选一张图片才能拼图', side: 'right' })
@@ -231,9 +321,9 @@ it('the right-click menu of a picture sets 删除 and the plugins’ entries apa
 })
 
 it.each([
-  ['one video says 视频', ['v'], ['以此新建视频', '导出视频']],
+  ['one video says 视频', ['v'], ['导出视频']],
   ['a video and a picture together say neither', ['v', 'p'], ['导出']],
-])('the right-click menu of %s', async (_, selected, labels) => {
+])('the right-click menu’s 导出 of %s', async (_, selected, labels) => {
   const store = page(['view', 'edit', 'run'], true)
   const p = store.state.doc.nodes.p!
   const params = p.params as { results: object[] }
@@ -242,7 +332,7 @@ it.each([
   store.set({ doc: { ...store.state.doc, nodes: { p, v } } })
   const menu = await menuOf(store, selected, { several: { compare: none, group: none } })
   const said = menu.flatMap((e) => (e === 'line' ? [] : [e.label]))
-  expect(said.filter((label) => /^(以此新建|导出(图片|视频)?$)/.test(label))).toEqual(labels)
+  expect(said.filter((label) => /^导出(图片|视频)?$/.test(label))).toEqual(labels)
 })
 
 const clipModel = {
@@ -254,13 +344,13 @@ const clipModel = {
 it.each([
   ['can run offers it', clipModel, undefined],
   ['cannot run greys it, as the add panel’s 新建视频 is', backend, '未安装：没有能生成视频的模型'],
-])('以此新建视频 on a video while a model that makes videos %s', async (_, info, disabled) => {
+])('用作参考 on a video while a model that makes videos %s', async (_, info, disabled) => {
   const store = page(['view', 'edit', 'run'], true)
   const p = store.state.doc.nodes.p!
   const params = p.params as { results: object[] }
   const clip = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video', width: 4, height: 3 }
   store.set({ backend: info as never, doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...params, results: [clip] } } } } })
-  expect(entry(await menuOf(store, ['p']), '以此新建视频')?.disabled).toBe(disabled)
+  expect(entry(await menuOf(store, ['p']), '用作参考')?.disabled).toBe(disabled)
 })
 
 const OPEN = '在 ComfyUI 中打开'
@@ -269,10 +359,14 @@ const OPEN = '在 ComfyUI 中打开'
  * The toolbar's ⋯, open, of picture `p` of a ComfyUI workflow, on a page that may run: the workflow runs on a backend
  * that is `b` over one that edits, whose engine's page is on its loopback; the page is a server's with `server`; the
  * Python environments are `envs`; and the workflow is `listed`, else one a picture brought in before ComfyUI listed
- * it, and one ComfyUI's editor `opens`, else a model it does not, as a checkpoint. With its 在 ComfyUI 中打开 row, what
- * `window.open` was asked and the toasts showing.
+ * it, and one ComfyUI's editor `opens`, else a model it does not, as a checkpoint; with `older`, the picture shows an
+ * older result made from another prompt. With its 在 ComfyUI 中打开 row, what `window.open` was asked and the toasts
+ * showing.
  */
-async function workflowMenu(b: Partial<BackendSummary>, { server = false, envs = [] as EnvInfo[], listed = true, opens = true } = {}) {
+async function workflowMenu(
+  b: Partial<BackendSummary>,
+  { server = false, envs = [] as EnvInfo[], listed = true, opens = true, older = false } = {},
+) {
   const model = {
     id: 'workflow:flux',
     name: 'Flux',
@@ -287,10 +381,17 @@ async function workflowMenu(b: Partial<BackendSummary>, { server = false, envs =
   const info = { models: listed ? [model] : [], backends: [{ ...comfy, engine, ...b }], runsOn: {} }
   const kept = { kind: 'model', name: model.id, backend: 'comfyui', title: '1a2b3c4d' }
   const recipe = { ...defaultRecipe({ model: '', tier: '', width: 512, height: 384, count: 1 }, info as never, '灯塔'), model: model.id }
+  const own = { ...recipe, refs: listed ? [] : [kept] }
+  const made = (prompt: string, n: number) => ({
+    asset: `${String(n).repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: { ...own, prompt }, inputs: [], seed: n },
+  })
   const params = {
     name: '灯塔',
-    recipe: { ...recipe, refs: listed ? [] : [kept] },
-    results: [],
+    recipe: own,
+    results: older ? [made('雪山', 1), made(own.prompt, 2)] : [],
     current: 0,
     size: 320,
     steps: [],
@@ -320,7 +421,7 @@ async function workflowMenu(b: Partial<BackendSummary>, { server = false, envs =
   }
   const toolbar = mount(
     <>
-      <CardTools store={store} id="p" verbs={{ variant: none, draw: none }} />
+      <CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />
       <Toasts />
     </>,
   )
@@ -375,6 +476,7 @@ it.each<[string, Partial<BackendSummary>, Parameters<typeof workflowMenu>[1], st
 it.each<[string, Partial<BackendSummary>, Parameters<typeof workflowMenu>[1]]>([
   ['whose backend has no editor', { edits: undefined }, {}],
   ['whose model the engine’s editor does not open, as a checkpoint', {}, { opens: false }],
+  ['that shows an older result made from other settings than it runs now', {}, { older: true }],
 ])('a picture %s has no 在 ComfyUI 中打开', async (_, b, page) => {
   desktop.shell = undefined
   const { row } = await workflowMenu(b, page)

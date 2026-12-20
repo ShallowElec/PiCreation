@@ -2096,6 +2096,28 @@ describe('Session', () => {
   })
 })
 
+describe('Session.pipeline', () => {
+  it('of a result tells what made it, its recipe and the pictures it was made from, rather than what the card runs now', async () => {
+    const asked: Parameters<SessionBackends['pipeline']>[0][] = []
+    const { session, create } = await open(undefined, {
+      ...backends,
+      pipeline: async (job) => {
+        asked.push(job)
+        return { request: {} as never, models: [] }
+      },
+    })
+    const inputs = [{ role: 'reference' as const, node: 'gone', asset: `${'a'.repeat(64)}.png` }]
+    const made = { recipe: params({ prompt: '海边' }).recipe!, inputs, seed: 3 }
+    const id = create({ ...params({ count: 1 }), results: [{ asset: `${'b'.repeat(64)}.png`, width: 96, height: 64, made }] })
+    await session.pipeline(id, undefined, 0)
+    await session.pipeline(id, undefined)
+    expect(asked.map((job) => [job.recipe.prompt, job.inputs])).toEqual([
+      ['海边', inputs],
+      ['雾中灯塔', []],
+    ])
+  })
+})
+
 describe('Session.fillRefs', () => {
   const file = (name: string, sha256: string, kind: ModelEntry['kind']): ModelEntry => ({
     id: `sha256:${sha256}`,

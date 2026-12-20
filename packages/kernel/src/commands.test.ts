@@ -147,6 +147,13 @@ describe('image.setRecipe', () => {
     set(bus, { prompt: '夜景' })
     expect(recipeOf(bus)?.source).toEqual(source)
   })
+
+  it('empty sets of plugins’ values leave the recipe holding none, as a recipe made before any were set', () => {
+    const bus = dropped()
+    set(bus, { plugins: { 'acme.flow': { steps: 8 } }, modelFields: { 'acme.flow': { steps: { model: 'flow', title: '步数' } } } })
+    set(bus, { plugins: {}, modelFields: {} })
+    expect(Object.keys(recipeOf(bus) ?? {}).filter((key) => key === 'plugins' || key === 'modelFields')).toEqual([])
+  })
 })
 
 describe('image.setCurrent', () => {
@@ -166,6 +173,80 @@ describe('image.setCurrent', () => {
     const set = { current: current(), label: bus.undoLabel }
     bus.undo({ actor: 'user' })
     expect([set, current()]).toEqual([{ current: 1, label: '设为当前' }, 0])
+  })
+})
+
+describe('image.removeResults', () => {
+  /** A picture with results 0–3, result `current` shown, results 1 and 3 liked; made from a recipe unless `imported`. */
+  function pictureWith(current: number, imported = false): CommandBus {
+    const results = [0, 1, 2, 3].map((n) => ({ asset: asset(n), width: 64, height: 64, ...(n % 2 ? { liked: true } : {}) }))
+    const none = { models: [], backends: [], runsOn: {} } as unknown as Parameters<typeof defaultRecipe>[1]
+    const recipe = imported ? null : defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 1 }, none, '灯塔')
+    const params: ImageParams = { name: '图', recipe, results, current, size: 256, steps: [], outputs: {} }
+    const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+    return new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+      newId: () => 'x',
+      document,
+      onListenerError: (error) => {
+        throw error
+      },
+    })
+  }
+  /** Removes the results made as `files`, by their files. */
+  const remove = (bus: CommandBus, files: number[]) =>
+    bus.execute({ command: 'image.removeResults', args: { id: 'p', assets: files.map(asset) }, actor: 'user' })
+  /** The assets of the picture's results, and the one it shows. */
+  const state = (bus: CommandBus) => {
+    const p = readImage(bus.document.nodes['p'])!
+    return { results: p.results.map((r) => r.asset), shown: p.results[p.current]?.asset }
+  }
+
+  it.each([
+    ['a result not shown keeps the one shown', 2, [0], [1, 2, 3], 2],
+    ['a result named twice removes it once and keeps the one shown', 3, [0, 0], [1, 2, 3], 3],
+    ['the result shown makes the newest one left shown', 1, [1], [0, 2, 3], 3],
+    ['the newest result, shown, makes the one before it shown', 3, [3], [0, 1, 2], 2],
+  ])('removing %s, and one undo brings it back as it was', (_, current, files, left, shown) => {
+    const bus = pictureWith(current)
+    const before = state(bus)
+    expect(remove(bus, files)).toMatchObject({ ok: true })
+    const removed = { ...state(bus), label: bus.undoLabel }
+    bus.undo({ actor: 'user' })
+    expect([removed, state(bus)]).toEqual([{ results: left.map(asset), shown: asset(shown), label: '删除结果' }, before])
+  })
+
+  it('removing the results not liked keeps the liked ones with their marks', () => {
+    const bus = pictureWith(0)
+    remove(bus, [0, 2])
+    const p = readImage(bus.document.nodes['p'])!
+    expect(p.results.map((r) => [r.asset, r.liked])).toEqual([
+      [asset(1), true],
+      [asset(3), true],
+    ])
+  })
+
+  it('removing every result of a picture made from a recipe leaves it with none, to make again', () => {
+    const bus = pictureWith(0)
+    expect(remove(bus, [0, 1, 2, 3])).toMatchObject({ ok: true })
+    expect(state(bus)).toEqual({ results: [], shown: undefined })
+  })
+
+  it.each([
+    ['a file the picture does not list', false, [4]],
+    ['the last result of an imported picture', true, [0, 1, 2, 3]],
+  ])('refuses to remove %s and leaves the picture as it was', (_, imported, files) => {
+    const bus = pictureWith(0, imported)
+    const before = bus.document
+    expect(remove(bus, files)).toMatchObject({ ok: false })
+    expect(bus.document).toBe(before)
+  })
+
+  it('a removal sent again, as from a copy that does not show the first yet, is refused and takes no other result', () => {
+    const bus = pictureWith(0)
+    remove(bus, [1])
+    const once = bus.document
+    expect(remove(bus, [1])).toMatchObject({ ok: false })
+    expect(bus.document).toBe(once)
   })
 })
 

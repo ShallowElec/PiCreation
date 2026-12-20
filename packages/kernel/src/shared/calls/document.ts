@@ -34,7 +34,7 @@ export const documentCalls = {
   /**
    * Runs a command as the person at the keyboard; the kernel fills in the actor, so a page cannot claim another. Its
    * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`. On a server's
-   * kernel, deleting pictures someone else started asks the person first.
+   * kernel, deleting pictures someone else started, or results of them, asks the person first.
    */
   execute: call('view', request).returns<Outcome | Declined>(),
   /**
@@ -70,8 +70,11 @@ export const documentCalls = {
    * take and what it would cost.
    */
   check: call('view', nodeId, recipeSchema.optional()).returns<CheckResult>(),
-  /** What the node's picture would run as now, read-only, with no paths or credentials in it; see PipelineInfo. */
-  pipeline: call('view', nodeId).returns<PipelineInfo>(),
+  /**
+   * What the node's picture would run as now, read-only, with no paths or credentials in it; see PipelineInfo. With a
+   * result's index, what made that result: the recipe and the input pictures it was made from.
+   */
+  pipeline: call('view', nodeId, z.int().min(0).optional()).returns<PipelineInfo>(),
   /**
    * Puts what the node's picture would run as now into its engine's own editor, such as a workflow into ComfyUI's list,
    * and answers the address of the engine's page to open. Nothing is uploaded or paid for; it needs `run`, as it writes

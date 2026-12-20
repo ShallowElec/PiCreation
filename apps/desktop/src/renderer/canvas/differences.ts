@@ -1,8 +1,21 @@
 /**
- * What an older result of a picture was made with differently from its current result: what the focus view's history
- * cards mark with a chip each, and the inspector marks on the older result's recipe.
+ * What an older result of a picture was made with differently from its current result, or from the picture's own recipe:
+ * what the focus view's history cards and comparing mark with a chip each, and the inspector and 流程 mark on the older
+ * result's settings; and what of it 用这张的参数 sets.
  */
-import { RECIPE_TITLES, roleName, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { equal, type ProjectDocument } from '@picreation/core'
+import type { ModelField } from '@picreation/plugin-api'
+import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
+import {
+  inputEdges,
+  promptSource,
+  readImage,
+  RECIPE_TITLES,
+  roleName,
+  runRecipe,
+  type Recipe,
+  type Result,
+} from '@picreation/kernel/shared/image'
 import { tierName } from '../labels'
 
 /** A kind of difference, which has one chip; in the order the chips stand. */
@@ -28,12 +41,18 @@ export interface Difference {
   values?: { then: string; now: string }
 }
 
-/** How a recipe's model and VAE, and an input's picture, are known to the user. */
+/**
+ * How a recipe's model and VAE, and an input's picture, are known to the user, and the field a plugin's value in a
+ * recipe is for (`recipeFieldOf`).
+ */
 interface Names {
   model(r: Recipe): string
   vae(r: Recipe): string
   node(id: string): string
+  field(plugin: string, id: string, r: Recipe): PluginField | undefined
 }
+
+type PluginField = ModelField['field']
 
 interface Setting {
   label: string
@@ -79,8 +98,10 @@ export function differences(then: Result | undefined, now: Result | undefined, n
   if (r.prompt !== s.prompt) out.push({ kind: 'prompt', field: 'prompt', label: `${RECIPE_TITLES.prompt}不同` })
   if (r.model !== s.model)
     out.push({ kind: 'model', field: 'model', label: RECIPE_TITLES.model, values: { then: name.model(r), now: name.model(s) } })
+  // No seed is a random one: as a recipe sets it, or a platform that draws its own and tells none.
+  const seed = (n: number | undefined) => (n === undefined ? '随机' : String(n))
   if (a.seed !== b.seed)
-    out.push({ kind: 'seed', field: 'seed', label: RECIPE_TITLES.seed, values: { then: String(a.seed), now: String(b.seed) } })
+    out.push({ kind: 'seed', field: 'seed', label: RECIPE_TITLES.seed, values: { then: seed(a.seed), now: seed(b.seed) } })
   if (r.width !== s.width || r.height !== s.height) {
     out.push({ kind: 'size', field: 'size', label: '尺寸', values: { then: `${r.width}×${r.height}`, now: `${s.width}×${s.height}` } })
   }
@@ -101,7 +122,83 @@ export function differences(then: Result | undefined, now: Result | undefined, n
     const show = setting.show ?? ((x: Recipe) => String(x[key]))
     out.push({ kind: 'settings', field: key, label: setting.label, values: { then: show(r, name), now: show(s, name) } })
   }
+  // The fields plugins add, and a model's own, such as the inputs a ComfyUI App marks: named as when their value was set.
+  const plugins = new Set([...Object.keys(r.plugins ?? {}), ...Object.keys(s.plugins ?? {})])
+  for (const plugin of plugins) {
+    const [was, is] = [r.plugins?.[plugin] ?? {}, s.plugins?.[plugin] ?? {}]
+    for (const id of new Set([...Object.keys(was), ...Object.keys(is)])) {
+      if (equal(was[id], is[id])) continue
+      const field = name.field(plugin, id, r) ?? name.field(plugin, id, s)
+      const label = r.modelFields?.[plugin]?.[id]?.title ?? s.modelFields?.[plugin]?.[id]?.title ?? field?.title ?? id
+      const values = { then: fieldValue(field, was[id]), now: fieldValue(field, is[id]) }
+      out.push({ kind: 'settings', field: `plugins ${plugin} ${id}`, label, values })
+    }
+  }
   return out
+}
+
+/** A plugin field's value as the user reads it: an option by its title, on or off, the words or the number; one left out is its default. */
+function fieldValue(field: PluginField | undefined, value: unknown): string {
+  const v = value ?? field?.default
+  if (v === undefined || v === null) return '默认'
+  if (typeof v === 'boolean') return v ? '开' : '关'
+  if (field?.type === 'choice') return field.options.find((o) => o.value === v)?.title ?? String(v)
+  return typeof v === 'object' ? JSON.stringify(v) : String(v) || '无'
+}
+
+/**
+ * The field a value of recipe `r` for plugin `plugin`'s field `id` is for: its model's own (`ModelChoice.fields`) where
+ * the recipe set it for one, as `models` list it, else the plugin's recipe field among `entries`; undefined while
+ * neither is here any longer.
+ */
+export function recipeFieldOf(models: BackendInfo['models'], entries: readonly Contribution[]): Names['field'] {
+  return (plugin, id, r) => {
+    const model = r.modelFields?.[plugin]?.[id]?.model
+    if (model !== undefined) return models.find((m) => m.id === model)?.fields?.find((f) => f.id === id)?.field
+    const declared = entries.find((e): e is Contribution<'recipeFields'> => e.kind === 'recipeFields' && e.plugin === plugin && e.id === id)
+    return declared?.data.field
+  }
+}
+
+/** The fields of a recipe that hold sets of plugins' values, which a recipe with none leaves out. */
+const SETS: readonly (keyof Recipe)[] = ['plugins', 'modelFields']
+
+/**
+ * What 用这张的参数 sends to make picture `id`'s recipe `made`, the one a result of it was made with: each field that
+ * differs, as it was then. The description stays out while a text gives it, as the picture's own lies under the text's.
+ * A set of plugins' values the result was made without goes as an empty one, which `image.setRecipe` leaves out, so the
+ * recipe is the result's again and the result is up to date. Empty when nothing it would set differs.
+ */
+export function settingsPatch(doc: ProjectDocument, id: string, made: Recipe): Partial<Recipe> {
+  const own = readImage(doc.nodes[id])?.recipe
+  if (!own) return {}
+  const fed = promptSource(doc, id) !== null
+  const patch: Record<string, unknown> = {}
+  for (const key of new Set([...Object.keys(own), ...Object.keys(made)] as (keyof Recipe)[])) {
+    if ((key === 'prompt' && fed) || equal(own[key], made[key])) continue
+    const value = made[key] === undefined && SETS.includes(key) ? {} : made[key]
+    if (value !== undefined) patch[key] = value
+  }
+  return patch as Partial<Recipe>
+}
+
+/**
+ * Picture `id`'s own recipe as it would run now, with the inputs it would use, as a result made from it: what the older
+ * result it shows is marked against (`asSet` of it), in the inspector and in 流程.
+ */
+export function asRun(doc: ProjectDocument, id: string, recipe: Recipe): Result {
+  // `differences` tells inputs apart by their picture and role, not by the file each shows, which a source may lack yet.
+  const inputs = inputEdges(doc, id).map(({ edge, role }) => ({ role, node: edge.from.node, asset: '' }))
+  const made = { recipe: runRecipe(doc, id, recipe), inputs, seed: recipe.seed ?? undefined }
+  return { asset: '', width: recipe.width, height: recipe.height, made }
+}
+
+/**
+ * `result` with the seed its recipe set, random or fixed, in place of the one its run drew: what 用这张的参数 sets, so
+ * what is marked against a picture's recipe (`asRun`).
+ */
+export function asSet(result: Result): Result {
+  return result.made ? { ...result, made: { ...result.made, seed: result.made.recipe.seed ?? undefined } } : result
 }
 
 /** The chips for `diffs`: one per kind that differs, in order, at most three, the third saying how many more when they are more. */

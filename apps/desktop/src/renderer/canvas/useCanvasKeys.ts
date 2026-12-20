@@ -263,6 +263,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       reviewLike: () => t.review.like(),
       reviewLikedOnly: () => t.review.likedOnly(),
       reviewPick: () => t.review.pick(),
+      reviewRemove: () => t.review.remove(),
       reviewExport: () => t.review.export(),
       onlyLiked: () => store.set({ onlyLiked: !store.state.onlyLiked }),
       like: () => {

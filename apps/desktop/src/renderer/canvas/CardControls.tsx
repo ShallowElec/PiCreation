@@ -35,6 +35,7 @@ import { api } from '../bridge'
 import {
   Again,
   Alert,
+  Close,
   Generate,
   Globe,
   Heart,
@@ -831,7 +832,7 @@ export function ControlRow({
     )
   // The rows count the longest word the run button says of the recipe, without an estimate, whether it shows or not,
   // so a card keeps its rows as it is selected or left, and whether its estimate arrives or not.
-  const longest: RunText = { word: runLabel(undefined, 'fresh', recipe.count), estimate: null }
+  const longest: RunText = { word: runLabel(undefined, 'fresh', recipe), estimate: null }
   const shown = runText ?? longest
   const first = [PART.shared, placed && PART.shared]
   const tierWidth = tiered && chipWidth(tierWord)
@@ -1343,7 +1344,7 @@ function useRunGo(
 ) {
   const check = useRunCheck(store, id, recipe, made, others)
   const { blocked, needs, refusal, estimated } = check
-  const label = runLabel(run, freshness, recipe.count)
+  const label = runLabel(run, freshness, recipe)
   const estimate = estimateText(estimated)
   const badge = needs ? `缺 ${needs.needs.length} 项` : refusal ? '无法生成' : undefined
   const text: RunText = blocked ? blockedText(label, blocked) : { word: label, estimate, ...(badge && { badge }) }
@@ -1504,24 +1505,49 @@ export function DraftGo({
 }
 
 /**
- * The results of the one picture selected, newest last: a click shows one on the canvas, 全部 reviews them all. On a
- * card `w` wide, as many as fit beside 全部; the inspector's wraps.
+ * The results of the one picture selected, newest last: a click shows one on the canvas, the × on one under the pointer
+ * removes it (删除这张), 全部 reviews them all. On a card `w` wide, as many as fit beside 全部; the inspector's wraps.
  */
-export function ResultsStrip({ id, p, mayEdit, review, w }: { id: string; p: ImageParams; mayEdit: boolean; review(): void; w?: number }) {
+export function ResultsStrip({
+  store,
+  id,
+  p,
+  mayEdit,
+  review,
+  w,
+}: {
+  store: Store
+  id: string
+  p: ImageParams
+  mayEdit: boolean
+  review(): void
+  w?: number
+}) {
   const shown = p.results.map((r, i) => ({ r, i, still: stillOf(r) })).slice(-(w === undefined ? STRIP : stripRoom(w)))
   return (
     <div className="card2d-strip">
       {shown.map(({ r, i, still }) => (
-        <button
-          key={r.asset + i}
-          className={i === p.current ? 'current' : undefined}
-          disabled={!mayEdit}
-          aria-label={`第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}${r.liked ? '，喜欢' : ''}`}
-          onClick={() => void act.setCurrent(id, i)}
-        >
-          {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
-          {r.liked && <Heart filled />}
-        </button>
+        <span key={r.asset + i} className="card2d-thumb">
+          <button
+            className={i === p.current ? 'current' : undefined}
+            disabled={!mayEdit}
+            aria-label={`第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}${r.liked ? '，喜欢' : ''}`}
+            onClick={() => void act.setCurrent(id, i)}
+          >
+            {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
+            {r.liked && <Heart filled />}
+          </button>
+          {mayEdit && act.removable(p, i) && (
+            <button
+              className="card2d-thumb-remove"
+              aria-label={`删除第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}`}
+              data-tip={`删除这${r.kind === 'video' ? '段' : '张'}`}
+              onClick={() => void act.removeResult(store, id, r.asset)}
+            >
+              <Close />
+            </button>
+          )}
+        </span>
       ))}
       <button className="card2d-all" aria-label={`浏览全部 ${p.results.length} 个结果`} onClick={review}>
         全部 {p.results.length}

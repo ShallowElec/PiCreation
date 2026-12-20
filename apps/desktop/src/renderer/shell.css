@@ -1315,6 +1315,20 @@ input.number {
   color: var(--sr-err);
 }
 
+/* Over the stages of an older result: which result they are, and what it was made with differently from the picture. */
+.flow-older {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.flow-older .focus-diffs {
+  margin: 0;
+}
+
 .thumb-empty {
   display: inline-block;
   background: var(--sr-s3);
@@ -7084,16 +7098,24 @@ p.offline button {
   transition: opacity var(--sr-medium);
 }
 
+/* The name, the count and the settings that tell results apart wrap in a narrow window rather than run off its edges. */
 .review-label {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
   gap: 10px;
+  max-width: calc(100vw - 32px);
   font-variant-numeric: tabular-nums;
 }
 
 .review-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  max-width: calc(100vw - 32px);
 }
 
 /*

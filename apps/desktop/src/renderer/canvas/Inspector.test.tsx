@@ -1,5 +1,5 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Input, type Recipe } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
@@ -141,7 +141,7 @@ it.each([
   await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
   await page.settle(() => vi.advanceTimersByTime(120))
   expect({
-    runs: page.said().filter((b) => b.includes('重新生成')).length,
+    runs: page.said().filter((b) => b.startsWith('再生成')).length,
     onCard: page.tagged('span').some((a) => a.class === 'inspector-summary'),
   }).toEqual(where)
 })
@@ -430,7 +430,7 @@ it('⋯ on the one picture selected lists what plugins put in node.bar, and runs
       { ...plugin, kind: 'menus', id: '0', data: { menu: 'node.bar', command: 'flip' } },
     ],
   )
-  const page = mount(<CardTools store={store} id="n1" verbs={{ variant: none, draw: none }} />)
+  const page = mount(<CardTools store={store} id="n1" verbs={{ variant: none, same: none, reference: none }} />)
   await page.click('更多')
   await page.click('水平翻转')
   expect(run.mock.calls).toEqual([['test.flip.flip']])
@@ -1102,6 +1102,87 @@ it('an older result’s recipe in the inspector marks what it was made with diff
   expect(marked.map((a) => a['data-tip'])).toEqual(['提示词不同', '种子：8 → 7'])
 })
 
+/**
+ * Picture `n1` of recipe `own`, showing its older result, made from `older` with `inputs`, beside its newest, made from
+ * 海边的灯塔.
+ */
+function olderShown(own: string, inputs: Input[] = [], older = '雪山') {
+  const node = picture('n1', made({ prompt: own }))
+  const result = (seed: number, prompt: string, from: Input[] = []) => ({
+    asset: `${String(seed).repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: made({ prompt }), inputs: from, seed },
+  })
+  const results = [result(8, older, inputs), result(7, '海边的灯塔')]
+  return storeWith([{ ...node, params: { ...node.params, results, current: 0 } }])
+}
+/** A picture `n1` showed an older result made with as its reference, no longer joined to it. */
+const gone: Input = { role: 'reference', node: 'n2', asset: `${'b'.repeat(64)}.png` }
+
+it('a picture showing an older result made from other settings shows them under 这张的参数, marked where they differ from its own', () => {
+  const page = mount(inspector(olderShown('海边的灯塔'), { kind: 'picture', id: 'n1' }))
+  const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
+  expect({ shown: page.text().includes('这张的参数'), marked: marked.map((a) => a['data-tip']) }).toEqual({
+    shown: true,
+    marked: ['提示词不同'],
+  })
+})
+
+/**
+ * The panel of picture `n1`, and of its older result's card in its focus view, with the description that result was
+ * made from: one each, as the page keeps a description it sent for a picture until its copy shows it, which a test's
+ * copy never does.
+ */
+const panels: [string, Inspected, string][] = [
+  ['in its panel', { kind: 'picture', id: 'n1' }, '雪山'],
+  ['on its card in the focus view', { kind: 'focus', id: 'n1', card: { kind: 'result', index: 0, aspect: 0.75 } }, '雪原'],
+]
+
+it.each(
+  panels.flatMap(([where, inspected, older]): [string, Inspected, string, string, Input[], unknown[]][] => [
+    [
+      `${where} makes what differs its recipe in one step`,
+      inspected,
+      older,
+      '海边的灯塔',
+      [],
+      [[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { prompt: older } } }]],
+    ],
+    [
+      `${where} is greyed while only an input it was made from differs, which is no part of its recipe`,
+      inspected,
+      older,
+      older,
+      [gone],
+      [],
+    ],
+  ]),
+)('用这张的参数 of an older result a picture shows, %s', async (_, inspected, older, own, inputs, sent) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(inspector(olderShown(own, inputs, older), inspected))
+  await page.click('用这张的参数')
+  expect(execute.mock.calls).toEqual(sent)
+})
+
+it('an older result made from what the picture runs now, though another run made the newest, shows no 这张的参数', () => {
+  const page = mount(inspector(olderShown('雪山'), { kind: 'picture', id: 'n1' }))
+  expect(page.text()).not.toContain('这张的参数')
+})
+
+it('用这张的参数 leaves 这张的参数 in place, greyed, once they are the picture’s recipe, so nothing moves under the pointer', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const store = olderShown('海边的灯塔')
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.click('用这张的参数')
+  const node = store.state.doc.nodes.n1!
+  await page.settle(() =>
+    store.set({ doc: { ...store.state.doc, nodes: { n1: { ...node, params: { ...node.params, recipe: made({ prompt: '雪山' }) } } } } }),
+  )
+  const use = page.tagged('button').find((b) => b.class === 'inspector-use')
+  expect({ shown: page.text().includes('这张的参数'), greyed: use?.['data-tip'] }).toEqual({ shown: true, greyed: '已是这张的参数' })
+})
+
 it.each([
   ['the same as the current one’s', 'vae-ft-mse', []],
   ['marked where it differs from the current one’s', '', ['VAE：vae-ft-mse → 模型自带']],
@@ -1263,6 +1344,67 @@ const flowing = {
   runsOn: {},
 } as unknown as BackendInfo
 
+it.each<[string, Contribution[], BackendInfo, Partial<Recipe>, Partial<Recipe>]>([
+  [
+    'a plugin’s recipe field',
+    [styleField('style', STYLE, 1)],
+    backend,
+    { plugins: { 'acme.style': { style: 'oil' } } },
+    { plugins: { 'acme.style': { style: 'ink' } } },
+  ],
+  [
+    'a model’s own field, such as a ComfyUI App’s input',
+    [],
+    flowing,
+    {
+      model: 'flow',
+      plugins: { 'acme.flow': { style: 'oil' } },
+      modelFields: { 'acme.flow': { style: { model: 'flow', title: '风格' } } },
+    },
+    {
+      model: 'flow',
+      plugins: { 'acme.flow': { style: 'ink' } },
+      modelFields: { 'acme.flow': { style: { model: 'flow', title: '风格' } } },
+    },
+  ],
+  [
+    'the input a workflow marks while it takes only a prompt and a size',
+    [],
+    { ...flowing, models: [{ ...flowing.models[0], takes: ['prompt', 'size'] }] } as unknown as BackendInfo,
+    {
+      model: 'flow',
+      plugins: { 'acme.flow': { style: 'oil' } },
+      modelFields: { 'acme.flow': { style: { model: 'flow', title: '风格' } } },
+    },
+    {
+      model: 'flow',
+      plugins: { 'acme.flow': { style: 'ink' } },
+      modelFields: { 'acme.flow': { style: { model: 'flow', title: '风格' } } },
+    },
+  ],
+])(
+  'an older result made with another value of %s is marked by the field’s title, and 用这张的参数 sets that value alone back',
+  async (_, entries, info, then, now) => {
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+    const node = picture('n1', made(now))
+    const result = (seed: number, change: Partial<Recipe>) => ({
+      asset: `${String(seed).repeat(64)}.png`,
+      width: 4,
+      height: 3,
+      made: { recipe: made(change), inputs: [], seed },
+    })
+    const results = [result(8, then), result(7, now)]
+    const store = storeWith([{ ...node, params: { ...node.params, results, current: 0 } }], entries, info)
+    const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+    const marked = page.tagged('span').flatMap((a) => (a.class?.split(' ').includes('differs') ? [a['data-tip']] : []))
+    await page.click('用这张的参数')
+    expect({ marked, sent: execute.mock.calls.map(([request]) => request) }).toEqual({
+      marked: ['风格：油画 → 水墨'],
+      sent: [{ command: 'image.setRecipe', args: { id: 'n1', recipe: { plugins: then.plugins } } }],
+    })
+  },
+)
+
 /** Picture `n1` of `recipe` in the inspector, with 山水 offered and its plugin turned on. */
 function flowed(recipe: Partial<Recipe>) {
   const store = storeWith([picture('n1', made(recipe))], [], flowing)
@@ -1344,7 +1486,7 @@ it('a model field’s value out of its range says so in the field’s words and 
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const { page } = flowed({ model: 'flow', plugins: { 'acme.flow': { duration: 20 } } })
   await page.settle()
-  expect([page.text().includes('「时长」不能大于 10'), page.said().includes('重新生成不支持')]).toEqual([true, true])
+  expect([page.text().includes('「时长」不能大于 10'), page.said().includes('再生成 1 张不支持')]).toEqual([true, true])
 })
 
 it('a value set for another model’s field of the same id is unset for this model, so neither checked nor blocking', async () => {
@@ -1355,7 +1497,7 @@ it('a value set for another model’s field of the same id is unset for this mod
     modelFields: { 'acme.flow': { duration: { model: 'm', title: '时长' } } },
   })
   await page.settle()
-  expect([page.text().includes('不能大于'), page.said().includes('重新生成不支持')]).toEqual([false, false])
+  expect([page.text().includes('不能大于'), page.said().includes('再生成 1 张不支持')]).toEqual([false, false])
 })
 
 it('高级 shows the recipe’s sampler and scheduler for a model no backend here offers, as one not installed', async () => {

@@ -13,7 +13,7 @@ import { NAMING, type ExportOptions } from './shared/delivery'
 import { defaultRecipe, fitChange, fitRecipe, IMAGE, inputEdges, PROMPT, readImage, type ImageParams, type Recipe } from './shared/image'
 import { TEXT, TEXT_OUT } from './shared/text'
 import { readiness } from './shared/readiness'
-import { importRecipes, recipeFile } from './shared/recipe'
+import { importRecipes, infotext, recipeFile } from './shared/recipe'
 
 let dir = ''
 let kernel: Kernel
@@ -466,6 +466,56 @@ describe('recipe files', () => {
     const plan = importRecipes(JSON.stringify(file), { x: 0, y: 0 })
     if (typeof plan === 'string') throw new Error(plan)
     expect(plan.nodes[0]?.params.recipe).toMatchObject({ model: 'moss-image-base', refs: [] })
+  })
+
+  it.each<[string, number | null, Partial<Recipe>, string]>([
+    ['the seed its shown result was drawn with, its recipe leaving the seed random', null, {}, 'Seed: 7, '],
+    ['the seed its recipe fixes once it was changed after its result', 2, { seed: 9, cfg: 4 }, 'Seed: 9, '],
+    ['no seed once its recipe, leaving the seed random, was changed after its result', null, { cfg: 4 }, ''],
+  ])('read as A1111 text, with the model by its name and short hash, carry %s', async (_, seed, change, said) => {
+    const model = `sha256:${'e'.repeat(64)}`
+    const a = await picture('甲', { ...recipe('雪中灯塔', 0), seed, model })
+    if (Object.keys(change).length) await kernel.execute({ command: 'image.setRecipe', args: { id: a, recipe: change } })
+    const text = infotext((await kernel.session()).document, [a], [{ id: model, name: 'Juggernaut XL' }])
+    const cfg = change.cfg ?? 3
+    expect(text.split('\n')).toEqual([
+      '雪中灯塔',
+      'Negative prompt: 模糊',
+      `Steps: 30, Sampler: euler, Schedule type: moss, CFG scale: ${cfg}, Shift: 5, ${said}Size: 128x96, Model hash: eeeeeeeeee, Model: Juggernaut XL, Model id: ${model}, Tier: high`,
+    ])
+  })
+
+  it('read as A1111 text, carry the LoRAs and the VAE by their names and short hashes, as its result recorded them', async () => {
+    const made = { ...recipe('雪中灯塔', 5), loras: [{ id: 'ink', strength: 0.8 }], vae: 'ft-mse' }
+    const a = await picture('甲', made)
+    const [first] = readImage((await kernel.session()).document.nodes[a])?.results ?? []
+    if (!first?.made) throw new Error('the picture has no result')
+    const models = [
+      { kind: 'lora' as const, id: 'ink', name: 'ink_style', sha256: '1'.repeat(64) },
+      { kind: 'vae' as const, id: 'ft-mse', name: 'vae-ft-mse', sha256: '2'.repeat(64) },
+    ]
+    const provenance = { app: '1.2.3', backend: { id: 'local', plugin: 'acme.local', version: '1' }, models }
+    const results = [{ ...first, made: { ...first.made, provenance } }]
+    await kernel.execute({ command: 'node.setParams', args: { id: a, params: { results } } })
+    const line = infotext((await kernel.session()).document, [a], []).split('\n')[2]
+    expect(line).toBe(
+      'Steps: 30, Sampler: euler, Schedule type: moss, CFG scale: 3, Shift: 5, Seed: 5, Size: 128x96, Model: moss-image, ' +
+        'Model id: moss-image, Tier: high, VAE hash: 2222222222, VAE: vae-ft-mse, LoRAs: ink:0.8, ' +
+        'Lora hashes: "ink_style: 1111111111", Version: PiCreation 1.2.3',
+    )
+  })
+
+  it('carry the settings of an older result a picture shows, made by another run, and the picture’s own once it shows its newest', async () => {
+    const a = await picture('甲', recipe('旧的描述', 2))
+    const [first] = readImage((await kernel.session()).document.nodes[a])?.results ?? []
+    if (!first) throw new Error('the picture has no result')
+    const newer = recipe('新的描述', 3)
+    const results = [first, { ...first, made: { recipe: newer, inputs: [], seed: 3 } }]
+    await kernel.execute({ command: 'node.setParams', args: { id: a, params: { recipe: newer, results, current: 0 } } })
+    const older = recipeFile((await kernel.session()).document, [a], [], maskOnly)
+    await kernel.execute({ command: 'image.setCurrent', args: { id: a, index: 1 } })
+    const newest = recipeFile((await kernel.session()).document, [a], [], maskOnly)
+    expect([older, newest].map((file) => file?.pictures[0]?.recipe.prompt)).toEqual(['旧的描述', '新的描述'])
   })
 
   it('leave out an inpaint mask, which is a picture and not a setting', async () => {

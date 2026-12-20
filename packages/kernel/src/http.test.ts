@@ -1314,12 +1314,17 @@ describe('a gateway naming the person a request is for', () => {
     })
 
     /**
-     * B's picture, which B started, and a page of A's: `deleting` sends A's deletion of it, `answer` gives what A is
-     * asked and answers it, and `exists` says whether the picture is still there.
+     * B's picture, which B started, with one result, and a page of A's: `deleting` sends A's deletion of it, `removing`
+     * of its result, `answer` gives what A is asked and answers it, `exists` says whether the picture is still there and
+     * `results` how many results it has.
      */
     async function othersPicture() {
       const [a, b] = [person('a', [...ROLES.member]), person('b', [...ROLES.member])]
-      const params = { ...picture('灯塔', await backendReady), startedBy: { account: 'b', name: '小红' } }
+      const params = {
+        ...picture('灯塔', await backendReady),
+        results: [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }],
+        startedBy: { account: 'b', name: '小红' },
+      }
       const create = { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }
       const made = ((await at(served.url, TOKEN, b, 'execute', create)).body as { result: { id: string } }).result.id
       const page = await openStream('tab-a', TOKEN, served.url.replace(/\/$/, ''), { 'x-picreation-principal': a })
@@ -1334,8 +1339,16 @@ describe('a gateway naming the person a request is for', () => {
         await asA('answerAsk', shown?.id, action === 'accept' ? { action, values: {} } : { action })
         return shown?.title
       }
-      const exists = async () => ((await at(served.url, TOKEN, a, 'session')).body as Session).document.nodes[made] !== undefined
-      return { page, asA, answer, exists, deleting: () => asA('execute', { command: 'node.delete', args: { ids: [made] } }) }
+      const document = async () => ((await at(served.url, TOKEN, a, 'session')).body as Session).document
+      return {
+        page,
+        asA,
+        answer,
+        exists: async () => (await document()).nodes[made] !== undefined,
+        results: async () => readImage((await document()).nodes[made])?.results.length,
+        deleting: () => asA('execute', { command: 'node.delete', args: { ids: [made] } }),
+        removing: () => asA('execute', { command: 'image.removeResults', args: { id: made, assets: [`${'a'.repeat(64)}.png`] } }),
+      }
     }
 
     it.each([
@@ -1348,6 +1361,21 @@ describe('a gateway naming the person a request is for', () => {
         expect(await answer(action)).toBe('这是 小红 做的图，删除后他不能撤销')
         expect(await deleted).toMatchObject(outcome)
         expect(await exists()).toBe(stays)
+      } finally {
+        await page.close()
+      }
+    })
+
+    it.each([
+      ['取消 keeps it', 'decline', { ok: false, code: 'declined' }, 1],
+      ['删除 removes it', 'accept', { ok: true }, 0],
+    ] as const)('asks at their page a person removing a result of a picture someone else started: %s', async (_, action, outcome, left) => {
+      const { page, answer, results, removing } = await othersPicture()
+      try {
+        const removed = removing()
+        expect(await answer(action)).toBe('这是 小红 做的图，删除后他不能撤销')
+        expect(await removed).toMatchObject(outcome)
+        expect(await results()).toBe(left)
       } finally {
         await page.close()
       }

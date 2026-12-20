@@ -3,7 +3,7 @@ import { FirstRun } from '../../firstRun/FirstRun'
 import { ZoomCluster } from '../../chrome/ViewMenu'
 import { useStore, type Store } from '../../store'
 import { toScreen, type Point, type Rect } from '../camera'
-import { CompareView } from '../CompareView'
+import { CompareView, type Compared } from '../CompareView'
 import { EditBar } from '../EditLayer'
 import { spanned } from '../geometry'
 import { Minimap } from '../Minimap'
@@ -66,7 +66,7 @@ export function ScreenLayer({
   onStep(step: string | null): void
   onHold(held: boolean): void
   exitEdit(): void
-  comparing: string[] | null
+  comparing: Compared[] | null
   /** Comparing is over; `focus`, the picture to open in its focus view next, if one was asked for. */
   closeCompare(focus?: string): void
   reviewing: ReviewState
@@ -122,7 +122,7 @@ export function ScreenLayer({
         )}
       </Mount>
       <Mount id="canvas.screen.stage" store={store}>
-        {comparing && <CompareView store={store} ids={comparing} viewport={view.viewport} from={onScreen} onClose={closeCompare} />}
+        {comparing && <CompareView store={store} items={comparing} viewport={view.viewport} from={onScreen} onClose={closeCompare} />}
         {reviewing.review && (
           <ReviewView
             store={store}

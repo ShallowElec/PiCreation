@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, newHome, test } from './app'
+import { draftAt, launch, makePicture, newHome, resizeCopiedRecipes, test } from './app'
 
 /** A minute a sampling step: no run in these tests ends by itself, so whatever leaves the queue was cancelled. */
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
@@ -120,18 +120,11 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
     // Above the empty canvas's starters, which a double-click lower down can land on and start a video instead.
     await makePicture(window, [0.3, 0.3], '雾中灯塔')
     await expect(runButton(window, '雾中灯塔')).toBeVisible()
-    // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would. 复制参数
-    // writes the clipboard once, as text: Ctrl+C writes it again with the picture's PNG whenever that is read, which
-    // could come after the change below and undo it.
+    // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.
     await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
     await window.getByText('复制参数', { exact: true }).click()
     await expect(window.locator('.toasts p', { hasText: '已复制 1 张图片的参数' })).toBeVisible()
-    await app.evaluate(async ({ clipboard }) => {
-      // Electron's clipboard answers with promises.
-      const file = JSON.parse(await clipboard.readText()) as { pictures: { recipe: object }[] }
-      for (const p of file.pictures) Object.assign(p.recipe, { width: 2560, height: 2560 })
-      await clipboard.writeText(JSON.stringify(file))
-    })
+    await resizeCopiedRecipes(app, 2560)
     await window.mouse.move(900, 300)
     await window.keyboard.press('Control+v')
     // The paste reads the clipboard first: Ctrl+Enter waits until the copy has taken over the selection.

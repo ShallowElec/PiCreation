@@ -1,6 +1,6 @@
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import type { Step } from '@picreation/kernel/shared/steps'
-import { IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
 import { act, useRef } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
@@ -449,4 +449,84 @@ it('a picture reshaped by a step chosen as the editor opens is framed in the mid
   const middle = toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: item.rect.y + item.rect.h * 0.25 })
   // The room above the timeline: 40 px down, as tall as the window less 150 px for the timeline and 72 more (editArea).
   expect({ x: Math.round(middle.x), y: Math.round(middle.y) }).toEqual({ x: 800, y: 40 + (1000 - 150 - 72) / 2 })
+})
+
+/**
+ * Picture `p`, made first from 雪山 with picture `q` as its reference and then from 灯塔, with no input now, on the
+ * canvas, showing its first result; what a new picture started from it with `start` starts with: its prompt and inputs.
+ */
+function startedFrom(start: (modes: ReturnType<typeof useEditMode>) => void) {
+  const offers = { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] }
+  const recipe = (prompt: string) => defaultRecipe({ model: 'm', tier: '', width: 512, height: 384, count: 1 }, offers, prompt)
+  const result = (prompt: string, i: number, inputs: { role: 'reference'; node: string; asset: string }[]) => ({
+    asset: `${String(i).repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: recipe(prompt), inputs, seed: i },
+  })
+  const q = { ...picture, id: 'q', position: { x: 0, y: 0 } }
+  const results = [result('雪山', 1, [{ role: 'reference', node: 'q', asset: q.params.results[0]!.asset }]), result('灯塔', 2, [])]
+  const node = { ...picture, params: { ...picture.params, recipe: recipe('灯塔'), results, current: 0, steps: [], outputs: {} } }
+  const p = readImage(node)
+  if (!p) throw new Error('not a picture')
+  const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
+  const items = new Map([['p', item]])
+  const store = new Store(
+    {
+      runs: [],
+      preferences: {},
+      document: { nodes: { p: node, q }, edges: {} },
+      rev: 0,
+      backend: { models: [], backends: [], runsOn: {} },
+      settings: { model: 'm', tier: '', width: 512, height: 384, count: 1 },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const view = new View()
+  view.setViewport({ w: 1600, h: 1000 })
+  const startDraft = vi.fn()
+  const edit: { current: ReturnType<typeof useEditMode> | null } = { current: null }
+  function Probe() {
+    edit.current = useEditMode({
+      store,
+      view,
+      state: useEditing(),
+      rootRef: useRef(null),
+      itemsRef: useRef(items),
+      items: [item],
+      byId: items,
+      restOf: (id) => items.get(id)?.rect ?? null,
+      solo: null,
+      frame: null,
+      card: null,
+      ghost: null,
+      still: true,
+      setSelection: () => undefined,
+      startDraft,
+      steps: new Map(),
+    })
+    return null
+  }
+  mount(<Probe />)
+  if (edit.current) start(edit.current)
+  const [, inputs, made] = (startDraft.mock.calls[0] ?? []) as [unknown, unknown, { prompt: string } | undefined]
+  return { prompt: made?.prompt, inputs }
+}
+
+it.each([
+  [
+    '做同款 starts one with the settings and the inputs the result it shows was made from',
+    (m: ReturnType<typeof useEditMode>) => m.sameAs('p'),
+    '雪山',
+    [{ from: 'q', role: 'reference' }],
+  ],
+  ['做同款 of another of its results starts one with that result’s', (m: ReturnType<typeof useEditMode>) => m.sameAs('p', 1), '灯塔', []],
+  [
+    '用作参考 starts one with a new picture’s settings and the picture as its reference',
+    (m: ReturnType<typeof useEditMode>) => m.drawFrom('p'),
+    '',
+    [{ from: 'p', role: 'reference' }],
+  ],
+])('%s', (_, start, prompt, inputs) => {
+  expect(startedFrom(start)).toEqual({ prompt, inputs })
 })

@@ -141,7 +141,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       })
     },
     check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),
-    pipeline: (node, ctx) => current().pipeline(node, accountOf(ctx.principal)),
+    pipeline: (node, result, ctx) => current().pipeline(node, accountOf(ctx.principal), result),
     engineEdit: (node, ctx) => {
       const s = current()
       return backends.edit(s.runJob(node, accountOf(ctx.principal)), (asset) => s.project.assetPath(asset))
@@ -159,12 +159,13 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
 }
 
 /**
- * The pictures `request` deletes that someone other than the person `account` started (`startedBy`), with that
- * person's name. Deleting pictures is `node.delete`, the one command that deletes them by name.
+ * The pictures `request` deletes, or deletes results of, that someone other than the person `account` started
+ * (`startedBy`), with that person's name. Those are the commands that delete pictures by name: `node.delete` and
+ * `image.removeResults`.
  */
 function othersPictures(doc: ProjectDocument, { command, args }: Request, account: string): { name: string; by: string }[] {
-  if (command !== 'node.delete') return []
-  const ids = (args as { ids?: unknown } | null)?.ids
+  const named = args as { ids?: unknown; id?: unknown } | null
+  const ids = command === 'node.delete' ? named?.ids : command === 'image.removeResults' ? [named?.id] : undefined
   if (!Array.isArray(ids)) return []
   return ids.flatMap((id) => {
     const p = typeof id === 'string' ? readImage(doc.nodes[id]) : null

@@ -1,18 +1,21 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
-import { CommandError, defineCommand, removeAt, type Transaction } from '@picreation/core'
+import { CommandError, defineCommand, equal, removeAt, type Transaction } from '@picreation/core'
 import { z } from 'zod'
-import { readImage } from './shared/image'
+import { readImage, RESULTS_REMOVED } from './shared/image'
 
 /**
  * Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given.
  * The file the recipe's model was brought in by (`Recipe.source`) goes once the recipe names another model, in the same
- * step, so one undo brings back both: kept, it would still offer the old model to everyone in the project.
+ * step, so one undo brings back both: kept, it would still offer the old model to everyone in the project. An empty set
+ * of plugins' values is left out, as a recipe that never held any leaves it: 用这张的参数 of a result made with none sends
+ * one, and the recipe is then the result's again, which is up to date only when the two are alike to the field.
  */
 function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown>, name?: string): void {
   const node = tx.node(id)
   const p = readImage(node)
   if (!p?.recipe) throw new CommandError('this picture has no recipe')
   const merged: Record<string, unknown> = { ...p.recipe, ...recipe }
+  for (const key of ['plugins', 'modelFields']) if (equal(merged[key], {})) delete merged[key]
   const { source, ...rest } = merged
   const left = typeof source === 'object' && source !== null && (source as { model?: unknown }).model !== merged['model']
   tx.put('nodes', { ...node, params: { ...node.params, recipe: left ? rest : merged, ...(name === undefined ? {} : { name }) } })
@@ -140,6 +143,35 @@ const setCurrent = defineCommand({
   },
 })
 
+/**
+ * Removes results of a picture, as one undo step: 删除这张 one, 只保留喜欢的 those not liked. They are named by their
+ * files, which a picture lists once each (a run's picture the same as one it has is that one), not by their places,
+ * which shift as results go: a request sent from a copy that is behind, as a second click before the first removal
+ * reaches the page, would take whatever result moved into the place. One no longer there is refused. The one shown
+ * stays shown; when it goes, the newest one left is. Their files stay in assets/, where only 清理未使用的文件 takes
+ * what nothing uses, so undo brings them back as they were. An imported picture keeps its one result, as it can never
+ * be made again.
+ */
+const removeResults = defineCommand({
+  id: 'image.removeResults',
+  title: RESULTS_REMOVED,
+  effect: 'destructive',
+  args: z.strictObject({ id: z.string(), assets: z.array(z.string()).min(1) }),
+  run(tx, { id, assets }) {
+    const node = tx.node(id)
+    const p = readImage(node)
+    if (!p) throw new CommandError('this node is not a picture')
+    const missing = assets.find((asset) => !p.results.some((r) => r.asset === asset))
+    if (missing !== undefined) throw new CommandError(`this picture has no result ${missing}`)
+    const gone = new Set(assets)
+    const results = p.results.filter((r) => !gone.has(r.asset))
+    if (!p.recipe && results.length === 0) throw new CommandError('an imported picture keeps its result')
+    const shown = results.findIndex((r) => r.asset === p.results[p.current]?.asset)
+    const current = shown >= 0 ? shown : Math.max(results.length - 1, 0)
+    tx.put('nodes', { ...node, params: { ...node.params, results, current } })
+  },
+})
+
 /** Likes or unlikes results of one or more pictures, as one undo step: liking a whole selection is one action. */
 const like = defineCommand({
   id: 'image.like',
@@ -230,6 +262,7 @@ export const appCommands = (fieldType: StepFieldType) => [
   setSteps(fieldType),
   chooseVariant,
   setCurrent,
+  removeResults,
   paste,
   rewire,
   like,

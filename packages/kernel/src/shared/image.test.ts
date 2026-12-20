@@ -14,6 +14,7 @@ import {
   money,
   nameFromPrompt,
   offersFor,
+  olderMade,
   OUT,
   pastBudget,
   placeOf,
@@ -131,6 +132,37 @@ describe('freshness', () => {
     ],
   ])('%s is %s', (_, d, id, expected) => {
     expect(freshness(d, id)).toBe(expected)
+  })
+})
+
+describe('olderMade', () => {
+  /** Picture `p` set to `own`, its results made from these prompts, a run each, the one at `current` shown. */
+  const shown = (prompts: string[], current: number, own = recipe): ProjectDocument => {
+    const node = picture('p', { recipe: own })
+    const results = prompts.map((prompt, i) => ({
+      asset: assetId('p', i),
+      width: 1024,
+      height: 768,
+      made: { recipe: { ...recipe, prompt }, inputs: [], seed: i },
+    }))
+    return doc([{ ...node, params: { ...node.params, results, current } }])
+  }
+
+  it.each([
+    ['an older result made from other settings than the picture runs now is told', shown(['雪山', '灯塔'], 0), '雪山'],
+    [
+      'an older result of the newest run is told once the picture’s settings changed since',
+      shown(['雪山', '雪山'], 0, { ...recipe, prompt: '海边' }),
+      '雪山',
+    ],
+    [
+      'an older result made from what the picture runs now is not, though the newest was made otherwise',
+      shown(['灯塔', '雪山'], 0),
+      undefined,
+    ],
+    ['the newest result is not, made otherwise or not', shown(['雪山', '雪山'], 1), undefined],
+  ])('how the result a picture shows was made: %s', (_, document, prompt) => {
+    expect(olderMade(document, 'p')?.recipe.prompt).toBe(prompt)
   })
 })
 

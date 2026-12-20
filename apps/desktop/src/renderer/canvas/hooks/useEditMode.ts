@@ -1,4 +1,4 @@
-import { currentResult, fitChange, isVideo, readImage, videoModel } from '@picreation/kernel/shared/image'
+import { currentResult, fitChange, inputEdges, isVideo, readImage, runRecipe, videoModel } from '@picreation/kernel/shared/image'
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import {
   useCallback,
@@ -404,6 +404,32 @@ export function useEditMode(m: EditMode) {
     [byId, items, store, startDraft],
   )
 
+  /**
+   * A new picture beside `id` with the settings of its result `result`, by default the one it shows (做同款): the recipe
+   * that result was made with and the inputs it was made from that are still on the canvas. A result not made here, as
+   * an imported picture's, gives the picture's own recipe and inputs.
+   */
+  const sameAs = useCallback(
+    (id: string, result?: number) => {
+      const item = byId.get(id)
+      if (!item?.p.recipe) return
+      const { doc } = store.state
+      const made = item.p.results[result ?? item.p.current]?.made
+      const recipe = made?.recipe ?? runRecipe(doc, id, item.p.recipe)
+      const inputs = made
+        ? made.inputs.flatMap((i) => (doc.nodes[i.node] ? [{ from: i.node, role: i.role }] : []))
+        : inputEdges(doc, id).map(({ edge, role }) => ({ from: edge.from.node, role }))
+      const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
+      const at = besides(
+        item.rect,
+        size,
+        items.map((i) => i.rect),
+      )
+      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe)
+    },
+    [byId, items, store, startDraft],
+  )
+
   // A card selected or drafted partly off screen, or under the inspector, brings the camera along the least way until all of it, its run
   // button and the ports hanging outside its edges too, is in sight and clear of the inspector (`clearOf`). A drafted card also comes to a zoom it can be written at (`writable`).
   // A frame selected comes the same way, its name too, out from under the inspector and the minimap that steps left of
@@ -534,6 +560,7 @@ export function useEditMode(m: EditMode) {
     holdCompare,
     moveChosen,
     drawFrom,
+    sameAs,
     beforeDraft,
   }
 }

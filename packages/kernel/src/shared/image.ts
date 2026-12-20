@@ -372,6 +372,12 @@ export function readImage(node: NodeRecord | undefined): ImageParams | null {
 
 export const currentResult = (p: ImageParams): Result | undefined => p.results[p.current]
 
+/**
+ * What the undo history names a removal of a picture's results (`image.removeResults`) by: the page's 撤销 on its notice
+ * checks with it that the person's newest step is still that removal.
+ */
+export const RESULTS_REMOVED = '删除结果'
+
 /** What a result or an edit step's output is: a picture unless it says otherwise. */
 export const kindOf = (r: Result | Output): MediaKind => ('kind' in r && r.kind) || 'image'
 
@@ -511,6 +517,19 @@ export const madeFrom = (recipe: Recipe, inputs: readonly { role: string; node: 
   recipe: { ...recipe, count: 0 },
   inputs: inputs.map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`).sort(),
 })
+
+/**
+ * How picture `node`'s result shown was made, when it is older than its newest one and was made from other settings or
+ * inputs than the picture runs now (`freshness`): the inspector, 流程 and the recipe file then show those rather than
+ * what the picture would run, as they made the picture on screen. Undefined for one made from what the picture runs
+ * now (results of one run differ only by the seed drawn, which the recipe leaves open), for one not made here, and for
+ * the newest result, which the picture's own settings stay shown for, marked out of date, while it is changed.
+ */
+export function olderMade(doc: ProjectDocument, node: string): NonNullable<Result['made']> | undefined {
+  const p = readImage(doc.nodes[node])
+  if (!p || p.current >= p.results.length - 1 || !isStale(freshness(doc, node))) return undefined
+  return currentResult(p)?.made
+}
 
 /** What picture `node` is made from as it is now (`madeFrom`); undefined for one that is not made from a recipe. */
 export function madeNow(doc: ProjectDocument, node: string): ReturnType<typeof madeFrom> | undefined {

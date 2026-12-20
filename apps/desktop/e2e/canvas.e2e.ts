@@ -3,7 +3,21 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CARD_CHROME, CARD_GAP } from '@picreation/kernel/shared/layout'
 import { expect, type Locator, type Page, type Route } from '@playwright/test'
-import { cameraOf, draftAt, hoverWire, launch, makePicture, media, newHome, node, stillCamera, test, TWO_RUNS, unfoldPlaces } from './app'
+import {
+  cameraOf,
+  draftAt,
+  hoverWire,
+  launch,
+  makePicture,
+  media,
+  newHome,
+  node,
+  resizeCopiedRecipes,
+  stillCamera,
+  test,
+  TWO_RUNS,
+  unfoldPlaces,
+} from './app'
 
 /** The backends that look for an engine on this machine or ask the network, which a first run in a test turns off. */
 const PROBING = [
@@ -2359,9 +2373,27 @@ async function makeFour(window: Page, prompt: string) {
   for (let more = 0; more < 3; more++) await card.getByRole('button', { name: '多一张' }).click()
   await expect(card.locator('.card2d-count-step b')).toHaveText('4')
   await card.getByRole('button', { name: '生成', exact: true }).click()
-  await node(window, prompt).click()
-  await expect(inspectorOf(window).getByRole('button', { name: /^第 \d 张/ })).toHaveCount(4, TWO_RUNS)
+  // The four show two by two on the card once they are made, until one is picked: the first, which the picture shows.
+  const picture = node(window, prompt)
+  await expect(picture.getByRole('group', { name: '这次生成的结果' }).getByRole('button')).toHaveCount(4, TWO_RUNS)
+  await picture.getByRole('button', { name: '第 1 张', exact: true }).click()
+  await expect(picture.getByRole('group', { name: '这次生成的结果' })).toHaveCount(0)
+  await expect(inspectorOf(window).getByRole('button', { name: /^第 \d 张/ })).toHaveCount(4)
 }
+
+test('C with one picture of four results compares the one it shows with the next, by their numbers', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    await window.keyboard.press('c')
+    const compare = window.getByRole('dialog', { name: '对比' })
+    await expect(compare.locator('.compare-slot')).toHaveCount(2)
+    await expect(compare.locator('.compare-label')).toContainText(['第 1 张，当前', '第 2 张'])
+  } finally {
+    await app.close()
+  }
+})
 
 test('R reviews the results of a picture, and → → Enter makes the third one the picture shows', async () => {
   const app = await launch()
@@ -2722,11 +2754,7 @@ test('a selected picture with results or a failure keeps to its footprint and co
     await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
     await window.getByText('复制参数', { exact: true }).click()
     await expect(window.locator('.toasts p', { hasText: '已复制 1 张图片的参数' })).toBeVisible()
-    await app.evaluate(async ({ clipboard }) => {
-      const file = JSON.parse(await clipboard.readText()) as { pictures: { recipe: object }[] }
-      for (const p of file.pictures) Object.assign(p.recipe, { width: 2560, height: 2560 })
-      await clipboard.writeText(JSON.stringify(file))
-    })
+    await resizeCopiedRecipes(app, 2560)
     await window.mouse.move(1200, 300)
     await window.keyboard.press('Control+v')
     await expect(node(window, '海边的灯塔')).not.toHaveClass(/\bselected\b/)
@@ -2765,6 +2793,9 @@ test('a selected picture with results or a failure keeps to its footprint and co
     await window.getByRole('button', { name: /^缩小/ }).click()
     await stillCamera(window)
     await expect(cell).toHaveAttribute('data-tier', 'full')
+    // Its two show side by side once they are made, until one is picked, and its strip then lists them; if they are
+    // listed already, this shows the first, which the cell shows already.
+    await cell.getByRole('button', { name: '第 1 张', exact: true }).click()
     const strip = cell.locator('.card2d-strip')
     await expect(strip.getByRole('button', { name: /^第 \d 张/ })).toHaveCount(2)
     const box = async (locator: Locator) => (await locator.boundingBox())!

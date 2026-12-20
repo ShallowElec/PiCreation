@@ -1,6 +1,6 @@
 import type { Actor, NodeRecord, Outcome } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, RESULTS_REMOVED, type ImageParams } from '@picreation/kernel/shared/image'
 import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
 import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
@@ -9,7 +9,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { connect, latestPrompt, paste, setRecipe, setSteps, tidy } from './commands'
+import { connect, keepLiked, latestPrompt, paste, removeResult, setRecipe, setSteps, tidy } from './commands'
 import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -257,4 +257,72 @@ it('pasting a card whose result was made from a workflow file in no project send
   )
   const { nodes } = (execute.mock.calls[0]?.[0] as { args: { nodes: { params: ImageParams }[] } }).args
   expect(nodes[0]?.params.results[0]?.made?.recipe).not.toHaveProperty('source')
+})
+
+/**
+ * A page whose copy has picture `p` with a result of each file of `files` (a…, b…), those of `liked` liked, at the
+ * kernel's revision 0; clips of video when `video`.
+ */
+function withResults(files: string, liked = '', video = false): Store {
+  const node = picture('灯塔')
+  const results = [...files].map((c) => ({
+    asset: `${c.repeat(64)}.${video ? 'mp4' : 'png'}`,
+    width: 4,
+    height: 3,
+    ...(video && { kind: 'video' as const, duration: 5 }),
+    ...(liked.includes(c) && { liked: true }),
+  }))
+  const session = { document: { nodes: { p: { ...node, params: { ...node.params, results } } }, edges: {} }, rev: 0, runs: [] }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+it.each([
+  ['takes the removal back while it is still the person’s newest step', RESULTS_REMOVED, 1, []],
+  ['says to undo step by step once the person has changed something since', '改名', 0, ['之后又改过项目，请用工具栏的「撤销」逐步撤销']],
+])('删除这张 says so with 撤销, which %s', async (_, newest, undos, told) => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: true, result: { label: RESULTS_REMOVED, kept: 0 }, rev: 2 } as never)
+  const store = withResults('ab')
+  await removeResult(store, 'p', `${'a'.repeat(64)}.png`)
+  const [said, , action] = vi.mocked(toast).mock.calls[0] ?? []
+  store.set({ history: { undo: newest } })
+  action?.run()
+  expect({
+    said,
+    undos: undo.mock.calls.length,
+    told: vi
+      .mocked(toast)
+      .mock.calls.slice(1)
+      .map(([text]) => text),
+  }).toEqual({
+    said: '已删除这张结果',
+    undos,
+    told,
+  })
+})
+
+it('removing results before the page’s copy shows earlier ones gone leaves those out, as a second click on a × sends nothing', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const store = withResults('abc', 'c')
+  await removeResult(store, 'p', `${'a'.repeat(64)}.png`)
+  await removeResult(store, 'p', `${'a'.repeat(64)}.png`)
+  await keepLiked(store, 'p')
+  expect(execute.mock.calls.map(([request]) => request)).toEqual([
+    { command: 'image.removeResults', args: { id: 'p', assets: [`${'a'.repeat(64)}.png`] } },
+    { command: 'image.removeResults', args: { id: 'p', assets: [`${'b'.repeat(64)}.png`] } },
+  ])
+})
+
+it('只保留喜欢的 right after a result’s × counts in its notice only the results it sends', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  const store = withResults('abc', 'c')
+  await removeResult(store, 'p', `${'a'.repeat(64)}.png`)
+  await keepLiked(store, 'p')
+  expect(vi.mocked(toast).mock.calls.map(([said]) => said)).toEqual(['已删除这张结果', '已删除 1 张未喜欢的结果'])
+})
+
+it('删除这段 of a video’s clip says so in 段', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  await removeResult(withResults('ab', '', true), 'p', `${'a'.repeat(64)}.mp4`)
+  expect(vi.mocked(toast).mock.calls[0]?.[0]).toBe('已删除这段结果')
 })

@@ -1004,15 +1004,19 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
   })
 }
 
-/** The run button's word for the picture's state, and for one that matches its result, how many a run adds. */
-export function runLabel(run: RunState | undefined, fresh: Freshness, count: number): string {
+/**
+ * The run button's word for the picture's state. One that matches its result is made again into more results beside
+ * the ones it has, so it says it adds and how many of `recipe`'s pictures or clips (再生成 N 张, 再生成 N 段): 重新生成
+ * there read as throwing the result away.
+ */
+export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pick<Recipe, 'count' | 'output'>): string {
   // A failure of the edit steps is retried on its own (Failed); this button makes the picture again. A run the app was
   // closed on did not fail, so making it again is no retry.
   if (run?.state === 'failed' && run.interrupted) return '重新生成'
   if (run?.state === 'failed' && run.kind === 'generate') return '重试'
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
-  return count > 1 ? `重新生成 ${count} 张` : '重新生成'
+  return `再生成 ${recipe.count} ${recipe.output === 'video' ? '段' : '张'}`
 }
 
 /**

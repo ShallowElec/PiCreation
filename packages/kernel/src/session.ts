@@ -572,13 +572,20 @@ export class Session {
 
   /**
    * What picture `node` would run as now, with the inputs that have a picture and its edit steps that are on, and why
-   * it would not run, when it would not: a draft is shown as far as it goes. As it would run for `account`.
+   * it would not run, when it would not: a draft is shown as far as it goes. As it would run for `account`. With
+   * `result`, what made that result instead: its recipe and the pictures it was made from, which ran, so nothing blocks.
    */
-  async pipeline(node: string, account: string | undefined): Promise<PipelineInfo> {
+  async pipeline(node: string, account: string | undefined, result?: number): Promise<PipelineInfo> {
     const doc = this.bus.document
     const p = readImage(doc.nodes[node])
-    const job = this.runJob(node, account)
-    const blocker = runBlocker(doc, node, this.#backends.offering(account))
+    let job: Job
+    if (result === undefined) job = this.runJob(node, account)
+    else {
+      const made = p?.results[result]?.made
+      if (!made) throw new KernelError('not-found', `this picture has no result ${result} made here`)
+      job = forAccount({ node, recipe: made.recipe, inputs: made.inputs }, account)
+    }
+    const blocker = result === undefined ? runBlocker(doc, node, this.#backends.offering(account)) : null
     const sent = await this.#backends.pipeline(job, (asset) => this.project.assetPath(asset))
     return { ...sent, ...(blocker ? { blocker } : {}), inputs: job.inputs, steps: p?.steps.filter((s) => s.on) ?? [] }
   }

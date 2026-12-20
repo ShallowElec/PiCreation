@@ -1,13 +1,14 @@
 /**
  * The 流程 detail section: what a picture would run as now, from its inputs to what it makes, as the kernel would send
- * it to the backend (`pipeline`). Nothing in it can be changed; the request itself, or the backend's own form of it
- * such as a ComfyUI workflow, can be read in full and copied. The card's menu opens it in the engine's own editor
+ * it to the backend (`pipeline`), or, while it shows an older result made from other settings than it runs now, what
+ * made that result. Nothing in it can be changed; the request itself, or the backend's own form of it such as a ComfyUI
+ * workflow, can be read in full and copied. The card's menu opens what the picture runs now in the engine's own editor
  * (cardActions.tsx).
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { PipelineInfo } from '@picreation/kernel/shared/api'
-import { currentInputs, outputName, readImage, takes } from '@picreation/kernel/shared/image'
+import { currentInputs, olderMade, outputName, readImage, takes } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { modelTitle, tierName } from '../labels'
@@ -15,6 +16,8 @@ import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Chip, Stat } from '../ui/labels'
+import { asRun, asSet } from './differences'
+import { DiffChips } from './DiffChips'
 import { RoleTag } from './EdgeChip'
 import type { StepKinds } from './EditLayer'
 import { placesKey } from './hooks/useCheck'
@@ -194,7 +197,10 @@ function Stages({
   )
 }
 
-/** Picture `id`'s pipeline, asked of the kernel again whenever what it depends on changes. */
+/**
+ * Picture `id`'s pipeline, asked of the kernel again whenever what it depends on changes: that of the older result it
+ * shows while that was made from other settings than it runs now (`olderMade`), marked where it differs from its recipe.
+ */
 export function PipelineView({ store, id }: { store: Store; id: string }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
@@ -202,21 +208,24 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   const steps = useEditSteps(store)
   const p = readImage(doc.nodes[id])
   const recipe = p?.recipe
-  const key = recipe ? JSON.stringify([recipe, currentInputs(doc, id), p.steps, placesKey(backend, [recipe.model])]) : ''
+  const older = olderMade(doc, id)
+  const result = older ? p?.current : undefined
+  const made = older ? [older.recipe, older.inputs] : recipe && [recipe, currentInputs(doc, id)]
+  const key = recipe ? JSON.stringify([made, result, p.steps, placesKey(backend, [(older?.recipe ?? recipe).model])]) : ''
   const [shown, setShown] = useState<{ info: PipelineInfo } | { error: string } | null>(null)
   const [raw, setRaw] = useState(false)
   // `key` changes with what the kernel works the pipeline out from, so the kernel is asked again then.
   useEffect(() => {
     if (!key) return
     let live = true
-    api.pipeline(id).then(
+    api.pipeline(id, result).then(
       (info) => live && setShown({ info }),
       (error: unknown) => live && setShown({ error: error instanceof Error ? error.message : String(error) }),
     )
     return () => {
       live = false
     }
-  }, [key, id])
+  }, [key, id, result])
 
   // An imported picture was not made here: there is nothing for the kernel to work a pipeline out from.
   if (!recipe) return <p className="quiet">导入的图片没有生成参数，也就没有流程。</p>
@@ -227,16 +236,23 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   const data = info.description ? { title: info.description.title, body: info.description.body } : { title: '请求', body: info.request }
   const json = JSON.stringify(data.body, null, 2)
   const copy = () => void navigator.clipboard.writeText(json).then(() => toast(`已复制${data.title}`), act.failed)
+  const shownRecipe = older?.recipe ?? recipe
   return (
     <>
       {info.blocker && <p className="flow-problem">无法生成：{info.blocker}</p>}
+      {older && p.results[p.current] && (
+        <p className="flow-older">
+          <span className="quiet-inline">这张结果的流程</span>
+          <DiffChips store={store} doc={doc} then={asSet(p.results[p.current]!)} now={asRun(doc, id, recipe)} />
+        </p>
+      )}
       <Stages
         info={info}
         doc={doc}
         steps={steps}
-        title={modelTitle(backend, library, { model: info.request.model, refs: recipe.refs })}
+        title={modelTitle(backend, library, { model: info.request.model, refs: shownRecipe.refs })}
         // The request is in the backend's own ids, which the catalog's are not; the recipe is in the catalog's.
-        taken={takes(backend, recipe)}
+        taken={takes(backend, shownRecipe)}
       />
       <div className="flow-raw">
         <button className="show-all" role="switch" aria-checked={raw} onClick={() => setRaw(!raw)}>

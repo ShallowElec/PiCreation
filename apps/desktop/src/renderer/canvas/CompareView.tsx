@@ -3,14 +3,15 @@
  * canvas steps back. Zooming or panning one zooms and pans them all to the same spot, so a detail can be looked at in
  * every one at once. Videos play side by side, muted and looping, under one play button and scrubber. Under each, what
  * it was made with differently from the first; each can be liked or focused right there; ← → bring the next few; the
- * way back in the top left, or Escape, sends them back to their places.
+ * way back in the top left, or Escape, sends them back to their places. Two results of one picture compare the same
+ * way, both flying from its card.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { FocusBack } from '../chrome/TopClusters'
-import { Globe, Heart, IconButton, Machine, Models, Monitor, Play } from '../icons'
+import { Check, Globe, Heart, IconButton, Machine, Models, Monitor, Play } from '../icons'
 import { modelTitle, tierName } from '../labels'
 import { duration } from '../motion'
 import { sparkleOutline } from '../sparkle'
@@ -29,9 +30,24 @@ const TOP = 72
 /** Room below the pictures for their names and hearts, and the pager. */
 const BOTTOM = 150
 
+/** A picture compared, by its node: the result it shows, or its result `result`. */
+export interface Compared {
+  node: string
+  result?: number
+}
+
+/**
+ * The result picture `p` alone compares the one it shows with: the one before it, or the one after its first; undefined
+ * for a picture with one result.
+ */
+export function otherResult(p: { results: readonly unknown[]; current: number }): number | undefined {
+  if (p.current > 0) return p.current - 1
+  return p.results.length > 1 ? 1 : undefined
+}
+
 interface Props {
   store: Store
-  ids: string[]
+  items: Compared[]
   /** Where each picture is on screen now, to fly from and back to. */
   from(id: string): Rect | null
   viewport: { w: number; h: number }
@@ -44,7 +60,7 @@ function interrupted(error: unknown) {
   if (!(error instanceof DOMException && error.name === 'AbortError')) throw error
 }
 
-export function CompareView({ store, ids, from, viewport, onClose }: Props) {
+export function CompareView({ store, items, from, viewport, onClose }: Props) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
@@ -54,19 +70,28 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
   const [look, setLook] = useState<Look>(WHOLE)
   const [hovered, setHovered] = useState<string | null>(null)
   const [leaving, setLeaving] = useState(false)
-  const slots = useRef(new Map<string, HTMLDivElement>())
-  const pages = Math.ceil(ids.length / PER_PAGE)
-  const shown = ids.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE).flatMap((id) => {
-    const p = readImage(doc.nodes[id])
-    const r = p && shownResult(p)
+  // Each slot by its key, with the picture it flies from and back to.
+  const slots = useRef(new Map<string, { el: HTMLDivElement; node: string }>())
+  const pages = Math.ceil(items.length / PER_PAGE)
+  const shown = items.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE).flatMap(({ node, result }) => {
+    const p = readImage(doc.nodes[node])
+    if (!p) return []
+    // A result asked for by its index is that result as it was made, before any edit step; else what the card shows.
+    const index = result ?? p.current
+    const r = result === undefined ? shownResult(p) : p.results[result]
+    const generated = result === undefined ? currentResult(p) : p.results[result]
     // What made the picture, so pictures of one recipe made with several models tell themselves apart.
-    const made = p && currentResult(p)?.made?.recipe
+    const made = generated?.made?.recipe
     const model = made && backend.models.find((m) => m.id === made.model)
     const by = model && backend.backends.find((b) => b.id === model.backend)
-    return p && r
+    return r
       ? [
           {
-            id,
+            key: result === undefined ? node : `${node} ${result}`,
+            node,
+            index,
+            // Of results of one picture, which each is, and which it shows.
+            nth: result === undefined ? undefined : { n: result + 1, current: result === p.current },
             name: p.name,
             model: made && modelTitle(backend, library, made),
             // The tier only tells pictures apart where the model has more than one.
@@ -75,8 +100,8 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
             asset: r.asset,
             video: kindOf(r) === 'video',
             aspect: r.width / r.height,
-            liked: !!p.results[p.current]?.liked,
-            made: currentResult(p),
+            liked: !!p.results[index]?.liked,
+            made: generated,
           },
         ]
       : []
@@ -103,8 +128,8 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
   const fly = useCallback(
     (back: boolean) => {
       const ms = duration('glide', FLIGHT_MS)
-      const flights = [...slots.current.entries()].flatMap(([id, el]) => {
-        const start = from(id)
+      const flights = [...slots.current.values()].flatMap(({ el, node }) => {
+        const start = from(node)
         const box = el.getBoundingClientRect()
         if (!start || !box.width) return []
         const canvas = `translate(${start.x - box.x}px, ${start.y - box.y}px) scale(${start.w / box.width}, ${start.h / box.height})`
@@ -113,7 +138,7 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
       })
       // A faint trace of light along the pictures' edges while they travel.
       let frame = requestAnimationFrame(function shed() {
-        for (const el of slots.current.values()) {
+        for (const { el } of slots.current.values()) {
           const b = el.getBoundingClientRect()
           sparkleOutline({ x: b.x, y: b.y, w: b.width, h: b.height }, 1)
         }
@@ -144,8 +169,8 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
   const [playing, setPlaying] = useState(true)
   const [time, setTime] = useState(0)
   const [length, setLength] = useState(0)
-  const lead = shown.find((s) => s.video)?.id
-  const shownKey = shown.map((s) => s.id).join()
+  const lead = shown.find((s) => s.video)?.key
+  const shownKey = shown.map((s) => s.key).join()
   useEffect(() => {
     for (const v of videos.current.values()) {
       if (playing) v.play().catch(interrupted)
@@ -169,16 +194,16 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
         setPage(page - 1)
         setLook(WHOLE)
       } else if (e.key.toLowerCase() === 'l' && hovered && mayEdit) {
-        const s = shown.find((x) => x.id === hovered)
-        if (s) void act.like(store, [s.id], !s.liked)
-      } else if (e.key === 'Enter' && hovered) close(hovered)
+        const s = shown.find((x) => x.key === hovered)
+        if (s) void act.likeResult(s.node, s.index, !s.liked)
+      } else if (e.key === 'Enter' && hovered) close(shown.find((x) => x.key === hovered)?.node)
       else if (e.key === '0') setLook(WHOLE)
       else return
       e.preventDefault()
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
-  }, [close, hovered, mayEdit, page, pages, shown, store])
+  }, [close, hovered, mayEdit, page, pages, shown])
 
   // The share of a slot the pointer is at is the same share of every slot, so one look serves them all.
   const gestures = lookGestures(setLook)
@@ -191,11 +216,11 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
         const style = { left: rect.x, top: rect.y, width: rect.w, height: rect.h } as CSSProperties
         const inner = { transform: lookTransform(look, rect.w, rect.h) } as CSSProperties
         return (
-          <div key={s.id} className="compare-item" onPointerEnter={() => setHovered(s.id)} onPointerLeave={() => setHovered(null)}>
+          <div key={s.key} className="compare-item" onPointerEnter={() => setHovered(s.key)} onPointerLeave={() => setHovered(null)}>
             <div
               ref={(el) => {
-                if (el) slots.current.set(s.id, el)
-                else slots.current.delete(s.id)
+                if (el) slots.current.set(s.key, { el, node: s.node })
+                else slots.current.delete(s.key)
               }}
               className="compare-slot"
               style={style}
@@ -204,8 +229,8 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
               {s.video ? (
                 <video
                   ref={(el) => {
-                    if (el) videos.current.set(s.id, el)
-                    else videos.current.delete(s.id)
+                    if (el) videos.current.set(s.key, el)
+                    else videos.current.delete(s.key)
                   }}
                   src={assetUrl(s.asset)}
                   aria-label={s.name}
@@ -213,7 +238,7 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
                   muted
                   loop
                   playsInline
-                  {...(s.id === lead && {
+                  {...(s.key === lead && {
                     onLoadedMetadata: (e) => setLength(e.currentTarget.duration),
                     onTimeUpdate: (e) => setTime(e.currentTarget.currentTime),
                   })}
@@ -225,6 +250,9 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
             <div className="compare-label" style={{ left: rect.x, top: rect.y + rect.h + 14, width: rect.w }}>
               <div className="compare-line">
                 <span className="compare-name">{s.name}</span>
+                {s.nth && (
+                  <Chip {...(s.nth.current && { icon: <Check /> })}>{s.nth.current ? `第 ${s.nth.n} 张，当前` : `第 ${s.nth.n} 张`}</Chip>
+                )}
                 {s.model && (
                   <Chip icon={<Models />} tip={s.model}>
                     <span className="compare-model">{s.model}</span>
@@ -233,11 +261,15 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
                 {s.tier && <Chip>{s.tier}</Chip>}
                 {s.by && <Chip icon={s.by.machine ? <Machine /> : s.by.cloud ? <Globe /> : <Monitor />}>{s.by.name}</Chip>}
                 {mayEdit && (
-                  <IconButton small label={s.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [s.id], !s.liked)}>
+                  <IconButton
+                    small
+                    label={s.liked ? '取消喜欢 L' : '喜欢 L'}
+                    onClick={() => void act.likeResult(s.node, s.index, !s.liked)}
+                  >
                     <Heart filled={s.liked} />
                   </IconButton>
                 )}
-                <button className="compare-focus" onClick={() => close(s.id)}>
+                <button className="compare-focus" onClick={() => close(s.node)}>
                   聚焦
                   <kbd>↵</kbd>
                 </button>
@@ -279,7 +311,7 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
             <button aria-label="上一组 ←" disabled={page === 0} onClick={() => (setPage(page - 1), setLook(WHOLE))}>
               ‹
             </button>
-            {page * PER_PAGE + 1}–{page * PER_PAGE + shown.length} / {ids.length}
+            {page * PER_PAGE + 1}–{page * PER_PAGE + shown.length} / {items.length}
             <button aria-label="下一组 →" disabled={page >= pages - 1} onClick={() => (setPage(page + 1), setLook(WHOLE))}>
               ›
             </button>

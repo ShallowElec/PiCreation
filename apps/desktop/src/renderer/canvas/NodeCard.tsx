@@ -374,6 +374,78 @@ interface CardProps {
 /** The look of a card's run (`runLook`), as a class: a block's bar and a dot's ring take its colour. */
 const runClass = (run: RunState | undefined): string => (run ? ` ${runLook(run)}` : '')
 
+/**
+ * The results a run of several of picture `p` just made, which its card shows two by two until the person picks one or
+ * moves on: until another result is shown or its results change, or until the card, selected, is left. A run makes them
+ * the newest and shows the first of them; results an undo brings back, with no run of the card since, show none.
+ * Returns them, by index, and how to stop showing them.
+ */
+function useJustMade(p: ImageParams | null, run: RunState | undefined, selected: boolean): [number[], () => void] {
+  const [made, setMade] = useState<number[]>([])
+  const count = p?.results.length ?? 0
+  const current = p?.current ?? 0
+  const before = useRef({ count, current, ran: false, selected })
+  const going = run?.state === 'running' || run?.state === 'queued'
+  useEffect(() => {
+    const was = before.current
+    if (going) was.ran = true
+    if (count !== was.count || current !== was.current) {
+      const ran = was.ran && count - was.count > 1 && current === was.count
+      setMade(ran ? Array.from({ length: count - was.count }, (_, i) => was.count + i) : [])
+      Object.assign(was, { count, current, ran: going })
+    } else if (was.selected && !selected) setMade([])
+    was.selected = selected
+  }, [count, current, going, selected])
+  return [made, () => setMade([])]
+}
+
+/**
+ * The results of a run of several, two by two in the place of the card's picture: a click on one shows it, as 设为当前
+ * does, and ends the overview, selecting the card unless it is already. A page that may only view cannot change what
+ * the picture shows, so there a click ends the overview alone: the canvas leaves a press on a button to the button, and
+ * cells that took none would keep the overview with no way out. The one the picture shows is named as the picture,
+ * since it is the picture still. `src` is the address the card loads its pictures at.
+ */
+function JustMade({
+  id,
+  p,
+  made,
+  mayEdit,
+  src,
+  done,
+}: {
+  id: string
+  p: ImageParams
+  made: number[]
+  mayEdit: boolean
+  src(asset: string): string
+  done(): void
+}) {
+  const pick = (index: number) => {
+    if (mayEdit && index !== p.current) void act.setCurrent(id, index)
+    done()
+  }
+  return (
+    <div className={`card2d-overview${mayEdit ? ' picks' : ''}`} role="group" aria-label="这次生成的结果">
+      {made.map((index) => {
+        const r = p.results[index]
+        const still = r && stillOf(r)
+        return (
+          <button
+            key={index}
+            className={index === p.current ? 'current' : undefined}
+            aria-label={`第 ${index + 1} ${r?.kind === 'video' ? '段' : '张'}`}
+            data-tip={mayEdit ? '设为当前' : undefined}
+            onClick={() => pick(index)}
+          >
+            {still && <img src={src(still)} alt={index === p.current ? p.name : ''} draggable={false} />}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 function PictureCardView(props: CardProps) {
   const {
     store,
@@ -430,6 +502,7 @@ function PictureCardView(props: CardProps) {
   // A text that gives the picture its description shows in place of its own, which stays under it.
   const from = readInputs(wired).get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
+  const [justMade, seen] = useJustMade(p, run, selected)
   // The start it waits on, carried over from the new picture a press away made it from (`awaitingStart`).
   const awaited = useStore(store, (s) => s.awaitingStart?.picture === id)
   if (!p) return null
@@ -485,10 +558,12 @@ function PictureCardView(props: CardProps) {
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   // A run the app was closed on did not fail: its badge says so, and the run button makes the picture again.
   const failed = tier === 'full' && run?.state === 'failed' && !run.interrupted ? run : undefined
-  const strip = controls && solo && older > 0 && stripFits(rect.h, !!clip, !!failed)
+  // A run of several's results two by two in its picture's place, which show them all, as the strip and the count would.
+  const overview = justMade.length > 1 && (tier === 'full' || tier === 'compact')
+  const strip = controls && solo && older > 0 && !overview && stripFits(rect.h, !!clip, !!failed)
   const over = strip || !!failed
   // Status always shows: the count gives way only to the strip, whose 全部 says it; a failure's band carries it.
-  const count = older > 0 && !strip && <span className="card2d-count">{p.results.length}</span>
+  const count = older > 0 && !strip && !overview && <span className="card2d-count">{p.results.length}</span>
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={p.name} rename={{ store, id }} titled={titled}>
@@ -516,7 +591,19 @@ function PictureCardView(props: CardProps) {
         {older > 0 && <span className="card2d-peek" />}
         <div className="card2d-box">
           <div className="card2d-media" style={media}>
-            {clip ? (
+            {overview ? (
+              <JustMade
+                id={id}
+                p={p}
+                made={justMade}
+                mayEdit={mayEdit}
+                src={src}
+                done={() => {
+                  seen()
+                  if (!selected) actions.select(id)
+                }}
+              />
+            ) : clip ? (
               <Clip
                 key={clip.asset}
                 result={clip}
@@ -535,14 +622,14 @@ function PictureCardView(props: CardProps) {
             )}
             <RunOverlay store={store} id={id} run={run} badge={!titled ? null : tier === 'full' ? 'words' : 'dot'} />
             {!failed && count}
-            {hovered && mayEdit && tier === 'full' && result && <LikeButton store={store} id={id} liked={liked} />}
+            {hovered && mayEdit && tier === 'full' && result && !overview && <LikeButton store={store} id={id} liked={liked} />}
             {/* Over the media's foot, not under it: placing and tidying keep room below a card for its control row
                 alone (CONTROL_ROW), so the card grows by nothing else. No taller than the media, which would cut it
                 off from the top: a strip that does not fit gives way. The reason is cut to a line, so its tip has the
                 whole of it. */}
             {over && (
               <div className="card2d-over" style={OVER_STYLE}>
-                {strip && <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} w={rect.w} />}
+                {strip && <ResultsStrip store={store} id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} w={rect.w} />}
                 {failed && (
                   <div data-tip={failed.message}>
                     <Failed

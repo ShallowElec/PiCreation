@@ -18,7 +18,9 @@ import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { begun } from '../firstRun/stage'
 import { useNarrow, useSheet } from '../narrow'
 import { holds, useStore, type Store } from '../store'
+import { toast } from '../toast'
 import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
+import { otherResult, type Compared } from './CompareView'
 import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { asDrawn, bounds, CARD_CHROME, clearOfPanel, freeOf, intersects, TOOLBAR_EDGE } from './geometry'
@@ -108,8 +110,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   const editState = useEditing()
   const { editing, editingRef, setEditing } = editState
-  /** The pictures being compared side by side, in canvas order; null when not comparing. */
-  const [comparing, setComparing] = useState<string[] | null>(null)
+  /** The pictures being compared side by side, in canvas order, or two results of one; null when not comparing. */
+  const [comparing, setComparing] = useState<Compared[] | null>(null)
+  const compareNodes = useCallback((ids: string[]) => setComparing(ids.map((node) => ({ node }))), [])
   const comparingRef = useRef<unknown>(comparing)
   /**
    * The first-run star map: shown when this project is empty and nothing can make a picture, which is known once the
@@ -132,7 +135,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId
-  const reviewing = useReview(store, itemsRef)
+  // Review's 做同款 and 用作参考 are a picture's verbs, which the edit mode further down makes.
+  const verbsRef = useRef<((id: string) => PictureVerbs) | null>(null)
+  const reviewing = useReview(store, itemsRef, verbsRef)
   const { review, reviewRef } = reviewing
   // A stack reviewed covers the canvas as pictures compared do: nothing is pasted or dropped under it.
   comparingRef.current = comparing ?? review
@@ -174,7 +179,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     selection,
     setSelection: setSelectionState,
     elsewhere: !!(openNode || editing || comparing || review),
-    compare: setComparing,
+    compare: compareNodes,
     pulse: (id) => view.pulse(id),
     firstPicture: onboarding === true,
   })
@@ -258,7 +263,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     startDraft,
     steps,
   })
-  const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom } = edit
+  const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom, sameAs } = edit
   /** Escape on the draft: it is left, kept or not (`leaveDraft`), and the camera goes back to where it came to it from. */
   const escapeDraft = () => {
     const back = edit.beforeDraft()
@@ -347,7 +352,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     rectOf,
     compare: (ids) => {
       const shown = comparableOf(ids, itemsRef.current)
-      if (shown.length >= 2) setComparing(shown)
+      if (shown.length >= 2) compareNodes(shown)
     },
     covered: () =>
       projectsRef.current.shown ? 'library' : view.open || editingRef.current || draftRef.current || reviewRef.current ? 'scene' : null,
@@ -371,8 +376,23 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         navigation.goTo(made.box)
       })
 
+  /** Compares the result picture `node` shows with the one beside it (`otherResult`); false when it has only one. */
+  const compareResults = (node: string): boolean => {
+    const p = readImage(store.state.doc.nodes[node])
+    const other = p ? otherResult(p) : undefined
+    if (!p || other === undefined) return false
+    setComparing([
+      { node, result: p.current },
+      { node, result: other },
+    ])
+    return true
+  }
+
+  /** Compares the pictures selected, or the one picture's results; with nothing to compare, says what gives it some. */
   const compareSelected = () => {
-    if (scene.comparable.length >= 2) setComparing(scene.comparable)
+    if (scene.comparable.length >= 2) return compareNodes(scene.comparable)
+    const [node] = scene.comparable
+    if (node === undefined || !compareResults(node)) toast('对比需要两张结果：选两张图片，或选一张有几个结果的图片')
   }
 
   /** Puts the selected cards, texts as much as pictures, in a new frame around all they draw (`frameAround`), and selects it. */
@@ -474,10 +494,13 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   /** What picture `id` can be made to do, for its selection toolbar and its right-click menu alike. */
   const verbsOf = (id: string): PictureVerbs => ({
     variant: () => variant(id),
-    draw: () => drawFrom(id),
+    same: (result) => sameAs(id, result),
+    reference: () => drawFrom(id),
+    compare: () => void compareResults(id),
     focus: () => openDepth(id),
     ...(canEdit(id) && { edit: () => enterEdit(id) }),
   })
+  verbsRef.current = verbsOf
   const adding = useAdding({
     store,
     view,

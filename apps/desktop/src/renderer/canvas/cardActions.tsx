@@ -8,7 +8,7 @@ import type { ReactNode } from 'react'
 import { assetUrl, type BackendSummary } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { isVideo, placeOf, readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
+import { isVideo, olderMade, placeOf, readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -35,8 +35,15 @@ export interface PictureVerbs {
   focus?: () => void
   /** Opens it to edit; absent when no step can. */
   edit?: () => void
-  /** Starts a new picture from it, a video from a video with the model a new video starts with (`videoModel`). */
-  draw(): void
+  /** 做同款: starts a new picture with the settings of its result `result`, by default the one it shows. */
+  same(result?: number): void
+  /**
+   * 用作参考: starts a new picture with it as the reference, a video from a video with the model a new video starts with
+   * (`videoModel`).
+   */
+  reference(): void
+  /** 对比 of the result it shows with the one beside it, as C does with the picture alone selected. */
+  compare?: () => void
 }
 
 /** What several cards selected can be made to do that the canvas knows how: 对比 their pictures, 编组 them all. */
@@ -158,10 +165,12 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar, then 以此新建图片 (or 视频) and 参数网格…; for several cards, with `several`, 对比 of their pictures
- * and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the pictures among them (导出图片, 拼图,
- * 分享链接, 导出参数), 在 {engine} 中打开 for one picture whose engine opens its model, 下载 (in a browser) or 拖出到其他应用
- * (in the desktop app), 置于顶层, 置于底层 and 删除, which take every card, texts as much as pictures, as the keys do.
+ * `verbs`, first and on the toolbar, then 对比 of its results, 做同款, 用作参考 and 参数网格…; for several cards, with
+ * `several`, 对比 of their pictures and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the
+ * pictures among them (导出图片, 拼图, 分享链接, 导出参数), 在 {engine} 中打开 for one picture whose engine opens its
+ * model, while it shows no older result made otherwise (`olderMade`), 下载 (in a browser) or 拖出到其他应用 (in the
+ * desktop app), 置于顶层, 置于底层; then the one picture's 删除这张 and 只保留喜欢的, and 删除, which takes every card,
+ * texts as much as pictures, as the keys do.
  */
 export function cardActions(
   store: Store,
@@ -185,6 +194,7 @@ export function cardActions(
   const shown = p && shownResult(p)
   const copied = copy(doc, ids, stepFieldsOf(store.state.contributions.entries))
   const noVideo = videoBlocked(store.state.backend, store.state.envs)
+  const keepBlocked = p && act.keepLikedBlocker(p)
   // 导出 says what it hands out: 视频 or 图片 when they are all one kind, neither for some of each.
   const videos = pictures.filter((id) => {
     const q = readImage(doc.nodes[id])
@@ -239,18 +249,36 @@ export function cardActions(
         bar: true,
         run: one.verbs.edit,
       },
+    one?.verbs.compare &&
+      one.p.results.length > 1 && {
+        id: 'compare',
+        label: '对比',
+        about: '和相邻的一张结果对比',
+        group: 'make',
+        icon: <icon.Compare />,
+        hint: key('compare'),
+        run: one.verbs.compare,
+      },
     one &&
       mayEdit &&
-      (isVideo(one.p)
-        ? {
-            id: 'draw',
-            label: '以此新建视频',
-            group: 'make',
-            icon: <icon.Plus />,
-            ...(noVideo ? { disabled: noVideo } : {}),
-            run: one.verbs.draw,
-          }
-        : { id: 'draw', label: '以此新建图片', group: 'make', icon: <icon.Plus />, run: one.verbs.draw }),
+      !!one.p.recipe && {
+        id: 'same',
+        label: '做同款',
+        group: 'make',
+        about: '用这张的参数新建',
+        icon: <icon.Recipe />,
+        run: () => one.verbs.same(),
+      },
+    one &&
+      mayEdit && {
+        id: 'reference',
+        label: '用作参考',
+        group: 'make',
+        about: isVideo(one.p) ? '新建以它为参考的视频' : '新建以它为参考的图片',
+        icon: <icon.Plus />,
+        ...(isVideo(one.p) && noVideo ? { disabled: noVideo } : {}),
+        run: one.verbs.reference,
+      },
     one &&
       mayEdit &&
       holds(store.state, 'run') &&
@@ -311,7 +339,8 @@ export function cardActions(
       icon: <icon.Recipe />,
       run: () => act.exportRecipeFile(store, pictures),
     },
-    one?.p.recipe && first !== undefined && holds(store.state, 'run') && openInEngine(store, first, one.p.recipe),
+    // The engine's editor gets what the picture runs as now, which is not what an older result made otherwise shows.
+    one?.p.recipe && first !== undefined && holds(store.state, 'run') && !olderMade(doc, first) && openInEngine(store, first, one.p.recipe),
     // The desktop app drags a picture out with Alt; a browser saves it instead.
     one &&
       !shell &&
@@ -350,6 +379,31 @@ export function cardActions(
       hint: key('toBack'),
       run: () => void act.reorder(ids, 'back'),
     },
+    one &&
+      mayEdit &&
+      first !== undefined &&
+      result &&
+      act.removable(one.p, one.p.current) && {
+        id: 'removeResult',
+        label: result.kind === 'video' ? '删除这段' : '删除这张',
+        group: 'remove',
+        about: '只删除显示的结果，保留卡片',
+        icon: <icon.Trash />,
+        // The file shown as the menu opens: the copy can change while it is open, and the place then holds another.
+        run: () => void act.removeResult(store, first, result.asset),
+      },
+    one &&
+      mayEdit &&
+      first !== undefined &&
+      one.p.results.length > 1 && {
+        id: 'keepLiked',
+        label: '只保留喜欢的',
+        group: 'remove',
+        about: '删除没有标记喜欢的结果',
+        icon: <icon.LikedOnly />,
+        ...(keepBlocked ? { disabled: keepBlocked } : {}),
+        run: () => void act.keepLiked(store, first),
+      },
     mayEdit && { id: 'remove', label: '删除', group: 'remove', icon: <icon.Trash />, hint: key('remove'), run: () => void act.remove(ids) },
   ]
   return all.filter((a): a is CardAction => !!a)

@@ -10,7 +10,7 @@ import { offersFor, readImage, type Result } from '@picreation/kernel/shared/ima
 import * as icon from '../icons'
 import { modelTitle, vaeName } from '../labels'
 import type { Store } from '../store'
-import { diffChips, diffLine, diffName, differences, type DiffKind } from './differences'
+import { diffChips, diffLine, diffName, differences, recipeFieldOf, type DiffKind } from './differences'
 
 const DIFF_ICON: Record<DiffKind, () => ReactNode> = {
   prompt: icon.Text,
@@ -24,12 +24,13 @@ const DIFF_ICON: Record<DiffKind, () => ReactNode> = {
 /** What `then` was made with differently from `now`; nothing when they were made alike, or either not made here. */
 export function DiffChips({ store, doc, then, now }: { store: Store; doc: ProjectDocument; then?: Result; now?: Result }) {
   // The models' names only label the tips, so they are read as they are, not followed: nothing draws again for them.
-  const { backend, models } = store.state
+  const { backend, models, contributions } = store.state
   const recorded = [...(then?.made?.provenance?.models ?? []), ...(now?.made?.provenance?.models ?? [])]
   const diffs = differences(then, now, {
     model: (r) => modelTitle(backend, models.models, r),
     vae: (r) => vaeName(offersFor(backend, r.model), models.models, recorded, r.vae),
     node: (n) => readImage(doc.nodes[n])?.name ?? '未命名',
+    field: recipeFieldOf(backend.models, contributions.entries),
   })
   if (!diffs.length) return null
   const chips = diffChips(diffs)

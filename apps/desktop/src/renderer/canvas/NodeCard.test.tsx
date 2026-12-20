@@ -1,6 +1,6 @@
 import type { PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
-import { defaultRecipe, IMAGE, type Freshness, type ImageParams } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { callOf } from '@picreation/kernel/shared/steps'
 import { TEXT, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ComponentProps } from 'react'
@@ -345,7 +345,7 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Scope[], { field: 
   expect({
     field: page.tagged('textarea').length === 1,
     row: page.said().some((b) => b.startsWith('参数面板')),
-    run: page.said().some((b) => b.startsWith('重新生成')),
+    run: page.said().some((b) => b.startsWith('再生成')),
   }).toEqual(shows)
 })
 
@@ -360,14 +360,14 @@ it.each<[string, Scope[], string[]]>([
 })
 
 it.each([
-  [290, [''], ['card2d-row', 'card2d-row tight']],
-  [291, [''], ['card2d-row', 'card2d-row']],
-  [446, [''], ['card2d-row', 'card2d-row']],
-  [447, [''], ['card2d-row']],
-  [362, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
-  [363, ['fast', 'high'], ['card2d-row', 'card2d-row']],
-  [518, ['fast', 'high'], ['card2d-row', 'card2d-row']],
-  [519, ['fast', 'high'], ['card2d-row']],
+  [305, [''], ['card2d-row', 'card2d-row tight']],
+  [306, [''], ['card2d-row', 'card2d-row']],
+  [461, [''], ['card2d-row', 'card2d-row']],
+  [462, [''], ['card2d-row']],
+  [376, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
+  [377, ['fast', 'high'], ['card2d-row', 'card2d-row']],
+  [532, ['fast', 'high'], ['card2d-row', 'card2d-row']],
+  [533, ['fast', 'high'], ['card2d-row']],
 ])('a card %i px wide, of a model with tiers %j, lays its controls out in the rows %j', async (w, tiers, rows) => {
   const info = { ...backend, models: [{ ...backend.models[0], tiers }] }
   // Of a tier the model has, so the run button says its word rather than 不支持.
@@ -379,11 +379,11 @@ it.each([
 
 it.each([
   [240, 'card2d-row tight', false],
-  [310, 'card2d-row tight', true],
-  [360, 'card2d-row tight', true],
+  [300, 'card2d-row tight', true],
+  [350, 'card2d-row tight', true],
   [400, 'card2d-row', true],
 ])(
-  'a card %i px wide whose run button says 重新生成 2 张 and an estimate keeps the estimate only where both fit: %s, ⚙ %s',
+  'a card %i px wide whose run button says 再生成 2 张 and an estimate keeps the estimate only where both fit: %s, ⚙ %s',
   async (w, row, gear) => {
     vi.useFakeTimers()
     vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
@@ -404,9 +404,9 @@ it.each([
 )
 
 it.each([
-  [385, ['card2d-row tight'], false],
-  [411, ['card2d-row tight'], true],
-  [429, ['card2d-row'], true],
+  [384, ['card2d-row tight'], false],
+  [426, ['card2d-row tight'], true],
+  [444, ['card2d-row'], true],
 ])(
   'a card %i px wide, in one row, that lacks its model fits 缺 1 项 by closing the row, then by leaving out ⚙: %j, ⚙ %s',
   async (w, rows, gear) => {
@@ -579,7 +579,7 @@ it('a picture whose model takes no prompt runs from its run button without askin
 })
 
 it.each<[string, string, { warned: boolean; tip: string }]>([
-  ['with no prompt is no refusal: it asks for one once pressed', ' ', { warned: false, tip: '重新生成' }],
+  ['with no prompt is no refusal: it asks for one once pressed', ' ', { warned: false, tip: '再生成 1 张' }],
   ['a backend refuses says 无法生成, and why in its tip', '海边的灯塔', { warned: true, tip: '无法生成：输入「海」还没有图片' }],
 ])('the run button of a picture %s', async (_, prompt, said) => {
   vi.useFakeTimers()
@@ -588,7 +588,7 @@ it.each<[string, string, { warned: boolean; tip: string }]>([
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
-  expect({ warned: page.text().includes('无法生成'), tip: String(run?.['data-tip']).split(' ')[0] }).toEqual(said)
+  expect({ warned: page.text().includes('无法生成'), tip: String(run?.['data-tip']).split('，')[0]?.trim() }).toEqual(said)
 })
 
 it.each<[string, RunState[], boolean]>([
@@ -637,11 +637,11 @@ it('a card’s run button adds what its edit steps that are on cost up to the fi
 })
 
 it.each<[string, object, string]>([
-  ['adds its time to the picture’s', {}, '重新生成，预计约 40 秒'],
+  ['adds its time to the picture’s', {}, '再生成 1 张，预计约 40 秒'],
   [
     'names it where the run stops, timing the picture alone, when it cannot run',
     { blocker: '显存不足：1792×2304 超过 4 MP', cause: 'refused' },
-    '重新生成，预计约 20 秒；「放大」不支持：显存不足，1792×2304 超过 4 MP',
+    '再生成 1 张，预计约 20 秒；「放大」不支持：显存不足，1792×2304 超过 4 MP',
   ],
 ])('a card’s run tip, with an edit step of 20 seconds on, %s', async (_, blocked, tip) => {
   vi.useFakeTimers()
@@ -657,8 +657,8 @@ it.each<[string, object, string]>([
 })
 
 it.each<[string, number | null, string]>([
-  ['a new seed for every run times its edit step too, which the new picture puts out of date', null, '重新生成，预计约 40 秒'],
-  ['a fixed seed, which makes the same picture again, times only the picture, as its step stays current', 314, '重新生成，预计约 20 秒'],
+  ['a new seed for every run times its edit step too, which the new picture puts out of date', null, '再生成 1 张，预计约 40 秒'],
+  ['a fixed seed, which makes the same picture again, times only the picture, as its step stays current', 314, '再生成 1 张，预计约 20 秒'],
 ])('a card whose edit step is current, with %s', async (_, seed, tip) => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
@@ -710,17 +710,20 @@ it('a card’s run button estimates the time of every picture its run makes, one
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
   // A tight row hides the estimate on the button, which the tip still says.
-  expect({ shown: page.text().includes('约 60 秒'), tip: String(run?.['data-tip']).startsWith('重新生成 3 张，预计约 60 秒') }).toEqual({
+  expect({ shown: page.text().includes('约 60 秒'), tip: String(run?.['data-tip']).startsWith('再生成 3 张，预计约 60 秒') }).toEqual({
     shown: true,
     tip: true,
   })
 })
 
-it.each([
-  [1, '重新生成'],
-  [3, '重新生成 3 张'],
-])('a card whose result matches its recipe, which makes %i a run, says how many on its run button', async (count, label) => {
-  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, count } }))))
+it.each<[string, Partial<Recipe>, string]>([
+  ['1 picture', { count: 1 }, '再生成 1 张'],
+  ['3 pictures', { count: 3 }, '再生成 3 张'],
+  ['2 clips of video', { count: 2, output: 'video' }, '再生成 2 段'],
+])('a card whose result matches its recipe, which makes %s a run, says it adds that many on its run button', async (_, change, label) => {
+  const own = { ...recipe, ...change }
+  const clip = own.output === 'video' ? { kind: 'video' as const, asset: `${'c'.repeat(64)}.mp4`, duration: 5 } : {}
+  const page = mount(soloCard(storeWith(picture({ recipe: own, results: [{ ...result, ...clip, made: { ...made(), recipe: own } }] }))))
   await page.settle()
   expect(page.said().some((b) => b.startsWith(label))).toBe(true)
 })
@@ -777,7 +780,7 @@ it.each<[string, RunState, string]>([
   const page = mount(soloCard(storeWith(picture(), [run])))
   await page.settle()
   await page.click(label)
-  expect({ run: page.said().some((b) => b.startsWith('重新生成')), cancelled: actions.cancel.mock.calls }).toEqual({
+  expect({ run: page.said().some((b) => b.startsWith('再生成')), cancelled: actions.cancel.mock.calls }).toEqual({
     run: false,
     cancelled: [['n1']],
   })
@@ -1011,10 +1014,10 @@ it('a picture not selected whose run failed still shows how many results it has'
 })
 
 it.each([
-  [320, { tight: true, gear: false, shape: true, tier: true }],
-  [260, { tight: true, gear: false, shape: false, tier: true }],
+  [330, { tight: true, gear: false, shape: true, tier: true }],
+  [270, { tight: true, gear: false, shape: false, tier: true }],
   [230, { tight: true, gear: false, shape: false, tier: false }],
-])('a 1:1 card %i px wide at 最高 gives up its estimate, ⚙, 比例 and 质量 in that order, and keeps 重新生成: %j', async (w, keeps) => {
+])('a 1:1 card %i px wide at 最高 gives up its estimate, ⚙, 比例 and 质量 in that order, and keeps 再生成 1 张: %j', async (w, keeps) => {
   const info = { ...backend, models: [{ ...backend.models[0], tiers: ['low', 'high', 'reference'] }] }
   const page = mount(
     soloCard(storeWith(picture({ size: w, recipe: { ...recipe, tier: 'reference' } }), [], undefined, info), {
@@ -1029,18 +1032,18 @@ it.each([
     gear: page.said().some((b) => b.startsWith('参数面板')),
     shape: chips.includes('尺寸 512 × 512'),
     tier: chips.includes('质量：最高'),
-    run: page.said().includes('重新生成'),
+    run: page.said().includes('再生成 1 张'),
   }).toEqual({ ...keeps, run: true })
 })
 
-it('a card 230 px wide that lacks its model moves 缺 1 项 to its first row, so its run button keeps 重新生成', async () => {
+it('a card 230 px wide that lacks its model moves 缺 1 项 to its first row, so its run button keeps 再生成 1 张', async () => {
   const page = mount(
     soloCard(storeWith(picture({ size: 230, recipe: { ...recipe, model: 'gone' } })), { rect: { x: 0, y: 0, w: 230, h: 230 } }),
   )
   await page.settle()
   const said = page.said()
   // The first row's buttons come before the second's, whose first is the 数量 stepper's 少一张.
-  expect({ lacks: said.slice(0, said.indexOf('少一张')).includes('缺 1 项'), run: said.includes('重新生成') }).toEqual({
+  expect({ lacks: said.slice(0, said.indexOf('少一张')).includes('缺 1 项'), run: said.includes('再生成 1 张') }).toEqual({
     lacks: true,
     run: true,
   })
@@ -1205,6 +1208,112 @@ it('the one picture selected lists its results under its picture, one to show on
     shown: { command: 'image.setCurrent', args: { id: 'n1', index: 2 } },
     reviewed: [['n1']],
   })
+})
+
+/** Three results of the picture, each its own file, as a run lists them. */
+const three = [1, 2, 3].map((n) => ({ ...result, asset: `${String(n).repeat(64)}.png` }))
+
+it.each<[string, Scope[], string[]]>([
+  [
+    'a page that may edit offers removing each result alone from its strip',
+    ['view', 'edit', 'run'],
+    ['删除第 1 张', '删除第 2 张', '删除第 3 张'],
+  ],
+  ['a page that may only view offers none', ['view'], []],
+])('the one picture selected with three results: %s', async (_, scopes, offered) => {
+  const page = mount(soloCard(storeWith(picture({ results: three }), [], scopes)))
+  await page.settle()
+  expect(page.said().filter((b) => b.startsWith('删除第'))).toEqual(offered)
+})
+
+it('the × on a result in the strip removes that result alone, by its file, in one command', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(soloCard(storeWith(picture({ results: three }))))
+  await page.settle()
+  await page.click('删除第 2 张')
+  expect(execute.mock.calls.map(([request]) => request)).toEqual([
+    { command: 'image.removeResults', args: { id: 'n1', assets: [three[1]?.asset] } },
+  ])
+})
+
+/**
+ * Picture `n1` making `count` at a run, with `results` of its own, the first shown, on a page of `scopes`; `then`, it as
+ * the run leaves it.
+ */
+function making(count: number, results = [result], scopes?: Scope[]) {
+  const run: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.9 }
+  const store = storeWith(picture({ recipe: { ...recipe, count }, results }), [run], scopes)
+  const made = Array.from({ length: count }, (_, i) => ({ ...result, asset: `${String(i + 1).repeat(64)}.png` }))
+  const then = picture({ recipe: { ...recipe, count }, results: [...results, ...made], current: results.length })
+  return { store, done: () => store.set({ runs: new Map(), doc: { nodes: { n1: then }, edges: {} } }) }
+}
+
+/** The results a card shows two by two, by what each is read out as. */
+const overview = (page: ReturnType<typeof mount>) =>
+  page.tagged('button').flatMap((b) => (b['data-tip'] === '设为当前' && b['aria-label'] ? [b['aria-label']] : []))
+
+it.each([
+  ['four shows them two by two in its picture’s place', 4, ['第 2 张', '第 3 张', '第 4 张', '第 5 张']],
+  ['one shows its picture', 1, []],
+])('a card whose run of %s once it is done', async (_, count, shown) => {
+  const { store, done } = making(count)
+  const page = mount(soloCard(store))
+  await page.settle()
+  await page.settle(done)
+  expect(overview(page)).toEqual(shown)
+})
+
+it('a result picked from the two by two is the one the picture shows, and its picture takes the place of the four', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { store, done } = making(4)
+  const page = mount(soloCard(store))
+  await page.settle()
+  await page.settle(done)
+  await page.click('第 4 张')
+  expect({ shown: execute.mock.calls.at(-1)?.[0], overview: overview(page) }).toEqual({
+    shown: { command: 'image.setCurrent', args: { id: 'n1', index: 3 } },
+    overview: [],
+  })
+})
+
+it('a click on the two by two on a page that may only view ends it and selects the card, sending nothing', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { store, done } = making(4, [result], ['view'])
+  const page = mount(card(store))
+  await page.settle()
+  await page.settle(done)
+  const cells = () => page.said().filter((b) => /^第 \d 张$/.test(b))
+  const shown = cells()
+  await page.click('第 3 张')
+  expect({ shown, left: cells(), selects: actions.select.mock.calls, sent: execute.mock.calls }).toEqual({
+    shown: ['第 2 张', '第 3 张', '第 4 张', '第 5 张'],
+    left: [],
+    selects: [['n1']],
+    sent: [],
+  })
+})
+
+it.each([
+  ['selects it, as a click on its picture would', false, [['n1']]],
+  ['keeps the selection it is in', true, []],
+])('a result picked from the two by two of a card %s', async (_, selected, selects) => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  actions.select.mockClear()
+  const { store, done } = making(4)
+  const page = mount(card(store, { selected }))
+  await page.settle()
+  await page.settle(done)
+  await page.click('第 2 张')
+  expect(actions.select.mock.calls).toEqual(selects)
+})
+
+it('a card left once its run of four is done shows its picture again', async () => {
+  const { store, done } = making(4)
+  const page = mount(soloCard(store))
+  await page.settle()
+  await page.settle(done)
+  page.show(soloCard(store, { selected: false, solo: false }))
+  expect(overview(page)).toEqual([])
 })
 
 /** Text `t1`, which gives picture `n1` its description along line `e1`. */
