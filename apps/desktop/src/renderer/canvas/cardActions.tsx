@@ -337,7 +337,7 @@ export function cardActions(
       label: '导出参数',
       group: 'export',
       icon: <icon.Recipe />,
-      run: () => act.exportRecipeFile(store, pictures),
+      run: () => void act.exportRecipeFile(store, pictures).catch(act.failed),
     },
     // The engine's editor gets what the picture runs as now, which is not what an older result made otherwise shows.
     one?.p.recipe && first !== undefined && holds(store.state, 'run') && !olderMade(doc, first) && openInEngine(store, first, one.p.recipe),

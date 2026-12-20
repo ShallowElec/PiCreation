@@ -132,7 +132,8 @@ it.each(['the desktop app', 'a browser'])(
   },
 )
 
-it('exporting a recipe file says nothing it has not seen: the save dialog may yet be cancelled', () => {
+/** A page's state with one picture, 灯塔, made from a recipe. */
+function withRecipe() {
   const backend = { models: [], backends: [], runsOn: {} } as unknown as BackendInfo
   const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, backend, '灯塔')
   const params = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
@@ -144,12 +145,31 @@ it('exporting a recipe file says nothing it has not seen: the save dialog may ye
     backend,
     contributions: { entries: [] },
   }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+it('exporting a recipe file says nothing it has not seen: the save dialog may yet be cancelled', async () => {
   const link = { click: vi.fn() }
   vi.stubGlobal('document', { createElement: () => link })
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:recipe', revokeObjectURL: () => undefined })
   vi.mocked(toast).mockClear()
 
-  exportRecipeFile(new Store(session as unknown as Session, { state: 'idle' }), ['p'])
+  await exportRecipeFile(withRecipe(), ['p'])
   expect(link.click).toHaveBeenCalledOnce()
   expect(toast).not.toHaveBeenCalled()
+})
+
+it('exporting a recipe file in the desktop app saves it into the folder chosen, downloading nothing', async () => {
+  // The modules load anew for the desktop app's window, with the globals a test before this one replaced given back.
+  vi.unstubAllGlobals()
+  const link = { click: vi.fn() }
+  vi.stubGlobal('document', { createElement: () => link })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('window', { picreationShell: { kernel: 'local', pickPath: () => Promise.resolve('/home/阿明/参数') } })
+  vi.resetModules()
+  const [{ exportRecipeFile: save }, { api }] = await Promise.all([import('./files'), import('../bridge')])
+  const saved = vi.spyOn(api, 'saveRecipes').mockResolvedValue({ files: 1, bytes: 10, folder: '/home/阿明/参数' })
+
+  await save(withRecipe(), ['p'])
+  expect([saved.mock.calls, link.click.mock.calls.length]).toEqual([[[['p'], '/home/阿明/参数']], 0])
 })

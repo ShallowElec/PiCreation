@@ -332,6 +332,8 @@ export interface Preferences {
   recentAdds: string[]
   /** The inspector's 高级 section is open, as the person last left it: the sampler's settings and the VAE. */
   advanced: boolean
+  /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */
+  exportFolder: string
 }
 
 export interface AgentPreferences {

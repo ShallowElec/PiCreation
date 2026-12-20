@@ -214,8 +214,8 @@ it('packs the zip once however often its button is pressed while it packs', asyn
   const { page } = await exportCard()
   const { api } = await import('../bridge')
   const prepare = vi.spyOn(api, 'prepareDownload').mockReturnValue(new Promise(() => undefined))
-  await page.click('下载 .zip')
-  await page.click('下载 .zip')
+  await page.click('下载')
+  await page.click('下载')
   expect(prepare).toHaveBeenCalledOnce()
 })
 
@@ -224,6 +224,58 @@ it('shows the file name a custom rule makes as it is typed', async () => {
   await page.click('自定义')
   await page.type('命名规则', '{n}-海边')
   expect(page.text()).toContain('例如：01-海边.png')
+})
+
+/** The desktop app's own window, with share links open to the local network or not. */
+const desktop = (lan: LanShareState) => ({
+  kernel: 'local',
+  security: { lanShare: () => Promise.resolve(lan), setLanShare: () => Promise.resolve(lan) },
+})
+
+/** The share card in the desktop app's window for pictures 灯塔 and 港口, with a link to them made and copied. */
+async function copiedLink(lan: LanShareState) {
+  const card = await shareCard({ shell: desktop(lan), nodes: { a: picture('a', '灯塔'), b: picture('b', '港口') } })
+  const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
+  await card.page.settle(() => openDelivery(card.store, 'share', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  vi.spyOn(api, 'createShare').mockResolvedValue({ ...SHARE, id: 'new' })
+  await card.page.click('创建链接')
+  await card.copied()
+  return card
+}
+
+it.each([
+  ['仅本机：只有这台电脑能打开链接', OFF],
+  ['同一网络中的设备能打开', ON],
+])('marks how far a link made in the desktop app reaches: %s', async (reach, lan) => {
+  const { page } = await copiedLink(lan)
+  expect(page.tagged('span').flatMap((s) => (s['data-tip'] ? [s['data-tip']] : []))).toEqual([reach])
+})
+
+it.each([
+  ['warns that a link opening on this computer alone is no use to anyone it is sent to', OFF, true],
+  ['says nothing of a link the local network opens', ON, false],
+])('on copying a link, %s', async (_, lan, warned) => {
+  const { page } = await copiedLink(lan)
+  expect(page.text().includes('这个链接只能在这台电脑上打开')).toBe(warned)
+})
+
+it('turns the share card to a contact sheet of the same pictures from its warning', async () => {
+  const { page } = await copiedLink(OFF)
+  await page.click('拼图')
+  expect([page.headings()[0], page.text().includes('所选图片2 张')]).toEqual(['拼图', true])
+})
+
+it.each([
+  ['export', 'the desktop app', ['保存到上次的文件夹', '保存…']],
+  ['sheet', 'the desktop app', ['保存到上次的文件夹', '保存…']],
+  ['export', 'a browser', ['下载', '保存到上次的文件夹', '保存…']],
+  ['sheet', 'a browser', ['下载', '保存到上次的文件夹', '保存…']],
+] as const)('the %s card in %s offers the same ways out', async (kind, where, ways) => {
+  const card = await shareCard(where === 'a browser' ? {} : { shell: desktop(OFF) })
+  card.store.set({ preferences: { ...card.store.state.preferences, exportFolder: '/home/阿明/交付' } })
+  const { openDelivery } = await import('./ExportCard')
+  await card.page.settle(() => openDelivery(card.store, kind, { picks: [{ node: 'a' }, { node: 'b' }] }))
+  expect(card.page.said().filter((name) => ['下载', '保存到上次的文件夹', '保存…'].includes(name))).toEqual(ways)
 })
 
 it('says the sheet preview failed when it could not be made, rather than that it is coming', async () => {

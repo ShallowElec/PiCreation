@@ -8015,6 +8015,16 @@ button.first-run-plan {
   align-self: flex-start;
 }
 
+/* A link copied that only opens here: said in the warning's colour, with what can be sent instead beside it. */
+.deliver-warn > span:first-child {
+  color: var(--sr-warn);
+}
+
+.deliver-warn .links {
+  display: flex;
+  gap: 16px;
+}
+
 /*
  * Held at the foot of the card while what is above it scrolls, so its buttons never scroll away; over the card's bottom
  * padding, in the card's colour, so nothing scrolls by under them.

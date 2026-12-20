@@ -1134,6 +1134,7 @@ describe('a gateway naming the person a request is for', () => {
       'saveSheet',
       [{ pictures: [{ node: 'n' }], title: '', columns: 4, tile: 256, background: 'dark', format: 'png' }, outside],
     ],
+    ['saveRecipes', 'saveRecipes', [['n'], outside]],
     ['savePluginSetting of a file', 'savePluginSetting', ['acme.paths-only', 'workflow', join(outside, 'flow.json')]],
     ['savePluginSetting of folders', 'savePluginSetting', ['acme.paths-only', 'models', [dir, outside]]],
     ['setDownloadFolder', 'setDownloadFolder', [outside]],

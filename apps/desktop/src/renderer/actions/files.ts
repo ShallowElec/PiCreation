@@ -58,12 +58,21 @@ function recipesOf(store: Store, ids: string[]) {
 }
 
 /**
- * Saves the recipes of the pictures among `ids` as a recipe file; imported pictures have none and are left out. It says
+ * Saves the recipes of the pictures among `ids` as a recipe file; imported pictures have none and are left out. The
+ * desktop app's own window has the kernel save it into a folder chosen in the system's chooser, as the export cards
+ * save: a download there would show a browser's save dialog and the file's address. Elsewhere it downloads, and says
  * nothing once the download starts: the page does not hear whether the file was saved or the save dialog cancelled.
  */
-export function exportRecipeFile(store: Store, ids: string[]): void {
+export async function exportRecipeFile(store: Store, ids: string[]): Promise<void> {
   const file = recipesOf(store, ids)
   if (!file) return
+  if (shell) {
+    const folder = await pickPath('folder', '保存参数到文件夹')
+    if (!folder) return
+    await api.saveRecipes(ids, folder)
+    toast('已保存参数')
+    return
+  }
   const { project } = store.state
   const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }))
   download(url, `${file.pictures.length === 1 ? (file.pictures[0]?.name ?? '') : project.name}${RECIPE_EXTENSION}`)
