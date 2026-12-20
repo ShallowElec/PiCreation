@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { BackendInfo, BackendSummary, CredentialInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import type { LibraryItem, Price } from '@picreation/plugin-api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import { engineState, type LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
@@ -987,10 +988,11 @@ export function ServerPath({ store }: { store: Store }) {
   const gpus = useStore(store, (s) => s.serverState?.view?.gpus)
   const rate = useStore(store, (s) => s.serverState?.rate)
   const ready = runnableBy(info, 'local').length > 0
-  // An engine its owner installed that runs nothing yet waits for a model, not for an engine.
-  const engines = info.backends.some((b) => !b.cloud && installedEngine(b))
+  // Only the server's engines are its owner's to install and start; another listed here, as one of the member's own
+  // plugins, says nothing of them. One its owner installed that runs nothing yet waits for a model, not for an engine.
+  const engines = info.backends.some((b) => b.machine === SERVER_MACHINE && installedEngine(b))
   // One still starting has not said yet which models it runs, so none is missing yet.
-  const starting = info.backends.some((b) => !b.cloud && engineState(b) === 'starting')
+  const starting = info.backends.some((b) => b.machine === SERVER_MACHINE && engineState(b) === 'starting')
   return (
     <Path name={name ?? MACHINE.server.name} recommended={false} lit={ready} line="在服务器上运行，引擎和模型由所有者管理。">
       {(!!gpus?.length || rate) && (
