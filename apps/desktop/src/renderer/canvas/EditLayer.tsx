@@ -240,21 +240,40 @@ export interface EditLook {
 /** Whether, looked at as `look`, the chosen step `link` shows the input its tool works on rather than its result. */
 const onInput = (link: Link, look: EditLook, kinds: StepKinds): boolean => look.inHand && !!toolOf(kinds, link.step.kind)
 
+/** Whether steps of kind `kind` change the picture's shape: those that keep a part of it or add a border. */
+const reshapes = (kinds: StepKinds, kind: string): boolean => {
+  const type = toolOf(kinds, kind)?.type
+  return type === 'crop' || type === 'pad'
+}
+
 /**
  * The picture step `link`'s tool works on: the one the step reads, else, for a mask while a step before it has not made
- * that yet, the latest picture made before it, so the mask is painted at once and not after every step before it has
- * run; the step scales it to the picture it reads when it runs. A border or a crop is measured on the picture it reads,
- * so theirs waits for it.
+ * that yet, the latest picture made before it of the shape it will read, so the mask is painted at once and not after
+ * every step before it has run; the step scales it to the picture it reads when it runs. An output out of date counts
+ * only when made from the picture before it, as one made from another may have another shape; and there is none while
+ * a step out of date before it changes the shape, which must run first. A border or a crop is measured on the picture
+ * it reads, so theirs waits for it.
  */
 function toolInput(p: ImageParams, link: Link & { in: Frame | undefined }, kinds: StepKinds): Frame | undefined {
   if (link.in || toolOf(kinds, link.step.kind)?.type !== 'mask') return link.in
   const { base, links } = frames(p)
-  const before = links.slice(
-    0,
-    links.findIndex((l) => l.step.id === link.step.id),
-  )
-  return before.findLast((l) => l.step.on && l.output)?.output ?? base
+  const at = links.findIndex((l) => l.step.id === link.step.id)
+  let latest = base
+  for (const l of links.slice(0, at)) {
+    if (!l.step.on) continue
+    if (l.fresh) latest = l.output
+    else if (reshapes(kinds, l.step.kind)) return undefined
+    else if (l.output && l.output.made.input === latest?.asset) latest = l.output
+  }
+  return latest
 }
+
+/**
+ * Whether step `link`'s tool works on a picture not made yet: `paints` while its mask is painted on one made before it
+ * meanwhile (`toolInput`), else `waits` for the steps before it to run.
+ */
+const unmadeOf = (p: ImageParams, link: Link & { in: Frame | undefined }, kinds: StepKinds) =>
+  link.in || toolOf(kinds, link.step.kind) === null ? false : toolInput(p, link, kinds) ? 'paints' : 'waits'
 
 /**
  * What the big picture shows looked at as `look`. A step whose tool is in hand shows the input the tool works on (the
@@ -511,7 +530,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       runTo={runTo(links, checks, step, run)}
       running={runningStep(links, run) === step ? run : undefined}
       queued={queuedSteps(links, run, same).has(step)}
-      unmade={!link.in && toolOf(kinds, link.step.kind) !== null}
+      unmade={unmadeOf(p, link, kinds)}
       before={runBefore(links, checks, step, run)}
       media={mediaOf(p)}
       check={checks.get(step)}
@@ -1014,7 +1033,7 @@ function Timeline({
           runTo={runTo(links, checks, chosen.step.id, run)}
           running={running === chosen.step.id ? run : undefined}
           queued={queued.has(chosen.step.id)}
-          unmade={!chosen.in && toolOf(kinds, chosen.step.kind) !== null}
+          unmade={unmadeOf(p, chosen, kinds)}
           before={runBefore(links, checks, chosen.step.id, run)}
           media={media}
           check={checks.get(chosen.step.id)}
@@ -1256,8 +1275,8 @@ function StepPanel({
   running: RunState | undefined
   /** The picture's run comes to this step after the one it is on (`queuedSteps`). */
   queued: boolean
-  /** The step's tool works on the picture it reads, which the step before it has not made yet. */
-  unmade: boolean
+  /** The step's tool works on the picture it reads, which the step before it has not made yet (`unmadeOf`). */
+  unmade: ReturnType<typeof unmadeOf>
   /** What 运行前面的步骤 runs while it is `unmade` (`runBefore`). */
   before: ReturnType<typeof runBefore>
   /** What the picture is, and so what each of its steps reads. */
@@ -1322,7 +1341,7 @@ function StepPanel({
             on none: the steps before it run from here, in place. */}
         {unmade && (
           <p className="step-unmade">
-            {!masked && <span className="quiet">先运行前面的步骤，才能在图上调整</span>}
+            {unmade === 'waits' && <span className="quiet">先运行前面的步骤，才能在图上调整</span>}
             {/* Checked as 运行到这一步 is, and greyed as it is while the steps cannot run (`runUpTo`). */}
             {before && (
               <button

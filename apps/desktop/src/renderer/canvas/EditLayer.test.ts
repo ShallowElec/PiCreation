@@ -679,18 +679,51 @@ it.each<[string, StepCheck, RunState[], { look?: string; tip?: string; disabled:
   })
 })
 
-it.each([
-  ['the latest picture a step before it made, though out of date', true, file(5)],
-  ['the picture as made, when no step before it made one', false, file(1)],
-])('a mask step that reads a picture not made yet takes its mask on %s', (_, made, shown) => {
-  const p = {
-    ...withSteps('adjust', 'inpaint'),
-    outputs: made
-      ? { s0: { asset: file(5), width: 8, height: 6, made: { input: file(9), step: { kind: 'x', version: 1, settings: {} } } } }
-      : {},
-  } as unknown as ImageParams
+/** The output of step s0, out of date, which it made from picture `input`. */
+const madeFrom = (input: string) => ({
+  s0: { asset: file(5), width: 8, height: 6, made: { input, step: { kind: 'x', version: 1, settings: {} } } },
+})
+
+it.each<[string, string, object, string | undefined]>([
+  [
+    'the latest picture a step before it made, though out of date, made from the picture before that step',
+    'instruct',
+    madeFrom(file(1)),
+    file(5),
+  ],
+  ['the picture as made, when no step before it made one', 'instruct', {}, file(1)],
+  [
+    'the picture as made, when the step before it made one from another picture, which may have another shape',
+    'instruct',
+    madeFrom(file(9)),
+    file(1),
+  ],
+  ['nothing, while a step before it that changes the picture’s shape is out of date', 'adjust', madeFrom(file(1)), undefined],
+])('a mask step that reads a picture not made yet takes its mask on %s', (_, before, outputs, shown) => {
+  const p = { ...withSteps(before, 'inpaint'), outputs } as unknown as ImageParams
   p.results = [{ asset: file(1), width: 4, height: 3 }]
   expect(editFrame(p, { step: 's1', held: false, inHand: true }, kinds)?.asset).toBe(shown)
+})
+
+it('a mask step after a step out of date that changes the picture’s shape says in its panel to run the steps before it first', async () => {
+  const page = await timeline(
+    [
+      { id: 'c', costs: [] },
+      { id: 's', costs: [] },
+    ],
+    [],
+    's',
+    { mask: { type: 'mask', title: '遮罩' } },
+    false,
+    { steps: [{ id: 'c', on: true, kind: 'test.steps:crop', version: 1, settings: {} }, xStep('s')] },
+  )
+  const data = { name: '裁剪', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: { crop: { type: 'crop' } } }
+  const crop = { kind: 'editSteps', plugin: 'test.steps', id: 'crop', enabled: true, data } as unknown as Contribution
+  await page.settle(() => page.store.set({ contributions: { entries: [...page.store.state.contributions.entries, crop] } }))
+  expect({ hint: page.text().includes('先运行前面的步骤，才能在图上调整'), run: page.said().includes('运行前面的步骤') }).toEqual({
+    hint: true,
+    run: true,
+  })
 })
 
 it('a crop step that reads a picture not made yet has nothing to work on until it is', () => {
