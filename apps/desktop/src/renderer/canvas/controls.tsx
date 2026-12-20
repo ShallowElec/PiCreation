@@ -165,6 +165,8 @@ export function Slider({
 /**
  * How far the wheel turns, in px, to move a slider's value a step: a mouse wheel's notch, which Chromium gives as 100 px
  * on Windows and 120 on Linux. A trackpad's swipe comes as many small turns, which move it by their length together.
+ * A shorter turn moves it a step all the same: Chromium on macOS gives a slow notch as about 4 px, and the next notch
+ * comes after the turn has ended.
  */
 const WHEEL_STEP_PX = 100
 
@@ -240,8 +242,9 @@ function SliderValue({
     // Turned past either end it goes no further, so turning back moves the value at once.
     const [down, up] = [Math.round((min - from) / step), Math.round((max - from) / step)]
     const travel = Math.min(up * WHEEL_STEP_PX, Math.max(down * WHEEL_STEP_PX, (t?.travel ?? 0) + by))
-    // Whole steps, past the float error that many small turns add up to.
-    const steps = Math.trunc(travel / WHEEL_STEP_PX + Math.sign(travel) * 1e-9)
+    // Whole steps, past the float error that many small turns add up to, and a step at least however short the turn.
+    const whole = Math.trunc(travel / WHEEL_STEP_PX + Math.sign(travel) * 1e-9)
+    const steps = whole === 0 ? Math.sign(travel) : whole
     const to = steps === 0 ? from : kept(from + steps * step)
     if (t) clearTimeout(t.rest)
     turn.current = { from, travel, to, rest: setTimeout(() => latest.current.rest(), WHEEL_REST_MS) }

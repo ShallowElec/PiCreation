@@ -355,6 +355,19 @@ it.each([
   expect({ turning, sent: commit.mock.calls }).toEqual({ turning: { shown: '23', sent: 0 }, sent: [[23]] })
 })
 
+it('each turn of the wheel moves a slider’s value a step at least, as a slow notch on macOS turns it about 4 px', async () => {
+  vi.useFakeTimers()
+  const commit = vi.fn()
+  const page = mount(createElement(Slider, { name: '步数', value: 20, min: 1, max: 60, step: 1, onCommit: commit }))
+  await page.fire('focusin', '步数数值')
+  for (const notch of notches(-4.000244140625, 0)) {
+    await turnWheel(page, '步数数值', [notch])
+    await page.settle(() => vi.advanceTimersByTime(200))
+  }
+  vi.useRealTimers()
+  expect(commit.mock.calls).toEqual([[21], [22], [23]])
+})
+
 it('a slider’s value turned past its end comes back as soon as the wheel turns back', async () => {
   const page = mount(createElement(Slider, { name: '步数', value: 58, min: 1, max: 60, step: 1, onCommit: vi.fn() }))
   await page.fire('focusin', '步数数值')
