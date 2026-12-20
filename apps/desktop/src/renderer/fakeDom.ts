@@ -22,10 +22,15 @@ afterEach(() => {
 })
 
 // Nor does a frame come, unless the test brings its own: what follows its anchor from frame to frame, as an open menu
-// does, stays where it was first put. Stubbed as the module loads, not as a test mounts, so a test may move the camera,
-// which cancels the frame it waits for, before it mounts anything.
-if (!('requestAnimationFrame' in globalThis)) vi.stubGlobal('requestAnimationFrame', () => 0)
-if (!('cancelAnimationFrame' in globalThis)) vi.stubGlobal('cancelAnimationFrame', () => undefined)
+// does, stays where it was first put. Stubbed as the module loads, so a test may move the camera, which cancels the
+// frame it waits for, before it mounts anything. A mount restores only a stub `unstubAllGlobals` removed, never one a
+// test supplied.
+function stubFrames(): void {
+  if (!('requestAnimationFrame' in globalThis)) vi.stubGlobal('requestAnimationFrame', () => 0)
+  if (!('cancelAnimationFrame' in globalThis)) vi.stubGlobal('cancelAnimationFrame', () => undefined)
+}
+
+stubFrames()
 
 /** The element `focus` was last called on. */
 const keyboard: { focused: FakeNode | null } = { focused: null }
@@ -137,6 +142,7 @@ class FakeNode {
 
 /** `first` mounted on the fake DOM: rendered again with `show`, its text, and its buttons by the names they are read out by. */
 export function mount(first: ReactNode) {
+  stubFrames()
   // The body holds what opens in the window's top layer, such as a chip's menu, beside the page.
   const body = new FakeNode('BODY')
   keyboard.focused = null

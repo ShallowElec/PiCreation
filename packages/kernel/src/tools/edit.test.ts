@@ -1,11 +1,12 @@
-import type { Actor } from '@picreation/core'
-import { mkdtemp, rm } from 'node:fs/promises'
+import type { Actor, ProjectDocument } from '@picreation/core'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { editStepContributionSchema } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { APP_NODE_TYPES } from '../appManifest'
+import { FORMAT } from '../formats'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
@@ -109,7 +110,8 @@ afterEach(async () => {
 })
 
 /** `server` makes it a server's kernel, which keeps each step under the person it was for. */
-async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
+async function setup(answer: AskAnswer['action'] = 'accept', server = false, document?: ProjectDocument) {
+  if (document) await writeFile(join(dir, 'project.json'), JSON.stringify({ version: FORMAT, name: 'p', document }))
   const grants = new Grants()
   let ids = 0
   session = new Session(
@@ -207,7 +209,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
     if (!outcome.ok) throw new Error(outcome.message)
     return outcome.result as { id: string }
   }
-  return { call, user, views, shown, asked, placed }
+  return { call, user, views, shown, asked, placed, tools }
 }
 
 const doc = () => session.bus.document
@@ -452,6 +454,31 @@ describe('edit tools', () => {
       { name: '天气', text: '雾中灯塔' },
       '灯塔，雾中灯塔',
     ])
+  })
+
+  it('names a known text handle when its fields cannot be read', async () => {
+    const document: ProjectDocument = {
+      nodes: { broken: { id: 'broken', type: TEXT, position: { x: 0, y: 0 }, params: { name: '损坏的片段', text: 3 } } },
+      edges: {},
+    }
+    const { tools } = await setup('accept', false, document)
+    const editTexts = tools.find((tool) => tool.name === 'edit_texts')!
+    const handles = new Handles()
+    handles.of('x', 'broken')
+    handles.saw(['broken'], session.bus.rev)
+    const context: ToolContext = {
+      actor: 'agent:a',
+      signal: new AbortController().signal,
+      progress: () => undefined,
+      session,
+      handles,
+      grant: unused,
+      spend: unused,
+      startTask: unused,
+    }
+    await expect(editTexts.run({ texts: [{ item: 'broken', text: '雾中灯塔' }] }, context)).rejects.toMatchObject({
+      message: 'x1 is a text card whose fields cannot be read.',
+    })
   })
 
   it.each([

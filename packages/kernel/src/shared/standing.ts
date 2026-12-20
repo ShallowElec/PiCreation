@@ -59,7 +59,7 @@ const installed = (state: EngineState): boolean => state !== 'absent' && state !
  * Its owner's page hears the worker's environments in place of the kernel's, and a member's page none, as its engine
  * cards read them. An engine on a remote machine was set up there, and those environments say nothing of it.
  */
-const ownMachine = (b: Pick<BackendSummary, 'machine'>): boolean => b.machine === undefined || b.machine === SERVER_MACHINE
+export const ownMachine = (b: Pick<BackendSummary, 'machine'>): boolean => b.machine === undefined || b.machine === SERVER_MACHINE
 
 /**
  * Why engine `name`, installed and not ready, runs nothing now, by its `state`: starting, being installed, as one on a

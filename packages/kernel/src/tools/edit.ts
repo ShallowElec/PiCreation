@@ -724,8 +724,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
 
   /** The text `id`, or an error naming its handle when it is none. */
   function textOf(ctx: ToolContext, id: string): TextParams {
-    const t = readText(ctx.session.bus.document.nodes[id])
-    if (!t) throw new KernelError('invalid', `${handleOf(ctx, id)} is not a text.`)
+    const node = ctx.session.bus.document.nodes[id]
+    if (node?.type !== TEXT) throw new KernelError('invalid', `${handleOf(ctx, id)} is not a text.`)
+    const t = readText(node)
+    if (!t) throw new KernelError('invalid', `${handleOf(ctx, id)} is a text card whose fields cannot be read.`)
     return t
   }
 

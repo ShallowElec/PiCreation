@@ -20,6 +20,7 @@ beforeEach(() => {
   vi.restoreAllMocks()
   vi.mocked(toast).mockClear()
   vi.mocked(dismiss).mockClear()
+  logFrom(new Store({ runs: [], principal: { scopes: [] } } as unknown as Session, { state: 'idle' }))
 })
 
 // The store reads the page's window and location at import, which unit tests do not have.

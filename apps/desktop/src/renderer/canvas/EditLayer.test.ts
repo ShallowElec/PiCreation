@@ -389,7 +389,7 @@ function cropping(check: Partial<StepCheck>) {
   const said = vi.spyOn(toasts, 'toast')
   const params = { ...withSteps('adjust'), steps: [{ id: 'c', on: true, kind: 'test.steps:adjust', version: 1, settings: {} }] }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const store = new Store({ document, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  const store = new Store({ document, rev: 0, runs: [], principal: { scopes: ['view', 'edit', 'run'] } } as unknown as Session, { state: 'idle' })
   return { store, run, said }
 }
 
@@ -400,6 +400,13 @@ it.each([
   const page = cropping(check)
   await applyStep(page.store, 'p', 'c')
   expect({ runs: page.run.mock.calls, said: page.said.mock.calls.map(([text]) => text) }).toEqual({ runs, said })
+})
+
+it('Enter in the edit view does not run a step for a device that may edit but not run', async () => {
+  const page = cropping({})
+  page.store.set({ principal: { ...page.store.state.principal, scopes: ['view', 'edit'] } })
+  await applyStep(page.store, 'p', 'c')
+  expect(page.run).not.toHaveBeenCalled()
 })
 
 const FREE: StepCheck = { id: 'a', costs: [], output: { width: 4, height: 4 } }
@@ -940,6 +947,19 @@ it('a step’s panel shows a run on the step in its foot, how far it has got and
   const bar = page.tagged('span').find((s) => s.role === 'progressbar')
   await page.click('停止生成')
   expect({ done: bar?.['aria-valuenow'], stopped: cancel.mock.calls }).toEqual({ done: 40, stopped: [['p']] })
+})
+
+it('an editable device without run access keeps edit controls and omits every run and stop control', async () => {
+  const page = await timeline(
+    [{ id: 's', costs: [] }],
+    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count: 1 } }],
+    's',
+  )
+  await page.settle(() => page.store.set({ principal: { ...page.store.state.principal, scopes: ['view', 'edit'] } }))
+  expect({
+    edit: page.tagged('button').some((button) => button['aria-label'] === '停用此步骤'),
+    run: page.tagged('button').some((button) => /运行|停止生成|取消/.test(String(button['aria-label']))),
+  }).toEqual({ edit: true, run: false })
 })
 
 it.each([

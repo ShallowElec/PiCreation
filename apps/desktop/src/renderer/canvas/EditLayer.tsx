@@ -800,6 +800,7 @@ function runBefore(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: 
  * under way.
  */
 export async function applyStep(store: Store, id: string, step: string): Promise<void> {
+  if (!holds(store.state, 'run')) return
   await store.settled()
   const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
   const p = readImage(store.state.doc.nodes[id])
@@ -931,6 +932,7 @@ function Timeline({
   onHold(held: boolean): void
   onExit(): void
 }) {
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
   const kinds = useEditSteps(store)
   const backend = useStore(store, (s) => s.backend)
   const inHand = useStore(store, (s) => s.tool === 'edit')
@@ -1138,7 +1140,7 @@ function Timeline({
          */}
         {chosen && comparable(chosen) && <HoldButton onHold={onHold} />}
         {/* A stop's word in the run button's place, so a second click of the stop does not run the steps again. */}
-        {stale.length > 0 &&
+        {mayRun && stale.length > 0 &&
           (busy ? (
             <CancelButton onClick={() => act.stopRun(store, id)} />
           ) : stopped ? (
@@ -1280,6 +1282,7 @@ function StepCard({
  * (`blocked`) as the page last checked the steps, they are checked again first, as that change may be what they lacked.
  */
 async function runUpTo(store: Store, id: string, step: string, blocked: boolean, sending: Promise<void>): Promise<void> {
+  if (!holds(store.state, 'run')) return
   await sending
   if (blocked) {
     await store.caughtUp()
@@ -1344,6 +1347,7 @@ function StepPanel({
   onChange(patch: Partial<Step>): Promise<void>
   onRemove(): void
 }) {
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
   const step = link.step
   const blocker = check?.blocker ?? problem
   const sending = useRef<Promise<void>>(Promise.resolve())
@@ -1394,7 +1398,7 @@ function StepPanel({
           <p className="step-unmade">
             {unmade === 'waits' && waitsTo && <span className="quiet">先运行前面的步骤，才能{TOOL_DOES[waitsTo]}</span>}
             {/* Checked as 运行到这一步 is, and greyed as it is while the steps cannot run (`runUpTo`). */}
-            {before && (
+            {mayRun && before && (
               <button
                 className={`chip${before.blocked ? ' unavailable' : ''}`}
                 aria-label="运行前面的步骤"
@@ -1474,9 +1478,11 @@ function StepPanel({
                 {running.step.index + 1}/{running.step.count}
               </Badge>
             )}
-            <IconButton small label={cancelLabel(running)} onClick={() => act.stopRun(store, id)}>
-              <Stop />
-            </IconButton>
+            {mayRun && (
+              <IconButton small label={cancelLabel(running)} onClick={() => act.stopRun(store, id)}>
+                <Stop />
+              </IconButton>
+            )}
           </>
         ) : (
           <span className={`bar-status${bad ? ' bad' : settled ? ' settled' : ''}`}>
@@ -1492,7 +1498,7 @@ function StepPanel({
          * disabled would keep its tip, which says what to set, from the pointer; and as a click on it may itself send
          * what it lacked (runUpTo).
          */}
-        {runTo && (
+        {mayRun && runTo && (
           <button
             className={`chip${runTo.blocked ? ' unavailable' : ''}`}
             aria-label="运行到这一步"

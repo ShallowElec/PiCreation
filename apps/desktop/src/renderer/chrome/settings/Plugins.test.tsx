@@ -1,6 +1,7 @@
 import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { CatalogPlugin, Contribution, PluginCatalogInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
@@ -476,6 +477,7 @@ it.each([
     '提供 MOSS 本地引擎（未安装）',
   ],
   ['an engine that runs', { ready: true }, '提供 MOSS 本地引擎（可用）'],
+  ['a server engine that runs for its owner', { machine: SERVER_MACHINE, ready: true }, '提供 MOSS 本地引擎（可用）'],
   ['a platform without a key', { cloud: true, missing: true }, '提供 MOSS 本地引擎（需密钥）'],
 ])('a plugin providing %s says what it provides and how that stands, not that its process runs', async (_, patch, said) => {
   const store = storeFor([plugin()], {

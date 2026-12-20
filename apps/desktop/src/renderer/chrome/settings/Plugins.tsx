@@ -15,7 +15,7 @@ import {
   type PluginProcess,
   type Plugins,
 } from '@picreation/kernel/shared/api'
-import { engineState, platformState } from '@picreation/kernel/shared/standing'
+import { engineState, ownMachine, platformState } from '@picreation/kernel/shared/standing'
 import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
@@ -168,7 +168,7 @@ function UpdateRow({ store, plugin: p, update }: { store: Store; plugin: PluginI
  */
 function provided(p: PluginInfo, backends: readonly BackendSummary[], envs: readonly EnvInfo[]): { tone: Tone; text: string } | null {
   if (p.repair || (p.state !== 'active' && p.state !== 'idle')) return null
-  const [b, ...more] = backends.filter((x) => x.plugin === p.id && x.machine === undefined)
+  const [b, ...more] = backends.filter((x) => x.plugin === p.id && ownMachine(x))
   if (!b || more.length) return null
   const look = b.cloud
     ? PLATFORM_LOOK[platformState(b)]
