@@ -6,6 +6,7 @@
  * where the last one left off.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import type { ProjectDocument } from '@picreation/core'
 import {
   extensionOf,
   fileName,
@@ -21,7 +22,7 @@ import {
   type ShareInfo,
 } from '@picreation/kernel/shared/delivery'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { kindOf, readImage } from '@picreation/kernel/shared/image'
+import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
@@ -730,11 +731,28 @@ function Reach({ lan }: { lan: LanShare }) {
 }
 
 /**
+ * The pictures of `share` still on the canvas, in its order, each as the link shows it: a picture's shown version or one
+ * of its results.
+ */
+function sharedPicks(doc: ProjectDocument, share: ShareInfo): PicturePick[] {
+  return share.pictures.flatMap(({ asset }) => {
+    for (const [node, record] of Object.entries(doc.nodes)) {
+      const p = readImage(record)
+      if (!p) continue
+      if (shownResult(p)?.asset === asset) return [{ node }]
+      const result = p.results.findIndex((r) => r.asset === asset)
+      if (result !== -1) return [{ node, result }]
+    }
+    return []
+  })
+}
+
+/**
  * Making a link to the pictures picked, when there are any, the switch for the local network, and the links already
  * given out. A project another person shared on a server is theirs to publish: the kernel makes and shows its links to
  * no one else, so the card says so instead. A link copied that opens on this computer alone is no use to anyone it is
- * sent to, so the card then says so and offers what can be sent instead, a contact sheet or the liked pictures, turning
- * to it in place (`onTurn`).
+ * sent to, so the card then says so and offers what can be sent instead, a contact sheet of the link's pictures or the
+ * liked ones among them, turning to it in place (`onTurn`), until the reach of links changes.
  */
 function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[]; onTurn(shown: Shown): void }) {
   const owner = useStore(store, (s) => s.project.owner)
@@ -748,20 +766,30 @@ function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[
   const lan = useLanShare()
   const url = share && shareUrl(lan.origin, share)
   const picked = picks.length > 0
-  const [warned, setWarned] = useState(false)
-  const liked = likedPicks(store.state.doc)
-  // What can be sent instead of a link only this computer opens: a contact sheet of several pictures, or the liked ones.
+  // The link copied that only this computer opens, warned of until links reach elsewhere, as once the local network may
+  // open them: set while rendering, as React keeps state from before, so it renders again at once, before painting.
+  const [warned, setWarned] = useState<ShareInfo | null>(null)
+  const [reach, setReach] = useState(lan.origin)
+  if (reach !== lan.origin) {
+    setReach(lan.origin)
+    setWarned(null)
+  }
+  // What can be sent instead: a contact sheet of the link's pictures, when several are still on the canvas, or the liked
+  // ones among them.
+  const { doc } = store.state
+  const theirs = warned ? sharedPicks(doc, warned) : []
+  const liked = likedPicks(doc).filter((l) => theirs.some((p) => p.node === l.node && p.result === l.result))
   const ways = [
-    ...(picks.length > 1
+    ...(theirs.length > 1
       ? [
-          <button key="sheet" className="link" onClick={() => onTurn({ kind: 'sheet', picks, liked: false })}>
+          <button key="sheet" className="link" onClick={() => onTurn({ kind: 'sheet', picks: theirs, liked: false })}>
             拼图
           </button>,
         ]
       : []),
     ...(liked.length > 0
       ? [
-          <button key="liked" className="link" onClick={() => onTurn({ kind: 'export', picks: liked, liked: true })}>
+          <button key="liked" className="link" onClick={() => onTurn({ kind: 'export', picks: liked, liked: false })}>
             导出喜欢的图片
           </button>,
         ]
@@ -778,11 +806,11 @@ function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[
       setBusy(false)
     }
   }
-  const copyOut = async (address: string, field?: HTMLInputElement | null) => {
-    await copyLink(address, field)
-    setWarned(loopback() && !lan.address)
+  const copyOut = async (given: ShareInfo, field?: HTMLInputElement | null) => {
+    await copyLink(shareUrl(lan.origin, given), field)
+    setWarned(loopback() && !lan.address ? given : null)
   }
-  const copy = () => url && copyOut(url, link.current)
+  const copy = () => share && copyOut(share, link.current)
 
   return (
     <>
@@ -825,7 +853,7 @@ function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[
           {ways.length > 0 && <span className="links">{ways}</span>}
         </div>
       )}
-      {owner === undefined && <ShareLinks origin={lan.origin} copy={(address) => void copyOut(address)} />}
+      {owner === undefined && <ShareLinks copy={(given) => void copyOut(given)} />}
       {picked && (
         <Actions>
           {owner !== undefined ? (
@@ -851,7 +879,7 @@ function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[
  * The open project's links given out, newest first, with what viewers did with them; they change as viewers like.
  * Revoking one asks once more, as a revoked link cannot be given back.
  */
-function ShareLinks({ origin, copy }: { origin: string; copy(address: string): void }) {
+function ShareLinks({ copy }: { copy(share: ShareInfo): void }) {
   const [shares, setShares] = useState<ShareInfo[] | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
   useEffect(() => {
@@ -905,7 +933,7 @@ function ShareLinks({ origin, copy }: { origin: string; copy(address: string): v
                 </span>
               </div>
               <span className="deliver-share-actions">
-                <IconButton label="复制链接" small onClick={() => copy(shareUrl(origin, s))}>
+                <IconButton label="复制链接" small onClick={() => copy(s)}>
                   <Copy />
                 </IconButton>
                 {revoking === s.id ? (

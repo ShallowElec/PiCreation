@@ -186,12 +186,12 @@ it.each([
   expect(page.text()).toContain('撤销后链接立即失效')
 })
 
-/** Picture `id`, named `name`, imported. */
-const picture = (id: string, name: string) => ({
+/** Picture `id`, named `name`, imported as `asset`, liked when `liked`. */
+const picture = (id: string, name: string, asset = `${'a'.repeat(64)}.png`, liked = false) => ({
   id,
   type: IMAGE,
   position: { x: 0, y: 0 },
-  params: { name, recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
+  params: { name, recipe: null, results: [{ asset, width: 4, height: 3, ...(liked && { liked }) }], current: 0, size: 320 },
 })
 
 it('the settings search opens the share card for the picture selected on the canvas, as ⋯ › 分享链接 does', async () => {
@@ -226,18 +226,25 @@ it('shows the file name a custom rule makes as it is typed', async () => {
   expect(page.text()).toContain('例如：01-海边.png')
 })
 
-/** The desktop app's own window, with share links open to the local network or not. */
-const desktop = (lan: LanShareState) => ({
+/** The desktop app's own window, with share links open to the local network or not, and as `turned` once switched. */
+const desktop = (lan: LanShareState, turned = lan) => ({
   kernel: 'local',
-  security: { lanShare: () => Promise.resolve(lan), setLanShare: () => Promise.resolve(lan) },
+  security: { lanShare: () => Promise.resolve(lan), setLanShare: () => Promise.resolve(turned) },
 })
 
+/** Picture asset `n`. */
+const asset = (n: number) => `${String(n).repeat(64)}.png`
+
 /** The share card in the desktop app's window for pictures 灯塔 and 港口, with a link to them made and copied. */
-async function copiedLink(lan: LanShareState) {
-  const card = await shareCard({ shell: desktop(lan), nodes: { a: picture('a', '灯塔'), b: picture('b', '港口') } })
+async function copiedLink(lan: LanShareState, turned = lan) {
+  const nodes = { a: picture('a', '灯塔', asset(1)), b: picture('b', '港口', asset(2)) }
+  const card = await shareCard({ shell: desktop(lan, turned), nodes })
+  // No link given out before, so the card's one 复制链接 is the new link's.
+  card.list.mockResolvedValue([])
   const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
   await card.page.settle(() => openDelivery(card.store, 'share', { picks: [{ node: 'a' }, { node: 'b' }] }))
-  vi.spyOn(api, 'createShare').mockResolvedValue({ ...SHARE, id: 'new' })
+  const pictures = [1, 2].map((n) => ({ name: '', asset: asset(n), likes: [] }))
+  vi.spyOn(api, 'createShare').mockResolvedValue({ ...SHARE, id: 'new', pictures })
   await card.page.click('创建链接')
   await card.copied()
   return card
@@ -263,6 +270,35 @@ it('turns the share card to a contact sheet of the same pictures from its warnin
   const { page } = await copiedLink(OFF)
   await page.click('拼图')
   expect([page.headings()[0], page.text().includes('所选图片2 张')]).toEqual(['拼图', true])
+})
+
+it('takes the warning of a link opening on this computer alone away once the local network may open links', async () => {
+  const { page } = await copiedLink(OFF, ON)
+  const warned = () => page.text().includes('这个链接只能在这台电脑上打开')
+  const before = warned()
+  await page.click(SWITCH)
+  expect([before, warned()]).toEqual([true, false])
+})
+
+it.each([
+  ['a contact sheet of its pictures', '拼图', '所选图片3 张'],
+  ['the liked pictures among them', '导出喜欢的图片', '所选图片1 张'],
+])('offers in the warning of a link given out before %s, not of the pictures the card has', async (_, way, shown) => {
+  // The card has 灯塔 and 港口; the link given out before shows 灯塔, 码头 and 渔船, of which 码头 is liked, as 港口 is.
+  const nodes = {
+    a: picture('a', '灯塔', asset(1)),
+    b: picture('b', '港口', asset(2), true),
+    c: picture('c', '码头', asset(3), true),
+    d: picture('d', '渔船', asset(4)),
+  }
+  const before: ShareInfo = { ...SHARE, pictures: [1, 3, 4].map((n) => ({ name: '', asset: asset(n), likes: [] })) }
+  const { page, store, list } = await shareCard({ shell: desktop(OFF), nodes })
+  list.mockResolvedValue([before])
+  const { openDelivery } = await import('./ExportCard')
+  await page.settle(() => openDelivery(store, 'share', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  await page.click('复制链接')
+  await page.click(way)
+  expect(page.text()).toContain(shown)
 })
 
 it.each([
