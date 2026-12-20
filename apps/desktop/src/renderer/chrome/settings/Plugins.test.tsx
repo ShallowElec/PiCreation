@@ -334,7 +334,6 @@ it('the notice goes once the person has read it, and the kernel keeps that they 
   const shown = await place(store, INSTALLED)
   await shown.click('知道了')
   expect(saved).toHaveBeenCalledWith(expect.objectContaining({ pluginsNoticed: true }))
-  shown.show(<PluginsPlace store={store} where={INSTALLED} sections={sectionsAt(INSTALLED, sectionsOf([], OWNER)).list} />)
   expect(shown.text()).not.toContain(NOTICE)
 })
 

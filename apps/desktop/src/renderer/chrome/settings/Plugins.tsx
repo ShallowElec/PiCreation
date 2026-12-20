@@ -212,8 +212,8 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
   const info = useStore(store, (s) => s.plugins)
   const read = useCatalog(info)
   const { updates, installable } = catalogRows(read.catalog ?? { plugins: [] })
-  const unread =
-    act.needsPluginRiskNotice(store) && (info.allowsUnlisted || info.plugins.some((p) => !p.builtIn) || installable.some((e) => !e.blocked))
+  const needsRiskNotice = useStore(store, () => act.needsPluginRiskNotice(store))
+  const unread = needsRiskNotice && (info.allowsUnlisted || info.plugins.some((p) => !p.builtIn) || installable.some((e) => !e.blocked))
   if (!sections.some((s) => s.id === 'plugins')) return null
   const at = sections.find((s) => s.id === where.section)
   const wanted = info.plugins.find((p) => p.id === (where.plugin ?? at?.plugin))
