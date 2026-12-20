@@ -9,7 +9,7 @@
 import { useState } from 'react'
 import type { Receipt, ReceiptEntry } from '@picreation/kernel/shared/agent'
 import { readImage } from '@picreation/kernel/shared/image'
-import { readText } from '@picreation/kernel/shared/text'
+import { readWords } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import { client } from '../bridge'
 import * as icon from '../icons'
@@ -80,10 +80,10 @@ export function ReceiptCard({
   const doc = useStore(store, (s) => s.doc)
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const failing = plugins.flatMap((p): Failing[] => (p.repair ? [{ ...p, repair: p.repair }] : []))
-  // A card the turn changed is named as the canvas names it, picture or text; one deleted since is named as gone.
+  // A card the turn changed is named as the canvas names it, picture, text or note; one deleted since is named as gone.
   const name = (id: string) => {
     const node = doc.nodes[id]
-    return node && (readImage(node)?.name ?? readText(node)?.name ?? '卡片')
+    return node && (readImage(node)?.name ?? readWords(node)?.name ?? '卡片')
   }
   const lines = detailLines(receipt.entries)
   const line = receiptLine(receipt)
