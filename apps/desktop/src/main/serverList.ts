@@ -26,6 +26,11 @@ export interface ServerEntry {
   deviceId: string
   /** The device's token, sealed by the keychain. */
   sealed: string
+  /**
+   * The folder on this computer a download from the server was saved into last, which 保存到上次的文件夹 saves into
+   * again; never told to the server, whose page learns only whether there is one.
+   */
+  folder?: string
 }
 
 export interface Keychain {
@@ -192,6 +197,15 @@ export class ServerList {
     const pinned = { ...entry, spki }
     await this.#save({ ...this.#kept, servers: this.#kept.servers.map((s) => (s === entry ? pinned : s)) })
     return pinned
+  }
+
+  /** Keeps `folder` as the one a download from server `id` was saved into last. */
+  async keepFolder(id: string, folder: string): Promise<ServerEntry> {
+    const entry = this.get(id)
+    if (!entry) throw new Error('没有这台服务器')
+    const kept = { ...entry, folder }
+    await this.#save({ ...this.#kept, servers: this.#kept.servers.map((s) => (s === entry ? kept : s)) })
+    return kept
   }
 
   /** Moves server `id`, reached over SSH, to `url`, its tunnel's local end now. */

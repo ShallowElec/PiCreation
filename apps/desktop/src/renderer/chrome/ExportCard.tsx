@@ -34,7 +34,7 @@ import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { isNarrow } from '../narrow'
 import { sparkleOutline } from '../sparkle'
-import { pickPath, serverShell, shell } from '../shell'
+import { pickPath, savedHereBefore, saveHere, serverSaves, serverShell, shell } from '../shell'
 import { LanShareOptions, loopback, useLanShare, type LanShare } from './LanShare'
 import { Reveal } from './Reveal'
 import { Sharing } from './settings/Sharing'
@@ -309,8 +309,9 @@ type Shown = Pick<Request, 'kind' | 'picks' | 'liked'>
 /**
  * The card's way out. The desktop app's own window saves through the system's folder chooser (保存…), or into the
  * folder saved to last again, and downloads nothing: a download there would show a browser's save dialog and address.
- * A desktop window on a server has no folder of this computer the server could write to, and downloads; a browser
- * downloads, or saves on the kernel's machine through the page's own folder chooser.
+ * A desktop window on a server saves the same two ways, its shell fetching the file the server readies to this
+ * computer, where the folder saved into last stays, unknown to the page (`saveHere`); one whose app is older than that
+ * downloads. A browser downloads, or saves on the kernel's machine through the page's own folder chooser.
  */
 function SaveActions({
   store,
@@ -320,31 +321,52 @@ function SaveActions({
 }: {
   store: Store
   saving: boolean
-  /** Saves into `folder`, or into the one the user chooses when none is given. */
-  save(folder?: string): void
+  /** Saves into the folder saved into last with `again`, else into one the user chooses. */
+  save(again: boolean): void
   /** Starts the download; none while there is nothing to download yet. */
   download: (() => void) | undefined
 }) {
   const last = useStore(store, (s) => s.preferences.exportFolder)
   const root = useStore(store, (s) => s.principal.root)
+  // Asked again once each save is done, which may have made the first folder.
+  const [savedHere, setSavedHere] = useState(false)
+  useEffect(() => {
+    if (!serverSaves) return
+    let live = true
+    savedHereBefore().then((before) => live && setSavedHere(before), act.failed)
+    return () => {
+      live = false
+    }
+  }, [saving])
+  const again = serverSaves ? savedHere : !serverShell && !!last
   return (
     <Actions>
-      {!shell && (
+      {!shell && !serverSaves && (
         <button className={serverShell ? 'deliver-primary' : 'link'} disabled={!download} onClick={() => download?.()}>
           下载
         </button>
       )}
-      {!serverShell && last && (
-        <button className="link" disabled={saving} data-tip={shownPath(last, root)} onClick={() => save(last)}>
+      {again && (
+        <button className="link" disabled={saving} data-tip={serverSaves ? undefined : shownPath(last, root)} onClick={() => save(true)}>
           保存到上次的文件夹
         </button>
       )}
-      {!serverShell && (
-        <button className="deliver-primary" disabled={saving} onClick={() => save()}>
+      {(!serverShell || serverSaves) && (
+        <button className="deliver-primary" disabled={saving} onClick={() => save(false)}>
           保存…
         </button>
       )}
     </Actions>
+  )
+}
+
+/** A file saved on this computer from the server the window is on, by the name it went under. */
+function SavedHere({ name }: { name: string }) {
+  return (
+    <div className="deliver-done" role="status">
+      <span>已保存</span>
+      <small className="path">{name}</small>
+    </div>
   )
 }
 
@@ -449,6 +471,19 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   // meanwhile would pack and download it twice.
   const alone = picks.length === 1
   const [preparing, setPreparing] = useState(false)
+  // A desktop window on a server saves what a download would hand out, fetched by its shell to this computer.
+  const [savingHere, setSavingHere] = useState(false)
+  const toHere = async (again: boolean) => {
+    setSavingHere(true)
+    try {
+      const name = await saveHere(await api.prepareDownload(alone ? 'file' : 'zip', options), again)
+      if (name !== null) setStarted(name)
+    } catch (error) {
+      act.failed(error)
+    } finally {
+      setSavingHere(false)
+    }
+  }
   const download = async () => {
     setPreparing(true)
     try {
@@ -540,12 +575,16 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
           />
         </Option>
       </div>
-      {started && !state && (
-        <div className="deliver-done" role="status">
-          <span>已开始下载</span>
-          <small className="path">{started}</small>
-        </div>
-      )}
+      {started &&
+        !state &&
+        (serverSaves ? (
+          <SavedHere name={started} />
+        ) : (
+          <div className="deliver-done" role="status">
+            <span>已开始下载</span>
+            <small className="path">{started}</small>
+          </div>
+        ))}
       {state && 'files' in state ? (
         <Written store={store} result={state} />
       ) : (
@@ -560,8 +599,8 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
       )}
       <SaveActions
         store={store}
-        saving={busy}
-        save={(folder) => void toFolder(folder)}
+        saving={busy || savingHere}
+        save={(again) => void (serverSaves ? toHere(again) : toFolder(again ? store.state.preferences.exportFolder : undefined))}
         download={busy || preparing ? undefined : () => void download()}
       />
     </>
@@ -577,10 +616,13 @@ const PREVIEW_WAIT_MS = 250
 function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const [o, setO] = useState(lastSheet)
   const [saved, setSaved] = useState<ExportResult | null>(null)
+  // The name a desktop window on a server saved the sheet under on this computer.
+  const [savedHere, setSavedHere] = useState<string | null>(null)
   // As in the export pane, a saved sheet made with other options is no longer what the card shows.
   const set = (patch: Partial<SheetSettings>) => {
     setO((now) => (lastSheet = { ...now, ...patch }))
     setSaved(null)
+    setSavedHere(null)
   }
   const [title, setTitle] = useState(store.state.project.name)
   const options: SheetOptions = { ...o, columns: Math.min(o.columns, picks.length), title, pictures: picks }
@@ -624,6 +666,18 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
       setBusy(false)
     }
   }
+  // A desktop window on a server saves the sheet the preview shows, fetched by its shell to this computer.
+  const toHere = async (again: boolean, sheet: string) => {
+    setBusy(true)
+    try {
+      const name = await saveHere(sheet, again)
+      if (name !== null) setSavedHere(name)
+    } catch (error) {
+      act.failed(error)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <>
@@ -654,6 +708,7 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             onChange={(e) => {
               setTitle(e.target.value)
               setSaved(null)
+              setSavedHere(null)
             }}
           />
         </Option>
@@ -690,10 +745,13 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
         </Option>
       </div>
       {saved && <Written store={store} result={saved} />}
+      {savedHere && <SavedHere name={savedHere} />}
       <SaveActions
         store={store}
-        saving={busy}
-        save={(folder) => void save(folder)}
+        saving={busy || (serverSaves && !preview)}
+        save={(again) =>
+          void (serverSaves ? preview && toHere(again, preview) : save(again ? store.state.preferences.exportFolder : undefined))
+        }
         download={preview ? () => act.download(preview) : undefined}
       />
     </>

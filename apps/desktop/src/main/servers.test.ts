@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -171,6 +171,85 @@ it('drags out each picture’s own bytes when two pictures share a name', async 
 
   expect(await readFile(servers.fetched(first), 'utf8')).toBe('first picture')
   expect(servers.fetched(first).endsWith('灯塔.png')).toBe(true)
+})
+
+/** A download project 0123456789abcdef readied on a server, served under `name` as the kernel encodes it. */
+const download = (name: string) => `/p/0123456789abcdef/export/0b1c2d3e-4f50-4617-8899-aabbccddeeff/${encodeURIComponent(name)}`
+
+/** One server with a download from it saved into folder `into` through the save dialog, which stays the one saved into last. */
+async function savedOnce() {
+  const { servers, id } = await oneServer()
+  const into = join(folders[0]!, '交付')
+  await mkdir(into)
+  net.served = { [download('首张.png')]: 'first' }
+  await servers.saveDownload(servers.list.get(id)!, download('首张.png'), false, (name) => Promise.resolve(join(into, name)))
+  return { servers, id, into }
+}
+
+it.each([
+  ['a name as it is', '灯塔.png', '灯塔.png'],
+  ['what a system refuses in a name', 'a:b?*<>|".png', 'a_b______.png'],
+  ['dots and spaces at the ends', ' .灯塔. ', '灯塔'],
+  ['a name Windows keeps for a device', 'CON.png', '_CON.png'],
+  ['another one, without an extension', 'lpt1', '_lpt1'],
+])('saves a server’s download into the folder saved into last under %s, made safe for the system', async (_, served, saved) => {
+  const { servers, id, into } = await savedOnce()
+  net.served = { [download(served)]: 'picture' }
+
+  expect(await servers.saveDownload(servers.list.get(id)!, download(served), true, () => Promise.reject(new Error('no dialog')))).toBe(
+    saved,
+  )
+  expect(await readFile(join(into, saved), 'utf8')).toBe('picture')
+})
+
+it.each([
+  ['up the folders', '../../灯塔.png'],
+  ['on Windows', '..\\..\\灯塔.png'],
+  ['from the root', '/home/小林/.config/灯塔.png'],
+])('keeps only the last part of a download’s name carrying a path %s, inside the folder', async (_, served) => {
+  const { servers, id, into } = await savedOnce()
+  net.served = { [download(served)]: 'picture' }
+
+  await servers.saveDownload(servers.list.get(id)!, download(served), true, () => Promise.reject(new Error('no dialog')))
+  expect([(await readdir(into)).sort(), (await readdir(folders[0]!)).sort()]).toEqual([
+    ['灯塔.png', '首张.png'],
+    ['servers.json', '交付'],
+  ])
+})
+
+it('never saves over a file in the folder saved into last, numbering the name instead', async () => {
+  const { servers, id, into } = await savedOnce()
+  net.served = { [download('首张.png')]: 'second' }
+  const again = () => servers.saveDownload(servers.list.get(id)!, download('首张.png'), true, () => Promise.reject(new Error('no dialog')))
+
+  expect([await again(), await again()]).toEqual(['首张 (2).png', '首张 (3).png'])
+  expect(await readFile(join(into, '首张.png'), 'utf8')).toBe('first')
+})
+
+it.each([
+  ['the server’s own calls', '/gateway/rpc/devices.list'],
+  ['a project’s picture', `/p/0123456789abcdef/assets/${'a'.repeat(64)}.png`],
+  ['another origin', `https://evil.example${download('灯塔.png')}`],
+  ['another origin, without a scheme', `//evil.example${download('灯塔.png')}`],
+])('refuses to save %s as a download, asking nothing', async (_, path) => {
+  const { servers, id } = await oneServer()
+  const choose = vi.fn(() => Promise.resolve(null))
+
+  await expect(servers.saveDownload(servers.list.get(id)!, path, false, choose)).rejects.toThrow('expected a download of a project')
+  expect(choose).not.toHaveBeenCalled()
+})
+
+it('offers to save in the folder saved into last from that server alone', async () => {
+  const { servers, id, into } = await savedOnce()
+  const other = await servers.list.add({ url: 'https://render.example.com', name: '渲染', account }, TOKEN)
+  const offered = vi.fn((_name: string, _folder: string | undefined) => Promise.resolve(null))
+
+  await servers.saveDownload(servers.list.get(id)!, download('灯塔.png'), false, offered)
+  await servers.saveDownload(other, download('灯塔.png'), false, offered)
+  expect(offered.mock.calls).toEqual([
+    ['灯塔.png', into],
+    ['灯塔.png', undefined],
+  ])
 })
 
 it('names the people online at a server but this desktop’s account', async () => {

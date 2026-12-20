@@ -52,10 +52,13 @@ export interface LocalPort {
 export type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
 
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
-export const SHELL_VERSION = 2
+export const SHELL_VERSION = 3
 
 /** The shell version that added `ServerShell.createToken`: a server's page may be newer than the desktop app it opens in. */
 export const SERVER_TOKENS_VERSION = 2
+
+/** The shell version that added `ServerShell.saveDownload` and `hasSaveFolder`. */
+export const SERVER_SAVES_VERSION = 3
 
 /**
  * Why the window is on 本机 although a server was chosen: its certificate changed, it could not be reached, it speaks
@@ -163,6 +166,15 @@ export interface ServerShell {
   prefetch(path: string, name: string): Promise<void>
   /** Drags the picture `prefetch` fetched out of the window; called as `Shell.dragOut` is. */
   dragOut(path: string): Promise<void>
+  /**
+   * Fetches download `path` (a project's `<base>export/<id>/<name>`, as `prepareDownload` answers) from the server and
+   * saves it on this computer under the last part of its name there, made safe for the system: with `again`, into the
+   * folder one was saved into last from this server, never over a file there (「名字 (2).png」); else where the user
+   * chooses in the system's save dialog, whose folder that becomes. The name it went under; null when cancelled.
+   */
+  saveDownload(path: string, again: boolean): Promise<string | null>
+  /** Whether a download from this server was saved on this computer before; the folder stays on this computer. */
+  hasSaveFolder(): Promise<boolean>
   /**
    * Moves the window back to 本机, which the next start opens too. With `signOut`, it is all a server's page reaches of
    * the servers: which others there are, and who the user is on them, is none of its business.
@@ -285,6 +297,8 @@ export const shellChannels = {
   paste: 'server:paste',
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
+  saveDownload: 'server:save-download',
+  hasSaveFolder: 'server:has-save-folder',
   backToLocal: 'server:back-to-local',
   signOut: 'server:sign-out',
   createServerToken: 'server:create-token',

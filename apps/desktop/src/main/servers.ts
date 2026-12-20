@@ -13,7 +13,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { basename, extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { session, type Session } from 'electron'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { MEDIA_ID } from '@picreation/kernel/shared/image'
@@ -40,6 +40,35 @@ const HELLO_MS = 10_000
 const PICTURE = /^\/p\/[0-9a-f]{16}\/assets\/([^/]+)$/
 /** Where on a server an upload may go: a project's pictures, or its bundles to import. */
 const UPLOAD = /^\/p\/[0-9a-f]{16}\/(assets|projects\/import)$/
+/** A download a project's page readied on a server (`prepareDownload`), with the name it is served under. */
+const DOWNLOAD = /^\/p\/[0-9a-f]{16}\/export\/[0-9a-f-]{36}\/([^/]+)$/
+/** The names Windows keeps for devices, which no file may have, with an extension or without. */
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i
+
+/**
+ * The name to save download `path` of a server under on this computer: the last part of the name it is served under,
+ * without what some system would refuse (`cleanName`), and never one Windows keeps for a device.
+ */
+function downloadName(path: string): string {
+  const served = DOWNLOAD.exec(path)?.[1]
+  if (served === undefined) throw new Error('expected a download of a project')
+  const name = cleanName(decodeURIComponent(served).split(/[\\/]/).at(-1) ?? '')
+  return RESERVED.test(name) ? `_${name}` : name
+}
+
+/** Writes `bytes` into `folder` as `name`, or 「名字 (2).png」 and on, never over a file there; answers the file written. */
+async function writeNew(folder: string, name: string, bytes: Uint8Array): Promise<string> {
+  const ext = extname(name)
+  for (let n = 1; ; n++) {
+    const file = join(folder, n === 1 ? name : `${name.slice(0, name.length - ext.length)} (${n})${ext}`)
+    try {
+      await writeFile(file, bytes, { flag: 'wx' })
+      return file
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
+}
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -432,6 +461,41 @@ export class Servers {
     const file = join(folder, `${cleanName(basename(name))}${ext}`)
     await writeFile(file, Buffer.from(await res.arrayBuffer()))
     this.#fetched.set(path, file)
+  }
+
+  /**
+   * Saves download `path` of server `entry` (a project's `<base>export/<id>/<name>`, as `prepareDownload` answers) on
+   * this computer, fetched through the server's session as a picture to drag out is. With `again`, it goes into the
+   * folder one was saved into last from that server, under its name there (`downloadName`), never over a file; else
+   * to the file `choose` picks, offered that name in that folder, which becomes the folder saved into last. Answers the
+   * name it went under, null when `choose` picks none, and then fetches nothing.
+   */
+  async saveDownload(
+    entry: ServerEntry,
+    path: string,
+    again: boolean,
+    choose: (name: string, folder: string | undefined) => Promise<string | null>,
+  ): Promise<string | null> {
+    const name = downloadName(path)
+    const bytes = async () => {
+      const res = await this.#fetch(entry, path)
+      if (!res.ok) throw new Error(`服务器出错（状态码 ${res.status}）`)
+      return Buffer.from(await res.arrayBuffer())
+    }
+    const { folder } = entry
+    if (again) {
+      if (folder === undefined) throw new Error('先用「保存…」选一个文件夹')
+      const written = await writeNew(folder, name, await bytes()).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') throw new Error('上次的文件夹已不在，请用「保存…」另选一个')
+        throw error
+      })
+      return basename(written)
+    }
+    const file = await choose(name, folder)
+    if (file === null) return null
+    await writeFile(file, await bytes())
+    if (dirname(file) !== folder) await this.list.keepFolder(entry.id, dirname(file))
+    return basename(file)
   }
 
   /** The file `prefetch` fetched picture `path` to. */

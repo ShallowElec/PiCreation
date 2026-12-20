@@ -61,6 +61,8 @@ it.each([
   ['a server’s page, what is open to every page', SERVER, 'copyImage', SERVER.origin, 'done'],
   ['a server’s page, its own uploads', SERVER, 'pickAndUpload', SERVER.origin, 'done'],
   ['this machine’s page, a server’s uploads', LOCAL, 'pickAndUpload', LOCAL.origin, 'refused'],
+  ['a server’s page, saving its downloads on this computer', SERVER, 'saveDownload', SERVER.origin, 'done'],
+  ['this machine’s page, saving a server’s downloads', LOCAL, 'saveDownload', LOCAL.origin, 'refused'],
   ['a server’s page, a paste of this computer’s clipboard', SERVER, 'paste', SERVER.origin, 'done'],
   ['a frame of another origin, a paste of the clipboard', SERVER, 'paste', 'https://ads.example.net', 'refused'],
   ['this machine’s page, adding a server', LOCAL, 'addServer', LOCAL.origin, 'done'],

@@ -3,6 +3,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import type { ShareInfo } from '@picreation/kernel/shared/delivery'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
+import { SERVER_SAVES_VERSION } from '../../shared/shell'
 
 // The page reads the location at import: the desktop app's window and a browser on this machine reach the kernel at its
 // loopback address. React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in
@@ -301,17 +302,54 @@ it.each([
   expect(page.text()).toContain(shown)
 })
 
+/**
+ * A desktop window on a server, opened by a desktop app whose shell is at `version`, having saved a download from that
+ * server on this computer before when `before`.
+ */
+const onServer = (
+  version: number,
+  before = true,
+  saveDownload = vi.fn((_path: string, _again: boolean) => Promise.resolve('灯塔.png')),
+) => ({
+  kernel: 'server',
+  version,
+  hasSaveFolder: () => Promise.resolve(before),
+  saveDownload,
+})
+
 it.each([
-  ['export', 'the desktop app', ['保存到上次的文件夹', '保存…']],
-  ['sheet', 'the desktop app', ['保存到上次的文件夹', '保存…']],
-  ['export', 'a browser', ['下载', '保存到上次的文件夹', '保存…']],
-  ['sheet', 'a browser', ['下载', '保存到上次的文件夹', '保存…']],
-] as const)('the %s card in %s offers the same ways out', async (kind, where, ways) => {
-  const card = await shareCard(where === 'a browser' ? {} : { shell: desktop(OFF) })
+  ['export', 'the desktop app', desktop(OFF), ['保存到上次的文件夹', '保存…']],
+  ['sheet', 'the desktop app', desktop(OFF), ['保存到上次的文件夹', '保存…']],
+  ['export', 'a browser', undefined, ['下载', '保存到上次的文件夹', '保存…']],
+  ['sheet', 'a browser', undefined, ['下载', '保存到上次的文件夹', '保存…']],
+  ['export', 'a desktop window on a server', onServer(SERVER_SAVES_VERSION), ['保存到上次的文件夹', '保存…']],
+  ['sheet', 'a desktop window on a server', onServer(SERVER_SAVES_VERSION), ['保存到上次的文件夹', '保存…']],
+  ['export', 'a desktop window on a server it saved nothing from yet', onServer(SERVER_SAVES_VERSION, false), ['保存…']],
+  ['export', 'a desktop window on a server from an app that cannot save there', onServer(SERVER_SAVES_VERSION - 1), ['下载']],
+] as const)('the %s card in %s offers the same ways out', async (kind, _, shell, ways) => {
+  const card = await shareCard(shell ? { shell } : {})
+  // The person's own folder on the kernel's machine, which a desktop window on a server never saves into.
   card.store.set({ preferences: { ...card.store.state.preferences, exportFolder: '/home/阿明/交付' } })
   const { openDelivery } = await import('./ExportCard')
   await card.page.settle(() => openDelivery(card.store, kind, { picks: [{ node: 'a' }, { node: 'b' }] }))
   expect(card.page.said().filter((name) => ['下载', '保存到上次的文件夹', '保存…'].includes(name))).toEqual(ways)
+})
+
+it.each([
+  ['保存…', false],
+  ['保存到上次的文件夹', true],
+])('a desktop window on a server saves a picture on this computer from %s, by its download’s path on the server', async (way, again) => {
+  const saveDownload = vi.fn((_path: string, _again: boolean) => Promise.resolve('灯塔.png'))
+  const card = await shareCard({ shell: onServer(SERVER_SAVES_VERSION, true, saveDownload) })
+  // The page's base is its project's on the server, where the kernel readies the download.
+  Object.assign(document, { baseURI: 'https://gpu.example.com/p/0123456789abcdef/' })
+  const path = '/p/0123456789abcdef/export/0b1c2d3e-4f50-4617-8899-aabbccddeeff/%E7%81%AF%E5%A1%94.png'
+  const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
+  vi.spyOn(api, 'prepareDownload').mockResolvedValue(path)
+  await card.page.settle(() => openDelivery(card.store, 'export', { picks: [{ node: 'a' }] }))
+
+  await card.page.click(way)
+  expect([saveDownload.mock.calls, card.page.text().includes('已保存灯塔.png')]).toEqual([[[path, again]], true])
 })
 
 it('says the sheet preview failed when it could not be made, rather than that it is coming', async () => {
