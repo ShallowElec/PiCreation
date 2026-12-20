@@ -216,24 +216,28 @@ function Panel({
 }
 
 /**
- * A section that folds under its name, after `icon` if given, and stays folded for every selection; `locked` for a page
- * that may not edit it.
+ * A section that folds under its name, after `icon` if given, and stays folded for every selection, as this device
+ * keeps it, or as `open` says and sets in its place; `locked` for a page that may not edit it.
  */
 function Section({
   store,
   name,
   icon,
   locked = false,
+  open,
   children,
 }: {
   store: Store
   name: string
   icon?: ReactNode
   locked?: boolean
+  open?: readonly [boolean, (open: boolean) => void]
   children: ReactNode
 }) {
-  const folded = useStore(store, (s) => s.foldedSections.includes(name))
+  const kept = useStore(store, (s) => s.foldedSections.includes(name))
+  const folded = open ? !open[0] : kept
   const toggle = () => {
+    if (open) return open[1](folded)
     const all = store.state.foldedSections
     store.set({ foldedSections: folded ? all.filter((n) => n !== name) : [...all, name] })
   }
@@ -413,8 +417,9 @@ function modelFieldsOf(backend: BackendInfo, recipe: Recipe): PluginFields | nul
 }
 
 /**
- * The sections of a picture's recipe: 提示词, 模型设置, 输入, 采样, LoRA, 输出, the model's own fields under its name, 对比与网格,
- * then the plugins' fields. `bodies`
+ * The sections of a picture's recipe: 提示词, 模型设置, 输入, LoRA, 输出, 高级, the model's own fields under its name, 对比与网格,
+ * then the plugins' fields. 高级 holds the sampler's settings, the seed and the VAE, which a first picture needs none of:
+ * it starts folded, and stays as the person last left it, wherever they sign in (`Preferences.advanced`). `bodies`
  * are its detail cards' settings by layer (useDetailBodies); `go` runs it, as Enter in its description does, on a page
  * that may run.
  */
@@ -477,6 +482,7 @@ function RecipeSections({
   useEffect(() => {
     if (swept) grid.current?.scrollIntoView({ block: 'start' })
   }, [swept])
+  const advanced = useStore(store, (s) => s.preferences.advanced)
   return (
     <>
       <Section store={store} name="提示词" locked={locked}>
@@ -528,19 +534,9 @@ function RecipeSections({
               {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>,
           )}
-        {vae}
       </Section>
       <Section store={store} name="输入" locked={locked}>
         {bodies[4]}
-      </Section>
-      <Section store={store} name="采样" locked={locked}>
-        {bodies[1]}
-        {field(
-          '种子',
-          <Chip label={recipe.seed === null ? '随机' : String(recipe.seed)} title="固定种子可复现结果">
-            {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
-          </Chip>,
-        )}
       </Section>
       {/* Only where it applies: a recipe without LoRA, for a model that is offered none, has nothing to set there. */}
       {(recipe.loras.length > 0 || offers.loras.length > 0) && (
@@ -575,6 +571,16 @@ function RecipeSections({
               {(close) => <FpsItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>,
           )}
+      </Section>
+      <Section store={store} name="高级" locked={locked} open={[advanced, (on) => act.savePreferences(store, { advanced: on })]}>
+        {bodies[1]}
+        {field(
+          '种子',
+          <Chip label={recipe.seed === null ? '随机' : String(recipe.seed)} title="固定种子可复现结果">
+            {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
+          </Chip>,
+        )}
+        {vae}
       </Section>
       {fields && (
         <Section store={store} name={fields.name} locked={locked}>

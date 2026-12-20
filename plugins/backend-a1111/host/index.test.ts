@@ -2,10 +2,10 @@ import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import type { JobContext, Progress } from '@picreation/plugin-api'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Backend, JobContext, PluginContext, Progress } from '@picreation/plugin-api'
 import { inputPicture, png, requestFor } from '@picreation/provider-kit/testing'
-import { WebUiBackend } from './index.ts'
+import { activate, WebUiBackend } from './index.ts'
 
 interface Received {
   path: string
@@ -16,6 +16,7 @@ type Handler = (received: Received) => unknown
 
 let server: Server | undefined
 afterEach(async () => {
+  vi.useRealTimers()
   server?.closeAllConnections()
   await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
 })
@@ -133,6 +134,23 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     const backend = new WebUiBackend(credentials({ url }))
     await backend.refresh()
     expect(backend.catalog().problem).toBe(`无法连接到 ${url} 上的 WebUI：请确认它已用 --api 参数启动`)
+  })
+
+  it('has asked the WebUI by the time it has taken up saved credentials, so the save is answered with what it said', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval'] })
+    const { url } = await webui(LISTS)
+    let changed: () => void | Promise<void> = () => {}
+    let registered: Backend | undefined
+    activate({
+      credentials: {
+        get: (key: string) => (key === 'url' ? url : undefined),
+        onChange: (listener: typeof changed) => ((changed = listener), () => {}),
+      },
+      backends: { register: (backend: Backend) => void (registered = backend) },
+      log: () => {},
+    } as unknown as PluginContext)
+    await changed()
+    expect(registered?.catalog().ready).toBe(true)
   })
 
   it('makes a picture on the chosen checkpoint with the sampler the app names, and passes on progress and the preview', async () => {

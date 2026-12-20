@@ -355,14 +355,17 @@ export function Chip({
 /**
  * The menu a run button opens itself, for what keeps its run from going that no chip beside it holds, as a workflow its
  * server's owner declined: open while `shown` says, off the button in `anchor` as a chip's `ofRun` menu opens off it.
+ * `menuClass` styles it in place of the narrow menu of what a recipe lacks.
  */
 export function RunMenu({
   anchor,
   shown: [open, setOpen],
+  menuClass = 'lacks',
   children,
 }: {
   anchor: RefObject<HTMLElement | null>
   shown: readonly [boolean, (open: boolean) => void]
+  menuClass?: string
   children: (close: () => void) => ReactNode
 }) {
   const where = (at: Box, menu: Size, screen: Size) => {
@@ -373,7 +376,7 @@ export function RunMenu({
   }
   return (
     open && (
-      <Popover anchor={anchor} where={where} className="menu lacks" close={() => setOpen(false)}>
+      <Popover anchor={anchor} where={where} className={`menu ${menuClass}`} close={() => setOpen(false)}>
         {children(() => setOpen(false))}
       </Popover>
     )

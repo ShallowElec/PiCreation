@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.fake-backend",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "license": "Apache-2.0",
   "name": "演示引擎",
   "description": "不联网、不用显卡的演示引擎，画出示意图片，用来试用和测试。",

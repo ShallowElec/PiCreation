@@ -333,6 +333,21 @@ it.each([
   expect(page.text().includes('已导入「示例项目」')).toBe(shown)
 })
 
+it.each([
+  ['waits while nothing can run, until a card of it is run', true, { models: [], backends: [], runsOn: {} }, false],
+  ['shows once a card of it was run', false, { models: [], backends: [], runsOn: {} }, true],
+  [
+    'shows at once while a model can run',
+    true,
+    { models: [{ id: 'm', backend: 'b' }], backends: [{ id: 'b', ready: true }], runsOn: {} },
+    true,
+  ],
+])('what the sample board lacks %s', (_, quietSample, backend, shown) => {
+  imported()
+  const page = rail('canvas', { backend }, (store) => store.set({ quietSample }))
+  expect(page.text().includes('已导入「示例项目」')).toBe(shown)
+})
+
 it('a member’s ✦ row opens 引擎与平台, for their own cloud keys, and the 模型库 of the server’s models, but not the machine’s 插件', () => {
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
   const said = rail('canvas', {

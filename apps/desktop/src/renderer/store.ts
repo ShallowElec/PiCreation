@@ -29,6 +29,7 @@ import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
+import { runnableModels } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { api, client, onConnection, start } from './bridge'
@@ -37,6 +38,23 @@ import { CANVAS, type Away, type Where } from './places/places'
 import type { DraggedModel } from './canvas/incoming'
 import { shell } from './shell'
 import { toast } from './toast'
+
+/** A start asked for while nothing could run, which a new picture waits on to run (`State.awaitingStart`). */
+export interface AwaitedStart {
+  /** Which ask it is, so the kernel's answer to an earlier one marks no later one. */
+  ask: number
+  /** The kernel's answer to the ask: none yet, taken, or refused before anything was queued. */
+  call: 'asking' | 'taken' | 'failed'
+  /** The plan it starts, whose files the kernel tags with its id; none for the recommended start, which its engine fetches. */
+  plan?: string
+  /** The Python environment its engine builds: a build that fails fails the start. */
+  env?: { plugin: string; id: string }
+  /**
+   * The picture waiting on it: none while that is the new picture being written; once a press away keeps the new
+   * picture, the id of the picture it became, or '' while that is being made, when no card shows the start.
+   */
+  picture?: string
+}
 
 export interface State {
   project: Session['project']
@@ -186,6 +204,18 @@ export interface State {
    * picture's run buttons have heard it (CardControls.tsx `useNeeding`).
    */
   needsAsked: string | null
+  /**
+   * A way to start asked for while nothing could run (StartMenu, or the first-run map's download), which the new picture
+   * being written waits on, or the picture it became as a press away kept it: its card shows the start coming along, and
+   * it runs once, as the person asked, once something can run. Cleared once it has, as 关闭 closes the new picture, or as
+   * the new picture goes without becoming one.
+   */
+  awaitingStart: AwaitedStart | null
+  /**
+   * The page opened the sample board the app came with and no card of it has been run yet: while nothing can run,
+   * what its pictures lack waits to be told until the person runs one (`quietSample`).
+   */
+  quietSample: boolean
   /** The picture whose prompt field in the inspector is to take the keys, as a run with no prompt asks; null once it has. */
   writePrompt: string | null
   /** A new picture with this model to draft in the middle of the canvas, as the 模型库's 新建图片 asks; null once drafted. */
@@ -357,6 +387,8 @@ export class Store {
       choosingModel: null,
       sweeping: null,
       needsAsked: null,
+      awaitingStart: null,
+      quietSample: false,
       writePrompt: null,
       edited: null,
       pickTool: null,
@@ -491,6 +523,13 @@ export function keepFolds(store: Store, storage: Pick<Storage, 'getItem' | 'setI
     storage.setItem(FOLDED, JSON.stringify(last))
   })
 }
+
+/**
+ * Whether what the sample board's pictures lack waits to be told: on the page that opened it, until a card of it is
+ * run, while nothing can run. With something that can, 换成默认模型 makes them run, and is offered as the board opens.
+ */
+export const quietSample = (state: Pick<State, 'quietSample' | 'backend'>): boolean =>
+  state.quietSample && runnableModels(state.backend).length === 0
 
 /** Whether the page's token holds `scope`; what it does not hold, the page does not offer. */
 export const holds = (state: State, scope: Scope): boolean => state.principal.scopes.includes(scope)

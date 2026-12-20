@@ -63,7 +63,7 @@ import { inputPort, lines, portName, Wires } from './wires'
 
 /** No wire flows. */
 const NO_FLOW: ReadonlySet<string> = new Set()
-/** What the first picture is suggested to be, ready to send with Enter or change. */
+/** What the first picture is suggested to be, ready to send with Enter or change, unless words of a closed draft are kept. */
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 /** World px past its media that a card's title row, at its tallest (compact), and its prompt reach. */
 const CARD_REACH = 2 * CARD_CHROME.top
@@ -176,6 +176,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     elsewhere: !!(openNode || editing || comparing || review),
     compare: setComparing,
     pulse: (id) => view.pulse(id),
+    firstPicture: onboarding === true,
   })
 
   // A text being written in is drawn, and its lines and toolbar placed, as tall as its words so far, which the document
@@ -1050,10 +1051,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         onboarding={!projects.shown && onboarding}
         onboardingDone={() => setOnboarding(false)}
         onFirstPicture={() =>
-          startDraft(toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 }), [], {
-            ...act.newRecipe(store),
-            prompt: FIRST_PROMPT,
-          })
+          startDraft(toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 }), [], undefined, undefined, FIRST_PROMPT)
         }
         starters={{
           // In the middle of the window, as the add panel A opens does.

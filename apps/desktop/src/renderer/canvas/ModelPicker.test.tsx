@@ -122,8 +122,11 @@ it('running a picture whose model nothing here offers opens what it lacks, thoug
   expect(went).toEqual(['lacking'])
 })
 
-/** The 模型 menu of a new picture on `info`, with `picked` its model, on a page whose Python environments are `envs`. */
-function modelMenu(info: BackendInfo, picked: string, envs: EnvInfo[] = []) {
+/**
+ * The 模型 menu of a new picture on `info`, with `picked` its model, on a page whose Python environments are `envs`;
+ * `onKeys` hears where it sends the person to fix what keeps a model from running.
+ */
+function modelMenu(info: BackendInfo, picked: string, envs: EnvInfo[] = [], onKeys: (plugin: string) => void = () => undefined) {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
   const recipe = defaultRecipe({ model: picked, tier: '', width: 512, height: 512, count: 1 }, info)
   return mount(
@@ -138,10 +141,23 @@ function modelMenu(info: BackendInfo, picked: string, envs: EnvInfo[] = []) {
       tier=""
       pick={() => undefined}
       close={() => undefined}
-      onKeys={() => undefined}
+      onKeys={onKeys}
     />,
   )
 }
+
+it('a model menu with none that can run says so, with 去引擎与平台 its one way on', async () => {
+  const went: string[] = []
+  const page = modelMenu(offeredBy({ ready: false, library: build('available') } as Partial<BackendSummary>), '', [], (plugin) =>
+    went.push(plugin),
+  )
+  await page.click('去引擎与平台')
+  expect({ said: page.text().includes('还没有能生成的模型'), more: page.text().includes('显示不可用'), went }).toEqual({
+    said: true,
+    more: false,
+    went: [''],
+  })
+})
 
 it('a model that cannot run shows its state as a badge, and why only in its tip', () => {
   const page = modelMenu(offeredBy({ ready: false }), 'm', [

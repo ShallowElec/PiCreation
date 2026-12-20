@@ -126,7 +126,7 @@ const PHASES: Record<string, [phase: string, fraction?: number]> = {
  * request here is, reads as the share of its steps.
  */
 export function progressOf(p: JobProgress | undefined): Progress {
-  if (p?.stage === 'sampling' && p.total) return { phase: '采样', fraction: (SAMPLING * (p.completed ?? 0)) / p.total }
+  if (p?.stage === 'sampling' && p.total) return { phase: '生成中', fraction: (SAMPLING * (p.completed ?? 0)) / p.total }
   const [phase, fraction] = PHASES[p?.stage ?? 'queued'] ?? ['生成中']
   return { phase, ...(fraction === undefined ? {} : { fraction }) }
 }

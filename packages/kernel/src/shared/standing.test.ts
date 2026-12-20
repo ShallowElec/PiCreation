@@ -44,7 +44,7 @@ it.each<[string, KeyCheck, string | undefined]>([
   expect(modelUnreached(info, 'kontext')).toBe(why)
 })
 
-it('a file no installed engine runs offers first the engine with a build recommended for this machine, as without NVIDIA', () => {
+it('a file no installed engine runs is not installed for the engine with a build recommended for this machine, which it names', () => {
   const engine = (id: string, name: string, recommended: boolean): BackendSummary => ({
     id,
     name,
@@ -71,7 +71,7 @@ it('a file no installed engine runs offers first the engine with a build recomme
   const { state, why, at } = modelStanding(lora, info, [{ plugin: 'diffusers', state: 'absent' }])
   expect({ state, why, at: at?.id }).toEqual({
     state: 'uninstalled',
-    why: '需要「stable-diffusion.cpp」或「Diffusers 本地引擎」引擎',
+    why: 'stable-diffusion.cpp',
     at: 'sdcpp',
   })
 })

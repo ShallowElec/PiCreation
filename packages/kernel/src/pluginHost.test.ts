@@ -98,10 +98,34 @@ describe('PluginHost', () => {
       backends: [{ id: 'b', name: 'B' }],
     })
     await noted().toBe('http://a')
-    host.credentials({})
+    await host.credentials({})
     await noted().toBe('none')
-    host.credentials({ url: 'http://b' })
+    await host.credentials({ url: 'http://b' })
     await noted().toBe('http://b')
+  })
+
+  it('answers a change of credentials once the plugin has taken it up, as its listeners settled', { timeout: 20_000 }, async () => {
+    // Takes the address up a turn later, as asking an engine at it would.
+    const later = `export function activate(context) {
+  let note = 'none'
+  const listeners = new Set()
+  context.backends.register({
+    id: 'b',
+    catalog: () => ({ ready: true, note, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+    onCatalog: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
+    generate: async () => { throw new Error('not used') },
+  })
+  context.credentials.onChange(async () => {
+    await new Promise((resolve) => setImmediate(resolve))
+    note = context.credentials.get('url') ?? 'none'
+    for (const listener of listeners) listener()
+  })
+}`
+    let note: string | undefined
+    const host = await start(later, events({ api: reports((_, catalog) => (note = catalog.note)) }), { backends: [{ id: 'b', name: 'B' }] })
+    await expect.poll(() => note, { timeout: 10_000 }).toBe('none')
+    await host.credentials({ url: 'http://b' })
+    expect(note).toBe('http://b')
   })
 
   it('reports its backends as not ready when it fails to activate, so nothing waits for them to start', async () => {

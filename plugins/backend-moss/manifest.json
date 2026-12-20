@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-moss",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "license": "Apache-2.0",
   "name": "MOSS 本地引擎",
-  "description": "在本机用 MOSS 引擎运行 MOSS-Image 模型生成图片。",
+  "description": "在本机运行 MOSS-Image 模型，有 NVIDIA 显卡并想尽快开始时选它。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-moss",
   "engines": {

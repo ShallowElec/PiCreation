@@ -875,7 +875,8 @@ it('a card’s toggles read out whether what they unfold is open', async () => {
   vi.spyOn(api, 'logs').mockResolvedValue({ entries: [], unseen: 0 })
   vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
   const shown = place({ ready: true }, [])
-  const expanded = (label: string) => shown.tagged('button').find((a) => a['aria-label'] === label)?.['aria-expanded']
+  // A card's action is named by the words beside its icon.
+  const expanded = (label: string) => shown.tagged('button')[shown.said().indexOf(label)]?.['aria-expanded']
   expect(expanded('日志')).toBe(false)
   await shown.click('日志')
   await shown.settle()

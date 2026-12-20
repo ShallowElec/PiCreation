@@ -12,7 +12,19 @@ import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { placeAt } from '../../places/places'
 import type { PlatformState } from './Engine'
-import { DownloadTo, draggedOf, FacetColumn, familyNames, Held, ModelLine, Models, ModelTile, OFFERED, Offered } from './Models'
+import {
+  DownloadTo,
+  draggedOf,
+  EngineForImported,
+  FacetColumn,
+  familyNames,
+  Held,
+  ModelLine,
+  Models,
+  ModelTile,
+  OFFERED,
+  Offered,
+} from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, an open menu listens to it for Escape, and `act` warns unless
@@ -118,13 +130,7 @@ it.each([
 const SDCPP = 'stable-diffusion.cpp'
 it.each([
   ['the engine that lists it is installed and running', [engine('sdcpp', SDCPP, 'ready')], {}, '可用', [SDCPP]],
-  [
-    'the engine that lists it is not installed',
-    [engine('sdcpp', SDCPP, 'absent')],
-    {},
-    '未安装',
-    [`未安装：需要「${SDCPP}」引擎`, `安装 ${SDCPP}`],
-  ],
+  ['the engine that lists it is not installed', [engine('sdcpp', SDCPP, 'absent')], {}, '未安装', [`未安装：${SDCPP}`, `安装 ${SDCPP}`]],
   [
     'the engine that lists it is installed and starting',
     [engine('sdcpp', SDCPP, 'starting')],
@@ -882,7 +888,7 @@ it.each([
     'a file no engine here runs, saying which engine it needs',
     model({ state: 'partial', missing: [VAE], runsOn: ['sdcpp'] }),
     engine('sdcpp', SDCPP, 'absent'),
-    `未安装：需要「${SDCPP}」引擎`,
+    `未安装：${SDCPP}`,
   ],
   [
     'a platform’s model the last check of its platform did not reach, saying so',
@@ -965,4 +971,33 @@ it('a model’s recommended settings are named as the app names those parameters
   await shown.click('编辑')
   expect(shown.text()).toMatch(/步数28.*CFG3\.5/)
   expect(shown.text()).not.toContain('steps')
+})
+
+it('while no engine here runs, the engine that lists most of the files brought in is installed for all of them in one action', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined as never)
+  const absent = (id: string, name: string, size: number) =>
+    ({
+      ...engine(id, name, 'absent'),
+      library: { items: [{ kind: 'engine', id: `${id}-build`, name, state: 'available', size }] },
+    }) as unknown as BackendSummary
+  const file = (id: string, backend: string) => ({ id, name: id, backend, tiers: [''], capabilities: ['text-to-image'], file: `/sd/${id}` })
+  const store = new Store(
+    {
+      backend: {
+        models: [file('a', 'diffusers'), file('b', 'diffusers'), file('c', 'sdcpp')],
+        backends: [absent('diffusers', 'Diffusers', 2.1e9), absent('sdcpp', 'stable-diffusion.cpp', 40e6)],
+        runsOn: {},
+      },
+      envs: [],
+      runs: [],
+      document: { nodes: {}, edges: {} },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const page = mount(<EngineForImported store={store} />)
+  await page.click('安装 Diffusers2.1 GB')
+  expect({ said: page.text().startsWith('这 2 个模型可用 Diffusers 运行'), sent: call.mock.calls }).toEqual({
+    said: true,
+    sent: [['download', ['diffusers-build'], 'diffusers']],
+  })
 })

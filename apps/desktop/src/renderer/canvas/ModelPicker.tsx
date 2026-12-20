@@ -226,7 +226,8 @@ const RECENT = 4
  * The model picker: a search field, where Enter takes the first match, then 最近 and 收藏, then every model of `listed`
  * by its group, each group under its name while there are several; with `auto`, 自动 before them, which leaves the
  * model to the backend that runs. `pick` takes a model that can run, or '' for 自动; `onKeys` opens what fixes one
- * that cannot, its plugin's engine or platform. `envs` tell an engine not installed from one not running.
+ * that cannot, its plugin's engine or platform, or with '' 引擎与平台 itself, which a list with none that can run
+ * offers as its one way on. `envs` tell an engine not installed from one not running.
  */
 function ModelPicker({
   doc,
@@ -323,10 +324,20 @@ function ModelPicker({
         </div>
       ))}
       {words && !hits.length && <p className="picker-empty">没有找到「{query.trim()}」</p>}
-      {hidden > 0 && !words && (
-        <button className="link picker-more" onClick={() => setAll(true)}>
-          显示不可用的 {hidden} 个
-        </button>
+      {!words && !auto && shown.length === 0 ? (
+        <p className="picker-empty">
+          还没有能生成的模型
+          <button className="link" onClick={() => onKeys('')}>
+            去引擎与平台
+          </button>
+        </p>
+      ) : (
+        hidden > 0 &&
+        !words && (
+          <button className="link picker-more" onClick={() => setAll(true)}>
+            显示不可用的 {hidden} 个
+          </button>
+        )
       )}
     </div>
   )

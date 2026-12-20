@@ -599,7 +599,7 @@ test.describe('on a phone', () => {
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
       const sheet = page.getByRole('complementary', { name: '参数面板' })
       // The 3D view is on, as it is by default, and the phone shows the settings in the sheet all the same.
-      await expect(sheet.getByRole('button', { name: '采样', exact: true })).toBeVisible()
+      await expect(sheet.getByRole('button', { name: '高级', exact: true })).toBeVisible()
       await page.keyboard.press('Enter')
       await expect(page.locator('.focus-scene.open')).toHaveCount(0)
       await expect(sheet).toBeVisible()

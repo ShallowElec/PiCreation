@@ -5,6 +5,7 @@ import './ui/ui.css'
 import { chineseIssues } from '@picreation/plugin-api/issues'
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { importedReport } from './actions/projects'
 import { Canvas } from './canvas/Canvas'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
@@ -54,6 +55,8 @@ const store = await connect().catch((error: unknown) => {
   createRoot(root).render(<StartFailed reason={error instanceof Error ? error.message : String(error)} />)
   throw error
 })
+// The sample board opens to be looked at: what its pictures lack waits until one of them is run.
+store.set({ quietSample: importedReport()?.sample === true })
 let updating = ''
 // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
 // shell hears the update preferences only when they change, since telling it starts a check.

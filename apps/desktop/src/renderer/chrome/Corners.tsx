@@ -11,7 +11,7 @@
  * (BillingPill.tsx), and a mark on the star while a question waits for an answer in its card (ask/AskCard.tsx), a
  * provider plugin an agent wrote needs repair, or the server last chosen cannot be reached. The agent's line
  * (agent/PromptLine.tsx) grows along the bottom's middle. The first page of a project just imported shows what it lacks
- * (ImportNotice.tsx).
+ * (ImportNotice.tsx); the sample board's, while nothing can run, only once a card of it is run (`quietSample`).
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
@@ -36,7 +36,7 @@ import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
 import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
-import { holds, useProjectSpent, useStore, type Store } from '../store'
+import { holds, quietSample, useProjectSpent, useStore, type Store } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -99,6 +99,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const setAgentOpen = useCallback((open: boolean) => store.set({ agentLine: open }), [store])
   const [imported, setImported] = useState(act.importedReport)
   const closeImported = useCallback(() => setImported(null), [])
+  const quiet = useStore(store, quietSample)
   const runs = useStore(store, (s) => s.runs)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
   const library = useStore(store, (s) => s.library)
@@ -497,7 +498,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
           about the canvas, so a picture looked into, edited, compared or reviewed hides it until the canvas is back.
         */}
-        {!carded && !panel && !away && !library && !open && !edited && !covered && imported && (
+        {!carded && !panel && !away && !library && !open && !edited && !covered && !quiet && imported && (
           <ImportNotice store={store} view={view} report={imported} close={closeImported} />
         )}
       </div>

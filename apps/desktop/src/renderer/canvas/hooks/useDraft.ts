@@ -1,13 +1,24 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { RunState } from '@picreation/kernel/shared/api'
-import { connectBlocker, IMAGE, inputEdges, OUT, PROMPT, promptSource, readImage, type Socket } from '@picreation/kernel/shared/image'
+import {
+  connectBlocker,
+  fitChange,
+  IMAGE,
+  inputEdges,
+  OUT,
+  PROMPT,
+  promptSource,
+  readImage,
+  runnableModels,
+  type Socket,
+} from '@picreation/kernel/shared/image'
 import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mayContinue } from '../../chrome/queue'
 import { covered } from '../../modal'
-import type { Store } from '../../store'
+import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
@@ -59,6 +70,11 @@ interface Drafting {
   compare(ids: string[]): void
   /** Flashes node `id` to say "here", as a text the draft waits on for words. */
   pulse(id: string): void
+  /**
+   * The first-run map is up: the picture made from a draft is selected with the inspector left folded, so the first
+   * picture is seen on the canvas rather than behind a panel that opened by itself.
+   */
+  firstPicture?: boolean
 }
 
 export interface DraftState {
@@ -81,7 +97,10 @@ export interface DraftState {
    * A text gives it its words.
    */
   feedDraft(from: string, role: Socket): void
-  /** Drops the draft, what was typed into it included. */
+  /**
+   * Closes the draft, and with it the start it waits on (`awaitingStart`). What was typed into it, the draft's own words
+   * and not a text's, comes back in the next draft started without words of its own, until one is made.
+   */
   cancelDraft(): void
   /**
    * Leaves the draft by Escape: one with words typed into it stays as a picture not run, as a press away keeps it, so
@@ -91,12 +110,14 @@ export interface DraftState {
   leaveDraft(): Promise<void>
   /**
    * Starts a new picture at `at`, or the nearest place there clear of the cards on the canvas, with `inputs`, from a
-   * fresh recipe unless given one, feeding the picture `feeds` names once made, and selects nothing.
+   * fresh recipe unless given one, feeding the picture `feeds` names once made, and selects nothing. Without words of its
+   * own, it takes those of the draft closed last, else `suggested`.
    */
-  startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe'], feeds?: act.Draft['feeds']): void
+  startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe'], feeds?: act.Draft['feeds'], suggested?: string): void
   /**
-   * Makes the drafted picture. Leaving a draft with words or lines in it keeps it as a picture not run yet; one with
-   * neither goes.
+   * Makes the drafted picture. Leaving a draft with words or lines in it keeps it as a picture not run yet, which then
+   * waits on the start the draft waited on (`awaitingStart`) and runs once something can; one with neither goes, and the
+   * start with it.
    */
   finishDraft(start: boolean, others?: act.ModelPick[]): Promise<void>
   /**
@@ -124,14 +145,21 @@ export interface DraftState {
 }
 
 /** The new picture being written, and pictures made from one recipe with several models until they are compared. */
-export function useDraft({ store, runs, byId, selection, setSelection, elsewhere, compare, pulse }: Drafting): DraftState {
+export function useDraft({ store, runs, byId, selection, setSelection, elsewhere, compare, pulse, firstPicture }: Drafting): DraftState {
   const [draft, setDraftState] = useState<act.Draft | null>(null)
   const draftRef = useRef<act.Draft | null>(null)
+  /** The words of the draft last closed, which the next draft without words of its own starts with. */
+  const kept = useRef('')
   const draftRun = useRef<(() => void) | null>(null)
   const setDraft = useCallback((next: act.Draft | null) => {
     draftRef.current = next
     setDraftState(next)
   }, [])
+  /** Drops the start the new picture waits on, as it goes without becoming a picture, or is made and run. */
+  const dropStart = useCallback(() => {
+    const asked = store.state.awaitingStart
+    if (asked && asked.picture === undefined) store.set({ awaitingStart: null })
+  }, [store])
   const changeDraft = useCallback(
     (update: (d: act.Draft) => act.Draft) => {
       if (draftRef.current) setDraft(update(draftRef.current))
@@ -252,22 +280,42 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         // undo takes away.
         if (!d.inputs.length && !d.feeds) {
           setDraft(null)
+          dropStart()
           return
         }
       }
       setDraft(null)
+      kept.current = ''
+      // Run, it spends the start it waited on; kept as a picture not run, that picture waits on it in its place, shown
+      // on no card while it is being made.
+      const asked = store.state.awaitingStart
+      const carried = !start && asked && asked.picture === undefined ? asked : null
+      if (carried) store.set({ awaitingStart: { ...carried, picture: '' } })
+      else if (start) dropStart()
       const several = start && others.length > 0
       const mark = moves.current
       const id = await act.createPicture(store, d, start && !several)
+      const now = store.state.awaitingStart
+      if (carried && now?.ask === carried.ask) store.set({ awaitingStart: id ? { ...now, picture: id } : null })
+      if (firstPicture && id) store.set({ inspectorFolded: true })
       if (id && several) await withModels(id, others, mark)
       else if (id) selectUnmoved(mark, [id])
     },
-    [store, setDraft, withModels, selectUnmoved, pulse],
+    [store, setDraft, dropStart, withModels, selectUnmoved, pulse, firstPicture],
   )
   const startDraft = useCallback(
-    (at: Point, inputs: act.Draft['inputs'] = [], recipe: act.Draft['recipe'] = act.newRecipe(store), feeds?: act.Draft['feeds']) => {
+    (
+      at: Point,
+      inputs: act.Draft['inputs'] = [],
+      recipe: act.Draft['recipe'] = act.newRecipe(store),
+      feeds?: act.Draft['feeds'],
+      suggested = '',
+    ) => {
       select(NOTHING)
-      setDraft({ at: clearSpot(at, draftSize(recipe), act.allRects(store)), recipe, inputs, ...(feeds && { feeds }) })
+      const words = !recipe.prompt && !inputs.some((i) => i.role === PROMPT) ? kept.current || suggested : ''
+      kept.current = ''
+      const own = words ? { ...recipe, prompt: words } : recipe
+      setDraft({ at: clearSpot(at, draftSize(own), act.allRects(store)), recipe: own, inputs, ...(feeds && { feeds }) })
     },
     [store, setDraft, select],
   )
@@ -290,6 +338,31 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     } else if (now.wait !== awaiting) setAwaiting(now.wait)
   }, [awaiting, selection, runs, byId, elsewhere, draft, compare])
 
+  // The start a new picture waited on, carried to the picture a press away made of it, runs that picture once something
+  // can run: once, as the person asked, as its run button would (`runPicture`), so what still keeps it from running opens
+  // where that is fixed. Its model, given while nothing could run, becomes the one a new picture starts on, as the new
+  // picture's would have (DraftCard), a step undo takes back; one a ref names stays, for its card to say what it lacks.
+  // A picture gone meanwhile, as with another project open since, or one that has run is left as it is.
+  const waiting = useStore(store, (s) => s.awaitingStart?.picture || null)
+  const ready = useStore(store, (s) => runnableModels(s.backend).length > 0)
+  useEffect(() => {
+    if (!waiting || !ready) return
+    store.set({ awaitingStart: null })
+    void (async () => {
+      // A picture made a moment ago may not have reached the page's copy yet.
+      await store.caughtUp()
+      const p = readImage(store.state.doc.nodes[waiting])
+      if (!p?.recipe || p.results.length > 0 || store.state.runs.has(waiting)) return
+      const { backend } = store.state
+      if (!p.recipe.refs.some((r) => r.kind === 'model') && !runnableModels(backend).some((m) => m.id === p.recipe?.model)) {
+        const { model, tier } = act.newRecipe(store)
+        await act.setRecipes(store, [{ id: waiting, recipe: fitChange(p.recipe, { model, tier }, backend) }])
+        await store.caughtUp()
+      }
+      runPicture(waiting)
+    })()
+  })
+
   return {
     draft,
     draftRef,
@@ -298,13 +371,22 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     ghost: draft ? draftRect(draft) : null,
     changeDraft,
     feedDraft,
-    cancelDraft: () => setDraft(null),
+    cancelDraft: () => {
+      const d = draftRef.current
+      if (d && !d.inputs.some((i) => i.role === PROMPT) && d.recipe.prompt.trim()) kept.current = d.recipe.prompt
+      setDraft(null)
+      dropStart()
+    },
     leaveDraft: async () => {
       // Sends what is still being typed into the draft, which is what decides whether it stays.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       const d = draftRef.current
       const typed = !!d?.recipe.prompt.trim() && !d.inputs.some((i) => i.role === PROMPT)
-      if (!typed) return setDraft(null)
+      if (!typed) {
+        setDraft(null)
+        dropStart()
+        return
+      }
       await finishDraft(false)
       select(NOTHING)
     },

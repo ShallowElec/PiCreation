@@ -870,6 +870,10 @@ a.link {
   padding: 4px 10px 6px;
 }
 
+.picker-empty .link {
+  margin-left: 8px;
+}
+
 .picker-more {
   align-self: flex-start;
   margin: 6px 10px 2px;
@@ -4014,8 +4018,30 @@ input.number {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 8px 14px;
   margin-top: auto;
+}
+
+/* What the engine is for and when to pick it, as its plugin says (`description`). */
+.engine-about {
+  margin: 0;
+  color: var(--sr-t3);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* A card's action: its icon with its name, as an icon alone leaves it to be guessed. */
+.engine-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.engine-action svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
 }
 
 .engine-update {
@@ -7131,9 +7157,9 @@ p.offline button {
   transform: translate(-50%, -160vh) scale(0.2);
 }
 
-/* The share card the settings search opens on a canvas still empty comes up where the map stands: the map steps aside
-   while it shows, and comes back as it closes, as it was. */
-body:has(.deliver-card) .first-run {
+/* The share card the settings search opens on a canvas still empty, and the canvas's add panel, come up where the map
+   stands: the map steps aside while one shows, and comes back as it closes, as it was, so the two never stack. */
+body:has(.deliver-card, .add-panel) .first-run {
   visibility: hidden;
 }
 
@@ -7423,6 +7449,92 @@ button.first-run-plan {
 .first-run-row:has(.first-run-key input:focus-visible) {
   outline: 1.5px solid var(--sr-star);
   outline-offset: 2px;
+}
+
+/* A platform's steps to its key (PlatformRow), each on the page it names, in the order they are taken. */
+.first-run-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 22px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--sr-t2);
+}
+
+/* An engine's address on the map (ConnectEngine): its field in a box of its own, which takes the focus ring, then the
+   answer under it. */
+.first-run-connect {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.first-run-connect .first-run-key {
+  align-self: stretch;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--sr-chip);
+}
+
+.first-run-connect .first-run-key:has(input:focus-visible) {
+  outline: 1.5px solid var(--sr-star);
+  outline-offset: 2px;
+}
+
+/* The one action that installs the engine most of the files brought in run on (EngineForImported): why, then 安装
+   with what it downloads, a step quieter. */
+.engine-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--sr-t2);
+}
+
+.first-run-path .engine-offer {
+  justify-content: center;
+  margin: 0;
+}
+
+.engine-offer .pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.engine-offer .ui-mono {
+  opacity: 0.7;
+  font-size: 12px;
+}
+
+/* The ways to start in a run button's menu (firstRun/start.tsx): the map's cards, closer, without their stars. */
+.menu.start-menu {
+  width: min(620px, calc(100vw - 28px));
+  padding: 10px;
+}
+
+.start-menu .first-run-paths {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.start-menu .first-run-path {
+  gap: 10px;
+  padding: 16px 14px;
+}
+
+.start-menu .first-run-star {
+  display: none;
+}
+
+.start-menu .first-run-path h3 {
+  font-size: 16px;
 }
 
 .first-run-chips,

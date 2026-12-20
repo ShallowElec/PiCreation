@@ -7,6 +7,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
 import { useState } from 'react'
 import type { BackendInfo, BackendModel, Contribution, RunState } from '@picreation/kernel/shared/api'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import {
   canMake,
@@ -953,7 +954,7 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
  * or 未标价 when it is neither priced nor free, as at a platform that names no price, each a label over its value. The
  * time has no bar: no length of run is full, so a bar would have no scale to read it by.
  */
-export function Estimate({ estimate, free }: { estimate: Estimated | null; free: boolean }) {
+export function Estimate({ estimate, free, rate = null }: { estimate: Estimated | null; free: boolean; rate?: Cost | null }) {
   if (!estimate) return null
   const { seconds, costs } = estimate
   return (
@@ -968,10 +969,28 @@ export function Estimate({ estimate, free }: { estimate: Estimated | null; free:
           {costs.map(money).join(' + ')}
         </Stat>
       ) : (
-        <Stat label="预计花费">{free ? '免费' : '未标价'}</Stat>
+        // A run charged by the hour has its rate told, without a time to weigh it by.
+        !rate && <Stat label="预计花费">{free ? '免费' : '未标价'}</Stat>
+      )}
+      {rate && (
+        <Stat label="显卡费率" mono>
+          {money(rate)}/显卡小时
+        </Stat>
       )}
     </span>
   )
+}
+
+/**
+ * What the owner of the server a member uses charges for an hour of its GPU, while one of `models` runs on the server's
+ * engines, as a member's estimate shows it beside what a run costs: null for anyone else, for a run elsewhere, as on
+ * the member's own platforms, and while the server is free.
+ */
+export function useServerRate(store: Store, models: readonly string[]): Cost | null {
+  const rate = useStore(store, (s) => (s.server?.role === 'member' ? (s.serverState?.rate ?? null) : null))
+  const info = useStore(store, (s) => s.backend)
+  const there = models.some((model) => info.backends.find((b) => b.id === placeOf(info, model))?.machine === SERVER_MACHINE)
+  return there ? rate : null
 }
 
 /**

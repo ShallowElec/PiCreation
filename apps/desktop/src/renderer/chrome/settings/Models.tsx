@@ -31,7 +31,16 @@ import {
   type ModelsPage,
   sourceOf,
 } from '@picreation/kernel/shared/models'
-import { keyAction, localStart, modelStanding, unreached, type ModelStanding, type Standing } from '@picreation/kernel/shared/standing'
+import {
+  engineState,
+  keyAction,
+  localStart,
+  modelStanding,
+  recommends,
+  unreached,
+  type ModelStanding,
+  type Standing,
+} from '@picreation/kernel/shared/standing'
 import type { LibraryItem, ModelCard, ModelKind, Price } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { within } from '../../actions/library'
@@ -50,6 +59,7 @@ import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, 
 import { Meter } from '../../ui/meters'
 import { LibraryRow } from './libraryRow'
 import { ASKED, useAsked } from './SiteFinder'
+import { engineInstall } from './Engine'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Group, Row } from './primitives'
@@ -908,6 +918,7 @@ function ModelsTab({ store }: { store: Store }) {
             </p>
           )}
           {empty && <EmptyLibrary store={store} onOffered={() => toTop(offeredRef.current)} />}
+          {manages && !empty && <EngineForImported store={store} />}
           {page && total === 0 && filtered && (
             <p className="models-note">
               没有符合条件的模型。
@@ -1065,6 +1076,35 @@ function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void })
         </ul>
       )}
     </Empty>
+  )
+}
+
+/**
+ * While no engine here runs anything, the engine not installed that lists the most of the model files brought in: one
+ * action installs it for all of them, with what it downloads. Of engines that list as many, the one recommended for
+ * this machine comes first. None while an engine here runs, or none lists a file.
+ */
+export function EngineForImported({ store }: { store: Store }) {
+  const info = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
+  if (info.backends.some((b) => !b.cloud && b.ready)) return null
+  const offers = info.backends.flatMap((b) => {
+    const own = envs.filter((e) => e.plugin === b.plugin)
+    const fetch = !b.cloud && b.machine === undefined && engineState(b, own) === 'absent' ? engineInstall(b, own) : null
+    const count = info.models.filter((m) => m.backend === b.id && m.file !== undefined).length
+    return fetch && count > 0 ? [{ b, fetch, count, first: recommends(b, own) }] : []
+  })
+  const [best] = offers.sort((x, y) => y.count - x.count || Number(y.first) - Number(x.first))
+  if (!best) return null
+  const name = best.b.ownName ?? best.b.name
+  return (
+    <p className="engine-offer">
+      这 {best.count} 个模型可用 {name} 运行
+      <button className="pill" onClick={best.fetch.install}>
+        <span>安装 {name}</span>
+        {best.fetch.bytes > 0 && <span className="ui-mono">{bytes(best.fetch.bytes)}</span>}
+      </button>
+    </p>
   )
 }
 

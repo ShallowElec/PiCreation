@@ -1227,7 +1227,7 @@ export function activate(context: PluginContext): void {
   )
   context.backends.register(backend)
   context.importers.register('comfyui-workflow', { read: (file, mime) => backend.importWorkflow(file, mime) })
-  context.credentials.onChange(() => void backend.refresh())
+  context.credentials.onChange(() => backend.refresh())
   context.settings.onChange(() => void backend.refresh())
   // A template's model file that landed in the library is no longer lacking.
   context.models.onChange(() => void backend.refresh())

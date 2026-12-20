@@ -79,6 +79,8 @@ export interface CredentialInfo {
   optional?: boolean
   /** The provider's page where a person gets the key. */
   getKeyUrl?: string
+  /** How a person with no account gets the key, step by step, each on the page `url` names. */
+  steps?: { text: string; url?: string }[]
   saved: boolean
   /** A saved `text` or `choice`. */
   value?: string
@@ -323,6 +325,8 @@ export interface Preferences {
   modelsTab: string
   /** What the canvas's add panel added last, newest first, by its rows' keys; its 最近 lists them. */
   recentAdds: string[]
+  /** The inspector's 高级 section is open, as the person last left it: the sampler's settings and the VAE. */
+  advanced: boolean
 }
 
 export interface AgentPreferences {
@@ -599,6 +603,11 @@ export interface ImportReport {
   plugins: { id: string; version: string; installed: boolean }[]
   /** On a server, the address of the project's page, which the page goes to. */
   navigate?: string
+  /**
+   * The sample board the app came with, which opens to be looked at: what its pictures lack is told on a card once the
+   * person runs it, not as the project opens.
+   */
+  sample?: true
 }
 
 /** An app version run on this machine, the project format it wrote, and when it last started, in ms since the epoch. */
@@ -695,6 +704,8 @@ export interface Session {
 export interface ServerInfo {
   online: boolean
   view: ServerView | null
+  /** What its owner charges the people using it for an hour of its GPU (`ServerState.rate`); null while it is free. */
+  rate?: Cost | null
   /** The server shuts its machine down at `at`, ms since the epoch: it reached the cost cap its owner set. */
   closing?: { at: number; reason: 'cap' }
 }

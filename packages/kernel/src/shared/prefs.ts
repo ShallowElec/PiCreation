@@ -39,6 +39,7 @@ export const preferencesSchema = z.object({
   // Any section id: one a later version no longer has opens the place's first.
   modelsTab: z.string().min(1),
   recentAdds: z.array(z.string().min(1)),
+  advanced: z.boolean(),
 })
 
 /**
@@ -82,6 +83,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     modelsSort: 'name',
     modelsTab: 'models',
     recentAdds: [],
+    advanced: false,
   }
 }
 

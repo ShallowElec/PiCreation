@@ -450,7 +450,7 @@ describe('the sample board', () => {
     const requests = await RequestFolders.create()
     try {
       const report = await app.openSampleBoard()
-      expect(report.models).toEqual([expect.objectContaining({ name: 'stabilityai/stable-diffusion-xl-base-1.0', sha256, present: false })])
+      expect(report.models).toEqual([expect.objectContaining({ name: 'SDXL 1.0', sha256, present: false })])
       // What the download leaves: the file in the library under the hash the queue checked, and diffusers offering it by its path.
       const file = '/models/sd_xl_base_1.0.safetensors'
       const library: ModelEntry[] = [

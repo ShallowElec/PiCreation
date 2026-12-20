@@ -160,7 +160,7 @@ export function firstRunRoutes(
         clients.whenLeft(ctx.client, () => {
           if (!clients.present()) void gateway.ask('removeEmpty', { account, dir: left }).catch(failed)
         })
-      return report
+      return { ...report, sample: true }
     },
   }
 }

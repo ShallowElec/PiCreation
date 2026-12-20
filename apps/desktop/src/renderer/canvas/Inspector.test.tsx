@@ -153,6 +153,22 @@ const offered = {
   runsOn: {},
 } as unknown as BackendInfo
 
+it.each([
+  ['shows its owner’s GPU rate for a run on the server’s engine', 'server', true],
+  ['shows none for a run on a platform of the member’s own', undefined, false],
+])('a member’s estimate %s', async (_, machine, shown) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
+  const info = {
+    models: [{ id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image'], backend: 'w' }],
+    backends: [{ id: 'w', name: '引擎', ready: true, ...(machine ? { machine } : { cloud: true }) }],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const { page, store } = selectedCard(info)
+  store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, rate: { amount: 2, currency: 'CNY' } } })
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.text().includes('¥2.00/显卡小时')).toBe(shown)
+})
+
 it('the foot says what a run takes while the run button is on the card', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
   const { page } = selectedCard(offered)
@@ -379,11 +395,29 @@ it('a section folded for one picture stays folded for the next one selected', as
   const store = storeWith([picture('a'), picture('b')])
   const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
   await page.settle()
-  const before = page.text().includes('采样器')
-  await page.click('采样')
+  const before = page.text().includes('反向提示词')
+  await page.click('提示词')
   page.show(inspector(store, { kind: 'picture', id: 'b' }))
   await page.settle()
-  expect([before, page.text().includes('采样器')]).toEqual([true, false])
+  expect([before, page.text().includes('反向提示词')]).toEqual([true, false])
+})
+
+it('高级, with the sampler’s settings and the VAE, starts folded, and opening it is kept in the person’s preferences', async () => {
+  const saved = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
+  const info = {
+    ...three,
+    backends: [{ id: 'a', name: '本机', ready: true, offers: { ...offers, vaes: [{ id: 'v', name: 'vae' }], samplers: ['euler'] } }],
+  }
+  const store = storeWith([picture('n1')], [], info as unknown as BackendInfo)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const before = { sampler: page.text().includes('采样器'), vae: page.text().includes('VAE') }
+  await page.click('高级')
+  expect({ before, after: page.text().includes('采样器'), kept: saved.mock.calls.at(-1)?.[0].advanced }).toEqual({
+    before: { sampler: false, vae: false },
+    after: true,
+    kept: true,
+  })
 })
 
 it('⋯ on the one picture selected lists what plugins put in node.bar, and runs the one picked', async () => {
@@ -800,8 +834,15 @@ it.each<[string, BackendInfo, string, (store: Store) => unknown, unknown]>([
     ['n1', []],
   ],
   [
-    '需密钥 opens the platform’s settings',
-    { ...offered, backends: [{ id: 'a', name: '云端', ready: true, missing: 'API 密钥', plugin: 'cloud' }] } as unknown as BackendInfo,
+    '需密钥, while another model can run, opens the platform’s settings',
+    {
+      models: [...offered.models, { id: 'n', name: 'Flux', tiers: [''], capabilities: ['text-to-image'], backend: 'b' }],
+      backends: [
+        { id: 'a', name: '云端', ready: true, missing: 'API 密钥', plugin: 'cloud' },
+        { id: 'b', name: '本机', ready: true },
+      ],
+      runsOn: {},
+    } as unknown as BackendInfo,
     '需密钥',
     (s) => s.state.place,
     { place: 'engines', section: 'engine', plugin: 'cloud' },
@@ -1303,7 +1344,7 @@ it('a model field’s value out of its range says so in the field’s words and 
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const { page } = flowed({ model: 'flow', plugins: { 'acme.flow': { duration: 20 } } })
   await page.settle()
-  expect([page.text().includes('「时长」不能大于 10'), page.said().includes('不支持')]).toEqual([true, true])
+  expect([page.text().includes('「时长」不能大于 10'), page.said().includes('重新生成不支持')]).toEqual([true, true])
 })
 
 it('a value set for another model’s field of the same id is unset for this model, so neither checked nor blocking', async () => {
@@ -1314,12 +1355,14 @@ it('a value set for another model’s field of the same id is unset for this mod
     modelFields: { 'acme.flow': { duration: { model: 'm', title: '时长' } } },
   })
   await page.settle()
-  expect([page.text().includes('不能大于'), page.said().includes('不支持')]).toEqual([false, false])
+  expect([page.text().includes('不能大于'), page.said().includes('重新生成不支持')]).toEqual([false, false])
 })
 
-it('采样 shows the recipe’s sampler and scheduler for a model no backend here offers, as one not installed', async () => {
+it('高级 shows the recipe’s sampler and scheduler for a model no backend here offers, as one not installed', async () => {
   const recipe = made({ model: 'sdxl', sampler: 'dpmpp_2m', scheduler: 'karras' })
-  const page = mount(inspector(storeWith([picture('n1', recipe)], [], offered), { kind: 'picture', id: 'n1' }))
+  const store = storeWith([picture('n1', recipe)], [], offered)
+  store.set({ preferences: { ...store.state.preferences, advanced: true } })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   expect(['dpmpp_2m', 'karras'].filter((value) => page.said().includes(value))).toEqual(['dpmpp_2m', 'karras'])
 })
@@ -1436,7 +1479,10 @@ it.each([
   ],
 ])('the inspector shows the settings a model takes, and 种子 always: %s', async (_, given, taken) => {
   const info = { ...three, backends: [{ id: 'a', name: '本机', ready: true, offers: given }] } as unknown as BackendInfo
-  const page = mount(inspector(storeWith([picture('n1')], [], info), { kind: 'picture', id: 'n1' }))
+  const store = storeWith([picture('n1')], [], info)
+  // 高级, which holds them, opened as the person left it.
+  store.set({ preferences: { ...store.state.preferences, advanced: true } })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   const text = page.text()
   expect({ sampler: text.includes('采样器'), vae: text.includes('VAE'), seed: text.includes('种子') }).toEqual({
@@ -1612,13 +1658,13 @@ it('the sections folded and unfolded stay so after a restart, as the device keep
   keepFolds(before, storage)
   const page = mount(inspector(before, { kind: 'picture', id: 'n1' }))
   await page.settle()
-  await page.click('采样')
+  await page.click('输出')
   await page.click('对比与网格')
   const after = storeWith([picture('n1')])
   keepFolds(after, storage)
   page.show(inspector(after, { kind: 'picture', id: 'n1' }))
   await page.settle()
-  expect({ sampling: page.text().includes('采样器'), grid: page.said().includes('参数网格') }).toEqual({ sampling: false, grid: true })
+  expect({ output: page.text().includes('比例'), grid: page.said().includes('参数网格') }).toEqual({ output: false, grid: true })
 })
 
 it.each([

@@ -144,7 +144,7 @@ const SAMPLING = 0.95
 export function progressOf(event: ServerEvent): Progress {
   const { phase, step, steps, preview } = event
   const fraction = typeof step === 'number' && typeof steps === 'number' && steps > 0 ? (SAMPLING * step) / steps : undefined
-  const name = phase === 'load' ? '加载模型' : phase === 'decode' ? '解码' : phase === 'encode' ? '编码视频' : '采样'
+  const name = phase === 'load' ? '加载模型' : phase === 'decode' ? '解码' : phase === 'encode' ? '编码视频' : '生成中'
   return { phase: name, ...(fraction !== undefined ? { fraction } : {}), ...(preview === true ? { preview: true } : {}) }
 }
 

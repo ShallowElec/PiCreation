@@ -59,7 +59,7 @@ export function engineParams(r: GenerateRequest, source: ModelSource, edit: stri
  */
 const previewEvery = (r: GenerateRequest) => Math.max(1, Math.ceil(r.steps / (r.width * r.height > 1024 * 1024 ? 6 : 12)))
 
-const phases: Record<string, string> = { text_encoder: '编码提示词', dit_load: '加载模型', denoise: '采样', decode: '解码' }
+const phases: Record<string, string> = { text_encoder: '编码提示词', dit_load: '加载模型', denoise: '生成中', decode: '解码' }
 export const phaseName = (phase: unknown): string | undefined => (typeof phase === 'string' ? (phases[phase] ?? phase) : undefined)
 
 /** An engine error in words for the user; the engine's message stays for the details. */

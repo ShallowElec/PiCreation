@@ -71,8 +71,11 @@ export interface PluginContext extends PluginServices {
    */
   readonly credentials: {
     get(key: string): string | undefined
-    /** Calls `listener` after the user saves or removes any of them; returns how to stop. */
-    onChange(listener: () => void): () => void
+    /**
+     * Calls `listener` after the user saves or removes any of them; returns how to stop. The save is answered once what
+     * `listener` returns has settled, so one that checks a new address, such as an engine's, returns that check.
+     */
+    onChange(listener: () => void | Promise<void>): () => void
   }
   readonly backends: {
     /** Offers a backend the manifest declares. */

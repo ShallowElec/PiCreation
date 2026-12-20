@@ -162,7 +162,7 @@ describe('what the server says, in the app’s terms', () => {
     [{ phase: 'load' }, { phase: '加载模型' }],
     [
       { phase: 'sample', step: 10, steps: 20 },
-      { phase: '采样', fraction: 0.475 },
+      { phase: '生成中', fraction: 0.475 },
     ],
     [
       { phase: 'decode', step: 20, steps: 20 },
@@ -170,7 +170,7 @@ describe('what the server says, in the app’s terms', () => {
     ],
     [
       { phase: 'sample', step: 4, steps: 8, preview: true },
-      { phase: '采样', fraction: 0.475, preview: true },
+      { phase: '生成中', fraction: 0.475, preview: true },
     ],
     [{ phase: 'encode' }, { phase: '编码视频' }],
   ])('reports %o as %o, short of done until the picture is written', (event, progress) => {

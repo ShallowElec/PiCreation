@@ -278,7 +278,7 @@ export class WebUiBackend implements Backend {
 export function activate(context: PluginContext): void {
   const backend = new WebUiBackend(context.credentials, { log: (message, level) => context.log(message, level) })
   context.backends.register(backend)
-  context.credentials.onChange(() => void backend.refresh())
+  context.credentials.onChange(() => backend.refresh())
   void backend.refresh()
   setInterval(() => void backend.refresh(), REFRESH_MS).unref()
 }

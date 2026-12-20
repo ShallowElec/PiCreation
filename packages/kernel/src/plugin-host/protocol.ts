@@ -1,7 +1,8 @@
 /**
  * Messages between the kernel and a plugin's process. They are generic, so a new call needs no new message: the kernel
  * calls a method of a target the plugin registered (`invoke`), the plugin calls a method of the kernel's facade (`api`,
- * see pluginApi.ts), and the kernel pushes what it keeps for plugins as `event` topics.
+ * see pluginApi.ts), and the kernel pushes what it keeps for plugins as `event` topics. The plugin's credentials, which
+ * a save waits on, go as `set` of the process's own target `credentials`, answered once the plugin has taken them up.
  */
 import type { Credentials, DownloadInfo, LogLevel, ModelEntry, ProcessState } from '@picreation/plugin-api'
 
@@ -48,14 +49,12 @@ export interface SharedState {
 }
 
 /**
- * The `event` topics: the shared state after every change, the plugin's settings and credentials when the user changes
- * them, what its programs (`context.process`) write and where they stand, how far its downloads (`context.net`) got,
- * by the handle the process gave each, and which of its Python environments (`context.python`) changed.
+ * The `event` topics: the shared state after every change, the plugin's settings when the user changes them, what its
+ * programs (`context.process`) write and where they stand, how far its downloads (`context.net`) got, by the handle
+ * the process gave each, and which of its Python environments (`context.python`) changed.
  */
 export interface Topics extends SharedState {
   settings: Record<string, unknown>
-  /** All of the plugin's credentials, after the user saved or removed one. */
-  credentials: Credentials
   'process.line': { handle: string; stream: 'stdout' | 'stderr'; line: string }
   /** `ended` says why, when the program just ended. */
   'process.state': { handle: string; state: ProcessState; ended?: string }

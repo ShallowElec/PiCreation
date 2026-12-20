@@ -673,7 +673,7 @@ export class Machine {
 
   /** The server's worker as its people see it, for a machine that is one (`kernelClient`). */
   serverInfo(): ServerInfo {
-    return { online: this.#connectedNow(), view: this.#view }
+    return { online: this.#connectedNow(), view: this.#view, rate: this.#serverRate }
   }
 
   #connectedNow(): boolean {

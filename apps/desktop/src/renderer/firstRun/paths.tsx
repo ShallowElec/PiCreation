@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { BackendInfo, BackendSummary, CredentialInfo, PluginInfo } from '@picreation/kernel/shared/api'
-import type { LibraryItem } from '@picreation/plugin-api'
+import type { LibraryItem, Price } from '@picreation/plugin-api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { money } from '@picreation/kernel/shared/image'
 import type { LocalStart } from '@picreation/kernel/shared/standing'
@@ -12,20 +12,50 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { useOwnStart } from '../chrome/settings/Components'
 import { GetKey, PLATFORM_LOOK, platformState, useSteadyOrder } from '../chrome/settings/Engine'
-import { OFFERED } from '../chrome/settings/Models'
+import { EngineForImported, OFFERED } from '../chrome/settings/Models'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
 import { Close, IconButton, Key, Trash } from '../icons'
 import { pasteText } from '../labels'
 import { placeAt } from '../places/places'
-import { useStore, type Store } from '../store'
+import { useStore, type AwaitedStart, type Store } from '../store'
 import { SecretInput } from '../ui/inputs'
-import { BLOCKED, Chip, CountBadge, Stat, Status, type Tone } from '../ui/labels'
+import { BLOCKED, blockedTip, Chip, CountBadge, Stat, Status, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { licenceLink } from './licence'
 import { runnableBy } from './stage'
 
 /** The first run's facts about this machine: undefined while they are being looked up, or why they could not be. */
 export type Lookup = FirstRunInfo | Error | undefined
+
+/** A start asked for: the kernel's call, which fails when nothing was queued, and what of the start a card follows. */
+export type StartAsk = Pick<AwaitedStart, 'plan' | 'env'> & { call: Promise<unknown> }
+
+/**
+ * The first run's facts about this machine, asked for once; `recheck` reads the space left on the models' disk again,
+ * and `setLookup` keeps what the page itself changes of them.
+ */
+export function useLookup() {
+  const [lookup, setLookup] = useState<Lookup>()
+  useEffect(() => {
+    let live = true
+    api.firstRun().then(
+      (info) => live && setLookup(info),
+      (error: unknown) => live && setLookup(error instanceof Error ? error : new Error(String(error))),
+    )
+    return () => {
+      live = false
+    }
+  }, [])
+  const recheck = () =>
+    void api
+      .libraryDisk()
+      .then(
+        ({ free, total }) =>
+          setLookup((l) => (l && !(l instanceof Error) ? { ...l, disk: { ...l.disk, freeBytes: free, totalBytes: total } } : l)),
+        act.failed,
+      )
+  return { lookup, setLookup, recheck }
+}
 
 /** How many platforms show before 「更多平台」. */
 const FIRST_PLATFORMS = 3
@@ -61,6 +91,23 @@ function Path({
       {children}
     </section>
   )
+}
+
+/**
+ * What one picture costs on platform `b` as a new picture starts there: of its models that make one from words, the
+ * cheapest at the tier a new picture takes (高 where offered, else the first, as `defaultRecipe` picks), a price by the
+ * megapixel counted once, as a picture of 1024 × 1024, a new picture's size, is one. Undefined while none says.
+ */
+function picturePrice(info: BackendInfo, b: BackendSummary): { price: Price; several: boolean } | undefined {
+  const prices = info.models.flatMap((m) => {
+    if (m.backend !== b.id || !m.capabilities.includes('text-to-image')) return []
+    const at = m.prices?.find((p) => p.tier === 'high') ?? m.prices?.[0]
+    return at && (at.per === 'run' || at.per === 'megapixel') ? [at] : []
+  })
+  const [first, ...rest] = prices
+  if (!first) return undefined
+  const price = rest.reduce((low, p) => (p.amount < low.amount ? p : low), first)
+  return { price, several: rest.some((p) => p.amount !== first.amount) }
 }
 
 /** The platform backends that make pictures; one whose models are not listed yet may, and is kept. */
@@ -142,7 +189,8 @@ function KeyField({
 /**
  * A platform: its key field while it has none, the platform refused it or the person replaces it, what the platform
  * said of the key, as the 引擎与平台 place says it, and the ways to replace or clear a saved key, clearing once it is
- * confirmed. A key the platform could not be asked about counts, as nothing says it is wrong; one whose check never
+ * confirmed. What a picture costs there (`price`) shows whatever the key's state; while the row asks for a key, 查看步骤
+ * unfolds how a person with no account gets one, as its plugin's manifest writes the steps. A key the platform could not be asked about counts, as nothing says it is wrong; one whose check never
  * reached it can be asked again. 取消 or Escape closes the field and drops what was typed, and the keys go back to
  * 更换密钥, so the row still hears Escape; a field that opened by itself for a refused key offers 取消 once something is
  * typed in it.
@@ -152,8 +200,9 @@ function KeyField({
  * The line is there however the key stands, so a reason that comes or goes moves nothing: the map stands in the middle
  * of the window, and a line more would shift all of it.
  */
-function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) {
+function PlatformRow({ b, plugin, price }: { b: BackendSummary; plugin?: PluginInfo; price?: string | undefined }) {
   const [checking, setChecking] = useState(false)
+  const [guided, setGuided] = useState(false)
   // Whether the person opened the key field or closed it; until either, it is open where no key works.
   const [shown, setShown] = useState<boolean>()
   const [clearing, setClearing] = useState(false)
@@ -205,6 +254,7 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
     } else toggle.current?.focus()
   }
   const reason = b.key && 'reason' in b.key ? b.key.reason : undefined
+  const steps = credential?.steps
   // A refused key's state, 密钥无效, says it already, so why is on its hover and the line says where to get another,
   // with 获取密钥;
   // while a key is typed in again, the line says that too rather than what was wrong with the last.
@@ -291,7 +341,19 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
         </span>
       </span>
       <p className="first-run-note first-run-reason">
-        {said ? reason : open && credential?.description}
+        {price && (
+          <>
+            <Stat label="每张" mono>
+              {price}
+            </Stat>{' '}
+          </>
+        )}
+        {said ? reason : open && !steps && credential?.description}
+        {open && steps && !said && (
+          <button className="link" aria-expanded={guided} onClick={() => setGuided(!guided)}>
+            查看步骤
+          </button>
+        )}
         {/* Off the row, which it would take the name's room on, and beside the sentence on where a key comes from. */}
         {selfOpened && credential?.getKeyUrl && (
           <>
@@ -300,6 +362,21 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
           </>
         )}
       </p>
+      {open && steps && guided && (
+        <ol className="first-run-steps" aria-label={`获取${b.name}的${credential?.title ?? '密钥'}`}>
+          {steps.map((step) => (
+            <li key={step.text}>
+              {step.url ? (
+                <a className="link" href={step.url} target="_blank" rel="noreferrer">
+                  {step.text}
+                </a>
+              ) : (
+                step.text
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
     </li>
   )
 }
@@ -326,9 +403,17 @@ export function CloudPath({ store, recommended }: { store: Store; recommended: b
         </p>
       ) : (
         <ul className="first-run-rows">
-          {shown.map((b) => (
-            <PlatformRow key={b.id} b={b} plugin={plugins.find((p) => p.id === b.plugin)} />
-          ))}
+          {shown.map((b) => {
+            const cost = picturePrice(info, b)
+            return (
+              <PlatformRow
+                key={b.id}
+                b={b}
+                plugin={plugins.find((p) => p.id === b.plugin)}
+                price={cost && `${money(cost.price)}${cost.several ? ' 起' : ''}`}
+              />
+            )
+          })}
         </ul>
       )}
       {!more && platforms.length > FIRST_PLATFORMS && (
@@ -420,6 +505,29 @@ const noRoom = (size: number | null | undefined, free: number | undefined): stri
 const GiB = 2 ** 30
 
 /**
+ * About how long the machine takes for one picture with the start it is offered: the seconds the start's backend
+ * declares for its model where it does, else a class by the GPU's memory, or a processor's where there is no NVIDIA
+ * GPU; with what it was told from, for its tip. It is an estimate, which its label 预计 says.
+ */
+function perPicture(info: BackendInfo, backend: string, model: string | undefined, gpu: FirstRunInfo['gpu'], machine: string) {
+  const declared = info.models.find((m) => m.backend === backend && m.name === model)?.seconds
+  const seconds = declared ?? (!gpu ? 180 : gpu.vramBytes >= 12 * GiB ? 15 : gpu.vramBytes >= 8 * GiB ? 30 : 60)
+  return {
+    text: seconds < 60 ? `约 ${Math.max(1, Math.round(seconds))} 秒一张` : `约 ${Math.round(seconds / 60)} 分钟一张`,
+    tip: declared !== undefined ? '按引擎给出的时间估算' : `按${machine}的${gpu ? '显卡' : '处理器'}估算`,
+  }
+}
+
+/** A start's estimate of the time for one picture (`perPicture`), with what it was told from on hover. */
+const PerPicture = ({ estimate }: { estimate: { text: string; tip: string } }) => (
+  <Stat label="预计">
+    <span data-tip={estimate.tip} aria-description={estimate.tip}>
+      {estimate.text}
+    </span>
+  </Stat>
+)
+
+/**
  * The machine the local ways run on, as the map names it: this computer, or the server a window is connected to. A
  * server's lines do not promise 之后不用联网, as the person reaches it over the network.
  */
@@ -431,6 +539,8 @@ const MACHINE = {
     line: '下载引擎和模型，在这台电脑上运行，之后不用联网。',
     gpuLine: '下载引擎和一个适合这块显卡的模型，之后不用联网。',
     found: '在这台电脑上找到了这些，原地使用，不复制文件。',
+    own: '原地使用已有的模型文件夹或引擎，不复制文件。',
+    self: '这台电脑',
   },
   server: {
     name: '在服务器上运行',
@@ -439,6 +549,8 @@ const MACHINE = {
     line: '下载引擎和模型，在服务器上运行。',
     gpuLine: '下载引擎和一个适合服务器显卡的模型。',
     found: '在服务器上找到了这些，原地使用，不复制文件。',
+    own: '原地使用服务器上已有的模型文件夹或引擎，不复制文件。',
+    self: '服务器',
   },
 }
 
@@ -486,7 +598,8 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
 
 /**
  * The recommended start with its model (`localStart`), as the plans are shown: what is left to download of it, its
- * model's licence, and one action that downloads it all. `bright` gives that action the map's one primary look.
+ * model's licence, about how long a picture takes (`estimate`), and one action that downloads it all, which `started`
+ * hears with the calls that queue it. `bright` gives that action the map's one primary look.
  */
 function StartPlan({
   store,
@@ -494,12 +607,16 @@ function StartPlan({
   free,
   recheck,
   bright,
+  estimate,
+  started,
 }: {
   store: Store
   start: LocalStart
   free: number | undefined
   recheck(): void
   bright: boolean
+  estimate: { text: string; tip: string }
+  started?: ((ask: StartAsk) => void) | undefined
 }) {
   const { backend, engine, model } = start
   const items = [engine, ...(model ? [model] : [])]
@@ -508,7 +625,9 @@ function StartPlan({
   const full = noRoom(total, free)
   const failed = items.find((i) => i.state === 'failed')
   const download = () => {
-    for (const p of parts) void act.library.download(p.key, backend.id)
+    const call = Promise.all(parts.map((p) => api.libraryCall('download', [p.key], backend.id)))
+    void call.catch(act.failed)
+    started?.({ call })
   }
   return (
     <>
@@ -527,13 +646,14 @@ function StartPlan({
           <Chip>{model.licence.name}</Chip>
         </span>
       )}
-      {typeof total === 'number' && total > 0 && (
-        <div className="first-run-stats">
+      <div className="first-run-stats">
+        {typeof total === 'number' && total > 0 && (
           <Stat label="共" mono>
             {bytes(total)}
           </Stat>
-        </div>
-      )}
+        )}
+        <PerPicture estimate={estimate} />
+      </div>
       {full && (
         <span className="first-run-actions">
           <Status tone="warn">{full}</Status>
@@ -592,18 +712,20 @@ const Use = ({ licence }: { licence: { name: string; commercial: boolean } }) =>
  * The recommended start (`localStart`) leads when its plugin recommends a model with it, as 引擎与平台 and the 模型库
  * name the same; the plans are the other ways, under 换一个方案. `recheck` reads the free space again, so a way that did
  * not fit can start once space is made. Without a model of the start's and a plan that fits, the start's engine alone
- * is offered.
+ * is offered. Before a start is asked for, it says about how long a picture will take; `started` hears it asked for.
  */
 export function LocalPath({
   store,
   lookup,
   recheck,
   recommended,
+  started,
 }: {
   store: Store
   lookup: Lookup
   recheck(): void
   recommended: boolean
+  started?: ((ask: StartAsk) => void) | undefined
 }) {
   const info = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
@@ -643,12 +765,11 @@ export function LocalPath({
   // The model's files come from the upstream that owns its page, through the source the download service picks now.
   const upstream = plan?.upstream === undefined ? undefined : net.upstreams.find((u) => u.id === plan.upstream)
   const source = upstream?.sources.find((s) => s.id === upstream.current)
-  const start = (id: string) => {
+  const start = (p: StarterPlan) => {
     setStarting(true)
-    void api
-      .startStarter(id)
-      .catch(act.failed)
-      .finally(() => setStarting(false))
+    const call = api.startStarter(p.id)
+    void call.catch(act.failed).finally(() => setStarting(false))
+    started?.({ call, plan: p.id, env: { plugin: p.engine.plugin, id: p.engine.env } })
   }
 
   const ways = plans.length + (lead ? 1 : 0)
@@ -725,7 +846,15 @@ export function LocalPath({
           <p className="first-run-note">{own ? `${why}。可以用云端，或者装下面的引擎，速度会慢一些。` : `${why}，可以用云端。`}</p>
         )}
         {lead ? (
-          <StartPlan store={store} start={lead} free={free} recheck={recheck} bright={recommended} />
+          <StartPlan
+            store={store}
+            start={lead}
+            free={free}
+            recheck={recheck}
+            bright={recommended}
+            estimate={perPicture(info, lead.backend.id, lead.model?.name, gpu, machine.self)}
+            started={started}
+          />
         ) : (
           own && <OtherEngine store={store} b={own.backend} item={own.engine} />
         )}
@@ -766,6 +895,7 @@ export function LocalPath({
               <Chip tone="ok">{source.name}</Chip>
             </Stat>
           )}
+          <PerPicture estimate={perPicture(info, plan.engine.backend, plan.model.name, gpu, machine.self)} />
         </div>
         {full && (
           <span className="first-run-actions">
@@ -803,7 +933,7 @@ export function LocalPath({
           <button
             className="pill primary first-run-go"
             disabled={starting || size instanceof Error || full !== undefined}
-            onClick={() => start(plan.id)}
+            onClick={() => start(plan)}
           >
             开始下载
           </button>
@@ -847,37 +977,119 @@ function ReadyModels({ info }: { info: BackendInfo }) {
 }
 
 /**
- * For a member of a server, the models its owner made ready there, which a new picture of theirs can use, once there
- * are any: what 服务器已就绪 points at. The server's engines, plans and folders are its owner's to choose.
+ * For a member of a server, the server first: its name, its GPUs and what its owner charges for an hour of them, then
+ * what it runs, the models its owner made ready, or why nothing yet. Its engines, plans and folders are its owner's
+ * to choose; the member's own keys, on the cloud's card, are the other way.
  */
-export function ServerModels({ store }: { store: Store }) {
+export function ServerPath({ store }: { store: Store }) {
   const info = useStore(store, (s) => s.backend)
-  if (runnableBy(info, 'local').length === 0) return null
+  const name = useStore(store, (s) => s.server?.name)
+  const gpus = useStore(store, (s) => s.serverState?.view?.gpus)
+  const rate = useStore(store, (s) => s.serverState?.rate)
+  const ready = runnableBy(info, 'local').length > 0
+  // An engine its owner installed that runs nothing yet waits for a model, not for an engine.
+  const engines = info.backends.some((b) => !b.cloud && installedEngine(b))
   return (
-    <Path name={MACHINE.server.name} recommended={false} lit line="服务器所有者准备好的模型，在服务器上运行。">
-      <ReadyModels info={info} />
+    <Path name={name ?? MACHINE.server.name} recommended={false} lit={ready} line="在服务器上运行，引擎和模型由所有者管理。">
+      {(!!gpus?.length || rate) && (
+        <span className="first-run-chips">
+          {gpus?.map((gpu, i) => (
+            <Chip key={`${i}:${gpu}`}>{gpu}</Chip>
+          ))}
+          {rate && <Chip tip="所有者设置的显卡费率">{money(rate)}/显卡小时</Chip>}
+        </span>
+      )}
+      {ready ? <ReadyModels info={info} /> : <Status tone="warn">{engines ? '所有者还没准备模型' : '所有者还没安装引擎'}</Status>}
     </Path>
   )
 }
 
+/**
+ * The address of an engine the person runs themselves, which its plugin takes as a text credential: 测试连接 saves it,
+ * which is answered once the plugin has asked the engine there, the same address too. Until then 检查中; then what the
+ * backend says: 已连接 with the engine's version, or why not in its own sentence.
+ */
+function ConnectEngine({ b, credential }: { b: BackendSummary; credential: CredentialInfo }) {
+  const [address, setAddress] = useState(credential.value ?? '')
+  const [asked, setAsked] = useState<'checking' | 'answered' | null>(null)
+  const saving = asked === 'checking'
+  const test = () => {
+    const value = address.trim()
+    if (!value || saving) return
+    setAsked('checking')
+    void api.saveCredential(credential.plugin, credential.key, value).then(
+      () => setAsked('answered'),
+      (error: unknown) => {
+        setAsked(null)
+        act.failed(error)
+      },
+    )
+  }
+  const answered = asked === 'answered'
+  return (
+    <div className="first-run-connect">
+      <span className="first-run-key">
+        <input
+          type="text"
+          value={address}
+          aria-label={`${b.ownName ?? b.name}的${credential.title}`}
+          placeholder={credential.title}
+          aria-description={credential.description}
+          disabled={saving}
+          onChange={(e) => setAddress(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) test()
+          }}
+        />
+        <button className="link" disabled={saving || !address.trim()} onClick={test}>
+          测试连接
+        </button>
+      </span>
+      {saving && <Status tone="info">检查中</Status>}
+      {answered && b.ready && (
+        <span className="first-run-chips">
+          <Status tone="ok">已连接</Status>
+          {b.engine && <Chip>{`${b.engine.name} ${b.engine.version}`}</Chip>}
+        </span>
+      )}
+      {answered && !b.ready && <p className="first-run-note error">{b.problem ?? blockedTip('disconnected', address.trim())}</p>}
+    </div>
+  )
+}
+
+/**
+ * What the person has already: other tools' model folders found here, to use where they are, any other folder they
+ * pick (选择文件夹…), an engine of their own reached at its address (连接 …), and the local tools' servers connected.
+ * Once models are in that no engine here runs, one action installs the engine most of them run on.
+ */
 export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   const left = useStore(store, (s) => s.models.found)
+  const folders = useStore(store, (s) => s.models.folders)
   const info = useStore(store, (s) => s.backend)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
   const machine = useMachine(store)
   // The folders whose box the person changed: each starts checked only when it holds models, so 使用选中的 adds no
   // empty one unless asked to.
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set())
   const [using, setUsing] = useState(false)
-  if (!lookup || lookup instanceof Error) return null
+  const [connecting, setConnecting] = useState<string | null>(null)
+  const found = lookup && !(lookup instanceof Error) ? lookup.found : []
   // A local tool's server that its backend reaches is in use already; the backend says what it offers. An engine the
   // app installed, as on a server its owner's, is the other card's, not a tool found.
-  const servers = info.backends.filter((b) => !b.cloud && b.ready && !installedEngine(b))
-  if (lookup.found.length === 0 && servers.length === 0) return null
+  const servers = info.backends.filter((b) => !b.cloud && b.ready && !installedEngine(b) && b.id !== connecting)
+  // An engine of the person's own whose plugin takes its address, while it is not reached, or as it is being connected.
+  const addressed = info.backends.flatMap((b) => {
+    if (b.cloud || b.machine !== undefined || (b.ready && b.id !== connecting)) return []
+    const credential = plugins.find((p) => p.id === b.plugin)?.credentials.find((c) => c.type === 'text')
+    return credential ? [{ b, credential }] : []
+  })
   // A folder shared leaves the library's list of finds, and stays here as used, so the star lights where it was chosen.
   const shared = (path: string) => !left.some((l) => l.path === path)
-  const open = lookup.found.filter((f) => !shared(f.path))
+  const open = found.filter((f) => !shared(f.path))
+  // The folders the person picked themselves, which no find names.
+  const picked = folders.filter((f) => !f.own && !found.some((x) => x.path === f.path))
   const checked = (f: { path: string; count: number }) => f.count > 0 !== toggled.has(f.path)
-  const picked = open.filter(checked).map((f) => f.path)
+  const chosen = open.filter(checked).map((f) => f.path)
   const toggle = (path: string) => {
     const next = new Set(toggled)
     if (!next.delete(path)) next.add(path)
@@ -885,46 +1097,76 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   }
   const use = () => {
     setUsing(true)
-    void act.models.import(picked).finally(() => setUsing(false))
+    void act.models.import(chosen).finally(() => setUsing(false))
   }
   const local = runnableBy(info, 'local').length > 0
+  const link = addressed.find((a) => a.b.id === connecting)
+  const listed = found.length > 0 || picked.length > 0 || servers.length > 0
   return (
     <Path
       name="用已有的"
       recommended={false}
-      lit={local && (servers.length > 0 || lookup.found.some((f) => shared(f.path)))}
-      line={machine.found}
+      lit={local && (servers.length > 0 || picked.length > 0 || found.some((f) => shared(f.path)))}
+      line={listed ? machine.found : machine.own}
     >
-      <ul className="first-run-rows">
-        {lookup.found.map((f) => (
-          <li key={f.path}>
-            <label className="first-run-row">
-              {shared(f.path) ? (
-                <Status tone="ok">已使用</Status>
-              ) : (
-                <input type="checkbox" aria-label={`使用 ${f.path}`} checked={checked(f)} onChange={() => toggle(f.path)} />
-              )}
+      {listed && (
+        <ul className="first-run-rows">
+          {found.map((f) => (
+            <li key={f.path}>
+              <label className="first-run-row">
+                {shared(f.path) ? (
+                  <Status tone="ok">已使用</Status>
+                ) : (
+                  <input type="checkbox" aria-label={`使用 ${f.path}`} checked={checked(f)} onChange={() => toggle(f.path)} />
+                )}
+                <span className="first-run-find">
+                  <span className="first-run-name">{f.tool}</span>
+                  <span className="ui-mono first-run-path-text">{f.path}</span>
+                </span>
+                {f.count > 0 ? <CountBadge count={f.count} /> : <Chip>空</Chip>}
+              </label>
+            </li>
+          ))}
+          {picked.map((f) => (
+            <li key={f.path} className="first-run-row">
+              <Status tone="ok">已使用</Status>
               <span className="first-run-find">
-                <span className="first-run-name">{f.tool}</span>
                 <span className="ui-mono first-run-path-text">{f.path}</span>
               </span>
-              {f.count > 0 ? <CountBadge count={f.count} /> : <Chip>空</Chip>}
-            </label>
-          </li>
-        ))}
-        {servers.map((b) => (
-          <li key={b.id} className="first-run-row">
-            <Status tone="ok">已连接</Status>
-            <span className="first-run-name">{b.name}</span>
-            {b.modelCount !== undefined && <CountBadge count={b.modelCount} />}
-          </li>
-        ))}
-      </ul>
-      {open.length > 0 && (
-        <button className="pill first-run-go" disabled={picked.length === 0 || using} onClick={use}>
-          使用选中的
-        </button>
+              {f.count !== undefined && <CountBadge count={f.count} />}
+            </li>
+          ))}
+          {servers.map((b) => (
+            <li key={b.id} className="first-run-row">
+              <Status tone="ok">已连接</Status>
+              <span className="first-run-name">{b.name}</span>
+              {b.modelCount !== undefined && <CountBadge count={b.modelCount} />}
+            </li>
+          ))}
+        </ul>
       )}
+      <span className="first-run-actions">
+        {open.length > 0 && (
+          <button className="pill first-run-go" disabled={chosen.length === 0 || using} onClick={use}>
+            使用选中的
+          </button>
+        )}
+        <button className="link" onClick={() => void act.models.importPaths('folder')}>
+          选择文件夹…
+        </button>
+        {addressed.map(({ b }) => (
+          <button
+            key={b.id}
+            className="link"
+            aria-expanded={connecting === b.id}
+            onClick={() => setConnecting(connecting === b.id ? null : b.id)}
+          >
+            连接 {b.ownName ?? b.name}…
+          </button>
+        ))}
+      </span>
+      {link && <ConnectEngine key={link.b.id} b={link.b} credential={link.credential} />}
+      <EngineForImported store={store} />
     </Path>
   )
 }

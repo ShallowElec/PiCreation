@@ -31,6 +31,7 @@ import * as act from '../actions'
 import { CancelButton, Close, Film, Generate, Heart, Pencil, Picture, Plugin, Settings, Text as TextGlyph } from '../icons'
 import { hueOf } from '../chrome/TopClusters'
 import { RenameField } from '../chrome/ViewMenu'
+import { StartProgress } from '../firstRun/start'
 import { placeAt } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { useEditSteps } from '../registry'
@@ -52,6 +53,7 @@ import {
   PromptField,
   PromptFrom,
   ResultsStrip,
+  startsFrom,
   stripFits,
   runOrFix,
   SoloControls,
@@ -426,6 +428,8 @@ function PictureCardView(props: CardProps) {
   // A text that gives the picture its description shows in place of its own, which stays under it.
   const from = readInputs(wired).get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
+  // The start it waits on, carried over from the new picture a press away made it from (`awaitingStart`).
+  const awaited = useStore(store, (s) => s.awaitingStart?.picture === id)
   if (!p) return null
   const busy = run?.state === 'running' || run?.state === 'queued'
   const liked = !!p.results[p.current]?.liked
@@ -523,8 +527,9 @@ function PictureCardView(props: CardProps) {
             ) : shown ? (
               <img src={shown} alt={p.name} draggable={false} />
             ) : (
-              // A run's state takes the empty picture's place, and the prompt field below asks for a description.
-              !busy && <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>
+              // A run's state takes the empty picture's place, and the prompt field below asks for a description; so does
+              // the start it waits on, as it did on the new picture's card.
+              !busy && (awaited ? <StartProgress store={store} /> : <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>)
             )}
             <RunOverlay store={store} id={id} run={run} badge={!titled ? null : tier === 'full' ? 'words' : 'dot'} />
             {!failed && count}
@@ -740,8 +745,11 @@ export const PictureCard = memo(PictureCardView, sameProps)
 /**
  * The card of a new picture not made yet, where it will be: its picture empty, its description to write, focused, and
  * the control row and run button of the card it becomes, the settings the inspector would hold in ⚙'s menu. 生成 or
- * Enter makes it, 放弃 drops it, and Esc leaves it as a press away from it does, which keeps what was typed. It is the
- * page's own until made, so a picture nobody went on to write never reaches the project, its undo or the others on it.
+ * Enter makes it, 关闭 closes it, keeping what was typed for the next new picture, and Esc leaves it as a press away
+ * from it does, which keeps it as a picture not run. It is the page's own until made, so a picture nobody went on to
+ * write never reaches the project, its undo or the others on it. While nothing can run, its 生成 offers the ways to
+ * start; a start asked for there shows in place of its empty picture, and the card runs once something can. Kept as a
+ * picture not run, that picture waits on the start in its place; 关闭 drops it.
  */
 export function DraftCard({
   store,
@@ -791,13 +799,19 @@ export function DraftCard({
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
   const blocked = draftBlocker(backend, recipe)
-  // The way out of a workflow its server's owner declined, which its run button opens: nothing changes the recipe
-  // until 换成默认模型 there is picked.
-  const declined = useState(false)
+  const starts = startsFrom(backend, blocked)
+  const awaited = useStore(store, (s) => s.awaitingStart !== null && s.awaitingStart.picture === undefined)
+  // Its run button's menu: the way out of a workflow its server's owner declined, where nothing changes the recipe until
+  // 换成默认模型 there is picked, or the ways to start while nothing can run. It closes once neither is the fix.
+  const [menuOpen, setMenu] = useState(false)
+  const shut = menuOpen && !starts && blocked?.fix !== 'swap'
+  useEffect(() => {
+    if (shut) setMenu(false)
+  }, [shut])
   const go = () => {
     if (!blocked) create(true, others)
     else if (blocked.fix === 'choose') choosing[1](true)
-    else if (blocked.fix === 'swap') declined[1](true)
+    else if (blocked.fix === 'swap' || starts) setMenu(true)
     // A workflow that waits for its server's owner has nothing for the person to do.
     else if (blocked.fix !== 'wait') store.set({ place: placeAt('engine', blocked.plugin) })
   }
@@ -805,6 +819,15 @@ export function DraftCard({
     if (!runKey) return
     runKey.current = go
     return () => void (runKey.current = null)
+  })
+  // The start the person asked for is ready once something can run and the draft has its model: it runs, once, as they
+  // asked, through the spend gate as any run. A model they picked meanwhile that still cannot run is left to its badge,
+  // with nothing opened by itself. The store is read as it is, so the run is not asked twice.
+  useEffect(() => {
+    const asked = store.state.awaitingStart
+    if (!asked || asked.picture !== undefined || !runnable.length || refill) return
+    store.set({ awaitingStart: null })
+    if (!blocked) create(true, others)
   })
   const video = recipe.output === 'video'
   const model = backend.models.find((m) => m.id === recipe.model)
@@ -910,14 +933,14 @@ export function DraftCard({
   return (
     <div className="card2d selected draft-card" data-node={DRAFT} data-tier="full" style={placed(rect, 'full')}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={video ? '新建视频' : '新建图片'}>
-        <button className="card2d-icon card2d-drop" aria-label="放弃" data-tip="放弃" onClick={cancel}>
+        <button className="card2d-icon card2d-drop" aria-label="关闭" data-tip="关闭" onClick={cancel}>
           <Close />
         </button>
       </TitleRow>
       <div className="card2d-stack">
         <div className="card2d-box">
           <div className="card2d-media" style={{ height: rect.h }}>
-            <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>
+            {awaited && starts ? <StartProgress store={store} /> : <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>}
           </div>
           <div className="card2d-body">
             <div className="card2d-line">
@@ -957,7 +980,7 @@ export function DraftCard({
                     recipe={recipe}
                     blocked={blocked}
                     go={go}
-                    declined={declined}
+                    menu={[menuOpen, setMenu]}
                     put={(model) => edit.set(fitChange(recipe, { model }, backend))}
                   />
                 }

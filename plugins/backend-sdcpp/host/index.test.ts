@@ -215,7 +215,7 @@ describe('runs', () => {
     const reason = new Error('called off')
     const run = backend.generate(
       request({ prompt: 'wait' }),
-      job({ signal: abort.signal, progress: (p) => p.phase === '采样' && abort.abort(reason) }),
+      job({ signal: abort.signal, progress: (p) => p.phase === '生成中' && abort.abort(reason) }),
     )
 
     await expect(run).rejects.toBe(reason)
@@ -230,7 +230,7 @@ describe('runs', () => {
     const abort = new AbortController()
     let reported = 0
     const progress = (p: { phase?: string }) =>
-      abort.signal.aborted ? reported++ : p.phase === '采样' && abort.abort(new Error('called off'))
+      abort.signal.aborted ? reported++ : p.phase === '生成中' && abort.abort(new Error('called off'))
     await expect(backend.generate(request({ prompt: 'wait' }), job({ signal: abort.signal, progress }))).rejects.toThrow('called off')
 
     const requests = (await lines(join(work, 'requests.jsonl'))) as { method: string; url: string }[]

@@ -7,6 +7,16 @@ const extra = {
   optional: z.boolean().optional(),
   /** The provider's page where a person gets the key, which the app links to beside the field as 获取密钥. */
   getKeyUrl: httpsUrl.optional(),
+  /**
+   * How a person who has no account gets the key, in order, each a short sentence with the page it happens on: what
+   * to sign up for, where the key is made, which model to enable. The first run shows them as numbered steps under the
+   * field.
+   */
+  steps: z
+    .array(z.strictObject({ text: z.string().min(1), url: httpsUrl.optional() }))
+    .min(1)
+    .max(5)
+    .optional(),
 }
 
 /**

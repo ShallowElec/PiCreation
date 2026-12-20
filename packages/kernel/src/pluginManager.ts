@@ -996,10 +996,14 @@ export class PluginManager {
       const { [key]: _replaced, ...others } = secrets[plugin] ?? {}
       return { ...secrets, [plugin]: value.trim() ? { ...others, [key]: value.trim() } : others }
     })
-    // Only the kernel's own vault is pushed (`#pushed`); a person's keys go only with their calls.
-    if (vault === this.#own) this.#hosts.get(plugin)?.credentials(this.#pushed(plugin))
+    // Only the kernel's own vault is pushed (`#pushed`); a person's keys go only with their calls. The save is answered
+    // once the plugin has taken them up, so an engine's address is answered once the engine there was asked about it.
+    // That may start an engine first, as ComfyUI does the one it installed once its address is cleared, so it gets a
+    // check's time.
+    const taken = vault === this.#own ? this.#hosts.get(plugin)?.credentials(this.#pushed(plugin), CHECK_TIMEOUT_MS) : undefined
     this.#o.changed(this.info())
     this.#o.backends.refresh()
+    await taken
   }
 
   /**

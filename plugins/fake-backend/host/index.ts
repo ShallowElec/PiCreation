@@ -167,7 +167,7 @@ export function activate(context: PluginContext): void {
           await writeFile(r.preview, encodePng(coarse(picture, r.width, r.height, share), r.width, r.height))
         progress({
           fraction: step / r.steps,
-          phase: '采样',
+          phase: '生成中',
           etaSeconds: ((r.steps - step) * stepMs) / 1000,
           ...(share !== undefined ? { preview: true } : {}),
         })

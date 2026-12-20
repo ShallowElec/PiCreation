@@ -253,7 +253,7 @@ const runsListed = (b: BackendSummary, envs: Envs) => !!b.cloud || b.machine !==
  * Whether `b` recommends a build of its engine for its machine. One whose plugin builds a Python environment is left
  * out: that is PyTorch, gigabytes made for an NVIDIA GPU, and its plugin may recommend its release whatever the machine.
  */
-const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
+export const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
 
 /** The way to start making pictures recommended on a machine: an engine, its build and the model it starts with. */
 export interface LocalStart {
@@ -314,11 +314,11 @@ export function modelStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends
   if (listed.length === 0)
     return info.backends.some((b) => !b.cloud && runsListed(b, envs)) ? own : { ...own, state: 'uninstalled', why: '没有能用它的引擎' }
   if (runs.length === 0) {
-    // None runs it, so each one listed is a backend the page knows; the one recommended for this machine comes first.
+    // None runs it, so each one listed is a backend the page knows; the one recommended for this machine comes first,
+    // and is the one named: 未安装 is said of the engine, which a file read as missing is not.
     const engines = listed as BackendSummary[]
-    const offered = [...engines.filter((b) => recommends(b, envs)), ...engines.filter((b) => !recommends(b, envs))]
-    const [at] = offered as [BackendSummary]
-    return { ...own, state: 'uninstalled', why: `需要${offered.map((b) => `「${b.name}」`).join('或')}引擎`, at }
+    const [at] = [...engines.filter((b) => recommends(b, envs)), ...engines.filter((b) => !recommends(b, envs))] as [BackendSummary]
+    return { ...own, state: 'uninstalled', why: at.ownName ?? at.name, at }
   }
   // A missing part or a newer version says more of a file whose engine is only not running.
   if (m.state !== 'ready' || runs.some((b) => b.ready)) return own

@@ -319,6 +319,22 @@ body,
   height: 24px;
 }
 
+/* The start a new picture waits on, in place of its empty picture (StartProgress): its step, then how far it is. */
+.draft-start {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+}
+
+.draft-start .ui-meter {
+  align-self: stretch;
+}
+
 /* What the run is doing, on the media's top-left corner; it shows at every tier that has text. */
 .card2d-state {
   position: absolute;
@@ -823,6 +839,13 @@ body,
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--sr-ink);
+}
+
+/* A blocked run's state beside its word is a badge too, on the greyed button's own tone (`blockedText`). */
+.card2d-go.blocked .card2d-value + .card2d-warn {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--sr-field);
 }
 
 /* What the recipe lacks sits at the button's right end, its menu of what gets each. */

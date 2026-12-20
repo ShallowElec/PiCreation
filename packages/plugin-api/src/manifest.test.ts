@@ -73,6 +73,18 @@ describe('readManifest', () => {
       'a credential’s key page',
       contributing({ credentials: { apiKey: { type: 'secret', title: 'API 密钥', getKeyUrl: 'https://example.com/keys' } } }),
     ],
+    [
+      'a credential’s steps to get its key',
+      contributing({
+        credentials: {
+          apiKey: {
+            type: 'secret',
+            title: 'API 密钥',
+            steps: [{ text: '注册账号', url: 'https://example.com/signup' }, { text: '创建密钥' }],
+          },
+        },
+      }),
+    ],
     ['a section icon the app has', contributing(section('globe'))],
     ['a section icon file of the plugin', contributing(section('icons/section.svg'))],
   ])('accepts %s', (_, manifest) => {
@@ -123,6 +135,13 @@ describe('readManifest', () => {
       'a key page that opens a script',
       contributing({ credentials: { apiKey: { type: 'secret', title: 'API 密钥', getKeyUrl: 'javascript:alert(1)' } } }),
       'getKeyUrl',
+    ],
+    [
+      'a step to get a key that opens a script',
+      contributing({
+        credentials: { apiKey: { type: 'secret', title: 'API 密钥', steps: [{ text: '创建密钥', url: 'javascript:alert(1)' }] } },
+      }),
+      'steps',
     ],
     ['a section icon the app does not have', contributing(section('rocket')), 'an icon is one of'],
     ['a section icon file outside the plugin', contributing(section('../other/icon.svg')), 'an icon is one of'],

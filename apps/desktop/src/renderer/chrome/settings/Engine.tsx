@@ -5,7 +5,7 @@
  * log, which has no other home. Ready cards come first; each card that is not ready says what to do next. Adding a
  * machine takes the place's page over until it is done.
  */
-import { useCallback, useEffect, useState, type ClipboardEvent } from 'react'
+import { useCallback, useEffect, useState, type ClipboardEvent, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
@@ -183,6 +183,7 @@ export function Engines({ store }: { store: Store }) {
                     envs={envs.filter((e) => e.plugin === b.plugin)}
                     wanted={b.plugin === wanted}
                     lead={b === lead}
+                    recommended={b.id === start}
                   />
                 </div>
               ))}
@@ -402,9 +403,41 @@ function componentTip(c: ComponentInfo): string {
 }
 
 /**
- * A backend that runs on this machine: where it stands, what it runs on, and what to do with it. Opened for its plugin
- * (`wanted`), as from 插件 to fill in where its engine runs, its settings show unfolded. Its 安装 is the bright one
- * only for the `lead` engine to install.
+ * What 安装 fetches for engine `b`: the build offered for this machine, which asks for its environments as it installs,
+ * or else the environments of `envs` its plugin lacks; with the bytes of those whose size is told, as a part whose
+ * plugin does not tell its size, such as ComfyUI's source beside its environment, is left out of the sum. Null with
+ * nothing to fetch, or where no build of its engine runs on this machine.
+ */
+export function engineInstall(b: BackendSummary, envs: readonly EnvInfo[]): { install(): void; bytes: number } | null {
+  const builds = engineBuilds(b)
+  const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
+  const absent = envs.filter((e) => e.state === 'absent')
+  if (b.library?.unsupported || (!offered && absent.length === 0)) return null
+  return {
+    install: () => {
+      if (offered) void act.library.download(offered.id, b.id)
+      else for (const e of absent) void act.envs.install(e)
+    },
+    bytes: [...(offered ? [offered.size] : []), ...absent.map((e) => e.bytes)].reduce<number>((sum, n) => sum + (n ?? 0), 0),
+  }
+}
+
+/** One of an engine card's actions: its icon with its name beside it, as an icon alone leaves it to be guessed. */
+function CardAction({ label, expanded, onClick, children }: { label: string; expanded?: boolean; onClick(): void; children: ReactNode }) {
+  return (
+    <button className={`link engine-action${expanded ? ' on' : ''}`} aria-expanded={expanded} onClick={onClick}>
+      {children}
+      <span>{label}</span>
+    </button>
+  )
+}
+
+/**
+ * A backend that runs on this machine: what it is for, as its plugin says, where it stands, what it runs on, and what
+ * to do with it. Opened for its plugin (`wanted`), as from 插件 to fill in where its engine runs, its settings show
+ * unfolded. Its 安装 is the bright one only for the `lead` engine to install; the engine the machine's start runs on
+ * is marked 推荐 (`recommended`). An engine the person may run themselves, as its plugin takes its address, offers 连接
+ * while it is not reached, beside 安装 where the app can install it too.
  */
 function EngineCard({
   store,
@@ -413,6 +446,7 @@ function EngineCard({
   envs,
   wanted,
   lead,
+  recommended,
 }: {
   store: Store
   b: BackendSummary
@@ -420,6 +454,7 @@ function EngineCard({
   envs: EnvInfo[]
   wanted: boolean
   lead: boolean
+  recommended: boolean
 }) {
   const configurable = (plugin?.settings.length ?? 0) + (plugin?.credentials.length ?? 0) > 0
   const [open, setOpen] = useState<'logs' | 'runtimes' | 'more' | null>(wanted && configurable ? 'more' : null)
@@ -432,12 +467,12 @@ function EngineCard({
   const installing = builds.find((i) => i.state === 'downloading')
   const failed = builds.find((i) => i.state === 'failed')
   const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
-  const absentEnvs = envs.filter((e) => e.state === 'absent')
   // The plugin found that no build of its engine runs on this machine, such as one without an NVIDIA GPU.
   const unsupported = b.library?.unsupported
-  // What 安装 downloads: the build, which asks for its environments as it installs, or else the environments. A part
-  // whose plugin does not tell its size, such as ComfyUI's source beside its environment, is left out of the sum.
-  const download = [...(offered ? [offered.size] : []), ...absentEnvs.map((e) => e.bytes)].reduce<number>((sum, n) => sum + (n ?? 0), 0)
+  const fetch = state === 'absent' ? engineInstall(b, envs) : null
+  // Its plugin takes the address of the engine where the person runs it.
+  const addressed = plugin?.credentials.some((c) => c.type === 'text') ?? false
+  const connects = state === 'unset' || (state === 'absent' && addressed)
   const entries = useStore(store, (s) => s.contributions.entries)
   const runtimes = useStore(store, (s) => s.components).filter((c) => uses(entries, b, c))
   const components = runtimes.filter((c) => c.owner === b.plugin)
@@ -448,17 +483,19 @@ function EngineCard({
   const unlisted = state === 'absent' && b.library?.problem !== undefined && builds.length === 0
   const here = b.problem ? sectionsNamedIn(b.problem, sections) : []
   const sendsHere = unlisted && here.length > 0 && here.every((id) => id === 'engine')
-  const told = state === 'failed' || state === 'starting' || (state === 'unset' && connecting) || (unlisted && !sendsHere)
+  const told = state === 'failed' || state === 'starting' || (connects && connecting) || (unlisted && !sendsHere)
   const install = lead ? 'pill primary engine-install' : 'pill engine-install'
   return (
     <Card className={`engine-card ${state}`}>
       <header className="engine-card-head">
         {/* Under 服务器引擎 the machine goes without saying, which 运行于's lists of every machine's still name. */}
         <h4>{b.ownName ?? b.name}</h4>
+        {recommended && <Chip tone="accent">推荐</Chip>}
         <Status tone={look.tone} tip={look.tip}>
           {look.label}
         </Status>
       </header>
+      {plugin?.description && <p className="engine-about">{plugin.description}</p>}
       {state === 'installing' ? (
         <Installing item={installing} envs={envs} />
       ) : state === 'absent' ? (
@@ -508,20 +545,13 @@ function EngineCard({
           安装
         </Unavailable>
       )}
-      {state === 'absent' && !unsupported && (offered || absentEnvs.length > 0) && (
-        // A build asks for its environments as it installs; without builds to offer, the environments are the install.
-        <button
-          className={install}
-          onClick={() => {
-            if (offered) void act.library.download(offered.id, b.id)
-            else for (const e of absentEnvs) void act.envs.install(e)
-          }}
-        >
+      {fetch && (
+        <button className={install} onClick={fetch.install}>
           <span>安装</span>
-          {download > 0 && <span className="ui-mono">{bytes(download)}</span>}
+          {fetch.bytes > 0 && <span className="ui-mono">{bytes(fetch.bytes)}</span>}
         </button>
       )}
-      {state === 'unset' && (
+      {connects && (
         <button
           className="pill engine-install"
           onClick={() => {
@@ -549,34 +579,34 @@ function EngineCard({
       )}
       {/* Kept when not installed too: a setting, such as the address of an engine of the user's own, may be what it needs. */}
       <div className="engine-actions">
-        <IconButton label={open === 'logs' ? '收起日志' : '日志'} expanded={open === 'logs'} onClick={() => toggle('logs')}>
+        <CardAction label={open === 'logs' ? '收起日志' : '日志'} expanded={open === 'logs'} onClick={() => toggle('logs')}>
           <Log />
-        </IconButton>
+        </CardAction>
         {/* Its plugin's code is no step towards installing it, which is what a card not installed is about. */}
-        {plugin && state !== 'absent' && <Reveal path={plugin.dir} label="打开文件夹" />}
+        {plugin && state !== 'absent' && <Reveal path={plugin.dir} label="打开文件夹" link="link engine-action" />}
         {(envs.length > 0 || runtimes.length > 0) && (
-          <IconButton
+          <CardAction
             label={open === 'runtimes' ? '收起运行环境' : '运行环境'}
             expanded={open === 'runtimes'}
             onClick={() => toggle('runtimes')}
           >
             <Layers />
-          </IconButton>
+          </CardAction>
         )}
         {failed && (
-          <IconButton label="重试" onClick={() => void act.library.download(failed.id, b.id)}>
+          <CardAction label="重试" onClick={() => void act.library.download(failed.id, b.id)}>
             <Again />
-          </IconButton>
+          </CardAction>
         )}
         {installing && (
-          <IconButton label="取消安装" onClick={() => void act.library.cancel(installing.id, b.id)}>
+          <CardAction label="取消安装" onClick={() => void act.library.cancel(installing.id, b.id)}>
             <Close size={16} />
-          </IconButton>
+          </CardAction>
         )}
         {(b.library || configurable) && (
-          <IconButton label={open === 'more' ? '收起版本与设置' : '版本与设置'} expanded={open === 'more'} onClick={() => toggle('more')}>
+          <CardAction label={open === 'more' ? '收起版本与设置' : '版本与设置'} expanded={open === 'more'} onClick={() => toggle('more')}>
             <Settings />
-          </IconButton>
+          </CardAction>
         )}
         {/* How it takes newer builds is a choice of an engine that is there: not while its first build comes in. */}
         {state !== 'installing' && builds.some((i) => i.state !== 'available') && (

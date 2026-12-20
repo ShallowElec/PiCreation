@@ -83,7 +83,7 @@ describe('a request in sd-server terms', () => {
   it.each([
     [
       { stage: 'sampling', completed: 5, total: 10 },
-      { phase: '采样', fraction: 0.45 },
+      { phase: '生成中', fraction: 0.45 },
     ],
     [
       { stage: 'vae_decode', completed: null, total: null },

@@ -71,7 +71,7 @@ let nextRequest = 1
 let settings: Record<string, unknown> = {}
 const settingsListeners = new Set<() => void>()
 let credentials: Credentials = {}
-const credentialListeners = new Set<() => void>()
+const credentialListeners = new Set<() => void | Promise<void>>()
 /** The kernel's model library and download queue as last sent, and who listens to them. */
 let modelsDir = ''
 let models: ModelEntry[] = []
@@ -182,6 +182,14 @@ targets.set('gpu', async (method, args) => {
   await gpu.reclaim(args[0] as Parameters<typeof gpu.reclaim>[0])
   return null
 })
+// All of the plugin's credentials, after the user saved or removed one: answered once its listeners have settled, so a
+// save is answered once the plugin has taken it up, such as an engine at a new address once the engine was asked.
+targets.set('credentials', async (method, args) => {
+  if (method !== 'set') throw unsupported('credentials', method)
+  credentials = args[0] as Credentials
+  await Promise.all([...credentialListeners].map(async (listener) => listener()))
+  return null
+})
 
 /** Settles whoever waits for a download that ended. */
 function settle(id: string): void {
@@ -221,10 +229,6 @@ const topics: { [T in keyof Topics]: (payload: Topics[T]) => void } = {
   settings: (next) => {
     settings = next
     for (const listener of settingsListeners) listener()
-  },
-  credentials: (next) => {
-    credentials = next
-    for (const listener of credentialListeners) listener()
   },
   ...processes.topics,
   ...net.topics,

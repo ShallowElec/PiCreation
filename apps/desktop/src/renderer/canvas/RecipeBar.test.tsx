@@ -9,7 +9,9 @@ import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
-import { Store } from '../store'
+import { awaitStart } from '../firstRun/start'
+import type { StartAsk } from '../firstRun/paths'
+import { Store, type State } from '../store'
 import { placeAt } from '../places/places'
 import { DraftCard, PictureCard } from './NodeCard'
 import { declared, RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
@@ -122,7 +124,7 @@ function drafting(
 const NO_MODEL = '未安装：没有能运行的模型'
 
 it.each([
-  ['放弃 drops it', (page: ReturnType<typeof mount>) => page.click('放弃'), { cancel: 1, leave: 0 }],
+  ['关闭 drops it', (page: ReturnType<typeof mount>) => page.click('关闭'), { cancel: 1, leave: 0 }],
   [
     'Esc in its description leaves it, as a press away does',
     (page: ReturnType<typeof mount>) => page.press('描述你想要的画面，回车生成', 'Escape'),
@@ -249,14 +251,65 @@ it.each([
   expect(page.said().includes(NO_MODEL)).toBe(said)
 })
 
-it('a new picture with no model that can run leads to the 引擎与平台 instead of being made', async () => {
+it('a new picture with no model that can run opens the ways to start on its card, neither made nor sent to 引擎与平台', async () => {
+  vi.spyOn(api, 'firstRun').mockReturnValue(new Promise(() => undefined))
   const store = firstRun()
   const create = vi.fn()
   const { page } = drafting(store, { create })
   await page.settle(() => store.set({ backend: reported(false) }))
+  const place = store.state.place
   await page.click(NO_MODEL)
-  expect(create).not.toHaveBeenCalled()
-  expect(store.state.place).toEqual(placeAt('engine'))
+  expect({
+    made: create.mock.calls.length,
+    place: store.state.place,
+    ways: ['用云端', '在本机运行'].map((w) => page.text().includes(w)),
+  }).toEqual({
+    made: 0,
+    place,
+    ways: [true, true],
+  })
+})
+
+it('a new picture waiting on the start asked from its card shows it come in, and runs once, by itself, when a model can run', async () => {
+  const store = firstRun()
+  const create = vi.fn()
+  const { page } = drafting(store, { create })
+  await page.settle(() => {
+    store.set({ backend: reported(false) })
+    awaitStart(store, { call: new Promise(() => undefined) })
+  })
+  const waiting = page.text().includes('下载中')
+  await page.settle(() => store.set({ backend: reported(true) }))
+  await page.settle(() => store.set({ backend: { ...reported(true) } }))
+  expect({ waiting, made: create.mock.calls, after: store.state.awaitingStart }).toEqual({
+    waiting: true,
+    made: [[true, []]],
+    after: null,
+  })
+})
+
+it.each<[string, () => StartAsk, Partial<State>, string]>([
+  [
+    '安装失败 once the Python environment its engine builds fails',
+    () => ({ call: Promise.resolve(), plan: 'p/sdxl', env: { plugin: 'p', id: 'torch' } }),
+    { envs: [{ plugin: 'p', id: 'torch', name: '运行环境', state: 'failed', previous: false }] },
+    '安装失败',
+  ],
+  [
+    '下载失败 once the kernel refused it with nothing queued',
+    () => ({ call: Promise.reject(new Error('读不到模型网站')) }),
+    {},
+    '下载失败',
+  ],
+])('a new picture waiting on a start says %s', async (_, ask, state, said) => {
+  const store = firstRun()
+  const { page } = drafting(store)
+  await page.settle(() => {
+    store.set({ backend: reported(false), ...state })
+    awaitStart(store, ask())
+  })
+  await page.settle()
+  expect(page.text()).toContain(said)
 })
 
 /** `reported(true)` with `sketch` offered by a second backend too, ready and keyed, and `runsOn` saved. */
@@ -483,10 +536,10 @@ async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit'
   return { page: await lacksOpen(store), store }
 }
 
-/** Picture `n`'s card on `store`'s page, with its list of what it lacks open. */
-async function lacksOpen(store: Store, lacks = 1) {
+/** Picture `n`'s card on `store`'s page, selected alone and drawn in full. */
+function pictureCard(store: Store) {
   const none = () => undefined
-  const page = mount(
+  return mount(
     <PictureCard
       store={store}
       id="n"
@@ -507,10 +560,29 @@ async function lacksOpen(store: Store, lacks = 1) {
       actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }}
     />,
   )
+}
+
+/** Picture `n`'s card on `store`'s page, with its list of what it lacks open. */
+async function lacksOpen(store: Store, lacks = 1) {
+  const page = pictureCard(store)
   await page.settle()
   await page.click(`缺 ${lacks} 项`)
   return page
 }
+
+it('a picture kept from a new picture waiting on a start shows that start come in, in place of its empty picture', async () => {
+  const store = firstRun()
+  const recipe = { ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, reported(false)), prompt: '雾中灯塔' }
+  const params = { name: '雾中灯塔', recipe, results: [], current: 0, size: 260 }
+  store.set({
+    backend: reported(false),
+    doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    awaitingStart: { ask: 1, call: 'asking', picture: 'n' },
+  })
+  const page = pictureCard(store)
+  await page.settle()
+  expect(page.text()).toContain('下载中')
+})
 
 /** The ways a model nothing here offers once had, none of which it has now. */
 const GONE = ['下载', '请求下载', '使用本机文件', '在模型库查找']

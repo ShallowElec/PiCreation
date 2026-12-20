@@ -147,7 +147,7 @@ test('a card’s model menu beside the inspector shows whole, over the inspector
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1024)
-    // Its right edge near the inspector, which takes the right of the window: the menu, beside the card, is over it.
+    // Its right edge near the inspector, which takes the right of the window: the menu, opening at its chip, is over it.
     await makePicture(window, [0.55, 0.3], '雾中灯塔')
     const model = node(window, '雾中灯塔').locator('[data-tip^="模型："]')
     await model.click()

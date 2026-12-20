@@ -364,13 +364,15 @@ it.each([
   [291, [''], ['card2d-row', 'card2d-row']],
   [446, [''], ['card2d-row', 'card2d-row']],
   [447, [''], ['card2d-row']],
-  [333, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
-  [334, ['fast', 'high'], ['card2d-row', 'card2d-row']],
-  [489, ['fast', 'high'], ['card2d-row', 'card2d-row']],
-  [490, ['fast', 'high'], ['card2d-row']],
+  [362, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
+  [363, ['fast', 'high'], ['card2d-row', 'card2d-row']],
+  [518, ['fast', 'high'], ['card2d-row', 'card2d-row']],
+  [519, ['fast', 'high'], ['card2d-row']],
 ])('a card %i px wide, of a model with tiers %j, lays its controls out in the rows %j', async (w, tiers, rows) => {
   const info = { ...backend, models: [{ ...backend.models[0], tiers }] }
-  const page = mount(soloCard(storeWith(picture({ size: w }), [], undefined, info), { rect: { x: 0, y: 0, w, h: 240 } }))
+  // Of a tier the model has, so the run button says its word rather than 不支持.
+  const node = picture({ size: w, recipe: { ...recipe, tier: tiers[0] ?? '' } })
+  const page = mount(soloCard(storeWith(node, [], undefined, info), { rect: { x: 0, y: 0, w, h: 240 } }))
   await page.settle()
   expect(page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))).toEqual(rows)
 })
@@ -477,6 +479,51 @@ it.each<[string, RunState[], Partial<ComponentProps<typeof PictureCard>>, () => 
   await page.settle()
   const menu = page.tagged('button').find((b) => String(b['aria-expanded']) === 'true')
   expect({ menu: menu?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ menu: '缺少的模型和插件', ran: [] })
+})
+
+/** `backend` with its one engine not running, so nothing at all can run. */
+const nothingRuns = { ...backend, backends: [{ ...backend.backends[0], plugin: 'p', ready: false }] }
+
+it('a picture whose engine is not there while nothing can run opens the ways to start from its run button, sending the person nowhere', async () => {
+  actions.run.mockClear()
+  vi.spyOn(api, 'firstRun').mockReturnValue(new Promise(() => undefined))
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  const store = storeWith(picture(), [], undefined, nothingRuns)
+  // The map's ways read the machine's runtimes and downloads.
+  store.set({ envs: [], downloads: { downloads: [] } as never })
+  const page = mount(soloCard(store))
+  await page.settle()
+  const place = store.state.place
+  await page.fire('click', 'card2d-run')
+  await page.settle()
+  expect({
+    ways: ['用云端', '在本机运行'].map((w) => page.text().includes(w)),
+    place: store.state.place,
+    ran: actions.run.mock.calls,
+  }).toEqual({
+    ways: [true, true],
+    place,
+    ran: [],
+  })
+})
+
+it('a card of the sample board says nothing of what it lacks while nothing can run, until it is run, which opens its 缺 1 项 menu', async () => {
+  actions.run.mockClear()
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  const store = storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), [], undefined, nothingRuns)
+  store.set({ quietSample: true })
+  const page = mount(soloCard(store))
+  await page.settle()
+  const before = page.text().includes('缺 1 项')
+  await page.fire('click', 'card2d-run')
+  await page.settle()
+  const menu = page.tagged('button').find((b) => String(b['aria-expanded']) === 'true')
+  expect({ before, menu: menu?.['data-tip'], quiet: store.state.quietSample, ran: actions.run.mock.calls }).toEqual({
+    before: false,
+    menu: '缺少的模型和插件',
+    quiet: false,
+    ran: [],
+  })
 })
 
 it('a picture at a 质量 its model has none of says 不支持 on its run button, which opens the model chooser instead of running', async () => {

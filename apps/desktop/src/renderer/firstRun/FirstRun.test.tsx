@@ -15,9 +15,13 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
-/** The folder the user picks in the folder chooser. */
-const picked = vi.hoisted(() => ({ path: null as string | null }))
-vi.mock(import('../shell'), async (original) => ({ ...(await original()), pickPath: () => Promise.resolve(picked.path) }))
+/** The folder the user picks in the folder chooser, and the folders they pick where several may be. */
+const picked = vi.hoisted(() => ({ path: null as string | null, paths: [] as string[] }))
+vi.mock(import('../shell'), async (original) => ({
+  ...(await original()),
+  pickPath: () => Promise.resolve(picked.path),
+  pickPaths: () => Promise.resolve(picked.paths),
+}))
 
 const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: [], capabilities: ['text-to-image'] })
 
@@ -145,7 +149,7 @@ function firstRun({
       ],
     },
     components: [],
-    models: { models: [], found: left },
+    models: { models: [], found: left, folders: [] },
     contributions: { entries: [] },
     principal: { scopes },
     ...(role && { server: { name: '机房', role } }),
@@ -164,6 +168,21 @@ it.each([
   expect(page.text()).toContain(said)
 })
 
+it('a fresh profile’s map says what a picture takes each way: a platform its price, this machine its time as an estimate', async () => {
+  const store = firstRun()
+  // The platform's one model prices a picture by the run at 高, the tier a new picture takes, and lower at 标准.
+  const prices = [
+    { tier: 'standard', per: 'run' as const, amount: 0.1, currency: 'CNY' },
+    { tier: 'high', per: 'run' as const, amount: 0.2, currency: 'CNY' },
+  ]
+  const models = store.state.backend.models.map((m) => (m.id === 'cloud-a' ? { ...m, prices } : m))
+  store.set({ backend: { ...store.state.backend, models } })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  // The machine's 12 GB GPU, which no model's declared time speaks for, gives about 15 seconds.
+  expect(['每张¥0.20', '预计约 15 秒一张'].map((said) => page.text().includes(said))).toEqual([true, true])
+})
+
 it('the local way names the models that can run, so its card holds what is ready', async () => {
   const page = mount(<FirstRun store={firstRun({ local: ['sketch', 'paint'] })} onFirstPicture={none} onDone={none} />)
   await page.settle()
@@ -177,6 +196,82 @@ it('the found way lists no engine the app installed as a tool found, as a server
   )
   await page.settle()
   expect(page.text()).not.toContain('已连接')
+})
+
+it('the found way with nothing found or connected says what it does, not that it found these', async () => {
+  const store = firstRun({ left: [] })
+  vi.spyOn(api, 'firstRun').mockResolvedValue({ ...INFO, found: [] })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  const text = page.text()
+  expect({ said: text.includes('原地使用已有的模型文件夹或引擎，不复制文件。'), found: text.includes('找到了这些') }).toEqual({
+    said: true,
+    found: false,
+  })
+})
+
+it('选择文件夹… shares the folder the person picks where it is, which then shows as used with its models counted', async () => {
+  picked.paths = ['/data/sd-models']
+  const shared = vi.spyOn(api, 'importModels').mockResolvedValue(undefined as never)
+  const store = firstRun()
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('选择文件夹…')
+  // The kernel lists the folder once it has read it.
+  const folders = [{ path: '/data/sd-models', own: false, count: 11 }]
+  await page.settle(() => store.set({ models: { ...store.state.models, folders } as never }))
+  const row = page.text().slice(page.text().indexOf('已使用'))
+  expect({ sent: shared.mock.calls, row: row.startsWith('已使用/data/sd-models11') }).toEqual({ sent: [[['/data/sd-models']]], row: true })
+})
+
+it.each([
+  [
+    'reached says 已连接 with the engine and its version',
+    'while saving',
+    { ready: true, engine: { name: 'ComfyUI', version: '0.3.40' } },
+    ['已连接', 'ComfyUI 0.3.40'],
+  ],
+  [
+    'not reached says why in one sentence',
+    'while saving',
+    { problem: '无法连接到 http://127.0.0.1:8189 上的 ComfyUI：请确认它在运行' },
+    ['无法连接到 http://127.0.0.1:8189 上的 ComfyUI：请确认它在运行'],
+  ],
+  [
+    'still not reached says so again, though nothing it says changed',
+    'before',
+    { problem: '无法连接到 http://127.0.0.1:8189 上的 ComfyUI：请确认它在运行' },
+    ['无法连接到 http://127.0.0.1:8189 上的 ComfyUI：请确认它在运行'],
+  ],
+])('连接 on the map saves the address typed, shows 检查中 until the save is answered, then an engine %s', async (_, told, state, said) => {
+  let answer = () => {}
+  const save = vi
+    .spyOn(api, 'saveCredential')
+    .mockImplementation(() => new Promise<never>((resolve) => (answer = () => resolve(undefined as never))))
+  const store = firstRun({ engines: [told === 'before' ? state : {}] })
+  const address = { plugin: 'engine-0', key: 'url', type: 'text', title: '地址', saved: false }
+  store.set({
+    plugins: { ...store.state.plugins, plugins: [...store.state.plugins.plugins, { id: 'engine-0', credentials: [address] }] as never },
+  })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('连接 小引擎…')
+  await page.type('小引擎的地址', 'http://127.0.0.1:8189')
+  await page.click('测试连接')
+  const backend = store.state.backend
+  // The plugin reports what the engine at the address said before it has taken the address up.
+  if (told === 'while saving')
+    await page.settle(() =>
+      store.set({ backend: { ...backend, backends: backend.backends.map((b) => (b.id === 'engine-0' ? { ...b, ...state } : b)) } }),
+    )
+  const checking = page.text().includes('检查中')
+  await page.settle(answer)
+  expect({
+    sent: save.mock.calls,
+    checking,
+    unsaid: said.filter((part) => !page.text().includes(part)),
+    after: page.text().includes('检查中'),
+  }).toEqual({ sent: [['engine-0', 'url', 'http://127.0.0.1:8189']], checking: true, unsaid: [], after: false })
 })
 
 it('the found folders and the disk show while the model site has not answered, whose size reads 读取中', async () => {
@@ -730,11 +825,15 @@ it.each([
   expect(page.text()).toContain(`剩余 ${bytes(free)}`)
 })
 
-it('a member of a server is asked only about the cloud, never about this machine or a folder', async () => {
-  const page = mount(<FirstRun store={firstRun({ role: 'member' })} onFirstPicture={none} onDone={none} />)
+it('a member of a server sees the server first, its GPU, its owner’s rate and why it runs nothing, and is asked only about the cloud', async () => {
+  const store = firstRun({ role: 'member' })
+  store.set({ serverState: { online: true, view: { gpus: ['RTX 4090'] } as never, rate: { amount: 2, currency: 'CNY' } } })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
   await page.settle()
-  expect(page.text()).toContain('用云端')
-  for (const question of ['在本机运行', '在服务器上运行', '用已有的', '项目位置']) expect(page.text()).not.toContain(question)
+  const text = page.text()
+  expect(['机房', 'RTX 4090', '¥2.00/显卡小时', '所有者还没安装引擎', '用云端'].filter((part) => !text.includes(part))).toEqual([])
+  expect(text.indexOf('机房')).toBeLessThan(text.indexOf('用云端'))
+  for (const question of ['在本机运行', '开始下载', '用已有的', '项目位置']) expect(text).not.toContain(question)
 })
 
 it('a member of a server whose owner made a model ready there sees that model on the map that says the server is ready', async () => {

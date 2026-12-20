@@ -217,7 +217,7 @@ export class PluginHost {
    * Tells the plugin the shared state changed, which a restarted process starts with as it is then, or what one of its
    * programs did, which only the process that started it hears.
    */
-  event<T extends Exclude<keyof Topics, 'settings' | 'credentials'>>(topic: T, payload: Topics[T]): void {
+  event<T extends Exclude<keyof Topics, 'settings'>>(topic: T, payload: Topics[T]): void {
     this.#send({ type: 'event', topic, payload } as TopicEvent)
   }
 
@@ -227,10 +227,15 @@ export class PluginHost {
     this.#send({ type: 'event', topic: 'settings', payload: settings })
   }
 
-  /** Tells the plugin its credentials changed; a restarted process starts with them. */
-  credentials(credentials: Credentials): void {
+  /**
+   * Gives the plugin its credentials after the user saved or removed one, which a restarted process starts with;
+   * resolves once the running process has taken them up, as its listeners settled (`credentials.onChange`), within
+   * `timeoutMs` as `invoke` counts it. A process not running, or being stopped, takes them as it starts.
+   */
+  async credentials(credentials: Credentials, timeoutMs?: number): Promise<void> {
     this.#plugin.credentials = credentials
-    this.#send({ type: 'event', topic: 'credentials', payload: credentials })
+    if (this.#quitting || !this.#child?.connected) return
+    await this.invoke('credentials', 'set', [credentials], timeoutMs === undefined ? {} : { timeoutMs })
   }
 
   /** Calls `method` of a target the plugin registered, such as `check` of `backend:moss`, and settles with its result. */

@@ -19,7 +19,7 @@ const inspectorOf = (window: Page) => window.getByRole('complementary', { name: 
 /** The pictures of the sample board the app comes with (resources/sample-board.picreation). */
 const SAMPLE_PICTURES = ['海边灯塔', '水彩灯塔', '夜晚灯塔', '雪地红狐', '雨夜小巷', '白瓷花瓶']
 /** The model every picture of the sample board names, which no backend of a test offers. */
-const SAMPLE_MODEL = 'stabilityai/stable-diffusion-xl-base-1.0'
+const SAMPLE_MODEL = 'SDXL 1.0'
 
 // Scheduled per test so the run's tail stays short as files grow; the total time did not change. Each test starts its
 // app in a home of its own and the file keeps no state between tests, so they run in any order on any worker.
@@ -43,7 +43,7 @@ test('makes a picture where the user double-clicks, and still has it after a res
   }
 })
 
-test('a first run with nothing installed makes no picture, and a new picture says where to get a model', async () => {
+test('a first run with nothing installed makes no picture, and a new picture offers the ways to start on its card', async () => {
   // No backend named, as a user starts the app: the demo backend is not there to stand in. The backends that look for
   // an engine on this machine or ask the network are off, so a ComfyUI or A1111 running here neither makes a model
   // available nor gets a picture to make; the platforms stay, without their keys.
@@ -57,15 +57,19 @@ test('a first run with nothing installed makes no picture, and a new picture say
     // key field, which takes it.
     await draftAt(window, [0.5, 0.95])
     const card = window.locator('.draft-card')
-    // Waits out the plugins starting, while which a picture asked for waits for its backend. The run button says what
-    // it lacks, and at length where to get it.
+    // Waits out the plugins starting, while which a picture asked for waits for its backend. The run button keeps its
+    // word, with what it lacks as its badge.
     const blocked = card.getByRole('button', { name: '未安装：没有能运行的模型' })
-    await expect(blocked).toHaveText('未安装')
-    // Enter, as the run button, goes where a model comes from rather than make a picture nothing can run.
+    await expect(blocked).toHaveText('生成未安装')
+    // Enter, as the run button, opens the ways to start on the card rather than make a picture nothing can run, and
+    // goes to no place.
     await window.keyboard.type('雾中灯塔')
     await window.keyboard.press('Enter')
-    await expect(window.getByRole('region', { name: '引擎与平台' }).getByRole('heading', { level: 1, name: '引擎与平台' })).toBeVisible()
-    // Counted once the engines are open, by when a picture Enter had asked for would be on the canvas.
+    const ways = window.locator('.menu.start-menu')
+    await expect(ways.getByRole('region', { name: '用云端' })).toBeVisible()
+    await expect(ways.getByRole('region', { name: '在本机运行' })).toBeVisible()
+    // Counted once the ways show, by when a picture Enter had asked for would be on the canvas.
+    await expect(window.locator('.place')).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(0)
   } finally {
     await app.close()
@@ -99,8 +103,12 @@ test('a first run makes no picture until a platform key is pasted on the star ma
     await expect(cloud).toHaveClass(/\blit\b/)
     expect(await cloud.evaluate((e) => getComputedStyle(e).boxShadow)).not.toContain('inset')
 
-    await makePicture(window, [0.12, 0.5], '雾中灯塔')
+    await draftAt(window, [0.12, 0.5])
+    await window.keyboard.type('雾中灯塔')
+    await window.keyboard.press('Enter')
     await expect(node(window, '雾中灯塔')).toBeVisible()
+    // The first picture is selected with the inspector left folded, as it did not open for this picture by itself.
+    await expect(window.getByRole('button', { name: /^展开参数面板/ })).toBeVisible()
     // A picture a backend made ends the map: its stars rise into the sky.
     await expect(map).toHaveCount(0)
   } finally {
@@ -145,7 +153,7 @@ test('a key the platform refused stays refused on the map when a later check can
   }
 })
 
-test('the first run opens the sample board as a project of its own, its pictures on the canvas with nothing to run them', async () => {
+test('the first run opens the sample board as a project of its own, its pictures on the canvas with nothing to run them, untold of what they lack', async () => {
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
   writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
@@ -154,15 +162,16 @@ test('the first run opens the sample board as a project of its own, its pictures
     const window = await app.firstWindow()
     await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '打开示例项目' }).click()
     // The page loads anew with the board.
-    await expect(window.getByText('已导入「示例项目」')).toBeVisible()
     for (const name of SAMPLE_PICTURES) await expect(node(window, name)).toBeVisible()
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
+    // What it lacks waits until one of its pictures is run.
+    await expect(window.locator('.import-notice')).toHaveCount(0)
   } finally {
     await app.close()
   }
 })
 
-test('with nothing able to run, the sample’s notice names its model and keeps each way forward on one line, unscrolled', async () => {
+test('with nothing able to run, the sample’s notice comes once a picture is run, names its model and keeps each way forward on one line, unscrolled', async () => {
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
   writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
@@ -170,6 +179,14 @@ test('with nothing able to run, the sample’s notice names its model and keeps 
   try {
     const window = await app.firstWindow()
     await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '打开示例项目' }).click()
+    // The page loads anew with the board.
+    await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
+    await stillCamera(window)
+    await node(window, SAMPLE_PICTURES[0] ?? '')
+      .locator('.card2d-media')
+      .click()
+    // The board opens zoomed out, where a card has no room for its control row: its run button is the inspector's.
+    await inspectorOf(window).locator('.inspector-foot button.card2d-run').click()
     const notice = window.locator('.import-notice')
     const way = notice.getByRole('button', { name: '去引擎与平台' })
     await expect(way).toBeVisible()
@@ -286,7 +303,7 @@ test('at three ways a row a refused key’s row on the first-run map stays on on
   }
 })
 
-test('at three ways a row the ways to start on this machine show whole names and their sizes inside the card, 共 centred', async () => {
+test('at three ways a row the ways to start on this machine show whole names and their sizes inside the card, its facts centred', async () => {
   const { app, window, map } = await smallFirstRun({}, [1596, 971])
   try {
     // Three ways of one engine, as a machine with a large graphics card is offered, two of them names alike but at
@@ -328,8 +345,12 @@ test('at three ways a row the ways to start on this machine show whole names and
         rowInside: true,
       })
     }
-    const total = (await local.locator('.first-run-stats .ui-stat').first().boundingBox())!
-    expect(Math.abs(total.x + total.width / 2 - (card.x + card.width / 2))).toBeLessThan(2)
+    // Its facts, such as its size and the time a picture takes, as one row centred under the plan.
+    const facts = await local
+      .locator('.first-run-stats > .ui-stat')
+      .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((b) => [b.left, b.right] as const))
+    const middle = (Math.min(...facts.map(([left]) => left)) + Math.max(...facts.map(([, right]) => right))) / 2
+    expect(Math.abs(middle - (card.x + card.width / 2))).toBeLessThan(2)
   } finally {
     await app.close()
   }
@@ -423,7 +444,7 @@ test("the inspector never scrolls sideways, with an input's tip at its right edg
   }
 })
 
-test('double-clicking empty canvas drops an empty picture card to write and make there, which 放弃 takes away', async () => {
+test('double-clicking empty canvas drops an empty picture card to write and make there, which 关闭 takes away', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -436,7 +457,7 @@ test('double-clicking empty canvas drops an empty picture card to write and make
     // Its button says what it does even in the two tight rows of a model with tiers, as the fake backend's first is.
     await expect(card.locator('.card2d-run .card2d-value')).toHaveText('生成')
     await expect(card.locator('.card2d-run .card2d-value')).toBeVisible()
-    await card.getByRole('button', { name: '放弃', exact: true }).click()
+    await card.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(card).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(0)
   } finally {
@@ -517,7 +538,9 @@ test('with nothing able to run, a sample step’s panel keeps its reason to two 
   try {
     const window = await app.firstWindow()
     await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '打开示例项目' }).click()
-    await window.locator('.import-notice').getByRole('button', { name: '关闭' }).click()
+    // The page loads anew with the board. With nothing able to run, it tells nothing of what it lacks until a picture is
+    // run, so no notice is in the way.
+    await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
     await stillCamera(window)
     await node(window, '白瓷花瓶').locator('.card2d-media').click()
     await window.keyboard.press('e')
@@ -1583,6 +1606,8 @@ test('opening a picture in focus chooses a card, the wheel chooses the next, and
     await expect(chosen).not.toHaveAttribute('aria-label', first ?? '')
     await window.keyboard.press('Escape')
     await expect(window.locator('.focus-scene.open')).toHaveCount(0)
+    // The scheduler is among the settings under 高级, which starts folded.
+    await inspectorOf(window).getByRole('button', { name: '高级', exact: true }).click()
     await inspectorOf(window).getByRole('radio', { name: 'karras' }).click()
     await expect(node(window, '海边').locator('.card2d-tag.warn')).toHaveText('已改动')
   } finally {
@@ -1820,6 +1845,8 @@ test('with the 3D view off, Enter opens the focus view flat, and the settings st
     // Flat: the camera turns no way about the picture.
     const turn = () => window.locator('.world').evaluate((world: HTMLElement) => world.style.transform)
     expect(await turn()).not.toMatch(/rotate[XZ]\((?!0deg)/)
+    // The scheduler is among the settings under 高级, which starts folded.
+    await inspectorOf(window).getByRole('button', { name: '高级', exact: true }).click()
     await inspectorOf(window).getByRole('radio', { name: 'karras' }).click()
     await expect(node(window, '海边').locator('.card2d-tag.warn')).toHaveText('已改动')
   } finally {
