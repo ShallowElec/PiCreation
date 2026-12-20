@@ -39,7 +39,7 @@ import { FocusBack } from '../chrome/TopClusters'
 import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, Off, RunButton, Stop, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
-import { useStore, type RailTool, type Store } from '../store'
+import { holds, useStore, type RailTool, type Store } from '../store'
 import { toast } from '../toast'
 import { Switch } from '../ui/inputs'
 import { BLOCKED, Chip as Badge, Stat } from '../ui/labels'
@@ -797,8 +797,10 @@ const instant = (links: Link[], link: Link, check: StepCheck | undefined, media:
  * is chosen, as a step just added changes nothing yet. With its tool in hand, a crop frame say, it waits for Enter, as
  * an image editor's crop does, or for the tool to be put down: a run puts the tool down, which each let-go of the frame
  * would otherwise do. Once for each of its settings and input, so a run that fails is not tried again until one changes.
+ * Never on a page that may not run, which the kernel would refuse it at each change.
  */
 function useLiveStep(
+  store: Store,
   id: string,
   links: Link[],
   link: Link | undefined,
@@ -809,7 +811,8 @@ function useLiveStep(
 ) {
   // The chosen step's settings and input as it was chosen or last run: a change of them is what runs it.
   const seen = useRef<{ step: string; key: string } | null>(null)
-  const live = !!link && !held && !isBusy(run) && instant(links, link, check, media)
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const live = mayRun && !!link && !held && !isBusy(run) && instant(links, link, check, media)
   const key = link && `${JSON.stringify(link.step.settings)}\n${link.input ?? ''}`
   useEffect(() => {
     if (!link || key === undefined) return
@@ -909,7 +912,7 @@ function Timeline({
 
   // Only by a check of the step as it is set now: as it was set before, it may have cost nothing where it now does.
   const chosenCheck = checked ? chosen && checks.get(chosen.step.id) : undefined
-  useLiveStep(id, links, chosen, chosenCheck, media, run, inHand && !!chosen && !!toolOf(kinds, chosen.step.kind))
+  useLiveStep(store, id, links, chosen, chosenCheck, media, run, inHand && !!chosen && !!toolOf(kinds, chosen.step.kind))
 
   const add = (c: Contribution<'editSteps'>) => {
     const created = newStep(c)

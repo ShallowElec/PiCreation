@@ -1,4 +1,5 @@
 import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { createElement } from 'react'
@@ -354,7 +355,7 @@ async function timeline(
       : {}
   const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps, outputs, ...over }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const session = { document, rev: 0, runs, backend: { models: [], backends: [] } }
+  const session = { document, rev: 0, runs, backend: { models: [], backends: [] }, principal: { scopes: ['view', 'edit', 'run'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   // A kind of step for what the picture is, as a video's steps are for videos.
   const media = [mediaOf(params as ImageParams)]
@@ -409,11 +410,19 @@ const CLIP = { results: [{ asset: `${'a'.repeat(64)}.mp4`, width: 4, height: 4, 
 
 /**
  * The runs picture `p`'s step `a` starts by itself, chosen as checked `before`, then set anew and checked `after`, or
- * not set anew without it; a step with a crop frame whose tool is in hand while `held`; of a video's clip with `video`.
+ * not set anew without it; a step with a crop frame whose tool is in hand while `held`; of a video's clip with `video`;
+ * on a page that holds `scopes`.
  */
-async function liveRuns(before: StepCheck, after: StepCheck | null, held: boolean, video = false) {
+async function liveRuns(
+  before: StepCheck,
+  after: StepCheck | null,
+  held: boolean,
+  video = false,
+  scopes: Scope[] = ['view', 'edit', 'run'],
+) {
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const page = await timeline([before], [], 'a', held ? { crop: { type: 'crop', title: '裁剪' } } : {}, false, video ? CLIP : {})
+  page.store.set({ principal: { ...page.store.state.principal, scopes } })
   if (held) await page.settle(() => page.store.set({ tool: 'edit' }))
   if (after) {
     vi.useFakeTimers()
@@ -437,6 +446,12 @@ it.each<[string, StepCheck, StepCheck | null, boolean, string[][], boolean?]>([
   ['on a video waits for its run button, though it costs nothing, as a clip takes long to cut', FREE, FREE, false, [], true],
 ])('a step not yet run %s', async (_, before, after, held, runs, video) => {
   expect(await liveRuns(before, after, held, video)).toEqual(runs)
+})
+
+it('a step not yet run starts nothing by itself, and says nothing, on a page that may edit but not run', async () => {
+  const said = vi.spyOn(toasts, 'toast')
+  expect(await liveRuns(FREE, FREE, false, false, ['view', 'edit'])).toEqual([])
+  expect(said).not.toHaveBeenCalled()
 })
 
 /** The state each step's card on the timeline says, and whether in the error colour. */
@@ -497,7 +512,8 @@ it('the edit view’s 生成 card leads back to the parameter panel, which holds
     outputs: {},
   }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const store = new Store({ document, rev: 0, runs: [], backend: { models: [], backends: [] } } as unknown as Session, { state: 'idle' })
+  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] }, principal: { scopes: ['view', 'edit', 'run'] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ inspectorFolded: true, contributions: { entries: [] } })
   vi.spyOn(api, 'checkSteps').mockResolvedValue([])
   const exit = vi.fn()

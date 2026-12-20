@@ -116,7 +116,13 @@ it.each([
     },
     edges: {},
   })
-  const session = { document: doc(step.settings), rev: 0, runs: [], backend: { models: [], backends: [] } }
+  const session = {
+    document: doc(step.settings),
+    rev: 0,
+    runs: [],
+    backend: { models: [], backends: [] },
+    principal: { scopes: ['view', 'edit', 'run'] },
+  }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const kind = {
     kind: 'editSteps',
