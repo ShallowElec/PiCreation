@@ -403,13 +403,33 @@ it('once Enter has sent a slider’s value, the wheel over it scrolls the panel 
 })
 
 it.each([
-  ['↑', 'ArrowUp', 1032],
-  ['↓', 'ArrowDown', 1016],
-])('a whole number’s field moves it by its step with %s, and sends it', async (_, key, sent) => {
+  ['↑', 'ArrowUp', '1048'],
+  ['↓', 'ArrowDown', '1000'],
+])('a whole number’s field moves by its step with each %s, and sends what it comes to once, when the key rests', async (_, key, to) => {
+  vi.useFakeTimers()
   const commit = vi.fn()
   const page = mount(createElement(NumberField, { name: '宽', value: 1024, min: 64, max: 2048, step: 8, onCommit: commit }))
-  const kept = await page.press('宽', key)
-  expect({ sent: commit.mock.calls, kept }).toEqual({ sent: [[sent]], kept: true })
+  const kept = []
+  for (let i = 0; i < 3; i++) {
+    kept.push(await page.press('宽', key))
+    await page.fire('keyup', '宽', { key })
+  }
+  const pressed = { shown: page.valueOf('宽'), sent: commit.mock.calls.length }
+  await page.settle(() => vi.advanceTimersByTime(200))
+  vi.useRealTimers()
+  expect({ kept, pressed, sent: commit.mock.calls }).toEqual({
+    kept: [true, true, true],
+    pressed: { shown: to, sent: 0 },
+    sent: [[Number(to)]],
+  })
+})
+
+it('a whole number’s field off its steps, as a size another app made, is left as it is when it goes without a change', async () => {
+  const commit = vi.fn()
+  const page = mount(createElement(NumberField, { name: '宽', value: 1023, min: 64, max: 2048, step: 8, onCommit: commit }))
+  await page.press('宽', 'Enter')
+  page.show(createElement('p'))
+  expect(commit.mock.calls).toEqual([])
 })
 
 it.each([

@@ -1045,17 +1045,34 @@ it('the size menu of a model without the picture’s 1024×768 shows that size f
 })
 
 it.each([
-  ['sets the width typed, on the nearest multiple of 8', '宽', '1203', [{ width: 1200 }]],
-  ['refuses a height past the model’s most pixels with the width as it is', '高', '2048', []],
-])('the size menu of a model without exact sizes takes a size typed under 自定义: %s', async (_, name, typed, sets) => {
-  // At most 1.5 megapixels: 1536 px high with the width 1024, under its longest side of 2048.
-  const flux = { ...model('flux', 'local'), limits: { side: 2048, pixels: { native: 1048576, max: 1572864 } } }
+  ['sets the width typed, rounded down to a multiple of 8', 2048, '宽', '1207', { sets: [{ width: 1200 }], shown: '1200' }],
+  [
+    'sets a longest side off a multiple of 8 as the multiple below it, not above',
+    1500,
+    '宽',
+    '1500',
+    { sets: [{ width: 1496 }], shown: '1496' },
+  ],
+  ['refuses a height past the model’s most pixels with the width as it is', 2048, '高', '2048', { sets: [], shown: '1024' }],
+])('the size menu of a model without exact sizes takes a size typed under 自定义: %s', async (_, side, name, typed, took) => {
+  // At most 1.5 megapixels: 1536 px high with the width 1024, under its longest side.
+  const flux = { ...model('flux', 'local'), limits: { side, pixels: { native: 1048576, max: 1572864 } } }
   const recipe = defaultRecipe({ model: 'flux', tier: 'high', width: 1024, height: 1024, count: 1 }, { ...offered, models: [] } as never)
   const set = vi.fn()
   const page = mount(<SizeItems model={flux as never} recipe={recipe} set={set} close={() => undefined} />)
   await page.type(name, typed)
   await page.press(name, 'Enter')
-  expect(set.mock.calls.map(([patch]) => patch)).toEqual(sets)
+  expect({ sets: set.mock.calls.map(([patch]) => patch), shown: page.valueOf(name) }).toEqual(took)
+})
+
+it('the size menu of a model without exact sizes says under 自定义 how wide and how high it can draw, with the other side as it is', () => {
+  const flux = { ...model('flux', 'local'), limits: { side: 2048, pixels: { native: 1048576, max: 1572864 } } }
+  const recipe = defaultRecipe({ model: 'flux', tier: 'high', width: 1024, height: 768, count: 1 }, { ...offered, models: [] } as never)
+  const page = mount(<SizeItems model={flux as never} recipe={recipe} set={() => undefined} close={() => undefined} />)
+  expect(page.tagged('input').map((i) => [i['aria-label'], i['data-tip']])).toEqual([
+    ['宽', '可填 64–2048，向下取到 8 的倍数'],
+    ['高', '可填 64–1536，向下取到 8 的倍数'],
+  ])
 })
 
 it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in order, 标准 greyed as 不支持', () => {

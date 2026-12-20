@@ -310,13 +310,24 @@ function SliderValue({
   )
 }
 
-/** A whole number to type, sent with Enter or on leaving it; ↑ and ↓ move it by `step` and send it. */
+/**
+ * How long ↑ and ↓ rest, in ms, once let go, before the value they moved a whole number's field to is sent: a key held
+ * down, or pressed in a run, is one change and one undo step.
+ */
+const KEY_REST_MS = 200
+
+/**
+ * A whole number to type, sent with Enter or on leaving it: on its steps from `min`, rounded down, so never past `max`;
+ * out of `min`–`max`, the field goes back to the value. ↑ and ↓ move it by `step` and send it once they rest. `tip`
+ * says what it takes, such as its limits.
+ */
 export function NumberField({
   value,
   min,
   max,
   step = 1,
   name,
+  tip,
   onCommit,
 }: {
   value: number
@@ -324,22 +335,32 @@ export function NumberField({
   max: number
   step?: number
   name?: string
+  tip?: string
   onCommit: (v: number) => void
 }) {
   const [draft, setDraft] = useState(String(value))
   useEffect(() => setDraft(String(value)), [value])
   const n = Math.floor(Number(draft))
   const valid = draft.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max
-  useCommitOnLeave(valid ? n : value, value, onCommit)
+  // What is sent: what is typed, on the steps; the value as it is, off a step or not, while that is what shows.
+  const to = !valid || n === value ? value : min + Math.floor((n - min) / step) * step
+  useCommitOnLeave(to, value, onCommit)
+  // The wait for ↑ and ↓, once let go, to rest.
+  const rest = useRef<ReturnType<typeof setTimeout>>(undefined)
   const commit = () => {
-    if (valid && n !== value) onCommit(n)
-    else setDraft(String(value))
+    clearTimeout(rest.current)
+    setDraft(String(to))
+    if (to !== value) onCommit(to)
   }
+  const latest = useRef(commit)
+  latest.current = commit
+  useEffect(() => () => clearTimeout(rest.current), [])
   return (
     <input
       className="number"
       inputMode="numeric"
       aria-label={name}
+      {...(tip === undefined ? {} : { 'data-tip': tip, 'aria-description': tip })}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
@@ -347,10 +368,15 @@ export function NumberField({
         if (isEnter(e)) commit()
         else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
           e.preventDefault()
-          const next = Math.min(max, Math.max(min, (valid ? n : value) + (e.key === 'ArrowUp' ? step : -step)))
-          setDraft(String(next))
-          if (next !== value) onCommit(next)
+          // Held, the key repeats: the wait starts once it is let go.
+          clearTimeout(rest.current)
+          setDraft(String(Math.min(max, Math.max(min, to + (e.key === 'ArrowUp' ? step : -step)))))
         }
+      }}
+      onKeyUp={(e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+        clearTimeout(rest.current)
+        rest.current = setTimeout(() => latest.current(), KEY_REST_MS)
       }}
     />
   )

@@ -184,14 +184,15 @@ const SIDE_STEP = 8
 
 /**
  * 自定义 under the size chip's shapes: a width and a height typed in, each sent with Enter or on leaving it, the menu
- * staying open for the other. On multiples of SIDE_STEP, as models draw, and within what `model` can draw: its longest
- * side, and its most pixels with the other side as it is.
+ * staying open for the other. On multiples of SIDE_STEP, as models draw, rounded down, so within what `model` can
+ * draw: its longest side, and its most pixels with the other side as it is, which each field's tip says.
  */
 function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' | 'set'>) {
   const side = Math.min(4096, model?.limits?.side ?? 4096)
   const most = model?.limits?.pixels?.max ?? Infinity
   const upTo = (other: number) => Math.min(side, Math.floor(most / other / SIDE_STEP) * SIDE_STEP)
-  const stepped = (v: number) => Math.max(LEAST_SIDE, Math.round(v / SIDE_STEP) * SIDE_STEP)
+  const tip = (max: number) => `可填 ${LEAST_SIDE}–${max}，向下取到 ${SIDE_STEP} 的倍数`
+  const [widest, highest] = [upTo(recipe.height), upTo(recipe.width)]
   return (
     <div className="menu-custom">
       <span>自定义</span>
@@ -199,18 +200,20 @@ function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' 
         name="宽"
         value={recipe.width}
         min={LEAST_SIDE}
-        max={upTo(recipe.height)}
+        max={widest}
         step={SIDE_STEP}
-        onCommit={(w) => set({ width: stepped(w) })}
+        tip={tip(widest)}
+        onCommit={(width) => set({ width })}
       />
       <span aria-hidden="true">×</span>
       <NumberField
         name="高"
         value={recipe.height}
         min={LEAST_SIDE}
-        max={upTo(recipe.width)}
+        max={highest}
         step={SIDE_STEP}
-        onCommit={(h) => set({ height: stepped(h) })}
+        tip={tip(highest)}
+        onCommit={(height) => set({ height })}
       />
     </div>
   )
