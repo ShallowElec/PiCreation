@@ -28,6 +28,7 @@ class Commands implements ColabCommand {
   readonly scripts: string[] = []
   readonly configs: string[] = []
   failNew = false
+  failAction: string | undefined
   failureText = 'allocation denied'
   stop = true
   stopText = 'session unavailable'
@@ -37,6 +38,7 @@ class Commands implements ColabCommand {
     this.calls.push([...args])
     const action = args.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop', 'sessions'].includes(arg))
     if (action === 'version') return { code: 0, stdout: 'Version: 0.8.1\n', stderr: '' }
+    if (action === this.failAction) return { code: 1, stdout: '', stderr: this.failureText }
     if (action === 'new') {
       const config = args[args.indexOf('--config') + 1]!
       this.configs.push(config)
@@ -134,6 +136,35 @@ it('stops the recorded session when allocation fails', async () => {
   expect(commands.calls.map((args) => args.find((arg) => ['version', 'new', 'stop'].includes(arg)))).toEqual(['version', 'new', 'stop'])
   expect(commands.calls.flat()).not.toContain('--all')
   await expect(colab.pending()).resolves.toEqual([])
+})
+
+it.each([
+  ['new', '创建 Google Colab 任务失败，请重试'],
+  ['upload', '上传任务文件失败，请重试'],
+  ['exec', 'Google Colab 运行失败，请重试'],
+  ['download', '下载生成结果失败，请重试'],
+] as const)('names the failed CLI stage without exposing its output: %s', async (action, message) => {
+  const commands = new Commands()
+  commands.failAction = action
+  commands.failureText = 'internal token=do-not-show /private/path'
+  const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => `worker-${action}` })
+
+  await expect(colab.execute(`node_${action}`, png(), { prompt: '海', seed: 0 })).rejects.toThrow(message)
+  await expect(colab.execute(`node_${action}2`, png(), { prompt: '海', seed: 0 })).rejects.not.toThrow(/token|private\/path/)
+  expect(commands.calls.some((args) => args.includes('stop'))).toBe(true)
+})
+
+it('keeps the release record with a safe release-stage message', async () => {
+  const commands = new Commands()
+  commands.stop = false
+  commands.stopText = 'internal token=do-not-show'
+  const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => 'worker-release' })
+
+  await expect(colab.execute('node_release', png(), { prompt: '海', seed: 0 })).resolves.toMatchObject({ release: 'release-unconfirmed' })
+  await expect(colab.status('node_release')).resolves.toMatchObject({
+    phase: 'release-unconfirmed',
+    releaseError: '释放 Google Colab GPU 失败，请稍后检查',
+  })
 })
 
 it('rejects an invalid input before allocating a session', async () => {

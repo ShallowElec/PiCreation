@@ -83,6 +83,40 @@ it('ships the locked cu126 environment and has no arguments that choose code, a 
   expect(script).not.toContain('shell=True')
 })
 
+it('installs into an isolated environment even when the notebook lacks ensurepip', async () => {
+  await checked()
+  const run = spawnSync(
+    'python3',
+    [
+      '-c',
+      `
+import pathlib, runpy, subprocess, sys
+from unittest.mock import patch
+root = pathlib.Path.cwd()
+entry = runpy.run_path(str(root / 'sd15_img2img.py'))
+prepare = entry['prepared_python']
+prepare.__globals__.update(VENV=root/'env', REQUIREMENTS=root/'sd15.requirements.txt')
+def notebook(args, **kwargs):
+    if args[1:3] == ['-m','venv'] and '--without-pip' not in args:
+        raise RuntimeError("ensurepip is not available")
+    if args[1:3] == ['-m','pip']:
+        assert args[0] == sys.executable
+        assert args[args.index('--python')+1] == str(root/'env/bin/python')
+        assert '--require-hashes' in args
+        (root/'installed').touch()
+        return
+    assert args[1:3] == ['-m','venv']
+    (root/'env').mkdir()
+with patch('subprocess.run', side_effect=notebook):
+    assert prepare() == root/'env/bin/python'
+assert (root/'installed').exists()
+`,
+    ],
+    { cwd: dir, encoding: 'utf8' },
+  )
+  expect([run.status, run.stderr]).toEqual([0, ''])
+})
+
 it('runs the ordinary notebook entrypoint and passes the fixed task to the isolated interpreter', async () => {
   const task = colabSd15Task({ prompt: 'harbour', seed: 7 })
   await checked(task)

@@ -62,23 +62,33 @@ export interface ColabTask {
 }
 
 export type ColabFailure = 'login' | 'quota' | 'unavailable' | 'failed'
+export type ColabFailureStage = 'check' | 'create' | 'upload' | 'run' | 'download' | 'release'
 
 export class ColabCommandError extends Error {
   readonly command: readonly string[]
   readonly failure: ColabFailure
+  readonly stage: ColabFailureStage
   readonly output: string
 
-  constructor(command: readonly string[], failure: ColabFailure, output: string) {
+  constructor(command: readonly string[], failure: ColabFailure, output: string, stage: ColabFailureStage) {
     const message = {
       login: '请在终端运行 colab sessions 登录',
       quota: 'Google Colab 当前额度不足',
       unavailable: '无法检查 Google Colab CLI',
-      failed: 'Google Colab 任务失败',
+      failed: {
+        check: '无法检查 Google Colab CLI',
+        create: '创建 Google Colab 任务失败，请重试',
+        upload: '上传任务文件失败，请重试',
+        run: 'Google Colab 运行失败，请重试',
+        download: '下载生成结果失败，请重试',
+        release: '释放 Google Colab GPU 失败，请稍后检查',
+      }[stage],
     }[failure]
     super(message)
     this.name = 'ColabCommandError'
     this.command = command
     this.failure = failure
+    this.stage = stage
     this.output = output
   }
 }
@@ -344,6 +354,18 @@ export class ColabCli {
   #failure(command: readonly string[], output: string): ColabCommandError {
     const detail = output.toLowerCase()
     const action = command.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop'].includes(arg))
+    const stage: ColabFailureStage =
+      action === 'new'
+        ? 'create'
+        : action === 'upload'
+          ? 'upload'
+          : action === 'exec'
+            ? 'run'
+            : action === 'download'
+              ? 'download'
+              : action === 'stop'
+                ? 'release'
+                : 'check'
     const failure: ColabFailure =
       action === 'version'
         ? 'unavailable'
@@ -352,7 +374,7 @@ export class ColabCli {
           : /auth|credential|authorize|login|登录/.test(detail)
             ? 'login'
             : 'failed'
-    return new ColabCommandError(command, failure, output)
+    return new ColabCommandError(command, failure, output, stage)
   }
 
   async #prepare(): Promise<void> {

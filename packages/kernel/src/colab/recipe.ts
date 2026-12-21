@@ -152,13 +152,17 @@ def prepared_python() -> Path:
         return python
     if VENV.exists():
         shutil.rmtree(VENV)
-    subprocess.run([sys.executable, "-m", "venv", str(VENV)], check=True)
+    # The notebook image provides pip but may omit ensurepip. Install only into the isolated interpreter.
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(VENV)], check=True)
     subprocess.run(
         [
-            str(python),
+            sys.executable,
             "-m",
             "pip",
+            "--python",
+            str(python),
             "install",
+            "--quiet",
             "--disable-pip-version-check",
             "--no-input",
             "--no-cache-dir",
@@ -248,6 +252,8 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
+        if "__file__" not in globals():
+            raise
         print(str(error), file=sys.stderr)
         raise SystemExit(1)
 `
