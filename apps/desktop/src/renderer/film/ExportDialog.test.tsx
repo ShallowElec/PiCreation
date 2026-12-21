@@ -100,7 +100,7 @@ it('shows only a completed kernel export with its real video, inspection frames 
     `assets/${asset('1', 'png')}`,
     `assets/${asset('2', 'png')}`,
   ])
-  expect(page.text()).toContain('检测到 1 段黑场；如为有意留黑可保留。')
+  expect(page.text()).toContain('检测到 1 段黑场，请核对。')
   expect(page.text()).toContain('检测到无声片段')
   expect(page.text()).toContain('刚导出')
   expect(page.said()).toEqual(expect.arrayContaining(['下载视频', '下载 SRT']))

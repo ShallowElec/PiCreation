@@ -97,18 +97,18 @@ function Inspection({ record, label }: { record: FilmExport; label: string }) {
           )}
         </div>
       </div>
-      <div className="film-export-stills" aria-label="首中尾帧">
+      <section className="film-export-stills" aria-label="首中尾帧">
         {record.stills.map((still, index) => (
           <img key={index} src={assetUrl(still.asset)} alt={still.name} />
         ))}
-      </div>
+      </section>
       {record.warnings?.map((warning, index) => (
         <p key={`${warning.code}:${warning.start ?? index}`} className="film-export-warning">
           {warning.message}
         </p>
       ))}
       {record.black.length > 0 ? (
-        <p className="film-export-warning">检测到 {record.black.length} 段黑场；如为有意留黑可保留。</p>
+        <p className="film-export-warning">检测到 {record.black.length} 段黑场，请核对。</p>
       ) : (
         <p className="film-export-ok">未检测到黑场。</p>
       )}
