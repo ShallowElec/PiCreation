@@ -5,7 +5,7 @@
  */
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
-import { useCallback, useContext, useEffect, useMemo, useState, type DragEvent, type MouseEvent } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { howManyIn, Shared, VIEW_ONLY } from '../canvas/library/ProjectBar'
@@ -20,17 +20,74 @@ import { SERVER_ROLE } from '../chrome/TopClusters'
 import { Item, RenameField } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { openPlace } from '../places/places'
-import { backToLocal, servers } from '../shell'
+import { backToLocal, pickPath, servers } from '../shell'
 import { holds, useStore, type Store } from '../store'
 import { SearchField } from '../ui/inputs'
 import { Card, Chip, Empty, OnServer, Status, Unavailable } from '../ui/labels'
-import { coverThumbUrl, filterProjects, gridBalanceClass, mergeCurrentProject, type ProjectScope } from './home'
+import {
+  addHomeGroup,
+  coverThumbUrl,
+  filterOrganizedProjects,
+  gridBalanceClass,
+  homeOrganizationKey,
+  homeProjectKey,
+  mergeCurrentProject,
+  readHomeOrganization,
+  removeHomeGroup,
+  setHomeGroup,
+  toggleArchived,
+  toggleFavorite,
+  writeHomeOrganization,
+  type HomeOrganization,
+  type HomeScope,
+} from './home'
 
 const DAY = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
 const DATE = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
 const dateOf = (ms: number) => (new Date(ms).getFullYear() === new Date().getFullYear() ? DAY : DATE).format(ms)
 
 type LayoutMode = 'grid' | 'list'
+
+type HomeView = { query: string; scope: HomeScope; layout: LayoutMode; scrollTop: number }
+
+const emptyView: HomeView = { query: '', scope: 'all', layout: 'grid', scrollTop: 0 }
+
+function viewKey(key: string): string {
+  return `${key}.view`
+}
+
+function readView(key: string): HomeView {
+  try {
+    const text = sessionStorage.getItem(viewKey(key))
+    if (!text) return emptyView
+    const value = JSON.parse(text) as Partial<HomeView>
+    const scope = typeof value.scope === 'string' ? value.scope : 'all'
+    return {
+      query: typeof value.query === 'string' ? value.query : '',
+      scope:
+        scope === 'all' ||
+        scope === 'mine' ||
+        scope === 'shared' ||
+        scope === 'favorites' ||
+        scope === 'archived' ||
+        scope.startsWith('group:')
+          ? scope
+          : 'all',
+      layout: value.layout === 'list' ? 'list' : 'grid',
+      scrollTop: typeof value.scrollTop === 'number' && value.scrollTop >= 0 ? value.scrollTop : 0,
+    }
+  } catch {
+    return emptyView
+  }
+}
+
+function writeView(key: string, view: HomeView): void {
+  try {
+    sessionStorage.setItem(viewKey(key), JSON.stringify(view))
+  } catch {
+    // View restoration is helpful but never worth blocking the project page.
+  }
+}
 
 /** Cover thumbnail that falls back to 暂无封面 on load error; keyed by `src` so a new cover or project switch retries cleanly. */
 function CoverImage({ src }: { src: string }) {
@@ -48,22 +105,65 @@ export function ProjectsHome({ store }: { store: Store }) {
   const project = useStore(store, (s) => s.project)
   const doc = useStore(store, (s) => s.doc)
   const server = useStore(store, (s) => s.server)
+  const principal = useStore(store, (s) => s.principal)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   const onServer = useContext(OnServer)
+  const serverName = server?.name
 
   const [summaries, setSummaries] = useState<ProjectSummary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [query, setQuery] = useState('')
-  const [scope, setScope] = useState<ProjectScope>('all')
-  const [layout, setLayout] = useState<LayoutMode>('grid')
+  const organizationKey = useMemo(
+    () => homeOrganizationKey({ id: principal.id, account: principal.account }, serverName ? { name: serverName } : undefined),
+    [principal.account, principal.id, serverName],
+  )
+  const [view, setView] = useState<HomeView>(() => readView(organizationKey))
+  const { query, scope, layout } = view
+  const [organization, setOrganization] = useState<HomeOrganization>(() => readHomeOrganization(organizationKey))
+  const [organizing, setOrganizing] = useState(false)
+  const [groupName, setGroupName] = useState('')
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const [renaming, setRenaming] = useState<string | null>(null)
   const [menuDir, setMenuDir] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [draggingFile, setDraggingFile] = useState(false)
   const [unused, setUnused] = useState<{ count: number; bytes: number } | null>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  const restoringScroll = useRef<number | null>(view.scrollTop)
+
+  useEffect(() => {
+    const next = readView(organizationKey)
+    restoringScroll.current = next.scrollTop
+    setView(next)
+    setOrganization(readHomeOrganization(organizationKey))
+  }, [organizationKey])
+
+  useLayoutEffect(() => {
+    if (restoringScroll.current === null || !scroll.current) return
+    scroll.current.scrollTop = restoringScroll.current
+    restoringScroll.current = null
+  }, [organizationKey, summaries])
+
+  const updateView = useCallback(
+    (change: Partial<HomeView>) =>
+      setView((current) => {
+        const next = { ...current, ...change }
+        writeView(organizationKey, next)
+        return next
+      }),
+    [organizationKey],
+  )
+
+  const updateOrganization = useCallback(
+    (change: (current: HomeOrganization) => HomeOrganization) =>
+      setOrganization((current) => {
+        const next = change(current)
+        writeHomeOrganization(organizationKey, next)
+        return next
+      }),
+    [organizationKey],
+  )
 
   const refresh = useCallback(() => {
     setError(null)
@@ -87,7 +187,15 @@ export function ProjectsHome({ store }: { store: Store }) {
     [summaries, project, doc, hidden],
   )
   const hasShared = useMemo(() => allProjects.some((p) => p.owner !== undefined), [allProjects])
-  const visible = useMemo(() => filterProjects(allProjects, query, hasShared ? scope : 'all'), [allProjects, query, hasShared, scope])
+  const visible = useMemo(
+    () => filterOrganizedProjects(allProjects, query, hasShared ? scope : scope === 'shared' ? 'all' : scope, organization),
+    [allProjects, query, hasShared, scope, organization],
+  )
+  const groups = useMemo(
+    () => Object.keys(organization.groups).sort((left, right) => left.localeCompare(right, 'zh-CN')),
+    [organization.groups],
+  )
+  const hasOrganization = organization.favorites.length > 0 || organization.archived.length > 0 || groups.length > 0
 
   const closeMenu = useCallback(() => setMenuDir(null), [])
 
@@ -116,6 +224,20 @@ export function ProjectsHome({ store }: { store: Store }) {
   const openFolder = () => {
     if (busy) return
     void act.openProject().catch(act.failed)
+  }
+
+  /** Opens a chosen folder without guessing that it is the missing project. The old library record remains until removed. */
+  const locateMissing = (p: ProjectSummary) => {
+    if (busy) return
+    closeMenu()
+    void pickPath('folder', `重新定位「${p.name}」`).then((dir) => {
+      if (dir) return act.projects.open(dir).catch(act.failed)
+    }, act.failed)
+  }
+
+  const onScroll = () => {
+    if (!scroll.current) return
+    writeView(organizationKey, { ...view, scrollTop: scroll.current.scrollTop })
   }
 
   const importBundle = () => {
@@ -193,7 +315,12 @@ export function ProjectsHome({ store }: { store: Store }) {
         </div>
 
         <div className="home-search">
-          <SearchField value={query} onChange={setQuery} label="搜索项目" placeholder="搜索项目" />
+          <SearchField
+            value={query}
+            onChange={(next) => updateView({ query: next, scrollTop: 0 })}
+            label="搜索项目"
+            placeholder="搜索项目"
+          />
         </div>
 
         <nav className="home-nav" aria-label="页面">
@@ -231,26 +358,33 @@ export function ProjectsHome({ store }: { store: Store }) {
         </nav>
       </header>
 
-      <div className="home-scroll">
+      <div ref={scroll} className="home-scroll" onScroll={onScroll}>
         <div className="home-inner">
           <header className="home-head">
             <div className="home-head-left">
               <h1>项目</h1>
-              {hasShared && (
+              {(hasShared || hasOrganization) && (
                 <div className="home-filters" role="group" aria-label="筛选项目">
                   {(
                     [
                       ['all', '全部'],
-                      ['mine', '我的'],
-                      ['shared', '共享给我'],
-                    ] as const
+                      ...(hasShared
+                        ? ([
+                            ['mine', '我的'],
+                            ['shared', '共享给我'],
+                          ] as const)
+                        : []),
+                      ...(organization.favorites.length ? ([['favorites', '收藏']] as const) : []),
+                      ...(organization.archived.length ? ([['archived', '归档']] as const) : []),
+                      ...groups.map((name) => [`group:${name}`, name] as const),
+                    ] as readonly (readonly [HomeScope, string])[]
                   ).map(([value, label]) => (
                     <button
                       key={value}
                       type="button"
                       className={`home-filter${scope === value ? ' active' : ''}`}
                       aria-pressed={scope === value}
-                      onClick={() => setScope(value)}
+                      onClick={() => updateView({ scope: value, scrollTop: 0 })}
                     >
                       {label}
                     </button>
@@ -260,13 +394,22 @@ export function ProjectsHome({ store }: { store: Store }) {
             </div>
 
             <div className="home-head-right">
+              <button
+                type="button"
+                className={`home-btn${organizing ? ' active' : ''}`}
+                aria-expanded={organizing}
+                onClick={() => setOrganizing((open) => !open)}
+              >
+                <icon.Folder />
+                <span>整理</span>
+              </button>
               <div className="home-layout-seg" role="group" aria-label="视图方式">
                 <button
                   type="button"
                   className={layout === 'grid' ? 'active' : ''}
                   aria-label="网格视图"
                   aria-pressed={layout === 'grid'}
-                  onClick={() => setLayout('grid')}
+                  onClick={() => updateView({ layout: 'grid' })}
                 >
                   <icon.Grid />
                 </button>
@@ -275,7 +418,7 @@ export function ProjectsHome({ store }: { store: Store }) {
                   className={layout === 'list' ? 'active' : ''}
                   aria-label="列表视图"
                   aria-pressed={layout === 'list'}
-                  onClick={() => setLayout('list')}
+                  onClick={() => updateView({ layout: 'list' })}
                 >
                   <icon.Queue />
                 </button>
@@ -295,6 +438,59 @@ export function ProjectsHome({ store }: { store: Store }) {
             </div>
           </header>
 
+          {organizing && (
+            <section className="home-organize" aria-label="整理项目">
+              <div className="home-organize-add">
+                <label htmlFor="home-group-name">新建分组</label>
+                <input
+                  id="home-group-name"
+                  aria-label="新建分组"
+                  value={groupName}
+                  maxLength={40}
+                  placeholder="例如：短片"
+                  onChange={(event) => setGroupName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return
+                    event.preventDefault()
+                    updateOrganization((current) => addHomeGroup(current, groupName))
+                    setGroupName('')
+                  }}
+                />
+                <button
+                  type="button"
+                  className="home-btn"
+                  disabled={!groupName.trim()}
+                  onClick={() => {
+                    updateOrganization((current) => addHomeGroup(current, groupName))
+                    setGroupName('')
+                  }}
+                >
+                  添加
+                </button>
+              </div>
+              {groups.length > 0 && (
+                <div className="home-organize-groups" aria-label="已有分组">
+                  {groups.map((name) => (
+                    <span key={name} className="home-group-tag">
+                      {name}
+                      <button
+                        type="button"
+                        aria-label={`删除分组「${name}」`}
+                        onClick={() => {
+                          updateOrganization((current) => removeHomeGroup(current, name))
+                          if (scope === `group:${name}`) updateView({ scope: 'all', scrollTop: 0 })
+                        }}
+                      >
+                        <icon.Close size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <p>收藏、归档和分组只保存在这台设备。</p>
+            </section>
+          )}
+
           {error ? (
             <Empty title="无法读取项目列表" text={error}>
               <button type="button" className="pill primary" onClick={refresh}>
@@ -308,7 +504,7 @@ export function ProjectsHome({ store }: { store: Store }) {
               <Card className="ui-empty">
                 <h3>没有匹配的项目</h3>
                 <div className="ui-empty-ways">
-                  <button type="button" className="pill" onClick={() => setQuery('')}>
+                  <button type="button" className="pill" onClick={() => updateView({ query: '', scrollTop: 0 })}>
                     清除搜索
                   </button>
                 </div>
@@ -327,10 +523,16 @@ export function ProjectsHome({ store }: { store: Store }) {
             <div className={`home-grid ${layout} ${balance}`}>
               {visible.map((p) => {
                 const cover = coverThumbUrl(p)
+                const organizationId = homeProjectKey(p)
+                const favorite = organization.favorites.includes(organizationId)
+                const archived = organization.archived.includes(organizationId)
+                const group = groups.find((name) => organization.groups[name]?.includes(organizationId))
                 const theirs = p.owner && `由 ${p.owner} 共享`
                 const isMenuOpen = menuDir === p.dir
                 const isRenaming = renaming === p.dir
-                const hasMeta = Boolean(p.missing || p.problem || p.pictures > 0 || p.bytes > 0 || p.owner || p.elsewhere)
+                const hasMeta = Boolean(
+                  p.missing || p.problem || p.pictures > 0 || p.bytes > 0 || p.owner || p.elsewhere || favorite || archived || group,
+                )
                 const cleanLabel =
                   !unused || !p.open
                     ? '清理未使用的文件'
@@ -373,9 +575,14 @@ export function ProjectsHome({ store }: { store: Store }) {
                         <div className="home-card-end">
                           {!p.missing && p.modified > 0 && <span className="home-card-date">{dateOf(p.modified)}</span>}
                           {p.missing ? (
-                            <icon.IconButton small label="从列表移除" onClick={() => forgetProject(p)}>
-                              <icon.Close size={14} />
-                            </icon.IconButton>
+                            <div className="home-card-missing-actions">
+                              <icon.IconButton small label="从新位置打开" onClick={() => locateMissing(p)}>
+                                <icon.FolderOpen />
+                              </icon.IconButton>
+                              <icon.IconButton small label="从列表移除" onClick={() => forgetProject(p)}>
+                                <icon.Close size={14} />
+                              </icon.IconButton>
+                            </div>
                           ) : (
                             <div className="home-card-menu-wrap">
                               <button
@@ -397,6 +604,35 @@ export function ProjectsHome({ store }: { store: Store }) {
                                   >
                                     打开
                                   </Item>
+                                  <Item
+                                    onClick={() => {
+                                      closeMenu()
+                                      updateOrganization((current) => toggleFavorite(current, organizationId))
+                                    }}
+                                  >
+                                    {favorite ? '取消收藏' : '收藏'}
+                                  </Item>
+                                  <Item
+                                    onClick={() => {
+                                      closeMenu()
+                                      updateOrganization((current) => toggleArchived(current, organizationId))
+                                    }}
+                                  >
+                                    {archived ? '取消归档' : '归档'}
+                                  </Item>
+                                  {groups.map((name) => (
+                                    <Item
+                                      key={name}
+                                      onClick={() => {
+                                        closeMenu()
+                                        updateOrganization((current) =>
+                                          setHomeGroup(current, organizationId, group === name ? undefined : name),
+                                        )
+                                      }}
+                                    >
+                                      {group === name ? `移出「${name}」` : `移到「${name}」`}
+                                    </Item>
+                                  ))}
                                   {theirs ? (
                                     <Unavailable look="item" reason="owner" why={theirs}>
                                       重命名
@@ -497,6 +733,9 @@ export function ProjectsHome({ store }: { store: Store }) {
                             <>
                               {p.pictures > 0 && <Chip>{howManyIn(p)}</Chip>}
                               {p.bytes > 0 && <span className="home-card-size">{bytes(p.bytes)}</span>}
+                              {favorite && <Chip>收藏</Chip>}
+                              {archived && <Chip>已归档</Chip>}
+                              {group && <Chip>{group}</Chip>}
                               <Shared project={p} />
                               {p.elsewhere && <Chip>外部</Chip>}
                             </>

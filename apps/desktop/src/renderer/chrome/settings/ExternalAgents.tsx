@@ -12,7 +12,7 @@ import type { McpLaunch } from '@picreation/kernel/shared/admin'
 import type { Principal, Scope } from '@picreation/kernel/shared/auth'
 import { PAGE_TOKEN_DAYS, type AgentMcp, type AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
-import { SERVER_TOKENS_VERSION, type AgentTokenRequest, type LocalPort } from '../../../shared/shell'
+import { SERVER_TOKENS_VERSION, type AgentInstallResult, type AgentTokenRequest, type LocalPort } from '../../../shared/shell'
 import * as act from '../../actions'
 import { download } from '../../actions/files'
 import { api } from '../../bridge'
@@ -495,8 +495,48 @@ function LocalConfig({ store, mcp, token }: { store: Store; mcp: McpLaunch; toke
         <Choice value={client.value} options={[...CLIENTS]} onChange={(v) => setClient(CLIENTS.find((c) => c.value === v) ?? client)} />
       </Row>
       <Copyable label={client.config} note={client.note} text={mcpConfig(client.value, mcp, token)} />
+      {client.value !== 'stdio' && <AgentInstall client={client.value} token={token} />}
       {client.value !== 'stdio' && <ConfigPort local={local} />}
     </>
+  )
+}
+
+/** The desktop writes only the fixed user-level location for these two supported clients, after another native confirmation. */
+function AgentInstall({ client, token }: { client: HttpClient; token: string }) {
+  const localShell = shell
+  const setup = localShell?.security.installAgent
+  const [result, setResult] = useState<AgentInstallResult | null>(null)
+  const [installing, setInstalling] = useState(false)
+  if (!setup || (client !== 'codex' && client !== 'claude-code')) return null
+  const target = client === 'codex' ? '~/.codex/config.toml 和 ~/.codex/skills' : '~/.claude.json 和 ~/.claude/skills'
+  const install = () => {
+    if (installing) return
+    setInstalling(true)
+    void setup({ client, token })
+      .then((next) => {
+        setResult(next)
+        if (next.state === 'installed') toast('已安装 PiCreation MCP 和技能')
+      }, act.failed)
+      .finally(() => setInstalling(false))
+  }
+  const status =
+    result?.state === 'installed'
+      ? '已安装'
+      : result?.state === 'conflict'
+        ? result.kind === 'skill'
+          ? `技能「${result.name}」已存在，请手动处理`
+          : '已有 PiCreation 配置，请手动处理'
+        : undefined
+  return (
+    <Row label="一键安装" note={`写入 ${target}；添加 MCP 和 4 个官方技能，不启动客户端，也不覆盖同名内容。`} detail={status}>
+      <button
+        className={installing || result?.state === 'installed' ? 'link unavailable' : 'link'}
+        aria-disabled={installing || result?.state === 'installed' ? 'true' : undefined}
+        onClick={install}
+      >
+        {result?.state === 'installed' ? '已安装' : installing ? '安装中' : '安装'}
+      </button>
+    </Row>
   )
 }
 

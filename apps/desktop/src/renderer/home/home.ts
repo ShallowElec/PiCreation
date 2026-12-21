@@ -6,6 +6,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { libraryThumbUrl, thumbUrl, type ProjectSummary } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
+import type { PrincipalInfo } from '@picreation/kernel/shared/auth'
 import { miniatureOf } from '@picreation/kernel/shared/miniature'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { State } from '../store'
@@ -83,6 +84,121 @@ export function mergeCurrentProject(
 }
 
 export type ProjectScope = 'all' | 'mine' | 'shared'
+
+export type HomeOrganization = {
+  favorites: string[]
+  archived: string[]
+  groups: Record<string, string[]>
+}
+
+export type HomeScope = ProjectScope | 'favorites' | 'archived' | `group:${string}`
+
+const EMPTY_ORGANIZATION: HomeOrganization = { favorites: [], archived: [], groups: {} }
+
+/** A local-only key. It contains an account or device id and a server label, never project text or credentials. */
+export function homeOrganizationKey(principal: Pick<PrincipalInfo, 'account' | 'id'>, server?: { name: string }): string {
+  return `picreation.home.organization.${encodeURIComponent(server?.name ?? 'local')}.${encodeURIComponent(principal.account ?? principal.id)}`
+}
+
+/** A library key survives a renamed folder. Local projects without one use their complete path only on this device. */
+export function homeProjectKey(project: Pick<ProjectSummary, 'key' | 'dir'>): string {
+  return project.key ? `key:${project.key}` : `dir:${project.dir}`
+}
+
+function validOrganization(value: unknown): HomeOrganization {
+  if (!value || typeof value !== 'object') return EMPTY_ORGANIZATION
+  const record = value as Partial<HomeOrganization>
+  const ids = (items: unknown): string[] =>
+    Array.isArray(items) ? [...new Set(items.filter((item): item is string => typeof item === 'string' && item.length > 0))] : []
+  const groups: Record<string, string[]> = {}
+  if (record.groups && typeof record.groups === 'object')
+    for (const [name, members] of Object.entries(record.groups)) {
+      const clean = name.trim().slice(0, 40)
+      if (clean) groups[clean] = ids(members)
+    }
+  return { favorites: ids(record.favorites), archived: ids(record.archived), groups }
+}
+
+function browserStorage(): Storage | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    return undefined
+  }
+}
+
+/** Reads organization state from this person's browser only. Projects and shares never receive it. */
+export function readHomeOrganization(key: string): HomeOrganization {
+  try {
+    const text = browserStorage()?.getItem(key)
+    return text ? validOrganization(JSON.parse(text)) : EMPTY_ORGANIZATION
+  } catch {
+    return EMPTY_ORGANIZATION
+  }
+}
+
+export function writeHomeOrganization(key: string, organization: HomeOrganization): void {
+  try {
+    browserStorage()?.setItem(key, JSON.stringify(validOrganization(organization)))
+  } catch {
+    // Local browser storage may be disabled. The open page retains its organization choices.
+  }
+}
+
+const includes = (items: readonly string[], item: string) => items.includes(item)
+const without = (items: readonly string[], item: string) => items.filter((entry) => entry !== item)
+
+export function toggleFavorite(organization: HomeOrganization, key: string): HomeOrganization {
+  return {
+    ...organization,
+    favorites: includes(organization.favorites, key) ? without(organization.favorites, key) : [...organization.favorites, key],
+  }
+}
+
+export function toggleArchived(organization: HomeOrganization, key: string): HomeOrganization {
+  return {
+    ...organization,
+    archived: includes(organization.archived, key) ? without(organization.archived, key) : [...organization.archived, key],
+  }
+}
+
+export function addHomeGroup(organization: HomeOrganization, name: string): HomeOrganization {
+  const clean = name.trim().slice(0, 40)
+  if (!clean || Object.keys(organization.groups).some((group) => group.localeCompare(clean, 'zh-CN', { sensitivity: 'accent' }) === 0))
+    return organization
+  return { ...organization, groups: { ...organization.groups, [clean]: [] } }
+}
+
+export function removeHomeGroup(organization: HomeOrganization, name: string): HomeOrganization {
+  if (!(name in organization.groups)) return organization
+  const { [name]: _removed, ...groups } = organization.groups
+  return { ...organization, groups }
+}
+
+/** A project belongs to at most one named group, so moving it is clear and reversible. */
+export function setHomeGroup(organization: HomeOrganization, key: string, name?: string): HomeOrganization {
+  const groups = Object.fromEntries(Object.entries(organization.groups).map(([group, members]) => [group, without(members, key)]))
+  if (name && groups[name]) groups[name] = [...groups[name], key]
+  return { ...organization, groups }
+}
+
+/** Filters ordinary project scope first, then this person's local favorite, archive or named-group view. */
+export function filterOrganizedProjects(
+  summaries: readonly ProjectSummary[],
+  query: string,
+  scope: HomeScope,
+  organization: HomeOrganization,
+): ProjectSummary[] {
+  const baseScope: ProjectScope = scope === 'mine' || scope === 'shared' ? scope : 'all'
+  return filterProjects(summaries, query, baseScope).filter((project) => {
+    const key = homeProjectKey(project)
+    const archived = includes(organization.archived, key)
+    if (scope === 'archived') return archived
+    if (scope === 'favorites') return !archived && includes(organization.favorites, key)
+    if (scope.startsWith('group:')) return !archived && includes(organization.groups[scope.slice(6)] ?? [], key)
+    return !archived
+  })
+}
 
 /** Filters projects by scope and trimmed case-insensitive query against the project name or owner name. */
 export function filterProjects(summaries: readonly ProjectSummary[], query: string, scope: ProjectScope): ProjectSummary[] {

@@ -36,6 +36,15 @@ const SAMPLE_PICTURES = ['海边灯塔', '水彩灯塔', '夜晚灯塔', '雪地
 /** The model every picture of the sample board names, which no backend of a test offers. */
 const SAMPLE_MODEL = 'SDXL 1.0'
 
+async function openPictureSetup(map: Locator) {
+  await expect(map.getByRole('heading', { name: '开始创作' })).toBeVisible()
+  for (const name of ['写剧本', '从分镜开始', '导入图片或视频', '开始剪辑']) await expect(map.getByRole('button', { name })).toBeVisible()
+  const setup = map.getByRole('button', { name: '配置图片生成' })
+  await expect(setup).toHaveAttribute('aria-expanded', 'false')
+  await setup.click()
+  await expect(setup).toHaveAttribute('aria-expanded', 'true')
+}
+
 // Scheduled per test so the run's tail stays short as files grow; the total time did not change. Each test starts its
 // app in a home of its own and the file keeps no state between tests, so they run in any order on any worker.
 test.describe.configure({ mode: 'parallel' })
@@ -101,7 +110,7 @@ test('a first run makes no picture until a platform key is pasted on the star ma
   try {
     const window = await app.firstWindow()
     const map = window.getByRole('region', { name: '开始使用' })
-    await expect(map.getByRole('heading', { name: '怎样开始画第一张图？' })).toBeVisible()
+    await openPictureSetup(map)
     // Beside the map, which lets a double-click through to the canvas there.
     await draftAt(window, [0.12, 0.5])
     await expect(window.locator('.draft-card .card2d-warn')).toHaveText('未安装')
@@ -140,6 +149,7 @@ test('a key the platform refused stays refused on the map when a later check can
   try {
     const window = await app.firstWindow()
     const map = window.getByRole('region', { name: '开始使用' })
+    await openPictureSetup(map)
     const cloud = map.getByRole('region', { name: '用云端' })
     await cloud.getByRole('button', { name: /更多平台/ }).click()
     await cloud.getByLabel('测试平台的API 密钥').fill('bad-0123456789')
@@ -162,7 +172,7 @@ test('a key the platform refused stays refused on the map when a later check can
 
     await window.keyboard.press('Escape')
     await expect(row.getByText('密钥无效', { exact: true })).toBeVisible()
-    await expect(map.getByRole('heading', { name: '怎样开始画第一张图？' })).toBeVisible()
+    await expect(map.getByRole('heading', { name: '开始创作' })).toBeVisible()
   } finally {
     await app.close()
   }
@@ -175,7 +185,9 @@ test('the first run opens the sample board as a project of its own, its pictures
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
-    await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '打开示例项目' }).click()
+    const map = window.getByRole('region', { name: '开始使用' })
+    await openPictureSetup(map)
+    await map.getByRole('button', { name: '打开示例项目' }).click()
     // The page loads anew with the board.
     for (const name of SAMPLE_PICTURES) await expect(node(window, name)).toBeVisible()
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
@@ -193,7 +205,9 @@ test('with nothing able to run, the sample’s notice comes once a picture is ru
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
-    await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '打开示例项目' }).click()
+    const map = window.getByRole('region', { name: '开始使用' })
+    await openPictureSetup(map)
+    await map.getByRole('button', { name: '打开示例项目' }).click()
     // The page loads anew with the board.
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
     await stillCamera(window)
@@ -231,7 +245,7 @@ async function smallFirstRun(env: Record<string, string> = {}, size: [number, nu
   // own wait allows.
   await window.locator('.canvas').waitFor()
   const map = window.getByRole('region', { name: '开始使用' })
-  await expect(map.getByRole('heading', { name: '怎样开始画第一张图？' })).toBeVisible()
+  await openPictureSetup(map)
   return { app, window, map }
 }
 
@@ -512,7 +526,18 @@ test('an empty canvas that can make pictures offers 从这里开始, whose 新�
   try {
     const window = await app.firstWindow()
     const starters = window.getByRole('region', { name: '从这里开始' })
-    for (const name of [/^新建图片$/, /^新建视频/, /^新建提示词片段$/, /^导入图片…$/, /^添加\s*A?$/, /^打开示例项目$/])
+    for (const name of [
+      /^新建图片$/,
+      /^新建视频/,
+      /^新建提示词片段$/,
+      /^导入图片…$/,
+      /^添加\s*A?$/,
+      /^写剧本$/,
+      /^从分镜开始$/,
+      /^导入图片或视频$/,
+      /^开始剪辑$/,
+      /^打开示例项目$/,
+    ])
       await expect(starters.getByRole('button', { name })).toBeVisible()
     await starters.getByRole('button', { name: '新建图片', exact: true }).click()
     await expect(window.locator('.draft-card .card2d-field')).toBeFocused()
@@ -553,7 +578,9 @@ test('with nothing able to run, a sample step’s panel keeps its reason to two 
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
-    await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '打开示例项目' }).click()
+    const map = window.getByRole('region', { name: '开始使用' })
+    await openPictureSetup(map)
+    await map.getByRole('button', { name: '打开示例项目' }).click()
     // The page loads anew with the board. With nothing able to run, it tells nothing of what it lacks until a picture is
     // run, so no notice is in the way.
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)

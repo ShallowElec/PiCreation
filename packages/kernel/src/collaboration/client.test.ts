@@ -25,6 +25,30 @@ function vault(): Vault {
   return { read: () => state, change: async (update) => (state = update(state)) }
 }
 
+function eventStream(...events: unknown[]) {
+  const encoder = new TextEncoder()
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        for (const event of events) controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`))
+        controller.close()
+      },
+    }),
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  )
+}
+
+function brokenEventStream() {
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.error(new Error('connection reset'))
+      },
+    }),
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  )
+}
+
 function buildClient(reply: (url: URL, init?: RequestInit) => unknown = () => ({})) {
   const fetch = vi.fn(
     async (url: URL, init?: RequestInit) =>
@@ -170,5 +194,72 @@ describe('CollaborationClient', () => {
     client.markDirectFailed(serviceId, roomId, 1)
     await expect(client.relay(serviceId, roomId, 1)).rejects.toThrow('对端身份未知')
     await expect(client.relay(serviceId, roomId, 1)).rejects.toThrow('直连尚未失败')
+  })
+
+  it('reopens an interrupted event stream from its last saved event', async () => {
+    const room = { protocolVersion: 1, roomId, ownerToken: 'owner-token', expiresAt: Date.UTC(2027, 0, 2) }
+    const first = { type: 'signal', from: 'member', transport: 'direct', generation: 1, kind: 'offer', value: 'offer', seq: 1 }
+    const second = { type: 'signal', from: 'member', transport: 'direct', generation: 1, kind: 'candidate', value: 'candidate', seq: 2 }
+    const replies = [new Response(JSON.stringify(room), { status: 200 }), eventStream(first), eventStream(second)]
+    const fetch = vi.fn(async () => replies.shift()!) as unknown as typeof globalThis.fetch
+    const wait = vi.fn(async () => {})
+    const client = new CollaborationClient({ vault: vault(), fetch, wait, now: () => Date.UTC(2027, 0, 1) })
+    await client.acceptService(packageFor())
+    await client.createRoom(serviceId)
+
+    const events = client.events(serviceId, roomId)
+    await expect(events.next()).resolves.toMatchObject({ value: first })
+    await expect(events.next()).resolves.toMatchObject({ value: second })
+
+    expect(wait).toHaveBeenCalledWith(250, undefined)
+    expect(fetch).toHaveBeenNthCalledWith(
+      3,
+      new URL(`https://collab.example.com/rooms/${roomId}/events`),
+      expect.objectContaining({ headers: expect.objectContaining({ 'last-event-id': '1' }) }),
+    )
+  })
+
+  it('retries a stream read failure without replaying a request', async () => {
+    const room = { protocolVersion: 1, roomId, ownerToken: 'owner-token', expiresAt: Date.UTC(2027, 0, 2) }
+    const event = { type: 'signal', from: 'member', transport: 'direct', generation: 1, kind: 'offer', value: 'offer', seq: 1 }
+    const replies = [new Response(JSON.stringify(room), { status: 200 }), brokenEventStream(), eventStream(event)]
+    const fetch = vi.fn(async () => replies.shift()!) as unknown as typeof globalThis.fetch
+    const wait = vi.fn(async () => {})
+    const client = new CollaborationClient({ vault: vault(), fetch, wait, now: () => Date.UTC(2027, 0, 1) })
+    await client.acceptService(packageFor())
+    await client.createRoom(serviceId)
+
+    await expect(client.events(serviceId, roomId).next()).resolves.toMatchObject({ value: event })
+    expect(wait).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('retries a transient event subscription response', async () => {
+    const room = { protocolVersion: 1, roomId, ownerToken: 'owner-token', expiresAt: Date.UTC(2027, 0, 2) }
+    const event = { type: 'signal', from: 'member', transport: 'direct', generation: 1, kind: 'offer', value: 'offer', seq: 1 }
+    const replies = [new Response(JSON.stringify(room), { status: 200 }), new Response(null, { status: 503 }), eventStream(event)]
+    const fetch = vi.fn(async () => replies.shift()!) as unknown as typeof globalThis.fetch
+    const wait = vi.fn(async () => {})
+    const client = new CollaborationClient({ vault: vault(), fetch, wait, now: () => Date.UTC(2027, 0, 1) })
+    await client.acceptService(packageFor())
+    await client.createRoom(serviceId)
+
+    await expect(client.events(serviceId, roomId).next()).resolves.toMatchObject({ value: event })
+    expect(wait).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not retry a rejected event subscription', async () => {
+    const room = { protocolVersion: 1, roomId, ownerToken: 'owner-token', expiresAt: Date.UTC(2027, 0, 2) }
+    const replies = [new Response(JSON.stringify(room), { status: 200 }), new Response(null, { status: 401 })]
+    const fetch = vi.fn(async () => replies.shift()!) as unknown as typeof globalThis.fetch
+    const wait = vi.fn(async () => {})
+    const client = new CollaborationClient({ vault: vault(), fetch, wait, now: () => Date.UTC(2027, 0, 1) })
+    await client.acceptService(packageFor())
+    await client.createRoom(serviceId)
+
+    await expect(client.events(serviceId, roomId).next()).rejects.toThrow('401')
+    expect(wait).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 })

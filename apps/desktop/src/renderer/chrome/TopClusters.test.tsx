@@ -183,10 +183,12 @@ it('shows a visible 项目 return button on the canvas when onHome is provided',
   expect(onHome).toHaveBeenCalledOnce()
 })
 
-it('renders only 画布/剧本/分镜 in WorkspaceTabs and switches views on click', async () => {
+it('switches between the four project workspaces', async () => {
   const onSelect = vi.fn()
   const shown = mount(<WorkspaceTabs active="canvas" onSelect={onSelect} floating />)
-  expect(shown.said()).toEqual(['画布', '剧本', '分镜'])
+  expect(shown.said()).toEqual(['画布', '剧本', '分镜', '剪辑'])
+  await shown.click('剪辑')
+  expect(onSelect).toHaveBeenCalledWith('edit')
   expect(shown.tagged('button').find((b) => b['aria-current'] === 'page')).toBeDefined()
   await shown.click('剧本')
   expect(onSelect).toHaveBeenCalledWith('script')

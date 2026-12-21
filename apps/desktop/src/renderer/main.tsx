@@ -12,6 +12,7 @@ import { importedReport } from './actions/projects'
 import { Canvas } from './canvas/Canvas'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
+import { FilmWorkspace } from './film/FilmWorkspace'
 import { reconnect } from './bridge'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './chrome/ConnectionNotice'
 import { Corners } from './chrome/Corners'
@@ -48,6 +49,8 @@ function App({ store }: { store: Store }) {
             <ProjectsHome store={store} />
           ) : workspace === 'canvas' ? (
             <Canvas store={store} view={view} navigation={navigation} />
+          ) : workspace === 'edit' ? (
+            <FilmWorkspace store={store} />
           ) : (
             <StoryEditor store={store} mode={workspace} view={view} />
           )}

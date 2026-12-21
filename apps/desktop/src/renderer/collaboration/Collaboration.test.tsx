@@ -88,6 +88,32 @@ it('creates a view-only invitation from the owner’s canvas entry', async () =>
   expect(shown.text()).toContain('384 291')
 })
 
+it('keeps separate owner links for each invitation and ends only the selected member', async () => {
+  const second = {
+    ...room,
+    room: '2c52d611-5399-4bb2-befa-78b17d409002',
+    code: '791 440',
+    invite: 'https://collab.example.com/#invite=two-time',
+  }
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  vi.mocked(api.peerHost).mockResolvedValueOnce(room).mockResolvedValueOnce(second)
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.click('添加邀请')
+  expect(api.peerHost).toHaveBeenNthCalledWith(1, 'view')
+  expect(api.peerHost).toHaveBeenNthCalledWith(2, 'view')
+  expect(link).toHaveBeenCalledTimes(2)
+  expect(shown.text()).toContain('成员 2')
+  await shown.click('结束')
+  expect(api.peerLeave).toHaveBeenCalledWith(room.room)
+})
+
 it('copies the owner invitation without exposing the room code as an approval action', async () => {
   vi.stubGlobal('navigator', { clipboard })
   vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })

@@ -154,6 +154,37 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.collaboration-owner-actions,
+.collaboration-member {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.collaboration-owner summary {
+  cursor: pointer;
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+
+.collaboration-owner details {
+  display: grid;
+  gap: 6px;
+}
+.collaboration-member {
+  padding: 6px 0;
+  border-top: 1px solid oklch(0.975 0.014 85 / 0.07);
+  font-size: 12px;
+}
+.collaboration-member span {
+  margin-right: auto;
+  color: var(--sr-t2);
+}
+.collaboration-member code {
+  color: var(--sr-t3);
+}
+
 .collaboration-owner code,
 .collaboration-review code,
 .collaboration-device-key {

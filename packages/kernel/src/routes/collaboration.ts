@@ -5,13 +5,14 @@ import { collaborationVault, projectKey } from '../collaboration/storage'
 import { checkService, fingerprint, inspect, inviteLink, pinned, stun, type Review } from '../collaboration/trust'
 import type { KernelParts } from '../parts'
 import type { Keychain, Vault } from '../secrets'
+import type { Session } from '../session'
 import type { PeerRoom, PeerSettings, collaborationCalls } from '../shared/calls/collaboration'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 
 /** A single local controller. Only the desktop holding the device identity may start or sign for its link. */
 export function collaborationRoutes({ current, dataDir }: KernelParts, clients: Clients, keychain?: Keychain) {
   let opened: Promise<Vault> | undefined
-  let active: Room | undefined
+  const active = new Map<string, { room: Room; owner?: Session }>()
   let review: Review | undefined
   let changing = false
   let closed = false
@@ -42,27 +43,25 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
     return { available: true, enabled: true, deviceKey, origin: service.origin, fingerprint: fingerprint(service.publicKey) }
   }
   function controller(ctx: CallContext, room: string) {
-    if (!local(ctx) || !active || active.caller !== ctx.client || active.state.room !== room)
-      throw new KernelError('forbidden', '协作已结束')
-    return active
+    const found = active.get(room)
+    if (!local(ctx) || !found || found.room.caller !== ctx.client) throw new KernelError('forbidden', '协作已结束')
+    if (found.owner && current() !== found.owner) found.room.pause('项目已切换')
+    return found.room
   }
   function checked(ctx: CallContext, id: string) {
     if (!review || review.public.id !== id || Date.now() >= review.expires || review.client !== ctx.client)
       throw new KernelError('conflict', '请重新核对服务身份')
     return review
   }
-  async function exclusive<T>(ctx: CallContext, work: () => Promise<T>) {
+  async function joining<T>(ctx: CallContext, work: () => Promise<T>) {
     if (changing) throw new KernelError('conflict', '正在连接')
     changing = true
     try {
-      if (active) {
-        if (active.state.phase !== 'paused' || active.caller !== ctx.client) throw new KernelError('conflict', '请先结束协作')
-        await leave()
-      }
+      if (active.size) throw new KernelError('conflict', '请先结束协作')
       const result = await work()
       // A reload can close the last stream while an invitation is still being exchanged.
       if (ctx.client && !clients.present(ctx.client)) {
-        await leave()
+        await leaveByClient(ctx.client)
         throw new KernelError('conflict', '协作已结束')
       }
       return result
@@ -70,16 +69,48 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
       changing = false
     }
   }
-  async function leave() {
-    const room = active
-    active = undefined
-    await room?.leave()
+  async function hosting<T>(ctx: CallContext, work: (owner: Session) => Promise<T>) {
+    if (changing) throw new KernelError('conflict', '正在连接')
+    changing = true
+    try {
+      const owner = current()
+      for (const { room, owner: project } of active.values()) {
+        if (!room.state.owner || room.caller !== ctx.client) throw new KernelError('conflict', '请先结束协作')
+        if (project !== owner) {
+          room.pause('项目已切换')
+          throw new KernelError('conflict', '项目已切换，请先结束协作')
+        }
+      }
+      const result = await work(owner)
+      if (ctx.client && !clients.present(ctx.client)) {
+        await leaveByClient(ctx.client)
+        throw new KernelError('conflict', '协作已结束')
+      }
+      return result
+    } finally {
+      changing = false
+    }
+  }
+  async function leave(roomId: string) {
+    const found = active.get(roomId)
+    if (!found) return
+    active.delete(roomId)
+    await found.room.leave()
+  }
+  async function leaveByClient(client: string) {
+    // Room cleanup writes shared vault state; keep independent rooms ordered.
+    for (const [room, found] of [...active]) if (found.room.caller === client) await leave(room)
+  }
+  async function leavePaused(ctx: CallContext) {
+    for (const { room } of active.values())
+      if (room.caller !== ctx.client || room.state.phase !== 'paused') throw new KernelError('conflict', '请先结束协作')
+    for (const room of [...active.keys()]) await leave(room)
   }
   const handlers: Handlers<typeof collaborationCalls> = {
     peerSettings: settings,
     async peerEnable(on, ctx) {
       const vault = await storage(ctx)
-      if (changing || active) throw new KernelError('conflict', '请先结束协作')
+      if (changing || active.size) throw new KernelError('conflict', '请先结束协作')
       review = undefined
       await vault.change((all) => ({ ...all, preferences: { ...all.preferences, enabled: on ? 'yes' : 'no' } }))
       return settings(ctx)
@@ -97,7 +128,7 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
     },
     async peerAccept(id, ctx) {
       const vault = await enabled(ctx)
-      return exclusive(ctx, async () => {
+      return joining(ctx, async () => {
         const choice = checked(ctx, id)
         const {
           value,
@@ -123,25 +154,44 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
           throw new KernelError('refused', '设备核对失败')
         const state: PeerRoom = { room, request, code, owner: false, permission: 'view', phase: 'checking', ...(await stun(value.turnUri)) }
         if (closed) throw new KernelError('unavailable', '协作已结束')
-        active = new Room({ state, service: serviceId, caller: ctx.client, self, peer, api, vault })
+        const target = current()
+        active.set(room, {
+          room: new Room({
+            state,
+            service: serviceId,
+            caller: ctx.client,
+            self,
+            peer,
+            api,
+            vault,
+            member: () => {
+              if (current() !== target) throw new Error('项目已切换')
+              return target
+            },
+          }),
+        })
         return { ...state }
       })
     },
     async peerForget(ctx) {
       const vault = await enabled(ctx)
-      return exclusive(ctx, async () => {
+      if (changing) throw new KernelError('conflict', '正在连接')
+      changing = true
+      try {
+        await leavePaused(ctx)
         review = undefined
         const serviceId = vault.read().preferences?.serviceId
         if (serviceId) await new CollaborationClient({ vault }).removeService(serviceId)
         await vault.change((all) => ({ ...all, preferences: { enabled: 'yes' } }))
-      })
+      } finally {
+        changing = false
+      }
     },
     async peerHost(permission, ctx) {
       const vault = await enabled(ctx)
-      return exclusive(ctx, async () => {
+      return hosting(ctx, async (target) => {
         const { origin, tls, serviceId } = vault.read().preferences ?? {}
         if (!origin || !tls || !serviceId) throw new KernelError('refused', '请先添加协作服务')
-        const target = current()
         const project = await projectKey(vault, target.project.dir)
         const api = pinned(vault, origin, tls)
         const service = api.service(serviceId)
@@ -156,7 +206,10 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
           }
           guard()
           const state: PeerRoom = { room, invite, owner: true, permission, phase: 'waiting', ...(await stun(service.turnUri)) }
-          active = new Room({ state, service: serviceId, caller: ctx.client, self, owner: { current: guard, project }, api, vault })
+          active.set(room, {
+            room: new Room({ state, service: serviceId, caller: ctx.client, self, owner: { current: guard, project }, api, vault }),
+            owner: target,
+          })
           return { ...state }
         } catch (error) {
           await api.close(serviceId, room)
@@ -170,6 +223,10 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
     peerPoll(room, ctx) {
       const link = controller(ctx, room)
       return link.work(() => link.poll())
+    },
+    peerMedia(room, asset, ctx) {
+      const link = controller(ctx, room)
+      return link.work(() => link.sync().requestMedia(asset))
     },
     peerSignal(room, signal, ctx) {
       return controller(ctx, room).channel().send(signal)
@@ -208,18 +265,18 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
     },
     peerLeave(room, ctx) {
       controller(ctx, room)
-      return leave()
+      return leave(room)
     },
   }
   return {
     handlers,
     async disconnected(client: string) {
       if (review?.client === client) review = undefined
-      if (active?.caller === client) await leave()
+      await leaveByClient(client)
     },
     close: async () => {
       closed = true
-      await leave()
+      for (const room of [...active.keys()]) await leave(room)
     },
   }
 }

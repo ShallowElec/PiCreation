@@ -6,8 +6,10 @@ import type { Contribution } from './api'
 import { VIEW } from './savedView'
 import { STORY } from './story'
 
+export const FILM = 'film'
+
 /** Project records that do not occupy space must not be selected or moved with the cards. */
-export const onCanvas = (type: string): boolean => type !== VIEW && type !== STORY
+export const onCanvas = (type: string): boolean => type !== VIEW && type !== STORY && type !== FILM
 
 /** The app's id in the contributions index. */
 export const APP = 'picreation.app'

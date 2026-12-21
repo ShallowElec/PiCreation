@@ -60,6 +60,8 @@ const DEFAULT_DIRECT_TIMEOUT_MS = 10_000
 const DEFAULT_MAX_MESSAGE_BYTES = 64 * 1024
 const DEFAULT_HIGH_WATER_MARK = 256 * 1024
 const DEFAULT_LOW_WATER_MARK = 64 * 1024
+/** WebRTC may report a momentary disconnected state while ICE changes networks. */
+const RECOVERY_TIMEOUT_MS = 3_000
 
 function candidateValue(candidate: RTCIceCandidate): RTCIceCandidateInit {
   return typeof candidate.toJSON === 'function'
@@ -102,6 +104,7 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
   let authenticated = false
   let requestingRelay = false
   let directTimer: ReturnType<typeof setTimeout> | undefined
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined
   let pendingCandidates: RTCIceCandidateInit[] = []
   let pendingMessages: Uint8Array[] = []
   let releaseLocalCandidates: (() => Promise<void>) | undefined
@@ -118,8 +121,14 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     directTimer = undefined
   }
 
+  const stopRecovery = () => {
+    if (recoveryTimer !== undefined) clearTimeout(recoveryTimer)
+    recoveryTimer = undefined
+  }
+
   const reset = () => {
     stopTimer()
+    stopRecovery()
     const previous = current
     current = undefined
     channel = undefined
@@ -150,6 +159,18 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     update('paused')
   }
 
+  const recover = (connection: RTCPeerConnection, messageGeneration: number) => {
+    if (!isCurrent(connection, messageGeneration) || !authenticated || recoveryTimer !== undefined) return
+    update(currentKind === 'relay' ? 'connecting-relay' : 'connecting-direct')
+    recoveryTimer = setTimeout(() => pause(connection, messageGeneration), RECOVERY_TIMEOUT_MS)
+  }
+
+  const recovered = (connection: RTCPeerConnection, messageGeneration: number) => {
+    if (!isCurrent(connection, messageGeneration) || !authenticated || recoveryTimer === undefined) return
+    stopRecovery()
+    update(currentKind === 'relay' ? 'connected-relay' : 'connected-direct')
+  }
+
   const onOpen = async (connection: RTCPeerConnection, messageGeneration: number) => {
     if (!isCurrent(connection, messageGeneration)) return
     update('verifying')
@@ -165,6 +186,7 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     if (!verified) return pause(connection, messageGeneration)
     authenticated = true
     stopTimer()
+    stopRecovery()
     update(currentKind === 'relay' ? 'connected-relay' : 'connected-direct')
     for (const message of pendingMessages.splice(0)) {
       if (!isCurrent(connection, messageGeneration) || !authenticated) return
@@ -234,17 +256,21 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     connection.ondatachannel = ({ channel: incoming }) => bindChannel(connection, messageGeneration, incoming)
     connection.oniceconnectionstatechange = () => {
       if (!isCurrent(connection, messageGeneration)) return
+      if (connection.iceConnectionState === 'disconnected') return recover(connection, messageGeneration)
+      if (connection.iceConnectionState === 'connected' || connection.iceConnectionState === 'completed')
+        return recovered(connection, messageGeneration)
       if (connection.iceConnectionState === 'failed') {
-        if (kind === 'direct' && mayStartRelay) void fallback(connection, messageGeneration)
-        else if (kind === 'relay' || authenticated) pause(connection, messageGeneration)
+        if (kind === 'direct' && mayStartRelay && !authenticated) void fallback(connection, messageGeneration)
+        else pause(connection, messageGeneration)
       }
     }
     connection.onconnectionstatechange = () => {
       if (!isCurrent(connection, messageGeneration)) return
-      if (connection.connectionState === 'disconnected' && authenticated) return pause(connection, messageGeneration)
+      if (connection.connectionState === 'disconnected') return recover(connection, messageGeneration)
+      if (connection.connectionState === 'connected') return recovered(connection, messageGeneration)
       if (connection.connectionState === 'failed' || connection.connectionState === 'closed') {
-        if (kind === 'direct' && mayStartRelay) void fallback(connection, messageGeneration)
-        else if (kind === 'relay' || authenticated) pause(connection, messageGeneration)
+        if (kind === 'direct' && mayStartRelay && !authenticated) void fallback(connection, messageGeneration)
+        else pause(connection, messageGeneration)
       }
     }
     // An answerer waits for the owner's fallback offer. Both ends must eventually leave an unreachable room.
@@ -363,6 +389,7 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     acceptSignal: (message) => submit(() => accept(message)),
     send: (message) => {
       if (!authenticated || !channel || channel.readyState !== 'open') throw new Error('协作连接尚未核对')
+      if (state !== 'connected-direct' && state !== 'connected-relay') throw new Error('协作连接正在恢复')
       if (message.byteLength > maxMessageBytes) throw new Error('协作消息过大')
       if (channel.bufferedAmount > highWaterMark) throw new Error('协作连接正忙')
       // Copy so a SharedArrayBuffer-backed view never crosses the browser boundary.

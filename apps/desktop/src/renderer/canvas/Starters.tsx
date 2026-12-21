@@ -45,6 +45,8 @@ export function Starters({
   // The sample board opens as a project of one's own, which an editor of someone else's projects may not make.
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const keyOf = useKeyOf(store)
+  const rows = starterRows({ backend, doc, envs })
+  const imported = rows.find((row) => row.action.do === 'import')
   const [sample, setSample] = useState(false)
   const opener = useOpenSample()
   useEffect(() => {
@@ -66,7 +68,7 @@ export function Starters({
     <div className="starters" role="region" aria-label="从这里开始">
       <h2>从这里开始</h2>
       <div className="starter-cards">
-        {starterRows({ backend, doc, envs }).map((row) => {
+        {rows.map((row) => {
           const Tile = TILES[row.tile]
           return (
             <button
@@ -109,8 +111,20 @@ export function Starters({
           <icon.Frame />
           写剧本
         </button>
+        <button className="starter-story" onClick={() => store.set({ workspace: 'board' })}>
+          <icon.Frame />
+          从分镜开始
+        </button>
+        <button className="starter-add" disabled={!imported} onClick={() => imported && pick(imported)}>
+          <icon.Plus />
+          导入图片或视频
+        </button>
+        <button className="starter-story" onClick={() => store.set({ workspace: 'edit' })}>
+          <icon.Frame />
+          开始剪辑
+        </button>
       </div>
-      <p className="starter-hint">或者双击任意处、把图片拖进来、粘贴进来</p>
+      <p className="starter-hint">剧本、分镜、素材和剪辑不需要模型。</p>
       {mayOwn && sample && (
         <button className="starter-sample" disabled={opener.opening} onClick={opener.open}>
           <icon.Sheet />

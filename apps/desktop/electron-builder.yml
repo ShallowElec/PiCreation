@@ -15,6 +15,12 @@ files:
 asarUnpack:
   - out/renderer/**
 extraResources:
+  # Creative skills copied only after the user explicitly confirms installation into their own coding agent.
+  - from: ../../packages/agent/skills
+    to: skills
+    filter:
+      - '**/*'
+      - '!**/*.test.ts'
   # The built-in plugins, read by the plugin host from the resources folder of an installed app.
   - from: ../../plugins
     to: plugins

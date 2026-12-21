@@ -210,18 +210,20 @@ const JOIN = /^([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
 /** How often idle project kernels are looked for. */
 const IDLE_SWEEP_MS = 60_000
 /** Where a part's upload goes when whole: a project's pictures, its project files, or a plugin for the server's worker. */
-const UPLOAD_TO = /^\/p\/([0-9a-f]{16})(\/assets|\/projects\/import|\/plugin-archive)$/
+const UPLOAD_TO = /^\/p\/([0-9a-f]{16})(\/assets|\/media|\/projects\/import|\/plugin-archive)$/
 const TOO_LARGE_PICTURE = '图片超过 4 GB'
+const TOO_LARGE_MEDIA = '媒体文件超过 4 GB'
 /**
  * The most parts an upload to each place has, as many as the largest the kernel takes there sent whole, and what the
  * kernel answers one larger.
  */
 const MOST_PARTS: Record<string, { parts: number; error: string }> = {
   '/assets': { parts: Math.ceil(BUNDLE_LIMIT / UPLOAD_PART), error: TOO_LARGE_PICTURE },
+  '/media': { parts: Math.ceil(BUNDLE_LIMIT / UPLOAD_PART), error: TOO_LARGE_MEDIA },
   '/projects/import': { parts: Math.ceil(BUNDLE_LIMIT / UPLOAD_PART), error: TOO_LARGE_BUNDLE },
   '/plugin-archive': { parts: Math.ceil(PLUGIN_ARCHIVE_LIMIT / UPLOAD_PART), error: TOO_LARGE_PLUGIN },
 }
-const BAD_PART = 'a part is PUT /uploads/<id>/<n>?of=<count>&to=/p/<project>/(assets|projects/import|plugin-archive), at most 64 MiB'
+const BAD_PART = 'a part is PUT /uploads/<id>/<n>?of=<count>&to=/p/<project>/(assets|media|projects/import|plugin-archive), at most 64 MiB'
 
 /**
  * What a redemption posts: a page's form, a digit to a box, or a program's JSON `{ code, name?, kind? }`; null when
@@ -910,7 +912,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (count > most.parts) return json(res, 413, { error: most.error, code: 'invalid' })
       if (!reachable(project, who)) return turnAway(req, res, 'not-found', NO_PROJECT)
       // The kernel would refuse the whole of someone who may not install plugins, so no part of theirs takes the disk.
-      const why = rest === '/plugin-archive' && refusal(holder(who), 'admin')
+      const why = rest === '/plugin-archive' ? refusal(holder(who), 'admin') : rest === '/media' ? refusal(holder(who), 'edit') : undefined
       if (why) return turnAway(req, res, 'forbidden', why)
       if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
       // Sending the parts is using the project, as long as it takes, as its one request would be.

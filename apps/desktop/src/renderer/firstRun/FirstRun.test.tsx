@@ -159,6 +159,20 @@ function firstRun({
 
 const none = () => undefined
 
+it('leads an empty project with creation paths that do not require a model', async () => {
+  const store = firstRun()
+  const imported = vi.fn()
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} onImport={imported} />)
+  await page.settle()
+
+  expect(page.text()).toContain('剧本、分镜、素材和剪辑不需要模型。')
+  expect(['写剧本', '从分镜开始', '导入图片或视频', '开始剪辑', '配置图片生成'].every((label) => page.said().includes(label))).toBe(true)
+  await page.click('从分镜开始')
+  expect(store.state.workspace).toBe('board')
+  await page.click('导入图片或视频')
+  expect(imported).toHaveBeenCalledOnce()
+})
+
 it.each([
   ['the models that can run', ['sketch', 'paint'], '2 个模型可用'],
   ['the plan to download when only models without an engine or a key are offered', [], '开始下载'],

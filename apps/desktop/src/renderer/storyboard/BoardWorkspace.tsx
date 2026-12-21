@@ -4,13 +4,14 @@
  * canvas-linked thumbnails. Never requires shot numbers or optional fields.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { useCallback, useId, useState } from 'react'
+import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
 import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
+import { canMergeShots } from './shotEditing'
 
 export type BoardLayout = 'read' | 'grid' | 'strip'
 export type BoardFilter = 'all' | 'missing' | 'linked'
@@ -65,6 +66,9 @@ export function BoardWorkspace({
   onAddShot,
   onUpdateShot,
   onMoveShot,
+  onReorderShot,
+  onSplitShot,
+  onMergeShot,
   onRemoveShot,
   onApply,
   onLocateCanvas,
@@ -100,6 +104,9 @@ export function BoardWorkspace({
   onAddShot(afterIndex?: number): void
   onUpdateShot(id: string, patch: Partial<StoryShot>): void
   onMoveShot(index: number, direction: -1 | 1): void
+  onReorderShot(from: number, to: number): void
+  onSplitShot(id: string, at: number): void
+  onMergeShot(id: string): void
   onRemoveShot(shot: StoryShot, index: number): void
   onApply(): void
   onLocateCanvas(nodeId: string): void
@@ -110,10 +117,14 @@ export function BoardWorkspace({
   const importId = useId()
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const [menuShotId, setMenuShotId] = useState<string | null>(null)
+  const [caretByShot, setCaretByShot] = useState<Record<string, number>>({})
+  const [draggedShotId, setDraggedShotId] = useState<string | null>(null)
+  const [dropShotId, setDropShotId] = useState<string | null>(null)
   const closeViewMenu = useCallback(() => setViewMenuOpen(false), [])
   const closeShotMenu = useCallback(() => setMenuShotId(null), [])
 
   const editable = mayEdit && !applying && !leaving
+  const canReorder = editable && filter === 'all'
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
   const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds).needsAttention).length
@@ -210,6 +221,11 @@ export function BoardWorkspace({
     const isMenuOpen = menuShotId === shot.id
     const linkedId = linked(shot.id)
     const num = shotDisplayNumber(shot, index)
+    const caret = caretByShot[shot.id] ?? -1
+    const next = plan.shots[index + 1]
+    const merge = next
+      ? canMergeShots(shot, next, Boolean(linked(shot.id)), Boolean(linked(next.id)))
+      : { ok: false as const, reason: '没有下一镜可合并' }
     return (
       <div className="shot-menu-wrap">
         <button
@@ -257,6 +273,25 @@ export function BoardWorkspace({
             {mayEdit && (
               <>
                 <Item
+                  disabled={!editable || !shot.action.trim() || !(caret > 0 && caret < shot.action.length)}
+                  onClick={() => {
+                    closeShotMenu()
+                    onSplitShot(shot.id, caretByShot[shot.id] ?? -1)
+                  }}
+                >
+                  按光标拆分
+                </Item>
+                <Item
+                  disabled={!editable || !merge.ok}
+                  tip={merge.ok ? undefined : merge.reason}
+                  onClick={() => {
+                    closeShotMenu()
+                    onMergeShot(shot.id)
+                  }}
+                >
+                  合并下一镜
+                </Item>
+                <Item
                   onClick={() => {
                     closeShotMenu()
                     onAddShot(index)
@@ -281,24 +316,110 @@ export function BoardWorkspace({
     )
   }
 
+  const updateCaret = (shot: StoryShot, element: HTMLTextAreaElement) => {
+    setCaretByShot((current) => (current[shot.id] === element.selectionStart ? current : { ...current, [shot.id]: element.selectionStart }))
+  }
+
+  const renderEditingActions = (shot: StoryShot, index: number) => {
+    if (!mayEdit) return null
+    const at = caretByShot[shot.id] ?? -1
+    const next = plan.shots[index + 1]
+    const merge = next
+      ? canMergeShots(shot, next, Boolean(linked(shot.id)), Boolean(linked(next.id)))
+      : { ok: false as const, reason: '没有下一镜可合并' }
+    return (
+      <div className="shot-edit-actions" aria-label={`镜头 ${shotDisplayNumber(shot, index)} 编辑操作`}>
+        <button
+          type="button"
+          className="story-btn xs quiet"
+          disabled={!editable || !shot.action.trim() || at <= 0 || at >= shot.action.length}
+          data-tip="在光标处拆分（Ctrl/⌘+Shift+Enter）"
+          onClick={() => onSplitShot(shot.id, at)}
+        >
+          拆分
+        </button>
+        <button
+          type="button"
+          className="story-btn xs quiet"
+          disabled={!editable || !merge.ok}
+          data-tip={merge.ok ? '合并下一镜' : merge.reason}
+          onClick={() => onMergeShot(shot.id)}
+        >
+          合并下一镜
+        </button>
+      </div>
+    )
+  }
+
+  const dragProps = (shot: StoryShot, index: number) => ({
+    draggable: canReorder,
+    onDragStart: (event: DragEvent<HTMLElement>) => {
+      if ((event.target as Element).closest?.('textarea, input, select, button')) {
+        event.preventDefault()
+        return
+      }
+      event.dataTransfer.effectAllowed = 'move'
+      event.dataTransfer.setData('text/plain', shot.id)
+      setDraggedShotId(shot.id)
+    },
+    onDragOver: (event: DragEvent<HTMLElement>) => {
+      if (!canReorder || !draggedShotId || draggedShotId === shot.id) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+      setDropShotId(shot.id)
+    },
+    onDrop: (event: DragEvent<HTMLElement>) => {
+      if (!canReorder) return
+      event.preventDefault()
+      const id = event.dataTransfer.getData('text/plain') || draggedShotId
+      const from = plan.shots.findIndex((item) => item.id === id)
+      if (from < 0 || from === index) {
+        setDropShotId(null)
+        setDraggedShotId(null)
+        return
+      }
+      const box = event.currentTarget.getBoundingClientRect()
+      const after = layout === 'strip' ? event.clientX > box.left + box.width / 2 : event.clientY > box.top + box.height / 2
+      let to = index + (after ? 1 : 0)
+      if (from < to) to -= 1
+      onReorderShot(from, Math.max(0, Math.min(plan.shots.length - 1, to)))
+      setDropShotId(null)
+      setDraggedShotId(null)
+    },
+    onDragEnd: () => {
+      setDropShotId(null)
+      setDraggedShotId(null)
+    },
+  })
+
   const renderReadRow = (shot: StoryShot, index: number) => {
     const num = shotDisplayNumber(shot, index)
     const selected = detailShot?.id === shot.id
     return (
-      <article key={shot.id} className={`story-shot board-row${hideStills ? ' no-still' : ''}${selected ? ' selected' : ''}`}>
+      <article
+        key={shot.id}
+        className={`story-shot board-row${hideStills ? ' no-still' : ''}${selected ? ' selected' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
+        {...dragProps(shot, index)}
+      >
         <div className="board-row-main">
           <div className="board-num-col">
             <span className="board-num mono">{num}</span>
             {mayEdit && (
               <div className="board-reorder">
-                <button type="button" aria-label="前移镜头" data-tip="上移" disabled={index === 0} onClick={() => onMoveShot(index, -1)}>
+                <button
+                  type="button"
+                  aria-label="前移镜头"
+                  data-tip={canReorder ? '上移' : '清除筛选后调整顺序'}
+                  disabled={!canReorder || index === 0}
+                  onClick={() => onMoveShot(index, -1)}
+                >
                   ↑
                 </button>
                 <button
                   type="button"
                   aria-label="后移镜头"
-                  data-tip="下移"
-                  disabled={index === plan.shots.length - 1}
+                  data-tip={canReorder ? '下移' : '清除筛选后调整顺序'}
+                  disabled={!canReorder || index === plan.shots.length - 1}
                   onClick={() => onMoveShot(index, 1)}
                 >
                   ↓
@@ -316,7 +437,16 @@ export function BoardWorkspace({
               value={shot.action}
               placeholder="填写画面描述"
               onChange={(event) => onUpdateShot(shot.id, { action: event.target.value })}
+              onSelect={(event) => updateCaret(shot, event.currentTarget)}
+              onMouseUp={(event) => updateCaret(shot, event.currentTarget)}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'Enter') {
+                  event.preventDefault()
+                  onSplitShot(shot.id, event.currentTarget.selectionStart)
+                }
+              }}
             />
+            {renderEditingActions(shot, index)}
             {renderShotNotes(shot)}
           </div>
           <div className="board-row-end">
@@ -340,7 +470,11 @@ export function BoardWorkspace({
     const num = shotDisplayNumber(shot, index)
     const selected = detailShot?.id === shot.id
     return (
-      <article key={shot.id} className={`story-shot board-grid-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}`}>
+      <article
+        key={shot.id}
+        className={`story-shot board-grid-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
+        {...dragProps(shot, index)}
+      >
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
@@ -365,7 +499,16 @@ export function BoardWorkspace({
           value={shot.action}
           placeholder="填写画面描述"
           onChange={(event) => onUpdateShot(shot.id, { action: event.target.value })}
+          onSelect={(event) => updateCaret(shot, event.currentTarget)}
+          onMouseUp={(event) => updateCaret(shot, event.currentTarget)}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'Enter') {
+              event.preventDefault()
+              onSplitShot(shot.id, event.currentTarget.selectionStart)
+            }
+          }}
         />
+        {renderEditingActions(shot, index)}
         {renderShotNotes(shot)}
       </article>
     )
@@ -376,7 +519,11 @@ export function BoardWorkspace({
     const selected = detailShot?.id === shot.id
     const linkedId = linked(shot.id)
     return (
-      <article key={shot.id} className={`story-shot board-strip-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}`}>
+      <article
+        key={shot.id}
+        className={`story-shot board-strip-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
+        {...dragProps(shot, index)}
+      >
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
@@ -400,7 +547,16 @@ export function BoardWorkspace({
           value={shot.action}
           placeholder="填写画面描述"
           onChange={(event) => onUpdateShot(shot.id, { action: event.target.value })}
+          onSelect={(event) => updateCaret(shot, event.currentTarget)}
+          onMouseUp={(event) => updateCaret(shot, event.currentTarget)}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === 'Enter') {
+              event.preventDefault()
+              onSplitShot(shot.id, event.currentTarget.selectionStart)
+            }
+          }}
         />
+        {renderEditingActions(shot, index)}
         {renderShotNotes(shot)}
         <footer>
           {mayEdit && (
@@ -409,8 +565,8 @@ export function BoardWorkspace({
                 type="button"
                 className="icon-button small"
                 aria-label="前移镜头"
-                data-tip="前移"
-                disabled={index === 0}
+                data-tip={canReorder ? '前移' : '清除筛选后调整顺序'}
+                disabled={!canReorder || index === 0}
                 onClick={() => onMoveShot(index, -1)}
               >
                 <icon.ArrowBack />
@@ -419,8 +575,8 @@ export function BoardWorkspace({
                 type="button"
                 className="icon-button small"
                 aria-label="后移镜头"
-                data-tip="后移"
-                disabled={index === plan.shots.length - 1}
+                data-tip={canReorder ? '后移' : '清除筛选后调整顺序'}
+                disabled={!canReorder || index === plan.shots.length - 1}
                 onClick={() => onMoveShot(index, 1)}
               >
                 <icon.ArrowForward />

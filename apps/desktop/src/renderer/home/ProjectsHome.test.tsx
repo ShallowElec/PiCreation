@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import * as shell from '../shell'
 import { Store } from '../store'
 import { OnServer } from '../ui/labels'
 import { ProjectsHome } from './ProjectsHome'
@@ -191,13 +192,15 @@ it('falls back to 暂无封面 when a thumbnail fails to load and shows a new im
   expect(page.text()).not.toContain('暂无封面')
 })
 
-it('shows missing-folder state with 从列表移除 and blocks owner-only actions on shared projects', async () => {
+it('opens a selected new folder without removing the missing record and blocks owner-only actions on shared projects', async () => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
     item({ key: 'k2', dir: '/gone/old', name: '旧稿', missing: true }),
     item({ key: 'k3', dir: '/srv/shared', name: '合作片', owner: '阿明', role: 'view' }),
   ])
   const forget = vi.spyOn(act.projects, 'forget').mockImplementation(() => undefined)
+  const pick = vi.spyOn(shell, 'pickPath').mockResolvedValue('/projects/recovered')
+  const open = vi.spyOn(act.projects, 'open').mockResolvedValue(undefined)
   const page = mount(
     <OnServer value>
       <ProjectsHome store={homeStore({ server: { name: '机房', role: 'member' } })} />
@@ -206,6 +209,10 @@ it('shows missing-folder state with 从列表移除 and blocks owner-only action
   await page.settle()
 
   expect(page.text()).toContain('找不到文件夹')
+  await page.click('从新位置打开')
+  expect(pick).toHaveBeenCalledWith('folder', '重新定位「旧稿」')
+  expect(open).toHaveBeenCalledWith('/projects/recovered')
+  expect(forget).not.toHaveBeenCalled()
   await page.click('从列表移除')
   expect(forget).toHaveBeenCalledOnce()
 
@@ -215,6 +222,44 @@ it('shows missing-folder state with 从列表移除 and blocks owner-only action
     .filter((b) => b['aria-disabled'] === 'true')
     .map((b) => b['data-tip'])
   expect(disabled).toEqual(expect.arrayContaining(['仅所有者：由 阿明 共享']))
+})
+
+it('organizes projects locally with a named group and favorite filter', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([
+    item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
+    item({ key: 'k2', dir: '/projects/harbor', name: '雾港' }),
+  ])
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  await page.click('整理')
+  await page.type('新建分组', '短片')
+  await page.click('添加')
+  await page.click('更多操作：雾港')
+  await page.click('收藏')
+  await page.click('更多操作：雾港')
+  await page.click('移到「短片」')
+
+  expect(page.text()).toContain('短片')
+  await page.click('收藏')
+  expect(page.text()).toContain('雾港')
+  expect(page.text()).not.toContain('海边灯塔')
+})
+
+it('keeps the chosen search, layout and scroll position for a return to the project page', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const saved = vi.spyOn(sessionStorage, 'setItem')
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  await page.type('搜索项目', '灯塔')
+  await page.click('列表视图')
+  await page.fire('scroll', 'home-scroll', {}, { scrollTop: 180 })
+
+  expect(saved).toHaveBeenLastCalledWith(expect.stringContaining('.view'), expect.stringContaining('"scrollTop":180'))
+  expect(saved.mock.calls.map(([, value]) => value)).toEqual(
+    expect.arrayContaining([expect.stringContaining('"query":"灯塔"'), expect.stringContaining('"layout":"list"')]),
+  )
 })
 
 it('navigates from the home topbar to 模型库 and 设置 places', async () => {

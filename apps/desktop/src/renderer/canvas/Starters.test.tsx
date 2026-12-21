@@ -53,3 +53,19 @@ it('offers a script-first path beside adding cards when the canvas can be edited
   await shown.click('写剧本')
   expect(story).toHaveBeenCalledOnce()
 })
+
+it('opens storyboard, import and editing from an empty canvas without requiring a model', async () => {
+  const pick = vi.fn()
+  const store = page(['view', 'edit', 'run'])
+  const shown = mount(<Starters store={store} pick={pick} add={() => undefined} story={() => undefined} />)
+  await shown.settle()
+
+  await shown.click('从分镜开始')
+  expect(store.state.workspace).toBe('board')
+  store.set({ workspace: 'canvas' })
+  await shown.click('开始剪辑')
+  expect(store.state.workspace).toBe('edit')
+  await shown.click('导入图片或视频')
+  expect(pick).toHaveBeenCalledWith(expect.objectContaining({ action: { do: 'import' } }))
+  expect(shown.text()).toContain('剧本、分镜、素材和剪辑不需要模型。')
+})

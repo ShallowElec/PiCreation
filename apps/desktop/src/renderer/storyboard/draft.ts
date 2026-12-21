@@ -1,5 +1,7 @@
 import { equal, type ProjectDocument } from '@picreation/core'
 import { IMAGE } from '@picreation/kernel/shared/image'
+import { FILM } from '@picreation/kernel/shared/nodeTypes'
+import { FIRST_EPISODE } from '@picreation/kernel/shared/film'
 import { STORY, storySchema, type StoryDraft, type StoryShot } from '@picreation/kernel/shared/story'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { send } from '../actions/commands'
@@ -47,6 +49,7 @@ class Writer {
   state: DraftState
   base: number
   record: ProjectDocument['nodes'][string] | undefined
+  episode: unknown
   timer?: ReturnType<typeof setTimeout>
   saving: Promise<boolean> | null = null
   notify?: () => void
@@ -56,6 +59,7 @@ class Writer {
     this.documentId = store.state.documentId
     this.base = store.state.rev
     this.record = store.state.doc.nodes[STORY]
+    this.episode = store.state.doc.nodes[FILM]?.params['activeEpisode']
     this.state = read(store.state.doc)
   }
 
@@ -71,7 +75,9 @@ class Writer {
     const sync = () => {
       if (
         this.state.status === 'saved' &&
-        (this.store.state.doc.nodes[STORY] !== this.record || this.store.state.documentId !== this.documentId)
+        (this.store.state.doc.nodes[STORY] !== this.record ||
+          this.store.state.documentId !== this.documentId ||
+          this.episode !== this.store.state.doc.nodes[FILM]?.params['activeEpisode'])
       )
         this.reload()
     }
@@ -88,6 +94,7 @@ class Writer {
     const { doc, rev } = this.store.state
     this.documentId = this.store.state.documentId
     this.record = doc.nodes[STORY]
+    this.episode = doc.nodes[FILM]?.params['activeEpisode']
     this.base = rev
     this.publish(read(doc))
   }
@@ -125,7 +132,9 @@ class Writer {
     for (;;) {
       const { plan } = this.state
       if (!this.store.state.online) return this.fail('未连接，请重试')
-      const result = await send('story.save', plan, undefined, this.base, this.documentId)
+      const episode = this.store.state.doc.nodes[FILM]?.params['activeEpisode']
+      if ((episode ?? FIRST_EPISODE) !== (this.episode ?? FIRST_EPISODE)) return this.fail('剧集已切换', 'conflict')
+      const result = await send('story.save', episode ? { ...plan, episodeId: episode } : plan, undefined, this.base, this.documentId)
       if (!result.ok && result.code === 'stale') return this.fail('剧本已在其他窗口修改', 'conflict')
       // A disk error can occur after the project has already accepted and broadcast the edit.
       const { rev, doc } = this.store.state

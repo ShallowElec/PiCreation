@@ -175,6 +175,8 @@ const BAD_TOKEN = '访问链接已过期或无效：请向项目所有者重新�
 const WRONG_CODE = '配对码不对或已失效：在运行 PiCreation 的电脑上重新生成。'
 const TOO_MANY = '尝试次数过多：一分钟后再试。'
 export const TOO_LARGE_BUNDLE = '项目文件超过 4 GB'
+/** Large video and sound uploads share the project's 4 GB import ceiling, but stream rather than buffer. */
+const TOO_LARGE_MEDIA = '媒体文件超过 4 GB'
 /** The most a plugin archive sent from a page may be: plugins bring code, not models. */
 export const PLUGIN_ARCHIVE_LIMIT = 256 * 1024 * 1024
 export const TOO_LARGE_PLUGIN = '插件包超过 256 MB'
@@ -952,6 +954,17 @@ export async function serve(
     if (req.method === 'POST' && pathname === '/assets') {
       if (!allowed(res, principal, 'edit')) return
       return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
+    }
+    if (req.method === 'POST' && pathname === '/media') {
+      if (!allowed(res, principal, 'edit')) return
+      if (Number(req.headers['content-length']) > BUNDLE_LIMIT) return failCall(res, 413, 'invalid', TOO_LARGE_MEDIA)
+      try {
+        return json(res, 200, { id: await kernel.importMedia(limited(req, BUNDLE_LIMIT, TOO_LARGE_MEDIA)) })
+      } catch (error) {
+        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+        if (error instanceof TooLarge) return failCall(res, 413, 'invalid', error.message)
+        throw error
+      }
     }
     if (req.method === 'POST' && pathname === '/projects/import') {
       if (!allowed(res, principal, 'own')) return

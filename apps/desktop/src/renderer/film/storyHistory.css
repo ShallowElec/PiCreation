@@ -1,0 +1,196 @@
+.story-history {
+  position: absolute;
+  z-index: 30;
+  top: 56px;
+  right: 18px;
+  bottom: 18px;
+  width: min(390px, calc(100vw - 28px));
+  overflow: auto;
+  background: var(--sr-s0, #110e0b);
+  color: var(--sr-t1, #f2ede5);
+  border: 1px solid oklch(0.975 0.014 85 / 0.12);
+  border-radius: 12px;
+  box-shadow: 0 20px 70px #0009;
+  font-size: 13px;
+}
+.story-history button,
+.story-history input,
+.story-history textarea {
+  font: inherit;
+}
+.story-history-head,
+.story-history-row,
+.story-history-section-head,
+.story-history-actions,
+.story-history-apply {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.story-history-head {
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 14px;
+  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
+}
+.story-history-head div {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.story-history-head span,
+.story-history small {
+  color: var(--sr-t3, #827b73);
+}
+.story-history-head button,
+.story-history-section-head button,
+.story-history-actions button {
+  background: transparent;
+  border: 0;
+  color: var(--sr-t2, #bbb4aa);
+  padding: 5px;
+}
+.story-history-section,
+.story-history-detail {
+  padding: 13px 14px;
+  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
+}
+.story-history-row label {
+  white-space: nowrap;
+}
+.story-history input,
+.story-history textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  background: var(--sr-s1, #181411);
+  border: 1px solid oklch(0.975 0.014 85 / 0.11);
+  border-radius: 6px;
+  color: inherit;
+  outline: none;
+}
+.story-history textarea {
+  display: block;
+  min-height: 64px;
+  resize: vertical;
+  margin-top: 7px;
+  line-height: 1.5;
+}
+.story-history-row button,
+.story-history-import,
+.story-history-apply button,
+.story-history-confirm .primary {
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--sr-star, #e6bd67);
+  color: var(--sr-star-ink, #251b0c);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.story-history button:disabled {
+  opacity: 0.45;
+}
+.story-history-empty {
+  margin: 10px 0 0;
+  color: var(--sr-t3, #827b73);
+}
+.story-history-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.story-history-version,
+.story-history-candidate {
+  display: flex;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  text-align: left;
+  flex-direction: column;
+  gap: 2px;
+}
+.story-history-version:hover,
+.story-history-candidate:hover,
+.story-history-candidate.active {
+  background: var(--sr-s2, #24201c);
+}
+.story-history-suggestions textarea {
+  margin-bottom: 7px;
+}
+.story-history-candidates {
+  margin-top: 10px;
+}
+.story-history-detail label {
+  display: block;
+  margin-top: 9px;
+  color: var(--sr-t2, #bbb4aa);
+}
+.story-history-detail label input,
+.story-history-detail label textarea {
+  margin-top: 4px;
+}
+.story-history-source {
+  display: flex;
+  justify-content: space-between;
+  color: var(--sr-star, #e6bd67);
+  margin: 9px 0;
+}
+.story-history-source button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+}
+.story-history-shots {
+  margin-top: 10px;
+  border-top: 1px solid oklch(0.975 0.014 85 / 0.08);
+}
+.story-history-shots label {
+  display: grid;
+  grid-template-columns: auto 25px 1fr;
+  gap: 7px;
+  padding: 7px 0;
+  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.055);
+  color: var(--sr-t1, #f2ede5);
+}
+.story-history-shots b {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.story-history-apply {
+  margin-top: 12px;
+}
+.story-history-apply button:last-child {
+  background: var(--sr-s2, #24201c);
+  color: var(--sr-t1, #f2ede5);
+}
+.story-history-confirm {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 14px;
+  background: var(--sr-s2, #24201c);
+  border-top: 1px solid oklch(0.975 0.014 85 / 0.12);
+}
+.story-history-confirm p {
+  margin: 0 0 9px;
+}
+.story-history-confirm button {
+  margin-right: 6px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--sr-s3, #302925);
+  color: inherit;
+}
+.story-history-error {
+  padding: 8px 14px;
+  background: var(--sr-err-soft, #482523);
+  color: var(--sr-err, #ffaaa3);
+}

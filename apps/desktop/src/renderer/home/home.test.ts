@@ -1,7 +1,24 @@
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { State } from '../store'
-import { coverThumbUrl, filterProjects, gridBalanceClass, mergeCurrentProject, shouldStartOnHome } from './home'
+import {
+  addHomeGroup,
+  coverThumbUrl,
+  filterOrganizedProjects,
+  filterProjects,
+  gridBalanceClass,
+  homeOrganizationKey,
+  homeProjectKey,
+  mergeCurrentProject,
+  readHomeOrganization,
+  setHomeGroup,
+  shouldStartOnHome,
+  toggleArchived,
+  toggleFavorite,
+  writeHomeOrganization,
+} from './home'
+
+afterEach(() => vi.unstubAllGlobals())
 
 const emptyDoc = { nodes: {}, edges: {} }
 
@@ -80,4 +97,27 @@ it('filters projects by query and ownership scope and picks balanced grid modifi
     'few-5',
     'many',
   ])
+})
+
+it('keeps favorites, archives and named groups in this browser and filters archived projects out of ordinary views', () => {
+  const lighthouse = summary({ key: 'lighthouse', dir: '/p/lighthouse', name: '海边灯塔' })
+  const harbor = summary({ key: 'harbor', dir: '/p/harbor', name: '雾港' })
+  const memory = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => memory.set(key, value),
+  })
+
+  const storageKey = homeOrganizationKey({ id: 'device-a' }, { name: '剪辑机' })
+  expect(storageKey).not.toContain('海边灯塔')
+  let organization = toggleFavorite({ favorites: [], archived: [], groups: {} }, homeProjectKey(lighthouse))
+  organization = setHomeGroup(addHomeGroup(organization, '短片'), homeProjectKey(lighthouse), '短片')
+  organization = toggleArchived(organization, homeProjectKey(harbor))
+  writeHomeOrganization(storageKey, organization)
+
+  expect(readHomeOrganization(storageKey)).toEqual(organization)
+  expect(filterOrganizedProjects([lighthouse, harbor], '', 'all', organization).map((project) => project.name)).toEqual(['海边灯塔'])
+  expect(filterOrganizedProjects([lighthouse, harbor], '', 'favorites', organization).map((project) => project.name)).toEqual(['海边灯塔'])
+  expect(filterOrganizedProjects([lighthouse, harbor], '', 'group:短片', organization).map((project) => project.name)).toEqual(['海边灯塔'])
+  expect(filterOrganizedProjects([lighthouse, harbor], '', 'archived', organization).map((project) => project.name)).toEqual(['雾港'])
 })

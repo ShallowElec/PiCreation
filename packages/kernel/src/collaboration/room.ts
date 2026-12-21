@@ -11,6 +11,7 @@ interface Participants {
   caller?: string
   self: string
   owner?: { current: () => Session; project: string }
+  member?: () => Session
   peer?: string
   vault: Vault
   api: CollaborationClient
@@ -129,6 +130,7 @@ export class Room {
       api,
       { serviceId: service, room: state.room, generation, self, peer, permission: state.permission },
       lease,
+      this.#members.member,
     )
     state.phase = 'connected'
     return true
@@ -152,7 +154,14 @@ export class Room {
     if (this.state.phase !== 'paused') {
       this.#live()
       const changes = await this.#sync?.poll()
-      this.#visible = { state: this.state, signals: [], outgoing: [], document: changes?.document, draft: changes?.draft }
+      this.#visible = {
+        state: this.state,
+        signals: [],
+        outgoing: [],
+        document: changes?.document,
+        draft: changes?.draft,
+        transfer: changes?.transfer,
+      }
       if (!this.#abort.signal.aborted)
         return { ...this.#visible, state: { ...this.state }, signals: this.#signals.splice(0), outgoing: changes?.outgoing ?? [] }
     }
@@ -167,12 +176,13 @@ export class Room {
     delete this.state.request
     if (reason) this.state.error = reason
     this.#signals.length = 0
+    void this.#sync?.close()
   }
 
   async leave() {
     this.pause()
     const { api, service, state } = this.#members
-    await Promise.all([this.#events, this.#queue])
+    await Promise.all([this.#events, this.#queue, this.#sync?.close()])
     try {
       if (state.owner) await api.close(service, state.room)
     } finally {

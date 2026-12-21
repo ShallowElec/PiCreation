@@ -42,6 +42,8 @@ const auth = { authorization: `Bearer ${TOKEN}` }
 const ADMIN = 'admin-secret'
 /** The smallest PNG there is: one transparent pixel. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==', 'base64')
+/** A valid ISO BMFF file signature; Project.putFile validates the header before accepting media. */
+const MP4 = Buffer.from([0, 0, 0, 16, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])
 
 let dir = ''
 let kernel: Kernel
@@ -405,6 +407,16 @@ describe('the HTTP layer', () => {
     expect(Buffer.from(await res.arrayBuffer())).toEqual(PNG)
     expect(res.headers.get('content-type')).toBe('image/png')
     expect(res.headers.get('cache-control')).toContain('immutable')
+  })
+
+  it('streams a supported media upload into the project while leaving picture-only /assets validation unchanged', async () => {
+    const upload = await fetch(`${base}/media`, { method: 'POST', headers: auth, body: MP4 })
+    const { id } = (await upload.json()) as { id: string }
+    expect(id).toMatch(/^[0-9a-f]{64}\.mp4$/)
+    expect(Buffer.from(await (await fetch(`${base}/assets/${id}`, { headers: auth })).arrayBuffer())).toEqual(MP4)
+
+    const invalid = await fetch(`${base}/media`, { method: 'POST', headers: auth, body: 'not media' })
+    expect([invalid.status, await invalid.json()]).toEqual([400, { error: '不支持的媒体格式', code: 'invalid' }])
   })
 
   it('serves a thumbnail in the width asked for, made once and then read from the data folder', async () => {
@@ -824,6 +836,7 @@ describe('tokens and their scopes', () => {
     const headers = { authorization: `Bearer ${token}` }
     expect((await fetch(`${base}/assets/${id}`, { headers })).status).toBe(200)
     expect((await fetch(`${base}/assets`, { method: 'POST', headers, body: PNG })).status).toBe(403)
+    expect((await fetch(`${base}/media`, { method: 'POST', headers, body: MP4 })).status).toBe(403)
     await (await openStream(undefined, token)).close()
   })
 

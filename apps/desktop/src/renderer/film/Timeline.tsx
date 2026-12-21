@@ -1,0 +1,537 @@
+import { assetUrl } from '@picreation/kernel/shared/api'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+import { Link, Lock, Sound } from '../icons'
+import { cutProblems, pictureEnd, type EditAction } from '@picreation/kernel/shared/editCut'
+import type { Cut, FilmClip, FilmSource, Track } from '@picreation/kernel/shared/timeline'
+import './timeline.css'
+
+export interface TimelineProps {
+  cut: Cut
+  frame: number
+  selected?: string
+  onSelect(id: string | undefined): void
+  onSeek(frame: number): void
+  onEdit(action: EditAction): void
+  /** Used for track visibility, lock, mute and sync controls. */
+  onChange(cut: Cut): void
+  readOnly: boolean
+  /** Editing actions supplied by the workspace, kept beside the timeline name. */
+  tools?: ReactNode
+  /** A local-only URL resolver. It is deliberately optional so project data never stores a path. */
+  audioUrl?(source: FilmSource): string | undefined
+}
+
+type Drag = {
+  kind: 'clip' | 'sound' | 'caption' | 'trim'
+  id: string
+  startX: number
+  start: number
+  frames: number
+  inFrame?: number
+} | null
+const labels: Record<Track, string> = {
+  picture: 'V1 画面',
+  captions: 'T1 字幕',
+  dialogue: 'A1 对白',
+  ambience: 'A2 环境',
+  effects: 'A3 音效',
+  music: 'A4 配乐',
+}
+const LABEL = 188
+export const timelineFitScale = (frames: number, width: number) =>
+  Math.max(0.6, Math.min(24, (Math.max(260, width - LABEL) - 36) / Math.max(1, frames)))
+export const timelineRulerTime = (frame: number, fps: number) => {
+  const seconds = Math.floor(frame / fps)
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+/** A nearby playhead or edit point wins only inside the eight-screen-pixel magnetic threshold. */
+export const snapToTimeline = (frame: number, candidates: readonly number[], pixelsPerFrame: number, bypass = false) => {
+  const rounded = Math.max(0, Math.round(frame))
+  if (bypass) return rounded
+  const nearest = candidates.reduce<number | undefined>(
+    (best, candidate) => (best === undefined || Math.abs(candidate - frame) < Math.abs(best - frame) ? candidate : best),
+    undefined,
+  )
+  return nearest !== undefined && Math.abs(nearest - frame) * pixelsPerFrame <= 8 ? nearest : rounded
+}
+const time = (frame: number, fps: number) =>
+  `${String(Math.floor(frame / fps / 60)).padStart(2, '0')}:${String(Math.floor(frame / fps) % 60).padStart(2, '0')}:${String(frame % fps).padStart(2, '0')}`
+
+type DecodedWave = { sampleRate: number; values: Float32Array }
+const decodedWaves = new Map<string, Promise<DecodedWave>>()
+
+function decodedWave(url: string) {
+  const cached = decodedWaves.get(url)
+  if (cached) return cached
+  const next = (async () => {
+    const context = new AudioContext()
+    try {
+      const response = await fetch(url)
+      const data = await response.arrayBuffer()
+      const decoded = await context.decodeAudioData(data)
+      return { sampleRate: decoded.sampleRate, values: decoded.getChannelData(0).slice() }
+    } finally {
+      await context.close()
+    }
+  })()
+  decodedWaves.set(url, next)
+  void next.catch(() => decodedWaves.delete(url))
+  return next
+}
+
+const wavePeaks = (wave: DecodedWave, inFrame: number, frames: number, fps: number, sourceDuration?: number, bars = 72) => {
+  const start = Math.min(wave.values.length, Math.max(0, Math.floor((inFrame / fps) * wave.sampleRate)))
+  const sourceEnd =
+    sourceDuration === undefined ? wave.values.length : Math.min(wave.values.length, Math.floor(sourceDuration * wave.sampleRate))
+  const end = Math.min(sourceEnd, start + Math.ceil((frames / fps) * wave.sampleRate))
+  const step = Math.max(1, Math.ceil((end - start) / bars))
+  return Array.from({ length: bars }, (_, index) => {
+    let peak = 0
+    for (let point = start + index * step; point < Math.min(end, start + (index + 1) * step); point++)
+      peak = Math.max(peak, Math.abs(wave.values[point]!))
+    return peak
+  })
+}
+
+function AudioWave({
+  url,
+  inFrame,
+  frames,
+  fps,
+  sourceDuration,
+}: {
+  url?: string
+  inFrame: number
+  frames: number
+  fps: number
+  sourceDuration?: number
+}) {
+  const [peaks, setPeaks] = useState<number[] | null>(null)
+  useEffect(() => {
+    if (!url || typeof AudioContext === 'undefined') {
+      setPeaks(null)
+      return
+    }
+    let live = true
+    void decodedWave(url)
+      .then((decoded) => {
+        if (live) setPeaks(wavePeaks(decoded, inFrame, frames, fps, sourceDuration))
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [fps, frames, inFrame, sourceDuration, url])
+  const read = Boolean(peaks)
+  return (
+    <span className={`film-wave${read ? '' : ' empty'}`} aria-label={read ? '声音波形' : '未读取波形'}>
+      {(peaks ?? []).map((value, i) => (
+        <i key={i} style={{ '--peak': value } as CSSProperties} />
+      ))}
+    </span>
+  )
+}
+
+function ClipThumb({ source }: { source: FilmClip['source'] }) {
+  const [videoFailed, setVideoFailed] = useState(false)
+  useEffect(() => setVideoFailed(false), [source?.asset])
+  if (!source) return <span className="film-thumb film-thumb-empty">待选片</span>
+  if (source.kind === 'image' || source.poster)
+    return <img className="film-thumb" src={assetUrl(source.poster ?? source.asset)} alt="" draggable={false} />
+  if (source.kind === 'video' && !videoFailed)
+    return (
+      <video
+        className="film-thumb"
+        src={assetUrl(source.asset)}
+        muted
+        playsInline
+        preload="metadata"
+        aria-label="视频首帧"
+        onLoadedData={(event) => {
+          event.currentTarget.currentTime = 0.001
+        }}
+        onError={() => setVideoFailed(true)}
+      />
+    )
+  return <span className="film-thumb film-thumb-empty">{source.kind === 'video' ? '视频' : '素材'}</span>
+}
+
+function TrackControls({ cut, track, onChange, readOnly }: Pick<TimelineProps, 'cut' | 'onChange' | 'readOnly'> & { track: Track }) {
+  const toggle = (field: 'locked' | 'muted' | 'solo' | 'sync') => {
+    if (readOnly) return
+    const values = cut[field]
+    onChange({ ...cut, [field]: values.includes(track) ? values.filter((value) => value !== track) : [...values, track] })
+  }
+  return (
+    <span className="film-track-controls">
+      <button
+        type="button"
+        aria-label={`${labels[track]} 锁定`}
+        data-tip="锁定"
+        aria-pressed={cut.locked.includes(track)}
+        disabled={readOnly}
+        onClick={() => toggle('locked')}
+      >
+        <Lock />
+      </button>
+      {track !== 'picture' && (
+        <button
+          type="button"
+          aria-label={`${labels[track]} 静音`}
+          data-tip="静音"
+          aria-pressed={cut.muted.includes(track)}
+          disabled={readOnly}
+          onClick={() => toggle('muted')}
+        >
+          <Sound on={cut.muted.includes(track)} />
+        </button>
+      )}
+      {track !== 'picture' && (
+        <button
+          type="button"
+          aria-label={`${labels[track]} 独奏`}
+          data-tip="独奏"
+          aria-pressed={cut.solo.includes(track)}
+          disabled={readOnly}
+          onClick={() => toggle('solo')}
+        >
+          <span className="film-solo-icon" aria-hidden="true" />
+        </button>
+      )}
+      {track !== 'picture' && (
+        <button
+          type="button"
+          aria-label={`${labels[track]} 同步`}
+          data-tip="同步"
+          aria-pressed={cut.sync.includes(track)}
+          disabled={readOnly}
+          onClick={() => toggle('sync')}
+        >
+          <Link />
+        </button>
+      )}
+    </span>
+  )
+}
+
+export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onChange, readOnly, audioUrl, tools }: TimelineProps) {
+  const [scale, setScale] = useState(3)
+  const [width, setWidth] = useState(960)
+  const [hidden, setHidden] = useState<Track[]>(() => ['ambience', 'effects', 'music'])
+  const [drag, setDrag] = useState<Drag>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
+  const suppressClick = useRef<string | undefined>(undefined)
+  const end = Math.max(
+    pictureEnd(cut),
+    ...cut.sounds.map((item) => item.start + item.frames),
+    ...cut.captions.map((item) => item.start + item.frames),
+    cut.fps * 8,
+  )
+  const problems = cutProblems(cut)
+  const pixels = LABEL + Math.max(width - LABEL, end * scale + 36)
+  const pictureStarts = useMemo(() => {
+    let start = 0
+    return cut.clips.map((clip) => {
+      const value = start
+      if (!clip.excluded) start += clip.frames
+      return value
+    })
+  }, [cut.clips])
+  const editPoints = useMemo(
+    () => [
+      0,
+      frame,
+      ...pictureStarts,
+      ...cut.clips.map((clip, index) => pictureStarts[index]! + clip.frames),
+      ...cut.sounds.flatMap((sound) => [sound.start, sound.start + sound.frames]),
+      ...cut.captions.flatMap((caption) => [caption.start, caption.start + caption.frames]),
+    ],
+    [cut.captions, cut.clips, cut.sounds, frame, pictureStarts],
+  )
+  const x = (at: number) => at * scale
+  const fromPointer = (event: PointerEvent<HTMLElement>) => {
+    const box = trackRef.current?.getBoundingClientRect()
+    return snapToTimeline(
+      (event.clientX - (box?.left ?? 0) + (trackRef.current?.scrollLeft ?? 0) - LABEL) / scale,
+      editPoints,
+      scale,
+      event.altKey,
+    )
+  }
+  const fit = () => setScale(timelineFitScale(end, width))
+  useLayoutEffect(() => {
+    const element = trackRef.current
+    if (!element) return
+    const update = () => {
+      const next = element.clientWidth || 960
+      setWidth(next)
+      setScale(timelineFitScale(end, next))
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [end])
+  const editable = !readOnly
+  const begin = (event: PointerEvent<HTMLElement>, next: NonNullable<Drag>, track: Track) => {
+    if (!editable || cut.locked.includes(track)) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    setDrag({ ...next, startX: event.clientX })
+    onSelect(next.id)
+  }
+  const endDrag = (event: PointerEvent<HTMLElement>) => {
+    if (!drag) return
+    const raw = (event.clientX - drag.startX) / scale
+    if (Math.abs(event.clientX - drag.startX) > 4) suppressClick.current = drag.id
+    const target = snapToTimeline(drag.start + raw, editPoints, scale, event.altKey)
+    const delta = target - drag.start
+    if (drag.kind === 'clip' && delta) {
+      const index = cut.clips.findIndex((clip) => clip.id === drag.id)
+      const target = Math.max(0, Math.min(cut.clips.length - 1, index + Math.sign(delta)))
+      onEdit({ type: 'moveClip', clip: drag.id, to: target })
+    }
+    if (drag.kind === 'sound' && delta) onEdit({ type: 'moveSound', sound: drag.id, start: Math.max(0, drag.start + delta) })
+    if (drag.kind === 'caption' && delta) onEdit({ type: 'moveCaption', caption: drag.id, start: Math.max(0, drag.start + delta) })
+    if (drag.kind === 'trim' && delta) {
+      if (cut.clips.some((clip) => clip.id === drag.id))
+        onEdit({ type: 'rippleTrim', clip: drag.id, frames: Math.max(1, drag.frames + delta) })
+      else onEdit({ type: 'trimSound', sound: drag.id, frames: Math.max(1, drag.frames + delta) })
+    }
+    setDrag(null)
+  }
+  const hide = (track: Track) =>
+    setHidden((current) => (current.includes(track) ? current.filter((item) => item !== track) : [...current, track]))
+  const problemFor = (id: string) => problems.find((item) => item.id === id)
+  const clip = (item: FilmClip, index: number) => (
+    <button
+      key={item.id}
+      type="button"
+      className={`film-item film-video${selected === item.id ? ' selected' : ''}${item.excluded ? ' excluded' : ''}`}
+      data-film-clip={item.id}
+      style={{ left: x(pictureStarts[index]!), width: Math.max(54, item.frames * scale) }}
+      aria-label={`${item.name}，${item.frames} 帧`}
+      onClick={() => onSelect(item.id)}
+      onPointerDown={(event) =>
+        begin(event, { kind: 'clip', id: item.id, start: pictureStarts[index]!, frames: item.frames, startX: 0 }, 'picture')
+      }
+      onPointerUp={endDrag}
+    >
+      <ClipThumb source={item.source} />
+      <b>{item.name}</b>
+      <small>{time(item.frames, cut.fps)}</small>
+      {editable && (
+        <span
+          className="film-handle end"
+          aria-label={`调整 ${item.name} 时长`}
+          onPointerDown={(event) => {
+            event.stopPropagation()
+            begin(
+              event,
+              { kind: 'trim', id: item.id, start: pictureStarts[index]! + item.frames, frames: item.frames, startX: 0 },
+              'picture',
+            )
+          }}
+        />
+      )}
+    </button>
+  )
+  return (
+    <section className="film-timeline" aria-label="时间线">
+      <header className="film-timeline-bar">
+        <strong>时间线</strong>
+        {tools && <span className="film-timeline-tools">{tools}</span>}
+        <span className="film-timeline-actions">
+          <button type="button" onClick={() => setScale((value) => Math.max(1, value - 1))} aria-label="缩小时间线">
+            −
+          </button>
+          <button type="button" onClick={fit} aria-label="适配时间线">
+            适配
+          </button>
+          <button type="button" onClick={() => setScale((value) => Math.min(16, value + 1))} aria-label="放大时间线">
+            ＋
+          </button>
+        </span>
+        {hidden.some((track) => ['ambience', 'effects', 'music'].includes(track)) && (
+          <button
+            type="button"
+            className="film-show-empty"
+            aria-label="显示其他音轨"
+            onClick={() => setHidden((current) => current.filter((track) => !['ambience', 'effects', 'music'].includes(track)))}
+          >
+            显示其他音轨
+          </button>
+        )}
+        {problems.length > 0 && (
+          <span className="film-problem-count">
+            {problems.map((problem) => {
+              const sound = cut.sounds.find((item) => item.id === problem.id)
+              const previous = [...pictureStarts].filter((start) => start < (sound?.start ?? 0)).at(-1) ?? 0
+              return problem.kind === 'audio-overflow' && sound ? (
+                <span key={problem.id} className="film-repair">
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    aria-label="移到前一切点"
+                    onClick={() => onEdit({ type: 'moveSound', sound: sound.id, start: previous })}
+                  >
+                    移到前一切点
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    aria-label="延长末镜"
+                    onClick={() => onEdit({ type: 'fixOverflow', sound: sound.id, fix: 'extendPicture' })}
+                  >
+                    延长末镜
+                  </button>
+                </span>
+              ) : (
+                <span key={problem.id}>字幕越界</span>
+              )
+            })}
+          </span>
+        )}
+      </header>
+      <div className="film-timeline-scroll" ref={trackRef}>
+        <div
+          className="film-ruler"
+          style={{ width: pixels - LABEL }}
+          onPointerDown={(event) => onSeek(fromPointer(event))}
+          role="slider"
+          aria-label="播放头"
+          aria-valuemin={0}
+          aria-valuemax={end}
+          aria-valuenow={frame}
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') onSeek(Math.max(0, frame - 1))
+            if (event.key === 'ArrowRight') onSeek(Math.min(end, frame + 1))
+          }}
+        >
+          {Array.from({ length: Math.ceil(end / (cut.fps * 2)) + 1 }, (_, i) => (
+            <span key={i} style={{ left: x(i * cut.fps * 2) }}>
+              {timelineRulerTime(i * cut.fps * 2, cut.fps)}
+            </span>
+          ))}
+        </div>
+        <div className="film-tracks" style={{ width: pixels }}>
+          <i className="film-playhead" style={{ left: LABEL + x(frame) }} />
+          <div className="film-track film-picture">
+            <div className="film-track-head">
+              <button type="button" aria-label="折叠 V1 画面" onClick={() => hide('picture')}>
+                {hidden.includes('picture') ? '›' : '⌄'}
+              </button>
+              <b>{labels.picture}</b>
+              <TrackControls cut={cut} track="picture" onChange={onChange} readOnly={readOnly} />
+            </div>
+            {!hidden.includes('picture') && <div className="film-lane">{cut.clips.map(clip)}</div>}
+          </div>
+          <div className="film-track film-captions">
+            <div className="film-track-head">
+              <button type="button" aria-label="折叠 T1 字幕" onClick={() => hide('captions')}>
+                {hidden.includes('captions') ? '›' : '⌄'}
+              </button>
+              <b>{labels.captions}</b>
+              <TrackControls cut={cut} track="captions" onChange={onChange} readOnly={readOnly} />
+            </div>
+            {!hidden.includes('captions') && (
+              <div className="film-lane">
+                {cut.captions.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`film-item film-caption${selected === item.id ? ' selected' : ''}`}
+                    style={{ left: x(item.start), width: Math.max(34, item.frames * scale) }}
+                    onClick={() => onSelect(item.id)}
+                    onPointerDown={(event) =>
+                      begin(event, { kind: 'caption', id: item.id, start: item.start, frames: item.frames, startX: 0 }, 'captions')
+                    }
+                    onPointerUp={endDrag}
+                  >
+                    {item.text}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {(['dialogue', 'ambience', 'effects', 'music'] as const)
+            .filter((track) => track === 'dialogue' || !hidden.includes(track) || cut.sounds.some((sound) => sound.track === track))
+            .map((track) => {
+              const sounds = cut.sounds.filter((sound) => sound.track === track)
+              const collapsed = hidden.includes(track)
+              return (
+                <div className={`film-track film-audio${sounds.length === 0 ? ' empty' : ' active'}`} key={track}>
+                  <div className="film-track-head">
+                    <button type="button" aria-label={`折叠 ${labels[track]}`} onClick={() => hide(track)}>
+                      {collapsed ? '›' : '⌄'}
+                    </button>
+                    <b>{labels[track]}</b>
+                    <TrackControls cut={cut} track={track} onChange={onChange} readOnly={readOnly} />
+                  </div>
+                  {!collapsed && (
+                    <div className="film-lane">
+                      {sounds.length === 0
+                        ? null
+                        : sounds.map((item) => {
+                            const issue = problemFor(item.id)
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                className={`film-item film-sound${selected === item.id ? ' selected' : ''}${issue ? ' overflow' : ''}`}
+                                style={{ left: x(item.start), width: Math.max(34, item.frames * scale) }}
+                                onClick={() => {
+                                  if (suppressClick.current === item.id) {
+                                    suppressClick.current = undefined
+                                    return
+                                  }
+                                  onSelect(item.id)
+                                }}
+                                onPointerDown={(event) =>
+                                  begin(event, { kind: 'sound', id: item.id, start: item.start, frames: item.frames, startX: 0 }, track)
+                                }
+                                onPointerUp={endDrag}
+                              >
+                                <span className="film-sound-content">
+                                  <span className="film-sound-title">
+                                    <b>{item.source.name}</b>
+                                  </span>
+                                  <AudioWave
+                                    url={audioUrl?.(item.source)}
+                                    inFrame={item.inFrame}
+                                    frames={item.frames}
+                                    fps={cut.fps}
+                                    sourceDuration={item.source.duration}
+                                  />
+                                </span>
+                                {issue && (
+                                  <span className="film-sound-overflow" style={{ width: x(issue.end - issue.pictureEnd) }}>
+                                    声音超出 {((issue.end - issue.pictureEnd) / cut.fps).toFixed(2)} 秒
+                                  </span>
+                                )}
+                                <span
+                                  className="film-handle end"
+                                  aria-label={`调整 ${item.source.name} 时长`}
+                                  onPointerDown={(event) => {
+                                    event.stopPropagation()
+                                    begin(
+                                      event,
+                                      { kind: 'trim', id: item.id, start: item.start + item.frames, frames: item.frames, startX: 0 },
+                                      track,
+                                    )
+                                  }}
+                                />
+                              </button>
+                            )
+                          })}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+        </div>
+      </div>
+    </section>
+  )
+}

@@ -131,9 +131,10 @@ export function serviceTransport(origin: string, expectedPin?: string): { fetch:
         method,
         headers: Object.fromEntries(headers),
         agent: false,
-        family: selected.family,
+        ...(addresses.length > 1 ? { autoSelectFamily: true } : { family: selected.family }),
         rejectUnauthorized: true,
-        lookup: (_host, _options, callback) => callback(null, selected.address, selected.family),
+        // Let Node race the approved addresses before TLS, without replaying an invitation or approval.
+        lookup: (_host, options, callback) => (options.all ? callback(null, addresses) : callback(null, selected.address, selected.family)),
         checkServerIdentity: (host, certificate) => {
           const identity = checkServerIdentity(host, certificate)
           if (identity) return identity

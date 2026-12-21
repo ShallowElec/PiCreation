@@ -120,10 +120,16 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       const kept = withKeptSources(request, s.bus.document, (model) => parts.keptSource(model, account))
       if (!(kept instanceof Promise)) {
         const outcome = s.execute(kept, ctx.principal)
-        if (outcome.ok && request.command === 'story.save') {
+        if (outcome.ok && ['story.save', 'film.save', 'film.switch'].includes(request.command)) {
           // A writer may immediately close the project when this returns.
           await s.project.saved()
-          if (s.saved.state === 'failed') return { ok: false, code: 'failed', message: '剧本保存失败，请重试', rev: outcome.rev }
+          if (s.saved.state === 'failed')
+            return {
+              ok: false,
+              code: 'failed',
+              message: request.command === 'story.save' ? '剧本保存失败，请重试' : '影片保存失败，请重试',
+              rev: outcome.rev,
+            }
         }
         return outcome
       }

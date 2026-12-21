@@ -14,6 +14,7 @@ import type { View } from '../canvas/view'
 import { BillingPills } from '../chrome/BillingPill'
 import { ServerStatus } from '../chrome/ServerStatus'
 import { WorkspaceTabs } from '../chrome/TopClusters'
+import { ProjectTools } from '../film/ProjectTools'
 import * as icon from '../icons'
 import { holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
@@ -23,6 +24,7 @@ import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorks
 import { newShot, useStory, type StoryShot } from './draft'
 import { agentRequest, readShots } from './plan'
 import { ScriptWorkspace } from './ScriptWorkspace'
+import { canMergeShots, mergeShots, reorderShots, splitShot } from './shotEditing'
 import './storyEditor.css'
 
 const THUMB_WIDTH: ThumbWidth = 512
@@ -159,7 +161,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [hideStills, setHideStills] = useState(false)
   const [hideNotes, setHideNotes] = useState(false)
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
-  const [detailShotId, setDetailShotId] = useState<string | null>(null)
+  const [detailShotId, setDetailShotId] = useState<string | null>(() => store.state.focusShot ?? null)
   const [rulerOpen, setRulerOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [importedText, setImportedText] = useState('')
@@ -196,8 +198,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     if (next === mode) return
     setPendingConfirm(null)
     setLocalError('')
-    if (next === 'canvas') {
-      void leave(() => store.set({ workspace: 'canvas', storyAt: null }))
+    if (next === 'canvas' || next === 'edit') {
+      void leave(() => store.set({ workspace: next, storyAt: null, focusShot: detailShotId ?? litShotId }))
       return
     }
     store.set({ workspace: next })
@@ -353,6 +355,55 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     })
   }
 
+  const reorderShot = (from: number, to: number) => {
+    if (!mayEdit || busy) return
+    change((prev) => ({ ...prev, shots: reorderShots(prev.shots, from, to) }))
+  }
+
+  const splitBoardShot = (id: string, at: number) => {
+    if (!mayEdit || busy) return
+    const newId = newShot().id
+    change((prev) => {
+      const index = prev.shots.findIndex((shot) => shot.id === id)
+      const current = prev.shots[index]
+      if (!current || index < 0) return prev
+      const split = splitShot(current, at, newId)
+      if (!split) return prev
+      const shots = [...prev.shots]
+      shots.splice(index, 1, split.before, split.after)
+      return { ...prev, shots }
+    })
+    setLocalError('')
+  }
+
+  const mergeBoardShot = (id: string) => {
+    if (!mayEdit || busy) return
+    const index = plan.shots.findIndex((shot) => shot.id === id)
+    const current = plan.shots[index]
+    const next = plan.shots[index + 1]
+    if (!current || !next) {
+      setLocalError('没有下一镜可合并')
+      return
+    }
+    const checked = canMergeShots(current, next, Boolean(linked(current.id)), Boolean(linked(next.id)))
+    if (!checked.ok) {
+      setLocalError(checked.reason)
+      return
+    }
+    change((prev) => {
+      const at = prev.shots.findIndex((shot) => shot.id === id)
+      const first = prev.shots[at]
+      const second = prev.shots[at + 1]
+      if (!first || !second) return prev
+      const check = canMergeShots(first, second, Boolean(linked(first.id)), Boolean(linked(second.id)))
+      if (!check.ok) return prev
+      const shots = [...prev.shots]
+      shots.splice(at, 2, mergeShots(first, second))
+      return { ...prev, shots }
+    })
+    setLocalError('')
+  }
+
   const removeShot = (shot: StoryShot, index: number) => {
     if (!mayEdit || busy) return
     const doRemove = () => {
@@ -420,6 +471,17 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         <WorkspaceTabs active={mode} disabled={leaving || applying} onSelect={switchMode} />
 
         <div className="story-topbar-right">
+          <ProjectTools
+            store={store}
+            before={flush}
+            story={plan}
+            {...(detailShotId || litShotId ? { shotId: (detailShotId ?? litShotId)! } : {})}
+            onLocate={(start, end) => {
+              const textarea = document.querySelector<HTMLTextAreaElement>('.script-shell textarea[aria-label="剧本"]')
+              textarea?.focus()
+              textarea?.setSelectionRange(start, end)
+            }}
+          />
           <BillingPills store={store} />
           <ServerStatus store={store} />
         </div>
@@ -543,6 +605,9 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onAddShot={addBlankShot}
             onUpdateShot={updateShot}
             onMoveShot={moveShot}
+            onReorderShot={reorderShot}
+            onSplitShot={splitBoardShot}
+            onMergeShot={mergeBoardShot}
             onRemoveShot={removeShot}
             onApply={() => void applyToCanvas()}
             onLocateCanvas={locateOnCanvas}

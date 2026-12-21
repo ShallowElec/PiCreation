@@ -275,6 +275,10 @@
   background: var(--sr-s3);
 }
 
+.home-btn.active {
+  background: var(--sr-s3);
+}
+
 .home-btn.primary {
   background: var(--sr-star);
   color: var(--sr-star-ink);
@@ -289,6 +293,84 @@
   margin: 48px 0;
   color: var(--sr-t3);
   font-size: 14px;
+}
+
+.home-organize {
+  display: flex;
+  align-items: center;
+  gap: 12px 18px;
+  flex-wrap: wrap;
+  margin: -8px 0 22px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sr-s1);
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+.home-organize-add,
+.home-organize-groups {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.home-organize label {
+  color: var(--sr-t2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.home-organize input {
+  width: 148px;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--sr-s0);
+  color: var(--sr-t1);
+  font-size: 13px;
+}
+
+.home-organize input:focus-visible {
+  outline: 1.5px solid var(--sr-star);
+  outline-offset: 1px;
+}
+
+.home-organize .home-btn {
+  height: 30px;
+}
+
+.home-organize p {
+  margin: 0 0 0 auto;
+  white-space: nowrap;
+}
+
+.home-group-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 5px 0 8px;
+  border-radius: 7px;
+  background: var(--sr-s2);
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+
+.home-group-tag button {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  color: var(--sr-t3);
+}
+
+.home-group-tag button:hover {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
 }
 
 /* ---- Balanced Gallery Grid & List View ---- */
@@ -513,6 +595,12 @@
 
 .home-card-menu-wrap {
   position: relative;
+}
+
+.home-card-missing-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .home-card-menu-wrap > .flyout {

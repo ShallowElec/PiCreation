@@ -37,6 +37,7 @@ const AUDIENCE: Record<Channel, Page | 'both'> = {
   setLanShare: 'local',
   pair: 'local',
   createToken: 'local',
+  installAgent: 'local',
   servers: 'local',
   serverStatus: 'local',
   chooseServer: 'local',

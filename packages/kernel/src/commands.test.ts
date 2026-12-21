@@ -1,6 +1,7 @@
 import { builtinCommands, CommandBus, type ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { appCommands } from './commands'
+import { activeEpisode, emptyFilm, filmSchema } from './shared/film'
 import { defaultRecipe, IMAGE, projectCost, readImage, shownResult, type ImageParams } from './shared/image'
 import type { Step } from './shared/steps'
 
@@ -303,6 +304,52 @@ describe('canvas.arrange', () => {
       { a: { x: 66, y: 572 }, f: 820 },
       { a: { x: 40, y: 40 }, f: 300 },
     ])
+  })
+})
+
+describe('series editing', () => {
+  const first = { title: '海边', script: '潮声', shots: [] }
+  it('switches scripts and independent edits together while keeping the shared library and undoing as one step', () => {
+    const bus = edited()
+    const film = emptyFilm()
+    film.materials.push({
+      id: 'pier',
+      source: { asset: asset(1), kind: 'image', name: '码头' },
+      tags: [],
+      origin: '',
+      collection: '',
+      created: 1,
+    })
+    activeEpisode(film).cuts[0]!.name = '对白提前'
+    expect(bus.execute({ command: 'film.save', args: { film, story: first }, actor: 'user' }).ok).toBe(true)
+    const before = bus.document
+    const read = () => filmSchema.parse(bus.document.nodes['film']?.params)
+    const open = (id: string, name?: string) => bus.execute({ command: 'film.switch', args: { id, name }, actor: 'user' })
+    expect(open('two', '夜航').ok).toBe(true)
+    expect(bus.document.nodes['story']?.params).toEqual({ title: '', script: '', shots: [] })
+    expect(activeEpisode(read()).cuts[0]?.name).toBe('剪辑 1')
+    expect(read().materials).toEqual(film.materials)
+    bus.undo({ actor: 'user' })
+    expect(bus.document).toEqual(before)
+    bus.redo({ actor: 'user' })
+    expect(bus.execute({ command: 'story.save', args: { ...first, script: '汽笛' }, actor: 'user' }).ok).toBe(true)
+    expect(open(film.activeEpisode).ok).toBe(true)
+    expect(bus.document.nodes['story']?.params).toEqual(first)
+    expect(activeEpisode(read()).cuts[0]?.name).toBe('对白提前')
+    expect(open('two').ok).toBe(true)
+    expect(bus.document.nodes['story']?.params['script']).toBe('汽笛')
+  })
+
+  it('refuses to replace a newer edit or write a project after its episode changed', () => {
+    const bus = edited()
+    const save = (film: unknown) => bus.execute({ command: 'film.save', args: { film }, baseRev: 0, actor: 'user' })
+    expect(save(emptyFilm()).ok).toBe(true)
+    const next = emptyFilm()
+    activeEpisode(next).name = '另一集'
+    expect(save(next)).toMatchObject({ ok: false, code: 'stale' })
+    expect(bus.execute({ command: 'film.switch', args: { id: 'two', name: '夜航' }, actor: 'user' }).ok).toBe(true)
+    expect(save(next).ok).toBe(false)
+    expect(bus.document.nodes['film']?.params['activeEpisode']).toBe('two')
   })
 })
 

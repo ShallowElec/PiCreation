@@ -26,6 +26,7 @@ import { assetsCalls } from './calls/assets'
 import { backendsCalls } from './calls/backends'
 import { bundleCalls } from './calls/bundle'
 import { colabCalls } from './calls/colab'
+import { filmCalls } from './calls/film'
 import { componentsCalls } from './calls/components'
 import { deliveryCalls } from './calls/delivery'
 import { documentCalls } from './calls/document'
@@ -852,6 +853,7 @@ export const CALLS = {
   ...runtimesCalls,
   ...bundleCalls,
   ...colabCalls,
+  ...filmCalls,
   ...backendsCalls,
   ...pluginsCalls,
   ...modelsCalls,

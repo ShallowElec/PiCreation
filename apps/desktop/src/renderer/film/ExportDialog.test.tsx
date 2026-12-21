@@ -1,0 +1,106 @@
+import { expect, it, vi } from 'vitest'
+import { emptyEpisode, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
+import type { Store } from '../store'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { ExportDialog } from './ExportDialog'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const asset = (letter: string, extension: string) => `${letter.repeat(64)}.${extension}`
+const episode = (): Episode => ({
+  ...emptyEpisode('episode', '第 1 集'),
+  cuts: [
+    {
+      id: 'cut',
+      name: '初剪',
+      fps: 24,
+      width: 1920,
+      height: 1080,
+      clips: [
+        {
+          id: 'shot',
+          name: '灯塔',
+          source: { asset: asset('a', 'png'), kind: 'image', name: '灯塔' },
+          inFrame: 0,
+          frames: 48,
+          speed: 1,
+          fit: 'cover',
+          transition: 'cut',
+          transitionFrames: 0,
+          volume: 1,
+        },
+      ],
+      sounds: [],
+      captions: [],
+      locked: [],
+      muted: [],
+      solo: [],
+      sync: [],
+    },
+  ],
+  activeCut: 'cut',
+})
+const store = { state: { documentId: 'document', principal: { scopes: ['view', 'own', 'edit'] } } } as Store
+const exportRecord = (): FilmExport => ({
+  id: 'render',
+  created: 1,
+  cutId: 'cut',
+  name: '初剪',
+  frames: 48,
+  fps: 24,
+  audio: true,
+  black: [{ start: 0, end: 0.3 }],
+  video: { asset: asset('v', 'mp4'), kind: 'video', name: '初剪', width: 1920, height: 1080, duration: 2, poster: asset('s', 'png') },
+  stills: [0, 1, 2].map((index) => ({
+    asset: asset(String(index), 'png'),
+    kind: 'image' as const,
+    name: ['首帧', '中间帧', '尾帧'][index]!,
+  })),
+  subtitles: '1\n00:00:00,000 --> 00:00:01,000\n潮水正在上涨\n',
+  warnings: [{ code: 'silence', message: '检测到无声片段', start: 1, end: 1.3 }],
+})
+
+it('blocks export on kernel preflight errors and closes only to locate the real offending item', async () => {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({
+    durationFrames: 48,
+    errors: [{ code: 'missing-media', message: '找不到镜头媒体', item: 'shot' }],
+    warnings: [],
+  })
+  const exportFilm = vi.spyOn(api, 'exportFilm')
+  const onClose = vi.fn()
+  const onSelect = vi.fn()
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={onClose} onSelect={onSelect} />)
+  await page.settle()
+
+  expect(page.text()).toContain('找不到镜头媒体')
+  await page.click('导出')
+  expect(exportFilm).not.toHaveBeenCalled()
+  await page.click('找不到镜头媒体 · 定位')
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(onSelect).toHaveBeenCalledWith('shot')
+})
+
+it('shows only a completed kernel export with its real video, inspection frames and downloads', async () => {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  vi.spyOn(api, 'exportFilm').mockResolvedValue(exportRecord())
+  vi.spyOn(api, 'on').mockReturnValue(vi.fn())
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  await page.click('导出')
+  await page.settle()
+
+  expect(api.exportFilm).toHaveBeenCalledOnce()
+  expect(page.tagged('video').map((video) => video.src)).toEqual([`assets/${asset('v', 'mp4')}`])
+  expect(page.tagged('img').map((image) => image.src)).toEqual([
+    `assets/${asset('0', 'png')}`,
+    `assets/${asset('1', 'png')}`,
+    `assets/${asset('2', 'png')}`,
+  ])
+  expect(page.text()).toContain('检测到 1 段黑场；如为有意留黑可保留。')
+  expect(page.text()).toContain('检测到无声片段')
+  expect(page.said()).toEqual(expect.arrayContaining(['下载视频', '下载 SRT']))
+})

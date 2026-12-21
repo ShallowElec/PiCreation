@@ -1,0 +1,142 @@
+.film-tool,
+.episode-button,
+.episode-menu button,
+.film-save-issue button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 9px;
+  min-height: 30px;
+  border-radius: 6px;
+  color: var(--sr-t2);
+  font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.episode-button {
+  max-width: 152px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.film-tool svg,
+.episode-button svg,
+.episode-menu svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.episode-button svg {
+  width: 12px;
+}
+.film-tool b {
+  color: var(--sr-star);
+  font-variant-numeric: tabular-nums;
+}
+.film-tool:is(:hover, [aria-pressed='true']),
+.episode-button:hover,
+.episode-menu button:hover,
+.film-save-issue button:hover {
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+}
+.episode-anchor {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.episode-menu {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 0;
+  background: var(--sr-s1);
+  box-shadow: 0 12px 34px #0009;
+  z-index: 102;
+  width: 218px;
+  max-height: 60vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  border: 1px solid var(--sr-s3);
+  border-radius: 10px;
+}
+.episode-menu button {
+  justify-content: flex-start;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.episode-menu button[aria-current='true'] {
+  color: var(--sr-star);
+}
+.episode-menu form {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+}
+.episode-menu input {
+  min-width: 0;
+  background: var(--sr-void);
+  border-radius: 4px;
+  padding: 5px;
+  font-size: 13px;
+}
+button.film-dismiss {
+  position: fixed;
+  inset: 0;
+  z-index: 101;
+  background: transparent;
+  cursor: default;
+}
+.production-drawer {
+  position: fixed;
+  right: 0;
+  top: 48px;
+  bottom: 0;
+  display: flex;
+  z-index: 150;
+  box-shadow: -12px 0 44px #0006;
+}
+.production-drawer > .film-dismiss {
+  z-index: -1;
+}
+.production-drawer .story-history {
+  position: relative;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 0;
+  border-width: 0 0 0 1px;
+}
+.film-save-issue {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 280;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--sr-star);
+  background: var(--sr-s1);
+  padding: 7px 15px;
+  box-shadow: 0 8px 30px #0009;
+  border-radius: 10px;
+}
+.workspace-tabs .episode-anchor {
+  margin-left: 4px;
+  border-left: 1px solid var(--sr-s3);
+}
+@media (max-width: 1320px) {
+  .film-tool > span {
+    display: none;
+  }
+  .episode-button {
+    max-width: 90px;
+  }
+  .workspace-tabs .workspace-tab {
+    padding-inline: 10px;
+  }
+}

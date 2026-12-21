@@ -51,7 +51,8 @@ export function openPeerLink(
   const pause = () => {
     if (paused) return
     paused = true
-    if (live) update('paused')
+    if (!live) return
+    update('paused')
     void serial(() => api.peerPause(room.room)).catch(() => undefined)
   }
   const fail = (error: unknown) => {

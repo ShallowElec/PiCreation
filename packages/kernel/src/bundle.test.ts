@@ -19,6 +19,7 @@ import { defaultRecipe, IMAGE, nodeRect, readImage, type ImageParams, type Recip
 import { intersects, pictureFootprint } from './shared/layout'
 import { readiness } from './shared/readiness'
 import { STORY, type StoryDraft } from './shared/story'
+import { emptyFilm, filmSchema } from './shared/film'
 import { ZipWriter } from './zip'
 
 const TOKEN = 'test-token'
@@ -190,6 +191,27 @@ describe('a project bundle', () => {
     const restored = imported[STORY]?.params
     expect(restored).toEqual(draft)
     expect(await savedDocument(report.dir)).toEqual(await savedDocument(original))
+  })
+
+  it('keeps a series and media used only by its library when carrying a project to another folder', async () => {
+    const asset = await kernel.importImage(png(1))
+    const film = emptyFilm()
+    film.materials.push({
+      id: 'jetty',
+      source: { asset: asset!, kind: 'image', name: '堤岸' },
+      tags: ['港口'],
+      origin: '',
+      collection: '',
+      created: 1,
+    })
+    expect(await kernel.execute({ command: 'film.save', args: { film, story } })).toMatchObject({ ok: true })
+    expect(await kernel.execute({ command: 'film.switch', args: { id: 'e2', name: '夜航' } })).toMatchObject({ ok: true })
+    const report = await kernel.importProject({ path: await exported() })
+    const doc = (await savedDocument(report.dir)) as { nodes: Record<string, { params: unknown }> }
+    const restored = filmSchema.parse(doc.nodes['film']?.params)
+    expect(restored.materials).toEqual(film.materials)
+    expect(restored.episodes[0]?.story).toEqual(story)
+    expect(await readFile(join(report.dir, 'assets', asset!))).toEqual(Buffer.from(png(1)))
   })
 
   it('moves what a project spent with its bundle, and opening it does not carry its pictures over again', async () => {

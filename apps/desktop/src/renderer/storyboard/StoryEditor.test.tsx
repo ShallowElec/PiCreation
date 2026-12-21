@@ -111,13 +111,13 @@ function storyStore(over: object = {}) {
   return store
 }
 
-it('shows only the three views 画布/剧本/分镜 and extracts selected text into a shot without leaving the script', async () => {
+it('offers editing alongside the storyboard and extracts selected text into a shot without leaving the script', async () => {
   const store = storyStore()
   const shown = mount(<StoryEditor store={store} mode="script" />)
 
   const navButtons = shown.said()
   expect(navButtons).toEqual(expect.arrayContaining(['画布', '剧本', '分镜']))
-  expect(navButtons).not.toContain('剪辑')
+  expect(navButtons).toContain('剪辑')
   expect(shown.tagged('main')).toEqual([expect.objectContaining({ 'aria-label': '剧本' })])
 
   await shown.type('剧本', '潮水退去。\n  阿遥听见远处的船笛。\n')
@@ -239,6 +239,34 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
   expect(shown.text()).toContain('删除镜头 1？')
   await shown.click('删除')
   expect(draftHarness.latest?.shots.map((s) => s.id)).toEqual(['s1'])
+})
+
+it('splits a shot at the text caret while preserving the existing canvas linkage', async () => {
+  draftHarness.initial = {
+    title: '潮声',
+    script: '',
+    shots: [
+      {
+        ...makeShot({ action: '阿遥转身，看向渡轮。', people: '阿遥', scene: '防波堤', sound: '海浪', duration: '3s' }),
+        id: 's1',
+        imageIds: ['ref-1'],
+      },
+      { ...makeShot({ action: '渡轮靠岸。', duration: '2s' }), id: 's2' },
+    ],
+  }
+  draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'canvas-1' : undefined))
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+
+  // The visible command reads the last caret and preserves the original linked card on the first part.
+  await shown.fire('mouseup', '画面', {}, { selectionStart: 5 })
+  await shown.click('拆分')
+  expect(draftHarness.latest?.shots).toEqual([
+    expect.objectContaining({ id: 's1', action: '阿遥转身，', sound: '海浪', duration: '3s', imageIds: ['ref-1'] }),
+    expect.objectContaining({ action: '看向渡轮。', people: '阿遥', scene: '防波堤', sound: '', duration: '', imageIds: ['ref-1'] }),
+    expect.objectContaining({ id: 's2' }),
+  ])
 })
 
 it('shows real linked canvas thumbnails with error fallback and turns primary CTA into 定位到画布 once all shots are linked', async () => {

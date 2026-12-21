@@ -6,6 +6,7 @@ import type { Vault } from '../secrets'
 const KEY = 'picreation.collaboration'
 const VERSION = 1
 const MAX_SIGNAL_BYTES = 49_152
+const EVENT_RETRY_MS = [250, 500, 1_000] as const
 
 const base64 = (value: Buffer) => value.toString('base64url')
 const fromBase64 = (value: string) => Buffer.from(value, 'base64url')
@@ -128,7 +129,7 @@ export interface OperationClaim {
   recipient: string
   sequence: number
   operationId: string
-  type: 'text.set' | 'shot.set' | 'node.move'
+  type: 'text.set' | 'shot.set' | 'node.move' | 'cut.set'
   digest: string
 }
 
@@ -205,6 +206,35 @@ export interface CollaborationDeps {
   fetch?: typeof fetch
   now?: () => number
   random?: (size: number) => Buffer
+  wait?: (milliseconds: number, signal?: AbortSignal) => Promise<void>
+}
+
+class EventDisconnected extends Error {}
+class EventProtocolError extends Error {
+  constructor(cause: unknown) {
+    super('协作事件无效', { cause })
+  }
+}
+
+function wait(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(done, milliseconds)
+    const abort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError'))
+    }
+    function done() {
+      signal?.removeEventListener('abort', abort)
+      resolve()
+    }
+    if (signal?.aborted) return abort()
+    signal?.addEventListener('abort', abort, { once: true })
+  })
+}
+
+function terminalTransportError(error: unknown) {
+  const message = error instanceof Error ? error.message : ''
+  return /(?:证书|身份|地址|确认服务|内网|内容无效|内容过大|响应过大)/.test(message)
 }
 
 export class CollaborationClient {
@@ -212,6 +242,7 @@ export class CollaborationClient {
   readonly #fetch: typeof fetch
   readonly #now: () => number
   readonly #random: (size: number) => Buffer
+  readonly #wait: (milliseconds: number, signal?: AbortSignal) => Promise<void>
   readonly #relayAllowed = new Set<string>()
 
   constructor(deps: CollaborationDeps) {
@@ -219,6 +250,7 @@ export class CollaborationClient {
     this.#fetch = deps.fetch ?? fetch
     this.#now = deps.now ?? Date.now
     this.#random = deps.random ?? randomBytes
+    this.#wait = deps.wait ?? wait
   }
 
   #saved() {
@@ -405,7 +437,7 @@ export class CollaborationClient {
       claim.sender === claim.recipient
     )
       throw new Error('协作操作无效')
-    if (!(['text.set', 'shot.set', 'node.move'] as const).includes(claim.type)) throw new Error('协作操作无效')
+    if (!(['text.set', 'shot.set', 'node.move', 'cut.set'] as const).includes(claim.type)) throw new Error('协作操作无效')
   }
 
   #validRtc(claim: RtcClaim) {
@@ -592,67 +624,91 @@ export class CollaborationClient {
 
   /** Reads service events, promoting a waiting member token only after the signed service event arrives. */
   async *events(serviceId: string, room: string, signal?: AbortSignal): AsyncGenerator<CollaborationEvent> {
-    const service = this.service(serviceId)
-    const session = this.session(serviceId, room)
-    const response = await this.#fetch(new URL(`/rooms/${this.#id(room)}/events`, service.origin), {
-      headers: {
-        authorization: `Bearer ${session.token}`,
-        accept: 'text/event-stream',
-        ...(session.lastEventId ? { 'last-event-id': String(session.lastEventId) } : {}),
-      },
-      signal,
-    })
-    if (!response.ok || !response.body) throw new Error(`协作服务拒绝请求（${response.status}）`)
-    const decoder = new TextDecoder()
-    let kept = ''
-    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-      kept += decoder.decode(chunk, { stream: true })
-      for (;;) {
-        const end = kept.indexOf('\n\n')
-        if (end > 65536 || (end === -1 && kept.length > 65536)) throw new Error('协作信令过大')
-        if (end === -1) break
-        const record = kept.slice(0, end)
-        kept = kept.slice(end + 2)
-        const data = record
-          .split('\n')
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(5).trim())
-          .join('')
-        if (!data || data === '{}') continue
-        const unknown = JSON.parse(data)
-        const approved = approvedEventSchema.safeParse(unknown)
-        if (approved.success) {
-          const active = this.session(serviceId, room)
-          const mine = await this.identity()
-          if (approved.data.memberKey !== mine.publicKey) throw new Error('协作批准身份不符')
-          if (approved.data.ownerKey !== active.peerKey) throw new Error('协作批准身份不符')
-          if (!active.pending) {
-            if (approved.data.seq <= active.lastEventId) continue
-            throw new Error('协作批准状态无效')
-          }
-          await this.#putSession(serviceId, {
-            room,
-            role: 'member',
-            token: approved.data.memberToken,
-            expiresAt: approved.data.expiresAt,
-            pending: false,
-            peerKey: approved.data.ownerKey,
-            lastEventId: approved.data.seq,
-          })
-          yield approved.data
-          continue
-        }
-        const joined = joinEventSchema.safeParse(unknown)
-        if (joined.success) {
-          if (session.role !== 'owner') throw new Error('协作加入状态无效')
-          await this.#recordEvent(serviceId, room, joined.data.seq)
-          yield { ...joined.data, verifyCode: verifyCode(room, (await this.identity()).publicKey, joined.data.memberKey) }
-          continue
-        }
-        const event = signalEventSchema.parse(unknown)
-        await this.#recordEvent(serviceId, room, event.seq)
-        yield event
+    for (let retry = 0; ;) {
+      const service = this.service(serviceId)
+      const session = this.session(serviceId, room)
+      let response: Response | undefined
+      try {
+        response = await this.#fetch(new URL(`/rooms/${this.#id(room)}/events`, service.origin), {
+          headers: {
+            authorization: `Bearer ${session.token}`,
+            accept: 'text/event-stream',
+            ...(session.lastEventId ? { 'last-event-id': String(session.lastEventId) } : {}),
+          },
+          signal,
+        })
+      } catch (error) {
+        if (signal?.aborted || terminalTransportError(error)) throw error
       }
+      try {
+        if (!response) throw new EventDisconnected()
+        if (!response.ok || !response.body) {
+          if (response.status < 500) throw new EventProtocolError(new Error(`协作服务拒绝请求（${response.status}）`))
+          throw new EventDisconnected()
+        }
+        const decoder = new TextDecoder()
+        let kept = ''
+        for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+          kept += decoder.decode(chunk, { stream: true })
+          for (;;) {
+            const end = kept.indexOf('\n\n')
+            if (end > 65536 || (end === -1 && kept.length > 65536)) throw new EventProtocolError(new Error('协作信令过大'))
+            if (end === -1) break
+            const record = kept.slice(0, end)
+            kept = kept.slice(end + 2)
+            const data = record
+              .split('\n')
+              .filter((line) => line.startsWith('data:'))
+              .map((line) => line.slice(5).trim())
+              .join('')
+            if (!data || data === '{}') continue
+            try {
+              const unknown = JSON.parse(data)
+              const approved = approvedEventSchema.safeParse(unknown)
+              if (approved.success) {
+                const active = this.session(serviceId, room)
+                const mine = await this.identity()
+                if (approved.data.memberKey !== mine.publicKey) throw new Error('协作批准身份不符')
+                if (approved.data.ownerKey !== active.peerKey) throw new Error('协作批准身份不符')
+                if (!active.pending) {
+                  if (approved.data.seq <= active.lastEventId) continue
+                  throw new Error('协作批准状态无效')
+                }
+                await this.#putSession(serviceId, {
+                  room,
+                  role: 'member',
+                  token: approved.data.memberToken,
+                  expiresAt: approved.data.expiresAt,
+                  pending: false,
+                  peerKey: approved.data.ownerKey,
+                  lastEventId: approved.data.seq,
+                })
+                yield approved.data
+                continue
+              }
+              const joined = joinEventSchema.safeParse(unknown)
+              if (joined.success) {
+                if (session.role !== 'owner') throw new Error('协作加入状态无效')
+                await this.#recordEvent(serviceId, room, joined.data.seq)
+                yield { ...joined.data, verifyCode: verifyCode(room, (await this.identity()).publicKey, joined.data.memberKey) }
+                continue
+              }
+              const event = signalEventSchema.parse(unknown)
+              await this.#recordEvent(serviceId, room, event.seq)
+              yield event
+            } catch (error) {
+              throw new EventProtocolError(error)
+            }
+          }
+        }
+        throw new EventDisconnected()
+      } catch (error) {
+        if (error instanceof EventProtocolError) throw error.cause
+        if (signal?.aborted) throw error
+      }
+      const delay = EVENT_RETRY_MS[retry++]
+      if (delay === undefined) throw new Error('协作连接已断开')
+      await this.#wait(delay, signal)
     }
   }
 

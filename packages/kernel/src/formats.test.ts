@@ -84,6 +84,14 @@ function meaning(file: RawProject) {
 
 const below = Array.from({ length: FORMAT - 1 }, (_, i) => i + 1)
 
+it('warns before dropping the series for format 5 while keeping the active script', () => {
+  const story = { id: 'story', type: 'story', params: { title: '灯塔', script: '第二集', shots: [] } }
+  const document = { nodes: { story, film: { id: 'film', type: 'film', params: {} } }, edges: {} }
+  const { file, lost } = downgrade({ ...plain, document }, 5)
+  expect(file['document']).toEqual({ nodes: { story }, edges: {} })
+  expect(lost.join('')).toContain('其他剧集')
+})
+
 describe('downgrade', () => {
   it.each(below)('has a down step for every format below the current one (%i)', (to) => {
     expect(downgrade(plain, to).file.version).toBe(to)

@@ -556,7 +556,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             !edited && <ProjectCluster store={store} back={back} onHome={goHome} />
           )}
           {!covered && !open && !edited && !library && (
-            <WorkspaceTabs floating active="canvas" onSelect={(next) => store.set({ workspace: next, storyAt: null })} />
+            <WorkspaceTabs store={store} floating active="canvas" onSelect={(next) => store.set({ workspace: next, storyAt: null })} />
           )}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
         </>

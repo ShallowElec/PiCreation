@@ -1,0 +1,136 @@
+import { expect, it, vi } from 'vitest'
+import type { ComponentProps } from 'react'
+import { mount } from '../fakeDom'
+import { Inspector } from './Inspector'
+import type { Cut } from '@picreation/kernel/shared/timeline'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const asset = `${'a'.repeat(64)}.png`
+const cut: Cut = {
+  id: 'cut',
+  name: '初剪',
+  fps: 24,
+  width: 1920,
+  height: 1080,
+  clips: [
+    {
+      id: 'picture',
+      shotId: 'shot-1',
+      name: '防波堤',
+      source: { asset, kind: 'image', name: '防波堤' },
+      inFrame: 0,
+      frames: 48,
+      speed: 1,
+      fit: 'cover',
+      transition: 'cut',
+      transitionFrames: 0,
+      volume: 1,
+    },
+  ],
+  sounds: [
+    {
+      id: 'voice',
+      start: 10,
+      frames: 36,
+      track: 'dialogue',
+      source: { asset, kind: 'audio', name: '父亲录音' },
+      inFrame: 0,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      transcript: '等潮水退去。',
+    },
+  ],
+  captions: [{ id: 'caption', start: 10, frames: 36, text: '等潮水退去。', soundId: 'voice' }],
+  locked: [],
+  muted: [],
+  solo: [],
+  sync: ['dialogue', 'captions'],
+}
+
+const render = (over: Partial<ComponentProps<typeof Inspector>> = {}) => {
+  const props = {
+    cut,
+    selected: 'picture',
+    onChange: vi.fn(),
+    onEdit: vi.fn(),
+    readOnly: false,
+    onShot: vi.fn(),
+    onClose: vi.fn(),
+    takes: [
+      {
+        id: 'take-2',
+        shotId: 'shot-1',
+        source: { asset: `${'b'.repeat(64)}.png`, kind: 'image' as const, name: '防波堤·版本 2' },
+        created: 1,
+        references: [],
+        notes: '',
+        by: '我',
+      },
+    ],
+    ...over,
+  }
+  return { props, page: mount(<Inspector {...props} />) }
+}
+
+it('shows only picture controls for a selected clip and links back to its storyboard shot', async () => {
+  const { props, page } = render()
+  expect(page.text()).toContain('画面')
+  expect(page.text()).toContain('镜头版本')
+  expect(page.text()).not.toContain('转写与字幕')
+  await page.click('回到分镜')
+  expect(props.onShot).toHaveBeenCalledWith('shot-1')
+})
+
+it('uses a frame-accurate edit action for a clip trim', async () => {
+  const { props, page } = render()
+  await page.type('时长', '24')
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'rippleTrim', clip: 'picture', frames: 24 })
+})
+
+it('keeps picture controls unavailable on a locked picture track', () => {
+  const { props, page } = render({ cut: { ...cut, locked: ['picture'] } })
+  expect(page.tagged('input').find((input) => input['aria-label'] === '源入')).toEqual(expect.objectContaining({ disabled: '' }))
+  expect(props.onEdit).not.toHaveBeenCalled()
+})
+
+it('preserves a revised transcript and marks its linked captions for review', async () => {
+  const { props, page } = render({ selected: 'voice' })
+  await page.type('转写', '潮水已经退去。')
+  expect(props.onChange).toHaveBeenCalledWith(
+    expect.objectContaining({
+      sounds: [expect.objectContaining({ id: 'voice', transcript: '潮水已经退去。' })],
+      captions: [expect.objectContaining({ id: 'caption', text: '等潮水退去。', review: true })],
+    }),
+  )
+  const next = (props.onChange as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as Cut
+  page.show(<Inspector {...props} cut={next} selected="voice" />)
+  expect(page.text()).toContain('字幕待复核')
+})
+
+it('creates a review-marked caption from the actual voice transcript', async () => {
+  const { props, page } = render({ selected: 'voice' })
+  await page.click('创建字幕')
+  expect(props.onEdit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'addCaption',
+      caption: expect.objectContaining({ text: '等潮水退去。', soundId: 'voice', review: true }),
+    }),
+  )
+})
+
+it('splits selected caption text with a visible action', async () => {
+  const { props, page } = render({ selected: 'caption' })
+  await page.fire('mouseup', '字幕文字', {}, { selectionStart: 3 })
+  await page.click('拆分字幕')
+  expect(props.onChange).toHaveBeenCalledWith(
+    expect.objectContaining({
+      captions: [expect.objectContaining({ text: '等潮水' }), expect.objectContaining({ text: '退去。' })],
+    }),
+  )
+})

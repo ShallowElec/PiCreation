@@ -284,14 +284,17 @@ async function inParts(path: string, body: Blob): Promise<Response> {
 }
 
 /** Posts `body` to `path` under the page's base; on a server, one larger than a part goes in parts. */
-async function upload(path: 'assets' | 'projects/import' | 'plugin-archive', body: Blob): Promise<unknown> {
+async function upload(path: 'assets' | 'media' | 'projects/import' | 'plugin-archive', body: Blob): Promise<unknown> {
   const res = body.size > UPLOAD_PART && (await onServer()) ? await inParts(path, body) : await fetch(path, { method: 'POST', body })
   return answer(res)
 }
 
-export const api: Api = {
-  ...(Object.fromEntries(RPC_CALLS.map((name) => [name, call(name)])) as Omit<Api, 'importImage' | 'on'>),
+type RendererApi = Api & { importMedia(file: Blob): Promise<string> }
+
+export const api: RendererApi = {
+  ...(Object.fromEntries(RPC_CALLS.map((name) => [name, call(name)])) as Omit<RendererApi, 'importImage' | 'importMedia' | 'on'>),
   importImage: async (bytes) => ((await upload('assets', new Blob([bytes as Uint8Array<ArrayBuffer>]))) as { id: string }).id,
+  importMedia: async (file) => ((await upload('media', file)) as { id: string }).id,
   on(channel, listener) {
     const set = listeners.get(channel) ?? new Set()
     listeners.set(channel, set)

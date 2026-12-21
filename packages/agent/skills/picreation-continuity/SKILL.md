@@ -16,3 +16,5 @@ Separate definite conflicts from questions for the writer. Cite both sides with 
 For an evidence-only review, stop at the findings. When suggesting a repair, test the smallest change against the entire affected sequence and discard it if it creates another conflict.
 
 If the evidence is consistent, say what you checked and identify any real gaps. A script review cannot confirm what appears in unexamined footage. Report in the user's language and leave the source untouched unless a revision was requested.
+
+When MCP access is available, call `read_story` with no arguments to identify the open episode and scene, then read only the exact episode, scene identity and source range under review. Put continuity findings in a storyboard suggestion's `notes` when asked to propose a repair; do not alter the live script or existing shots. If the returned source changed before submission, read the range again and reassess the evidence.

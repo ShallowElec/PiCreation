@@ -5,6 +5,7 @@ import type { Session } from '../session'
 import { peerDocument, type PeerDocument, type PeerDraft, type PeerPermission } from '../shared/calls/collaboration'
 import { canonical, type CollaborationClient } from './client'
 import { editType, hash, snapshot, writeItem } from './document'
+import { PeerFiles } from './peerMedia'
 
 const checksum = z.string().regex(/^[a-f0-9]{64}$/)
 const id = z.string().min(1).max(512)
@@ -47,7 +48,7 @@ const operation = z.strictObject({
       sequence: count,
       operationId: z.uuid(),
       digest: checksum,
-      type: z.enum(['text.set', 'shot.set', 'node.move']),
+      type: z.enum(['text.set', 'shot.set', 'node.move', 'cut.set']),
     }),
   }),
 })
@@ -98,7 +99,9 @@ export class PeerSync {
   #sentRev = -1
   #buffer = ''
   readonly #out: string[] = []
-  constructor(vault: Vault, client: CollaborationClient, keys: LinkKeys, owner?: Owner) {
+  readonly #files: PeerFiles
+  constructor(vault: Vault, client: CollaborationClient, keys: LinkKeys, owner?: Owner, member?: () => Session) {
+    this.#files = new PeerFiles({ ...(owner ? { owner: owner.current } : {}), ...(member ? { member } : {}) })
     this.#vault = vault
     this.#client = client
     this.#keys = keys
@@ -141,10 +144,20 @@ export class PeerSync {
       value: draft.value,
       status: draft.conflict ? 'conflict' : draft.sent ? 'sent' : 'draft',
     }
-    return { outgoing: this.#out.splice(0, 6), document, draft: visible }
+    return { outgoing: [...this.#out.splice(0, 6), ...(await this.#files.poll())], document, draft: visible, transfer: this.#files.status }
+  }
+
+  async requestMedia(asset: string) {
+    if (this.#owner || !this.#document) throw new Error('未连接到项目')
+    await this.#files.request(asset, this.#document.media ?? [])
+  }
+
+  close() {
+    return this.#files.close()
   }
 
   async receive(text: string) {
+    if (text.startsWith('media:')) return this.#files.receive(text)
     const { offset, end, part } = packet.parse(JSON.parse(text))
     if (!part || offset !== this.#buffer.length || offset + part.length > LIMIT) throw new Error('协作数据不完整')
     this.#buffer += part

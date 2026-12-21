@@ -77,6 +77,24 @@ beforeEach(async () => {
 afterEach(() => vi.clearAllMocks())
 
 describe('serviceTransport', () => {
+  it('lets the socket fall back between verified public addresses without repeating the signed HTTP request', async () => {
+    const addresses = [
+      { address: '2606:4700:4700::1111', family: 6 },
+      { address: '93.184.215.14', family: 4 },
+    ]
+    mocked.lookup.mockResolvedValue(addresses)
+    await serviceTransport(origin, pin()).fetch(new URL('/rooms', origin), { method: 'POST', body: '{}' })
+    expect(last!.options).toMatchObject({ autoSelectFamily: true })
+    const lookup = last!.options.lookup as (
+      host: string,
+      options: { all: boolean },
+      callback: (error: null, answers: unknown) => void,
+    ) => void
+    const answer = await new Promise((resolve) => lookup('collab.example.com', { all: true }, (_error, data) => resolve(data)))
+    expect(answer).toEqual(addresses)
+    expect(mocked.request).toHaveBeenCalledTimes(1)
+  })
+
   it('probes only hello without credentials and exposes the observed SPKI pin', async () => {
     const transport = serviceTransport(origin)
     await expect(transport.fetch(new URL('/hello', origin), { method: 'POST', body: '{}' })).resolves.toMatchObject({ status: 200 })

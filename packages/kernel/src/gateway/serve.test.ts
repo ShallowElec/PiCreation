@@ -1211,6 +1211,7 @@ describe('uploads in parts', () => {
   it.each([
     ['project file', 'projects/import', 65, '项目文件超过 4 GB'],
     ['picture', 'assets', 65, '图片超过 4 GB'],
+    ['media file', 'media', 65, '媒体文件超过 4 GB'],
     ['plugin archive', 'plugin-archive', 5, '插件包超过 256 MB'],
   ])('refuses a %s of more parts than the kernel takes as it refuses one sent whole', async (_, to, count, error) => {
     const { url, cookie } = await signedInOwner()

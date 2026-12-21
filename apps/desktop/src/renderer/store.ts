@@ -139,8 +139,9 @@ export interface State {
   openSearch: boolean
   /** The independent Projects Home page is shown in place of the canvas. */
   home: boolean
-  /** The active project workspace: canvas, script, or storyboard. */
+  /** The active project workspace. */
   workspace: Workspace
+  focusShot?: string | null
   /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
   storyAt: { x: number; y: number } | null
   /** The user asked for the library, the sky of every project above the open one; the canvas flies there and back. */
@@ -269,8 +270,7 @@ export interface State {
   stopped: ReadonlyMap<string, { said: string }>
 }
 
-/** Active view inside a project: canvas, script writing, or storyboard. */
-export type Workspace = 'canvas' | 'script' | 'board'
+export type Workspace = 'canvas' | 'script' | 'board' | 'edit'
 
 /** The edit tools of the tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
 export type RailTool = 'brush' | 'lasso' | 'object' | 'crop' | 'pad' | 'trim'

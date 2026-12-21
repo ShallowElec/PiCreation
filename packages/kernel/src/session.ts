@@ -379,7 +379,7 @@ export class Session {
     const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
     const outcome = this.bus.execute({ command, args, ...by, ...(baseRev === undefined ? {} : { baseRev }) })
     // Retrying an identical draft after a failed write produces no changes and hence no broadcast to save it.
-    if (command === 'story.save' && outcome.ok && this.#saved.state === 'failed') this.#saveDocument()
+    if (['story.save', 'film.save', 'film.switch'].includes(command) && outcome.ok && this.#saved.state === 'failed') this.#saveDocument()
     return outcome
   }
 

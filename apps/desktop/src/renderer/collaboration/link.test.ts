@@ -129,6 +129,26 @@ it('keeps an approved member waiting for the owner offer', async () => {
   close()
 })
 
+it('does not send a pause after an explicit room close', async () => {
+  vi.stubGlobal('RTCPeerConnection', Connection)
+  const kernel = api({ state: { ...owner, owner: false }, signals: [], outgoing: [] })
+  const close = openPeerLink(kernel, { ...owner, owner: false }, vi.fn(), vi.fn())
+  await vi.waitFor(() => expect(kernel.peerPoll).toHaveBeenCalled())
+  close()
+  expect(kernel.peerPause).not.toHaveBeenCalled()
+})
+
+it('pauses instead of replaying a poll whose response may have lost ordered frames', async () => {
+  const kernel = api({ state: owner, signals: [], outgoing: ['edit'] })
+  vi.mocked(kernel.peerPoll).mockRejectedValueOnce(new Error('temporary network'))
+  const update = vi.fn()
+  const close = openPeerLink(kernel, owner, update, vi.fn())
+  await vi.waitFor(() => expect(kernel.peerPause).toHaveBeenCalledWith(owner.room))
+  expect(update).toHaveBeenLastCalledWith(expect.anything(), 'paused')
+  expect(kernel.peerPoll).toHaveBeenCalledTimes(1)
+  close()
+})
+
 it('lets a member obtain TURN credentials only to answer the owner relay offer', async () => {
   vi.stubGlobal('RTCPeerConnection', Connection)
   const member = { ...owner, owner: false }

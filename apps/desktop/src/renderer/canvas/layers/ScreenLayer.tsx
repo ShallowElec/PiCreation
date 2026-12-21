@@ -12,7 +12,7 @@ import { Mount } from '../Mount'
 import type { Navigation } from '../navigation'
 import { ReviewView } from '../ReviewView'
 import { Starters } from '../Starters'
-import type { AddRow } from '../addRows'
+import { starterRows, type AddRow } from '../addRows'
 import type { ReviewState } from '../hooks/useReview'
 import { useView, type View } from '../view'
 
@@ -136,7 +136,17 @@ export function ScreenLayer({
           />
         )}
         {box && <div ref={marqueeRef} className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
-        {onboarding && !drafting && <FirstRun store={store} onDone={onboardingDone} onFirstPicture={onFirstPicture} />}
+        {onboarding && !drafting && (
+          <FirstRun
+            store={store}
+            onDone={onboardingDone}
+            onFirstPicture={onFirstPicture}
+            onImport={() => {
+              const row = starterRows(store.state).find((candidate) => candidate.action.do === 'import')
+              if (row) starters.pick(row)
+            }}
+          />
+        )}
         {/* Not while it is unknown whether the map shows instead, which would come up in their place a moment later. */}
         {empty && !drafting && onboarding === false && (
           <Starters store={store} pick={starters.pick} add={starters.add} story={starters.story} />

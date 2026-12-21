@@ -14,6 +14,8 @@ import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Card, Status } from '../ui/labels'
 import { openPeerLink } from './link'
+import { PeerCut } from './PeerCut'
+import { PeerMedia } from './PeerMedia'
 
 type Connection = 'connecting' | 'direct' | 'relay' | 'paused'
 type ReviewKind = 'service' | 'invite'
@@ -29,6 +31,11 @@ interface Review {
   kind: ReviewKind
   identity: PeerIdentityReview
   checked?: PeerIdentityReview
+}
+
+interface HostedMember {
+  room: PeerRoom
+  connection: Connection
 }
 
 interface Collaboration {
@@ -55,6 +62,10 @@ interface Collaboration {
   clearReview(): void
   settings: PeerSettings | null
   enable(enabled: boolean): Promise<void>
+  members: HostedMember[]
+  addMember(permission: PeerPermission): Promise<void>
+  endMember(room: string): Promise<void>
+  endAll(): Promise<void>
 }
 
 const unavailable = () => undefined
@@ -82,6 +93,10 @@ const CollaborationContext = createContext<Collaboration>({
   clearReview: unavailable,
   settings: null,
   enable: async () => undefined,
+  members: [],
+  addMember: async () => undefined,
+  endMember: async () => undefined,
+  endAll: async () => undefined,
 })
 
 const useCollaboration = () => useContext(CollaborationContext)
@@ -95,13 +110,20 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   const [update, setUpdate] = useState<PeerUpdate | null>(null)
   const [localDraft, setLocalDraft] = useState<PeerDraft | null>(null)
   const [connection, setConnection] = useState<Connection | null>(null)
+  const [members, setMembers] = useState<HostedMember[]>([])
   const [review, setReview] = useState<Review | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<'join' | 'room' | null>(null)
   const link = useRef<(() => void) | null>(null)
+  const memberLinks = useRef(new Map<string, () => void>())
+  const hostedRooms = useRef<HostedMember[]>([])
   const activeRoom = useRef<PeerRoom | null>(null)
   const draftRef = useRef<PeerDraft | null>(null)
   const draftWritesRef = useRef(Promise.resolve(true))
+
+  useEffect(() => {
+    hostedRooms.current = members
+  }, [members])
 
   const stop = useCallback(() => {
     link.current?.()
@@ -141,6 +163,10 @@ export function CollaborationProvider({ store, children }: { store: Store; child
             setUpdate({ ...value, draft: merged })
           } else setUpdate(value)
           setConnection(state)
+          if (value.state.owner)
+            setMembers((members) =>
+              members.map((member) => (member.room.room === next.room ? { room: value.state, connection: state } : member)),
+            )
         },
         () => {
           if (activeRoom.current?.room !== next.room) return
@@ -150,6 +176,49 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     },
     [stop],
   )
+
+  const addMember = async (permission: PeerPermission) => {
+    setError(null)
+    try {
+      const next = await api.peerHost(permission)
+      setMembers((members) => [...members, { room: next, connection: 'connecting' }])
+      const stopMember = openPeerLink(
+        api,
+        next,
+        (value, state) =>
+          setMembers((members) =>
+            members.map((member) => (member.room.room === next.room ? { room: value.state, connection: state } : member)),
+          ),
+        () =>
+          setMembers((members) => members.map((member) => (member.room.room === next.room ? { ...member, connection: 'paused' } : member))),
+      )
+      memberLinks.current.set(next.room, stopMember)
+    } catch (reason) {
+      setError(errorMessage(reason))
+    }
+  }
+  const endMember = async (id: string) => {
+    if (activeRoom.current?.room === id) return leave()
+    setError(null)
+    try {
+      memberLinks.current.get(id)?.()
+      memberLinks.current.delete(id)
+      await api.peerLeave(id)
+      setMembers((members) => members.filter((member) => member.room.room !== id))
+    } catch (reason) {
+      setError(errorMessage(reason))
+    }
+  }
+  const endAll = async () => {
+    const ids = [
+      ...new Set(
+        [activeRoom.current?.owner ? activeRoom.current.room : undefined, ...members.map((member) => member.room.room)].filter(
+          (id): id is string => id !== undefined,
+        ),
+      ),
+    ]
+    await Promise.all(ids.map((id) => endMember(id)))
+  }
 
   useEffect(() => {
     let live = true
@@ -163,9 +232,13 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   }, [])
 
   useEffect(() => {
+    const links = memberLinks.current
     return () => {
       const current = activeRoom.current
       stop()
+      for (const close of links.values()) close()
+      links.clear()
+      for (const member of hostedRooms.current) void api.peerLeave(member.room.room).catch(() => undefined)
       if (current) void api.peerLeave(current.room).catch(() => undefined)
     }
   }, [stop])
@@ -176,6 +249,10 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     previousDocument.current = documentId
     const current = activeRoom.current
     stop()
+    for (const close of memberLinks.current.values()) close()
+    memberLinks.current.clear()
+    for (const member of hostedRooms.current) void api.peerLeave(member.room.room).catch(() => undefined)
+    setMembers([])
     if (current) void api.peerLeave(current.room).catch(() => undefined)
     activeRoom.current = null
     setRoom(null)
@@ -198,9 +275,11 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     setOpen(null)
   }
   const host = async (permission: PeerPermission) => {
+    if (activeRoom.current?.owner) return addMember(permission)
     setError(null)
     try {
       const next = await api.peerHost(permission)
+      setMembers([{ room: next, connection: 'connecting' }])
       connect(next)
       setOpen('room')
     } catch (reason) {
@@ -321,6 +400,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
       draftRef.current = null
       setLocalDraft(null)
       setConnection(null)
+      setMembers((members) => members.filter((member) => member.room.room !== current.room))
       setOpen(null)
     } catch (reason) {
       setError(errorMessage(reason))
@@ -381,6 +461,10 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     clearReview: () => setReview(null),
     settings,
     enable,
+    members,
+    addMember,
+    endMember,
+    endAll,
   }
   return (
     <CollaborationContext value={value}>
@@ -543,13 +627,25 @@ function CollaborationDialog() {
         ) : (
           <>
             <RoomStatus room={room} connection={collaboration.connection} onRestart={collaboration.restart} />
-            {owner && <OwnerRoom room={room} onApprove={() => void collaboration.approve()} />}
+            {owner && (
+              <OwnerRooms
+                rooms={collaboration.members}
+                permission={permission}
+                onPermission={setPermission}
+                onInvite={() => void collaboration.addMember(permission)}
+                onApprove={(id, request) => void api.peerApprove(id, request)}
+                onEnd={(id) => void collaboration.endMember(id)}
+                onEndAll={() => void collaboration.endAll()}
+              />
+            )}
 
             {!owner && (
               <PeerDocument
                 update={update}
                 draft={draft}
                 editable={editable}
+                room={room.room}
+                connected={connected}
                 onFocus={() => void collaboration.flushDraft()}
                 onChange={change}
               />
@@ -606,19 +702,15 @@ function CollaborationDialog() {
                 )}
               </div>
             )}
-            {owner && room.phase === 'connected' ? (
-              <button type="button" className="pill danger" onClick={leave}>
-                结束协作
-              </button>
-            ) : confirm === 'leave' ? (
+            {!owner && confirm === 'leave' ? (
               <button type="button" className="pill danger" onClick={leave}>
                 确认退出
               </button>
-            ) : (
+            ) : !owner ? (
               <button type="button" className="link" onClick={() => setConfirm('leave')}>
                 退出协作
               </button>
-            )}
+            ) : null}
           </>
         )}
         {collaboration.error && <p className="collaboration-error">{collaboration.error}</p>}
@@ -671,22 +763,68 @@ function RoomStatus({ room, connection, onRestart }: { room: PeerRoom; connectio
   )
 }
 
-function OwnerRoom({ room, onApprove }: { room: PeerRoom; onApprove(): void }) {
+function OwnerRooms({
+  rooms,
+  permission,
+  onPermission,
+  onInvite,
+  onApprove,
+  onEnd,
+  onEndAll,
+}: {
+  rooms: HostedMember[]
+  permission: PeerPermission
+  onPermission(permission: PeerPermission): void
+  onInvite(): void
+  onApprove(room: string, request: string): void
+  onEnd(room: string): void
+  onEndAll(): void
+}) {
   return (
     <div className="collaboration-owner">
-      {room.invite && (
-        <div className="collaboration-invite">
-          <code>{room.invite}</code>
-          <button type="button" className="link" onClick={() => copyText(room.invite ?? '', '邀请链接')}>
-            复制
-          </button>
-        </div>
-      )}
-      {room.request && (
-        <button type="button" className="pill primary" onClick={onApprove}>
-          同意
+      <div className="collaboration-owner-actions">
+        <select
+          aria-label="新增邀请权限"
+          value={permission}
+          onChange={(event) => onPermission(event.currentTarget.value as PeerPermission)}
+        >
+          <option value="view">仅查看</option>
+          <option value="edit">可编辑</option>
+        </select>
+        <button type="button" className="pill primary" onClick={onInvite}>
+          添加邀请
         </button>
-      )}
+        {rooms.length > 1 && (
+          <button type="button" className="link" onClick={onEndAll}>
+            结束全部
+          </button>
+        )}
+      </div>
+      <details open>
+        <summary>成员 {rooms.length}</summary>
+        {rooms.map(({ room, connection }) => (
+          <div className="collaboration-member" key={room.room}>
+            <span>
+              {room.permission === 'edit' ? '可编辑' : '仅查看'} ·{' '}
+              {connection === 'relay' ? '中转' : connection === 'direct' ? '直连' : connection === 'paused' ? '已暂停' : '等待'}
+            </span>
+            {room.code && <code>{room.code}</code>}
+            {room.invite && (
+              <button type="button" className="link" onClick={() => copyText(room.invite ?? '', '邀请链接')}>
+                复制
+              </button>
+            )}
+            {room.request && (
+              <button type="button" className="pill primary" onClick={() => onApprove(room.room, room.request!)}>
+                同意
+              </button>
+            )}
+            <button type="button" className="link" onClick={() => onEnd(room.room)}>
+              结束
+            </button>
+          </div>
+        ))}
+      </details>
     </div>
   )
 }
@@ -695,12 +833,16 @@ function PeerDocument({
   update,
   draft,
   editable,
+  room,
+  connected,
   onFocus,
   onChange,
 }: {
   update: PeerUpdate | null
   draft: PeerDraft | undefined
   editable: boolean
+  room: string
+  connected: boolean
   onFocus(): void
   onChange(item: PeerItem, value: string): void
 }) {
@@ -709,6 +851,7 @@ function PeerDocument({
   return (
     <div className="collaboration-document" aria-label={document.name}>
       <h3>{document.name}</h3>
+      {connected && <PeerMedia key={room} document={document} room={room} transfer={update?.transfer} />}
       {document.items.filter((item) => item.kind !== 'position').map(field)}
       {document.items.some((item) => item.kind === 'position') && (
         <details open={draft?.key.startsWith('position:') || undefined}>
@@ -721,6 +864,17 @@ function PeerDocument({
 
   function field(item: PeerItem) {
     const value = draft?.key === item.key ? draft.value : item.value
+    if (item.kind === 'cut')
+      return (
+        <PeerCut
+          key={item.key}
+          item={item}
+          value={value}
+          editable={editable && (!draft || draft.key === item.key)}
+          onChange={(next) => onChange(item, next)}
+          onFocus={onFocus}
+        />
+      )
     const label = item.kind === 'position' ? `${item.name}（x,y）` : item.name
     return (
       <label key={item.key}>
@@ -739,6 +893,32 @@ function PeerDocument({
 }
 
 function ConflictReview({ draft, target, revision }: { draft: PeerDraft; target: PeerItem | undefined; revision: number | undefined }) {
+  if (target?.kind === 'cut')
+    return (
+      <div className="collaboration-conflict">
+        <section>
+          <span>我的修改</span>
+          <PeerCut item={target} value={draft.value} editable={false} onChange={() => undefined} onFocus={() => undefined} />
+        </section>
+        <section>
+          <span>项目版本</span>
+          <PeerCut item={target} value={target.value} editable={false} onChange={() => undefined} onFocus={() => undefined} />
+        </section>
+      </div>
+    )
+  if (!target && draft.key.startsWith('cut:'))
+    return (
+      <div className="collaboration-conflict">
+        <section>
+          <span>我的修改</span>
+          <p>剪辑版本无法载入</p>
+        </section>
+        <section>
+          <span>项目版本</span>
+          <p>项目版本已删除</p>
+        </section>
+      </div>
+    )
   return (
     <div className="collaboration-conflict">
       <label>

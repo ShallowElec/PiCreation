@@ -1,0 +1,234 @@
+.film-workspace {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+  color: var(--sr-t1);
+  background: var(--sr-void);
+  font-size: 13px;
+  min-width: 0;
+}
+.film-workspace :where(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--sr-star);
+  outline-offset: 2px;
+}
+.film-workspace button:disabled {
+  opacity: 0.47;
+  cursor: default;
+}
+.film-upper {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+.film-program {
+  flex: 1;
+  display: grid;
+  grid-template-rows: 36px minmax(0, 1fr) 42px;
+  min-width: 0;
+  background: var(--sr-s0);
+}
+.film-monitor-wrap {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+  background: #080706;
+}
+.film-commandbar,
+.film-transport,
+.film-settings header,
+.film-start > div,
+.film-edit-tools,
+.film-transport > div,
+.film-export-button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.film-commandbar,
+.film-transport {
+  padding-inline: 14px;
+  gap: 5px;
+}
+.film-commandbar {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.film-commandbar select,
+.film-settings select {
+  padding: 3px 8px;
+  max-width: 170px;
+  border-radius: 5px;
+  font-size: 13px;
+  background: var(--sr-s1);
+  color: var(--sr-t1);
+}
+.film-commandbar select {
+  background: transparent;
+  cursor: pointer;
+}
+.film-commandbar option,
+.film-settings option {
+  background: var(--sr-s1);
+}
+.film-transport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  border-top: 1px solid #ffffff0c;
+}
+.film-clock,
+.film-save {
+  color: var(--sr-t2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.film-clock {
+  font:
+    13px ui-monospace,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.025em;
+}
+.film-clock small {
+  font-size: 12px;
+  color: var(--sr-t3);
+}
+.film-edit-tools {
+  justify-content: flex-end;
+  gap: 0;
+}
+.film-transport .play {
+  color: var(--sr-t1);
+}
+.film-transport .play svg {
+  width: 19px;
+  height: 19px;
+}
+.film-export-button {
+  height: 31px;
+  padding: 0 15px;
+  color: var(--sr-star-ink);
+  background: var(--sr-star);
+  border-radius: 7px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.film-export-button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.film-export-button svg {
+  width: 15px;
+  height: 15px;
+}
+.film-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+}
+.film-start > svg {
+  color: var(--sr-t3);
+  width: 34px;
+  height: 34px;
+}
+.film-start h2 {
+  font-size: 19px;
+  font-weight: 500;
+  margin: 0 0 3px;
+}
+.film-spacer {
+  flex: 1;
+}
+.film-alert {
+  color: var(--sr-star);
+}
+.film-settings {
+  display: flex;
+  flex-direction: column;
+  width: 260px;
+  background: var(--sr-s1);
+  padding: 12px 16px;
+  gap: 18px;
+  overflow: auto;
+}
+.film-settings label,
+.film-settings header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.film-size {
+  height: 6px;
+  flex: none;
+  cursor: ns-resize;
+  background: var(--sr-s1);
+  touch-action: none;
+}
+.film-size:hover,
+.film-size:focus-visible {
+  background: color-mix(in oklab, var(--sr-star), transparent 52%);
+}
+.film-lower {
+  flex: none;
+  min-height: 0;
+}
+.film-lower .film-timeline {
+  height: 100%;
+  box-sizing: border-box;
+}
+.film-fill,
+.film-drop {
+  position: absolute;
+  left: 50%;
+  bottom: 7%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  z-index: 5;
+}
+.film-fill button,
+.film-drop {
+  border-radius: 6px;
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+}
+.film-drop {
+  padding: 6px 10px;
+  pointer-events: none;
+}
+.film-lower [data-film-clip]:has(:hover) {
+  outline-offset: -2px;
+}
+.film-workspace:has(.film-drop) [data-film-clip]:hover {
+  outline: 2px solid var(--sr-star);
+  outline-offset: -2px;
+}
+@media (max-width: 1170px) {
+  .film-upper:has(.film-library) .film-inspector {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 6;
+  }
+}
+.film-upper > .film-library {
+  border-left: none;
+  border-right: 1px solid #ffffff14;
+}
+@media (max-width: 1120px) {
+  .film-clock small,
+  .film-save {
+    display: none;
+  }
+  .film-edit-tools {
+    gap: 0;
+  }
+  .film-transport .film-tool {
+    padding-inline: 6px;
+  }
+}

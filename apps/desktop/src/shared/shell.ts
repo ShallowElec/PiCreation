@@ -51,6 +51,13 @@ export interface LocalPort {
 /** A token for an external agent, working for `ttlDays` days or, with null, for good. */
 export type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
 
+/** A coding agent whose own user configuration the desktop may update after a second native confirmation. */
+export type AgentClient = 'codex' | 'claude-code'
+
+/** The result of a requested coding-agent setup; conflicts are left untouched for manual resolution. */
+export type AgentInstallResult =
+  { state: 'installed' } | { state: 'cancelled' } | { state: 'conflict'; kind: 'mcp' | 'skill' | 'config'; name?: string }
+
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
 export const SHELL_VERSION = 3
 
@@ -259,6 +266,8 @@ export interface Shell {
      * the user cancels.
      */
     createToken(request: AgentTokenRequest): Promise<{ token: string; mcp?: McpLaunch } | null>
+    /** Installs this newly made token's fixed loopback MCP config and PiCreation skills; never starts the agent. */
+    installAgent?(request: { client: AgentClient; token: string }): Promise<AgentInstallResult>
   }
   servers: Servers
 }
@@ -287,6 +296,7 @@ export const shellChannels = {
   setLanShare: 'security:set-lan-share',
   pair: 'security:pair',
   createToken: 'security:create-token',
+  installAgent: 'security:install-agent',
   servers: 'servers:list',
   serverStatus: 'servers:status',
   chooseServer: 'servers:choose',

@@ -13,6 +13,7 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import * as act from '../actions'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import { CollaborationButton } from '../collaboration/Collaboration'
+import { ProjectTools } from '../film/ProjectTools'
 import * as icon from '../icons'
 import { openPlace } from '../places/places'
 import { useKeyOf } from '../registry'
@@ -30,16 +31,19 @@ const WORKSPACE_TABS: readonly [Workspace, string][] = [
   ['canvas', '画布'],
   ['script', '剧本'],
   ['board', '分镜'],
+  ['edit', '剪辑'],
 ]
 
 /** Top-level project view switcher shared by the canvas floating bar and the script/storyboard topbar. */
 export function WorkspaceTabs({
+  store,
   active,
   onSelect,
   floating = false,
   disabled = false,
 }: {
   active: Workspace
+  store?: Store
   onSelect(next: Workspace): void
   floating?: boolean
   disabled?: boolean
@@ -58,6 +62,7 @@ export function WorkspaceTabs({
           {label}
         </button>
       ))}
+      {floating && store && <ProjectTools store={store} />}
     </nav>
   )
 }

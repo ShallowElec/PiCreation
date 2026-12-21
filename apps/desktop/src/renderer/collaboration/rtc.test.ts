@@ -89,6 +89,11 @@ class Connection {
     this.iceConnectionState = 'failed'
     this.oniceconnectionstatechange?.(new Event('iceconnectionstatechange'))
   }
+
+  state(next: RTCPeerConnectionState): void {
+    this.connectionState = next
+    this.onconnectionstatechange?.(new Event('connectionstatechange'))
+  }
 }
 
 function setup() {
@@ -172,7 +177,7 @@ it('requests TURN only after the direct deadline and replaces the generation wit
   transport.close()
 })
 
-it('does not replace an authenticated direct connection when ICE reports a late failure', async () => {
+it('pauses an authenticated direct connection when ICE reports a failure', async () => {
   const { connections, requestRelay, state, transport } = setup()
 
   await transport.start()
@@ -183,7 +188,40 @@ it('does not replace an authenticated direct connection when ICE reports a late 
 
   expect(requestRelay).not.toHaveBeenCalled()
   expect(connections).toHaveLength(1)
+  expect(transport.state).toBe('paused')
+  transport.close()
+})
+
+it('briefly blocks sends while an authenticated connection is disconnected, then resumes the same identity', async () => {
+  vi.useFakeTimers()
+  const { connections, state, transport } = setup()
+
+  await transport.start()
+  connections[0]?.channels[0]?.open()
+  await vi.advanceTimersByTimeAsync(0)
   expect(transport.state).toBe('connected-direct')
+
+  connections[0]?.state('disconnected')
+  expect(transport.state).toBe('connecting-direct')
+  expect(() => transport.send(new Uint8Array([1]))).toThrow('协作连接正在恢复')
+  connections[0]?.state('connected')
+  expect(transport.state).toBe('connected-direct')
+  await vi.advanceTimersByTimeAsync(3_000)
+  expect(transport.state).toBe('connected-direct')
+  expect(state).toHaveBeenLastCalledWith('connected-direct')
+  transport.close()
+})
+
+it('pauses an authenticated connection when recovery times out', async () => {
+  vi.useFakeTimers()
+  const { connections, transport } = setup()
+
+  await transport.start()
+  connections[0]?.channels[0]?.open()
+  await vi.advanceTimersByTimeAsync(0)
+  connections[0]?.state('disconnected')
+  await vi.advanceTimersByTimeAsync(3_000)
+  expect(transport.state).toBe('paused')
   transport.close()
 })
 

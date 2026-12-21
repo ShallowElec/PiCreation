@@ -1,0 +1,203 @@
+import type { Actor } from '@picreation/core'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { KeptRuns } from '../keptRuns'
+import { Ledger } from '../ledger'
+import { NodeTypes } from '../nodeTypes'
+import { Grants } from '../permissions'
+import { Project } from '../project'
+import { LOCAL_LANE } from '../runs'
+import { Session, type SessionBackends } from '../session'
+import { emptyFilm, filmSchema } from '../shared/film'
+import { FILM } from '../shared/nodeTypes'
+import { STORY, storySchema, type StoryDraft } from '../shared/story'
+import { Dispatcher, Plans } from './dispatcher'
+import { ToolRegistry } from './registry'
+import { registerStoryTools } from './storySuggestions'
+
+const unused = () => {
+  throw new Error('not used')
+}
+
+const backends: SessionBackends = {
+  runner: () => ({ generate: unused }),
+  check: unused,
+  priced: () => false,
+  blocked: () => null,
+  offering: () => ({ models: [], backends: [] }),
+  laneOf: () => LOCAL_LANE,
+  steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
+  task: unused,
+  checkTask: unused,
+  newRecipe: unused,
+  current: () => undefined,
+  starting: () => false,
+  provenance: () => undefined,
+  used: () => undefined,
+  embed: unused,
+  pipeline: unused,
+}
+
+let dir: string
+let session: Session
+let registry: ToolRegistry
+let dispatcher: Dispatcher
+
+const script = 'The lantern is lit.\nA gust puts it out.\nMina listens.'
+const start = script.indexOf('A gust')
+const source = 'A gust puts it out.'
+const range = { start, end: start + source.length }
+const live: StoryDraft = {
+  title: 'Harbor',
+  script,
+  shots: [
+    {
+      id: 'shot-1',
+      number: '1',
+      action: 'The lamp goes out.',
+      source,
+      people: 'Mina',
+      scene: 'Pier',
+      sound: 'Wind',
+      duration: '',
+      references: '',
+      imageIds: ['lamp.png'],
+      anchor: range,
+    },
+    {
+      id: 'shot-2',
+      number: '2',
+      action: 'Mina listens.',
+      source: 'Mina listens.',
+      people: 'Mina',
+      scene: 'Pier',
+      sound: '',
+      duration: '',
+      references: '',
+      imageIds: ['mina.png'],
+      anchor: { start: script.indexOf('Mina'), end: script.length },
+    },
+  ],
+}
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-story-tools-'))
+  session = new Session(
+    await Project.open(dir, 'project', '0.1.0'),
+    backends,
+    {
+      update: () => undefined,
+      runs: () => undefined,
+      llmSpent: () => undefined,
+      spent: () => undefined,
+      save: () => undefined,
+      error: unused,
+    },
+    (() => 'id') as never,
+    await KeptRuns.open(join(dir, 'runs.json'), unused),
+    new Grants(),
+    new NodeTypes([]),
+    await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), unused),
+  )
+  const saved = session.execute({ command: 'film.save', args: { film: emptyFilm(), story: live } }, undefined)
+  if (!saved.ok) throw new Error(saved.message)
+  registry = new ToolRegistry()
+  registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10 })
+  dispatcher = new Dispatcher({
+    registry,
+    session: () => session,
+    grants: new Grants(),
+    plans: new Plans(),
+    spend: { run: unused },
+    ask: unused,
+    error: unused,
+    newId: unused,
+  })
+})
+
+afterEach(async () => {
+  await session.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+async function call(name: string, args: unknown, tier: 'read' | 'edit' = 'edit') {
+  return dispatcher.call(
+    name,
+    args,
+    { actor: 'external:agent-1' as Actor, turn: 'turn-1', signal: new AbortController().signal, progress: () => undefined },
+    { audience: 'mcp', tier },
+  )
+}
+
+const proposal = () => ({
+  episodeId: 'episode-1',
+  scene: 'pier at night',
+  title: 'Lamp goes out',
+  source,
+  anchor: range,
+  shots: [
+    {
+      id: 'proposal-shot',
+      number: '',
+      action: 'Hold on Mina as the lamp dies.',
+      source,
+      people: 'Mina',
+      scene: 'Pier',
+      sound: 'Wind',
+      duration: '',
+      references: '',
+      imageIds: [],
+    },
+  ],
+  notes: 'Check the lamp state in the following scene.',
+})
+
+describe('story MCP tools', () => {
+  it('offers the story tools only through MCP, with an explicit episode, scene and source range for source text', () => {
+    expect(registry.list('builtin').map((tool) => tool.name)).not.toContain('read_story')
+    const tools = registry.list('mcp')
+    expect(tools.map((tool) => tool.name)).toEqual(['read_story', 'suggest_storyboard'])
+    expect(registry.schema(tools[0]!).required).toBeUndefined()
+  })
+
+  it('lists the open episode and source length before asking for an explicit scene range', async () => {
+    const result = await call('read_story', {}, 'read')
+    expect(JSON.parse(result.text)).toEqual({ episodeId: 'episode-1', episode: '第 1 集', scene: 'Harbor', scriptLength: script.length })
+    expect(result.text).not.toContain(source)
+  })
+
+  it('reads only the selected source and overlapping shots with their scoped references', async () => {
+    const result = await call('read_story', { episodeId: 'episode-1', scene: 'pier at night', anchor: range }, 'read')
+    expect(result.isError).toBeUndefined()
+    expect(JSON.parse(result.text)).toEqual(
+      expect.objectContaining({ source, references: ['lamp.png'], shots: [expect.objectContaining({ id: 'shot-1' })] }),
+    )
+  })
+
+  it('does not let a view-only agent submit a proposal', async () => {
+    const result = await call('suggest_storyboard', proposal(), 'read')
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('edits the project') })
+    expect(filmSchema.parse(session.bus.document.nodes[FILM]?.params).episodes[0]?.suggestions).toBeUndefined()
+  })
+
+  it('refuses stale source text without changing the live story or film', async () => {
+    const result = await call('suggest_storyboard', { ...proposal(), source: 'A draft the writer removed.' })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('source text changed') })
+    expect(storySchema.parse(session.bus.document.nodes[STORY]?.params)).toEqual(live)
+    expect(filmSchema.parse(session.bus.document.nodes[FILM]?.params).episodes[0]?.suggestions).toBeUndefined()
+  })
+
+  it('saves an attributed proposal through film.save with the current revision, without applying its shots', async () => {
+    const execute = vi.spyOn(session.bus, 'execute')
+    const result = await call('suggest_storyboard', proposal())
+    expect(result).toMatchObject({ text: expect.stringContaining('suggestion-1') })
+    const film = filmSchema.parse(session.bus.document.nodes[FILM]?.params)
+    expect(film.episodes[0]?.suggestions).toEqual([
+      expect.objectContaining({ id: 'suggestion-1', created: 10, by: 'external:agent-1', source, shots: proposal().shots }),
+    ])
+    expect(storySchema.parse(session.bus.document.nodes[STORY]?.params)).toEqual(live)
+    expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ command: 'film.save', baseRev: expect.any(Number) }))
+  })
+})

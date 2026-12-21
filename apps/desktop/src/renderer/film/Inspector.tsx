@@ -1,0 +1,578 @@
+import { useState, type ReactNode } from 'react'
+import type { EditAction } from '@picreation/kernel/shared/editCut'
+import type { Take } from '@picreation/kernel/shared/film'
+import type { Caption, Cut, FilmClip, SoundClip, Track } from '@picreation/kernel/shared/timeline'
+import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, sourceEnd, splitCaption, tracksLocked } from './inspector'
+import './inspector.css'
+
+export interface InspectorProps {
+  cut: Cut
+  selected: string
+  onChange(cut: Cut): void
+  onEdit(action: EditAction): void
+  readOnly: boolean
+  onShot?(id: string): void
+  onClose(): void
+  takes: Take[]
+}
+
+const clipTracks: Track[] = ['picture']
+const captionTracks: Track[] = ['captions']
+const soundTracks = (sound: SoundClip): Track[] => [sound.track]
+const sourceFrames = (cut: Cut, source: FilmClip['source']) =>
+  source?.duration === undefined ? undefined : Math.floor(source.duration * cut.fps)
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="film-inspector-field">
+      <span>{label}</span>
+      {children}
+    </label>
+  )
+}
+
+function NumberField({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  disabled,
+  onValue,
+}: {
+  label: string
+  value: number
+  min?: number
+  max?: number
+  step?: number
+  disabled: boolean
+  onValue(value: number): void
+}) {
+  return (
+    <Field label={label}>
+      <input
+        type="number"
+        aria-label={label}
+        value={value}
+        min={min}
+        max={max}
+        step={step}
+        disabled={disabled}
+        onChange={(event) => onValue(Number(event.currentTarget.value))}
+      />
+    </Field>
+  )
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="film-inspector-section">
+      <h3>{title}</h3>
+      {children}
+    </section>
+  )
+}
+
+function ActionRow({ children }: { children: ReactNode }) {
+  return <div className="film-inspector-actions">{children}</div>
+}
+
+export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, onClose, takes }: InspectorProps) {
+  const [error, setError] = useState('')
+  const [captionCaret, setCaptionCaret] = useState<Record<string, number>>({})
+  const selectedItem = selectedTimelineItem(cut, selected)
+  const locked = (...tracks: Track[]) => readOnly || tracksLocked(cut, tracks)
+  const fail = (message: string) => setError(message)
+  const applyEdit = (action: EditAction, tracks: readonly Track[]) => {
+    if (locked(...tracks)) return fail(readOnly ? '仅查看，不能编辑' : '轨道已锁定')
+    try {
+      onEdit(action)
+      setError('')
+    } catch (reason) {
+      fail(reason instanceof Error ? reason.message : '无法应用编辑')
+    }
+  }
+  const applyChange = (next: Cut, tracks: readonly Track[]) => {
+    if (locked(...tracks)) return fail(readOnly ? '仅查看，不能编辑' : '轨道已锁定')
+    try {
+      onChange(next)
+      setError('')
+    } catch (reason) {
+      fail(reason instanceof Error ? reason.message : '无法保存编辑')
+    }
+  }
+  const updateClip = (clip: FilmClip, patch: Partial<FilmClip>) =>
+    applyChange({ ...cut, clips: cut.clips.map((item) => (item.id === clip.id ? { ...item, ...patch } : item)) }, clipTracks)
+  const updateSound = (sound: SoundClip, patch: Partial<SoundClip>, extraTracks: Track[] = []) =>
+    applyChange({ ...cut, sounds: cut.sounds.map((item) => (item.id === sound.id ? { ...item, ...patch } : item)) }, [
+      ...soundTracks(sound),
+      ...extraTracks,
+    ])
+  const updateCaption = (caption: Caption, patch: Partial<Caption>) =>
+    applyChange({ ...cut, captions: cut.captions.map((item) => (item.id === caption.id ? { ...item, ...patch } : item)) }, captionTracks)
+  const setCaptionText = (caption: Caption, text: string) => updateCaption(caption, { text, review: true })
+  const renderClip = (clip: FilmClip) => {
+    const unavailable = locked(...clipTracks)
+    const available = sourceFrames(cut, clip.source)
+    const end = sourceEnd(clip.inFrame, clip.frames, clip.speed)
+    const setSourceIn = (value: number) => {
+      if (!Number.isInteger(value) || value < 0) return fail('源入点必须是非负帧')
+      if (available !== undefined && sourceEnd(value, clip.frames, clip.speed) > available) return fail('源素材余量不足')
+      updateClip(clip, { inFrame: value })
+    }
+    const setSourceEnd = (value: number) => {
+      if (!Number.isInteger(value) || value <= clip.inFrame) return fail('源出点必须晚于源入点')
+      const frames = Math.floor((value - clip.inFrame) / clip.speed)
+      if (frames < 1) return fail('镜头至少保留一帧')
+      applyEdit({ type: 'rippleTrim', clip: clip.id, frames }, clipTracks)
+    }
+    const setSpeed = (value: number) => {
+      if (!Number.isFinite(value) || value < 0.1 || value > 8) return fail('速度范围为 0.1 到 8')
+      if (available !== undefined && sourceEnd(clip.inFrame, clip.frames, value) > available) return fail('源素材余量不足')
+      updateClip(clip, { speed: value })
+    }
+    return (
+      <>
+        <Section title="画面">
+          <p className="film-inspector-name">{clip.name}</p>
+          {clip.shotId && onShot && (
+            <button type="button" className="film-inspector-link" onClick={() => onShot(clip.shotId!)}>
+              回到分镜
+            </button>
+          )}
+          {clip.excluded && <p className="film-inspector-note">已从成片排除</p>}
+        </Section>
+        <Section title="素材">
+          <NumberField label="源入" value={clip.inFrame} min={0} disabled={unavailable} onValue={setSourceIn} />
+          <NumberField label="源出" value={end} min={clip.inFrame + 1} disabled={unavailable} onValue={setSourceEnd} />
+          <NumberField
+            label="时长"
+            value={clip.frames}
+            min={1}
+            disabled={unavailable || Boolean(clip.excluded)}
+            onValue={(frames) => applyEdit({ type: 'rippleTrim', clip: clip.id, frames }, clipTracks)}
+          />
+          <NumberField label="速度" value={clip.speed} min={0.1} max={8} step={0.1} disabled={unavailable} onValue={setSpeed} />
+        </Section>
+        <Section title="画面调整">
+          <Field label="适配">
+            <select
+              aria-label="适配"
+              value={clip.fit}
+              disabled={unavailable}
+              onChange={(event) => updateClip(clip, { fit: event.currentTarget.value as FilmClip['fit'] })}
+            >
+              <option value="contain">适配</option>
+              <option value="cover">裁切</option>
+            </select>
+          </Field>
+          <div className="film-inspector-grid">
+            <NumberField
+              label="横移"
+              value={clip.panX ?? 0}
+              min={-1}
+              max={1}
+              step={0.05}
+              disabled={unavailable}
+              onValue={(panX) => (panX < -1 || panX > 1 ? fail('横移范围为 -1 到 1') : updateClip(clip, { panX }))}
+            />
+            <NumberField
+              label="纵移"
+              value={clip.panY ?? 0}
+              min={-1}
+              max={1}
+              step={0.05}
+              disabled={unavailable}
+              onValue={(panY) => (panY < -1 || panY > 1 ? fail('纵移范围为 -1 到 1') : updateClip(clip, { panY }))}
+            />
+          </div>
+          <div className="film-inspector-grid">
+            <NumberField
+              label="音量"
+              value={clip.volume}
+              min={0}
+              max={4}
+              step={0.05}
+              disabled={unavailable}
+              onValue={(volume) => (volume < 0 || volume > 4 ? fail('音量范围为 0 到 4') : updateClip(clip, { volume }))}
+            />
+            <NumberField
+              label="转场帧"
+              value={clip.transitionFrames}
+              min={0}
+              disabled={unavailable}
+              onValue={(transitionFrames) =>
+                Number.isInteger(transitionFrames) && transitionFrames >= 0
+                  ? updateClip(clip, { transitionFrames })
+                  : fail('转场帧必须是非负整数')
+              }
+            />
+          </div>
+          <Field label="转场">
+            <select
+              aria-label="转场"
+              value={clip.transition}
+              disabled={unavailable}
+              onChange={(event) => updateClip(clip, { transition: event.currentTarget.value as FilmClip['transition'] })}
+            >
+              <option value="cut">切</option>
+              <option value="fade">淡入淡出</option>
+              <option value="dissolve">叠化</option>
+            </select>
+          </Field>
+        </Section>
+        {clip.shotId && takes.some((take) => take.shotId === clip.shotId) && (
+          <Section title="镜头版本">
+            <Field label="选片">
+              <select
+                aria-label="选片"
+                value={takes.find((take) => take.shotId === clip.shotId && take.source.asset === clip.source?.asset)?.id ?? ''}
+                disabled={unavailable}
+                onChange={(event) => {
+                  const take = takes.find((item) => item.id === event.currentTarget.value)
+                  if (take) applyEdit({ type: 'replaceTake', clip: clip.id, source: take.source }, clipTracks)
+                }}
+              >
+                <option value="">当前：{clip.source?.name ?? '无素材'}</option>
+                {takes
+                  .filter((take) => take.shotId === clip.shotId)
+                  .map((take) => (
+                    <option value={take.id} key={take.id}>
+                      {take.source.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          </Section>
+        )}
+        <Section title="编辑">
+          <ActionRow>
+            <button
+              type="button"
+              disabled={unavailable || Boolean(clip.excluded)}
+              onClick={() => applyEdit({ type: 'roll', left: clip.id, frames: -1 }, clipTracks)}
+            >
+              滚动 −1
+            </button>
+            <button
+              type="button"
+              disabled={unavailable || Boolean(clip.excluded)}
+              onClick={() => applyEdit({ type: 'roll', left: clip.id, frames: 1 }, clipTracks)}
+            >
+              滚动 +1
+            </button>
+            <button
+              type="button"
+              disabled={unavailable || Boolean(clip.excluded)}
+              onClick={() => applyEdit({ type: 'slip', clip: clip.id, frames: -1 }, clipTracks)}
+            >
+              滑移 −1
+            </button>
+            <button
+              type="button"
+              disabled={unavailable || Boolean(clip.excluded)}
+              onClick={() => applyEdit({ type: 'slip', clip: clip.id, frames: 1 }, clipTracks)}
+            >
+              滑移 +1
+            </button>
+            <button
+              type="button"
+              disabled={unavailable || Boolean(clip.excluded)}
+              onClick={() => applyEdit({ type: 'slide', clip: clip.id, frames: -1 }, clipTracks)}
+            >
+              滑动 −1
+            </button>
+            <button
+              type="button"
+              disabled={unavailable || Boolean(clip.excluded)}
+              onClick={() => applyEdit({ type: 'slide', clip: clip.id, frames: 1 }, clipTracks)}
+            >
+              滑动 +1
+            </button>
+          </ActionRow>
+          <ActionRow>
+            <button
+              type="button"
+              disabled={unavailable}
+              onClick={() => applyEdit({ type: 'exclude', clip: clip.id, excluded: !clip.excluded }, clipTracks)}
+            >
+              {clip.excluded ? '恢复成片' : '排除成片'}
+            </button>
+            <button
+              type="button"
+              className="film-inspector-danger"
+              disabled={unavailable || Boolean(clip.excluded)}
+              onClick={() => applyEdit({ type: 'rippleDelete', clip: clip.id }, clipTracks)}
+            >
+              删除
+            </button>
+          </ActionRow>
+        </Section>
+      </>
+    )
+  }
+
+  const renderSound = (sound: SoundClip) => {
+    const captionLinks = cut.captions.filter((caption) => caption.soundId === sound.id)
+    const unavailable = locked(...soundTracks(sound))
+    const transcriptTracks = [...soundTracks(sound), ...(captionLinks.length ? captionTracks : [])]
+    const setTranscript = (transcript: string) => {
+      if (transcript === (sound.transcript ?? '')) return
+      if (locked(...transcriptTracks)) return fail(readOnly ? '仅查看，不能编辑' : '关联轨道已锁定')
+      applyChange(
+        markCaptionsForReview(
+          { ...cut, sounds: cut.sounds.map((item) => (item.id === sound.id ? { ...item, transcript } : item)) },
+          sound.id,
+        ),
+        transcriptTracks,
+      )
+    }
+    const setTrack = (track: SoundClip['track']) => {
+      if (track === sound.track) return
+      updateSound(sound, { track }, [track])
+    }
+    const createCaption = () => {
+      if (!sound.transcript?.trim()) return fail('先填写转写')
+      applyEdit(
+        {
+          type: 'addCaption',
+          caption: {
+            id: nextTimelineId(cut, `caption-${sound.id}`),
+            start: sound.start,
+            frames: sound.frames,
+            text: sound.transcript,
+            soundId: sound.id,
+            review: true,
+          },
+        },
+        captionTracks,
+      )
+    }
+    const removeSound = () => {
+      if (locked(...transcriptTracks)) return fail(readOnly ? '仅查看，不能编辑' : '关联轨道已锁定')
+      const captions = cut.captions.map((caption) =>
+        caption.soundId === sound.id ? { ...caption, soundId: undefined, review: true } : caption,
+      )
+      applyChange({ ...cut, sounds: cut.sounds.filter((item) => item.id !== sound.id), captions }, transcriptTracks)
+    }
+    return (
+      <>
+        <Section title="声音">
+          <p className="film-inspector-name">{sound.source.name}</p>
+          <p className="film-inspector-note">{sound.track === 'dialogue' ? '对白' : sound.track}</p>
+        </Section>
+        <Section title="素材">
+          <NumberField
+            label="时间线入"
+            value={sound.start}
+            min={0}
+            disabled={unavailable}
+            onValue={(start) => applyEdit({ type: 'moveSound', sound: sound.id, start }, soundTracks(sound))}
+          />
+          <NumberField
+            label="源入"
+            value={sound.inFrame}
+            min={0}
+            disabled={unavailable}
+            onValue={(inFrame) => applyEdit({ type: 'moveSound', sound: sound.id, start: sound.start, inFrame }, soundTracks(sound))}
+          />
+          <NumberField
+            label="源出"
+            value={sound.inFrame + sound.frames}
+            min={sound.inFrame + 1}
+            disabled={unavailable}
+            onValue={(end) => applyEdit({ type: 'trimSound', sound: sound.id, frames: end - sound.inFrame }, soundTracks(sound))}
+          />
+          <NumberField
+            label="时长"
+            value={sound.frames}
+            min={1}
+            disabled={unavailable}
+            onValue={(frames) => applyEdit({ type: 'trimSound', sound: sound.id, frames }, soundTracks(sound))}
+          />
+        </Section>
+        <Section title="混音">
+          <div className="film-inspector-grid">
+            <NumberField
+              label="淡入"
+              value={sound.fadeIn}
+              min={0}
+              max={sound.frames}
+              disabled={unavailable}
+              onValue={(fadeIn) => (fadeIn >= 0 && fadeIn <= sound.frames ? updateSound(sound, { fadeIn }) : fail('淡入不能超过片段时长'))}
+            />
+            <NumberField
+              label="淡出"
+              value={sound.fadeOut}
+              min={0}
+              max={sound.frames}
+              disabled={unavailable}
+              onValue={(fadeOut) =>
+                fadeOut >= 0 && fadeOut <= sound.frames ? updateSound(sound, { fadeOut }) : fail('淡出不能超过片段时长')
+              }
+            />
+          </div>
+          <NumberField
+            label="音量"
+            value={sound.volume}
+            min={0}
+            max={4}
+            step={0.05}
+            disabled={unavailable}
+            onValue={(volume) => (volume >= 0 && volume <= 4 ? updateSound(sound, { volume }) : fail('音量范围为 0 到 4'))}
+          />
+          <Field label="轨道">
+            <select
+              aria-label="轨道"
+              value={sound.track}
+              disabled={unavailable}
+              onChange={(event) => setTrack(event.currentTarget.value as SoundClip['track'])}
+            >
+              <option value="dialogue">对白</option>
+              <option value="ambience" disabled={cut.locked.includes('ambience')}>
+                环境
+              </option>
+              <option value="effects" disabled={cut.locked.includes('effects')}>
+                音效
+              </option>
+              <option value="music" disabled={cut.locked.includes('music')}>
+                配乐
+              </option>
+            </select>
+          </Field>
+          <Field label="关联画面">
+            <select
+              aria-label="关联画面"
+              value={sound.linkedClip ?? ''}
+              disabled={unavailable}
+              onChange={(event) => updateSound(sound, { linkedClip: event.currentTarget.value || undefined })}
+            >
+              <option value="">不关联</option>
+              {cut.clips.map((clip) => (
+                <option value={clip.id} key={clip.id}>
+                  {clip.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </Section>
+        <Section title="转写与字幕">
+          <textarea
+            aria-label="转写"
+            value={sound.transcript ?? ''}
+            placeholder="输入或粘贴转写"
+            readOnly={unavailable}
+            onChange={(event) => setTranscript(event.currentTarget.value)}
+          />
+          {captionLinks.some((caption) => caption.review) && (
+            <p className="film-inspector-warning" role="status">
+              配音已变更，字幕待复核
+            </p>
+          )}
+          <ActionRow>
+            <button type="button" disabled={unavailable || !sound.transcript?.trim() || locked(...captionTracks)} onClick={createCaption}>
+              创建字幕
+            </button>
+            <button type="button" className="film-inspector-danger" disabled={locked(...transcriptTracks)} onClick={removeSound}>
+              删除声音
+            </button>
+          </ActionRow>
+        </Section>
+      </>
+    )
+  }
+
+  const renderCaption = (caption: Caption) => {
+    const unavailable = locked(...captionTracks)
+    const split = () => {
+      const next = splitCaption(cut, caption, captionCaret[caption.id] ?? -1)
+      if (!next) return fail('请在可拆分的字幕文字中放置光标')
+      applyChange(next, captionTracks)
+    }
+    return (
+      <>
+        <Section title="字幕">
+          <p className="film-inspector-name">{caption.soundId ? '关联对白' : '独立字幕'}</p>
+        </Section>
+        <Section title="时间">
+          <NumberField
+            label="开始"
+            value={caption.start}
+            min={0}
+            disabled={unavailable}
+            onValue={(start) => applyEdit({ type: 'moveCaption', caption: caption.id, start }, captionTracks)}
+          />
+          <NumberField
+            label="时长"
+            value={caption.frames}
+            min={1}
+            disabled={unavailable}
+            onValue={(frames) => applyEdit({ type: 'trimCaption', caption: caption.id, frames }, captionTracks)}
+          />
+        </Section>
+        <Section title="文字">
+          <textarea
+            aria-label="字幕文字"
+            value={caption.text}
+            readOnly={unavailable}
+            onChange={(event) => setCaptionText(caption, event.currentTarget.value)}
+            onSelect={(event) => setCaptionCaret((current) => ({ ...current, [caption.id]: event.currentTarget.selectionStart }))}
+            onMouseUp={(event) => setCaptionCaret((current) => ({ ...current, [caption.id]: event.currentTarget.selectionStart }))}
+          />
+          <ActionRow>
+            <button type="button" disabled={unavailable} onClick={split}>
+              拆分字幕
+            </button>
+            <label className="film-inspector-check">
+              <input
+                type="checkbox"
+                checked={Boolean(caption.review)}
+                disabled={unavailable}
+                onChange={(event) => updateCaption(caption, { review: event.currentTarget.checked })}
+              />
+              待复核
+            </label>
+            <button
+              type="button"
+              className="film-inspector-danger"
+              disabled={unavailable}
+              onClick={() => applyChange({ ...cut, captions: cut.captions.filter((item) => item.id !== caption.id) }, captionTracks)}
+            >
+              删除
+            </button>
+          </ActionRow>
+        </Section>
+      </>
+    )
+  }
+
+  return (
+    <aside className="film-inspector" aria-label="检视器">
+      <header>
+        <strong>
+          {selectedItem?.kind === 'clip'
+            ? '画面'
+            : selectedItem?.kind === 'sound'
+              ? '声音'
+              : selectedItem?.kind === 'caption'
+                ? '字幕'
+                : '检视器'}
+        </strong>
+        <button type="button" aria-label="关闭检视器" onClick={onClose}>
+          ×
+        </button>
+      </header>
+      <div className="film-inspector-body">
+        {selectedItem?.kind === 'clip' && renderClip(selectedItem.item)}
+        {selectedItem?.kind === 'sound' && renderSound(selectedItem.item)}
+        {selectedItem?.kind === 'caption' && renderCaption(selectedItem.item)}
+        {!selectedItem && <p className="film-inspector-note">未找到片段</p>}
+        {error && (
+          <p className="film-inspector-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </aside>
+  )
+}

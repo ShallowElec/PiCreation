@@ -3,6 +3,8 @@ import { CommandError, defineCommand, equal, removeAt, type Transaction } from '
 import { z } from 'zod'
 import { readFrame } from './shared/frame'
 import { STORY, storySchema } from './shared/story'
+import { emptyFilm, filmSchema, openEpisode } from './shared/film'
+import { FILM } from './shared/nodeTypes'
 import { PROMPT, readImage, storedTextMode } from './shared/image'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 
@@ -321,25 +323,64 @@ const arrange = defineCommand({
   },
 })
 
+function writeRecord(tx: Transaction, id: typeof STORY | typeof FILM, params: Record<string, unknown>) {
+  const node = tx.document.nodes[id]
+  if (!node) tx.add('nodes', { id, type: id, position: { x: 0, y: 0 }, params })
+  else {
+    if (node.type !== id) throw new CommandError('保存失败，项目中有同名记录')
+    tx.put('nodes', { ...node, params })
+  }
+}
+
 const saveStory = defineCommand({
   id: 'story.save',
   title: '编辑剧本与分镜',
   effect: 'edit',
-  args: storySchema,
-  run(tx, draft) {
-    const node = tx.document.nodes[STORY]
-    if (!node) {
-      tx.add('nodes', { id: STORY, type: STORY, position: { x: 0, y: 0 }, params: draft })
-    } else {
-      if (node.type !== STORY) throw new CommandError('剧本保存失败，项目中有同名记录')
-      tx.put('nodes', { ...node, params: draft })
+  args: storySchema.extend({ episodeId: z.string().optional() }),
+  run(tx, { episodeId, ...draft }) {
+    const current = tx.document.nodes[FILM]?.params['activeEpisode'] ?? emptyFilm().activeEpisode
+    if (episodeId !== undefined && current !== episodeId) throw new CommandError('剧集已切换，请重新打开')
+    writeRecord(tx, STORY, draft)
+  },
+})
+
+const saveFilm = defineCommand({
+  id: 'film.save',
+  title: '编辑影片',
+  effect: 'edit',
+  args: z.strictObject({ film: filmSchema, story: storySchema.optional() }),
+  run(tx, { film, story }) {
+    const previous = tx.document.nodes[FILM]?.params['activeEpisode'] ?? emptyFilm().activeEpisode
+    if (film.activeEpisode !== previous) throw new CommandError('剧集已切换，请重新打开')
+    writeRecord(tx, FILM, film)
+    if (story) writeRecord(tx, STORY, story)
+  },
+})
+
+const switchEpisode = defineCommand({
+  id: 'film.switch',
+  title: '切换剧集',
+  effect: 'edit',
+  args: z.strictObject({ id: z.string().min(1).max(256), name: z.string().trim().min(1).max(128).optional() }),
+  run(tx, { id, name }) {
+    const film = filmSchema.parse(tx.document.nodes[FILM]?.params ?? emptyFilm())
+    const story = storySchema.parse(tx.document.nodes[STORY]?.params ?? { title: '', script: '', shots: [] })
+    let next
+    try {
+      next = openEpisode(film, story, id, name)
+    } catch (error) {
+      throw new CommandError(error instanceof Error ? error.message : '切换剧集失败')
     }
+    writeRecord(tx, FILM, next.film)
+    writeRecord(tx, STORY, next.story)
   },
 })
 
 /** The app's commands, each step field's type read through `fieldType` to name step changes in the undo history. */
 export const appCommands = (fieldType: StepFieldType) => [
   saveStory,
+  saveFilm,
+  switchEpisode,
   setRecipe,
   setRecipes,
   setSteps(fieldType),

@@ -1,0 +1,72 @@
+import { expect } from '@playwright/test'
+import { launch, test } from './app'
+
+const still = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+
+test('takes a script through storyboard and a two-episode cut, replaces placeholders with local stills, then checks export', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
+    const views = page.getByRole('navigation', { name: '视图' })
+
+    await page.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '写剧本', exact: true }).click()
+    const script = page.getByRole('main', { name: '剧本' })
+    await script.getByLabel('场景名称').fill('第一集 · 码头')
+    await script.getByLabel('剧本', { exact: true }).fill('阿遥在码头听见船笛。\n她握紧录音机，跑向灯塔。')
+    await script.getByRole('button', { name: '按行拆分', exact: true }).click()
+
+    const board = page.getByRole('main', { name: '分镜' })
+    const shots = board.getByLabel('分镜列表').getByRole('article')
+    await expect(shots).toHaveCount(2)
+    await shots.nth(0).getByLabel('画面').fill('码头上的阿遥')
+    await shots.nth(1).getByLabel('画面').fill('灯塔前的阿遥')
+
+    await views.getByRole('button', { name: '剪辑', exact: true }).click()
+    const editor = page.getByRole('main', { name: '剪辑' })
+    await editor.getByRole('button', { name: '添加 2 个镜头', exact: true }).click()
+    await expect(editor.locator('.film-video')).toHaveCount(2)
+    await editor.getByRole('button', { name: '播放', exact: true }).click()
+    await expect(editor.getByRole('button', { name: '暂停', exact: true })).toBeVisible()
+    await editor.getByRole('button', { name: '暂停', exact: true }).click()
+
+    await editor.getByRole('button', { name: '剧集', exact: true }).click()
+    const episodes = page.getByRole('dialog', { name: '剧集' })
+    await episodes.getByRole('button', { name: '新建剧集', exact: true }).click()
+    await episodes.getByLabel('剧集名称').fill('第 2 集')
+    await episodes.getByRole('button', { name: '创建', exact: true }).click()
+    await expect(page.getByRole('button', { name: '第 2 集', exact: true })).toBeVisible()
+    await views.getByRole('button', { name: '剧本', exact: true }).click()
+    await page.getByRole('main', { name: '剧本' }).getByLabel('剧本', { exact: true }).fill('第二集独立剧本。')
+    await views.getByRole('button', { name: '剪辑', exact: true }).click()
+    await editor.getByRole('button', { name: '第 2 集', exact: true }).click()
+    await page.getByRole('dialog', { name: '剧集' }).getByRole('button', { name: '第 1 集', exact: true }).click()
+    await expect(editor.locator('.film-video')).toHaveCount(2)
+
+    await editor.getByRole('button', { name: /镜待补画面$/ }).click()
+    await editor.getByRole('button', { name: '素材', exact: true }).click()
+    const library = page.getByRole('complementary', { name: '素材与设定' })
+    const upload = library.locator('input[type=file]')
+    await upload.setInputFiles({ name: 'dock.png', mimeType: 'image/png', buffer: still })
+    await library.getByRole('button', { name: '填入镜头', exact: true }).last().click()
+    await editor.getByRole('button', { name: /镜待补画面$/ }).click()
+    await library.getByRole('button', { name: '素材', exact: true }).click()
+    await upload.setInputFiles({ name: 'lighthouse.png', mimeType: 'image/png', buffer: still })
+    await library.getByRole('button', { name: '填入镜头', exact: true }).last().click()
+    await expect(editor.getByRole('button', { name: /镜待补画面$/ })).toHaveCount(0)
+
+    await editor.getByRole('button', { name: '导出', exact: true }).click()
+    const exportDialog = page.getByRole('dialog', { name: '导出成片' })
+    await expect(exportDialog).toBeVisible()
+    await expect(exportDialog.getByText('正在检查媒体与导出条件…')).toHaveCount(0)
+    const exportButton = exportDialog.getByRole('button', { name: '导出', exact: true })
+    if (await exportButton.isEnabled()) {
+      await exportButton.click()
+      await expect(exportDialog.locator('.film-export-result, [role=alert]')).toBeVisible()
+    } else {
+      await expect(exportDialog.getByRole('alert')).toBeVisible()
+    }
+  } finally {
+    await app.close()
+  }
+})

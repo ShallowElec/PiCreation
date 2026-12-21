@@ -71,10 +71,11 @@ import { LAN_SHARE, Remote, type Listener } from './remote'
 import { RequestFolders } from './requestFolders'
 import { bindCalls } from './routes'
 import { agentRoutes } from './routes/agent'
-import { assetsRoutes, importImage } from './routes/assets'
+import { assetsRoutes, importImage, importMedia } from './routes/assets'
 import { backendsRoutes } from './routes/backends'
 import { bundleRoutes, unpackProject, uploadProject } from './routes/bundle'
 import { colabRoutes } from './routes/colab'
+import { filmRoutes } from './routes/film'
 import { componentsRoutes } from './routes/components'
 import { deliveryRoutes, PreparedDownloads, type Download } from './routes/delivery'
 import { documentRoutes } from './routes/document'
@@ -146,6 +147,7 @@ import { providerTrialTools } from './tools/providerTrial'
 import { registerReadTools } from './tools/read'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
+import { registerStoryTools } from './tools/storySuggestions'
 import { Views } from './views'
 import {
   atMostEvery,
@@ -326,6 +328,8 @@ export interface Kernel extends Api {
   dispatch(name: string, args: unknown, ctx: CallContext): Promise<unknown>
   /** The file of one of the open project's assets; null for anything that is not an asset id. */
   assetPath(id: string): string | null
+  /** Streams an uploaded project asset without buffering a movie in kernel memory. */
+  importMedia(body: AsyncIterable<Uint8Array>): Promise<string>
   /**
    * Sends a plugin archive, the body of `POST /plugin-archive` from an owner's page, to the worker of the server the
    * kernel runs on; answers the source `installPlugin` takes for it. Refused where there is no such worker.
@@ -1180,6 +1184,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     thumbnailAt,
   })
+  registerStoryTools(tools, { newId: randomUUID, now: Date.now })
   registerRunTools(tools, {
     spend,
     plans,
@@ -1379,6 +1384,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
     ...colabRoutes(parts, !gateway && !options.worker),
+    ...filmRoutes(parts, processes),
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),
@@ -1542,6 +1548,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     workerClients,
     dispatch: answerPage,
     importImage: importImage(parts),
+    importMedia: importMedia(parts),
     uploadProject: uploadProject(parts),
     uploadPluginArchive: (body, ctx) => {
       if (!serverAdmin) return Promise.reject(new KernelError('not-found', '不在服务器上：从本机文件安装插件包'))

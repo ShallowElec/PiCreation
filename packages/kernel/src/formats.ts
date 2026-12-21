@@ -7,11 +7,12 @@
  * the projects down before the older one is installed, and says what the older format cannot hold.
  */
 import { equal } from '@picreation/core'
+import { FILM } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
 /** The format this app writes. */
-export const FORMAT = 5
+export const FORMAT = 6
 
 /** project.json as read, before it is checked against the current format. */
 export interface RawProject {
@@ -81,6 +82,8 @@ const steps: Record<number, (file: Json) => Json> = {
   // no mode takes the text's words as they stand, as every line did in format 4, so no picture changes; the new number
   // keeps an older app from opening, and saving away, a project with either.
   4: (file) => ({ ...file, version: 5 }),
+  // Format 6 can store a series and its cuts. Do not let older versions silently discard those records.
+  5: (file) => ({ ...file, version: 6 }),
 }
 
 /** A picture's steps and outputs as format 4 holds them (see shared/stepMigration.ts). */
@@ -224,8 +227,17 @@ function to4(file: Json): { file: Json; lost: string[] } {
   return { file: { ...pictures, version: 4, document: without }, lost: lost() }
 }
 
+/** Format 5 can keep the open episode's script, the canvas and their media. */
+function to5(file: Json): { file: Json; lost: string[] } {
+  const document = file['document']
+  if (!isObject(document) || !isObject(document['nodes'])) return { file: { ...file, version: 5 }, lost: [] }
+  const { [FILM]: film, ...nodes } = document['nodes']
+  if (!isObject(film) || film['type'] !== FILM) return { file: { ...file, version: 5 }, lost: [] }
+  return { file: { ...file, version: 5, document: { ...document, nodes } }, lost: ['影片剪辑、设定、素材库、历史版本和其他剧集'] }
+}
+
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
-const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 4: to4, 3: to3, 2: to2, 1: to1 }
+const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 5: to5, 4: to4, 3: to3, 2: to2, 1: to1 }
 
 /** Brings a project file up to the current format, or refuses one written by a later app. */
 export function migrate(file: RawProject): RawProject {

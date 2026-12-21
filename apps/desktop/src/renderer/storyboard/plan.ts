@@ -144,7 +144,7 @@ function manualShots(text: string): Shot[] {
     }
     const speaker = /^([^：:]{1,24})\s*[:：]\s*(.+)$/.exec(line)
     const speakerName = speaker?.[1]?.trim() ?? ''
-    const offscreen = /^(画外音|旁白|os|vo)$/i.test(speakerName)
+    const offscreen = /^(画外音|旁白|os|vo)$|[（(]\s*(录音|画外音|旁白|电话音|语音|广播|os|vo)\s*[）)]$/i.test(speakerName)
     const number = String(shots.length + 1)
     shots.push({
       ...emptyShot(number),

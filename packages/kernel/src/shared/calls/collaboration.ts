@@ -1,6 +1,8 @@
 /** Only the local desktop speaks this API. A peer gets a small project view and never a kernel token. */
 import { z } from 'zod'
 import { call, type CallTable } from '../rpc'
+import { MEDIA_ID } from '../image'
+import { sourceSchema } from '../timeline'
 
 const permission = z.enum(['view', 'edit'])
 export type PeerPermission = z.infer<typeof permission>
@@ -31,7 +33,7 @@ export type PeerSignal = z.infer<typeof peerSignal>
 
 export const peerItem = z.strictObject({
   key: z.string().min(1).max(512),
-  kind: z.enum(['script', 'shot', 'text', 'position']),
+  kind: z.enum(['script', 'shot', 'text', 'position', 'cut']),
   name: z.string().max(256),
   value: z.string().max(100000),
 })
@@ -43,6 +45,31 @@ export const peerDocument = z.strictObject({
   rev: z.int().nonnegative(),
   name: z.string().max(256),
   items: z.array(peerItem).max(2000),
+  media: z.array(sourceSchema).max(4000).optional(),
+  episode: z.string().max(128).optional(),
+  layout: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(256),
+        kind: z.enum(['image', 'text']),
+        x: z.number().finite(),
+        y: z.number().finite(),
+        preview: sourceSchema.optional(),
+      }),
+    )
+    .max(2000)
+    .optional(),
+  edges: z
+    .array(
+      z.strictObject({
+        from: z.string().min(1).max(256),
+        to: z.string().min(1).max(256),
+        fromPort: z.string().min(1).max(128),
+        toPort: z.string().min(1).max(128),
+      }),
+    )
+    .max(4000)
+    .optional(),
 })
 export type PeerDocument = z.infer<typeof peerDocument>
 
@@ -66,6 +93,7 @@ export interface PeerRoom {
 }
 
 export interface PeerUpdate {
+  transfer?: { asset: string; done: number; total: number; state: 'loading' | 'ready' | 'failed'; error?: string }
   state: PeerRoom
   signals: PeerSignal[]
   /** Already authorised frames. Deliver them in order over the authenticated RTCDataChannel. */
@@ -85,6 +113,7 @@ export const collaborationCalls = {
   peerHost: call('admin', permission).returns<PeerRoom>(),
   peerApprove: call('admin', room, z.uuid()).returns(),
   peerPoll: call('admin', room).returns<PeerUpdate>(),
+  peerMedia: call('admin', room, z.string().regex(MEDIA_ID)).returns(),
   peerSignal: call('admin', room, peerSignal).returns(),
   peerRelay: call('admin', room).returns<{ urls: string[]; username: string; credential: string }>(),
   peerReady: call('admin', room, z.int().positive(), z.enum(['direct', 'relay']), z.string().max(192).optional()).returns<boolean>(),

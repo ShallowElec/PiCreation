@@ -172,7 +172,15 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   const sections = useSections(store)
   const home = useStore(store, (s) => s.home)
   const workspace = useStore(store, (s) => s.workspace)
-  const backLabel = home ? '回到项目' : workspace === 'script' ? '回到剧本' : workspace === 'board' ? '回到分镜' : '回到画布'
+  const backLabel = home
+    ? '回到项目'
+    : workspace === 'script'
+      ? '回到剧本'
+      : workspace === 'board'
+        ? '回到分镜'
+        : workspace === 'edit'
+          ? '回到剪辑'
+          : '回到画布'
   const { list, current } = sectionsAt(where, sections)
   const root = useRef<HTMLElement>(null)
   const [tools, setTools] = useState<HTMLElement | null>(null)

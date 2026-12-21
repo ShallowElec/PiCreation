@@ -12,7 +12,8 @@ import { MIN_FFMPEG, MIN_PYTHON } from './runtimes'
 import { APP_COMMANDS, APP_DETAIL_SECTIONS, APP_KEYBINDINGS, APP_MENUS } from './shared/appContributions'
 import { FRAME, frameParamsSchema } from './shared/frame'
 import { IMAGE, imageParamsSchema, OUT, sockets } from './shared/image'
-import { APP } from './shared/nodeTypes'
+import { APP, FILM } from './shared/nodeTypes'
+import { filmSchema } from './shared/film'
 import { VIEW, viewParamsSchema } from './shared/savedView'
 import { STORY, storySchema } from './shared/story'
 import { NOTE, TEXT, TEXT_OUT, textParamsSchema } from './shared/text'
@@ -24,6 +25,7 @@ export const APP_NODE_TYPES: NodeTypeDef[] = [
   { type: TEXT, name: '提示词片段', version: 1, params: textParamsSchema, sockets: { in: [], out: [TEXT_OUT] } },
   { type: NOTE, name: '便签', version: 1, params: textParamsSchema, sockets: { in: [], out: [] } },
   { type: STORY, name: '剧本与分镜', version: 1, params: storySchema, sockets: { in: [], out: [] } },
+  { type: FILM, name: '影片', version: 1, params: filmSchema, sockets: { in: [], out: [] } },
   { type: VIEW, name: '视图', version: 1, params: viewParamsSchema, sockets: { in: [], out: [] } },
 ]
 

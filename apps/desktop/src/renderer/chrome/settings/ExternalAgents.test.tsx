@@ -14,7 +14,7 @@ import { ConfigPort, ExternalAgents } from './ExternalAgents'
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
 // commit, and `act` warns unless told it runs in a test. The window's focus listeners are kept, for a test to focus it,
 // and the gateway stream's, for a test to tell them news.
-const { createToken, focused, tell } = vi.hoisted(() => {
+const { createToken, installAgent, focused, tell } = vi.hoisted(() => {
   const focused = new Set<() => void>()
   vi.stubGlobal('window', {
     HTMLIFrameElement: class {},
@@ -36,14 +36,14 @@ const { createToken, focused, tell } = vi.hoisted(() => {
     },
   )
   const tell = (channel: string, payload: unknown) => listening.get(channel)?.forEach((heard) => heard({ data: JSON.stringify(payload) }))
-  return { createToken: vi.fn(), focused, tell }
+  return { createToken: vi.fn(), installAgent: vi.fn(), focused, tell }
 })
 /** The shell of a desktop window on a server, when the test puts the page in one; a browser has none. */
 const desk = vi.hoisted(() => ({ server: undefined as Partial<ServerShell> | undefined }))
 // The desktop app's window, whose shell makes tokens after its native confirmation.
 vi.mock(import('../../shell'), async (original) => ({
   ...(await original()),
-  shell: { security: { createToken }, localPort: () => new Promise(() => undefined) } as never,
+  shell: { security: { createToken, installAgent }, localPort: () => new Promise(() => undefined) } as never,
   get serverShell() {
     return desk.server as never
   },
@@ -63,7 +63,14 @@ vi.mock(import('../../actions/files'), () => ({ download: skillDownload }))
  */
 async function section(backs: (() => void)[] = []) {
   vi.spyOn(api, 'devices').mockResolvedValue([])
-  const session = { document: { nodes: {}, edges: {} }, runs: [], plugins: { plugins: [] }, preferences: {}, principal: { scopes: [] } }
+  const session = {
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    plugins: { plugins: [] },
+    contributions: { entries: [] },
+    preferences: {},
+    principal: { scopes: [] },
+  }
   const shown = mount(
     <PlaceBackContext value={(go) => (backs.push(go), () => undefined)}>
       <ExternalAgents store={new Store(session as unknown as Session, { state: 'idle' })} />
@@ -122,6 +129,23 @@ it('the place’s 返回 on a token just made keeps the token on screen and says
   await shown.settle(() => backs.at(-1)?.())
   expect(toasted).toHaveBeenCalledWith('访问令牌只显示这一次，复制后点「完成」')
   expect(shown.text()).toContain('pc-shown-once')
+})
+
+it('offers one-click installation only for the supported local client, while keeping manual setup visible', async () => {
+  createToken.mockResolvedValue({
+    token: 'pc-shown-once',
+    mcp: { url: 'http://127.0.0.1:47620/mcp', command: 'picreation-kernel', args: [], dataDir: '/projects' },
+  })
+  installAgent.mockResolvedValue({ state: 'installed' })
+  const shown = await section()
+  await shown.type('令牌名称', 'Claude Code')
+  await shown.click('创建访问令牌')
+  expect(shown.text()).toContain('Claude Code 命令')
+  expect(shown.text()).toContain('一键安装')
+  expect(shown.text()).toContain('~/.claude.json 和 ~/.claude/skills')
+  await shown.click('安装')
+  expect(installAgent).toHaveBeenCalledWith({ client: 'claude-code', token: 'pc-shown-once' })
+  expect(shown.text()).toContain('已安装')
 })
 
 it.each<[string, LocalPort | null, boolean]>([

@@ -121,6 +121,14 @@ describe('readShots', () => {
     ])
   })
 
+  it.each(['父亲（录音）', '林遥（画外音）', '阿姨 (VO)', '船长（电话音）'])(
+    'keeps %s as audio without asking for a portrait',
+    (speaker) => {
+      const line = speaker + '：往左看。'
+      expect(readShots(line)).toMatchObject([{ people: '', source: line, sound: line }])
+    },
+  )
+
   it('keeps consecutive people and scene headings before the first action', () => {
     expect(readShots('人物：阿遥\n场景：海岛码头，黄昏\n她抬头看向远海。')).toEqual([
       {

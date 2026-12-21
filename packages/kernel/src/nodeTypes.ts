@@ -9,7 +9,7 @@ import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import type { Contribution } from './shared/api'
 import { STORY } from './shared/story'
-import { APP, invalidParams, typeOf } from './shared/nodeTypes'
+import { APP, FILM, invalidParams, typeOf } from './shared/nodeTypes'
 
 export interface NodeTypeDef {
   type: string
@@ -90,6 +90,7 @@ export class NodeTypes {
 
   #nodeProblem(before: NodeRecord | undefined, after: NodeRecord): string | null {
     if (after.type === STORY && after.id !== STORY) return '项目只能有一份剧本'
+    if (after.type === FILM && after.id !== FILM) return '项目只能有一份影片记录'
     // A move leaves the params as they were, so a node stored before its type checked them can still be moved.
     if (before && before.type === after.type && before.params === after.params && before.version === after.version) return null
     return this.validate(after)

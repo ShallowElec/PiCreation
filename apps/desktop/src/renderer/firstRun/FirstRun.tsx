@@ -28,7 +28,17 @@ import { awaitStart } from './start'
 /** How long the stars take to drift into the sky. */
 const DRIFT_MS = 1200
 
-export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFirstPicture(): void; onDone(): void }) {
+export function FirstRun({
+  store,
+  onFirstPicture,
+  onDone,
+  onImport,
+}: {
+  store: Store
+  onFirstPicture(): void
+  onDone(): void
+  onImport?(): void
+}) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
   const downloading = useStore(store, (s) => s.downloads.downloads.some((d) => d.state === 'running'))
@@ -38,6 +48,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const { lookup, setLookup, recheck } = useLookup()
   const [stage, setStage] = useState<Stage>(CHOOSE)
+  const [setup, setSetup] = useState(false)
   const sample = useOpenSample()
   const { cloud, local, begun } = factsOf(backend, doc)
   const cloudReady = cloudVerdict(backend) === 'ready'
@@ -91,36 +102,50 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
         </header>
       ) : (
         <header className="first-run-head">
-          <p>PiCreation 是在无限画布上生成和整理 AI 图片的工作台。</p>
-          <h2>怎样开始画第一张图？</h2>
-          {!member && <p>可以同时选几种。哪个先准备好，就先用哪个。</p>}
+          <h2>开始创作</h2>
+          <p>先做内容；图片生成可稍后配置。</p>
         </header>
       )}
-      <div className="first-run-paths">
-        {member && <ServerPath store={store} />}
-        <CloudPath store={store} recommended={!member && known && !localFits} />
-        {!member && (
-          <LocalPath
-            store={store}
-            lookup={lookup}
-            recheck={recheck}
-            recommended={localFits}
-            started={(ask) => {
-              onFirstPicture()
-              awaitStart(store, ask)
-            }}
-          />
-        )}
-        {!member && <FoundPath store={store} lookup={lookup} />}
+      <div className="first-run-actions" aria-label="创作方式">
+        <button onClick={() => store.set({ workspace: 'script' })}>写剧本</button>
+        <button onClick={() => store.set({ workspace: 'board' })}>从分镜开始</button>
+        <button disabled={!onImport} onClick={onImport}>
+          导入图片或视频
+        </button>
+        <button onClick={() => store.set({ workspace: 'edit' })}>开始剪辑</button>
+        <button onClick={onFirstPicture}>生成图片</button>
       </div>
-      <div className="first-run-foot">
-        {!server && <Folders store={store} lookup={lookup} movedModels={movedModels} movedProjects={movedProjects} />}
-        {mayOwn && lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
-          <button className="first-run-sample" disabled={sample.opening} onClick={sample.open}>
-            <icon.Sheet />
-            打开示例项目
-          </button>
-        )}
+      <p className="first-run-note">剧本、分镜、素材和剪辑不需要模型。</p>
+      <button className="first-run-more" aria-expanded={setup} onClick={() => setSetup((shown) => !shown)}>
+        配置图片生成
+      </button>
+      <div hidden={!setup} className="first-run-setup">
+        <div className="first-run-paths">
+          {member && <ServerPath store={store} />}
+          <CloudPath store={store} recommended={!member && known && !localFits} />
+          {!member && (
+            <LocalPath
+              store={store}
+              lookup={lookup}
+              recheck={recheck}
+              recommended={localFits}
+              started={(ask) => {
+                onFirstPicture()
+                awaitStart(store, ask)
+              }}
+            />
+          )}
+          {!member && <FoundPath store={store} lookup={lookup} />}
+        </div>
+        <div className="first-run-foot">
+          {!server && <Folders store={store} lookup={lookup} movedModels={movedModels} movedProjects={movedProjects} />}
+          {mayOwn && lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
+            <button className="first-run-sample" disabled={sample.opening} onClick={sample.open}>
+              <icon.Sheet />
+              打开示例项目
+            </button>
+          )}
+        </div>
       </div>
       {downloading && <p className="first-run-note">下载在后台进行，期间可以继续使用画布。</p>}
     </div>

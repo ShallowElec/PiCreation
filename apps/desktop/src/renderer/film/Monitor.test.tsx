@@ -1,0 +1,90 @@
+import { expect, it, vi } from 'vitest'
+import type { Cut } from '@picreation/kernel/shared/timeline'
+import { mount } from '../fakeDom'
+import { Monitor } from './Monitor'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const asset = (letter: string, extension: string) => `${letter.repeat(64)}.${extension}`
+const cut = (): Cut => ({
+  id: 'cut',
+  name: '剪辑',
+  fps: 24,
+  width: 1920,
+  height: 1080,
+  clips: [
+    {
+      id: 'picture',
+      name: '海面',
+      source: { asset: asset('a', 'mp4'), kind: 'video', duration: 5, name: '海面' },
+      inFrame: 0,
+      frames: 48,
+      speed: 1,
+      fit: 'cover',
+      transition: 'cut',
+      transitionFrames: 0,
+      volume: 1,
+    },
+  ],
+  sounds: [
+    {
+      id: 'voice',
+      start: 0,
+      frames: 48,
+      track: 'dialogue',
+      source: { asset: asset('b', 'wav'), kind: 'audio', duration: 5, name: '旁白' },
+      inFrame: 0,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+    },
+  ],
+  captions: [{ id: 'caption', start: 6, frames: 24, text: '潮水正在上涨' }],
+  locked: [],
+  muted: [],
+  solo: [],
+  sync: [],
+})
+
+it('uses project asset URLs for real visual and audio media and places captions in the programme safe area', () => {
+  const page = mount(<Monitor cut={cut()} frame={12} playing={false} onSeek={vi.fn()} onPause={vi.fn()} />)
+  expect(page.tagged('section')).toEqual([expect.objectContaining({ 'aria-label': '节目监视器' })])
+  expect(page.tagged('video').map((video) => video.src)).toEqual([`assets/${asset('a', 'mp4')}`])
+  expect(page.tagged('audio').map((audio) => audio.src)).toEqual([`assets/${asset('b', 'wav')}`])
+  expect(page.text()).toContain('潮水正在上涨')
+})
+
+it('shows a legible animatic card for an unmade shot instead of inventing media', () => {
+  const withoutMedia = { ...cut(), clips: [{ ...cut().clips[0]!, name: '父亲走向码头，海浪盖过录音。', source: undefined }] }
+  const page = mount(<Monitor cut={withoutMedia} frame={0} playing={false} onSeek={vi.fn()} onPause={vi.fn()} />)
+  expect(page.text()).toContain('镜头 01')
+  expect(page.text()).toContain('父亲走向码头，海浪盖过录音。')
+  expect(page.text()).toContain('待补画面')
+  expect(page.text()).not.toContain('没有媒体')
+  expect(page.tagged('video')).toEqual([])
+})
+
+it('updates the animatic card as transport moves through unmade shots', () => {
+  const source = cut()
+  const animatic = {
+    ...source,
+    clips: [
+      { ...source.clips[0]!, name: '阿遥转身。', source: undefined },
+      { ...source.clips[0]!, id: 'second', name: '渡轮靠岸。', source: undefined },
+    ],
+  }
+  const props = { cut: animatic, frame: 0, playing: false, onSeek: vi.fn(), onPause: vi.fn() }
+  const page = mount(<Monitor {...props} />)
+  expect(page.text()).toContain('阿遥转身。')
+  page.show(<Monitor {...props} frame={48} />)
+  expect(page.text()).toContain('渡轮靠岸。')
+})
+
+it('surfaces an HTML media error without replacing the selected clip', async () => {
+  const page = mount(<Monitor cut={cut()} frame={12} playing={false} onSeek={vi.fn()} onPause={vi.fn()} />)
+  await page.fire('error', 'film-monitor-picture', {}, { error: { message: '媒体不存在' } })
+  expect(page.text()).toContain('海面：媒体不存在')
+})

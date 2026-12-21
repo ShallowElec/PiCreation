@@ -1,0 +1,137 @@
+import { expect, it, vi } from 'vitest'
+import type { ComponentProps } from 'react'
+import { mount } from '../fakeDom'
+import { snapToTimeline, timelineFitScale, timelineRulerTime, Timeline } from './Timeline'
+import type { Cut } from '@picreation/kernel/shared/timeline'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const asset = `${'a'.repeat(64)}.png`
+const cut: Cut = {
+  id: 'cut',
+  name: '初剪',
+  fps: 24,
+  width: 1920,
+  height: 1080,
+  clips: [
+    {
+      id: 'shot-1',
+      name: '防波堤',
+      source: { asset, kind: 'image', name: '防波堤' },
+      inFrame: 0,
+      frames: 120,
+      speed: 1,
+      fit: 'cover',
+      transition: 'cut',
+      transitionFrames: 0,
+      volume: 1,
+    },
+  ],
+  sounds: [
+    {
+      id: 'voice',
+      start: 100,
+      frames: 80,
+      track: 'dialogue',
+      source: { asset, kind: 'audio', name: '父亲录音' },
+      inFrame: 0,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+    },
+  ],
+  captions: [{ id: 'caption', start: 100, frames: 50, text: '等潮水退去。' }],
+  locked: [],
+  muted: [],
+  solo: [],
+  sync: ['dialogue'],
+}
+const render = (over: Partial<ComponentProps<typeof Timeline>> = {}) => {
+  const props = {
+    cut,
+    frame: 0,
+    selected: undefined,
+    onSelect: vi.fn(),
+    onSeek: vi.fn(),
+    onEdit: vi.fn(),
+    onChange: vi.fn(),
+    readOnly: false,
+    ...over,
+  }
+  return { props, page: mount(<Timeline {...props} />) }
+}
+
+it('keeps unused sound tracks collapsed while retaining picture, captions, dialogue and overflow repair', () => {
+  const { page } = render()
+  expect(page.text()).toContain('V1 画面')
+  expect(page.text()).toContain('T1 字幕')
+  expect(['A1 对白', '父亲录音', '越界', '显示其他音轨'].every((text) => page.text().includes(text))).toBe(true)
+  expect(page.text()).not.toContain('A2 环境')
+  expect(page.text()).not.toContain('空轨')
+})
+
+it('repairs an overflowing recording by moving it to the prior cut or extending the final picture', async () => {
+  const { props, page } = render()
+  await page.click('移到前一切点')
+  await page.click('延长末镜')
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'moveSound', sound: 'voice', start: 0 })
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'fixOverflow', sound: 'voice', fix: 'extendPicture' })
+})
+
+it('snaps within eight screen pixels to the playhead or a cut and keeps a 5.5s to 3s drag exact', () => {
+  const fps = 24
+  const from = 5.5 * fps
+  const to = 3 * fps
+  expect(snapToTimeline(to + 2, [to], 3)).toBe(to)
+  expect(snapToTimeline(to + 3, [to], 3)).toBe(to + 3)
+  expect(snapToTimeline(to + 2, [to], 3, true)).toBe(to + 2)
+  expect(snapToTimeline(to, [to], 8) - from).toBe(-60)
+})
+
+it('fits a twelve-second cut to the available lane and labels ruler time as minutes and seconds', () => {
+  expect(timelineFitScale(12 * 24, 1436)).toBeCloseTo((1436 - 188 - 36) / (12 * 24))
+  expect(timelineRulerTime(2 * 24, 24)).toBe('0:02')
+})
+
+it('keeps editing controls disabled for viewers', () => {
+  const { page } = render({ readOnly: true })
+  const muted = page.tagged('button').find((button) => button['aria-label'] === 'A1 对白 静音')
+  expect(muted).toEqual(expect.objectContaining({ disabled: '' }))
+})
+
+it('shows compact track controls and an accessible frame ruler', () => {
+  const { page } = render()
+  expect(page.tagged('div').some((attrs) => attrs.role === 'slider' && attrs['aria-label'] === '播放头')).toBe(true)
+  expect(page.said()).toEqual(expect.arrayContaining(['A1 对白 锁定', 'A1 对白 静音', 'A1 对白 独奏', 'A1 对白 同步']))
+  expect(page.tagged('button').find((button) => button['data-film-clip'] === 'shot-1')).toBeDefined()
+  expect(page.styleOf('film-playhead')?.left).toBe('188px')
+})
+
+it('renders workspace tools and states the precise audio overflow', () => {
+  const { page } = render({ tools: <button type="button">分割</button> })
+  expect(page.text()).toContain('分割')
+  expect(page.text()).toContain('声音超出 2.50 秒')
+})
+
+it('reserves 待选片 for a missing source and falls back from an unreadable video', async () => {
+  const video: Cut = { ...cut, clips: [{ ...cut.clips[0]!, source: { asset, kind: 'video', name: '海面' } }] }
+  const { page } = render({ cut: video })
+  expect(page.tagged('video')).toHaveLength(1)
+  await page.fire('error', 'film-thumb')
+  expect(page.text()).toContain('视频')
+
+  const missing: Cut = { ...cut, clips: [{ ...cut.clips[0]!, source: undefined }] }
+  expect(render({ cut: missing }).page.text()).toContain('待选片')
+})
+
+it('does not select an audio clip again after a real drag', async () => {
+  const { props, page } = render()
+  await page.fire('pointerdown', 'film-sound', { clientX: 100, pointerId: 1 })
+  await page.fire('pointerup', 'film-sound', { clientX: 112, pointerId: 1 })
+  await page.click('父亲录音声音超出 2.50 秒')
+  expect(props.onSelect).toHaveBeenCalledTimes(1)
+})

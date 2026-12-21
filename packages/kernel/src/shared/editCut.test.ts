@@ -1,0 +1,278 @@
+import { describe, expect, it } from 'vitest'
+import { cutProblems, editCut, pictureEnd, planClipRanges } from './editCut'
+import type { Cut, FilmSource } from './timeline'
+
+const asset = (ext: 'mp4' | 'wav') => 'a'.repeat(64) + '.' + ext
+const video: FilmSource = { asset: asset('mp4'), kind: 'video', duration: 20, name: '画面' }
+const audio: FilmSource = { asset: asset('wav'), kind: 'audio', duration: 20, name: '录音' }
+const cut = (): Cut => ({
+  id: 'cut',
+  name: '剪辑 1',
+  fps: 10,
+  width: 1920,
+  height: 1080,
+  clips: [
+    {
+      id: 'a',
+      shotId: 'shot-a',
+      name: 'A',
+      source: video,
+      inFrame: 0,
+      frames: 30,
+      speed: 1,
+      fit: 'cover',
+      transition: 'cut',
+      transitionFrames: 0,
+      volume: 1,
+    },
+    {
+      id: 'b',
+      shotId: 'shot-b',
+      name: 'B',
+      source: video,
+      inFrame: 30,
+      frames: 25,
+      speed: 1,
+      fit: 'cover',
+      transition: 'cut',
+      transitionFrames: 0,
+      volume: 1,
+    },
+    {
+      id: 'c',
+      shotId: 'shot-c',
+      name: 'C',
+      source: video,
+      inFrame: 55,
+      frames: 45,
+      speed: 1,
+      fit: 'cover',
+      transition: 'cut',
+      transitionFrames: 0,
+      volume: 1,
+    },
+  ],
+  sounds: [
+    {
+      id: 'voice',
+      start: 55,
+      frames: 58,
+      track: 'dialogue',
+      source: audio,
+      inFrame: 0,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      linkedClip: 'c',
+      transcript: '船快到岸的时候',
+    },
+  ],
+  captions: [{ id: 'caption', start: 55, frames: 58, text: '船快到岸的时候', soundId: 'voice' }],
+  locked: [],
+  muted: [],
+  solo: [],
+  sync: ['captions', 'dialogue', 'effects'],
+})
+
+describe('editCut', () => {
+  it('plans contiguous visible ranges and gives excluded clips no hidden duration', () => {
+    const initial = cut()
+    expect(planClipRanges(initial)).toEqual([
+      { id: 'a', start: 0, end: 30, excluded: false },
+      { id: 'b', start: 30, end: 55, excluded: false },
+      { id: 'c', start: 55, end: 100, excluded: false },
+    ])
+    expect(planClipRanges(editCut(initial, { type: 'exclude', clip: 'b', excluded: true }))).toEqual([
+      { id: 'a', start: 0, end: 30, excluded: false },
+      { id: 'b', start: 30, end: 30, excluded: true },
+      { id: 'c', start: 30, end: 75, excluded: false },
+    ])
+  })
+
+  it('splits a picture without changing the source window or the following timeline', () => {
+    const before = {
+      ...cut(),
+      clips: cut().clips.map((clip) => (clip.id === 'b' ? { ...clip, transition: 'fade' as const, transitionFrames: 6 } : clip)),
+    }
+    const next = editCut(before, { type: 'split', clip: 'b', at: 10, nextId: 'b2' })
+    expect(next.clips.map(({ id, inFrame, frames }) => [id, inFrame, frames])).toEqual([
+      ['a', 0, 30],
+      ['b', 30, 10],
+      ['b2', 40, 15],
+      ['c', 55, 45],
+    ])
+    expect(next.sounds).toEqual(before.sounds)
+    expect(next.clips[2]).toMatchObject({ transition: 'cut', transitionFrames: 0 })
+  })
+
+  it('moves synchronised sound and captions when a picture is ripple deleted', () => {
+    const next = editCut(cut(), { type: 'rippleDelete', clip: 'b' })
+    expect(next.clips.map((clip) => clip.id)).toEqual(['a', 'c'])
+    expect(next.sounds[0]?.start).toBe(30)
+    expect(next.captions[0]?.start).toBe(30)
+    expect(pictureEnd(next)).toBe(75)
+  })
+
+  it('leaves unsynchronised tracks in place and refuses to move a locked synchronised track', () => {
+    const initial = {
+      ...cut(),
+      sounds: [...cut().sounds, { ...cut().sounds[0]!, id: 'music', track: 'music' as const, start: 60, linkedClip: undefined }],
+      muted: ['music' as const],
+      solo: ['dialogue' as const],
+    }
+    const next = editCut(initial, { type: 'rippleDelete', clip: 'b' })
+    expect(next.sounds.map(({ id, start }) => [id, start])).toEqual([
+      ['voice', 30],
+      ['music', 60],
+    ])
+    expect(next.muted).toEqual(['music'])
+    expect(next.solo).toEqual(['dialogue'])
+    expect(() => editCut({ ...initial, locked: ['dialogue' as const] }, { type: 'rippleDelete', clip: 'b' })).toThrow('轨道已锁定')
+  })
+
+  it('checks every moved linked track and captions before a ripple edit', () => {
+    const initial = {
+      ...cut(),
+      sounds: [...cut().sounds, { ...cut().sounds[0]!, id: 'click', track: 'effects' as const, start: 70, linkedClip: 'c' }],
+    }
+    const next = editCut(initial, { type: 'rippleDelete', clip: 'b' })
+    expect(next.sounds.map(({ id, start }) => [id, start])).toEqual([
+      ['voice', 30],
+      ['click', 45],
+    ])
+    expect(() => editCut({ ...initial, locked: ['effects' as const] }, { type: 'rippleDelete', clip: 'b' })).toThrow('轨道已锁定')
+    expect(() => editCut({ ...initial, locked: ['captions' as const] }, { type: 'rippleDelete', clip: 'b' })).toThrow('轨道已锁定')
+  })
+
+  it('keeps linked media visible at the deletion point instead of silently deleting it', () => {
+    const initial = {
+      ...cut(),
+      sounds: [...cut().sounds, { ...cut().sounds[0]!, id: 'b-voice', start: 35, frames: 12, linkedClip: 'b' }],
+      captions: [...cut().captions, { id: 'b-caption', start: 35, frames: 12, text: '留在切点', soundId: 'b-voice' }],
+    }
+    const next = editCut(initial, { type: 'rippleDelete', clip: 'b' })
+    expect(next.sounds.find((sound) => sound.id === 'b-voice')?.start).toBe(30)
+    expect(next.captions.find((caption) => caption.id === 'b-caption')?.start).toBe(30)
+  })
+
+  it('does not silently truncate overflow and offers explicit fixes', () => {
+    const initial = cut()
+    expect(cutProblems(initial)).toEqual([
+      { kind: 'audio-overflow', id: 'voice', end: 113, pictureEnd: 100 },
+      { kind: 'caption-overflow', id: 'caption', end: 113, pictureEnd: 100 },
+    ])
+    const moved = editCut(initial, { type: 'fixOverflow', sound: 'voice', fix: 'moveEarlier' })
+    expect(moved.sounds[0]?.start).toBe(42)
+    expect(moved.sounds[0]?.frames).toBe(58)
+    const extended = editCut(initial, { type: 'fixOverflow', sound: 'voice', fix: 'extendPicture' })
+    expect(extended.clips.at(-1)?.frames).toBe(58)
+    expect(pictureEnd(extended)).toBe(113)
+  })
+
+  it('refuses any edit on a locked track', () => {
+    const initial = { ...cut(), locked: ['picture' as const] }
+    expect(() => editCut(initial, { type: 'slip', clip: 'b', frames: 1 })).toThrow('轨道已锁定')
+  })
+
+  it('keeps each edit non-destructive and validates source handles', () => {
+    const initial = cut()
+    const slipped = editCut(initial, { type: 'slip', clip: 'b', frames: 5 })
+    expect(slipped.clips[1]).toMatchObject({ inFrame: 35, frames: 25 })
+    expect(initial.clips[1]).toMatchObject({ inFrame: 30, frames: 25 })
+    expect(() => editCut(initial, { type: 'slip', clip: 'a', frames: -1 })).toThrow('素材入点不能小于零')
+  })
+
+  it('rolls and slides trims while keeping the sequence duration', () => {
+    const initial = cut()
+    const rolled = editCut(initial, { type: 'roll', left: 'a', frames: 5 })
+    expect(rolled.clips.slice(0, 2).map(({ inFrame, frames }) => [inFrame, frames])).toEqual([
+      [0, 35],
+      [35, 20],
+    ])
+    const slid = editCut(initial, { type: 'slide', clip: 'b', frames: 5 })
+    expect(slid.clips.map(({ inFrame, frames }) => [inFrame, frames])).toEqual([
+      [0, 35],
+      [30, 25],
+      [60, 40],
+    ])
+    expect(pictureEnd(slid)).toBe(pictureEnd(initial))
+    expect(slid.sounds).toEqual(initial.sounds)
+    expect(rolled.captions).toEqual(initial.captions)
+  })
+
+  it('moves sound and captions independently while honouring locks and source bounds', () => {
+    const initial = cut()
+    const sound = editCut(initial, { type: 'moveSound', sound: 'voice', start: 30, inFrame: 3 })
+    expect(sound.sounds[0]).toMatchObject({ start: 30, inFrame: 3 })
+    const caption = editCut(sound, { type: 'trimCaption', caption: 'caption', start: 31, frames: 12 })
+    expect(caption.captions[0]).toMatchObject({ start: 31, frames: 12 })
+    expect(() => editCut({ ...initial, locked: ['dialogue' as const] }, { type: 'moveSound', sound: 'voice', start: 30 })).toThrow(
+      '轨道已锁定',
+    )
+  })
+
+  it('adds and trims sound and captions without changing unrelated tracks', () => {
+    const initial = cut()
+    const withSound = editCut(initial, {
+      type: 'addSound',
+      sound: { ...initial.sounds[0]!, id: 'waves', track: 'ambience', start: 0, frames: 20, linkedClip: undefined },
+    })
+    const trimmed = editCut(withSound, { type: 'trimSound', sound: 'waves', start: 3, inFrame: 2, frames: 12 })
+    const withCaption = editCut(trimmed, {
+      type: 'addCaption',
+      caption: { id: 'subtitle-2', start: 3, frames: 12, text: '海浪声' },
+    })
+    expect(withCaption.sounds.find((sound) => sound.id === 'waves')).toMatchObject({ start: 3, inFrame: 2, frames: 12 })
+    expect(withCaption.sounds.find((sound) => sound.id === 'voice')).toEqual(initial.sounds[0])
+    expect(withCaption.captions.at(-1)).toMatchObject({ id: 'subtitle-2', text: '海浪声' })
+  })
+
+  it('preserves take timing when replacing it and refuses a shorter replacement', () => {
+    const initial = cut()
+    const take = { ...video, asset: 'b'.repeat(64) + '.mp4', name: '新版本', duration: 20 }
+    expect(editCut(initial, { type: 'replaceTake', clip: 'b', source: take }).clips[1]).toMatchObject({
+      source: take,
+      inFrame: 30,
+      frames: 25,
+    })
+    expect(() => editCut(initial, { type: 'replaceTake', clip: 'c', source: { ...take, duration: 1 } })).toThrow('源素材余量不足')
+  })
+
+  it('ripple replaces a video at its preserved in-point and moves only synchronised media', () => {
+    const initial = { ...cut(), clips: cut().clips.map((clip) => (clip.id === 'b' ? { ...clip, speed: 2 } : clip)) }
+    const replacement = { ...video, asset: 'd'.repeat(64) + '.mp4', duration: 10, name: '长版本' }
+    const next = editCut(initial, { type: 'replaceTake', clip: 'b', source: replacement, ripple: true })
+    expect(next.clips[1]).toMatchObject({ source: replacement, inFrame: 30, frames: 35, speed: 2 })
+    expect(next.sounds[0]?.start).toBe(65)
+    expect(next.captions[0]?.start).toBe(65)
+    expect(pictureEnd(next)).toBe(110)
+    expect(() =>
+      editCut({ ...initial, locked: ['dialogue' as const] }, { type: 'replaceTake', clip: 'b', source: replacement, ripple: true }),
+    ).toThrow('轨道已锁定')
+  })
+
+  it('keeps a still take at the existing duration and refuses a ripple take with no usable source range', () => {
+    const initial = cut()
+    const still: FilmSource = { asset: 'e'.repeat(64) + '.png', kind: 'image', name: '静帧' }
+    expect(editCut(initial, { type: 'replaceTake', clip: 'b', source: still, ripple: true }).clips[1]?.frames).toBe(25)
+    expect(() => editCut(initial, { type: 'replaceTake', clip: 'b', source: { ...video, duration: 3 }, ripple: true })).toThrow(
+      '源素材余量不足',
+    )
+  })
+
+  it('moves a clip without changing its linked media or changing a locked sequence', () => {
+    const next = editCut(cut(), { type: 'moveClip', clip: 'c', to: 0 })
+    expect(next.clips.map((clip) => clip.id)).toEqual(['c', 'a', 'b'])
+    expect(next.sounds[0]).toEqual(cut().sounds[0])
+  })
+
+  it('excludes a clip and restores it by rippling only synchronised media', () => {
+    const initial = cut()
+    const excluded = editCut(initial, { type: 'exclude', clip: 'b', excluded: true })
+    expect(pictureEnd(excluded)).toBe(75)
+    expect(excluded.sounds[0]?.start).toBe(30)
+    const restored = editCut(excluded, { type: 'exclude', clip: 'b', excluded: false })
+    expect(pictureEnd(restored)).toBe(100)
+    expect(restored.sounds[0]?.start).toBe(55)
+  })
+})

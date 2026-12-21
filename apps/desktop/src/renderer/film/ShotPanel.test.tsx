@@ -1,0 +1,162 @@
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { Film } from '@picreation/kernel/shared/film'
+import type { StoryDraft } from '@picreation/kernel/shared/story'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { mount } from '../fakeDom'
+import { ShotPanel } from './ShotPanel'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const actions = vi.hoisted(() => ({ run: vi.fn() }))
+vi.mock('../actions/image', () => ({ run: actions.run }))
+const asset = (letter: string) => `${letter.repeat(64)}.png`
+const recipe = defaultRecipe(
+  { model: 'm', tier: '', width: 512, height: 512, count: 1 },
+  { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+  '雨夜防波堤',
+)
+const node = {
+  id: 'node-1',
+  type: IMAGE,
+  position: { x: 0, y: 0 },
+  params: {
+    name: '镜头 1',
+    shotId: 's1',
+    recipe,
+    current: 0,
+    size: 320,
+    steps: [],
+    outputs: {},
+    results: [
+      { asset: asset('a'), width: 512, height: 512, made: { recipe, inputs: [], cost: { amount: 0.04, currency: 'USD' }, at: 1 } },
+      { asset: asset('b'), kind: 'video', width: 512, height: 512, duration: 1, fps: 24, made: { recipe, inputs: [], at: 2 } },
+    ],
+  },
+}
+const story: StoryDraft = {
+  title: '潮汐来信',
+  script: '',
+  shots: [
+    {
+      id: 's1',
+      number: '1',
+      action: '林遥走向防波堤',
+      source: '',
+      people: '',
+      scene: '',
+      sound: '',
+      duration: '',
+      references: '',
+      imageIds: [],
+    },
+  ],
+}
+const film: Film = {
+  activeEpisode: 'e1',
+  materials: [],
+  entities: [
+    {
+      id: 'entity',
+      name: '林遥',
+      kind: 'character',
+      current: 'new',
+      revisions: [
+        { id: 'old', created: 1, notes: '', avoid: '', references: [], variant: '' },
+        { id: 'new', created: 2, notes: '', avoid: '', references: [{ asset: asset('c'), kind: 'image', name: '林遥参考' }], variant: '' },
+      ],
+    },
+  ],
+  episodes: [
+    {
+      id: 'e1',
+      name: '第 1 集',
+      history: [],
+      activeCut: 'cut',
+      takes: [],
+      shots: [{ id: 's1', references: [{ entityId: 'entity', revisionId: 'old' }] }],
+      reviews: [],
+      exports: [],
+      cuts: [
+        {
+          id: 'cut',
+          name: '剪辑',
+          fps: 24,
+          width: 1920,
+          height: 1080,
+          clips: [],
+          sounds: [],
+          captions: [],
+          locked: [],
+          muted: [],
+          solo: [],
+          sync: [],
+        },
+      ],
+    },
+  ],
+}
+const rawStore = {
+  state: { doc: { nodes: { 'node-1': node }, edges: {} }, runs: new Map(), backend: { models: [], backends: [], runsOn: {} } },
+}
+const store = rawStore as never
+
+beforeEach(() => actions.run.mockClear())
+
+function render(over: Partial<React.ComponentProps<typeof ShotPanel>> = {}) {
+  const onChange = vi.fn().mockResolvedValue(true)
+  const props = {
+    store,
+    film,
+    story,
+    shotId: 's1',
+    readOnly: false,
+    onChange,
+    onClose: vi.fn(),
+    onCanvas: vi.fn(),
+    onReferences: vi.fn(),
+    ...over,
+  }
+  return { page: mount(<ShotPanel {...props} />), props, onChange }
+}
+
+it('pins an explicitly chosen real canvas asset without changing the cut', async () => {
+  const { page, onChange } = render()
+  expect(page.text()).toContain('参考已更新')
+  expect(page.text()).toContain('费用未知')
+  await page.click('选用')
+  const next = onChange.mock.calls[0]?.[0] as Film
+  expect(next.episodes[0]!.takes[0]).toMatchObject({ shotId: 's1', source: { asset: asset('a') }, references: [{ revisionId: 'old' }] })
+  expect(next.episodes[0]!.shots[0]!.selected).toBe(next.episodes[0]!.takes[0]!.id)
+  expect(next.episodes[0]!.cuts).toEqual(film.episodes[0]!.cuts)
+})
+
+it('requires confirmation before retrying only failed shot nodes', async () => {
+  const failedStore = {
+    state: { ...rawStore.state, runs: new Map([['node-1', { node: 'node-1', state: 'failed', kind: 'generate', message: '显存不足' }]]) },
+  } as never
+  const { page } = render({ store: failedStore, shotId: undefined })
+  await page.click('重试失败')
+  expect(actions.run).not.toHaveBeenCalled()
+  await page.click('确认')
+  expect(actions.run).toHaveBeenCalledWith(failedStore, ['node-1'])
+})
+
+it('keeps batch generation in review until an explicitly checked shot is confirmed', async () => {
+  const { page } = render({ shotId: undefined })
+  await page.type('选择 1', '')
+  expect(page.text()).toContain('已选 1 镜')
+  expect(actions.run).not.toHaveBeenCalled()
+  await page.click('生成')
+  expect(actions.run).not.toHaveBeenCalled()
+  await page.click('确认')
+  expect(actions.run).toHaveBeenCalledWith(store, ['node-1'])
+})
+
+it('uses a native playable video when a generated video has no poster', () => {
+  const { page } = render()
+  expect(page.tagged('video')).toContainEqual(expect.objectContaining({ src: `assets/${asset('b')}` }))
+})

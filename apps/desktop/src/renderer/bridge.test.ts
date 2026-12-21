@@ -29,6 +29,7 @@ const underBase = (address: string) => new URL(address, 'http://kernel/p/x/').pa
 it.each([
   ['a call', () => api.session(), '/p/x/rpc/session'],
   ['a picture upload', () => api.importImage(new Uint8Array([1])), '/p/x/assets'],
+  ['a media upload', () => api.importMedia(new Blob(['media'])), '/p/x/media'],
   ['a project upload', () => uploadProject(new Blob(['zip'])), '/p/x/projects/import'],
 ])('sends %s to the kernel under the page’s base', async (_, send, path) => {
   const fetch = vi.fn((_url: string, _init?: RequestInit) => Promise.resolve(Response.json({ id: 'a', upload: 'u' })))
