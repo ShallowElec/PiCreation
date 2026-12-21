@@ -70,6 +70,29 @@ it('saves a named script snapshot including its shots', async () => {
   expect(next.episodes[0]?.history).toEqual([expect.objectContaining({ name: '录音版', story })])
 })
 
+it('opens a saved script beside the current draft before restoring it through confirmation', async () => {
+  const saved = { ...story, script: '旧稿里的父亲录音。', shots: [] }
+  const versioned = film()
+  versioned.episodes[0]!.history = [{ id: 'old', name: '初稿', created: 1, story: saved }]
+  const { onChange, page } = render({ film: versioned })
+
+  await page.click('查看 初稿')
+  expect(page.text()).toContain('版本对照')
+  expect(page.text()).toContain('旧稿 0 镜')
+  expect(page.text()).toContain('当前 1 镜')
+  expect(page.text()).toContain('旧稿里的父亲录音。')
+  expect(page.text()).toContain(story.script)
+  expect(page.text()).toContain('变化 1 段')
+  expect(onChange).not.toHaveBeenCalled()
+
+  await page.click('恢复')
+  expect(onChange).not.toHaveBeenCalled()
+  await page.click('确认')
+  const [nextFilm, restored] = onChange.mock.calls[0] as [Film, StoryDraft]
+  expect(nextFilm.episodes[0]?.history).toEqual(expect.arrayContaining([expect.objectContaining({ story })]))
+  expect(restored).toEqual(saved)
+})
+
 it('locates an exact candidate source passage and warns only when it cannot be found', async () => {
   const { onLocate, page } = render()
   expect(page.text()).toContain('原文 9–13')
@@ -85,6 +108,17 @@ it('appends selected candidate shots through a backup and removes the accepted c
   expect(nextFilm.episodes[0]?.suggestions).toEqual([])
   expect(nextStory.shots).toHaveLength(2)
   expect(nextStory.shots[1]?.id).not.toBe('suggested')
+})
+
+it('requires confirmation before accepting a candidate whose source no longer matches the script', async () => {
+  const { onChange, page } = render({ story: { ...story, script: '阿遥独自走向灯塔。' } })
+  expect(page.text()).toContain('原文已修改')
+
+  await page.click('追加 1 镜')
+  expect(page.text()).toContain('原文已改，仍要采纳？')
+  expect(onChange).not.toHaveBeenCalled()
+  await page.click('确认')
+  expect(onChange).toHaveBeenCalledOnce()
 })
 
 it('requires confirmation before replacing storyboards and keeps the script text intact', async () => {
