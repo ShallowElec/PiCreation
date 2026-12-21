@@ -36,6 +36,7 @@ export const clipSchema = z.strictObject({
   frames: length,
   speed: z.number().min(0.1).max(8),
   fit: z.enum(['contain', 'cover']),
+  zoom: z.number().min(1).max(4).optional(),
   panX: z.number().min(-1).max(1).optional(),
   panY: z.number().min(-1).max(1).optional(),
   transition: z.enum(['cut', 'fade', 'dissolve']),

@@ -193,10 +193,14 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
         {visual.length ? (
           visual.map((layer) => {
             const source = layer.clip.source
+            const cover = layer.clip.fit === 'cover'
+            const anchor = cover ? `${50 + (layer.clip.panX ?? 0) * 50}% ${50 + (layer.clip.panY ?? 0) * 50}%` : '50% 50%'
             const style = {
               opacity: layer.opacity,
               objectFit: layer.clip.fit,
-              objectPosition: `${50 + (layer.clip.panX ?? 0) * 50}% ${50 + (layer.clip.panY ?? 0) * 50}%`,
+              objectPosition: anchor,
+              transformOrigin: anchor,
+              transform: cover && layer.clip.zoom ? `scale(${layer.clip.zoom})` : undefined,
             } as CSSProperties
             const shotIndex = cut.clips.findIndex((clip) => clip.id === layer.clip.id) + 1
             if (!source)

@@ -93,6 +93,13 @@ it('uses a frame-accurate edit action for a clip trim', async () => {
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'rippleTrim', clip: 'picture', frames: 24 })
 })
 
+it('changes crop magnification only on the selected clip', async () => {
+  const { props, page } = render()
+  await page.type('缩放', '104')
+  expect(props.onChange).toHaveBeenCalledWith({ ...cut, clips: [{ ...cut.clips[0], zoom: 1.04 }] })
+  expect(cut.clips[0]?.zoom).toBeUndefined()
+})
+
 it('keeps picture controls unavailable on a locked picture track', () => {
   const { props, page } = render({ cut: { ...cut, locked: ['picture'] } })
   expect(page.tagged('input').find((input) => input['aria-label'] === '源入')).toEqual(expect.objectContaining({ disabled: '' }))

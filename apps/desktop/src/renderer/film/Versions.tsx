@@ -27,7 +27,7 @@ const clipChanges = (left: FilmClip, right: FilmClip): Change[] => [
   ...(left.inFrame !== right.inFrame || left.frames !== right.frames || left.speed !== right.speed
     ? [{ kind: '剪辑' as const, text: '剪辑点不同' }]
     : []),
-  ...(left.fit !== right.fit || left.panX !== right.panX || left.panY !== right.panY
+  ...(left.fit !== right.fit || (left.zoom ?? 1) !== (right.zoom ?? 1) || left.panX !== right.panX || left.panY !== right.panY
     ? [{ kind: '画面' as const, text: '适配或构图不同' }]
     : []),
   ...(left.volume !== right.volume ? [{ kind: '声音' as const, text: '源音量不同' }] : []),

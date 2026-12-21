@@ -281,26 +281,41 @@ export function Inspector({
               <option value="cover">裁切</option>
             </select>
           </Field>
-          <div className="film-inspector-grid">
-            <NumberField
-              label="横移"
-              value={clip.panX ?? 0}
-              min={-1}
-              max={1}
-              step={0.05}
-              disabled={unavailable}
-              onValue={(panX) => (panX < -1 || panX > 1 ? fail('横移范围为 -1 到 1') : updateClip(clip, { panX }))}
-            />
-            <NumberField
-              label="纵移"
-              value={clip.panY ?? 0}
-              min={-1}
-              max={1}
-              step={0.05}
-              disabled={unavailable}
-              onValue={(panY) => (panY < -1 || panY > 1 ? fail('纵移范围为 -1 到 1') : updateClip(clip, { panY }))}
-            />
-          </div>
+          {clip.fit === 'cover' && (
+            <>
+              <Field label="缩放" hint={`${Math.round((clip.zoom ?? 1) * 100)}%`}>
+                <input
+                  aria-label="缩放"
+                  type="range"
+                  min={100}
+                  max={400}
+                  value={Math.round((clip.zoom ?? 1) * 100)}
+                  disabled={unavailable}
+                  onChange={(e) => updateClip(clip, { zoom: Number(e.currentTarget.value) / 100 })}
+                />
+              </Field>
+              <div className="film-inspector-grid">
+                <NumberField
+                  label="横移"
+                  value={clip.panX ?? 0}
+                  min={-1}
+                  max={1}
+                  step={0.05}
+                  disabled={unavailable}
+                  onValue={(panX) => (panX < -1 || panX > 1 ? fail('横移范围为 -1 到 1') : updateClip(clip, { panX }))}
+                />
+                <NumberField
+                  label="纵移"
+                  value={clip.panY ?? 0}
+                  min={-1}
+                  max={1}
+                  step={0.05}
+                  disabled={unavailable}
+                  onValue={(panY) => (panY < -1 || panY > 1 ? fail('纵移范围为 -1 到 1') : updateClip(clip, { panY }))}
+                />
+              </div>
+            </>
+          )}
           <div className="film-inspector-grid">
             <NumberField
               label="音量"

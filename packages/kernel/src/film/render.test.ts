@@ -233,6 +233,33 @@ describe('real FFmpeg export', () => {
     expect(exported.inspection.frames).toBe(72)
   })
 
+  it('crops a padded edge out of an enlarged picture without changing its frame count', async () => {
+    const sharp = await loadSharp()
+    const file = join(directory, 'edge.png')
+    const stripe = await sharp({ create: { width: 64, height: 10, channels: 3, background: 'green' } })
+      .png()
+      .toBuffer()
+    await sharp({ create: { width: 64, height: 36, channels: 3, background: 'red' } })
+      .composite([{ input: stripe, gravity: 'south' }])
+      .png()
+      .toFile(file)
+    const asset = 'b'.repeat(64) + '.png'
+    const timeline = cut(a, b, voice)
+    timeline.clips[0] = { ...timeline.clips[0]!, source: { asset, kind: 'image', name: '边缘' }, zoom: 2, panY: -1 }
+    const result = await renderCut({
+      cut: timeline,
+      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'aac'], process: processes! },
+      resolve: (id) => (id === asset ? file : paths.get(id)),
+      dir: join(directory, 'enlarged'),
+      format: 'mp4',
+      captions: 'none',
+    })
+    const pixels = await sharp(result.inspection.framesAt.first).removeAlpha().raw().toBuffer()
+    expect(result.inspection.frames).toEqual(48)
+    expect(pixels.at(-3)).toBeGreaterThan(190)
+    expect(pixels.at(-2)).toBeLessThan(30)
+  })
+
   it('renders a configured first-shot dip at the requested frame rate and dimensions', async () => {
     const timeline = cut(a, b, voice)
     timeline.clips[0] = { ...timeline.clips[0]!, transition: 'fade', transitionFrames: 12 }

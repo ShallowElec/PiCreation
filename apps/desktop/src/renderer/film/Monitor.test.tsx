@@ -58,6 +58,17 @@ it('uses project asset URLs for real visual and audio media and places captions 
   expect(page.text()).toContain('潮水正在上涨')
 })
 
+it('magnifies the chosen crop at its anchor and centres the full source when fitting', () => {
+  const edit = cut()
+  edit.clips[0] = { ...edit.clips[0]!, zoom: 1.25, panX: -0.5, panY: -1 }
+  const props = { cut: edit, frame: 0, playing: false, onSeek: vi.fn(), onPause: vi.fn() }
+  const page = mount(<Monitor {...props} />)
+  expect(page.styleOf('film-monitor-picture')).toMatchObject({ transformOrigin: '25% 0%', transform: 'scale(1.25)' })
+  page.show(<Monitor {...props} cut={{ ...edit, clips: [{ ...edit.clips[0]!, fit: 'contain' }] }} />)
+  expect(page.styleOf('film-monitor-picture')).toMatchObject({ objectPosition: '50% 50%' })
+  expect(page.styleOf('film-monitor-picture')?.transform).toBeFalsy()
+})
+
 it('shows a legible animatic card for an unmade shot instead of inventing media', () => {
   const withoutMedia = { ...cut(), clips: [{ ...cut().clips[0]!, name: '父亲走向码头，海浪盖过录音。', source: undefined }] }
   const page = mount(<Monitor cut={withoutMedia} frame={0} playing={false} onSeek={vi.fn()} onPause={vi.fn()} />)

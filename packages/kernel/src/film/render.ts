@@ -270,11 +270,19 @@ function clipVideo(input: SourceInput, cut: Cut): string {
       `scale=${cut.width}:${cut.height}:force_original_aspect_ratio=decrease`,
       `pad=${cut.width}:${cut.height}:(ow-iw)/2:(oh-ih)/2`,
     )
-  else
+  else {
+    const x = number(((clip.panX ?? 0) + 1) / 2)
+    const y = number(((clip.panY ?? 0) + 1) / 2)
+    // Crop the source around the same anchor as object-position before scaling to the delivery size.
+    if (clip.zoom && clip.zoom > 1) {
+      const zoom = number(clip.zoom)
+      filters.push(`crop=iw/${zoom}:ih/${zoom}:(iw-ow)*${x}:(ih-oh)*${y}:exact=1`)
+    }
     filters.push(
       `scale=${cut.width}:${cut.height}:force_original_aspect_ratio=increase`,
-      `crop=${cut.width}:${cut.height}:(iw-ow)*${number(((clip.panX ?? 0) + 1) / 2)}:(ih-oh)*${number(((clip.panY ?? 0) + 1) / 2)}`,
+      `crop=${cut.width}:${cut.height}:(iw-ow)*${x}:(ih-oh)*${y}`,
     )
+  }
   filters.push(`fps=${cut.fps}`, 'setsar=1', 'format=yuv420p')
   return `[${input.index}:v]${filters.join(',')}[v${input.index}]`
 }
