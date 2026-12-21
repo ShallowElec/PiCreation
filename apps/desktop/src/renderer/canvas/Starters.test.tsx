@@ -50,6 +50,6 @@ it('offers a script-first path beside adding cards when the canvas can be edited
   const story = vi.fn()
   const shown = mount(<Starters store={page(['view', 'edit', 'run'])} pick={() => undefined} add={() => undefined} story={story} />)
   await shown.settle()
-  await shown.click('从故事开始')
+  await shown.click('写剧本')
   expect(story).toHaveBeenCalledOnce()
 })

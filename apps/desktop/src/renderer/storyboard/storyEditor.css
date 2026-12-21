@@ -21,7 +21,6 @@
 .story-editor > header,
 .story-review-head,
 .story-shot-top,
-.story-review footer,
 .story-head-actions,
 .story-actions {
   display: flex;
@@ -37,12 +36,10 @@
 .story-editor p {
   margin: 0;
 }
-.story-editor header p,
 .story-help,
 .story-review-head p,
 .story-source,
-.story-references,
-.story-review footer {
+.story-references {
   color: var(--sr-t3);
   font-size: 13px;
 }
@@ -106,7 +103,7 @@
 .story-import {
   grid-template-columns: 1fr auto;
 }
-.story-import > span {
+.story-import > label {
   grid-column: 1 / -1;
 }
 .story-import textarea {
@@ -182,15 +179,11 @@
   border: 1px dashed var(--sr-field) !important;
   background: transparent !important;
 }
-.story-review footer {
-  margin-top: 8px;
-}
 .story-error {
-  margin: 14px 22px 0;
   font-size: 13px;
 }
-.story-review footer .story-error {
-  margin: 0;
+.story-review .story-error {
+  margin-bottom: 12px;
 }
 .story-editor .sr-only {
   position: absolute;

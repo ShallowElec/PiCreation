@@ -1,10 +1,9 @@
 /** The review stop between a scene and the canvas: no media is made from this dialog. */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import * as act from '../actions'
 import { holdModal, ownsKeys } from '../modal'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { agentRequest, readShots, type Shot } from './plan'
+import { agentRequest, hasContent, readShots, type Shot } from './plan'
 import { referenceChoices, type StoryPlan } from './apply'
 import './storyEditor.css'
 
@@ -52,7 +51,7 @@ function ShotFields({ shot, update }: { shot: DraftShot; update(change: Partial<
       {field('scene', '场景')}
       {field('sound', '声音')}
       {field('duration', '时长')}
-      {field('references', '参考需求', true)}
+      {field('references', '参考说明', true)}
     </>
   )
 }
@@ -67,29 +66,24 @@ function ReferencePicker({
   update(change: Partial<DraftShot>): void
 }) {
   const selected = new Set(shot.imageIds)
-  const required = [shot.references, shot.people, shot.scene].filter(Boolean)
-  const missing = required.length > 0 && selected.size === 0
+  const missing = !selected.size && (shot.references || shot.people || shot.scene)
   return (
     <div className="story-references">
       <span className={missing ? 'missing' : undefined}>
-        {missing
-          ? `缺参考图${required.length > 1 ? '，人物、场景待核对' : '，待核对'}`
-          : selected.size
-            ? `已关联 ${selected.size} 张`
-            : '未要求参考图'}
+        {missing ? '缺参考图' : selected.size ? `已关联 ${selected.size} 张` : '无参考图'}
       </span>
       {choices.length > 0 && (
         <label>
-          <span className="sr-only">关联已有图片</span>
+          <span className="sr-only">选择参考图</span>
           <select
-            aria-label={`为镜头 ${shot.number || '新镜头'} 关联已有图片`}
+            aria-label={`为镜头 ${shot.number || '新镜头'} 选择参考图`}
             value=""
             onChange={(event) => {
               const id = event.target.value
               if (id && !selected.has(id)) update({ imageIds: [...shot.imageIds, id] })
             }}
           >
-            <option value="">关联已有图片</option>
+            <option value="">选择参考图</option>
             {choices
               .filter((choice) => !selected.has(choice.id))
               .map((choice) => (
@@ -109,7 +103,7 @@ function ReferencePicker({
             key={id}
             onClick={() => update({ imageIds: shot.imageIds.filter((item) => item !== id) })}
           >
-            {choice?.name ?? '已移除的图片'} ×
+            {choice?.name ?? '图片已移除'} ×
           </button>
         )
       })}
@@ -128,14 +122,22 @@ export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const heading = useId()
+  const importId = useId()
   const first = useRef<HTMLTextAreaElement>(null)
   const choices = useMemo(() => referenceChoices(document), [document])
   const review = reviewing && shots.length > 0
-  const valid = review && shots.every((shot) => shot.number.trim() && shot.action.trim()) && !sameNumbers(shots)
+  const issue = shots.some((shot) => !shot.number.trim())
+    ? '请填写镜号'
+    : sameNumbers(shots)
+      ? '镜号重复，请修改'
+      : shots.some((shot) => !hasContent(shot))
+        ? '请填写画面或声音'
+        : ''
+  const valid = review && !issue
 
   const requestClose = useCallback(() => {
     const changed = script.trim() || imported.trim() || shots.length
-    if (changed && typeof window !== 'undefined' && !window.confirm('关闭会丢失这次未放到画布的剧本和分镜。确定关闭吗？')) return
+    if (changed && typeof window !== 'undefined' && !window.confirm('关闭后将丢失未保存的剧本和分镜。确定关闭？')) return
     onClose()
   }, [imported, onClose, script, shots.length])
   useEffect(() => {
@@ -170,24 +172,27 @@ export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply
     })
   }
   const reviewText = (text: string) => {
-    if (editedReview && shots.length && typeof window !== 'undefined' && !window.confirm('重新拆镜会替换你刚才修改过的分镜。确定继续吗？'))
-      return
+    if (editedReview && shots.length && typeof window !== 'undefined' && !window.confirm('将替换已编辑的分镜。继续？')) return
     try {
       setShots(drafted(readShots(text)))
       setReviewing(true)
       setEditedReview(false)
       setError('')
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '分镜表无法读取，请检查格式。')
+      setError(reason instanceof Error ? reason.message : '无法读取分镜表，请检查格式')
     }
   }
   const copyRequest = () => {
-    if (!script.trim()) return setError('先写下这一场的剧本，再复制给 Agent。')
+    if (!script.trim()) return setError('请先输入剧本')
     if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      setError('当前页面无法访问剪贴板，请手动复制下方剧本。')
+      setError('无法访问剪贴板，请手动复制剧本')
       return
     }
-    void navigator.clipboard.writeText(agentRequest(script)).then(() => toast('已复制给 Agent 的拆镜请求'), act.failed)
+    setError('')
+    void navigator.clipboard.writeText(agentRequest(script)).then(
+      () => toast('指令已复制'),
+      () => setError('复制失败，请手动复制剧本'),
+    )
   }
   const apply = async () => {
     if (!valid || busy) return
@@ -196,7 +201,7 @@ export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply
     try {
       await onApply({ title: title.trim() || '未命名场景', script, shots })
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '无法放到画布，请重试。')
+      setError(reason instanceof Error ? reason.message : '添加到画布失败，请重试')
       setBusy(false)
     }
   }
@@ -212,7 +217,7 @@ export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply
         className="story-editor"
         role="dialog"
         aria-modal="true"
-        aria-label="从故事开始"
+        aria-label="剧本与分镜"
         aria-labelledby={heading}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && !busy) requestClose()
@@ -221,11 +226,8 @@ export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply
         onPaste={(event) => event.stopPropagation()}
       >
         <header>
-          <div>
-            <p>短片创作</p>
-            <h2 id={heading}>从故事开始</h2>
-          </div>
-          <button type="button" className="story-close" aria-label="关闭剧本分镜" disabled={busy} onClick={requestClose}>
+          <h2 id={heading}>剧本与分镜</h2>
+          <button type="button" className="story-close" aria-label="关闭" disabled={busy} onClick={requestClose}>
             ×
           </button>
         </header>
@@ -233,12 +235,12 @@ export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply
           <div className="story-compose">
             <label className="story-title">
               <span>场景名称</span>
-              <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如 海岛晚霞" />
+              <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="未命名场景" />
             </label>
             <label className="story-script">
-              <span>这一场的剧本</span>
+              <span>剧本</span>
               <textarea
-                aria-label="这一场的剧本"
+                aria-label="剧本"
                 ref={first}
                 value={script}
                 onChange={(event) => setScript(event.target.value)}
@@ -247,24 +249,30 @@ export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply
             </label>
             <div className="story-actions">
               <button type="button" className="primary" onClick={() => reviewText(script)}>
-                按行拆镜
+                按行拆分
               </button>
               <button type="button" onClick={copyRequest}>
-                复制给 Agent
+                复制指令
               </button>
             </div>
-            <p className="story-help">也可让你自己的外部 Agent 按请求生成分镜表，再粘贴回来。剧本只会在你点击复制时进入剪贴板。</p>
-            <label className="story-import">
-              <span>粘贴分镜表</span>
+            <p className="story-help">点击「复制指令」才会复制剧本。粘贴到外部 Agent 获取分镜表。</p>
+            <div className="story-import">
+              <label htmlFor={importId}>粘贴分镜表</label>
               <textarea
+                id={importId}
                 value={imported}
                 onChange={(event) => setImported(event.target.value)}
-                placeholder="粘贴 Agent 返回的表格。可用镜号、画面、人物、场景、声音、时长、参考图。"
+                placeholder="支持 Markdown 表格或从表格软件复制的内容"
               />
               <button type="button" disabled={!imported.trim()} onClick={() => reviewText(imported)}>
-                审阅分镜表
+                导入分镜
               </button>
-            </label>
+            </div>
+            {error && (
+              <p className="story-error" role="alert">
+                {error}
+              </p>
+            )}
           </div>
         ) : (
           <div className="story-review">
@@ -274,7 +282,7 @@ export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply
                   <span>场景名称</span>
                   <input value={title} onChange={(event) => setTitle(event.target.value)} />
                 </label>
-                <p>逐格修改后再放到画布。这里只创建待生成的图片卡片。</p>
+                <p>只添加卡片，不自动生成图片</p>
               </div>
               <div className="story-head-actions">
                 <button
@@ -287,11 +295,16 @@ export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply
                   返回剧本
                 </button>
                 <button type="button" className="primary" disabled={!valid || busy} onClick={() => void apply()}>
-                  {busy ? '正在放到画布…' : '放到画布'}
+                  {busy ? '添加中…' : '添加到画布'}
                 </button>
               </div>
             </div>
-            <div className="story-shots" aria-label="可编辑的文字分镜">
+            {(issue || error) && (
+              <p className="story-error" role="alert">
+                {issue || error}
+              </p>
+            )}
+            <div className="story-shots" aria-label="分镜列表">
               {shots.map((shot, index) => (
                 <article className="story-shot" key={shot.id}>
                   <div className="story-shot-top">
@@ -333,23 +346,7 @@ export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply
                 ＋ 添加镜头
               </button>
             </div>
-            <footer>
-              <div>
-                {error && (
-                  <p className="story-error" role="alert">
-                    {error}
-                  </p>
-                )}
-                {sameNumbers(shots) && <p className="story-error">镜号不能重复。</p>}
-              </div>
-              <span>横向滚动以查看全部镜头</span>
-            </footer>
           </div>
-        )}
-        {error && !review && (
-          <p className="story-error" role="alert">
-            {error}
-          </p>
         )}
       </section>
     </div>

@@ -46,10 +46,10 @@ const promptFor = (shot: Shot): string => [shot.action, shot.people, shot.scene]
  * Cards are deliberately left unrun. Their normal prompts and reference wires remain fully editable afterwards.
  */
 export async function applyShots(store: Store, plan: StoryPlan, at: Point): Promise<string[]> {
-  if (!plan.shots.length) throw new Error('没有可放到画布的分镜')
+  if (!plan.shots.length) throw new Error('请先添加镜头')
   const available = new Set(referenceChoices(store.state.doc).map((choice) => choice.id))
-  const invalid = plan.shots.flatMap((shot) => shot.imageIds.filter((id) => !available.has(id)))
-  if (invalid.length) throw new Error('所选参考图已不存在或不是已生成的静态图片')
+  const invalid = plan.shots.findIndex((shot) => shot.imageIds.some((id) => !available.has(id)))
+  if (invalid !== -1) throw new Error(`镜头 ${plan.shots[invalid]?.number || invalid + 1} 的参考图已失效，请重新选择`)
 
   const gap = 80
   const shots = plan.shots.map((shot) => {
@@ -107,10 +107,10 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
       : cardFootprint({ x: node.position.x, y: node.position.y, ...textBox((node.params as TextParams).text) }),
   )
   const frame = frameAround(boxes, plan.title.trim() || '分镜')
-  if (!frame) throw new Error('没有可放到画布的分镜')
+  if (!frame) throw new Error('请先添加镜头')
   nodes.unshift({ key: 'frame', type: FRAME, position: frame.position, params: frame.params })
   const outcome = await send('canvas.paste', { nodes, edges })
-  if (!outcome.ok) throw new Error('分镜未能添加到画布，请重试')
+  if (!outcome.ok) throw new Error('添加到画布失败，请重试')
   const ids = (outcome.result as { ids?: string[] }).ids ?? []
   // The store can be one broadcast behind immediately after a command. The returned order is the contract here.
   return ids.filter((_, index) => nodes[index]?.type === IMAGE).slice(0, plan.shots.length)

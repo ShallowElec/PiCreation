@@ -62,8 +62,16 @@ describe('readShots', () => {
     expect(() => readShots('| Shot | 4 | | 6 |\n| --- | --- | --- | --- |\n| Action | 一 | 二 | 三 |')).toThrow('分镜表缺少镜号')
   })
 
-  it('rejects a table row that cannot line up with its header', () => {
-    expect(() => readShots('| 镜号 | 画面 | 人物 |\n| --- | --- | --- |\n| 5 | 林抬头 |')).toThrow('列数和表头不一致')
+  it.each([
+    ['| 镜号 | 画面 | 人物 |\n| --- | --- | --- |\n| 5 | 林抬头 |', '第 3 行有 2 列，应为 3 列'],
+    ['剧本\n\n| Shot | 1 |\n| --- | --- |\n| Action | 一 | 二 |', '第 5 行有 3 列，应为 2 列'],
+    ['片段\r\n镜号\t画面\t场景\r\n\r\n1\t回头', '第 4 行有 2 列，应为 3 列'],
+  ])('points at the mismatched line in the original paste %s', (text, message) => {
+    expect(() => readShots(text)).toThrow(message)
+  })
+
+  it('identifies the pasted line missing a shot number', () => {
+    expect(() => readShots('海边\n镜号\t画面\n1\t回头\n\t留白')).toThrow('第 4 行缺少镜号')
   })
 
   it('keeps explicit scene, people and speech when making a manual first pass', () => {

@@ -207,12 +207,12 @@ const importRow: AddRow = {
 const storyRow: AddRow = {
   key: 'story:fromScript',
   section: 'nodes',
-  name: '从故事开始',
-  search: '剧本 分镜',
+  name: '写剧本',
+  search: '剧本 分镜 故事',
   tile: 'frame',
   category: 'text',
   action: { do: 'story' },
-  about: { text: '贴进一场戏，整理成可修改的文字分镜' },
+  about: { text: '从剧本创建分镜' },
 }
 
 function topRows(s: AddSources): AddRow[] {

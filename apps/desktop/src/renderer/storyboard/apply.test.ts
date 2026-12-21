@@ -95,7 +95,7 @@ it('adds unrun shot cards, notes, a frame and deduplicated reference wires in on
 
 it('rejects a reference that is no longer a generated still before sending a command', async () => {
   const execute = vi.spyOn(api, 'execute')
-  await expect(applyShots(page(), plan(['gone']), { x: 0, y: 0 })).rejects.toThrow('所选参考图已不存在')
+  await expect(applyShots(page(), plan(['gone']), { x: 0, y: 0 })).rejects.toThrow('镜头 12 的参考图已失效，请重新选择')
   expect(execute).not.toHaveBeenCalled()
 })
 

@@ -107,7 +107,7 @@ export function Starters({
           }}
         >
           <icon.Frame />
-          从故事开始
+          写剧本
         </button>
       </div>
       <p className="starter-hint">或者双击任意处、把图片拖进来、粘贴进来</p>

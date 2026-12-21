@@ -9,6 +9,8 @@ export interface Shot {
   source: string
 }
 
+export const hasContent = (shot: Shot): boolean => Boolean(shot.action.trim() || shot.source.trim() || shot.sound.trim())
+
 const emptyShot = (number: string): Shot => ({
   number,
   action: '',
@@ -24,6 +26,7 @@ const normalize = (value: string): string => value.trim().replace(/\\\\\|/g, '|'
 
 const labels: Record<string, keyof Omit<Shot, 'number'>> = {
   source: 'source',
+  原文: 'source',
   来源: 'source',
   action: 'action',
   画面: 'action',
@@ -68,50 +71,52 @@ function pipeCells(line: string): string[] {
 const isDivider = (line: string): boolean => /^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+\s*\|?\s*$/.test(line)
 const keyOf = (value: string): string => value.trim().toLowerCase()
 
-function horizontalTable(lines: readonly string[]): Shot[] | undefined {
-  const start = lines.findIndex((line) => /^\s*\|/.test(line) && numberLabels.has(keyOf(pipeCells(line)[0] ?? '')))
-  if (start === -1) return undefined
-  const table = lines.slice(start).filter((line) => /^\s*\|/.test(line) && !isDivider(line))
-  const header = pipeCells(table[0] ?? '')
-  const numbers = header.slice(1)
+interface TableRow {
+  line: number
+  cells: string[]
+  markdown: boolean
+}
+
+function checkColumns(row: TableRow, expected: number): void {
+  if (row.cells.length !== expected) throw new Error(`第 ${row.line} 行有 ${row.cells.length} 列，应为 ${expected} 列`)
+}
+
+function horizontalTable(rows: readonly TableRow[]): Shot[] | undefined {
+  const start = rows.findIndex((row) => row.markdown && numberLabels.has(keyOf(row.cells[0] ?? '')))
+  const header = rows[start]
+  if (!header) return undefined
+  const numbers = header.cells.slice(1)
   if (numbers.some((number) => labels[keyOf(number)])) return undefined
-  if (!numbers.length || numbers.some((number) => !number)) throw new Error('分镜表缺少镜号。')
+  if (!numbers.length || numbers.some((number) => !number)) throw new Error('分镜表缺少镜号')
   const shots = numbers.map(emptyShot)
-  for (const [rowIndex, row] of table.slice(1).entries()) {
-    const cells = pipeCells(row)
-    const field = labels[keyOf(cells[0] ?? '')]
+  for (const row of rows.slice(start + 1)) {
+    if (!row.markdown) continue
+    const field = labels[keyOf(row.cells[0] ?? '')]
     if (!field) continue
-    if (cells.length !== header.length) throw new Error(`分镜表第 ${rowIndex + 2} 行的列数和镜号行不一致。`)
+    checkColumns(row, header.cells.length)
     shots.forEach((shot, index) => {
-      shot[field] = cells[index + 1] ?? ''
+      shot[field] = row.cells[index + 1] ?? ''
     })
   }
-  if (!shots.some((shot) => shot.action || shot.source || shot.sound)) throw new Error('分镜表缺少画面、来源或声音内容。')
   return shots
 }
 
-function verticalTable(lines: readonly string[]): Shot[] | undefined {
-  const candidates = lines
-    .map((line) => (line.includes('\t') ? line.split('\t').map(normalize) : /^\s*\|/.test(line) ? pipeCells(line) : undefined))
-    .filter((cells): cells is string[] => !!cells && cells.length > 1 && !isDivider(cells.join('|')))
-  const headerIndex = candidates.findIndex((cells) => cells.some((cell) => numberLabels.has(keyOf(cell))))
-  if (headerIndex === -1) return undefined
-  const header = candidates[headerIndex] ?? []
-  const fields = header.map((cell) => (numberLabels.has(keyOf(cell)) ? 'number' : labels[keyOf(cell)]))
-  if (!fields.includes('number')) return undefined
-  const rows = candidates.slice(headerIndex + 1).filter((cells) => cells.some(Boolean))
-  if (!rows.length) throw new Error('分镜表只有表头，没有镜头内容。')
-  const shots = rows.map((cells, index) => {
-    if (cells.length !== header.length) throw new Error(`分镜表第 ${index + 2} 行的列数和表头不一致。`)
+function verticalTable(rows: readonly TableRow[]): Shot[] | undefined {
+  const start = rows.findIndex((row) => row.cells.some((cell) => numberLabels.has(keyOf(cell))))
+  const header = rows[start]
+  if (!header) return undefined
+  const fields = header.cells.map((cell) => (numberLabels.has(keyOf(cell)) ? 'number' : labels[keyOf(cell)]))
+  const data = rows.slice(start + 1).filter((row) => row.cells.some(Boolean))
+  if (!data.length) throw new Error('分镜表只有表头，请添加镜头')
+  return data.map((row) => {
+    checkColumns(row, fields.length)
     const shot = emptyShot('')
     fields.forEach((field, index) => {
-      if (field) shot[field] = cells[index] ?? ''
+      if (field) shot[field] = row.cells[index] ?? ''
     })
+    if (!shot.number) throw new Error(`第 ${row.line} 行缺少镜号`)
     return shot
   })
-  if (shots.some((shot) => !shot.number)) throw new Error('分镜表有缺少镜号的行。')
-  if (!shots.some((shot) => shot.action || shot.source || shot.sound)) throw new Error('分镜表缺少画面、来源或声音内容。')
-  return shots
 }
 
 function manualShots(text: string): Shot[] {
@@ -148,14 +153,24 @@ function manualShots(text: string): Shot[] {
     })
     actionSinceScene = true
   }
-  if (!shots.length) throw new Error('请先输入一段剧本或分镜表。')
+  if (!shots.length) throw new Error('请输入剧本或分镜表')
   return shots
 }
 
 /** Reads an editable external-Agent table or turns source lines into a conservative first pass. */
 export function readShots(text: string): Shot[] {
-  const lines = text.replace(/\r/g, '').split('\n')
-  return horizontalTable(lines) ?? verticalTable(lines) ?? manualShots(text)
+  // Count lines before removing Markdown separators, titles and blank lines.
+  const rows: TableRow[] = []
+  for (const [index, line] of text.split(/\r\n?|\n/).entries()) {
+    const markdown = /^\s*\|/.test(line)
+    if (!markdown && !line.includes('\t')) continue
+    const cells = markdown ? pipeCells(line) : line.split('\t').map(normalize)
+    if (!isDivider(cells.join('|'))) rows.push({ line: index + 1, cells, markdown })
+  }
+  const shots = horizontalTable(rows) ?? verticalTable(rows)
+  if (!shots) return manualShots(text)
+  if (!shots.some(hasContent)) throw new Error('分镜表缺少画面、原文或声音')
+  return shots
 }
 
 /** The request can be copied into an external coding Agent without authorizing any project change. */
