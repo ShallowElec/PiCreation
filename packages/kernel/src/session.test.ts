@@ -2111,13 +2111,22 @@ describe('Session', () => {
       })
 
       it('does not add the new picture twice when the app quits during its steps and the run is picked up', async () => {
+        const editing = Promise.withResolvers<void>()
         const stalling: SessionBackends = {
           ...backends,
-          steps: { ...stepsOf(), run: (_, hooks) => new Promise((_, reject) => hooks.signal.addEventListener('abort', reject)) },
+          steps: {
+            ...stepsOf(),
+            run: (_, hooks) =>
+              new Promise((_, reject) => {
+                hooks.signal.addEventListener('abort', reject)
+                editing.resolve()
+              }),
+          },
         }
         const first = await edited([step('a')], {}, stalling)
         first.session.generate([first.id])
-        await vi.waitUntil(() => first.image()?.results.length === 2)
+        await editing.promise
+        expect(first.image()?.results).toHaveLength(2)
         await first.session.close(true)
         const { session, idle } = await open()
         session.resume()
