@@ -76,6 +76,7 @@
 }
 .shot-review header,
 .shot-review footer,
+.shot-review-row label,
 .shot-review-row {
   display: flex;
   align-items: center;
@@ -89,7 +90,7 @@
 .shot-review footer > span {
   flex-basis: 100%;
 }
-.shot-review-row > span {
+.shot-review-row label {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -97,6 +98,9 @@
 .shot-review-row {
   padding: 7px 0;
   border-top: 1px solid #292520;
+}
+.shot-review-row .link {
+  min-height: 24px;
 }
 .shot-review-row small {
   margin-left: auto;

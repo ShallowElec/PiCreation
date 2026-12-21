@@ -20,18 +20,9 @@ import { useMemo, useState } from 'react'
 import * as imageActions from '../actions/image'
 import * as commands from '../actions/commands'
 import { declared, runsFree } from '../canvas/RecipeBar'
-import type { Store } from '../store'
+import { useProjectSpent, useStore, type Store } from '../store'
 import { continuityItems } from '../storyboard/continuity'
-import {
-  failedShotNodes,
-  selectedTake,
-  selectedTakeImpact,
-  shotCandidates,
-  shotNodes,
-  shotSettings,
-  type ShotCandidate,
-  type ShotNode,
-} from './shotMedia'
+import { selectedTake, selectedTakeImpact, shotMedia, shotSettings, type ShotCandidate, type ShotNode } from './shotMedia'
 import './shotPanel.css'
 
 export interface ShotPanelProps {
@@ -164,8 +155,7 @@ function ReusePicture({
   )
 }
 
-function quote(store: Store, node: ShotNode) {
-  const { backend, doc } = store.state
+function quote({ backend, doc }: Pick<Store['state'], 'backend' | 'doc'>, node: ShotNode) {
   const recipe = node.image.recipe
   if (!recipe) return { label: '不可生成', costs: [], unknown: false, place: null }
   const at = placeOf(backend, recipe.model)
@@ -202,28 +192,34 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
   const episode = activeEpisode(film)
   const shots = shotId ? story.shots.filter((shot) => shot.id === shotId) : story.shots
   const shortShot = (shot: StoryShot) => shot.number.trim() || String(story.shots.indexOf(shot) + 1)
-  const candidates = useMemo(() => new Map(shots.map((shot) => [shot.id, shotCandidates(store, shot.id)])), [store, shots])
-  const nodes = useMemo(() => new Map(shots.map((shot) => [shot.id, shotNodes(store, shot.id)])), [store, shots])
-  const failures = shots.flatMap((shot) => failedShotNodes(store, shot.id))
+  const doc = useStore(store, (s) => s.doc)
+  const runs = useStore(store, (s) => s.runs)
+  const spent = useProjectSpent(store)
+  const backend = useStore(store, (s) => s.backend)
+  const media = useMemo(() => shotMedia(doc), [doc])
   const review = shots.flatMap((shot) => {
     const revised = shotSettings(film, shot).some((setting) => setting.stale)
     const selected = selectedTake(film, shot.id)
-    return (nodes.get(shot.id) ?? []).map((node) => {
-      const selectedHere = selected && node.image.results.some((result) => result.asset === selected.source.asset)
-      const stale = isStale(freshness(store.state.doc, node.id))
-      const busy = node.state === 'queued' || node.state === 'running'
-      return { shot, node, revised, stale, selectedHere, busy, price: quote(store, node) }
+    return (media.get(shot.id)?.nodes ?? []).map((node) => {
+      const selectedHere = selected && shownResult(node.image)?.asset === selected.source.asset
+      const stale = isStale(freshness(doc, node.id))
+      const run = runs.get(node.id)
+      const busy = run?.state === 'queued' || run?.state === 'running'
+      const failed = !!node.image.recipe?.model && run?.state === 'failed' && run.kind === 'generate'
+      return { shot, node, revised, stale, selectedHere, run, busy, failed, price: quote({ backend, doc }, node) }
     })
   })
-  const retryNodes = confirmRetry === 'all' ? failures : confirmRetry ? failedShotNodes(store, confirmRetry) : []
-  const retryPrice = batchPrice(review.filter((item) => retryNodes.includes(item.node.id)).map((item) => item.price))
-  const eligible = review.filter((item) => !item.busy && item.node.image.recipe)
+  const failures = review.filter((item) => item.failed)
+  const retryItems = failures.filter((item) => confirmRetry === 'all' || item.shot.id === confirmRetry)
+  const retryNodes = retryItems.map((item) => item.node.id)
+  const retryPrice = batchPrice(retryItems.map((item) => item.price))
+  const eligible = review.filter((item) => !item.busy && item.node.image.recipe?.model)
   const outdated = eligible.filter((item) => item.stale)
   const selectedReview = eligible.filter((item) => checked.has(item.node.id))
   const batchEstimate = batchPrice(selectedReview.map((item) => item.price))
   const shotCount = new Set(selectedReview.map((item) => item.shot.id)).size
   const selection = JSON.stringify([batchEstimate, selectedReview.map((item) => [item.node.id, item.node.image.recipe])])
-  const pastSpent = store.state.spent?.length ? store.state.spent.map(money).join(' + ') : '无记录'
+  const pastSpent = spent.length ? spent.map(money).join(' + ') : '无记录'
   const saveSelection = async (shot: StoryShot, candidate: ShotCandidate) => {
     if (readOnly || saving) return
     const savedShot = episode.shots.find((item) => item.id === shot.id) ?? { id: shot.id, references: [] }
@@ -328,14 +324,15 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
               </button>
             )}
           </header>
-          {review.map(({ shot, node, stale, selectedHere, revised, busy, price }) => {
-            const reason =
-              node.state === 'failed'
-                ? '失败'
-                : busy
-                  ? node.state === 'queued'
-                    ? '排队中'
-                    : '生成中'
+          {review.map(({ shot, node, stale, selectedHere, revised, run, busy, failed, price }) => {
+            const reason = failed
+              ? '失败'
+              : run?.state === 'queued'
+                ? run.paused
+                  ? '已暂停'
+                  : '排队中'
+                : run?.state === 'running'
+                  ? `生成中 ${Math.round(run.progress * 100)}%`
                   : !node.image.results.length
                     ? '待生成'
                     : stale
@@ -346,26 +343,39 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
                           ? '已选版本'
                           : '已完成'
             return (
-              <label key={node.id} className="shot-review-row">
-                <input
-                  aria-label={`选择 ${shortShot(shot)}`}
-                  type="checkbox"
-                  checked={checked.has(node.id)}
-                  disabled={readOnly || busy || !node.image.recipe}
-                  onChange={() =>
-                    setChecked((value) => {
-                      const next = new Set(value)
-                      if (next.has(node.id)) next.delete(node.id)
-                      else next.add(node.id)
-                      return next
-                    })
-                  }
-                />
-                <span>
-                  镜头 {shortShot(shot)} · {reason}
-                </span>
-                <small>{price.label}</small>
-              </label>
+              <div key={node.id} className="shot-review-row">
+                <label>
+                  <input
+                    aria-label={`选择 ${shortShot(shot)}`}
+                    type="checkbox"
+                    checked={checked.has(node.id)}
+                    disabled={readOnly || busy || !node.image.recipe?.model}
+                    onChange={() =>
+                      setChecked((value) => {
+                        const next = new Set(value)
+                        if (next.has(node.id)) next.delete(node.id)
+                        else next.add(node.id)
+                        return next
+                      })
+                    }
+                  />
+                  <span>
+                    镜头 {shortShot(shot)} · {reason}
+                  </span>
+                </label>
+                {node.image.recipe && !node.image.recipe.model && !readOnly ? (
+                  <button
+                    type="button"
+                    className="link"
+                    aria-label={`为镜头 ${shortShot(shot)} 选择模型`}
+                    onClick={() => onCanvas(node.id)}
+                  >
+                    选择模型
+                  </button>
+                ) : (
+                  <small>{price.label}</small>
+                )}
+              </div>
             )
           })}
           <footer>
@@ -426,18 +436,18 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
       <div className="shot-panel-list">
         {shots.map((shot) => {
           const chosen = selectedTake(film, shot.id)
-          const options = candidates.get(shot.id) ?? []
+          const options = media.get(shot.id)?.candidates ?? []
           const storyIndex = story.shots.findIndex((item) => item.id === shot.id)
           const nextShot = storyIndex + 1 < story.shots.length ? story.shots[storyIndex + 1] : undefined
           const next = nextShot
-            ? (selectedTake(film, nextShot.id) ?? shotCandidates(store, nextShot.id).find((candidate) => candidate.current))
+            ? (selectedTake(film, nextShot.id) ?? media.get(nextShot.id)?.candidates.find((candidate) => candidate.current))
             : undefined
-          const targets = nextShot ? shotNodes(store, nextShot.id).filter((item) => item.image.recipe) : []
+          const targets = nextShot ? (media.get(nextShot.id)?.nodes.filter((item) => item.image.recipe) ?? []) : []
           const continuity = nextShot ? continuityItems(shot, nextShot) : []
           const settings = shotSettings(film, shot)
           const missing = settings.filter((setting) => setting.missingPicture)
           const stale = settings.filter((setting) => setting.stale)
-          const failed = failedShotNodes(store, shot.id)
+          const failed = failures.filter((item) => item.shot.id === shot.id)
           return (
             <section key={shot.id} className="shot-card" aria-label={`镜头 ${shortShot(shot)}`}>
               <header>
@@ -495,7 +505,7 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
                 ))}
               </div>
               {nextShot &&
-                (nodes.get(shot.id) ?? []).map((source) => (
+                (media.get(shot.id)?.nodes ?? []).map((source) => (
                   <ReusePicture
                     key={`${source.id}:${shownResult(source.image)?.asset}:${nextShot.id}`}
                     store={store}

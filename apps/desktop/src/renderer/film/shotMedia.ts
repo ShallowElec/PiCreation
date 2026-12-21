@@ -17,7 +17,6 @@ export interface ShotCandidate {
 export interface ShotNode {
   id: string
   image: ImageParams
-  state: 'queued' | 'running' | 'failed' | 'completed' | 'idle'
 }
 
 const sourceOf = (result: Result, name: string): FilmSource => ({
@@ -30,36 +29,31 @@ const sourceOf = (result: Result, name: string): FilmSource => ({
   name,
 })
 
-/** Candidate media is read from real image nodes tagged by the stable storyboard shot id. */
-export function shotCandidates(store: Store, shotId: string): ShotCandidate[] {
-  return Object.entries(store.state.doc.nodes).flatMap(([node, record]) => {
+/** A progress update changes the queue, not the document or any of its candidates. */
+export function shotMedia(doc: Store['state']['doc']) {
+  const shots = new Map<string, { nodes: ShotNode[]; candidates: ShotCandidate[] }>()
+  for (const [node, record] of Object.entries(doc.nodes)) {
     const image = readImage(record)
-    if (!image || image.shotId !== shotId) return []
-    return image.results.map((result) => ({
-      id: `${node}:${result.asset}`,
-      node,
-      source: sourceOf(result, image.name),
-      cost: result.made?.cost,
-      created: result.made?.at ?? 0,
-      current: shownResult(image)?.asset === result.asset,
-    }))
-  })
-}
-
-/** Linked cards are useful before they have a result: they are the only safe batch generation targets. */
-export function shotNodes(store: Store, shotId: string): ShotNode[] {
-  return Object.entries(store.state.doc.nodes).flatMap(([id, record]) => {
-    const image = readImage(record)
-    if (!image || image.shotId !== shotId) return []
-    const run = store.state.runs.get(id)
-    const state =
-      run?.state === 'queued' || run?.state === 'running' || run?.state === 'failed'
-        ? run.state
-        : image.results.length
-          ? 'completed'
-          : 'idle'
-    return [{ id, image, state }]
-  })
+    if (!image?.shotId) continue
+    let shot = shots.get(image.shotId)
+    if (!shot) {
+      shot = { nodes: [], candidates: [] }
+      shots.set(image.shotId, shot)
+    }
+    shot.nodes.push({ id: node, image })
+    const current = shownResult(image)?.asset
+    for (const result of image.results) {
+      shot.candidates.push({
+        id: `${node}:${result.asset}`,
+        node,
+        source: sourceOf(result, image.name),
+        cost: result.made?.cost,
+        created: result.made?.at ?? 0,
+        current: current === result.asset,
+      })
+    }
+  }
+  return shots
 }
 
 export function selectedTake(film: Film, shotId: string): Take | undefined {
@@ -147,13 +141,5 @@ export function shotSettings(film: Film, shot: StoryShot): ShotSetting[] {
         missingPicture: entity.kind !== 'voice' && !revision?.references.some((source) => source.kind === 'image'),
       },
     ]
-  })
-}
-
-export function failedShotNodes(store: Store, shotId: string): string[] {
-  return Object.entries(store.state.doc.nodes).flatMap(([id, node]) => {
-    const image = readImage(node)
-    const run = store.state.runs.get(id)
-    return image?.recipe && image.shotId === shotId && run?.state === 'failed' && run.kind === 'generate' ? [id] : []
   })
 }

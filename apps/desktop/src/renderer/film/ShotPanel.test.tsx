@@ -1,8 +1,11 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { Film } from '@picreation/kernel/shared/film'
 import type { StoryDraft } from '@picreation/kernel/shared/story'
+import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { Store } from '../store'
 import { ShotPanel } from './ShotPanel'
 
 vi.hoisted(() => {
@@ -103,7 +106,6 @@ const film: Film = {
 const rawStore = {
   state: { doc: { nodes: { 'node-1': node }, edges: {} }, runs: new Map(), backend: { models: [], backends: [], runsOn: {} } },
 }
-const store = rawStore as never
 
 beforeEach(() => {
   actions.run.mockClear()
@@ -112,8 +114,9 @@ beforeEach(() => {
 
 function render(over: Partial<React.ComponentProps<typeof ShotPanel>> = {}) {
   const onChange = vi.fn().mockResolvedValue(true)
+  const live = new Store({ runs: [], spent: [] } as unknown as Session, { state: 'idle' })
+  live.set((over.store ?? rawStore).state as Store['state'])
   const props = {
-    store,
     film,
     story,
     shotId: 's1',
@@ -123,6 +126,7 @@ function render(over: Partial<React.ComponentProps<typeof ShotPanel>> = {}) {
     onCanvas: vi.fn(),
     onReferences: vi.fn(),
     ...over,
+    store: live,
   }
   return { page: mount(<ShotPanel {...props} />), props, onChange }
 }
@@ -320,15 +324,32 @@ it('confirms a replacement and names only cuts and later shots that still use th
   expect(props.onCanvas).not.toHaveBeenCalled()
 })
 
+it('keeps an open review in sync with progress and a new take without changing the selected version', () => {
+  const { page, props, onChange } = render({ shotId: undefined })
+  const live = props.store
+  act(() => live.set({ runs: new Map([[node.id, { node: node.id, kind: 'generate', state: 'running', progress: 0.42 }]]) }))
+  expect(page.text()).toContain('生成中 42%')
+  expect(page.tagged('input')).toContainEqual(expect.objectContaining({ 'aria-label': '选择 1', disabled: '' }))
+  const more = {
+    ...node,
+    params: { ...node.params, current: 2, results: [...node.params.results, { asset: asset('c'), width: 512, height: 512 }] },
+  }
+  act(() => live.set({ doc: { nodes: { [node.id]: more }, edges: {} }, runs: new Map() }))
+  expect(page.text()).toContain('3 个候选')
+  expect(page.text()).not.toContain('生成中')
+  expect(page.tagged('img')).toContainEqual(expect.objectContaining({ src: `assets/${asset('c')}` }))
+  expect(onChange).not.toHaveBeenCalled()
+})
+
 it('requires confirmation before retrying only failed shot nodes', async () => {
   const failedStore = {
     state: { ...rawStore.state, runs: new Map([['node-1', { node: 'node-1', state: 'failed', kind: 'generate', message: '显存不足' }]]) },
   } as never
-  const { page } = render({ store: failedStore, shotId: undefined })
+  const { page, props } = render({ store: failedStore, shotId: undefined })
   await page.click('重试失败')
   expect(actions.run).not.toHaveBeenCalled()
   await page.click('确认')
-  expect(actions.run).toHaveBeenCalledWith(failedStore, ['node-1'])
+  expect(actions.run).toHaveBeenCalledWith(props.store, ['node-1'])
 })
 
 it('uses the list position for an unnumbered shot without repeating its full action', () => {
@@ -338,15 +359,25 @@ it('uses the list position for an unnumbered shot without repeating its full act
   expect(page.tagged('input')).toContainEqual(expect.objectContaining({ 'aria-label': '选择 1' }))
 })
 
+it('directs an unconfigured shot to model selection and keeps it out of batch generation', async () => {
+  const blank = { ...node, params: { ...node.params, recipe: { ...recipe, model: '' }, results: [] } }
+  const local = { state: { ...rawStore.state, doc: { nodes: { [node.id]: blank }, edges: {} } } } as never
+  const { page, props } = render({ store: local, shotId: undefined })
+  expect(page.tagged('input')).toContainEqual(expect.objectContaining({ 'aria-label': '选择 1', disabled: '' }))
+  await page.click('为镜头 1 选择模型')
+  expect(props.onCanvas).toHaveBeenCalledWith(node.id)
+  expect(actions.run).not.toHaveBeenCalled()
+})
+
 it('keeps batch generation in review until an explicitly checked shot is confirmed', async () => {
-  const { page } = render({ shotId: undefined })
+  const { page, props } = render({ shotId: undefined })
   await page.type('选择 1', '')
   expect(page.text()).toContain('已选 1 镜')
   expect(actions.run).not.toHaveBeenCalled()
   await page.click('生成')
   expect(actions.run).not.toHaveBeenCalled()
   await page.click('确认')
-  expect(actions.run).toHaveBeenCalledWith(store, ['node-1'])
+  expect(actions.run).toHaveBeenCalledWith(props.store, ['node-1'])
 })
 
 it('keeps a batch retry in this story and skips unrelated cards and failed editing steps', async () => {
@@ -359,10 +390,10 @@ it('keeps a batch retry in this story and skips unrelated cards and failed editi
       runs: new Map(['node-1', 'other', 'step'].map((id) => [id, { state: 'failed', kind: id === 'step' ? 'steps' : 'generate' }])),
     },
   } as never
-  const { page } = render({ store: failedStore, shotId: undefined })
+  const { page, props } = render({ store: failedStore, shotId: undefined })
   await page.click('重试失败')
   await page.click('确认')
-  expect(actions.run).toHaveBeenCalledWith(failedStore, ['node-1'])
+  expect(actions.run).toHaveBeenCalledWith(props.store, ['node-1'])
 })
 
 it('totals the selected jobs by currency without counting a machine or an unpriced platform as free cloud generation', async () => {
@@ -411,11 +442,11 @@ it('totals the selected jobs by currency without counting a machine or an unpric
 it('selects only out-of-date recipes for regeneration and retains successful siblings', async () => {
   const stale = { ...node, id: 'old', params: { ...node.params, recipe: { ...recipe, prompt: '晴天' } } }
   const local = { state: { ...rawStore.state, doc: { nodes: { 'node-1': node, old: stale }, edges: {} } } } as never
-  const { page } = render({ store: local, shotId: undefined, film: { ...film, entities: [] } })
+  const { page, props } = render({ store: local, shotId: undefined, film: { ...film, entities: [] } })
   await page.click('选择过期')
   await page.click('生成')
   await page.click('确认')
-  expect(actions.run).toHaveBeenCalledWith(local, ['old'])
+  expect(actions.run).toHaveBeenCalledWith(props.store, ['old'])
 })
 
 it('uses a native playable video when a generated video has no poster', () => {
