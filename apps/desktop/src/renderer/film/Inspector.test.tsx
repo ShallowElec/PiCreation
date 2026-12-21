@@ -140,6 +140,31 @@ it('creates a review-marked caption from the actual voice transcript', async () 
   )
 })
 
+it('requires confirmation before replacing a voice with a project audio source', async () => {
+  const replacement = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio' as const, duration: 2, name: '新配音' }
+  const { props, page } = render({ selected: 'voice', soundSources: [replacement] })
+  await page.fire('change', '配音素材', {}, { value: replacement.asset })
+  expect(props.onEdit).not.toHaveBeenCalled()
+  expect(page.text()).toContain('更换后关联字幕需要复核')
+  await page.click('确认更换')
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'replaceSound', sound: 'voice', source: replacement })
+})
+
+it('keeps the current voice selected when a pending library replacement disappears', async () => {
+  const replacement = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio' as const, duration: 2, name: '新配音' }
+  const { props, page } = render({ selected: 'voice', soundSources: [replacement] })
+  await page.fire('change', '配音素材', {}, { value: replacement.asset })
+  page.show(<Inspector {...props} soundSources={[]} selected="voice" />)
+  expect(page.text()).not.toContain('确认更换')
+  expect(props.onEdit).not.toHaveBeenCalled()
+})
+
+it('does not offer a replacement action when a linked caption is locked', () => {
+  const replacement = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio' as const, duration: 2, name: '新配音' }
+  const { page } = render({ selected: 'voice', soundSources: [replacement], cut: { ...cut, locked: ['captions'] } })
+  expect(page.tagged('select').find((select) => select['aria-label'] === '配音素材')).toEqual(expect.objectContaining({ disabled: '' }))
+})
+
 it('uses Chinese sound track names and shows seconds beside sound and caption timing', () => {
   const ambience = { ...cut, sounds: [{ ...cut.sounds[0]!, track: 'ambience' as const }] }
   const sound = render({ cut: ambience, selected: 'voice' })

@@ -14,6 +14,7 @@ export type EditAction =
   | { type: 'replaceTake'; clip: string; source: FilmSource; ripple?: boolean }
   | { type: 'detachAudio'; clip: string; source: FilmSource; nextId: string }
   | { type: 'addSound'; sound: SoundClip }
+  | { type: 'replaceSound'; sound: string; source: FilmSource }
   | { type: 'moveSound'; sound: string; start: number; inFrame?: number }
   | { type: 'trimSound'; sound: string; start?: number; frames?: number; inFrame?: number }
   | { type: 'addCaption'; caption: Caption }
@@ -109,18 +110,18 @@ function withRippleDelete(cut: Cut, clip: string, start: number, frames: number)
   }
 }
 
-function withLinkedCaptions(cut: Cut, sound: SoundClip, next: SoundClip, reviewBounds = false): Pick<Cut, 'captions'> {
-  if (!cut.sync.includes('captions')) return { captions: cut.captions }
+function withLinkedCaptions(cut: Cut, sound: SoundClip, next: SoundClip, review = false): Pick<Cut, 'captions'> {
   const linked = cut.captions.filter((caption) => caption.soundId === sound.id)
   if (!linked.length) return { captions: cut.captions }
+  const follow = cut.sync.includes('captions')
+  if (!follow && !review) return { captions: cut.captions }
   unlocked(cut, 'captions')
-  const delta = next.start - sound.start
-  const soundEnd = endOf(next)
+  const delta = follow ? next.start - sound.start : 0
   const captions = cut.captions.map((caption) => {
     if (caption.soundId !== sound.id) return caption
     const moved = { ...caption, start: caption.start + delta }
     if (moved.start < 0) fail('同步字幕不能移到时间线外')
-    return reviewBounds && (moved.start < next.start || endOf(moved) > soundEnd) ? { ...moved, review: true } : moved
+    return review ? { ...moved, review: true } : moved
   })
   return { captions }
 }
@@ -343,6 +344,17 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     sourceWindow(cut, action.sound.source, action.sound.inFrame, action.sound.frames)
     return { ...cut, sounds: [...cut.sounds, { ...action.sound }] }
   }
+  if (action.type === 'replaceSound') {
+    const [sound, index] = item(cut.sounds, action.sound, '声音片段')
+    unlocked(cut, sound.track)
+    if (action.source.kind !== 'audio') fail('只能更换音频素材')
+    if (action.source.asset === sound.source.asset) return cut
+    const frames = sourceFrames(action.source, cut.fps)
+    if (!frames) return fail('素材没有可用时长')
+    const next = { ...sound, source: action.source, inFrame: 0, frames }
+    const captions = withLinkedCaptions(cut, sound, next, true)
+    return { ...cut, sounds: replaceAt(cut.sounds, index, next), ...captions }
+  }
   if (action.type === 'moveSound' || action.type === 'trimSound') {
     const [sound, index] = item(cut.sounds, action.sound, '声音片段')
     unlocked(cut, sound.track)
@@ -352,7 +364,8 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     nonnegative(start)
     sourceWindow(cut, sound.source, inFrame, frames)
     const next = { ...sound, start, inFrame, frames }
-    const captions = withLinkedCaptions(cut, sound, next, action.type === 'trimSound')
+    const contentChanged = inFrame !== sound.inFrame || frames !== sound.frames
+    const captions = withLinkedCaptions(cut, sound, next, contentChanged)
     return { ...cut, sounds: replaceAt(cut.sounds, index, next), ...captions }
   }
   if (action.type === 'addCaption') {

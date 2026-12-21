@@ -13,6 +13,7 @@ export interface FilmIssue {
     | 'empty-caption'
     | 'muted-sound'
     | 'transition-clamped'
+    | 'caption-review'
     | 'encoder'
   message: string
   item?: string

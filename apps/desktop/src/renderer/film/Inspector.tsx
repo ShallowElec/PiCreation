@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import type { EditAction } from '@picreation/kernel/shared/editCut'
 import type { Take } from '@picreation/kernel/shared/film'
-import type { Caption, Cut, FilmClip, SoundClip, Track } from '@picreation/kernel/shared/timeline'
+import type { Caption, Cut, FilmClip, FilmSource, SoundClip, Track } from '@picreation/kernel/shared/timeline'
 import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, sourceEnd, splitCaption, tracksLocked } from './clipProperties'
 import './inspector.css'
 
@@ -14,6 +14,8 @@ export interface InspectorProps {
   onShot?(id: string): void
   onClose(): void
   takes: Take[]
+  /** Project-owned audio choices. The current source remains selectable if it was later removed from the library. */
+  soundSources?: readonly FilmSource[]
   onDetachAudio?(clip: FilmClip): Promise<void>
 }
 
@@ -86,10 +88,22 @@ function ActionRow({ children }: { children: ReactNode }) {
   return <div className="film-inspector-actions">{children}</div>
 }
 
-export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, onClose, takes, onDetachAudio }: InspectorProps) {
+export function Inspector({
+  cut,
+  selected,
+  onChange,
+  onEdit,
+  readOnly,
+  onShot,
+  onClose,
+  takes,
+  soundSources = [],
+  onDetachAudio,
+}: InspectorProps) {
   const [error, setError] = useState('')
   const [captionCaret, setCaptionCaret] = useState<Record<string, number>>({})
   const [detaching, setDetaching] = useState(false)
+  const [replacement, setReplacement] = useState<Record<string, string>>({})
   const selectedItem = selectedTimelineItem(cut, selected)
   const locked = (...tracks: Track[]) => readOnly || tracksLocked(cut, tracks)
   const fail = (message: string) => setError(message)
@@ -352,6 +366,16 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
     const captionLinks = cut.captions.filter((caption) => caption.soundId === sound.id)
     const unavailable = locked(...soundTracks(sound))
     const transcriptTracks = [...soundTracks(sound), ...(captionLinks.length ? captionTracks : [])]
+    const audioSources = [sound.source, ...soundSources].filter(
+      (source, index, sources) =>
+        source.kind === 'audio' &&
+        (source.asset === sound.source.asset || source.duration !== undefined) &&
+        sources.findIndex((item) => item.asset === source.asset) === index,
+    )
+    const requested = replacement[sound.id]
+    const replacementSource = audioSources.find((source) => source.asset === requested) ?? sound.source
+    const replacing = replacementSource.asset !== sound.source.asset
+    const replacementUnavailable = locked(...transcriptTracks)
     const setTranscript = (transcript: string) => {
       if (transcript === (sound.transcript ?? '')) return
       if (locked(...transcriptTracks)) return fail(readOnly ? '仅查看，不能编辑' : '关联轨道已锁定')
@@ -397,6 +421,37 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
           <p className="film-inspector-name">{sound.source.name}</p>
           <p className="film-inspector-note">{soundTrackName[sound.track]}</p>
           <p className="film-inspector-timing">时间线 {range(sound.start, sound.frames, cut.fps)}</p>
+        </Section>
+        <Section title="配音素材">
+          <Field label="素材">
+            <select
+              aria-label="配音素材"
+              value={replacementSource.asset}
+              disabled={replacementUnavailable}
+              onChange={(event) => setReplacement((current) => ({ ...current, [sound.id]: event.currentTarget.value }))}
+            >
+              {audioSources.map((source) => (
+                <option value={source.asset} key={source.asset}>
+                  {source.name}
+                  {source.duration === undefined ? '' : ` · ${source.duration.toFixed(2)} 秒`}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {replacing && (
+            <>
+              {captionLinks.length > 0 && <p className="film-inspector-warning">更换后关联字幕需要复核</p>}
+              <ActionRow>
+                <button
+                  type="button"
+                  disabled={replacementUnavailable}
+                  onClick={() => applyEdit({ type: 'replaceSound', sound: sound.id, source: replacementSource }, transcriptTracks)}
+                >
+                  确认更换
+                </button>
+              </ActionRow>
+            </>
+          )}
         </Section>
         <Section title={`素材 · 帧 · ${cut.fps} fps`}>
           <NumberField

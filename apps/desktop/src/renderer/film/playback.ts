@@ -1,5 +1,5 @@
 /** Timeline-to-preview mapping: picture time never shrinks, including during a dissolve. */
-import { audible, pictureLength, type Cut, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
+import { audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
 
 export interface VisualSlice {
   clip: FilmClip
@@ -51,11 +51,11 @@ export function activeVisuals(cut: Cut, frame: number): ActiveVisual[] {
       { ...current, opacity: progress, frozen: false },
     ]
   }
-  if (current.clip.transition === 'fade') {
-    const fadeFrames = Math.min(cut.fps / 2, current.clip.frames / 2)
-    return [{ ...current, opacity: fadeFrames ? clamp((frame - current.start) / fadeFrames) : 1, frozen: false }]
-  }
-  return [{ ...current, opacity: 1, frozen: false }]
+  const fadeIn = fadeFrames(current.clip, slices[index - 1]?.clip)
+  const fadeOut = fadeFrames(slices[index + 1]?.clip, current.clip)
+  const inOpacity = fadeIn ? clamp((frame - current.start) / fadeIn) : 1
+  const outOpacity = fadeOut && frame >= current.end - fadeOut ? clamp((current.end - frame) / fadeOut) : 1
+  return [{ ...current, opacity: Math.min(inOpacity, outOpacity), frozen: false }]
 }
 
 /** Seconds inside a visual source, including its in point and clip speed. */

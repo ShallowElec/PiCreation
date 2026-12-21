@@ -2,7 +2,7 @@
 import { access, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
-import { cutSchema, audible, pictureLength, type Cut, type FilmClip, type FilmSource, type SoundClip } from '../shared/timeline'
+import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type FilmSource, type SoundClip } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../shared/filmExport'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
@@ -41,6 +41,7 @@ interface ExportInspection {
   frames: number
   width: number
   height: number
+  fps: number
   audio: boolean
   black: BlackInterval[]
   /** Decoded-output findings for review; authored black and silence never silently fail export. */
@@ -98,7 +99,7 @@ function audioEncoderFor(format: ExportFormat, encoders: readonly string[]): str
 export async function preflightCut(
   cutInput: Cut,
   resolve: ResolveFilmAsset,
-  options?: { format?: ExportFormat; encoders?: readonly string[] },
+  options?: { format?: ExportFormat; captions?: CaptionExport; encoders?: readonly string[] },
 ): Promise<FilmPreflight> {
   const cut = cutSchema.parse(cutInput)
   const errors: FilmIssue[] = []
@@ -109,7 +110,7 @@ export async function preflightCut(
   if (options?.encoders && !encoderFor(options.format ?? 'mp4', options.encoders)) {
     errors.push({ code: 'encoder', message: '本机没有可用的视频编码器' })
   }
-  for (const clip of clips) {
+  for (const [index, clip] of clips.entries()) {
     if (!clip.source) {
       errors.push({ code: 'empty-clip', message: '镜头没有媒体', item: clip.id })
       continue
@@ -122,16 +123,22 @@ export async function preflightCut(
     if (clip.source.kind !== 'image' && clip.source.duration && clipSourceFrames(clip) > Math.floor(clip.source.duration * cut.fps)) {
       errors.push({ code: 'source-range', message: '镜头超过源媒体时长', item: clip.id })
     }
-    if (clip.transition === 'dissolve' && clip.transitionFrames > clip.frames) {
-      warnings.push({ code: 'transition-clamped', message: '叠化长度超过入镜，已按入镜长度处理', item: clip.id })
+    const maximumTransition =
+      clip.transition === 'fade'
+        ? Math.min(Math.floor(clip.frames / 2), clips[index - 1] ? Math.floor(clips[index - 1]!.frames / 2) : Infinity)
+        : clip.frames
+    if (clip.transition !== 'cut' && clip.transitionFrames > maximumTransition) {
+      warnings.push({ code: 'transition-clamped', message: '转场长度超过镜头，已按可用长度处理', item: clip.id })
     }
   }
   for (const caption of cut.captions) {
     if (!caption.text.trim()) errors.push({ code: 'empty-caption', message: '字幕内容为空', item: caption.id })
     if (caption.start + caption.frames > durationFrames)
       errors.push({ code: 'caption-overflow', message: '字幕超出画面', item: caption.id })
+    if (options?.captions && options.captions !== 'none' && caption.review)
+      warnings.push({ code: 'caption-review', message: '字幕待复核', item: caption.id })
   }
-  for (const sound of cut.sounds) {
+  for (const sound of cut.sounds.filter((value) => audible(cut, value.track))) {
     if (sound.source.kind === 'image') {
       errors.push({ code: 'missing-media', message: '声音媒体没有音频', item: sound.id })
       continue
@@ -296,6 +303,14 @@ function sourceAudio(input: SourceInput, cut: Cut, offset: number): string | und
   return `[${input.index}:a]${filters.join(',')}[ca${input.index}]`
 }
 
+function captionStyle(cut: Cut): string {
+  // FFmpeg converts SRT to ASS at PlayResY 288. Pixel values here would scale twice on HD exports.
+  const height = 288
+  const size = number(((cut.captionSize ?? 4.4) * height) / 100)
+  const margin = Math.round(height * 0.08)
+  return `Fontsize=${size},MarginV=${margin},Alignment=2,Bold=1,Outline=1,Shadow=0.5`
+}
+
 function filterGraph(
   inputs: SourceInput[],
   cut: Cut,
@@ -304,7 +319,21 @@ function filterGraph(
 ): { graph: string; video: string; audio?: string } {
   const visual = inputs.filter((input) => input.clip)
   const graph = visual.map((input) => clipVideo(input, cut))
-  let label = `v${visual[0]!.index}`
+  const labels = visual.map((input, index) => {
+    const clip = input.clip!
+    const fadeIn = fadeFrames(clip, visual[index - 1]?.clip)
+    const fadeOut = fadeFrames(visual[index + 1]?.clip, clip)
+    if (!fadeIn && !fadeOut) return `v${input.index}`
+    const duration = seconds(clip.frames, cut.fps)
+    const filters = [
+      ...(fadeIn ? [`fade=t=in:st=0:d=${number(seconds(fadeIn, cut.fps))}`] : []),
+      ...(fadeOut ? [`fade=t=out:st=${number(duration - seconds(fadeOut, cut.fps))}:d=${number(seconds(fadeOut, cut.fps))}`] : []),
+    ]
+    const label = `fade${input.index}`
+    graph.push(`[v${input.index}]${filters.join(',')}[${label}]`)
+    return label
+  })
+  let label = labels[0]!
   let elapsed = seconds(visual[0]!.clip!.frames, cut.fps)
   for (let index = 1; index < visual.length; index++) {
     const input = visual[index]!
@@ -315,20 +344,15 @@ function filterGraph(
       const fade = seconds(dissolve, cut.fps)
       // Pad the outgoing final frame as a transition handle. The incoming clip begins on schedule, so total length is unchanged.
       graph.push(`[${label}]tpad=stop_mode=clone:stop_duration=${number(fade)}[hold${index}]`)
-      graph.push(`[hold${index}][v${input.index}]xfade=transition=fade:duration=${number(fade)}:offset=${number(elapsed)}[${next}]`)
+      graph.push(`[hold${index}][${labels[index]!}]xfade=transition=fade:duration=${number(fade)}:offset=${number(elapsed)}[${next}]`)
     } else {
-      const current =
-        clip.transition === 'fade'
-          ? `[v${input.index}]fade=t=in:st=0:d=${number(Math.min(0.5, seconds(clip.frames, cut.fps) / 2))}[fade${input.index}]`
-          : ''
-      if (current) graph.push(current)
-      graph.push(`[${label}][${current ? `fade${input.index}` : `v${input.index}`}]concat=n=2:v=1:a=0[${next}]`)
+      graph.push(`[${label}][${labels[index]!}]concat=n=2:v=1:a=0[${next}]`)
     }
     elapsed += seconds(clip.frames, cut.fps)
     label = next
   }
   if (captions === 'burn') {
-    graph.push(`[${label}]subtitles=filename=captions.srt[burned]`)
+    graph.push(`[${label}]subtitles=filename=captions.srt:force_style='${captionStyle(cut)}'[burned]`)
     label = 'burned'
   }
   const audio: string[] = []
@@ -414,6 +438,7 @@ async function inspect(runtime: FilmRuntime, output: string, dir: string, signal
     frames: probed.frames,
     width: probed.width,
     height: probed.height,
+    fps: probed.fps,
     audio: probed.audio,
     black,
     warnings: [
@@ -430,7 +455,11 @@ async function inspect(runtime: FilmRuntime, output: string, dir: string, signal
  */
 export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const cut = cutSchema.parse(options.cut)
-  const check = await preflightCut(cut, options.resolve, { format: options.format, encoders: options.runtime.encoders })
+  const check = await preflightCut(cut, options.resolve, {
+    format: options.format,
+    captions: options.captions,
+    encoders: options.runtime.encoders,
+  })
   if (check.errors.length) throw new Error(check.errors.map((issue) => issue.message).join('；'))
   const encoder = encoderFor(options.format, options.runtime.encoders)
   if (!encoder) throw new Error('本机没有可用的视频编码器')
@@ -506,6 +535,9 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   })
   const output = join(options.dir, `film.${options.format}`)
   const inspection = await inspect(options.runtime, output, options.dir, options.signal)
+  if (inspection.width !== cut.width || inspection.height !== cut.height) throw new Error('导出分辨率与剪辑设置不一致')
+  if (Math.abs(inspection.fps - cut.fps) > 0.001) throw new Error('导出帧率与剪辑设置不一致')
+  if (Math.abs(inspection.frames - check.durationFrames) > 1) throw new Error('导出帧数与时间线不一致')
   if (Math.abs(inspection.duration - duration) > 1 / cut.fps + 0.001) {
     inspection.warnings.push({ code: 'duration-drift', message: '导出时长与时间线不一致，请检查后再发布' })
   }

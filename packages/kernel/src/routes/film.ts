@@ -123,10 +123,10 @@ export function filmRoutes({ current, components, emit }: KernelParts, processes
       const session = current()
       savedCut(session, output)
       const resolve = resolveAsset(session)
-      const media = await preflightCut(output.cut, resolve)
+      const media = await preflightCut(output.cut, resolve, { captions: output.captions })
       if (media.errors.length) return media
       const { encoders } = await runtime()
-      return preflightCut(output.cut, resolve, { format: output.format, encoders })
+      return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, encoders })
     },
     async filmAudioSource(documentId, episodeId, cutId, clipId) {
       if (extracting) throw new KernelError('conflict', '正在分离原声')

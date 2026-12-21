@@ -146,6 +146,21 @@ it('rejects stale cut values, absent picture media and callers without the requi
   await expect(kernel.dispatch('checkFilm', [await output()], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
 })
 
+it('warns before delivering reviewed captions but not when captions are omitted', async () => {
+  cut = { ...cut, captions: [{ id: 'caption', start: 0, frames: 12, text: '潮声', review: true }] }
+  film = {
+    ...film,
+    episodes: film.episodes.map((episode) =>
+      episode.id === film.activeEpisode ? { ...episode, cuts: [cut], activeCut: cut.id } : episode,
+    ),
+  }
+  await save()
+  const omitted = await kernel.dispatch('checkFilm', [await output()], { principal: owner })
+  expect(omitted).toMatchObject({ warnings: [] })
+  const delivered = await kernel.dispatch('checkFilm', [{ ...(await output()), captions: 'burn' }], { principal: owner })
+  expect(delivered).toMatchObject({ warnings: [expect.objectContaining({ code: 'caption-review', item: 'caption' })] })
+})
+
 it('exports saved image sources, writes decoded inspection stills and keeps the record after reopening', async () => {
   const request = await output()
   const checked = await kernel.dispatch('checkFilm', [request], { principal: owner })

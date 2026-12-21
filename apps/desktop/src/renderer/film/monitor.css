@@ -10,6 +10,7 @@
 
 .film-monitor-screen {
   position: relative;
+  container-type: size;
   width: min(100cqw, calc(100cqh * var(--film-aspect)));
   aspect-ratio: var(--film-aspect);
   overflow: hidden;
@@ -90,13 +91,12 @@
 .film-monitor-captions {
   position: absolute;
   z-index: 2;
-  inset: 0 8%;
+  inset: 0 8% 8%;
   display: flex;
   align-items: end;
   justify-content: center;
-  padding-bottom: 8%;
   color: #fff;
-  font-size: clamp(16px, var(--caption-size), 42px);
+  font-size: var(--caption-size);
   font-weight: 600;
   line-height: 1.28;
   letter-spacing: 0.01em;

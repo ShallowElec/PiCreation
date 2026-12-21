@@ -540,6 +540,7 @@ export function FilmWorkspace({ store }: { store: Store }) {
               onShot={(id) => void go('board', id)}
               onClose={() => setPanel(undefined)}
               takes={episode.takes}
+              soundSources={film.materials.map((material) => material.source)}
               {...(own ? { onDetachAudio: detachAudio } : {})}
             />
           </>

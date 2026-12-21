@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { localProcesses } from '../testing'
+import { loadSharp } from '../loadSharp'
 import type { Cut, FilmSource } from '../shared/timeline'
 import { preflightCut, renderCut, renderedFrames, srtOf } from './render'
 
@@ -70,6 +71,22 @@ describe('film render', () => {
     const check = await preflightCut(value, async () => undefined, { encoders: [], format: 'mp4' })
     expect(check.errors.map((error) => error.code)).toEqual(
       expect.arrayContaining(['missing-media', 'source-range', 'audio-overflow', 'encoder']),
+    )
+  })
+
+  it('does not block an export on a muted sound and warns about unreviewed subtitle delivery', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    value.sounds[0] = { ...value.sounds[0]!, start: 30 }
+    value.captions[0] = { ...value.captions[0]!, review: true }
+    value.muted = ['dialogue']
+    const checked = await preflightCut(value, async () => '/approved/media', { captions: 'burn' })
+    expect(checked.errors).not.toContainEqual(expect.objectContaining({ code: 'audio-overflow' }))
+    expect(checked.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'muted-sound' }),
+        expect.objectContaining({ code: 'caption-review', item: 'caption' }),
+      ]),
     )
   })
 })
@@ -161,5 +178,64 @@ describe('real FFmpeg export', () => {
     expect(exported.inspection.frames).toBeLessThanOrEqual(49)
     expect(Math.abs(exported.inspection.duration - 2)).toBeLessThanOrEqual(1 / 24 + 0.001)
     await Promise.all(Object.values(exported.inspection.framesAt).map((path) => access(path)))
+  })
+
+  it('keeps a single burned-in caption in the lower safe area at HD resolution', async () => {
+    const timeline = cut(a, b, voice)
+    timeline.width = 1280
+    timeline.height = 720
+    timeline.captions[0]!.text = 'Ferry'
+    const exported = await renderCut({
+      cut: timeline,
+      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'aac'], process: processes! },
+      resolve: (asset) => paths.get(asset),
+      dir: join(directory, 'hd-caption'),
+      format: 'mp4',
+      captions: 'burn',
+    })
+    const { data, info } = await (
+      await loadSharp()
+    )(exported.inspection.framesAt.middle)
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    const lines = new Set<number>()
+    for (let i = 0; i < data.length; i += info.channels) {
+      if (Math.min(data[i]!, data[i + 1]!, data[i + 2]!) > 180) lines.add(Math.floor(i / info.channels / info.width))
+    }
+    expect(lines.size).toBeGreaterThan(5)
+    expect(Math.min(...lines)).toBeGreaterThan(580)
+    expect(Math.max(...lines)).toBeLessThan(690)
+  })
+
+  it('joins a dissolve followed by a dip to black without skipping its outgoing fade', async () => {
+    const timeline = cut(a, b, voice)
+    timeline.clips.push({ ...timeline.clips[0]!, id: 'c', transition: 'fade', transitionFrames: 6 })
+    const exported = await renderCut({
+      cut: timeline,
+      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'aac'], process: processes! },
+      resolve: (asset) => paths.get(asset),
+      dir: join(directory, 'dissolve-and-fade'),
+      format: 'mp4',
+      captions: 'none',
+    })
+    expect(exported.inspection.frames).toBe(72)
+  })
+
+  it('renders a configured first-shot dip at the requested frame rate and dimensions', async () => {
+    const timeline = cut(a, b, voice)
+    timeline.clips[0] = { ...timeline.clips[0]!, transition: 'fade', transitionFrames: 12 }
+    timeline.clips[1] = { ...timeline.clips[1]!, transition: 'cut', transitionFrames: 0 }
+    const exported = await renderCut({
+      cut: timeline,
+      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'aac'], process: processes! },
+      resolve: (asset) => paths.get(asset),
+      dir: join(directory, 'first-fade'),
+      format: 'mp4',
+      captions: 'none',
+    })
+    expect(exported.inspection).toMatchObject({ width: 64, height: 36, fps: 24, frames: 48 })
+    const pixels = await (await loadSharp())(exported.inspection.framesAt.first).raw().toBuffer()
+    expect(Math.max(...pixels.subarray(0, 3))).toBeLessThan(8)
   })
 })

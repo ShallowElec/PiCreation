@@ -66,6 +66,16 @@ it('keeps picture length while dissolving the next clip over the previous clip f
   expect(visualSourceTime(layers[0]!, 54, 24, true)).toBe(106 / 24)
 })
 
+it('uses the configured dip-to-black length at the first and later cuts', () => {
+  const timeline = cut()
+  timeline.clips[0] = { ...timeline.clips[0]!, transition: 'fade', transitionFrames: 12 }
+  timeline.clips[1] = { ...timeline.clips[1]!, transition: 'fade', transitionFrames: 12 }
+  expect(activeVisuals(timeline, 0)[0]?.opacity).toBe(0)
+  expect(activeVisuals(timeline, 6)[0]?.opacity).toBe(0.5)
+  expect(activeVisuals(timeline, 42)[0]?.opacity).toBe(0.5)
+  expect(activeVisuals(timeline, 48)[0]?.opacity).toBe(0)
+})
+
 it('mixes only audible sounds with fade gain and keeps captions in absolute timeline time', () => {
   const timeline = cut()
   expect(activeSounds(timeline, 18)).toEqual([{ sound: timeline.sounds[0], volume: 0.4 }])

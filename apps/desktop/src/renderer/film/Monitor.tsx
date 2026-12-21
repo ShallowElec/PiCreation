@@ -1,8 +1,9 @@
 /** The programme monitor renders project assets at the same cut frame model used by the editor and exporter. */
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { audible, type Cut } from '@picreation/kernel/shared/timeline'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { activeCaptions, activeSounds, activeVisuals, mediaVolume, previewLength, soundSourceTime, visualSourceTime } from './playback'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
+import { activeCaptions, activeSounds, activeVisuals, previewLength, soundSourceTime, visualSourceTime } from './playback'
+import { MonitorAudio } from './monitorAudio'
 import './monitor.css'
 
 export interface MonitorProps {
@@ -19,8 +20,8 @@ const seekMedia = (media: Media, seconds: number, tolerance: number) => {
   if (Math.abs(media.currentTime - seconds) > tolerance) {
     try {
       media.currentTime = seconds
-    } catch {
-      // A just-mounted media element will be positioned by its next metadata event.
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'InvalidStateError')) throw error
     }
   }
 }
@@ -38,11 +39,41 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
   const length = useMemo(() => previewLength(cut), [cut])
   const visualMedia = useRef(new Map<string, Media>())
   const soundMedia = useRef(new Map<string, Media>())
+  const visualRefs = useRef(new Map<string, (element: Media | null) => void>())
+  const soundRefs = useRef(new Map<string, (element: Media | null) => void>())
+  const audio = useRef(new MonitorAudio())
   const currentFrame = useRef(frame)
   const start = useRef<{ frame: number; at: number } | null>(null)
   const reportedFrame = useRef<number | null>(null)
   const running = useRef(new Set<string>())
   const [mediaErrors, setMediaErrors] = useState<Record<string, string>>({})
+
+  const stableMediaRef = useCallback(
+    (
+      id: string,
+      media: MutableRefObject<Map<string, Media>>,
+      callbacks: MutableRefObject<Map<string, (element: Media | null) => void>>,
+    ) => {
+      const cached = callbacks.current.get(id)
+      if (cached) return cached
+      const callback = (element: Media | null) => {
+        if (element) {
+          media.current.set(id, element)
+          return
+        }
+        const mounted = media.current.get(id)
+        if (!mounted) return
+        stopMedia(mounted)
+        audio.current.release(mounted)
+        running.current.delete(id)
+        media.current.delete(id)
+        callbacks.current.delete(id)
+      }
+      callbacks.current.set(id, callback)
+      return callback
+    },
+    [],
+  )
 
   const stopAll = useCallback(() => {
     for (const [id, media] of visualMedia.current) {
@@ -70,11 +101,12 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
         const layer = layers.find((value) => value.clip.id === id)
         if (!layer || layer.clip.source?.kind !== 'video') {
           stopMedia(media)
+          audio.current.silence(media)
           running.current.delete(id)
           continue
         }
         media.playbackRate = layer.clip.speed
-        media.volume = mediaVolume(layer.frozen ? 0 : layer.clip.volume)
+        audio.current.set(media, layer.frozen ? 0 : layer.clip.volume, run)
         media.muted = !dialogue || layer.frozen
         seekMedia(media, visualSourceTime(layer, at, cut.fps, layer.frozen), 1 / cut.fps)
         if (run && activeVisual.has(id) && !running.current.has(id)) {
@@ -94,10 +126,11 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
         const entry = activeSound.get(id)
         if (!entry) {
           stopMedia(media)
+          audio.current.silence(media)
           running.current.delete(id)
           continue
         }
-        media.volume = mediaVolume(entry.volume)
+        audio.current.set(media, entry.volume, run)
         media.muted = false
         seekMedia(media, soundSourceTime(entry.sound, at, cut.fps), 1 / cut.fps)
         if (run && !running.current.has(id)) {
@@ -114,6 +147,8 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
     },
     [cut, onPause],
   )
+
+  useEffect(() => () => audio.current.close(), [])
 
   useEffect(() => {
     currentFrame.current = frame
@@ -191,14 +226,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
               return (
                 <video
                   key={layer.clip.id}
-                  ref={(element) => {
-                    if (element) visualMedia.current.set(layer.clip.id, element)
-                    else {
-                      const media = visualMedia.current.get(layer.clip.id)
-                      if (media) stopMedia(media)
-                      visualMedia.current.delete(layer.clip.id)
-                    }
-                  }}
+                  ref={stableMediaRef(layer.clip.id, visualMedia, visualRefs)}
                   className="film-monitor-picture"
                   src={assetUrl(source.asset)}
                   muted={!audible(cut, 'dialogue') || layer.frozen}
@@ -223,14 +251,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
         {sounds.map(({ sound }) => (
           <audio
             key={sound.id}
-            ref={(element) => {
-              if (element) soundMedia.current.set(sound.id, element)
-              else {
-                const media = soundMedia.current.get(sound.id)
-                if (media) stopMedia(media)
-                soundMedia.current.delete(sound.id)
-              }
-            }}
+            ref={stableMediaRef(sound.id, soundMedia, soundRefs)}
             src={assetUrl(sound.source.asset)}
             preload="auto"
             onError={(event) => showMediaError(sound.id, sound.source.name, event.currentTarget.error?.message)}

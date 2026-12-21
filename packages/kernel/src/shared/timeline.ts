@@ -110,6 +110,13 @@ export function pictureLength(cut: Cut): number {
   return cut.clips.reduce((end, clip) => end + (clip.excluded ? 0 : clip.frames), 0)
 }
 
+/** A dip-to-black transition cannot consume more than half of either adjacent picture. */
+export function fadeFrames(clip: FilmClip | undefined, previous?: FilmClip): number {
+  if (!clip) return 0
+  if (clip.transition !== 'fade') return 0
+  return Math.min(clip.transitionFrames, Math.floor(clip.frames / 2), previous ? Math.floor(previous.frames / 2) : Infinity)
+}
+
 export function audible(cut: Cut, track: Track): boolean {
   return !cut.muted.includes(track) && (!cut.solo.length || cut.solo.includes(track))
 }

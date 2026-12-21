@@ -88,3 +88,22 @@ it('surfaces an HTML media error without replacing the selected clip', async () 
   await page.fire('error', 'film-monitor-picture', {}, { error: { message: '媒体不存在' } })
   expect(page.text()).toContain('海面：媒体不存在')
 })
+
+it('keeps Web Audio routes mounted across a monitor render', () => {
+  const source = { connect: vi.fn(), disconnect: vi.fn() }
+  const gain = { connect: vi.fn(), disconnect: vi.fn(), gain: { value: 0 } }
+  class Context {
+    state = 'running' as AudioContextState
+    destination = {} as AudioDestinationNode
+    createMediaElementSource = vi.fn(() => source as unknown as MediaElementAudioSourceNode)
+    createGain = vi.fn(() => gain as unknown as GainNode)
+    resume = vi.fn().mockResolvedValue(undefined)
+    close = vi.fn().mockResolvedValue(undefined)
+  }
+  vi.stubGlobal('AudioContext', Context)
+  const props = { cut: cut(), frame: 12, playing: true, onSeek: vi.fn(), onPause: vi.fn() }
+  const page = mount(<Monitor {...props} />)
+  page.show(<Monitor {...props} />)
+  expect(source.disconnect).not.toHaveBeenCalled()
+  expect(gain.disconnect).not.toHaveBeenCalled()
+})

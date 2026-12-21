@@ -230,6 +230,15 @@ describe('editCut', () => {
     expect(unsynchronised.captions[0]?.start).toBe(60)
   })
 
+  it('marks linked captions only when a sound edit changes its content or trim', () => {
+    const moved = editCut(cut(), { type: 'moveSound', sound: 'voice', start: 30 })
+    expect(moved.captions[0]).toMatchObject({ start: 30 })
+    expect(moved.captions[0]?.review).toBeUndefined()
+
+    const sourceChanged = editCut(cut(), { type: 'moveSound', sound: 'voice', start: 55, inFrame: 3 })
+    expect(sourceChanged.captions[0]).toMatchObject({ start: 55, review: true })
+  })
+
   it('marks linked captions for review when a sound trim no longer covers them', () => {
     const initial = {
       ...cut(),
@@ -240,6 +249,33 @@ describe('editCut', () => {
     }
     const next = editCut(initial, { type: 'trimSound', sound: 'voice', frames: 12 })
     expect(next.captions).toEqual([{ ...initial.captions[0]!, review: true }, initial.captions[1]])
+  })
+
+  it('replaces a sound with its real source length while preserving linked subtitle text for review', () => {
+    const initial = { ...cut(), sync: ['dialogue' as const] }
+    const replacement: FilmSource = { asset: 'r'.repeat(64) + '.wav', kind: 'audio', duration: 6, name: '新配音' }
+    const next = editCut(initial, { type: 'replaceSound', sound: 'voice', source: replacement })
+    expect(next.sounds[0]).toMatchObject({
+      id: 'voice',
+      source: replacement,
+      track: 'dialogue',
+      start: 55,
+      inFrame: 0,
+      frames: 60,
+      volume: 1,
+    })
+    expect(next.captions[0]).toEqual({ ...initial.captions[0]!, review: true })
+    expect(cutProblems(next)).toContainEqual({ kind: 'audio-overflow', id: 'voice', end: 115, pictureEnd: 100 })
+  })
+
+  it('refuses a replacement that would alter locked linked captions or lacks a usable audio duration', () => {
+    const replacement: FilmSource = { asset: 'r'.repeat(64) + '.wav', kind: 'audio', duration: 6, name: '新配音' }
+    expect(() =>
+      editCut({ ...cut(), locked: ['captions' as const] }, { type: 'replaceSound', sound: 'voice', source: replacement }),
+    ).toThrow('轨道已锁定')
+    expect(() => editCut(cut(), { type: 'replaceSound', sound: 'voice', source: { ...replacement, duration: undefined } })).toThrow(
+      '素材没有可用时长',
+    )
   })
 
   it('refuses a synchronised sound edit when its linked captions are locked', () => {
