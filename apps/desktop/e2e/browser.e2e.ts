@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { devices, expect, type Locator, type Page } from '@playwright/test'
 import sharp from 'sharp'
-import { makePicture, newHome, node, personToken, startKernel, test, TWO_RUNS, unfoldPlaces } from './app'
+import { makePicture, newHome, node, openCurrentProject, personToken, startKernel, test, TWO_RUNS, unfoldPlaces } from './app'
 
 /** The smallest PNG there is: one transparent pixel, in base64. */
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='
@@ -42,6 +42,7 @@ async function open(page: Page, { overNetwork = false } = {}): Promise<{ home: s
   const address = new URL(url)
   if (overNetwork) address.hostname = NETWORK_NAME
   await page.goto(address.href)
+  await openCurrentProject(page)
   return {
     home,
     origin: address.origin,
@@ -139,6 +140,7 @@ test('in a browser, a chosen background image previews, persists after reload, a
     await expect(backdrop).toHaveCSS('filter', 'brightness(0.72)')
 
     await page.reload()
+    await openCurrentProject(page)
     const reloaded = await openBackground()
     await expect(reloaded.getByRole('radio', { name: '图片', exact: true })).toHaveAttribute('aria-checked', 'true')
     await expect(reloaded.locator('.backdrop-preview.backdrop-image')).toBeVisible()

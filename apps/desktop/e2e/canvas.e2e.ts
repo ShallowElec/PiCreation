@@ -8,6 +8,7 @@ import {
   draftAt,
   hoverWire,
   launch,
+  openCurrentProject,
   makePicture,
   media,
   newHome,
@@ -340,6 +341,7 @@ test('at three ways a row the ways to start on this machine show whole names and
     })
     await app.context().route('**/rpc/starterSize', (route) => route.fulfill({ json: { bytes: 5.3e9 } }))
     await window.reload()
+    await openCurrentProject(window)
     const local = map.locator('.first-run-path', { has: window.getByRole('button', { name: '换一个方案' }) })
     await local.getByRole('button', { name: '换一个方案' }).click()
     const rows = local.getByRole('radiogroup', { name: '方案' }).getByRole('radio')

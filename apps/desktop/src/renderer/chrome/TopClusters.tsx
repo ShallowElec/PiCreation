@@ -44,9 +44,11 @@ export function FocusBack({ to = '画布', onClick }: { to?: string; onClick(): 
 export function ProjectCluster({
   store,
   back,
+  onHome,
 }: {
   store: Store
   back: { label: string; onClick(e: MouseEvent<HTMLButtonElement>): void } | null
+  onHome?: (() => void) | null
 }) {
   const project = useStore(store, (s) => s.project)
   // Renaming, exporting and cleaning a project are its owner's, as in the library; on a server, renaming one another
@@ -68,10 +70,22 @@ export function ProjectCluster({
   }
   return (
     <div className="project-cluster cluster">
-      {back && (
-        <icon.IconButton small label={back.label} onClick={back.onClick}>
-          <icon.Back />
-        </icon.IconButton>
+      {!library && onHome ? (
+        <>
+          <button type="button" className="project-home" onClick={onHome}>
+            <icon.Back />
+            项目
+          </button>
+          <span className="project-sep" aria-hidden="true">
+            /
+          </span>
+        </>
+      ) : (
+        back && (
+          <icon.IconButton small label={back.label} onClick={back.onClick}>
+            <icon.Back />
+          </icon.IconButton>
+        )
       )}
       {library && <h2 className="library-title">所有项目</h2>}
       {renaming ? (
@@ -103,6 +117,11 @@ export function ProjectCluster({
         <button className="icon-button small" aria-label="项目菜单" data-tip="项目菜单" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <icon.ChevronDown />
         </button>
+      )}
+      {!library && onHome && back && (
+        <icon.IconButton small label={back.label} onClick={back.onClick}>
+          <icon.Grid />
+        </icon.IconButton>
       )}
       {menu && (
         <Flyout close={close}>

@@ -2,6 +2,7 @@ import '@picreation/starry/tokens.css'
 import './shell.css'
 import './canvas2d.css'
 import './ui/ui.css'
+import './home/home.css'
 import { chineseIssues } from '@picreation/plugin-api/issues'
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -14,6 +15,7 @@ import { reconnect } from './bridge'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './chrome/ConnectionNotice'
 import { Corners } from './chrome/Corners'
 import { FileBrowser } from './chrome/FileBrowser'
+import { ProjectsHome } from './home/ProjectsHome'
 import { motionOff, setMotion } from './motion'
 import { Stage } from './places/Stage'
 import { keepPluginModules } from './plugins/load'
@@ -31,13 +33,12 @@ function App({ store }: { store: Store }) {
   const closed = useStore(store, (s) => s.closed)
   const signedOut = useStore(store, (s) => s.signedOut)
   const root = useStore(store, (s) => s.principal.root)
+  const home = useStore(store, (s) => s.home)
   if (signedOut) return <SignedOut server={server} why={signedOut} />
   if (closed !== null) return <ProjectClosed reason={closed} />
   return (
     <OnServer value={server}>
-      <Stage store={store}>
-        <Canvas store={store} view={view} navigation={navigation} />
-      </Stage>
+      <Stage store={store}>{home ? <ProjectsHome store={store} /> : <Canvas store={store} view={view} navigation={navigation} />}</Stage>
       <Corners store={store} view={view} navigation={navigation} />
       <FileBrowser root={root} />
       <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />
@@ -51,13 +52,14 @@ chineseIssues()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('index.html has no #root element')
-const store = await connect().catch((error: unknown) => {
+const imported = importedReport()
+const store = await connect({ imported: imported !== null }).catch((error: unknown) => {
   // Nothing to show without the kernel; the page says why instead of staying blank.
   createRoot(root).render(<StartFailed reason={error instanceof Error ? error.message : String(error)} />)
   throw error
 })
 // The sample board opens to be looked at: what its pictures lack waits until one of them is run.
-store.set({ quietSample: importedReport()?.sample === true })
+store.set({ quietSample: imported?.sample === true })
 // The page's own lines go to the log only from a page that may write it, which its store tells.
 logFrom(store)
 let updating = ''

@@ -1,7 +1,28 @@
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { launch, makePicture, media, newHome, node, test } from './app'
+import { launch, launchAtStart, makePicture, media, newHome, node, openCurrentProject, test } from './app'
+
+test('a returning owner chooses a project before seeing the canvas and can return to the list', async () => {
+  const app = await launchAtStart()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await expect(home).toBeVisible()
+    await expect(page.locator('.canvas')).toHaveCount(0)
+    await openCurrentProject(page)
+    await expect(home).toHaveCount(0)
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '新建项目', exact: true }).click()
+    await expect(page.locator('.project-name')).toHaveText('未命名项目 2')
+    await page.reload()
+    await expect(home.getByRole('button', { name: '打开「未命名项目 2」' })).toHaveAttribute('aria-current', 'true')
+    await home.getByRole('button', { name: '打开「未命名项目」' }).click()
+    await expect(page.locator('.project-name')).toHaveText('未命名项目')
+  } finally {
+    await app.close()
+  }
+})
 
 /** The island of the project named `name`, exactly. */
 const island = (window: Page, name: string) =>

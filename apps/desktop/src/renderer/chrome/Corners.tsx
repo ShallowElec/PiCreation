@@ -104,7 +104,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const quiet = useStore(store, quietSample)
   const runs = useStore(store, (s) => s.runs)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
+  const home = useStore(store, (s) => s.home)
   const library = useStore(store, (s) => s.library)
+  const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const history = useStore(store, (s) => s.history)
   const open = useView(view, (v) => v.open !== null)
   const doc = useStore(store, (s) => s.doc)
@@ -154,10 +156,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   // A panel or the agent's line is about the canvas, which a place slides out of view and the library flies away from:
   // the line there would go on changing a project no longer in sight.
   useEffect(() => {
-    if (!away && !library) return
+    if (!away && !library && !home) return
     setPanel(null)
     setAgentOpen(false)
-  }, [away, library, setAgentOpen])
+  }, [away, library, home, setAgentOpen])
   // The row is a way out of the canvas, taken once a place is left or a picture is edited or looked into; left unfolded,
   // it would wait over the canvas for a choice already made.
   const editing = edited !== null
@@ -380,6 +382,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const hasMore = more.length > 0 || tidies
   const lib = homes('project')[0]
   const back = lib?.onClick ? { label: lib.label, onClick: lib.onClick } : null
+  const goHome =
+    mayOwn && !library
+      ? () => {
+          setPanel(null)
+          store.set({ home: true, library: false })
+        }
+      : null
 
   const rowButton = (item: RowItem, i: number, shown = unfolded) => (
     <button
@@ -445,7 +454,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       open={agentOpen}
       close={closeAgent}
       field={agentField}
-      covered={carded || panel !== null || away || library}
+      covered={carded || panel !== null || away || library || home}
     />
   )
   // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
@@ -488,36 +497,38 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   return (
     <>
-      <div ref={setCorner} className="corner">
-        <button
-          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active > paused || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
-          aria-expanded={unfolded}
-          aria-label={starTip}
-          data-tip={unfolded ? undefined : starTip}
-          // In a place too it unfolds the row, so another place is one click away; Escape and the place's head go back.
-          onClick={() => {
-            setUnfolded(!unfolded)
-            setPanel(null)
-            setAgentOpen(false)
-          }}
-        >
-          <icon.Star size={22} />
-        </button>
-        {/* They are the top right's, and the star's while a place hides the canvas's clusters. */}
-        {away && <BillingPills store={store} />}
-        {away && <ServerStatus store={store} />}
-        <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
-          {homes('places').map((item, i) => rowButton(item, i))}
+      {(!home || away) && (
+        <div ref={setCorner} className="corner">
+          <button
+            className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active > paused || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
+            aria-expanded={unfolded}
+            aria-label={starTip}
+            data-tip={unfolded ? undefined : starTip}
+            // In a place too it unfolds the row, so another place is one click away; Escape and the place's head go back.
+            onClick={() => {
+              setUnfolded(!unfolded)
+              setPanel(null)
+              setAgentOpen(false)
+            }}
+          >
+            <icon.Star size={22} />
+          </button>
+          {/* They are the top right's, and the star's while a place hides the canvas's clusters. */}
+          {away && <BillingPills store={store} />}
+          {away && <ServerStatus store={store} />}
+          <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
+            {homes('places').map((item, i) => rowButton(item, i))}
+          </div>
+          {/*
+            It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
+            about the canvas, so a picture looked into, edited, compared or reviewed hides it until the canvas is back.
+          */}
+          {!carded && !panel && !away && !library && !home && !open && !edited && !covered && !quiet && imported && (
+            <ImportNotice store={store} view={view} report={imported} close={closeImported} />
+          )}
         </div>
-        {/*
-          It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
-          about the canvas, so a picture looked into, edited, compared or reviewed hides it until the canvas is back.
-        */}
-        {!carded && !panel && !away && !library && !open && !edited && !covered && !quiet && imported && (
-          <ImportNotice store={store} view={view} report={imported} close={closeImported} />
-        )}
-      </div>
-      {!away && (
+      )}
+      {!away && !home && (
         <>
           {!covered && (
             <nav className="rail cluster" aria-label="工具">
@@ -540,12 +551,12 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           {covered ? null : open ? (
             <FocusBack onClick={() => view.closeDepth()} />
           ) : (
-            !edited && <ProjectCluster store={store} back={back} />
+            !edited && <ProjectCluster store={store} back={back} onHome={goHome} />
           )}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
         </>
       )}
-      <div className="agent-dock">{prompt}</div>
+      {!home && <div className="agent-dock">{prompt}</div>}
       <DeliveryHost store={store} />
       {/* Outside the corner, which would draw it under the cards; a failure leaves its mark beside the star instead. */}
       <Mount id="canvas.screen.corner" store={store} tray={corner}>

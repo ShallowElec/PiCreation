@@ -2,8 +2,11 @@ import { expect, it, vi } from 'vitest'
 import type { Actor } from '@picreation/core'
 import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
-import { start } from './bridge'
-import { onPluginEvent, Store } from './store'
+import { client, start } from './bridge'
+import { connect, onPluginEvent, Store } from './store'
+import { toast } from './toast'
+
+vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -82,4 +85,85 @@ it("outlines on a server the pictures the person's own agent writes, not another
   write(2, 'agent:bob', "by bob's agent")
   write(3, 'agent:builtin', 'by no one')
   expect([...store.state.agentTouched]).toEqual(['by her agent'])
+})
+
+it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
+  const sessionStorageMap = new Map<string, string>()
+  const localStorageMap = new Map<string, string>()
+  const reload = vi.fn()
+  vi.stubGlobal('window', { addEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1', pathname: '/', reload })
+  vi.stubGlobal('sessionStorage', {
+    getItem: (k: string) => sessionStorageMap.get(k) ?? null,
+    setItem: (k: string, v: string) => void sessionStorageMap.set(k, v),
+    removeItem: (k: string) => void sessionStorageMap.delete(k),
+  })
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => localStorageMap.get(k) ?? null,
+    setItem: (k: string, v: string) => void localStorageMap.set(k, v),
+  })
+  const session = {
+    project: { name: '未命名项目', dir: '/projects/a' },
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    history: {},
+    backend: { models: [], backends: [], runsOn: {} },
+    runs: [],
+    llmSpent: [],
+    spent: [],
+    settings: {},
+    preferences: { keys: {}, remoteMachines: false, budget: null },
+    app: { version: '0.0.0' },
+    plugins: { plugins: [] },
+    contributions: { entries: [] },
+    components: [],
+    envs: [],
+    gpu: {},
+    models: { models: [], folders: [] },
+    downloads: { downloads: [] },
+    asks: [],
+    unseenLogs: 0,
+    principal: { name: '本机', kind: 'person', scopes: ['view', 'edit', 'run', 'own'] },
+    saved: { state: 'saved' },
+  }
+  vi.stubGlobal('fetch', (url: string) => {
+    if (url === 'hello') return Promise.resolve(Response.json({ app: 'PiCreation', version: '0.0.0', protocol: PROTOCOL }))
+    if (url === 'rpc/session') return Promise.resolve(Response.json(session))
+    return Promise.resolve(Response.json({ providers: [], running: [], receipts: [] }))
+  })
+  vi.stubGlobal('EventSource', FakeSource)
+  vi.mocked(toast).mockClear()
+
+  const lastSource = (): FakeSource | undefined => FakeSource.last
+  const openOnce = async () => {
+    FakeSource.last = undefined
+    const pending = connect()
+    await vi.waitFor(() => expect(lastSource()).toBeDefined())
+    lastSource()?.fire('open')
+    return pending
+  }
+
+  const fresh = await openOnce()
+  expect(fresh.state.home).toBe(true)
+  expect(toast).not.toHaveBeenCalled()
+
+  // Same-tab project switch writes an empty SWITCHED_BY mark and enters canvas silently on reload.
+  reload.mockClear()
+  lastSource()?.fire('project', { by: '本机', client })
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+  expect(sessionStorageMap.get('picreation.switchedBy')).toBe('')
+  const selfSwitched = await openOnce()
+  expect(selfSwitched.state.home).toBe(false)
+  expect(sessionStorageMap.has('picreation.switchedBy')).toBe(false)
+  expect(toast).not.toHaveBeenCalled()
+
+  // Another tab's project switch writes their name, enters canvas and shows the toast once.
+  reload.mockClear()
+  lastSource()?.fire('project', { by: '小林', client: 'other-tab' })
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+  expect(sessionStorageMap.get('picreation.switchedBy')).toBe('小林')
+  const otherSwitched = await openOnce()
+  expect(otherSwitched.state.home).toBe(false)
+  expect(sessionStorageMap.has('picreation.switchedBy')).toBe(false)
+  expect(toast).toHaveBeenCalledWith('小林 打开了另一个项目')
 })

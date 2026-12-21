@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
-import { cameraOf, launch, makePicture, node, stillCamera, test, unfoldPlaces } from './app'
+import { cameraOf, launch, makePicture, node, openCurrentProject, stillCamera, test, unfoldPlaces } from './app'
 
 /**
  * Each place beside the canvas, by its icon in the ✦ row, with its sections in the order its side list shows them, or
@@ -128,6 +128,7 @@ test('a setting found by search is changed in its row, and keeps its value and i
     await expect(row.getByText('已修改')).toBeVisible()
 
     await window.reload()
+    await openCurrentProject(window)
     await open()
     await place.locator('.place-nav-group').getByRole('button', { name: '画布与输入', exact: true }).click()
     await expect(row.getByRole('radio', { name: '平移画布' })).toHaveAttribute('aria-checked', 'true')

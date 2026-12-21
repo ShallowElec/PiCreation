@@ -174,3 +174,11 @@ it('names each person there once, with the devices their pages are on and how ma
   ]
   expect(presenceLabel(people)).toBe('在线 2 人：阿明（笔记本、手机，选中了 2 张图）、小红')
 })
+
+it('shows a visible 项目 return button on the canvas when onHome is provided', async () => {
+  const onHome = vi.fn()
+  const shown = mount(<ProjectCluster store={page()} back={null} onHome={onHome} />)
+  expect(shown.said()).toContain('项目')
+  await shown.click('项目')
+  expect(onHome).toHaveBeenCalledOnce()
+})

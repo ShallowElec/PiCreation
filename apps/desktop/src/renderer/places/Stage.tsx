@@ -170,6 +170,7 @@ export function Stage({ store, children }: { store: Store; children: ReactNode }
 
 function PlacePage({ store, where, place, inert }: { store: Store; where: Where; place: Away; inert: boolean }) {
   const sections = useSections(store)
+  const home = useStore(store, (s) => s.home)
   const { list, current } = sectionsAt(where, sections)
   const root = useRef<HTMLElement>(null)
   const [tools, setTools] = useState<HTMLElement | null>(null)
@@ -304,8 +305,8 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                     <Back /> 返回 <kbd>Esc</kbd>
                   </button>
                 ) : (
-                  <button className="place-back" aria-label="回到画布" onClick={() => store.set({ place: CANVAS })}>
-                    <kbd>Esc</kbd> 回到画布
+                  <button className="place-back" aria-label={home ? '回到项目' : '回到画布'} onClick={() => store.set({ place: CANVAS })}>
+                    <kbd>Esc</kbd> {home ? '回到项目' : '回到画布'}
                   </button>
                 )}
               </header>

@@ -149,9 +149,22 @@ export async function start(home = newHome(), env: Record<string, string> = {}) 
 }
 
 /** `start`, recording a trace that the test keeps if it fails. */
-export async function launch(home = newHome(), env: Record<string, string> = {}) {
+export async function launchAtStart(home = newHome(), env: Record<string, string> = {}) {
   const app = await start(home, env)
   await record(app)
+  return app
+}
+
+/** Enter through the project list just as a returning owner does. */
+export async function openCurrentProject(page: Page): Promise<void> {
+  await page.getByRole('main', { name: '项目', exact: true }).locator('button[aria-current="true"]').click()
+  await page.locator('.canvas').waitFor()
+}
+
+/** Most tests start on the current canvas. Project-list tests exercise startup directly. */
+export async function launch(home = newHome(), env: Record<string, string> = {}) {
+  const app = await launchAtStart(home, env)
+  await openCurrentProject(await app.firstWindow())
   return app
 }
 

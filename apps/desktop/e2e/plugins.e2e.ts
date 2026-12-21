@@ -4,16 +4,17 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ZipWriter } from '@picreation/kernel/zip'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { catalogIn, launch as launchApp, makePicture, newHome, node, test, unfoldPlaces } from './app'
+import { catalogIn, launch as launchApp, launchAtStart, makePicture, newHome, node, openCurrentProject, test, unfoldPlaces } from './app'
 const fixtures = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))
 
 /** Launches the app with extra plugin folders, in `home` or a new one, and collects what the main process logs. */
 async function launch(pluginDir: string, home?: string) {
-  const app = await launchApp(home, { PICREATION_PLUGIN_DIRS: pluginDir })
+  const app = await launchAtStart(home, { PICREATION_PLUGIN_DIRS: pluginDir })
   const lines: string[] = []
   const collect = (chunk: Buffer) => lines.push(...chunk.toString().split('\n'))
   app.process().stdout?.on('data', collect)
   app.process().stderr?.on('data', collect)
+  await openCurrentProject(await app.firstWindow())
   return { app, lines }
 }
 

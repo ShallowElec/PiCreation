@@ -602,3 +602,12 @@ it.each([
   void claimed?.show(null)
   expect(text.includes('登录 OpenAI')).toBe(shown)
 })
+
+it('returns to the Projects Home page from the visible 项目 button and hides canvas clusters while home is open', async () => {
+  let store: Store | undefined
+  const page = rail('canvas', {}, (s) => (store = s))
+  expect(page.said()).toContain('项目')
+  await page.click('项目')
+  expect(store?.state.home).toBe(true)
+  expect(page.said().some((name) => name.startsWith('添加'))).toBe(false)
+})

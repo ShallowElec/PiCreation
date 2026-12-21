@@ -35,6 +35,7 @@ import type { UpdateState } from '../shared/shell'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
 import { api, client, onConnection, start } from './bridge'
 import { followGateway } from './gateway'
+import { shouldStartOnHome } from './home/home'
 import { CANVAS, type Away, type Where } from './places/places'
 import type { DraggedModel } from './canvas/incoming'
 import { shell } from './shell'
@@ -135,6 +136,8 @@ export interface State {
   search: string
   /** The search to open, or to type into again, from elsewhere on the page, as ⌘F does; false once done. */
   openSearch: boolean
+  /** The independent Projects Home page is shown in place of the canvas. */
+  home: boolean
   /** The user asked for the library, the sky of every project above the open one; the canvas flies there and back. */
   library: boolean
   /** Where the window is: the canvas, or a place beside it at one of its sections (places/places.ts). */
@@ -385,6 +388,7 @@ export class Store {
       firstRun: false,
       search: '',
       openSearch: false,
+      home: false,
       library: false,
       place: CANVAS,
       lastSection: {},
@@ -594,7 +598,7 @@ export const isReloading = () => reloading
  * the session already contains are skipped by revision. When the connection comes back after a loss, the session is
  * taken again; when another project opens, the page loads anew.
  */
-export async function connect(): Promise<Store> {
+export async function connect(options: { imported?: boolean } = {}): Promise<Store> {
   const early: Update[] = []
   /** What the kept channels pushed before the store existed, merged, to apply once it does. */
   let earlySlices: Partial<State> = {}
@@ -616,8 +620,8 @@ export async function connect(): Promise<Store> {
     'project',
     ({ by, client: from }) =>
       void opening.then(() => {
-        // Someone else's switch is told after the reload; the page that switched knows.
-        if (from !== client) sessionStorage.setItem(SWITCHED_BY, by)
+        // Someone else's switch is told after the reload; an empty mark still tells the next load it switched projects.
+        sessionStorage.setItem(SWITCHED_BY, from !== client ? by : '')
         reloading = true
         location.reload()
       }),
@@ -635,7 +639,7 @@ export async function connect(): Promise<Store> {
   const switchedBy = sessionStorage.getItem(SWITCHED_BY)
   if (switchedBy !== null) {
     sessionStorage.removeItem(SWITCHED_BY)
-    toast(`${switchedBy} 打开了另一个项目`)
+    if (switchedBy) toast(`${switchedBy} 打开了另一个项目`)
   }
   const ready = new Store(session, updates)
   keepFolds(ready, localStorage)
@@ -643,6 +647,14 @@ export async function connect(): Promise<Store> {
   for (const update of early) ready.update(update)
   ready.set(earlySlices)
   if (earlyUpdates) ready.set({ updates: earlyUpdates })
+  if (
+    shouldStartOnHome(ready.state, {
+      pathname: location.pathname ?? '',
+      imported: options.imported === true,
+      switched: switchedBy !== null,
+    })
+  )
+    ready.set({ home: true })
   // Files come and go in other tools' folders while the app is in the background; coming back is when to look.
   // The library's folders are its machine's owner's to scan.
   if (holds(ready.state, 'admin'))
