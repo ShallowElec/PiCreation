@@ -1537,6 +1537,23 @@ test('an object’s clicks are marked on the picture: + for each that adds, − 
   }
 })
 
+test('a single click paints a round mask without dragging and an Alt-click erases it', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const { click, shade } = await objectMode(window)
+    await window.locator('.step-panel').getByRole('button', { name: '画笔' }).click()
+    await click(0.5, 0.5)
+    await expect.poll(() => shade(0.5, 0.5)).toBe(255)
+    expect(await shade(0.52, 0.5)).toBe(255)
+    expect(await shade(0.54, 0.5)).toBe(0)
+    await click(0.5, 0.5, true)
+    await expect.poll(() => shade(0.5, 0.5)).toBe(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('the brush’s outline follows the pointer at the size it paints, and turns to the eraser’s while Alt is held', async () => {
   const app = await launch()
   try {

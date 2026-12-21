@@ -278,13 +278,22 @@ export function MaskTool({
     const ctx = context()
     if (!ctx) return
     const p = at(e)
-    ctx.strokeStyle = subtracting(e.altKey) ? '#000' : '#fff'
-    ctx.lineWidth = size * width
-    ctx.lineCap = 'round'
+    const colour = subtracting(e.altKey) ? '#000' : '#fff'
+    const diameter = size * width
     ctx.beginPath()
-    ctx.moveTo(last.current?.x ?? p.x, last.current?.y ?? p.y)
-    ctx.lineTo(p.x, p.y)
-    ctx.stroke()
+    if (last.current) {
+      ctx.strokeStyle = colour
+      ctx.lineWidth = diameter
+      ctx.lineCap = 'round'
+      ctx.moveTo(last.current.x, last.current.y)
+      ctx.lineTo(p.x, p.y)
+      ctx.stroke()
+    } else {
+      // A zero-length line can leave the mask blank even with round caps.
+      ctx.fillStyle = colour
+      ctx.arc(p.x, p.y, diameter / 2, 0, Math.PI * 2)
+      ctx.fill()
+    }
     last.current = p
   }
   const fill = ({ path, erase }: { path: Point[]; erase: boolean }) => {

@@ -164,14 +164,17 @@ afterEach(() => vi.restoreAllMocks())
 function brush(onMask: (mask: string) => void = none) {
   const page = mount(null)
   vi.spyOn(Object.getPrototypeOf(document.body), 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 4, height: 4 })
-  const strokes: { from: number[]; to: number[]; colour: string }[] = []
+  const strokes: { from: number[]; to: number[]; colour: string; radius?: number }[] = []
   /** What the canvas is told to hold again, by `putImageData`: the pixels it gave back, named by when it gave them. */
   const restored: string[] = []
   let reads = 0
   const context = {
     strokeStyle: '',
+    fillStyle: '',
     fillRect: none,
     beginPath: none,
+    arc: (x: number, y: number, radius: number) => strokes.push({ from: [x, y], to: [x, y], colour: context.fillStyle, radius }),
+    fill: none,
     stroke: none,
     getImageData: () => `read ${++reads}`,
     putImageData: (pixels: string) => void restored.push(pixels),
@@ -203,6 +206,14 @@ function brush(onMask: (mask: string) => void = none) {
   }
   return { page, strokes, restored, pointer, erase }
 }
+
+it('a press without a drag paints a disc as wide as the brush', async () => {
+  const { page, pointer, strokes } = brush()
+  const diameter = (Number.parseFloat(page.valueOf('笔刷大小数值')) * 4) / 100
+  await pointer('pointerdown', 1, 2)
+  await pointer('pointerup', 1, 2)
+  expect(strokes).toMatchObject([{ from: [2, 2], radius: diameter / 2 }])
+})
 
 it('a stroke Escape cancels is rubbed out and never stored', async () => {
   const onMask = vi.fn()
