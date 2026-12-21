@@ -165,6 +165,13 @@ it('accepts an explicit retry of the same approval after losing the service repl
   expect((await owner.peerPoll(room)).state.phase).toBe('approved')
 })
 
+it('allows a repeated local exit to finish even if the original window missed the reply', async () => {
+  const { room } = await owner.peerHost('edit')
+  await owner.peerLeave(room)
+  await owner.peerLeave(room)
+  await expect(owner.peerPoll(room)).rejects.toThrow('协作已结束')
+})
+
 it('commits a signed edit once and recovers its lost acknowledgement after reapproval', async () => {
   const room = await connect()
   await member.peerDraft(room, 'story', '渡轮已经离开')

@@ -266,6 +266,8 @@ export function collaborationRoutes({ current, dataDir, proxy }: KernelParts, cl
       controller(ctx, room).pause()
     },
     peerLeave(room, ctx) {
+      // The local lease is removed before the service acknowledges a close.
+      if (local(ctx) && !active.has(room)) return Promise.resolve()
       controller(ctx, room)
       return leave(room)
     },

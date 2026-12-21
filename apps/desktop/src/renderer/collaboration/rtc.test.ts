@@ -338,6 +338,37 @@ it('lets an answerer wait for the owner relay offer after direct ICE fails', asy
   member.close()
 })
 
+it('keeps a member available for the owner relay signal after the ten-second ICE attempt', async () => {
+  vi.useFakeTimers()
+  const connections: Connection[] = []
+  const requestRelay = vi.fn(async () => [{ urls: 'turn:turn.example.com' }])
+  const member = createPeerTransport({
+    signal: vi.fn(async () => undefined),
+    requestRelay,
+    verifyPeer: vi.fn(async () => true),
+    onState: vi.fn(),
+    onApplicationMessage: vi.fn(),
+    mayStartRelay: false,
+    directTimeoutMs: 100,
+    createConnection: (config) => {
+      const connection = new Connection(config)
+      connections.push(connection)
+      return connection as unknown as RTCPeerConnection
+    },
+  })
+
+  await member.acceptSignal({ generation: 1, transport: 'direct', kind: 'offer', value: { type: 'offer', sdp: 'direct' } })
+  await vi.advanceTimersByTimeAsync(100)
+  expect(member.state).toBe('waiting-relay')
+  expect(requestRelay).not.toHaveBeenCalled()
+
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(member.state).toBe('waiting-relay')
+  await vi.advanceTimersByTimeAsync(115_000)
+  expect(member.state).toBe('paused')
+  member.close()
+})
+
 it('accepts only the current signalling generation and pauses when identity verification fails', async () => {
   const { connections, signal, received, verifyPeer, transport } = setup()
   verifyPeer.mockResolvedValue(false)

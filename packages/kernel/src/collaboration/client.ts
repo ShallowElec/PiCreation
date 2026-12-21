@@ -774,6 +774,8 @@ export class CollaborationClient {
     if (response.status === 401 && path === '/rooms') throw new KernelError('refused', '建房授权无效或已过期')
     if ((response.status === 401 || response.status === 404 || response.status === 410) && path.endsWith('/join'))
       throw new KernelError('refused', '邀请无效或已过期')
+    // A room can expire while its owner's connection is paused.
+    if (init.method === 'DELETE' && response.status === 410) return
     if (!response.ok) throw new KernelError('unavailable', `协作服务拒绝请求（${response.status}）`)
     return response.status === 204 ? undefined : response.json()
   }

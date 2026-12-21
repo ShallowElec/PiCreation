@@ -161,6 +161,22 @@ describe('CollaborationClient', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('finishes local cleanup when the service already expired the room, without hiding other close errors', async () => {
+    const { client, fetch } = buildClient(() => ({
+      protocolVersion: 1,
+      roomId,
+      ownerToken: 'owner-token',
+      expiresAt: Date.UTC(2027, 0, 2),
+    }))
+    await client.acceptService(packageFor())
+    await client.createRoom(serviceId)
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }))
+    await expect(client.close(serviceId, roomId)).rejects.toThrow('503')
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 410 }))
+    await client.close(serviceId, roomId)
+    expect(() => client.session(serviceId, roomId)).toThrow('协作会话已失效')
+  })
+
   it('keeps a member waiting token separate until approval arrives', async () => {
     const { client } = buildClient(() => ({
       requestId,

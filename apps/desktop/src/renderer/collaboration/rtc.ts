@@ -6,7 +6,7 @@
 type PeerTransportKind = 'direct' | 'relay'
 
 export type PeerTransportState =
-  'connecting-direct' | 'connecting-relay' | 'verifying' | 'connected-direct' | 'connected-relay' | 'paused' | 'closed'
+  'connecting-direct' | 'waiting-relay' | 'connecting-relay' | 'verifying' | 'connected-direct' | 'connected-relay' | 'paused' | 'closed'
 
 export interface PeerSignal {
   generation: number
@@ -62,6 +62,8 @@ const DEFAULT_HIGH_WATER_MARK = 256 * 1024
 const DEFAULT_LOW_WATER_MARK = 64 * 1024
 /** WebRTC may report a momentary disconnected state while ICE changes networks. */
 const RECOVERY_TIMEOUT_MS = 3_000
+// The owner can need a checked TURN lookup, credentials and a signed relay offer. Each kernel request may take 45s.
+const RELAY_SIGNAL_TIMEOUT_MS = 3 * 45_000
 
 function candidateValue(candidate: RTCIceCandidate): RTCIceCandidateInit {
   return typeof candidate.toJSON === 'function'
@@ -105,6 +107,7 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
   let requestingRelay = false
   let directTimer: ReturnType<typeof setTimeout> | undefined
   let signalTimer: ReturnType<typeof setTimeout> | undefined
+  let relayTimer: ReturnType<typeof setTimeout> | undefined
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined
   let pendingCandidates: RTCIceCandidateInit[] = []
   let pendingMessages: Uint8Array[] = []
@@ -127,6 +130,11 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     signalTimer = undefined
   }
 
+  const stopRelayTimer = () => {
+    if (relayTimer !== undefined) clearTimeout(relayTimer)
+    relayTimer = undefined
+  }
+
   const stopRecovery = () => {
     if (recoveryTimer !== undefined) clearTimeout(recoveryTimer)
     recoveryTimer = undefined
@@ -135,6 +143,7 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
   const reset = () => {
     stopTimer()
     stopSignalTimer()
+    stopRelayTimer()
     stopRecovery()
     const previous = current
     current = undefined
@@ -177,14 +186,20 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
 
   const startIceDeadline = (connection: RTCPeerConnection, messageGeneration: number) => {
     if (!isCurrent(connection, messageGeneration) || directTimer !== undefined) return
-    directTimer = setTimeout(
-      () => {
-        if (!isCurrent(connection, messageGeneration) || authenticated) return
-        if (currentKind === 'direct' && mayStartRelay) void fallback(connection, messageGeneration)
-        else pause(connection, messageGeneration)
-      },
-      currentKind === 'direct' && !mayStartRelay ? directTimeoutMs * 2 : directTimeoutMs,
-    )
+    directTimer = setTimeout(() => {
+      if (!isCurrent(connection, messageGeneration) || authenticated) return
+      if (currentKind === 'direct' && mayStartRelay) void fallback(connection, messageGeneration)
+      else if (currentKind === 'direct') waitForRelay(connection, messageGeneration)
+      else pause(connection, messageGeneration)
+    }, directTimeoutMs)
+  }
+
+  const waitForRelay = (connection: RTCPeerConnection, messageGeneration: number) => {
+    if (!isCurrent(connection, messageGeneration) || authenticated || mayStartRelay || currentKind !== 'direct') return
+    stopTimer()
+    update('waiting-relay')
+    if (relayTimer !== undefined) return
+    relayTimer = setTimeout(() => pause(connection, messageGeneration), RELAY_SIGNAL_TIMEOUT_MS)
   }
 
   const recover = (connection: RTCPeerConnection, messageGeneration: number) => {
@@ -215,6 +230,7 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     authenticated = true
     stopTimer()
     stopSignalTimer()
+    stopRelayTimer()
     stopRecovery()
     update(currentKind === 'relay' ? 'connected-relay' : 'connected-direct')
     for (const message of pendingMessages.splice(0)) {
@@ -290,7 +306,9 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
         return recovered(connection, messageGeneration)
       if (connection.iceConnectionState === 'failed') {
         if (authenticated) return pause(connection, messageGeneration)
+        if (kind === 'direct' && !mayStartRelay && relayTimer !== undefined) return
         if (kind === 'direct' && directTimer !== undefined && mayStartRelay) void fallback(connection, messageGeneration)
+        else if (kind === 'direct' && directTimer !== undefined) waitForRelay(connection, messageGeneration)
         else if (signalTimer === undefined) pause(connection, messageGeneration)
       }
     }
@@ -300,7 +318,9 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
       if (connection.connectionState === 'connected') return recovered(connection, messageGeneration)
       if (connection.connectionState === 'failed' || connection.connectionState === 'closed') {
         if (authenticated) return pause(connection, messageGeneration)
+        if (kind === 'direct' && !mayStartRelay && relayTimer !== undefined) return
         if (kind === 'direct' && directTimer !== undefined && mayStartRelay) void fallback(connection, messageGeneration)
+        else if (kind === 'direct' && directTimer !== undefined) waitForRelay(connection, messageGeneration)
         else if (signalTimer === undefined) pause(connection, messageGeneration)
       }
     }
@@ -355,6 +375,7 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
       if (authenticated) return
       if (message.transport === 'relay') {
         // Relay offers can only be accepted after the signal service has authenticated their TURN allocation.
+        stopRelayTimer()
         if (requestingRelay) return
         requestingRelay = true
         stopTimer()
