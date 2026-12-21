@@ -1,5 +1,5 @@
 import type { Actor } from '@picreation/core'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +11,7 @@ import { Project } from '../project'
 import { LOCAL_LANE } from '../runs'
 import { Session, type SessionBackends } from '../session'
 import { emptyFilm, filmSchema } from '../shared/film'
+import { IMAGE } from '../shared/image'
 import { FILM } from '../shared/nodeTypes'
 import { STORY, storySchema, type StoryDraft } from '../shared/story'
 import { Dispatcher, Plans } from './dispatcher'
@@ -84,6 +85,7 @@ const live: StoryDraft = {
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-story-tools-'))
+  let nextId = 1
   session = new Session(
     await Project.open(dir, 'project', '0.1.0'),
     backends,
@@ -95,7 +97,7 @@ beforeEach(async () => {
       save: () => undefined,
       error: unused,
     },
-    (() => 'id') as never,
+    (() => `id-${nextId++}`) as never,
     await KeptRuns.open(join(dir, 'runs.json'), unused),
     new Grants(),
     new NodeTypes([]),
@@ -131,9 +133,40 @@ async function call(name: string, args: unknown, tier: 'read' | 'edit' = 'edit')
   )
 }
 
+async function reference(name: string) {
+  const file = join(dir, `${name}.png`)
+  await writeFile(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]))
+  const asset = await session.project.putFile(file)
+  const pasted = session.execute(
+    {
+      command: 'canvas.paste',
+      args: {
+        nodes: [
+          {
+            key: name,
+            type: IMAGE,
+            position: { x: 0, y: 0 },
+            params: { name, recipe: null, results: [{ asset, width: 1, height: 1 }], current: 0, size: 100, steps: [], outputs: {} },
+          },
+        ],
+        edges: [],
+      },
+    },
+    undefined,
+  )
+  if (!pasted.ok) throw new Error(pasted.message)
+  return { id: (pasted.result as { ids: string[] }).ids[0]!, asset }
+}
+
+function saveStory(story: StoryDraft) {
+  const film = filmSchema.parse(session.bus.document.nodes[FILM]?.params)
+  const saved = session.execute({ command: 'film.save', args: { film, story } }, undefined)
+  if (!saved.ok) throw new Error(saved.message)
+}
+
 const proposal = () => ({
   episodeId: 'episode-1',
-  scene: 'pier at night',
+  scene: 'Harbor',
   title: 'Lamp goes out',
   source,
   anchor: range,
@@ -168,12 +201,49 @@ describe('story MCP tools', () => {
     expect(result.text).not.toContain(source)
   })
 
-  it('reads only the selected source and overlapping shots with their scoped references', async () => {
-    const result = await call('read_story', { episodeId: 'episode-1', scene: 'pier at night', anchor: range }, 'read')
+  it('reads only the selected source and fully-contained current shots with their scoped references', async () => {
+    const lamp = await reference('lamp')
+    const unrelated = await reference('unrelated')
+    saveStory({
+      ...live,
+      shots: [
+        { ...live.shots[0]!, imageIds: [lamp.id, 'missing-picture'] },
+        {
+          ...live.shots[1]!,
+          id: 'crosses-selection',
+          source: `${source}\nMina listens.`,
+          anchor: { start, end: script.length },
+          imageIds: [unrelated.id],
+        },
+        { ...live.shots[0]!, id: 'stale-source', source: 'A gust had stopped.', imageIds: [unrelated.id] },
+      ],
+    })
+
+    const result = await call('read_story', { episodeId: 'episode-1', scene: 'Harbor', anchor: range }, 'read')
     expect(result.isError).toBeUndefined()
     expect(JSON.parse(result.text)).toEqual(
-      expect.objectContaining({ source, references: ['lamp.png'], shots: [expect.objectContaining({ id: 'shot-1' })] }),
+      expect.objectContaining({
+        source,
+        references: [lamp.id],
+        referenceAssets: { [lamp.id]: lamp.asset },
+        shots: [expect.objectContaining({ id: 'shot-1', source, imageIds: [lamp.id] })],
+      }),
     )
+    expect(result.text).not.toContain('Mina listens.')
+  })
+
+  it('retains a simultaneous writer edit while checking a proposed shot reference', async () => {
+    const lamp = await reference('lamp')
+    saveStory({ ...live, shots: [{ ...live.shots[0]!, imageIds: [lamp.id] }] })
+    const readPath = session.project.assetPath.bind(session.project)
+    vi.spyOn(session.project, 'assetPath').mockImplementationOnce((asset) => {
+      saveStory({ ...live, title: 'Harbor at dawn' })
+      return readPath(asset)
+    })
+    const result = await call('suggest_storyboard', proposal())
+    expect(result.isError).toBe(true)
+    expect(storySchema.parse(session.bus.document.nodes[STORY]?.params).title).toBe('Harbor at dawn')
+    expect(filmSchema.parse(session.bus.document.nodes[FILM]?.params).episodes[0]?.suggestions).toBeUndefined()
   })
 
   it('does not let a view-only agent submit a proposal', async () => {
@@ -187,6 +257,33 @@ describe('story MCP tools', () => {
     expect(result).toMatchObject({ isError: true, text: expect.stringContaining('source text changed') })
     expect(storySchema.parse(session.bus.document.nodes[STORY]?.params)).toEqual(live)
     expect(filmSchema.parse(session.bus.document.nodes[FILM]?.params).episodes[0]?.suggestions).toBeUndefined()
+  })
+
+  it('refuses a stale scene identity, out-of-range source and unscoped picture references', async () => {
+    const lamp = await reference('lamp')
+    const unrelated = await reference('unrelated')
+    saveStory({ ...live, shots: [{ ...live.shots[0]!, imageIds: [lamp.id] }, live.shots[1]!] })
+
+    const wrongScene = await call('suggest_storyboard', { ...proposal(), scene: 'Elsewhere' })
+    expect(wrongScene).toMatchObject({ isError: true, text: expect.stringContaining('scene changed') })
+
+    const outOfRange = await call('suggest_storyboard', {
+      ...proposal(),
+      shots: [{ ...proposal().shots[0]!, source: 'Mina listens.', imageIds: [] }],
+    })
+    expect(outOfRange).toMatchObject({ isError: true, text: expect.stringContaining('inside the selected source range') })
+
+    const unscopedReference = await call('suggest_storyboard', {
+      ...proposal(),
+      shots: [{ ...proposal().shots[0]!, imageIds: [unrelated.id] }],
+    })
+    expect(unscopedReference).toMatchObject({ isError: true, text: expect.stringContaining('outside the selected source range') })
+
+    const scopedReference = await call('suggest_storyboard', {
+      ...proposal(),
+      shots: [{ ...proposal().shots[0]!, imageIds: [lamp.id] }],
+    })
+    expect(scopedReference.isError).toBeUndefined()
   })
 
   it('saves an attributed proposal through film.save with the current revision, without applying its shots', async () => {

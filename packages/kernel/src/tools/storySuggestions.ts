@@ -1,7 +1,9 @@
 /** Reviewable screenplay selections and storyboard proposals for an external agent; neither tool changes live shots. */
 import type { Outcome } from '@picreation/core'
+import { lstat } from 'node:fs/promises'
 import { z } from 'zod'
 import { emptyFilm, filmSchema, replaceEpisode } from '../shared/film'
+import { kindOf, readImage, shownResult } from '../shared/image'
 import { FILM } from '../shared/nodeTypes'
 import { STORY, storySchema, type StoryDraft } from '../shared/story'
 import { suggestionSchema, type StorySuggestion } from '../shared/storySuggestions'
@@ -48,10 +50,61 @@ function selected(story: StoryDraft, range: { start: number; end: number }, sour
   return current
 }
 
-const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start < b.end && b.start < a.end
-
 function scopedShots(story: StoryDraft, range: { start: number; end: number }) {
-  return story.shots.filter((shot) => shot.anchor && overlaps(shot.anchor, range))
+  return story.shots.filter((shot) => {
+    const anchor = shot.anchor
+    return (
+      anchor !== undefined &&
+      range.start <= anchor.start &&
+      anchor.end <= range.end &&
+      story.script.slice(anchor.start, anchor.end) === shot.source
+    )
+  })
+}
+
+interface Reference {
+  id: string
+  asset: string
+}
+
+/** Only a current picture from a scoped shot may be exposed as an MCP resource or reused by a proposal. */
+async function scopedReferences(ctx: ToolContext, shots: readonly StorySuggestion['shots'][number][]): Promise<Reference[]> {
+  const references: Reference[] = []
+  const seen = new Set<string>()
+  for (const id of shots.flatMap((shot) => shot.imageIds)) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    const image = readImage(ctx.session.bus.document.nodes[id])
+    const shown = image && shownResult(image)
+    if (!shown || kindOf(shown) !== 'image') continue
+    const path = ctx.session.project.assetPath(shown.asset)
+    const exists = path
+      ? await lstat(path).then(
+          (state) => state.isFile(),
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return false
+            throw error
+          },
+        )
+      : false
+    if (exists) references.push({ id, asset: shown.asset })
+  }
+  return references
+}
+
+function checkScene(episode: LocatedStory['episode'], story: StoryDraft, identity: string) {
+  const current = story.title.trim() || episode.name
+  if (identity !== current) throw new KernelError('conflict', 'The scene changed. Read the scene again before suggesting a storyboard.')
+}
+
+function checkSuggestion(shots: StorySuggestion['shots'], source: string, references: readonly Reference[]) {
+  const allowed = new Set(references.map((reference) => reference.id))
+  for (const shot of shots) {
+    if (shot.source && !source.includes(shot.source))
+      throw new KernelError('invalid', 'A proposed shot must cite text inside the selected source range.')
+    if (shot.imageIds.some((id) => !allowed.has(id)))
+      throw new KernelError('invalid', 'A proposed shot references a picture outside the selected source range.')
+  }
 }
 
 function refused(outcome: Extract<Outcome, { ok: false }>): KernelError {
@@ -61,14 +114,14 @@ function refused(outcome: Extract<Outcome, { ok: false }>): KernelError {
   return new KernelError('refused', outcome.message)
 }
 
-function save(ctx: ToolContext, film: ReturnType<typeof filmSchema.parse>): void {
+function save(ctx: ToolContext, film: ReturnType<typeof filmSchema.parse>, baseRev: number): void {
   const outcome = ctx.session.bus.execute({
     command: 'film.save',
     args: { film },
     actor: ctx.actor,
     ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
     ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
-    baseRev: ctx.session.bus.rev,
+    baseRev,
     ...ctx.session.stepAccount(ctx.account),
   })
   if (!outcome.ok) throw refused(outcome)
@@ -80,7 +133,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
     name: 'read_story',
     title: '查看剧本片段',
     description:
-      'With no arguments, lists only the open episode, its scene name and script length. With an explicit episode, scene and range, reads that source range plus only overlapping storyboard shots and image references. Use it before proposing shots; it never changes the project.',
+      'With no arguments, lists only the open episode, its scene name and script length. With an explicit episode, current scene and range, reads only that source range, fully-contained current shots and valid image references. Use it before proposing shots; it never changes the project.',
     effect: 'read',
     input: z.strictObject({ episodeId: id.optional(), scene: scene.optional(), anchor: anchor.optional() }),
     source: 'builtin',
@@ -93,7 +146,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
           text: JSON.stringify({
             episodeId: episode.id,
             episode: episode.name,
-            scene: story.title || episode.name,
+            scene: story.title.trim() || episode.name,
             scriptLength: story.script.length,
           }),
         }
@@ -104,12 +157,24 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
           'Read a scene with episodeId, scene and anchor together, or call read_story with no arguments for the index.',
         )
       const { episode, story } = locate(ctx, episodeId)
+      checkScene(episode, story, identity)
       const source = selected(story, range)
       const shots = scopedShots(story, range)
-      const references = [...new Set(shots.flatMap((shot) => shot.imageIds))]
+      const references = await scopedReferences(ctx, shots)
+      const allowed = new Set(references.map((reference) => reference.id))
       return {
         text: JSON.stringify(
-          { episodeId: episode.id, episode: episode.name, scene: identity, title: story.title, anchor: range, source, shots, references },
+          {
+            episodeId: episode.id,
+            episode: episode.name,
+            scene: identity,
+            title: story.title,
+            anchor: range,
+            source,
+            shots: shots.map((shot) => ({ ...shot, imageIds: shot.imageIds.filter((id) => allowed.has(id)) })),
+            references: references.map((reference) => reference.id),
+            referenceAssets: Object.fromEntries(references.map((reference) => [reference.id, reference.asset])),
+          },
           null,
           2,
         ),
@@ -143,10 +208,15 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
     source: 'builtin',
     audience: ['mcp'],
     async run({ episodeId, scene: identity, title, source, anchor: range, shots, notes }, ctx) {
+      const { rev } = ctx.session.bus
       const { film, episode, story } = locate(ctx, episodeId)
       if (film.activeEpisode !== episodeId)
         throw new KernelError('conflict', `Episode ${episodeId} is not open. Open it before submitting a storyboard suggestion.`)
-      selected(story, range, source)
+      checkScene(episode, story, identity)
+      const current = selected(story, range, source)
+      checkSuggestion(shots, current, await scopedReferences(ctx, scopedShots(story, range)))
+      if (ctx.session.bus.rev !== rev)
+        throw new KernelError('conflict', 'The project changed while checking references. Read the scene again.')
       const prior = episode.suggestions ?? []
       let suggestionId = options.newId()
       for (let tries = 0; prior.some((suggestion) => suggestion.id === suggestionId) && tries < 8; tries++) suggestionId = options.newId()
@@ -161,7 +231,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
         shots,
         notes,
       })
-      save(ctx, replaceEpisode(film, { ...episode, suggestions: [...prior, suggestion] }))
+      save(ctx, replaceEpisode(film, { ...episode, suggestions: [...prior, suggestion] }), rev)
       return { text: `Saved storyboard suggestion ${suggestion.id} for ${identity}; the live script and shot list were not changed.` }
     },
   }
