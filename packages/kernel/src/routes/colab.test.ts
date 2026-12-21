@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ColabCli } from '../colab/cli'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
-import { IMAGE, readImage } from '../shared/image'
+import { freshness, IMAGE, readImage, remakesSame } from '../shared/image'
+import { shownSettings } from '../shared/recipe'
 import { defaultSettings } from '../shared/prefs'
 import { newPictureRecipe } from '../shared/standing'
 
@@ -94,6 +95,34 @@ it('sends only the confirmed text, seed and normalized base image, and writes th
     },
   ])
   await expect(kernel.colabGenerate(preview.id)).rejects.toMatchObject({ code: 'conflict' })
+})
+
+it('compares a Colab result to its confirmed source and text independently of the local model controls', async () => {
+  await kernel.colabConfigure('个人 GPU')
+  const preview = await kernel.colabPreview(node, asset)
+  execute.mockImplementation(async (_id, input) => ({ image: input, release: 'released' }))
+  const done = ended()
+  await kernel.colabGenerate(preview.id)
+  await done
+  const doc = (await kernel.session()).document
+  expect(freshness(doc, node)).toBe('fresh')
+  expect(remakesSame(doc, node)).toBe(false)
+  expect(shownSettings(doc, [node])[0]).toMatchObject({
+    inputs: [{ asset, role: 'init' }],
+    recipe: { width: 512, height: 512, steps: 20, negative: '' },
+  })
+  const recipe = readImage(doc.nodes[node])!.recipe!
+  const change = async (prompt: string) => {
+    const result = await kernel.execute({ command: 'node.setParams', args: { id: node, params: { recipe: { ...recipe, prompt } } } })
+    expect(result.ok).toBe(true)
+  }
+  await change('灯光熄灭')
+  expect(freshness((await kernel.session()).document, node)).toBe('stale-recipe')
+  await change(preview.prompt)
+  const source = readImage(doc.nodes[node])!.results[0]!.made!.inputs[0]!.node
+  const withoutSource = { ...doc, nodes: { ...doc.nodes } }
+  delete withoutSource.nodes[source]
+  expect(freshness(withoutSource, node)).toBe('stale-inputs')
 })
 
 it('will not allocate for a project switched since preview', async () => {

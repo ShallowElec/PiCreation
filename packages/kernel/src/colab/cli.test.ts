@@ -38,6 +38,11 @@ class Commands implements ColabCommand {
     this.calls.push([...args])
     const action = args.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop', 'sessions'].includes(arg))
     if (action === 'version') return { code: 0, stdout: 'Version: 0.8.1\n', stderr: '' }
+    if (args.includes('--logtostderr')) {
+      const debug = '2026-12-21 14:14:20,716 - colab_cli.auth - DEBUG - Loading keyring\n'
+      if (action === 'stop' && !this.stop) return { code: 1, stdout: '', stderr: debug + this.stopText }
+      if (action === 'sessions') return { ...this.sessions, stderr: debug + this.sessions.stderr }
+    }
     if (action === this.failAction) return { code: 1, stdout: '', stderr: this.failureText }
     if (action === 'new') {
       const config = args[args.indexOf('--config') + 1]!
@@ -63,11 +68,15 @@ it('runs only the fixed T4 recipe and removes private state after a confirmed re
   const commands = new Commands()
   const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => 'worker-1' })
 
-  await expect(colab.execute('node_1', png(), { prompt: '雾中的灯塔', seed: 7 })).resolves.toMatchObject({
+  const stages: string[] = []
+  await expect(
+    colab.execute('node_1', png(), { prompt: '雾中的灯塔', seed: 7 }, undefined, (event) => stages.push(event.phase ?? '')),
+  ).resolves.toMatchObject({
     image: png(),
     release: 'released',
   })
 
+  expect(stages).toEqual(['申请 T4', '上传底图与参数', '生成图片', '下载图片', '释放 GPU'])
   const actions = commands.calls.map((args) => args.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop'].includes(arg)))
   expect(actions).toEqual(['version', 'new', 'upload', 'upload', 'upload', 'upload', 'exec', 'download', 'stop'])
   expect(commands.calls).toContainEqual(expect.arrayContaining(['new', '--session', 'picreation-node_1-worker1', '--gpu', 'T4']))

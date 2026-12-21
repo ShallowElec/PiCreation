@@ -524,8 +524,14 @@ export type Freshness = 'empty' | 'fresh' | 'stale-recipe' | 'stale-inputs' | 's
  * seed, and the picture was made from the recipe and the inputs as they are now. The kernel then lists the picture once
  * and runs none of the edit steps current on it again (`Session`), so an estimate leaves them out.
  */
-export const remakesSame = (doc: ProjectDocument, node: string): boolean =>
-  typeof readImage(doc.nodes[node])?.recipe?.seed === 'number' && freshness(doc, node) === 'fresh'
+export const remakesSame = (doc: ProjectDocument, node: string): boolean => {
+  const picture = readImage(doc.nodes[node])
+  return (
+    typeof picture?.recipe?.seed === 'number' &&
+    currentResult(picture)?.made?.provenance?.backend.id !== 'colab' &&
+    freshness(doc, node) === 'fresh'
+  )
+}
 
 export const isStale = (f: Freshness): boolean => f === 'stale-recipe' || f === 'stale-inputs' || f === 'stale-both'
 
@@ -539,10 +545,21 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
   const result = currentResult(p)
   if (!result) return 'empty'
   if (!result.made) return 'fresh'
-  const was = madeFrom(result.made.recipe, result.made.inputs)
-  const now = madeFrom(runRecipe(doc, node, p.recipe), currentInputs(doc, node))
-  const recipe = !equal(was.recipe, now.recipe)
-  const inputs = !equal(was.inputs, now.inputs)
+  const current = runRecipe(doc, node, p.recipe)
+  const made = result.made
+  // Colab uses a fixed model and a separately confirmed base picture. The canvas recipe stays editable for local runs.
+  let recipe: boolean
+  let inputs: boolean
+  if (made.provenance?.backend.id === 'colab') {
+    recipe =
+      current.output !== 'image' || current.prompt.trim() !== made.recipe.prompt || (current.seed !== null && current.seed !== made.seed)
+    inputs = made.inputs.some((input) => input.node !== node && shownAsset(doc, input.node) !== input.asset)
+  } else {
+    const was = madeFrom(made.recipe, made.inputs)
+    const now = madeFrom(current, currentInputs(doc, node))
+    recipe = !equal(was.recipe, now.recipe)
+    inputs = !equal(was.inputs, now.inputs)
+  }
   return recipe && inputs ? 'stale-both' : recipe ? 'stale-recipe' : inputs ? 'stale-inputs' : 'fresh'
 }
 

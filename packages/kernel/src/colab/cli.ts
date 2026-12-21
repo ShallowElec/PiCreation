@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import type { RunProgress } from '../backend'
 import { colabSd15Recipe, colabSd15Task } from './recipe'
 
 const VERSION = '0.8.1'
@@ -193,7 +194,13 @@ export class ColabCli {
    * Runs one confirmed T4 image task. The input and recipe live in a private per-task directory. Any failure attempts
    * to release the exact session, retaining the record and CLI config whenever that release cannot be confirmed.
    */
-  async execute(id: string, input: Uint8Array, task: ColabTask, signal?: AbortSignal): Promise<ColabJobResult> {
+  async execute(
+    id: string,
+    input: Uint8Array,
+    task: ColabTask,
+    signal?: AbortSignal,
+    progress?: (value: RunProgress) => void,
+  ): Promise<ColabJobResult> {
     this.#assertId(id)
     if (!isRecipePng(input, colabSd15Recipe.inputLimit)) throw new Error('底图必须是小于 10 MiB 的 512×512 PNG')
     const checkedTask = colabSd15Task(task)
@@ -233,9 +240,11 @@ export class ColabCli {
     }
 
     try {
+      progress?.({ phase: '申请 T4', fraction: 0.1 })
       await this.#call(record, ['new', '--session', record.session, '--gpu', 'T4'], signal)
       await this.#update(record, 'allocated')
       await this.#update(record, 'uploading')
+      progress?.({ phase: '上传底图与参数', fraction: 0.2 })
       await this.#call(
         record,
         ['upload', '--session', record.session, localInput, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.input}`],
@@ -257,8 +266,10 @@ export class ColabCli {
         signal,
       )
       await this.#update(record, 'running')
+      progress?.({ phase: '生成图片', fraction: 0.4 })
       await this.#call(record, ['exec', '--session', record.session, '--file', localScript, '--timeout', '0'], signal, RUN_TIMEOUT_MS)
       await this.#update(record, 'downloading')
+      progress?.({ phase: '下载图片', fraction: 0.8 })
       await this.#call(
         record,
         ['download', '--session', record.session, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.output}`, localOutput],
@@ -268,6 +279,7 @@ export class ColabCli {
       if (output.size > colabSd15Recipe.outputLimit) throw new Error('Google Colab 返回的图片无效')
       const image = new Uint8Array(await readFile(localOutput))
       if (!isRecipePng(image, colabSd15Recipe.outputLimit)) throw new Error('Google Colab 返回的图片无效')
+      progress?.({ phase: '释放 GPU', fraction: 0.9 })
       const released = await this.#release(record)
       return { image, release: released.phase === 'released' ? 'released' : 'release-unconfirmed' }
     } catch (error) {
@@ -303,7 +315,7 @@ export class ColabCli {
   async #noActiveSessions(record: ColabRecord, signal?: AbortSignal): Promise<boolean> {
     try {
       signal?.throwIfAborted()
-      const result = await this.#runner.run(this.#command, ['--config', this.#configPath(record.id), '--logtostderr', 'sessions'], {
+      const result = await this.#runner.run(this.#command, ['--config', this.#configPath(record.id), 'sessions'], {
         signal,
         timeoutMs: 90_000,
       })
@@ -340,7 +352,8 @@ export class ColabCli {
   }
 
   async #call(record: ColabRecord, command: readonly string[], signal?: AbortSignal, timeoutMs = 90_000): Promise<void> {
-    await this.#run(['--config', this.#configPath(record.id), '--logtostderr', ...command], timeoutMs, signal)
+    // The CLI's debug log includes auth traces even on success. Keep it separate from the task's diagnostics.
+    await this.#run(['--config', this.#configPath(record.id), ...command], timeoutMs, signal)
   }
 
   async #run(args: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<ColabCommandResult> {

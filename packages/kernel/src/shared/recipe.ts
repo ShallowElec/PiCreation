@@ -125,9 +125,10 @@ export function shownSettings(doc: ProjectDocument, ids: readonly string[]) {
     const p = readImage(node)
     if (!node || !p?.recipe) return []
     const older = olderMade(doc, id)
-    const inputs = older?.inputs ?? inputEdges(doc, id).map(({ edge, role }) => ({ role, node: edge.from.node }))
     const made = older ?? (freshness(doc, id) === 'fresh' ? p.results[p.current]?.made : undefined)
-    const recipe = older?.recipe ?? runRecipe(doc, id, p.recipe)
+    const recorded = made?.provenance?.backend.id === 'colab' ? made : older
+    const inputs = recorded?.inputs ?? inputEdges(doc, id).map(({ edge, role }) => ({ role, node: edge.from.node }))
+    const recipe = recorded?.recipe ?? runRecipe(doc, id, p.recipe)
     return [{ id, node, p, recipe, inputs, seed: made?.seed, provenance: made?.provenance }]
   })
 }
