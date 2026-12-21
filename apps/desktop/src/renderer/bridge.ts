@@ -196,7 +196,11 @@ function listen(): void {
   if (ended()) return
   if (asPost) return listenAsPost()
   const source = new EventSource(EVENTS)
-  for (const channel of CHANNELS) source.addEventListener(channel, (event) => heard(channel, (event as MessageEvent<string>).data))
+  // Both kernel messages and a broken stream use "error". Only the former carry data.
+  for (const channel of CHANNELS)
+    source.addEventListener(channel, (event) => {
+      if ('data' in event) heard(channel, (event as MessageEvent<string>).data)
+    })
   const slow = setTimeout(() => {
     source.close()
     asPost = true
@@ -206,7 +210,8 @@ function listen(): void {
     clearTimeout(slow)
     connected()
   })
-  source.addEventListener('error', () => {
+  source.addEventListener('error', (event) => {
+    if (event && 'data' in event) return
     clearTimeout(slow)
     // EventSource would retry by itself, but at its own steady pace, without saying it was gone, and it never sees why.
     source.close()

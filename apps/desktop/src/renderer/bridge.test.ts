@@ -240,3 +240,35 @@ it('hears the rest of a POST event stream when a listener throws or a payload do
   // A stream an earlier test's page opened may report here too, so which kinds, not how many.
   expect(new Set(reported.map((error) => (error as Error).constructor.name))).toEqual(new Set(['Error', 'SyntaxError']))
 })
+
+it('distinguishes a kernel error message from a lost event stream while saving', async () => {
+  vi.resetModules()
+  const bridge = await import('./bridge')
+  const reported = vi.fn()
+  vi.stubGlobal('reportError', reported)
+  vi.stubGlobal('fetch', async () => Response.json({ protocol: PROTOCOL }))
+  const stream = new EventTarget()
+  const close = vi.fn()
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      addEventListener = stream.addEventListener.bind(stream)
+      close = close
+      constructor() {
+        queueMicrotask(() => stream.dispatchEvent(new Event('open')))
+      }
+    },
+  )
+  const messages: string[] = []
+  const connections: string[] = []
+  bridge.api.on('error', (message) => messages.push(message))
+  await bridge.start()
+  bridge.onConnection((state) => connections.push(state))
+  vi.useFakeTimers()
+  stream.dispatchEvent(new MessageEvent('error', { data: JSON.stringify('无法保存') }))
+  expect(messages).toEqual(['无法保存'])
+  expect(close).not.toHaveBeenCalled()
+  stream.dispatchEvent(new Event('error'))
+  expect(connections).toEqual(['offline'])
+  expect(reported).not.toHaveBeenCalled()
+})
