@@ -624,7 +624,7 @@ export function workerRoutes({
     checkAccount(clients, ctx, given?.id)
     return callerOf(ctx.principal).admin || !given ? OWNER : given
   }
-  // Nothing reads the inputs of a request only asked about, so they are named in a folder of the worker's own.
+  // A check carries names only. Backends that decode planned images get their inputs on this machine.
   const asked = (request: AskedRequest): GenerateRequest => ({
     ...mapInputs(request, (name) => join(checks, basename(name))),
     dir: checks,

@@ -33,7 +33,7 @@ import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
-import type { Account } from './shared/calls/worker'
+import { inputsOf, mapInputs, type Account } from './shared/calls/worker'
 import {
   capabilitiesOf,
   fitBlocker,
@@ -1383,6 +1383,31 @@ export class Backends {
   }
 
   /**
+   * An edit pass has not been rendered yet and a worker has no project files at check time. Some engines decode
+   * even a dry run's inputs. Give those plans a white 16×16 grayscale PNG, keeping the requested size and roles.
+   * The fixed PNG requires no native image library on a worker. Checks of actual local files still use them directly.
+   */
+  async #checkPlan({ calls, backend, credentials }: Ready, request: GenerateRequest): Promise<CheckResult> {
+    if (request.kind !== 'image' || request.media?.length || !inputsOf(request).length) {
+      return calls.check(backend, request, credentials)
+    }
+    const dir = await this.#folder(backend, 'check')
+    try {
+      const image = join(dir, 'input.png')
+      await writeFile(
+        image,
+        'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAAAAAA6mKC9AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAD0lEQVQY02P4jwYYRrYAAID5/wF9g5q5AAAAAElFTkSuQmCC',
+        'base64',
+      )
+      const out = join(dir, 'out')
+      await mkdir(out)
+      return await calls.check(backend, { ...mapInputs(request, () => image), dir: out }, credentials)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
+  /**
    * Whether `redraw` would draw a picture of `size` again on `recipe`'s model, through `mask` when it is given, what all
    * the engine calls that takes would cost, tiles included, and who would run them (`runs`). `mask` may be the box of
    * what a mask not written yet redraws. `masked` with no mask is a redraw through a mask not known at all, so all of
@@ -1395,7 +1420,8 @@ export class Backends {
     mask: Bitmap | Box | null,
     masked = mask !== null,
   ): Promise<CheckResult & { runs?: ModelOnBackend }> {
-    const { backend, catalog, calls, credentials } = this.#ready(recipe, account)
+    const ready = this.#ready(recipe, account)
+    const { backend, catalog } = ready
     const model = this.#now('model', recipe.model)
     const blocker = redrawBlocker(catalog, model, masked)
     if (blocker) return { ok: false, reason: blocker }
@@ -1414,10 +1440,9 @@ export class Backends {
       sizes.set(key, { size: pass.size, calls: (sizes.get(key)?.calls ?? 0) + 1 })
     }
     const ask = { prompt: recipe.prompt, strength: 1, seed: null }
-    const dir = join(this.#requests.root, 'check')
     const results = await Promise.all(
       [...sizes.values()].map(async ({ size: s, calls: n }) => ({
-        result: await calls.check(backend, editRequest(recipe, ask, s, masked, dir), credentials),
+        result: await this.#checkPlan(ready, editRequest(recipe, ask, s, masked, '')),
         n,
         pass: s,
       })),
@@ -1530,9 +1555,9 @@ export class Backends {
     if (mask && !box) return { ok: true }
     const plan = instructPlan(size, box, engineLimits(on.limits), on.limits?.sizes)
     if (typeof plan === 'string') return { ok: false, reason: plan }
-    const reference = join(this.#requests.root, 'check', 'reference.png')
-    const result = await this.checkTask({ ...call, model: on.id, references: [reference], ...plan.pass.size })
-    return { ...result, ...(plan.note ? { note: plan.note } : {}) }
+    const task = this.#currentCall({ ...call, model: on.id, references: ['reference.png'], ...plan.pass.size })
+    const result = await this.#checkPlan(chosen.ready, taskRequest(task, chosen.ready.catalog, on, ''))
+    return { ...result, runs: this.#runs(chosen.ready.backend, on.name), ...(plan.note ? { note: plan.note } : {}) }
   }
 
   /**
@@ -1646,8 +1671,7 @@ export class Backends {
 
   /** Whether `backend` as it is would run `request`, for a worker's client, which chose the backend. */
   checkOn(backend: string, request: GenerateRequest): Promise<CheckResult> {
-    const { calls, credentials } = this.#reach(backend, undefined)
-    return calls.check(backend, request, credentials)
+    return this.#checkPlan(this.#reach(backend, undefined), request)
   }
 
   /** `backend`'s own form of `request`, for a worker's client; null when it has none. */

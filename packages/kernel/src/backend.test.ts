@@ -16,6 +16,7 @@ import type {
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
+import { pictureSize } from './codec'
 import type { BackendInfo, KeyCheck, UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
@@ -1803,6 +1804,35 @@ describe('Backends', () => {
       return { checked, made, requests: generate.mock.calls.map((c) => c[1]) }
     }
 
+    it('lets an engine decode both planned image inputs until its masked redraw check ends', async () => {
+      const files: string[] = []
+      const check = async (_backend: string, r: GenerateRequest) => {
+        files.push(r.init!.path, r.mask!)
+        const [input, mask] = await Promise.all(files.map(pictureSize))
+        expect(input).toEqual(mask)
+        expect(r.width * r.height).toBeGreaterThan(0)
+        return { ok: true }
+      }
+      await editing({ check }).checkRedraw({ ...recipe, model: 'm' }, OWNER, { width: 512, height: 512 }, painted(512))
+      expect(files).toHaveLength(2)
+      for (const file of files) await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
+    it('gives a worker local check images and removes them even after the backend rejects', async () => {
+      const check = vi.fn(async (_backend: string, r: GenerateRequest) => {
+        await pictureSize(r.init!.path)
+        await pictureSize(r.control!.path)
+        throw new Error('cannot check')
+      })
+      const ask = requestFor(job([], { model: 'm' }), 0, { controls: [] }, () => null, 'check')
+      ask.init = { path: 'elsewhere.png', strength: 1 }
+      ask.control = { adapter: 'edge', kind: 'tile', path: 'control.png', strength: 1, start: 0, end: 1 }
+      await expect(editing({ check }).checkOn('cloud', ask)).rejects.toThrow('cannot check')
+      const sent = check.mock.calls[0]![1]
+      await expect(readFile(sent.init!.path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(ask.init.path).toBe('elsewhere.png')
+    })
+
     it('draws a redraw in tiles past the limits its model declares', async () => {
       // 128×128 in tiles of 64 that overlap by half: 3 by 3.
       const { requests } = await redrawn(128, null)
@@ -1892,7 +1922,10 @@ describe('Backends', () => {
         await writeFile(file, '')
         return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }], cost }
       })
-      const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true, cost }))
+      const check = vi.fn(async (_backend: string, request: GenerateRequest) => {
+        await pictureSize(request.references![0]!)
+        return { ok: true, cost }
+      })
       const sizes = [
         { width: 1024, height: 1024 },
         { width: 1344, height: 768 },

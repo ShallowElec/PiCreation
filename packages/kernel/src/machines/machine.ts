@@ -1836,7 +1836,7 @@ export class Machine {
     return backend.slice(0, -`@${this.id}`.length)
   }
 
-  /** Asks the worker about `request` without running it: its files are only named, as nothing reads them. */
+  /** The worker needs the input roles to check a request. Project files travel only when it runs. */
   #ask<T>(name: string, backend: string, request: GenerateRequest): Promise<T> {
     const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, (file) => file.replace(/^.*[\\/]/, '') || 'input')
     return this.#connected().call<T>(name, [this.#remote(backend), asked])
