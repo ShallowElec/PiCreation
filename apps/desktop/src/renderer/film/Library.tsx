@@ -122,9 +122,10 @@ function updateEpisode(film: Film, episode: Film['episodes'][number]): Film {
   return { ...film, episodes: film.episodes.map((item) => (item.id === episode.id ? episode : item)) }
 }
 
-function hasReference(entity: Entity): boolean {
-  return entity.kind === 'voice' || entity.revisions.find((revision) => revision.id === entity.current)?.references.length !== 0
-}
+const hasPicture = (revision: EntityRevision) => revision.references.some((source) => source.kind === 'image')
+
+const compatibleReference = (entity: Entity, source: FilmSource) =>
+  entity.kind === 'voice' ? source.kind === 'audio' : source.kind === 'image'
 
 const wrongReference = (entity: Entity, revision: EntityRevision) =>
   revision.references.some((source) => (entity.kind === 'voice' ? source.kind !== 'audio' : source.kind !== 'image'))
@@ -238,28 +239,36 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     })
   }
   const addReference = (entity: Entity, source: FilmSource) => {
-    const current = entity.revisions.find((revision) => revision.id === entity.current)!
-    if (current.references.some((reference) => reference.asset === source.asset)) return
-    save({
-      ...film,
-      entities: film.entities.map((item) =>
-        item.id === entity.id
-          ? {
-              ...item,
-              revisions: item.revisions.map((revision) =>
-                revision.id === current.id ? { ...revision, references: [...revision.references, source] } : revision,
-              ),
-            }
-          : item,
-      ),
-    })
+    if (!compatibleReference(entity, source)) return
+    void commit((currentFilm) => ({
+      ...currentFilm,
+      entities: currentFilm.entities.map((item) => {
+        if (item.id !== entity.id) return item
+        const current = item.revisions.find((revision) => revision.id === item.current)!
+        if (current.references.some((reference) => reference.asset === source.asset)) return item
+        return {
+          ...item,
+          revisions: item.revisions.map((revision) =>
+            revision.id === current.id ? { ...revision, references: [...revision.references, source] } : revision,
+          ),
+        }
+      }),
+    }))
   }
   const assign = (entity: Entity, revision = entity.current) => {
-    if (!shot || readOnly) return
-    const references = shot.references
-      .filter((reference) => reference.entityId !== entity.id)
-      .concat({ entityId: entity.id, revisionId: revision })
-    save(updateEpisode(film, { ...episode, shots: episode.shots.map((item) => (item.id === shot.id ? { ...item, references } : item)) }))
+    if (!shotId || readOnly) return
+    void commit((currentFilm) => {
+      const currentEpisode = currentFilm.episodes.find((item) => item.id === episode.id)
+      if (!currentEpisode) return currentFilm
+      const savedShot = currentEpisode.shots.find((item) => item.id === shotId) ?? { id: shotId, references: [] }
+      const references = savedShot.references
+        .filter((reference) => reference.entityId !== entity.id)
+        .concat({ entityId: entity.id, revisionId: revision })
+      const shots = currentEpisode.shots.some((item) => item.id === shotId)
+        ? currentEpisode.shots.map((item) => (item.id === shotId ? { ...item, references } : item))
+        : [...currentEpisode.shots, { ...savedShot, references }]
+      return updateEpisode(currentFilm, { ...currentEpisode, shots })
+    })
   }
   const importFiles = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = [...(event.target.files ?? [])]
@@ -501,12 +510,13 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                 0,
               )
               const assigned = shot?.references.find((reference) => reference.entityId === entity.id)
+              const usableMaterials = film.materials.filter((material) => compatibleReference(entity, material.source))
               return (
                 <article key={entity.id} className="film-library-entity">
                   <header>
                     <b>{entity.name}</b>
                     <small>{kindName[entity.kind]}</small>
-                    {!hasReference(entity) && <em>{entity.kind === 'voice' ? '待补声音说明' : '缺参考'}</em>}
+                    {entity.kind !== 'voice' && !hasPicture(current) && <em>缺图</em>}
                     {wrongReference(entity, current) && <em>参考类型不符</em>}
                   </header>
                   <textarea
@@ -590,27 +600,27 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                           新版本
                         </button>
                       )}
-                      {!readOnly && film.materials.length > 0 && (
+                      {!readOnly && usableMaterials.length > 0 && (
                         <span className="film-library-reference-add">
-                          {film.materials.map((material) => (
+                          {usableMaterials.map((material) => (
                             <button
                               key={material.id}
                               type="button"
                               disabled={frozen > 0}
                               onClick={() => addReference(entity, material.source)}
                             >
-                              加参考：{material.source.name}
+                              添加{entity.kind === 'voice' ? '音频' : '图片'}：{material.source.name}
                             </button>
                           ))}
                         </span>
                       )}
                     </>
                   )}
-                  {shot && (
+                  {shotId && (
                     <div className="film-library-assignment">
-                      <span>{assigned ? `镜头：版本 ${assigned.revisionId === entity.current ? '当前' : '旧版'}` : '此镜头未引用'}</span>
-                      <button type="button" disabled={readOnly} onClick={() => assign(entity)}>
-                        用于此镜
+                      <span>{assigned ? (assigned.revisionId === entity.current ? '当前版本' : '旧版本') : '未用于此镜'}</span>
+                      <button type="button" disabled={readOnly || assigned?.revisionId === entity.current} onClick={() => assign(entity)}>
+                        {assigned?.revisionId === entity.current ? '已使用' : '用于此镜'}
                       </button>
                       {assigned && assigned.revisionId !== entity.current && (
                         <button type="button" disabled={readOnly} onClick={() => assign(entity, entity.current)}>

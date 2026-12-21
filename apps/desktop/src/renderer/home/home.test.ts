@@ -80,6 +80,7 @@ it('merges the live open project name into summaries and orders the open project
 
 it('picks the open project thumbUrl or libraryThumbUrl for closed projects and null when missing', () => {
   const layout = [{ x: 0, y: 0, w: 100, h: 100, thumb: 'abc.png' }]
+  expect(coverThumbUrl(summary({ open: true, cover: 'chosen.png', layout }))).toBe('thumbs/512/chosen.png')
   expect(coverThumbUrl(summary({ open: true, layout }))).toBe('thumbs/512/abc.png')
   expect(coverThumbUrl(summary({ open: false, key: 'k9', layout }))).toBe('library/k9/thumbs/512/abc.png')
   expect(coverThumbUrl(summary({ missing: true, layout }))).toBeNull()

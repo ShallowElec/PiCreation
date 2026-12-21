@@ -125,7 +125,7 @@ function render(over: Partial<React.ComponentProps<typeof ShotPanel>> = {}) {
 
 it('pins an explicitly chosen real canvas asset without changing the cut', async () => {
   const { page, onChange } = render()
-  expect(page.text()).toContain('参考已更新')
+  expect(page.text()).toContain('设定已更新')
   expect(page.text()).toContain('费用未知')
   await page.click('选用')
   const next = onChange.mock.calls[0]?.[0] as Film
@@ -159,4 +159,41 @@ it('keeps batch generation in review until an explicitly checked shot is confirm
 it('uses a native playable video when a generated video has no poster', () => {
   const { page } = render()
   expect(page.tagged('video')).toContainEqual(expect.objectContaining({ src: `assets/${asset('b')}` }))
+})
+
+it('checks pictured character place and prop separately without treating a voice as a missing picture', () => {
+  const settings: Film = {
+    ...film,
+    entities: [
+      ...film.entities,
+      {
+        id: 'place',
+        name: '防波堤',
+        kind: 'place',
+        current: 'place-1',
+        revisions: [{ id: 'place-1', created: 1, notes: '', avoid: '', references: [], variant: '' }],
+      },
+      {
+        id: 'prop',
+        name: '录音机',
+        kind: 'prop',
+        current: 'prop-1',
+        revisions: [{ id: 'prop-1', created: 1, notes: '', avoid: '', references: [], variant: '' }],
+      },
+      {
+        id: 'voice',
+        name: '父亲',
+        kind: 'voice',
+        current: 'voice-1',
+        revisions: [{ id: 'voice-1', created: 1, notes: '', avoid: '', references: [], variant: '' }],
+      },
+    ],
+  }
+  const referencedStory: StoryDraft = {
+    ...story,
+    shots: [{ ...story.shots[0]!, people: '林遥', scene: '防波堤', action: '林遥拿起录音机', sound: '父亲的录音' }],
+  }
+  const { page } = render({ film: settings, story: referencedStory })
+  expect(page.text()).toContain('缺图：林遥、防波堤、录音机')
+  expect(page.text()).not.toContain('父亲')
 })

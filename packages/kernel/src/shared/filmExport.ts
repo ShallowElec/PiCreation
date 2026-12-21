@@ -10,6 +10,8 @@ export interface FilmIssue {
     | 'source-range'
     | 'audio-overflow'
     | 'caption-overflow'
+    | 'empty-caption'
+    | 'muted-sound'
     | 'transition-clamped'
     | 'encoder'
   message: string

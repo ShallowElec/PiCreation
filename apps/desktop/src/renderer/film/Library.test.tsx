@@ -147,6 +147,103 @@ it('adds an entity with a frozen initial revision', async () => {
   })
 })
 
+it('binds the first setting from a storyboard shot without replacing any story data', async () => {
+  const unbound: Film = {
+    ...film,
+    entities: [
+      {
+        id: 'lin',
+        name: '林遥',
+        kind: 'character',
+        current: 'rev-1',
+        revisions: [{ id: 'rev-1', created: 1, notes: '', avoid: '', references: [], variant: '' }],
+      },
+    ],
+    episodes: [{ ...film.episodes[0]!, shots: [] }],
+  }
+  const { onChange, page } = render({ film: unbound })
+  await page.click('设定')
+  expect(page.text()).toContain('缺图')
+  expect(page.text()).toContain('未用于此镜')
+  await page.click('用于此镜')
+  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  expect(saved.episodes[0]?.shots).toEqual([{ id: 's', references: [{ entityId: 'lin', revisionId: 'rev-1' }] }])
+})
+
+it('adds a picture only to the chosen visual setting while leaving a voice without a picture warning', async () => {
+  const settings: Film = {
+    ...film,
+    entities: [
+      {
+        id: 'lin',
+        name: '林遥',
+        kind: 'character',
+        current: 'lin-1',
+        revisions: [{ id: 'lin-1', created: 1, notes: '', avoid: '', references: [], variant: '' }],
+      },
+      {
+        id: 'voice',
+        name: '父亲',
+        kind: 'voice',
+        current: 'voice-1',
+        revisions: [{ id: 'voice-1', created: 1, notes: '', avoid: '', references: [], variant: '' }],
+      },
+    ],
+  }
+  const { onChange, page } = render({ film: settings })
+  await page.click('设定')
+  expect(page.text()).toContain('缺图')
+  expect(page.text()).not.toContain('待补声音')
+  await page.click('展开管理器')
+  await page.click('添加图片：防波堤')
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
+  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  expect(saved.entities.find((entity) => entity.id === 'lin')?.revisions[0]?.references).toEqual([film.materials[0]?.source])
+  expect(saved.entities.find((entity) => entity.id === 'voice')?.revisions[0]?.references).toEqual([])
+})
+
+it('keeps a selected old setting version until the user explicitly updates this shot', async () => {
+  const versioned: Film = {
+    ...film,
+    entities: [
+      {
+        id: 'lin',
+        name: '林遥',
+        kind: 'character',
+        current: 'new',
+        revisions: [
+          { id: 'old', created: 1, notes: '旧造型', avoid: '', references: [{ asset, kind: 'image', name: '旧造型' }], variant: '' },
+          { id: 'new', created: 2, notes: '新造型', avoid: '', references: [{ asset, kind: 'image', name: '新造型' }], variant: '' },
+        ],
+      },
+    ],
+    episodes: [
+      {
+        ...film.episodes[0]!,
+        shots: [{ id: 's', references: [{ entityId: 'lin', revisionId: 'old' }] }],
+        takes: [
+          {
+            id: 'take',
+            shotId: 's',
+            source: { asset, kind: 'image', name: '已选画面' },
+            created: 1,
+            references: [{ entityId: 'lin', revisionId: 'old' }],
+            notes: '',
+            by: '本机',
+          },
+        ],
+      },
+    ],
+  }
+  const { onChange, page } = render({ film: versioned })
+  await page.click('设定')
+  expect(page.text()).toContain('旧版本')
+  await page.click('更新版本')
+  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  expect(saved.episodes[0]?.shots[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'new' }])
+  expect(saved.episodes[0]?.takes[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'old' }])
+})
+
 it('imports several selected files together and reports unsupported files without discarding valid ones', async () => {
   const first = `${'b'.repeat(64)}.png`
   const second = `${'c'.repeat(64)}.png`

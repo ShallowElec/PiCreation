@@ -38,8 +38,11 @@
 }
 
 .film-inspector-body {
+  flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 12px;
 }
 
 .film-inspector-section {
@@ -63,13 +66,18 @@
 
 .film-inspector-note,
 .film-inspector-warning,
-.film-inspector-error {
+.film-inspector-error,
+.film-inspector-timing {
   margin: 7px 0 0;
   line-height: 1.45;
 }
 
 .film-inspector-note {
   color: var(--sr-t3, #827b73);
+}
+.film-inspector-timing {
+  color: var(--sr-t2, #bbb4aa);
+  font-variant-numeric: tabular-nums;
 }
 .film-inspector-warning {
   color: var(--sr-star, #e6bd67);
@@ -94,6 +102,15 @@
   gap: 8px;
   min-height: 29px;
   color: var(--sr-t2, #bbb4aa);
+}
+.film-inspector-field > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.film-inspector-field > span small {
+  color: var(--sr-t3, #827b73);
+  font-size: 10px;
 }
 
 .film-inspector-field > input,

@@ -42,6 +42,14 @@ function cut(a: FilmSource, b: FilmSource, voice: FilmSource): Cut {
 }
 
 describe('film render', () => {
+  it('locates blank cues and accepts audio rounded to the nearest sample', async () => {
+    const frame = video(media('mp4', 'd'))
+    const value = cut(frame, frame, sound(media('wav', 'b')))
+    value.captions[0]!.text = '  '
+    value.sounds[0]!.source.duration = 1.5 - 0.00001
+    const issues = await preflightCut(value, async () => '/approved/media')
+    expect(issues.errors).toEqual([expect.objectContaining({ code: 'empty-caption', item: 'caption' })])
+  })
   it('keeps dissolve timing equal to the sequential picture timeline and rejects overflow', async () => {
     const source = video(media('mp4', 'a'))
     const value = cut(source, source, sound(media('wav', 'b')))

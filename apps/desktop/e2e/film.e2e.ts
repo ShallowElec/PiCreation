@@ -1,9 +1,14 @@
 import { expect } from '@playwright/test'
 import { launch, test } from './app'
 
-const still = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+const dockStill = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4EBQEAAOaAYXYH7PuAAAAAElFTkSuQmCC', 'base64')
+const lighthouseStill = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPwWJkFAAKYAVyZQEkNAAAAAElFTkSuQmCC',
+  'base64',
+)
 
-test('takes a script through storyboard and a two-episode cut, replaces placeholders with local stills, then checks export', async () => {
+test('exports a two-shot episode with inspected previews after switching episodes', async () => {
+  test.setTimeout(90_000)
   const app = await launch()
   try {
     const page = await app.firstWindow()
@@ -37,21 +42,26 @@ test('takes a script through storyboard and a two-episode cut, replaces placehol
     await episodes.getByRole('button', { name: '创建', exact: true }).click()
     await expect(page.getByRole('button', { name: '第 2 集', exact: true })).toBeVisible()
     await views.getByRole('button', { name: '剧本', exact: true }).click()
-    await page.getByRole('main', { name: '剧本' }).getByLabel('剧本', { exact: true }).fill('第二集独立剧本。')
+    const secondScript = page.getByRole('main', { name: '剧本' })
+    await secondScript.getByLabel('剧本', { exact: true }).fill('第二集独立剧本。')
+    await expect(secondScript.getByText('已保存', { exact: true })).toBeVisible()
     await views.getByRole('button', { name: '剪辑', exact: true }).click()
     await editor.getByRole('button', { name: '第 2 集', exact: true }).click()
     await page.getByRole('dialog', { name: '剧集' }).getByRole('button', { name: '第 1 集', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: '剧集' })).toBeHidden()
+    await expect(editor.getByRole('button', { name: '第 1 集', exact: true })).toBeVisible()
     await expect(editor.locator('.film-video')).toHaveCount(2)
 
     await editor.getByRole('button', { name: /镜待补画面$/ }).click()
     await editor.getByRole('button', { name: '素材', exact: true }).click()
     const library = page.getByRole('complementary', { name: '素材与设定' })
     const upload = library.locator('input[type=file]')
-    await upload.setInputFiles({ name: 'dock.png', mimeType: 'image/png', buffer: still })
+    await upload.setInputFiles({ name: 'dock.png', mimeType: 'image/png', buffer: dockStill })
     await library.getByRole('button', { name: '填入镜头', exact: true }).last().click()
+    await expect(editor.getByRole('button', { name: '1 镜待补画面', exact: true })).toBeVisible()
     await editor.getByRole('button', { name: /镜待补画面$/ }).click()
     await library.getByRole('button', { name: '素材', exact: true }).click()
-    await upload.setInputFiles({ name: 'lighthouse.png', mimeType: 'image/png', buffer: still })
+    await upload.setInputFiles({ name: 'lighthouse.png', mimeType: 'image/png', buffer: lighthouseStill })
     await library.getByRole('button', { name: '填入镜头', exact: true }).last().click()
     await expect(editor.getByRole('button', { name: /镜待补画面$/ })).toHaveCount(0)
 
@@ -60,12 +70,27 @@ test('takes a script through storyboard and a two-episode cut, replaces placehol
     await expect(exportDialog).toBeVisible()
     await expect(exportDialog.getByText('正在检查媒体与导出条件…')).toHaveCount(0)
     const exportButton = exportDialog.getByRole('button', { name: '导出', exact: true })
-    if (await exportButton.isEnabled()) {
-      await exportButton.click()
-      await expect(exportDialog.locator('.film-export-result, [role=alert]')).toBeVisible()
-    } else {
-      await expect(exportDialog.getByRole('alert')).toBeVisible()
-    }
+    await expect(exportDialog.getByRole('alert')).toHaveCount(0)
+    await expect(exportButton).toBeEnabled()
+    await exportButton.click()
+
+    const inspection = exportDialog.getByRole('region', { name: '导出验片' })
+    await expect(inspection).toBeVisible()
+    await expect(exportDialog.getByRole('alert')).toHaveCount(0)
+    await expect(inspection.getByText('1920 × 1080 · 0:06 · 24 fps · 无声音', { exact: true })).toBeVisible()
+    const previews = inspection.getByRole('region', { name: '首中尾帧' }).getByRole('img')
+    await expect(previews).toHaveCount(3)
+    await expect(previews.first()).toHaveAttribute('alt', '首帧')
+    await expect(previews.nth(1)).toHaveAttribute('alt', '中间帧')
+    await expect(previews.nth(2)).toHaveAttribute('alt', '尾帧')
+    await expect
+      .poll(() =>
+        previews.evaluateAll((images) =>
+          images.every((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0),
+        ),
+      )
+      .toBe(true)
+    await expect(inspection.getByText('未检测到黑场。', { exact: true })).toBeVisible()
   } finally {
     await app.close()
   }

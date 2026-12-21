@@ -99,6 +99,22 @@ it('keeps picture controls unavailable on a locked picture track', () => {
   expect(props.onEdit).not.toHaveBeenCalled()
 })
 
+it('detaches audio only from an editable selected video clip', async () => {
+  const onDetachAudio = vi.fn().mockResolvedValue(undefined)
+  const video = { ...cut, clips: [{ ...cut.clips[0]!, source: { asset: `${'v'.repeat(64)}.mp4`, kind: 'video' as const, name: '渡轮' } }] }
+  const { page } = render({ cut: video, onDetachAudio })
+  await page.click('分离音频')
+  expect(onDetachAudio).toHaveBeenCalledWith(video.clips[0])
+
+  const locked = render({ cut: { ...video, locked: ['picture'] }, onDetachAudio })
+  await locked.page.click('分离音频')
+  expect(onDetachAudio).toHaveBeenCalledTimes(1)
+
+  const failed = render({ cut: video, onDetachAudio: vi.fn().mockRejectedValue(new Error('no audio')) })
+  await failed.page.click('分离音频')
+  await vi.waitFor(() => expect(failed.page.text()).toContain('分离音频失败'))
+})
+
 it('preserves a revised transcript and marks its linked captions for review', async () => {
   const { props, page } = render({ selected: 'voice' })
   await page.type('转写', '潮水已经退去。')
@@ -122,6 +138,18 @@ it('creates a review-marked caption from the actual voice transcript', async () 
       caption: expect.objectContaining({ text: '等潮水退去。', soundId: 'voice', review: true }),
     }),
   )
+})
+
+it('uses Chinese sound track names and shows seconds beside sound and caption timing', () => {
+  const ambience = { ...cut, sounds: [{ ...cut.sounds[0]!, track: 'ambience' as const }] }
+  const sound = render({ cut: ambience, selected: 'voice' })
+  expect(sound.page.text()).toContain('环境')
+  expect(sound.page.text()).not.toContain('ambience')
+  expect(sound.page.text()).toContain('时间线 0.42 秒–1.92 秒')
+
+  const caption = render({ selected: 'caption' })
+  expect(caption.page.text()).toContain('时间线 0.42 秒–1.92 秒')
+  expect(caption.page.text()).toContain('时间 · 帧 · 24 fps')
 })
 
 it('splits selected caption text with a visible action', async () => {

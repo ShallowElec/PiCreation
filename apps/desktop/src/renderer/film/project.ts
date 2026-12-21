@@ -41,6 +41,8 @@ class Editor {
   }
   snapshot = () => this.value
 
+  isCurrent = (film: Film) => !!this.notify && this.value.film === film && this.value.status === 'saved'
+
   private publish(next: Work) {
     this.value = next
     this.notify?.()
@@ -142,6 +144,6 @@ export function useFilm(store: Store) {
     window.addEventListener('beforeunload', protect)
     return () => window.removeEventListener('beforeunload', protect)
   }, [editor])
-  return { ...value, change: editor.change, open: editor.open, flush: editor.flush, reload: editor.reload }
+  return { ...value, change: editor.change, open: editor.open, flush: editor.flush, reload: editor.reload, isCurrent: editor.isCurrent }
 }
 export type FilmEditor = ReturnType<typeof useFilm>

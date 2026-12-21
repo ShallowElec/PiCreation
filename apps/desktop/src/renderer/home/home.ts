@@ -212,9 +212,9 @@ export function filterProjects(summaries: readonly ProjectSummary[], query: stri
 }
 
 /** Returns the lead 16:9 thumbnail URL for a project card, or null when the project has no rendered thumbnails yet. */
-export function coverThumbUrl(project: Pick<ProjectSummary, 'open' | 'key' | 'missing' | 'problem' | 'layout'>): string | null {
+export function coverThumbUrl(project: Pick<ProjectSummary, 'open' | 'key' | 'missing' | 'problem' | 'cover' | 'layout'>): string | null {
   if (project.missing || project.problem) return null
-  const first = project.layout.find((item) => item.thumb !== null)?.thumb
+  const first = project.cover ?? project.layout.find((item) => item.thumb !== null)?.thumb
   if (!first) return null
   return project.open ? thumbUrl(first, COVER_WIDTH) : libraryThumbUrl(project.key, first, COVER_WIDTH)
 }

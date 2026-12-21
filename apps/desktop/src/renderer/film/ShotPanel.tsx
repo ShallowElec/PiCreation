@@ -7,7 +7,7 @@ import * as imageActions from '../actions/image'
 import * as commands from '../actions/commands'
 import { declared, runsFree } from '../canvas/RecipeBar'
 import type { Store } from '../store'
-import { failedShotNodes, selectedTake, shotCandidates, shotNodes, type ShotCandidate } from './shotMedia'
+import { failedShotNodes, selectedTake, shotCandidates, shotNodes, shotSettings, type ShotCandidate } from './shotMedia'
 import './shotPanel.css'
 
 export interface ShotPanelProps {
@@ -43,16 +43,6 @@ function Preview({ candidate, label }: { candidate?: Pick<ShotCandidate, 'source
   return <img className="shot-preview" src={src} alt={label} />
 }
 
-function refsFor(film: Film, shotId: string) {
-  const episode = activeEpisode(film)
-  const shot = episode.shots.find((item) => item.id === shotId)
-  return (shot?.references ?? []).map((reference) => {
-    const entity = film.entities.find((item) => item.id === reference.entityId)
-    const revision = entity?.revisions.find((item) => item.id === reference.revisionId)
-    return { reference, entity, revision, stale: Boolean(entity && entity.current !== reference.revisionId) }
-  })
-}
-
 function shortShot(shot: StoryShot): string {
   return shot.number || shot.action || '未命名镜头'
 }
@@ -81,7 +71,7 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
   const nodes = useMemo(() => new Map(shots.map((shot) => [shot.id, shotNodes(store, shot.id)])), [store, shots])
   const failures = failedShotNodes(store, shotId)
   const review = shots.flatMap((shot) => {
-    const stale = refsFor(film, shot.id).some((reference) => reference.stale)
+    const stale = shotSettings(film, shot).some((setting) => setting.stale)
     const selected = selectedTake(film, shot.id)
     return (nodes.get(shot.id) ?? []).flatMap((node) => {
       const selectedHere = selected && node.image.results.some((result) => result.asset === selected.source.asset)
@@ -269,9 +259,9 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
           const previous = index > 0 ? selectedTake(film, shots[index - 1]!.id) : undefined
           const next = index + 1 < shots.length ? selectedTake(film, shots[index + 1]!.id) : undefined
           const nextNode = index + 1 < shots.length ? nodes.get(shots[index + 1]!.id)?.[0] : undefined
-          const refs = refsFor(film, shot.id)
-          const missing = refs.filter((item) => !item.revision || item.revision.references.length === 0)
-          const stale = refs.filter((item) => item.stale)
+          const settings = shotSettings(film, shot)
+          const missing = settings.filter((setting) => setting.missingPicture)
+          const stale = settings.filter((setting) => setting.stale)
           const failed = failedShotNodes(store, shot.id)
           return (
             <section key={shot.id} className="shot-card" aria-label={`镜头 ${shortShot(shot)}`}>
@@ -293,8 +283,8 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
               </div>
               {(stale.length > 0 || missing.length > 0) && (
                 <div className="shot-refs" role="status">
-                  {stale.length > 0 && <span>参考已更新</span>}
-                  {missing.length > 0 && <span>缺参考：{missing.map((item) => item.entity?.name ?? '设定').join('、')}</span>}
+                  {stale.length > 0 && <span>设定已更新</span>}
+                  {missing.length > 0 && <span>缺图：{missing.map((item) => item.entity.name).join('、')}</span>}
                   <button type="button" className="link" onClick={() => onReferences(shot.id)}>
                     补参考
                   </button>

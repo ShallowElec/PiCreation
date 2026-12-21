@@ -2,10 +2,10 @@ import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
 import { STORY, storySchema } from '@picreation/kernel/shared/story'
-import { pictureLength, sourceSchema, type Cut, type FilmSource } from '@picreation/kernel/shared/timeline'
+import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
 import { redo, undo } from '../actions'
-import { randomId } from '../bridge'
+import { api, randomId } from '../bridge'
 import { WorkspaceTabs } from '../chrome/TopClusters'
 import * as icon from '../icons'
 import { holds, useStore, type Store, type Workspace } from '../store'
@@ -232,6 +232,15 @@ export function FilmWorkspace({ store }: { store: Store }) {
       },
     }
   }
+  const detachAudio = async (clip: FilmClip) => {
+    if (readOnly || !own || !(await editor.flush())) throw new Error('请先保存剪辑')
+    if (!editor.isCurrent(film)) throw new Error('剪辑已变更')
+    const source = await api.filmAudioSource(store.state.documentId, episode.id, cut.id, clip.id)
+    if (!editor.isCurrent(film)) throw new Error('剪辑已变更，请重试')
+    const nextId = randomId()
+    update(editCut(cut, { type: 'detachAudio', clip: clip.id, source, nextId }))
+    setSelected(nextId)
+  }
   const addCaption = () => {
     const start = markers.start ?? frame
     const end = markers.end ?? Math.min(start + cut.fps * 2, length)
@@ -239,8 +248,9 @@ export function FilmWorkspace({ store }: { store: Store }) {
       toast(cut.locked.includes('captions') ? '字幕轨已锁定' : '请在画面范围内添加字幕')
       return
     }
-    const caption = { id: randomId(), text: '', start, frames: end - start }
-    edit({ type: 'addCaption', caption })
+    // A blank field stays in the inspector until the author types. It cannot be exported as an empty subtitle.
+    const caption = { id: randomId(), text: '', start, frames: end - start, review: true }
+    update({ ...cut, captions: [...cut.captions, caption] })
     setSelected(caption.id)
     setPanel('inspector')
   }
@@ -529,6 +539,7 @@ export function FilmWorkspace({ store }: { store: Store }) {
               onShot={(id) => void go('board', id)}
               onClose={() => setPanel(undefined)}
               takes={episode.takes}
+              {...(own ? { onDetachAudio: detachAudio } : {})}
             />
           </>
         )}

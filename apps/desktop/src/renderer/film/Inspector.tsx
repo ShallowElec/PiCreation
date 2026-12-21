@@ -14,18 +14,25 @@ export interface InspectorProps {
   onShot?(id: string): void
   onClose(): void
   takes: Take[]
+  onDetachAudio?(clip: FilmClip): Promise<void>
 }
 
 const clipTracks: Track[] = ['picture']
 const captionTracks: Track[] = ['captions']
 const soundTracks = (sound: SoundClip): Track[] => [sound.track]
+const soundTrackName: Record<SoundClip['track'], string> = { dialogue: '对白', ambience: '环境', effects: '音效', music: '配乐' }
 const sourceFrames = (cut: Cut, source: FilmClip['source']) =>
   source?.duration === undefined ? undefined : Math.floor(source.duration * cut.fps)
+const seconds = (frame: number, fps: number) => `${(frame / fps).toFixed(2)} 秒`
+const range = (start: number, frames: number, fps: number) => `${seconds(start, fps)}–${seconds(start + frames, fps)}`
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="film-inspector-field">
-      <span>{label}</span>
+      <span>
+        {label}
+        {hint && <small>{hint}</small>}
+      </span>
       {children}
     </label>
   )
@@ -38,6 +45,7 @@ function NumberField({
   max,
   step = 1,
   disabled,
+  unit,
   onValue,
 }: {
   label: string
@@ -46,10 +54,11 @@ function NumberField({
   max?: number
   step?: number
   disabled: boolean
+  unit?: string
   onValue(value: number): void
 }) {
   return (
-    <Field label={label}>
+    <Field label={label} hint={unit}>
       <input
         type="number"
         aria-label={label}
@@ -77,9 +86,10 @@ function ActionRow({ children }: { children: ReactNode }) {
   return <div className="film-inspector-actions">{children}</div>
 }
 
-export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, onClose, takes }: InspectorProps) {
+export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, onClose, takes, onDetachAudio }: InspectorProps) {
   const [error, setError] = useState('')
   const [captionCaret, setCaptionCaret] = useState<Record<string, number>>({})
+  const [detaching, setDetaching] = useState(false)
   const selectedItem = selectedTimelineItem(cut, selected)
   const locked = (...tracks: Track[]) => readOnly || tracksLocked(cut, tracks)
   const fail = (message: string) => setError(message)
@@ -142,11 +152,12 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
           )}
           {clip.excluded && <p className="film-inspector-note">已从成片排除</p>}
         </Section>
-        <Section title="素材">
-          <NumberField label="源入" value={clip.inFrame} min={0} disabled={unavailable} onValue={setSourceIn} />
-          <NumberField label="源出" value={end} min={clip.inFrame + 1} disabled={unavailable} onValue={setSourceEnd} />
+        <Section title={`素材 · 帧 · ${cut.fps} fps`}>
+          <NumberField label="源入" unit="帧" value={clip.inFrame} min={0} disabled={unavailable} onValue={setSourceIn} />
+          <NumberField label="源出" unit="帧" value={end} min={clip.inFrame + 1} disabled={unavailable} onValue={setSourceEnd} />
           <NumberField
             label="时长"
+            unit="帧"
             value={clip.frames}
             min={1}
             disabled={unavailable || Boolean(clip.excluded)}
@@ -198,6 +209,7 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
             />
             <NumberField
               label="转场帧"
+              unit="帧"
               value={clip.transitionFrames}
               min={0}
               disabled={unavailable}
@@ -247,6 +259,30 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
         )}
         <Section title="编辑">
           <ActionRow>
+            {clip.source?.kind === 'video' && onDetachAudio && (
+              <button
+                type="button"
+                disabled={unavailable || detaching}
+                onClick={() => {
+                  setDetaching(true)
+                  void onDetachAudio(clip).then(
+                    () => setDetaching(false),
+                    (error: unknown) => {
+                      setDetaching(false)
+                      fail(
+                        error instanceof Error &&
+                          /^[\u4e00-\u9fff， 、A-Za-z0-9]{2,40}$/.test(error.message) &&
+                          /[\u4e00-\u9fff]/.test(error.message)
+                          ? error.message
+                          : '分离音频失败',
+                      )
+                    },
+                  )
+                }}
+              >
+                {detaching ? '分离中' : '分离音频'}
+              </button>
+            )}
             <button
               type="button"
               disabled={unavailable || Boolean(clip.excluded)}
@@ -359,11 +395,13 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
       <>
         <Section title="声音">
           <p className="film-inspector-name">{sound.source.name}</p>
-          <p className="film-inspector-note">{sound.track === 'dialogue' ? '对白' : sound.track}</p>
+          <p className="film-inspector-note">{soundTrackName[sound.track]}</p>
+          <p className="film-inspector-timing">时间线 {range(sound.start, sound.frames, cut.fps)}</p>
         </Section>
-        <Section title="素材">
+        <Section title={`素材 · 帧 · ${cut.fps} fps`}>
           <NumberField
             label="时间线入"
+            unit="帧"
             value={sound.start}
             min={0}
             disabled={unavailable}
@@ -371,6 +409,7 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
           />
           <NumberField
             label="源入"
+            unit="帧"
             value={sound.inFrame}
             min={0}
             disabled={unavailable}
@@ -378,6 +417,7 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
           />
           <NumberField
             label="源出"
+            unit="帧"
             value={sound.inFrame + sound.frames}
             min={sound.inFrame + 1}
             disabled={unavailable}
@@ -385,6 +425,7 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
           />
           <NumberField
             label="时长"
+            unit="帧"
             value={sound.frames}
             min={1}
             disabled={unavailable}
@@ -395,6 +436,7 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
           <div className="film-inspector-grid">
             <NumberField
               label="淡入"
+              unit="帧"
               value={sound.fadeIn}
               min={0}
               max={sound.frames}
@@ -403,6 +445,7 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
             />
             <NumberField
               label="淡出"
+              unit="帧"
               value={sound.fadeOut}
               min={0}
               max={sound.frames}
@@ -493,10 +536,12 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
       <>
         <Section title="字幕">
           <p className="film-inspector-name">{caption.soundId ? '关联对白' : '独立字幕'}</p>
+          <p className="film-inspector-timing">时间线 {range(caption.start, caption.frames, cut.fps)}</p>
         </Section>
-        <Section title="时间">
+        <Section title={`时间 · 帧 · ${cut.fps} fps`}>
           <NumberField
             label="开始"
+            unit="帧"
             value={caption.start}
             min={0}
             disabled={unavailable}
@@ -504,6 +549,7 @@ export function Inspector({ cut, selected, onChange, onEdit, readOnly, onShot, o
           />
           <NumberField
             label="时长"
+            unit="帧"
             value={caption.frames}
             min={1}
             disabled={unavailable}

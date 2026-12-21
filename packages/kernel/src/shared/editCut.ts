@@ -1,4 +1,5 @@
 import { pictureLength } from './timeline'
+import { audioTracks } from './timeline'
 import type { Caption, Cut, FilmSource, SoundClip, Track } from './timeline'
 
 export type EditAction =
@@ -11,6 +12,7 @@ export type EditAction =
   | { type: 'moveClip'; clip: string; to: number }
   | { type: 'exclude'; clip: string; excluded?: boolean }
   | { type: 'replaceTake'; clip: string; source: FilmSource; ripple?: boolean }
+  | { type: 'detachAudio'; clip: string; source: FilmSource; nextId: string }
   | { type: 'addSound'; sound: SoundClip }
   | { type: 'moveSound'; sound: string; start: number; inFrame?: number }
   | { type: 'trimSound'; sound: string; start?: number; frames?: number; inFrame?: number }
@@ -105,6 +107,22 @@ function withRippleDelete(cut: Cut, clip: string, start: number, frames: number)
       return { ...caption, start: caption.start + delta }
     }),
   }
+}
+
+function withLinkedCaptions(cut: Cut, sound: SoundClip, next: SoundClip, reviewBounds = false): Pick<Cut, 'captions'> {
+  if (!cut.sync.includes('captions')) return { captions: cut.captions }
+  const linked = cut.captions.filter((caption) => caption.soundId === sound.id)
+  if (!linked.length) return { captions: cut.captions }
+  unlocked(cut, 'captions')
+  const delta = next.start - sound.start
+  const soundEnd = endOf(next)
+  const captions = cut.captions.map((caption) => {
+    if (caption.soundId !== sound.id) return caption
+    const moved = { ...caption, start: caption.start + delta }
+    if (moved.start < 0) fail('同步字幕不能移到时间线外')
+    return reviewBounds && (moved.start < next.start || endOf(moved) > soundEnd) ? { ...moved, review: true } : moved
+  })
+  return { captions }
 }
 
 /** The timeline's picture end excludes intentionally excluded clips. */
@@ -272,6 +290,48 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     const sync = withPictureDelta(cut, clipStart(cut, clip.id)! + clip.frames, delta)
     return { ...cut, clips: replaceAt(cut.clips, index, { ...clip, source: action.source, frames }), ...sync }
   }
+  if (action.type === 'detachAudio') {
+    unlocked(cut, 'picture')
+    const [clip, index] = item(cut.clips, action.clip, '画面片段')
+    if (clip.excluded) fail('不能分离已排除镜头')
+    if (clip.source?.kind !== 'video') fail('镜头没有可分离原声')
+    if (clip.volume === 0) fail('镜头已静音')
+    if (cut.sounds.some((sound) => sound.linkedClip === clip.id)) fail('镜头原声已分离')
+    if (action.source.kind !== 'audio' || !action.source.asset.endsWith('.wav')) fail('请提供已提取的 WAV 原声')
+    if (action.source.duration === undefined || Math.abs(action.source.duration - clip.frames / cut.fps) > 1 / 48_000 + Number.EPSILON)
+      fail('原声时长与镜头不符')
+    if (
+      cut.clips.some((item) => item.id === action.nextId) ||
+      cut.sounds.some((item) => item.id === action.nextId) ||
+      cut.captions.some((item) => item.id === action.nextId)
+    )
+      fail('片段 ID 已存在')
+    const start = clipStart(cut, clip.id)!
+    const vacant = audioTracks.filter(
+      (candidate) => !cut.sounds.some((sound) => sound.track === candidate && sound.start < start + clip.frames && endOf(sound) > start),
+    )
+    const track: SoundClip['track'] | undefined = vacant.find((candidate) => !cut.locked.includes(candidate))
+    if (track === undefined) fail(vacant.length ? '轨道已锁定' : '当前时间没有可用音轨')
+    return {
+      ...cut,
+      clips: replaceAt(cut.clips, index, { ...clip, volume: 0 }),
+      sounds: [
+        ...cut.sounds,
+        {
+          id: action.nextId,
+          source: action.source,
+          track: track!,
+          start,
+          inFrame: 0,
+          frames: clip.frames,
+          volume: clip.volume,
+          fadeIn: 0,
+          fadeOut: 0,
+          linkedClip: clip.id,
+        },
+      ],
+    }
+  }
   if (action.type === 'addSound') {
     unlocked(cut, action.sound.track)
     if (
@@ -291,7 +351,9 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     const frames = action.type === 'trimSound' ? (action.frames ?? sound.frames) : sound.frames
     nonnegative(start)
     sourceWindow(cut, sound.source, inFrame, frames)
-    return { ...cut, sounds: replaceAt(cut.sounds, index, { ...sound, start, inFrame, frames }) }
+    const next = { ...sound, start, inFrame, frames }
+    const captions = withLinkedCaptions(cut, sound, next, action.type === 'trimSound')
+    return { ...cut, sounds: replaceAt(cut.sounds, index, next), ...captions }
   }
   if (action.type === 'addCaption') {
     unlocked(cut, 'captions')
@@ -318,7 +380,9 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     unlocked(cut, sound.track)
     const max = pictureEnd(cut) - sound.frames
     if (max < 0) fail('画面长度不足以容纳这段声音')
-    return { ...cut, sounds: replaceAt(cut.sounds, index, { ...sound, start: Math.min(sound.start, max) }) }
+    const next = { ...sound, start: Math.min(sound.start, max) }
+    const captions = withLinkedCaptions(cut, sound, next)
+    return { ...cut, sounds: replaceAt(cut.sounds, index, next), ...captions }
   }
   unlocked(cut, 'picture')
   const missing = endOf(sound) - pictureEnd(cut)

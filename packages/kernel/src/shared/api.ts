@@ -612,6 +612,14 @@ export interface ProjectSummary {
   bounds: { x: number; y: number; w: number; h: number }
   /** Its largest and newest pictures, at most `LAYOUT_LIMIT`, as they sit on its canvas. */
   layout: IslandItem[]
+  /** A still the project selected for its home cover, when it has one. */
+  cover?: string
+  /** Shots in the open episode's valid storyboard. */
+  shots?: number
+  /** Duration in seconds of the open episode's active cut, when it has playable pictures. */
+  duration?: number
+  /** How many episodes the project has, omitted for a standalone episode. */
+  episodes?: number
 }
 
 /** A model, LoRA or VAE a project's recipes name, as a project bundle records it for the machine it is opened on. */

@@ -16,9 +16,13 @@ import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, writ
 import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
 import type { ChoiceKind, CurrentIds } from './shared/models'
 import { TRASH_BATCH } from './shared/calls/project'
+import { activeCut, activeEpisode, filmSchema } from './shared/film'
 import { ASSET_ID, isPictureAsset } from './shared/image'
 import { miniatureOf } from './shared/miniature'
+import { FILM } from './shared/nodeTypes'
 import { KernelError } from './shared/rpc'
+import { STORY, storySchema } from './shared/story'
+import { pictureLength, type FilmSource } from './shared/timeline'
 import { emptyTrash, newBatch } from './trash'
 import type { Workspace } from './workspace'
 
@@ -63,7 +67,22 @@ export const ONLY_IN_FOLDER = '只能删除项目文件夹里的项目；其他�
 export const openedLast = (recent: string[], dir: string): string[] => [dir, ...recent.filter((d) => d !== dir)].slice(0, RECENT_LIMIT)
 
 /** What a project's files say, kept until its project.json changes. */
-type Contents = Pick<ProjectSummary, 'name' | 'format' | 'app' | 'problem' | 'pictures' | 'videos' | 'bytes' | 'bounds' | 'layout'>
+type Contents = Pick<
+  ProjectSummary,
+  | 'name'
+  | 'format'
+  | 'app'
+  | 'problem'
+  | 'pictures'
+  | 'videos'
+  | 'bytes'
+  | 'bounds'
+  | 'layout'
+  | 'cover'
+  | 'shots'
+  | 'duration'
+  | 'episodes'
+>
 
 const NOWHERE = { x: 0, y: 0, w: 0, h: 0 }
 
@@ -212,6 +231,47 @@ async function copyAcross(from: string, to: string, warn: (message: string) => v
 function miniature(file: RawProject): Pick<Contents, 'pictures' | 'videos' | 'bounds' | 'layout'> {
   const document = file['document']
   return miniatureOf(isObject(document) && isObject(document['nodes']) ? Object.values(document['nodes']) : [])
+}
+
+const still = (source: FilmSource): string | undefined => {
+  const asset = source.kind === 'image' ? source.asset : source.poster
+  return asset && isPictureAsset(asset) ? asset : undefined
+}
+
+/** The deliberate take selection is the cover; timeline, render and canvas stills are progressively weaker fallbacks. */
+function filmSummary(
+  file: RawProject,
+  layout: ProjectSummary['layout'],
+): Pick<ProjectSummary, 'cover' | 'shots' | 'duration' | 'episodes'> {
+  const document = file['document']
+  if (!isObject(document) || !isObject(document['nodes'])) return {}
+  const nodes = document['nodes']
+  const params = (id: string) => (isObject(nodes[id]) ? nodes[id]['params'] : undefined)
+  const story = storySchema.safeParse(params(STORY))
+  const film = filmSchema.safeParse(params(FILM))
+  const shots = story.success ? { shots: story.data.shots.length } : {}
+  const canvasCover = layout.find((item) => item.thumb !== null)?.thumb
+  if (!film.success) return { ...shots, ...(canvasCover ? { cover: canvasCover } : {}) }
+  const episode = activeEpisode(film.data)
+  const cut = activeCut(episode)
+  const chosen = episode.shots.flatMap((shot) => {
+    const take = shot.selected ? episode.takes.find((item) => item.id === shot.selected) : undefined
+    return take ? [take.source] : []
+  })
+  const fromCut = cut.clips.flatMap((clip) => (!clip.excluded && clip.source ? [clip.source] : []))
+  const fromExport = episode.exports
+    .filter((item) => item.cutId === cut.id)
+    .flatMap((item) => item.stills.slice(0, 1))
+    .reverse()
+  const cover = [...chosen, ...fromCut, ...fromExport].map(still).find((asset) => asset !== undefined) ?? canvasCover
+  const frames = pictureLength(cut)
+  const hasPicture = cut.clips.some((clip) => !clip.excluded && clip.source !== undefined)
+  return {
+    ...shots,
+    ...(cover ? { cover } : {}),
+    ...(hasPicture && frames > 0 ? { duration: frames / cut.fps } : {}),
+    ...(film.data.episodes.length > 1 ? { episodes: film.data.episodes.length } : {}),
+  }
 }
 
 export interface ProjectsOptions {
@@ -710,7 +770,7 @@ export class Projects {
     } catch (error) {
       return { ...this.#about(dir, file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
     }
-    return { ...this.#about(dir, file), ...pictures, bytes: await assetBytes(dir) }
+    return { ...this.#about(dir, file), ...pictures, ...filmSummary(file, pictures.layout), bytes: await assetBytes(dir) }
   }
 
   #about(dir: string, file: RawProject | undefined): Pick<Contents, 'name' | 'format' | 'app'> {

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -220,6 +220,89 @@ it('exports cropped video cuts with cross-cut sound and selected SRT captions fr
   expect(record.video.duration).toBeCloseTo(1, 2)
   expect(record.subtitles).toContain('父亲的录音')
   expect(await stat(kernel.assetPath(record.video.asset)!)).toMatchObject({ size: expect.any(Number) })
+})
+
+it('extracts a saved current video clip’s actual original audio as a duration-matched WAV', async () => {
+  const voice = await media(wav(2))
+  cut = {
+    ...cut,
+    sounds: [
+      {
+        id: 'voice',
+        start: 0,
+        frames: 36,
+        track: 'dialogue',
+        source: { asset: voice, kind: 'audio', duration: 2, name: '对白' },
+        inFrame: 0,
+        volume: 1,
+        fadeIn: 0,
+        fadeOut: 0,
+      },
+    ],
+  }
+  film = {
+    ...film,
+    episodes: film.episodes.map((episode) =>
+      episode.id === film.activeEpisode ? { ...episode, cuts: [cut], activeCut: cut.id } : episode,
+    ),
+  }
+  await save()
+  const rendered = (await kernel.dispatch('exportFilm', [await output(), 'audio-source'], { principal: owner, client: 'page-a' })) as {
+    video: FilmSource
+  }
+  cut = {
+    ...cut,
+    clips: [
+      { ...cut.clips[0]!, id: 'video-audio', name: '带原声镜头', source: rendered.video, inFrame: 12, frames: 12, speed: 1 },
+      ...cut.clips.slice(1),
+    ],
+  }
+  film = {
+    ...film,
+    episodes: film.episodes.map((episode) =>
+      episode.id === film.activeEpisode ? { ...episode, cuts: [cut], activeCut: cut.id } : episode,
+    ),
+  }
+  await save()
+  const documentId = (await kernel.session()).documentId
+  const result = (await kernel.dispatch('filmAudioSource', [documentId, film.activeEpisode, cut.id, 'video-audio'], {
+    principal: owner,
+  })) as FilmSource
+
+  expect(result).toMatchObject({ kind: 'audio', name: '带原声镜头 原声' })
+  expect(result.duration).toBeCloseTo(0.5, 2)
+  const header = await readFile(kernel.assetPath(result.asset)!)
+  expect([header.subarray(0, 4).toString('ascii'), header.subarray(8, 12).toString('ascii')]).toEqual(['RIFF', 'WAVE'])
+  await expect(
+    kernel.dispatch('filmAudioSource', [documentId, film.activeEpisode, 'old-cut', 'video-audio'], { principal: owner }),
+  ).rejects.toMatchObject({
+    code: 'conflict',
+  })
+  await expect(
+    kernel.dispatch('filmAudioSource', [documentId, film.activeEpisode, cut.id, 'video-audio'], { principal: viewer }),
+  ).rejects.toMatchObject({
+    code: 'forbidden',
+  })
+})
+
+it('refuses a current video clip that has no original audio', async () => {
+  const rendered = (await kernel.dispatch('exportFilm', [await output(), 'silent-source'], { principal: owner, client: 'page-a' })) as {
+    video: FilmSource
+  }
+  cut = { ...cut, clips: [{ ...cut.clips[0]!, id: 'silent-video', source: rendered.video }] }
+  film = {
+    ...film,
+    episodes: film.episodes.map((episode) =>
+      episode.id === film.activeEpisode ? { ...episode, cuts: [cut], activeCut: cut.id } : episode,
+    ),
+  }
+  await save()
+
+  await expect(
+    kernel.dispatch('filmAudioSource', [(await kernel.session()).documentId, film.activeEpisode, cut.id, 'silent-video'], {
+      principal: owner,
+    }),
+  ).rejects.toMatchObject({ code: 'invalid', message: '视频没有原声' })
 })
 
 it('refuses an export when a newer cut reaches the document while its renderer is active', async () => {

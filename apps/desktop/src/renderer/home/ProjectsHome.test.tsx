@@ -136,6 +136,20 @@ it('shows 暂无封面 without 0 张 for empty covers and preserves failure reas
   expect(page.text()).toContain('项目文件损坏')
 })
 
+it('shows active-episode shots, duration and series count without adding empty metadata', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([
+    item({ open: true, shots: 5, duration: 5.5, episodes: 2 }),
+    item({ key: 'empty', dir: '/projects/empty', name: '空项目', pictures: 0, bytes: 0, layout: [] }),
+  ])
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  expect(page.text()).toContain('5 镜')
+  expect(page.text()).toContain('5.5s')
+  expect(page.text()).toContain('2 集')
+  expect(page.text()).not.toContain('0 镜')
+})
+
 it('falls back to 暂无封面 when a thumbnail fails to load and shows a new image when the cover or project changes', async () => {
   const asset = (ch: string) => `${ch.repeat(64)}.png`
   const imageNode = (id: string, file: string) => ({

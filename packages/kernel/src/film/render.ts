@@ -127,8 +127,9 @@ export async function preflightCut(
     }
   }
   for (const caption of cut.captions) {
+    if (!caption.text.trim()) errors.push({ code: 'empty-caption', message: '字幕内容为空', item: caption.id })
     if (caption.start + caption.frames > durationFrames)
-      errors.push({ code: 'caption-overflow', message: '字幕超出画面；请前移字幕或延长画面', item: caption.id })
+      errors.push({ code: 'caption-overflow', message: '字幕超出画面', item: caption.id })
   }
   for (const sound of cut.sounds) {
     if (sound.source.kind === 'image') {
@@ -136,15 +137,15 @@ export async function preflightCut(
       continue
     }
     if (!(await resolve(sound.source.asset))) errors.push({ code: 'missing-media', message: '找不到声音媒体', item: sound.id })
-    if (sound.source.duration && sound.inFrame + sound.frames > Math.floor(sound.source.duration * cut.fps)) {
+    if (sound.source.duration && seconds(sound.inFrame + sound.frames, cut.fps) > sound.source.duration + 1 / 48000) {
       errors.push({ code: 'source-range', message: '声音超过源媒体时长', item: sound.id })
     }
     if (sound.start + sound.frames > durationFrames) {
-      errors.push({ code: 'audio-overflow', message: '声音超出画面；请前移声音或延长画面', item: sound.id })
+      errors.push({ code: 'audio-overflow', message: '声音超出画面', item: sound.id })
     }
   }
   if (cut.sounds.length && !cut.sounds.some((sound) => audible(cut, sound.track))) {
-    warnings.push({ code: 'audio-overflow', message: '全部声音轨已静音' })
+    warnings.push({ code: 'muted-sound', message: '全部声音轨已静音' })
   }
   return { durationFrames, errors, warnings }
 }

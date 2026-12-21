@@ -45,6 +45,7 @@ import {
 const DAY = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
 const DATE = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
 const dateOf = (ms: number) => (new Date(ms).getFullYear() === new Date().getFullYear() ? DAY : DATE).format(ms)
+const durationOf = (seconds: number) => `${seconds.toFixed(seconds % 1 ? 1 : 0)}s`
 
 type LayoutMode = 'grid' | 'list'
 
@@ -531,7 +532,18 @@ export function ProjectsHome({ store }: { store: Store }) {
                 const isMenuOpen = menuDir === p.dir
                 const isRenaming = renaming === p.dir
                 const hasMeta = Boolean(
-                  p.missing || p.problem || p.pictures > 0 || p.bytes > 0 || p.owner || p.elsewhere || favorite || archived || group,
+                  p.missing ||
+                  p.problem ||
+                  p.pictures > 0 ||
+                  p.bytes > 0 ||
+                  p.shots !== undefined ||
+                  p.duration !== undefined ||
+                  p.episodes !== undefined ||
+                  p.owner ||
+                  p.elsewhere ||
+                  favorite ||
+                  archived ||
+                  group,
                 )
                 const cleanLabel =
                   !unused || !p.open
@@ -732,6 +744,9 @@ export function ProjectsHome({ store }: { store: Store }) {
                           ) : (
                             <>
                               {p.pictures > 0 && <Chip>{howManyIn(p)}</Chip>}
+                              {p.shots !== undefined && <Chip>{p.shots} 镜</Chip>}
+                              {p.duration !== undefined && <Chip>{durationOf(p.duration)}</Chip>}
+                              {p.episodes !== undefined && <Chip>{p.episodes} 集</Chip>}
                               {p.bytes > 0 && <span className="home-card-size">{bytes(p.bytes)}</span>}
                               {favorite && <Chip>收藏</Chip>}
                               {archived && <Chip>已归档</Chip>}

@@ -164,6 +164,7 @@ describe('editCut', () => {
     const moved = editCut(initial, { type: 'fixOverflow', sound: 'voice', fix: 'moveEarlier' })
     expect(moved.sounds[0]?.start).toBe(42)
     expect(moved.sounds[0]?.frames).toBe(58)
+    expect(moved.captions[0]?.start).toBe(42)
     const extended = editCut(initial, { type: 'fixOverflow', sound: 'voice', fix: 'extendPicture' })
     expect(extended.clips.at(-1)?.frames).toBe(58)
     expect(pictureEnd(extended)).toBe(113)
@@ -209,6 +210,43 @@ describe('editCut', () => {
     expect(() => editCut({ ...initial, locked: ['dialogue' as const] }, { type: 'moveSound', sound: 'voice', start: 30 })).toThrow(
       '轨道已锁定',
     )
+  })
+
+  it('moves only linked captions with a synchronised sound and keeps manual offsets', () => {
+    const initial = {
+      ...cut(),
+      captions: [
+        { ...cut().captions[0]!, start: 60 },
+        { id: 'other', start: 60, frames: 10, text: '不关联声音' },
+      ],
+    }
+    const next = editCut(initial, { type: 'moveSound', sound: 'voice', start: 30 })
+    expect(next.captions.map(({ id, start }) => [id, start])).toEqual([
+      ['caption', 35],
+      ['other', 60],
+    ])
+
+    const unsynchronised = editCut({ ...initial, sync: ['dialogue' as const] }, { type: 'moveSound', sound: 'voice', start: 30 })
+    expect(unsynchronised.captions[0]?.start).toBe(60)
+  })
+
+  it('marks linked captions for review when a sound trim no longer covers them', () => {
+    const initial = {
+      ...cut(),
+      captions: [
+        { ...cut().captions[0]!, text: '保留原文' },
+        { id: 'other', start: 55, frames: 58, text: '不关联声音' },
+      ],
+    }
+    const next = editCut(initial, { type: 'trimSound', sound: 'voice', frames: 12 })
+    expect(next.captions).toEqual([{ ...initial.captions[0]!, review: true }, initial.captions[1]])
+  })
+
+  it('refuses a synchronised sound edit when its linked captions are locked', () => {
+    const initial = { ...cut(), locked: ['captions' as const] }
+    expect(() => editCut(initial, { type: 'moveSound', sound: 'voice', start: 30 })).toThrow('轨道已锁定')
+    expect(() => editCut(initial, { type: 'trimSound', sound: 'voice', frames: 12 })).toThrow('轨道已锁定')
+    expect(() => editCut(initial, { type: 'fixOverflow', sound: 'voice', fix: 'moveEarlier' })).toThrow('轨道已锁定')
   })
 
   it('adds and trims sound and captions without changing unrelated tracks', () => {
@@ -258,6 +296,61 @@ describe('editCut', () => {
     expect(() => editCut(initial, { type: 'replaceTake', clip: 'b', source: { ...video, duration: 3 }, ripple: true })).toThrow(
       '源素材余量不足',
     )
+  })
+
+  it('detaches a backend-extracted WAV to the first available unlocked audio track', () => {
+    const initial = cut()
+    const extracted: FilmSource = { ...audio, asset: 'f'.repeat(64) + '.wav', duration: 3, name: 'A 原声' }
+    const next = editCut(initial, { type: 'detachAudio', clip: 'a', source: extracted, nextId: 'a-audio' })
+    expect(next.clips[0]?.volume).toBe(0)
+    expect(next.sounds.at(-1)).toMatchObject({
+      id: 'a-audio',
+      source: extracted,
+      track: 'dialogue',
+      start: 0,
+      inFrame: 0,
+      frames: 30,
+      volume: 1,
+      linkedClip: 'a',
+    })
+    expect(() => editCut(next, { type: 'detachAudio', clip: 'a', source: extracted, nextId: 'again' })).toThrow('镜头已静音')
+  })
+
+  it('accepts an extracted WAV that is short by one 48 kHz sample', () => {
+    const extracted: FilmSource = {
+      ...audio,
+      asset: 'f'.repeat(64) + '.wav',
+      duration: 3 - 1 / 48_000,
+      name: 'A 原声',
+    }
+    expect(editCut(cut(), { type: 'detachAudio', clip: 'a', source: extracted, nextId: 'a-audio' }).sounds.at(-1)?.frames).toBe(30)
+  })
+
+  it('rejects invalid or unavailable detached audio without changing the picture', () => {
+    const initial = cut()
+    const extracted: FilmSource = { ...audio, asset: 'f'.repeat(64) + '.wav', duration: 3, name: 'A 原声' }
+    expect(() => editCut(initial, { type: 'detachAudio', clip: 'a', source: { ...extracted, duration: 2.9 }, nextId: 'a-audio' })).toThrow(
+      '原声时长与镜头不符',
+    )
+    expect(() =>
+      editCut(initial, { type: 'detachAudio', clip: 'a', source: { ...extracted, asset: asset('mp4') }, nextId: 'a-audio' }),
+    ).toThrow('请提供已提取的 WAV 原声')
+    expect(() =>
+      editCut(
+        { ...initial, locked: ['dialogue', 'ambience', 'effects', 'music'] },
+        { type: 'detachAudio', clip: 'a', source: extracted, nextId: 'a-audio' },
+      ),
+    ).toThrow('轨道已锁定')
+    expect(() =>
+      editCut(
+        {
+          ...initial,
+          clips: initial.clips.map((clip) => (clip.id === 'a' ? { ...clip, source: { ...video, kind: 'image' as const } } : clip)),
+        },
+        { type: 'detachAudio', clip: 'a', source: extracted, nextId: 'a-audio' },
+      ),
+    ).toThrow('镜头没有可分离原声')
+    expect(initial.clips[0]?.volume).toBe(1)
   })
 
   it('moves a clip without changing its linked media or changing a locked sequence', () => {
