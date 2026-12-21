@@ -2,7 +2,7 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { audible, type Cut } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
-import { activeCaptions, activeSounds, activeVisuals, previewLength, soundSourceTime, visualSourceTime } from './playback'
+import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSourceTime } from './playback'
 import { MonitorAudio } from './monitorAudio'
 import './monitor.css'
 
@@ -43,9 +43,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
   const soundRefs = useRef(new Map<string, (element: Media | null) => void>())
   const audio = useRef(new MonitorAudio())
   const currentFrame = useRef(frame)
-  const start = useRef<{ frame: number; at: number } | null>(null)
-  const reportedFrame = useRef<number | null>(null)
-  const running = useRef(new Set<string>())
+  const running = useRef(new Map<Media, Promise<void>>())
   const [mediaErrors, setMediaErrors] = useState<Record<string, string>>({})
 
   const stableMediaRef = useCallback(
@@ -58,32 +56,30 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
       if (cached) return cached
       const callback = (element: Media | null) => {
         if (element) {
+          callbacks.current.set(id, callback)
           media.current.set(id, element)
           return
         }
         const mounted = media.current.get(id)
         if (!mounted) return
         stopMedia(mounted)
-        audio.current.release(mounted)
-        running.current.delete(id)
+        // React may immediately reattach the same element. Web Audio can bind that element only once.
+        queueMicrotask(() => {
+          if (media.current.get(id) !== mounted) audio.current.release(mounted)
+        })
+        running.current.delete(mounted)
         media.current.delete(id)
         callbacks.current.delete(id)
       }
-      callbacks.current.set(id, callback)
       return callback
     },
     [],
   )
 
   const stopAll = useCallback(() => {
-    for (const [id, media] of visualMedia.current) {
-      stopMedia(media)
-      running.current.delete(id)
-    }
-    for (const [id, media] of soundMedia.current) {
-      stopMedia(media)
-      running.current.delete(id)
-    }
+    for (const media of visualMedia.current.values()) stopMedia(media)
+    for (const media of soundMedia.current.values()) stopMedia(media)
+    running.current.clear()
   }, [])
 
   const showMediaError = useCallback((id: string, name: string, message?: string) => {
@@ -95,30 +91,42 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
   const syncMedia = useCallback(
     (at: number, run: boolean) => {
       const layers = activeVisuals(cut, at)
-      const activeVisual = new Set(layers.map(({ clip }) => clip.id))
+      const align = (media: Media, time: number) => {
+        // A seek interrupts decoding. Let a playing source coast through small paint/decoder offsets.
+        const advancing = run && running.current.has(media)
+        if (advancing && media.seeking) return
+        seekMedia(media, time, advancing ? Math.max(2 / cut.fps, 0.08) * media.playbackRate : 0.001)
+      }
+      const transport = (media: Media) => {
+        if (!run) {
+          media.pause()
+          running.current.delete(media)
+          return
+        }
+        if (running.current.has(media)) return
+        const play = media.play()
+        running.current.set(media, play)
+        void play.catch(() => {
+          // Removing a clip can reject its pending play after the next clip started.
+          if (running.current.get(media) !== play) return
+          running.current.delete(media)
+          onPause()
+        })
+      }
       const dialogue = audible(cut, 'dialogue')
       for (const [id, media] of visualMedia.current) {
         const layer = layers.find((value) => value.clip.id === id)
         if (!layer || layer.clip.source?.kind !== 'video') {
           stopMedia(media)
           audio.current.silence(media)
-          running.current.delete(id)
+          running.current.delete(media)
           continue
         }
         media.playbackRate = layer.clip.speed
         audio.current.set(media, layer.frozen ? 0 : layer.clip.volume, run)
         media.muted = !dialogue || layer.frozen
-        seekMedia(media, visualSourceTime(layer, at, cut.fps, layer.frozen), 1 / cut.fps)
-        if (run && activeVisual.has(id) && !running.current.has(id)) {
-          running.current.add(id)
-          void media.play().catch(() => {
-            running.current.delete(id)
-            onPause()
-          })
-        } else if (!run || !activeVisual.has(id)) {
-          media.pause()
-          running.current.delete(id)
-        }
+        align(media, visualSourceTime(layer, at, cut.fps, layer.frozen))
+        transport(media)
       }
 
       const activeSound = new Map(activeSounds(cut, at).map(({ sound, volume }) => [sound.id, { sound, volume }]))
@@ -127,54 +135,43 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
         if (!entry) {
           stopMedia(media)
           audio.current.silence(media)
-          running.current.delete(id)
+          running.current.delete(media)
           continue
         }
         audio.current.set(media, entry.volume, run)
         media.muted = false
-        seekMedia(media, soundSourceTime(entry.sound, at, cut.fps), 1 / cut.fps)
-        if (run && !running.current.has(id)) {
-          running.current.add(id)
-          void media.play().catch(() => {
-            running.current.delete(id)
-            onPause()
-          })
-        } else if (!run) {
-          media.pause()
-          running.current.delete(id)
-        }
+        align(media, soundSourceTime(entry.sound, at, cut.fps))
+        transport(media)
       }
     },
     [cut, onPause],
   )
 
-  useEffect(() => () => audio.current.close(), [])
+  useEffect(
+    () => () => {
+      queueMicrotask(() => {
+        if (!visualMedia.current.size && !soundMedia.current.size) audio.current.close()
+      })
+    },
+    [],
+  )
 
   useEffect(() => {
     currentFrame.current = frame
-    if (playing && reportedFrame.current !== frame) start.current = { frame, at: performance.now() }
-    reportedFrame.current = null
     syncMedia(frame, playing)
   }, [frame, playing, syncMedia])
 
   useEffect(() => {
     if (!playing) {
-      start.current = null
       stopAll()
       return
     }
-    start.current = { frame: currentFrame.current, at: performance.now() }
+    const anchor = { frame: currentFrame.current, at: performance.now() }
     let animation = 0
     const tick = (now: number) => {
-      const anchor = start.current
-      if (!anchor) return
-      const next = Math.min(length, anchor.frame + Math.floor(((now - anchor.at) * cut.fps) / 1_000))
-      currentFrame.current = next
-      syncMedia(next, true)
-      reportedFrame.current = next
+      const next = Math.min(length, anchor.frame + elapsedFrames(anchor.at, now, cut.fps))
       onSeek(next)
       if (next >= length) {
-        start.current = null
         stopAll()
         onPause()
         return
@@ -184,10 +181,9 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
     animation = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(animation)
-      start.current = null
       stopAll()
     }
-  }, [cut.fps, length, onPause, onSeek, playing, stopAll, syncMedia])
+  }, [cut.fps, length, onPause, onSeek, playing, stopAll])
 
   const aspect = `${cut.width} / ${cut.height}`
   const screenStyle = { '--film-aspect': aspect } as CSSProperties

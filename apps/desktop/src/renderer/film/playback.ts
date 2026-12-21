@@ -36,6 +36,9 @@ export function visualSlices(cut: Cut): VisualSlice[] {
 
 export const previewLength = pictureLength
 
+// The first paint timestamp may predate the key or click that started transport.
+export const elapsedFrames = (start: number, now: number, fps: number) => Math.floor((Math.max(0, now - start) * fps) / 1000)
+
 /** Visible picture layers at `frame`, in paint order. */
 export function activeVisuals(cut: Cut, frame: number): ActiveVisual[] {
   const slices = visualSlices(cut)

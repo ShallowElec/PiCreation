@@ -163,6 +163,81 @@ it('imports source-timed subtitles as linked review cues in one change', async (
   )
 })
 
+it('previews fragment-relative local transcription before importing it as subtitles', async () => {
+  const trimmed = { ...cut, sounds: [{ ...cut.sounds[0]!, inFrame: 24, frames: 24 }] }
+  const onTranscribe = vi.fn().mockResolvedValue('1\n00:00:00,500 --> 00:00:01,000\n潮声')
+  const { props, page } = render({ cut: trimmed, selected: 'voice', onTranscribe })
+  await page.click('本机转写')
+  await page.settle()
+  expect(onTranscribe).toHaveBeenCalledWith(trimmed.sounds[0], 'auto', expect.any(AbortSignal))
+  expect(page.text()).toContain('SRT · 1 条')
+  expect(props.onChange).not.toHaveBeenCalled()
+  await page.click('导入 1 条')
+  expect(props.onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ captions: expect.arrayContaining([expect.objectContaining({ start: 22, frames: 12, text: '潮声' })]) }),
+  )
+})
+
+it('lets an editor correct a recognition error before inserting the timed cues together', async () => {
+  const { page, props } = render({
+    selected: 'voice',
+    onTranscribe: async () => '0\n00:00:00,000 --> 00:00:00,250\n传\n\n1\n00:00:00,250 --> 00:00:00,500\n靠岸',
+  })
+  await page.click('本机转写')
+  await page.settle()
+  await page.type('字幕预览 1', '船')
+  expect(props.onChange).not.toHaveBeenCalled()
+  await page.click('导入 2 条')
+  expect(props.onChange).toHaveBeenCalledTimes(1)
+  expect(props.onChange).toHaveBeenCalledWith(
+    expect.objectContaining({
+      captions: expect.arrayContaining([expect.objectContaining({ text: '船', review: true }), expect.objectContaining({ text: '靠岸' })]),
+    }),
+  )
+})
+
+it('cancels local transcription when the selection leaves its sound', async () => {
+  let signal: AbortSignal | undefined
+  const onTranscribe = vi.fn(
+    (_sound: Cut['sounds'][number], _language: 'auto' | 'zh' | 'en', nextSignal: AbortSignal) =>
+      new Promise<string>((_resolve, reject) => {
+        signal = nextSignal
+        nextSignal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      }),
+  )
+  const { props, page } = render({ selected: 'voice', onTranscribe })
+  await page.click('本机转写')
+  expect(page.text()).toContain('取消转写')
+  page.show(<Inspector {...props} selected="picture" />)
+  await page.settle()
+  expect(signal?.aborted).toBe(true)
+  expect(page.text()).not.toContain('SRT ·')
+})
+
+it('lets the user cancel local transcription', async () => {
+  let signal: AbortSignal | undefined
+  const onTranscribe = vi.fn(
+    (_sound: Cut['sounds'][number], _language: 'auto' | 'zh' | 'en', nextSignal: AbortSignal) =>
+      new Promise<string>((_resolve, reject) => {
+        signal = nextSignal
+        nextSignal.addEventListener('abort', () => reject(new Error('aborted')))
+      }),
+  )
+  const { page } = render({ selected: 'voice', onTranscribe })
+  await page.click('本机转写')
+  await page.click('取消转写')
+  expect(signal?.aborted).toBe(true)
+  expect(page.text()).toContain('本机转写')
+})
+
+it('shows the kernel transcription failure without replacing manual subtitles', async () => {
+  const { props, page } = render({ selected: 'voice', onTranscribe: vi.fn().mockRejectedValue(new Error('本机模型不可用')) })
+  await page.click('本机转写')
+  await page.settle()
+  expect(page.text()).toContain('本机模型不可用')
+  expect(props.onChange).not.toHaveBeenCalled()
+})
+
 it('requires confirmation before replacing a voice with a project audio source', async () => {
   const replacement = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio' as const, duration: 2, name: '新配音' }
   const { props, page } = render({ selected: 'voice', soundSources: [replacement] })
@@ -187,6 +262,24 @@ it('does not offer a replacement action when a linked caption is locked', () => 
   const { page } = render({ selected: 'voice', soundSources: [replacement], cut: { ...cut, locked: ['captions'] } })
   expect(page.tagged('select').find((select) => select['aria-label'] === '配音素材')).toEqual(expect.objectContaining({ disabled: '' }))
   expect(page.tagged('input').find((input) => input['aria-label'] === '字幕文件')).toEqual(expect.objectContaining({ disabled: '' }))
+})
+
+it('copies the selected sound into the first free gap on the same track without its picture link', async () => {
+  const original = { ...cut.sounds[0]!, linkedClip: 'picture', volume: 0.75, fadeOut: 8 }
+  const sounds = [
+    original,
+    { ...original, id: 'later', start: 121 },
+    { ...original, id: 'next', start: 48 },
+    { ...original, id: 'other', start: 84, track: 'music' as const },
+  ]
+  const { props, page } = render({ selected: 'voice', cut: { ...cut, sounds } })
+  await page.click('复制片段')
+  const copy = vi.mocked(props.onEdit).mock.calls[0]?.[0]
+  expect(copy).toMatchObject({ type: 'addSound', sound: { track: 'dialogue', start: 84, volume: 0.75, fadeOut: 8 } })
+  if (copy?.type !== 'addSound') throw new Error('missing sound')
+  expect(copy.sound.id).not.toEqual(original.id)
+  expect(copy.sound.linkedClip).toBeUndefined()
+  expect(original.linkedClip).toEqual('picture')
 })
 
 it('uses Chinese sound track names and shows seconds beside sound and caption timing', () => {

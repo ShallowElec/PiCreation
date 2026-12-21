@@ -208,6 +208,40 @@
   margin: 8px 0 0;
   color: var(--sr-t2, #bbb4aa);
 }
+.film-inspector-cues {
+  max-height: 280px;
+  overflow: auto;
+  margin-top: 5px;
+}
+.film-inspector-cues label {
+  display: grid;
+  gap: 3px;
+  margin-block: 7px;
+  color: var(--sr-t2, #bbb4aa);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.film-inspector .film-inspector-cues textarea {
+  min-height: 32px;
+  height: 34px;
+  font-size: 14px;
+}
+
+.film-inspector-transcribe-language {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 25px;
+  color: var(--sr-t3, #827b73);
+}
+.film-inspector-transcribe-language select {
+  min-height: 25px;
+  border: 1px solid oklch(0.975 0.014 85 / 0.12);
+  border-radius: 4px;
+  color: var(--sr-t2, #bbb4aa);
+  background: var(--sr-s2, #211b17);
+  font: inherit;
+}
 
 .film-inspector-check {
   display: inline-flex;

@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { StrictMode } from 'react'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 import { mount } from '../fakeDom'
 import { Monitor } from './Monitor'
@@ -106,4 +107,77 @@ it('keeps Web Audio routes mounted across a monitor render', () => {
   page.show(<Monitor {...props} />)
   expect(source.disconnect).not.toHaveBeenCalled()
   expect(gain.disconnect).not.toHaveBeenCalled()
+})
+
+it.each([0, 48])('does not step back from frame %i when playback starts during a paint', (frame) => {
+  const firstPaint = performance.now() - 1
+  const request = vi.fn<(callback: FrameRequestCallback) => number>(() => 1)
+  vi.stubGlobal('requestAnimationFrame', request)
+  const onSeek = vi.fn()
+  const edit = cut()
+  edit.clips.push({ ...edit.clips[0]!, id: 'next', source: undefined })
+  mount(<Monitor cut={edit} frame={frame} playing onSeek={onSeek} onPause={vi.fn()} />)
+  request.mock.calls[0]![0](firstPaint)
+  expect(onSeek).toHaveBeenCalledWith(frame)
+  request.mock.calls[1]![0](performance.now() + 250)
+  expect(onSeek.mock.lastCall?.[0]).toBeGreaterThan(frame)
+})
+
+it('continues on the next shot when the previous media finishes cancelling its play request', async () => {
+  const onPause = vi.fn()
+  const edit = cut()
+  edit.clips.push({ ...edit.clips[0]!, id: 'second', source: undefined })
+  const props = { cut: edit, frame: 47, playing: false, onPause, onSeek: vi.fn() }
+  const page = mount(<Monitor {...props} />)
+  let interrupt!: () => void
+  const play = vi.fn(
+    () =>
+      new Promise<void>((_, reject) => {
+        interrupt = () => reject(new DOMException('Interrupted', 'AbortError'))
+      }),
+  )
+  await page.fire('loadedmetadata', 'film-monitor-picture', {}, { play })
+  page.show(<Monitor {...props} playing />)
+  expect(play).toHaveBeenCalledOnce()
+  page.show(<Monitor {...props} frame={48} playing />)
+  interrupt()
+  await Promise.resolve()
+  expect(onPause).not.toHaveBeenCalled()
+})
+
+it('plays continuously across frames after React checks the mounted refs twice', async () => {
+  const props = { cut: cut(), onSeek: vi.fn(), onPause: vi.fn() }
+  const monitor = (frame: number) => (
+    <StrictMode>
+      <Monitor {...props} frame={frame} playing={frame > 0} />
+    </StrictMode>
+  )
+  const page = mount(monitor(0))
+  const play = vi.fn().mockResolvedValue(undefined)
+  const pause = vi.fn()
+  await page.fire('loadedmetadata', 'film-monitor-picture', {}, { play, pause })
+  page.show(monitor(1))
+  page.show(monitor(2))
+  page.show(monitor(3))
+  expect(play).toHaveBeenCalledOnce()
+  expect(pause).not.toHaveBeenCalled()
+})
+
+it('seeks a paused video even when moving just one frame', async () => {
+  const props = { cut: cut(), playing: false, onPause: vi.fn(), onSeek: vi.fn() }
+  const page = mount(<Monitor {...props} frame={0} />)
+  await page.fire('loadedmetadata', 'film-monitor-picture', {}, { currentTime: 0 })
+  const times: number[] = []
+  await page.fire(
+    'timeupdate',
+    'film-monitor-picture',
+    {},
+    {
+      pause(this: HTMLMediaElement) {
+        times.push(this.currentTime)
+      },
+    },
+  )
+  page.show(<Monitor {...props} frame={1} />)
+  expect(times.at(-1)).toBeCloseTo(1 / 24)
 })

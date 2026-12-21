@@ -25,18 +25,34 @@ const sameCaption = (left: Caption, right: Caption) =>
 
 /** Maps source-relative subtitle clocks through one trimmed audio clip without overwriting its existing captions. */
 export function prepareSoundCaptionImport(cut: Cut, sound: SoundClip, value: string): PreparedSoundCaptionImport {
+  return prepareSoundCaptionImportFromCues(cut, sound, parseSubtitles(value), 0)
+}
+
+/**
+ * Converts a transcription whose clock starts at the selected sound fragment back to its source clock before mapping
+ * it onto the timeline. The recognizer never gets to choose a timeline position.
+ */
+export function prepareSoundCaptionTranscription(cut: Cut, sound: SoundClip, value: string): PreparedSoundCaptionImport {
+  return prepareSoundCaptionImportFromCues(cut, sound, parseSubtitles(value), sound.inFrame)
+}
+
+function prepareSoundCaptionImportFromCues(
+  cut: Cut,
+  sound: SoundClip,
+  parsed: ReturnType<typeof parseSubtitles>,
+  sourceStart: number,
+): PreparedSoundCaptionImport {
   if (cut.locked.includes('captions')) throw new Error('字幕轨已锁定')
   const pictureFrames = pictureLength(cut)
   if (!pictureFrames) throw new Error('请先添加画面')
-  const parsed = parseSubtitles(value)
   const captions: Caption[] = []
   let rounded = 0
   let outside = 0
   let duplicates = 0
   const sourceEnd = sound.inFrame + sound.frames
   for (const cue of parsed.cues) {
-    const exactStart = cue.start * cut.fps
-    const exactEnd = cue.end * cut.fps
+    const exactStart = sourceStart + cue.start * cut.fps
+    const exactEnd = sourceStart + cue.end * cut.fps
     const start = Math.round(exactStart)
     const end = Math.round(exactEnd)
     if (start !== exactStart || end !== exactEnd) rounded++

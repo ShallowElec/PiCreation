@@ -2,7 +2,7 @@ import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
 import { STORY, storySchema } from '@picreation/kernel/shared/story'
-import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip } from '@picreation/kernel/shared/timeline'
+import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
 import { redo, undo } from '../actions'
 import { api, randomId } from '../bridge'
@@ -16,7 +16,7 @@ import { Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
-import { visualSlices } from './playback'
+import { elapsedFrames, visualSlices } from './playback'
 import { useFilm } from './project'
 import { Episodes, SaveProblem } from './ProjectTools'
 import { Timeline } from './Timeline'
@@ -47,6 +47,7 @@ export function FilmWorkspace({ store }: { store: Store }) {
   const author = useStore(store, (s) => s.principal.name)
   const own = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayTranscribe = useStore(store, (s) => !s.server && holds(s, 'own') && holds(s, 'run') && holds(s, 'edit'))
   const readOnly = !mayEdit || editor.status === 'conflict'
   const [selected, setSelected] = useState<string>()
   const [panel, setPanel] = useState<Panel>()
@@ -92,7 +93,7 @@ export function FilmWorkspace({ store }: { store: Store }) {
     const start = performance.now()
     const initial = positions.get(store)?.get(key) ?? 0
     const tick = (now: number) => {
-      const f = initial - Math.floor(((now - start) * cut.fps) / 1000)
+      const f = initial - elapsedFrames(start, now, cut.fps)
       setFrame(Math.max(0, f))
       if (f > 0) request = requestAnimationFrame(tick)
       else setReverse(false)
@@ -110,6 +111,11 @@ export function FilmWorkspace({ store }: { store: Store }) {
 
   const changeEpisode = (next: Episode) => {
     pause()
+    if (next.activeCut !== episode.activeCut) {
+      const to = activeCut(next)
+      setSelected(undefined)
+      setFrame(Math.min(pictureLength(to), Math.round((frame * to.fps) / cut.fps)))
+    }
     return editor.change(replaceEpisode(film, next))
   }
   const update = (next: Cut) => {
@@ -125,6 +131,10 @@ export function FilmWorkspace({ store }: { store: Store }) {
   const edit = (action: EditAction) => {
     try {
       update(editCut(cut, action))
+      if (action.type === 'addSound') {
+        setSelected(action.sound.id)
+        seek(action.sound.start)
+      }
       return true
     } catch (error) {
       message(error)
@@ -181,8 +191,7 @@ export function FilmWorkspace({ store }: { store: Store }) {
         fadeIn: 0,
         fadeOut: 0,
       }
-      if (!edit({ type: 'addSound', sound })) return
-      setSelected(sound.id)
+      edit({ type: 'addSound', sound })
     } else {
       if (cut.locked.includes('picture')) {
         toast('画面轨已锁定')
@@ -241,6 +250,25 @@ export function FilmWorkspace({ store }: { store: Store }) {
     const nextId = randomId()
     update(editCut(cut, { type: 'detachAudio', clip: clip.id, source, nextId }))
     setSelected(nextId)
+  }
+  const transcribe = async (sound: SoundClip, language: 'auto' | 'zh' | 'en', signal: AbortSignal) => {
+    if (!mayTranscribe || readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
+    signal.throwIfAborted()
+    if (!editor.isCurrent(film)) throw new Error('剪辑已更改')
+    const job = randomId()
+    const cancel = () => void api.cancelFilm(job).catch((reason: unknown) => message(reason))
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      const value = await api.transcribeFilmSound(
+        { documentId: store.state.documentId, episodeId: episode.id, cut, soundId: sound.id, language },
+        job,
+      )
+      signal.throwIfAborted()
+      if (!editor.isCurrent(film)) throw new Error('剪辑已更改，请重新转写')
+      return value
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
   }
   const addCaption = () => {
     const start = markers.start ?? frame
@@ -542,6 +570,7 @@ export function FilmWorkspace({ store }: { store: Store }) {
               takes={episode.takes}
               soundSources={film.materials.map((material) => material.source)}
               {...(own ? { onDetachAudio: detachAudio } : {})}
+              {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
             />
           </>
         )}
@@ -553,6 +582,12 @@ export function FilmWorkspace({ store }: { store: Store }) {
             readOnly={readOnly}
             onChange={changeEpisode}
             onSeek={seek}
+            onReview={(review, target) => {
+              if (target.id === cut.id) return seek(review.frame)
+              if (readOnly) return
+              void changeEpisode({ ...episode, activeCut: target.id })
+              setFrame(Math.min(review.frame, pictureLength(target)))
+            }}
             onClose={() => setPanel(undefined)}
           />
         )}

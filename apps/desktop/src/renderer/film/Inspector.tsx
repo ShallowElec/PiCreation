@@ -1,9 +1,14 @@
-import { useState, type ChangeEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import type { EditAction } from '@picreation/kernel/shared/editCut'
 import type { Take } from '@picreation/kernel/shared/film'
 import type { Caption, Cut, FilmClip, FilmSource, SoundClip, Track } from '@picreation/kernel/shared/timeline'
 import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, sourceEnd, splitCaption, tracksLocked } from './clipProperties'
-import { applySoundCaptionImport, prepareSoundCaptionImport, type PreparedSoundCaptionImport } from './soundSubtitleImport'
+import {
+  applySoundCaptionImport,
+  prepareSoundCaptionImport,
+  prepareSoundCaptionTranscription,
+  type PreparedSoundCaptionImport,
+} from './soundSubtitleImport'
 import './inspector.css'
 
 export interface InspectorProps {
@@ -18,6 +23,7 @@ export interface InspectorProps {
   /** Project-owned audio choices. The current source remains selectable if it was later removed from the library. */
   soundSources?: readonly FilmSource[]
   onDetachAudio?(clip: FilmClip): Promise<void>
+  onTranscribe?(sound: SoundClip, language: 'auto' | 'zh' | 'en', signal: AbortSignal): Promise<string>
 }
 
 const clipTracks: Track[] = ['picture']
@@ -100,15 +106,47 @@ export function Inspector({
   takes,
   soundSources = [],
   onDetachAudio,
+  onTranscribe,
 }: InspectorProps) {
   const [error, setError] = useState('')
   const [captionCaret, setCaptionCaret] = useState<Record<string, number>>({})
   const [detaching, setDetaching] = useState(false)
   const [replacement, setReplacement] = useState<Record<string, string>>({})
   const [soundCaptionImport, setSoundCaptionImport] = useState<{ soundId: string; prepared: PreparedSoundCaptionImport } | null>(null)
+  const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'zh' | 'en'>('auto')
+  const [transcribingSound, setTranscribingSound] = useState<string>()
+  const transcription = useRef<{ soundId: string; cutId: string; controller: AbortController } | undefined>(undefined)
   const selectedItem = selectedTimelineItem(cut, selected)
   const locked = (...tracks: Track[]) => readOnly || tracksLocked(cut, tracks)
   const fail = (message: string) => setError(message)
+  const cancelTranscription = () => {
+    const active = transcription.current
+    if (!active) return
+    transcription.current = undefined
+    active.controller.abort()
+    setTranscribingSound((soundId) => (soundId === active.soundId ? undefined : soundId))
+  }
+  useEffect(
+    () => () => {
+      transcription.current?.controller.abort()
+      transcription.current = undefined
+    },
+    [],
+  )
+  useEffect(() => {
+    const active = transcription.current
+    const sound = active && cut.sounds.find((item) => item.id === active.soundId)
+    if (
+      active &&
+      (active.soundId !== selected ||
+        active.cutId !== cut.id ||
+        !sound ||
+        readOnly ||
+        cut.locked.includes(sound.track) ||
+        cut.locked.includes('captions'))
+    )
+      cancelTranscription()
+  }, [selected, cut.id, cut.sounds, cut.locked, readOnly])
   const applyEdit = (action: EditAction, tracks: readonly Track[]) => {
     if (locked(...tracks)) return fail(readOnly ? '仅查看，不能编辑' : '轨道已锁定')
     try {
@@ -160,6 +198,31 @@ export function Inspector({
     } catch (reason) {
       setSoundCaptionImport(null)
       fail(reason instanceof Error ? reason.message : '字幕无法导入')
+    }
+  }
+  const transcribeSound = async (sound: SoundClip) => {
+    if (!onTranscribe || locked(sound.track, 'captions')) return
+    cancelTranscription()
+    const controller = new AbortController()
+    const active = { soundId: sound.id, cutId: cut.id, controller }
+    transcription.current = active
+    setTranscribingSound(sound.id)
+    setSoundCaptionImport(null)
+    setError('')
+    try {
+      const value = await onTranscribe(sound, transcriptionLanguage, controller.signal)
+      if (controller.signal.aborted || transcription.current !== active) return
+      setSoundCaptionImport({ soundId: sound.id, prepared: prepareSoundCaptionTranscription(cut, sound, value) })
+    } catch (reason) {
+      if (!controller.signal.aborted && transcription.current === active) {
+        setSoundCaptionImport(null)
+        fail(reason instanceof Error ? reason.message : '本机转写失败')
+      }
+    } finally {
+      if (transcription.current === active) {
+        transcription.current = undefined
+        setTranscribingSound(undefined)
+      }
     }
   }
   const renderClip = (clip: FilmClip) => {
@@ -420,6 +483,16 @@ export function Inspector({
       if (track === sound.track) return
       updateSound(sound, { track }, [track])
     }
+    const duplicate = () => {
+      const { linkedClip: _linked, ...copy } = sound
+      const track = cut.sounds.filter((s) => s.track === sound.track).sort((a, b) => a.start - b.start)
+      let start = sound.start + sound.frames
+      for (const item of track) {
+        if (item.start >= start + sound.frames) break
+        start = Math.max(start, item.start + item.frames)
+      }
+      applyEdit({ type: 'addSound', sound: { ...copy, id: nextTimelineId(cut, 'audio'), start } }, soundTracks(sound))
+    }
     const createCaption = () => {
       if (!sound.transcript?.trim()) return fail('先填写转写')
       applyEdit(
@@ -450,6 +523,17 @@ export function Inspector({
           <p className="film-inspector-name">{sound.source.name}</p>
           <p className="film-inspector-note">{soundTrackName[sound.track]}</p>
           <p className="film-inspector-timing">时间线 {range(sound.start, sound.frames, cut.fps)}</p>
+          <ActionRow>
+            <button
+              type="button"
+              aria-label="复制片段"
+              disabled={unavailable}
+              onClick={duplicate}
+              data-tip="在同轨空位复制音频，不关联画面和字幕"
+            >
+              复制片段
+            </button>
+          </ActionRow>
         </Section>
         <Section title="配音素材">
           <Field label="素材">
@@ -593,13 +677,37 @@ export function Inspector({
           />
           {captionLinks.some((caption) => caption.review) && (
             <p className="film-inspector-warning" role="status">
-              配音已变更，字幕待复核
+              字幕待复核
             </p>
           )}
           <ActionRow>
             <button type="button" disabled={unavailable || !sound.transcript?.trim() || locked(...captionTracks)} onClick={createCaption}>
               创建字幕
             </button>
+            {onTranscribe && !captionImportUnavailable && (
+              <>
+                <label className="film-inspector-transcribe-language">
+                  语言
+                  <select
+                    aria-label="转写语言"
+                    value={transcriptionLanguage}
+                    disabled={transcribingSound === sound.id}
+                    onChange={(event) => setTranscriptionLanguage(event.currentTarget.value as 'auto' | 'zh' | 'en')}
+                  >
+                    <option value="auto">自动</option>
+                    <option value="zh">中文</option>
+                    <option value="en">英文</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  disabled={transcribingSound !== undefined && transcribingSound !== sound.id}
+                  onClick={() => (transcribingSound === sound.id ? cancelTranscription() : void transcribeSound(sound))}
+                >
+                  {transcribingSound === sound.id ? '取消转写' : '本机转写'}
+                </button>
+              </>
+            )}
             <label className="film-inspector-import">
               导入字幕
               <input
@@ -622,10 +730,30 @@ export function Inspector({
               </p>
               {preparedImport.outside > 0 && <p className="film-inspector-warning">超范围 {preparedImport.outside} 条，未导入</p>}
               {preparedImport.duplicates > 0 && <p className="film-inspector-note">重复 {preparedImport.duplicates} 条，未导入</p>}
+              <div className="film-inspector-cues">
+                {preparedImport.captions.map((cue, index) => (
+                  <label key={cue.id}>
+                    <span>{range(cue.start, cue.frames, cut.fps)}</span>
+                    <textarea
+                      rows={1}
+                      aria-label={`字幕预览 ${index + 1}`}
+                      value={cue.text}
+                      disabled={captionImportUnavailable}
+                      onChange={(event) => {
+                        const text = event.currentTarget.value
+                        const captions = preparedImport.captions.map((c) => (c.id === cue.id ? { ...c, text } : c))
+                        setSoundCaptionImport({ soundId: sound.id, prepared: { ...preparedImport, captions } })
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
               <ActionRow>
                 <button
                   type="button"
-                  disabled={captionImportUnavailable || !preparedImport.captions.length}
+                  disabled={
+                    captionImportUnavailable || !preparedImport.captions.length || preparedImport.captions.some((c) => !c.text.trim())
+                  }
                   onClick={() => applySoundCaptions(sound)}
                 >
                   导入 {preparedImport.captions.length} 条

@@ -146,6 +146,44 @@ it('rejects stale cut values, absent picture media and callers without the requi
   await expect(kernel.dispatch('checkFilm', [await output()], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
 })
 
+it('transcribes only saved sounds and requires explicit generation access and a local model', async () => {
+  const asset = await media(wav())
+  cut.sounds = [
+    {
+      id: 'voice',
+      start: 0,
+      inFrame: 0,
+      frames: 24,
+      track: 'dialogue',
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      source: { asset, name: 'Father', kind: 'audio', duration: 1 },
+    },
+  ]
+  await save()
+  const { documentId, episodeId } = await output()
+  const request = { documentId, episodeId, cut, soundId: 'voice', language: 'zh' }
+  const transcribe = (changes: Partial<typeof request>, principal = owner) =>
+    kernel.dispatch('transcribeFilmSound', [{ ...request, ...changes }, 'asr'], { principal })
+  await expect(transcribe({}, { ...owner, scopes: ['own', 'edit', 'view'] })).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(transcribe({ episodeId: 'other' })).rejects.toMatchObject({ code: 'conflict' })
+  await expect(transcribe({ soundId: 'never' })).rejects.toMatchObject({ code: 'not-found' })
+  await expect(transcribe({})).rejects.toThrow('ggml-base.bin')
+  expect(activeEpisode(film).cuts[0]?.captions).toEqual([])
+})
+
+it('requires both project ownership and edit access to generate project media', async () => {
+  const request = await output()
+  for (const scope of ['own', 'edit'] as const) {
+    const principal: Principal = { ...owner, scopes: ['view', scope] }
+    await expect(kernel.dispatch('exportFilm', [request, 'test'], { principal })).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(
+      kernel.dispatch('filmAudioSource', [request.documentId, request.episodeId, cut.id, 'clip-0'], { principal }),
+    ).rejects.toMatchObject({ code: 'forbidden' })
+  }
+})
+
 it('warns before delivering reviewed captions but not when captions are omitted', async () => {
   cut = { ...cut, captions: [{ id: 'caption', start: 0, frames: 12, text: '潮声', review: true }] }
   film = {

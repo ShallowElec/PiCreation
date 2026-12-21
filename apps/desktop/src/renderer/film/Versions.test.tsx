@@ -91,13 +91,35 @@ const render = (over: Partial<ComponentProps<typeof Versions>> = {}) => {
 }
 
 it('compares real trim, picture, sound and caption changes at their timeline locations', () => {
-  const differences = compareCuts(episode.cuts[0]!, episode.cuts[1]!)
+  const alternate: Cut = {
+    ...episode.cuts[1]!,
+    fps: 30,
+    width: 1080,
+    height: 1920,
+    captionSize: 1.3,
+    muted: ['dialogue'],
+    clips: [{ ...episode.cuts[1]!.clips[0]!, fit: 'contain', panX: 0.2, panY: -0.1, volume: 0.6 }],
+    sounds: [
+      ...episode.cuts[1]!.sounds,
+      { ...base.sounds[0]!, id: 'b-only-sound', start: 30, source: { ...base.sounds[0]!.source, name: 'B 独有声音' } },
+    ],
+    captions: [...episode.cuts[1]!.captions, { id: 'b-only-caption', start: 15, frames: 12, text: 'B 独有字幕' }],
+  }
+  const differences = compareCuts(episode.cuts[0]!, alternate)
   expect(differences).toEqual(
     expect.arrayContaining([
+      expect.objectContaining({ kind: '画面', frame: 0, text: '画幅不同' }),
+      expect.objectContaining({ kind: '剪辑', frame: 0, text: '帧率不同' }),
+      expect.objectContaining({ kind: '字幕', frame: 0, text: '字幕样式不同' }),
+      expect.objectContaining({ kind: '声音', frame: 0, text: '静音不同' }),
       expect.objectContaining({ kind: '画面', frame: 0, text: expect.stringContaining('素材不同') }),
       expect.objectContaining({ kind: '剪辑', frame: 0, text: expect.stringContaining('剪辑点不同') }),
+      expect.objectContaining({ kind: '画面', frame: 0, text: expect.stringContaining('适配或构图不同') }),
+      expect.objectContaining({ kind: '声音', frame: 0, text: expect.stringContaining('源音量不同') }),
       expect.objectContaining({ kind: '声音', frame: 12, text: expect.stringContaining('混音不同') }),
       expect.objectContaining({ kind: '字幕', frame: 12, text: expect.stringContaining('文字或时间不同') }),
+      expect.objectContaining({ kind: '声音', frame: 24, text: expect.stringContaining('B 新增声音') }),
+      expect.objectContaining({ kind: '字幕', frame: 12, text: expect.stringContaining('B 新增字幕') }),
     ]),
   )
 })
@@ -105,9 +127,42 @@ it('compares real trim, picture, sound and caption changes at their timeline loc
 it('keeps the playhead when switching an active version and can locate comparison differences', async () => {
   const { props, page } = render()
   await page.click('切到 B')
-  expect(props.onChange).toHaveBeenCalledWith(expect.objectContaining({ activeCut: 'cut-b' }))
+  const switched = (props.onChange as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as Episode
+  expect(switched).toEqual(expect.objectContaining({ activeCut: 'cut-b' }))
+  page.show(<Versions {...props} episode={switched} />)
   await page.click('定位 00:00:00:00')
   expect(props.onSeek).toHaveBeenCalledWith(0)
+})
+
+it('swaps A and B when switching cuts and keeps an unsaved name with its original cut', async () => {
+  const { props, page } = render()
+  await page.type('版本名称', '初剪未提交名称')
+  await page.click('切到 B')
+  const toB = (props.onChange as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as Episode
+  page.show(<Versions {...props} episode={toB} />)
+  expect(page.valueOf('版本名称')).toBe('精剪')
+  await page.click('切到 B')
+  const toA = (props.onChange as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as Episode
+  expect(toA.activeCut).toBe('cut-a')
+  page.show(<Versions {...props} episode={toA} />)
+  expect(page.valueOf('版本名称')).toBe('初剪未提交名称')
+})
+
+it('uses the former A as B after switching to a third version and disables B without another version', async () => {
+  const third: Cut = { ...base, id: 'cut-c', name: '定剪' }
+  const three = { ...episode, cuts: [...episode.cuts, third] }
+  const { props, page } = render({ episode: three })
+  await page.fire('change', 'B 版本', {}, { value: 'cut-c' })
+  await page.click('切到 B')
+  const toC = (props.onChange as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as Episode
+  expect(toC.activeCut).toBe('cut-c')
+  page.show(<Versions {...props} episode={toC} />)
+  await page.click('切到 B')
+  expect((props.onChange as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ activeCut: 'cut-a' }))
+
+  const one = { ...episode, cuts: [base] }
+  const { page: single } = render({ episode: one })
+  expect(single.tagged('select').find((item) => item['aria-label'] === 'B 版本')).toEqual(expect.objectContaining({ disabled: '' }))
 })
 
 it('leaves Cmd or Ctrl Shift S to the parent save-copy binding', async () => {
@@ -141,6 +196,24 @@ it('adds timecoded reviews to the active version and keeps other versions filter
       ]),
     }),
   )
+})
+
+it('shows every review in the version and frame rate that created it, then delegates another cut to the editor', async () => {
+  const onReview = vi.fn()
+  const { page } = render({ onReview })
+  await page.fire('change', '审阅范围', {}, { value: 'all' })
+  expect(page.text()).toContain('初剪 · 00:00:00:12')
+  expect(page.text()).toContain('精剪 · 00:00:00:04')
+  await page.click('定位审阅 精剪 · 00:00:00:04')
+  expect(onReview).toHaveBeenCalledWith(episode.reviews[1], episode.cuts[1])
+})
+
+it('switches to another review cut before locating it when the editor does not take over review navigation', async () => {
+  const { props, page } = render()
+  await page.fire('change', '审阅范围', {}, { value: 'all' })
+  await page.click('定位审阅 精剪 · 00:00:00:04')
+  expect(props.onChange).toHaveBeenCalledWith(expect.objectContaining({ activeCut: 'cut-b' }))
+  expect(props.onSeek).toHaveBeenCalledWith(4)
 })
 
 it('marks all editing controls unavailable to viewers without removing review context', () => {

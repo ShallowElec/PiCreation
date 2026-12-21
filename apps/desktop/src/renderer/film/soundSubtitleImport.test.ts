@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest'
 import type { Cut, SoundClip } from '@picreation/kernel/shared/timeline'
-import { applySoundCaptionImport, isSoundCaptionImportCurrent, prepareSoundCaptionImport } from './soundSubtitleImport'
+import {
+  applySoundCaptionImport,
+  isSoundCaptionImportCurrent,
+  prepareSoundCaptionImport,
+  prepareSoundCaptionTranscription,
+} from './soundSubtitleImport'
 
 const sound: SoundClip = {
   id: 'voice',
@@ -39,6 +44,12 @@ it('maps source-clocked SRT cues into a trimmed sound without silently clipping 
   )
   expect(prepared).toMatchObject({ format: 'srt', outside: 2, duplicates: 0 })
   expect(prepared.captions).toEqual([expect.objectContaining({ start: 60, frames: 12, text: '第一句', soundId: 'voice', review: true })])
+})
+
+it('maps fragment-relative transcription cues from zero through the selected source trim', () => {
+  const prepared = prepareSoundCaptionTranscription(cut, sound, '1\n00:00:00,500 --> 00:00:01,000\n第一句')
+  expect(prepared).toMatchObject({ format: 'srt', outside: 0, rounded: 0 })
+  expect(prepared.captions).toEqual([expect.objectContaining({ start: 60, frames: 12, text: '第一句', soundId: 'voice' })])
 })
 
 it('preserves hand edits and makes a repeated import a no-op', () => {

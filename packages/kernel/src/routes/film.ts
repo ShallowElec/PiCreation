@@ -4,7 +4,9 @@ import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
+import { requireScope } from '../auth'
 import { preflightCut, renderCut, type FilmRuntime } from '../film/render'
+import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessSupervisor } from '../processes'
 import type { Session } from '../session'
@@ -16,7 +18,7 @@ import type { FilmSource } from '../shared/timeline'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
 
-function savedCut(s: Session, output: Output) {
+function savedCut(s: Session, output: Pick<Output, 'documentId' | 'episodeId' | 'cut'>) {
   const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
   if (
     s.documentId !== output.documentId ||
@@ -106,7 +108,7 @@ function tempo(speed: number) {
   return filters
 }
 
-export function filmRoutes({ current, components, emit }: KernelParts, processes: ProcessSupervisor): Handlers<typeof filmCalls> {
+export function filmRoutes({ current, components, emit, library }: KernelParts, processes: ProcessSupervisor): Handlers<typeof filmCalls> {
   let running: { job: string; client: string | undefined; controller: AbortController } | undefined
   let extracting: AbortController | undefined
   const runtime = async (): Promise<FilmRuntime> => {
@@ -128,7 +130,8 @@ export function filmRoutes({ current, components, emit }: KernelParts, processes
       const { encoders } = await runtime()
       return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, encoders })
     },
-    async filmAudioSource(documentId, episodeId, cutId, clipId) {
+    async filmAudioSource(documentId, episodeId, cutId, clipId, ctx) {
+      requireScope(ctx.principal, 'edit')
       if (extracting) throw new KernelError('conflict', '正在分离原声')
       const controller = new AbortController()
       extracting = controller
@@ -205,13 +208,51 @@ export function filmRoutes({ current, components, emit }: KernelParts, processes
       }
     },
     cancelFilm(job, ctx) {
-      if (!running || running.job !== job || running.client !== ctx.client) throw new KernelError('not-found', '未找到导出任务')
+      requireScope(ctx.principal, 'edit')
+      if (!running || running.job !== job || running.client !== ctx.client) throw new KernelError('not-found', '未找到任务')
       running.controller.abort()
     },
+    async transcribeFilmSound(request, job, ctx) {
+      requireScope(ctx.principal, 'edit')
+      requireScope(ctx.principal, 'run')
+      if (ctx.remote) throw new KernelError('refused', '请在本机转写')
+      const session = current()
+      savedCut(session, request)
+      const sound = request.cut.sounds.find((sound) => sound.id === request.soundId)
+      if (!sound || sound.source.kind !== 'audio') throw new KernelError('not-found', '找不到这段声音')
+      if (request.cut.locked.includes(sound.track) || request.cut.locked.includes('captions'))
+        throw new KernelError('refused', '轨道已锁定')
+      if (running) throw new KernelError('conflict', '请等待当前任务完成')
+      const controller = new AbortController()
+      running = { job, client: ctx.client, controller }
+      try {
+        const source = await resolveAsset(session)(sound.source.asset)
+        if (!source) throw new KernelError('not-found', '找不到音频文件')
+        const text = await transcribe({
+          source,
+          sound,
+          fps: request.cut.fps,
+          language: request.language,
+          models: library.dir,
+          signal: controller.signal,
+          runtime,
+        })
+        if (current() !== session) throw new KernelError('conflict', '项目已切换')
+        savedCut(session, request)
+        return text
+      } catch (error) {
+        if (controller.signal.aborted) throw new KernelError('refused', '已取消转写')
+        if (error instanceof KernelError) throw error
+        throw new KernelError('unavailable', '转写失败，请检查音频和 Whisper 模型')
+      } finally {
+        running = undefined
+      }
+    },
     async exportFilm(output, job, ctx) {
+      requireScope(ctx.principal, 'edit')
       const s = current()
       savedCut(s, output)
-      if (running) throw new KernelError('conflict', '正在导出')
+      if (running) throw new KernelError('conflict', '请等待当前任务完成')
       const controller = new AbortController()
       running = { job, client: ctx.client, controller }
       const { signal } = controller
