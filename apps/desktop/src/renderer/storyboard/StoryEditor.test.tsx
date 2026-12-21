@@ -1,10 +1,11 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { emptyFilm, filmSchema } from '@picreation/kernel/shared/film'
+import { activeEpisode, emptyFilm, filmSchema } from '@picreation/kernel/shared/film'
 import { FILM } from '@picreation/kernel/shared/nodeTypes'
 import { STORY } from '@picreation/kernel/shared/story'
 import { useState, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { api } from '../bridge'
 import { Store } from '../store'
 import type { Shot } from './plan'
 import type { StoryDraft, StoryShot } from './draft'
@@ -177,6 +178,109 @@ it('copies only a saved UTF-16 selection with the exact MCP range for an externa
   expect(copied).toContain(`已选原文：\n${source}`)
   expect(copied).not.toContain('前文不应泄露')
   expect(copied).not.toContain('尾文不应泄露')
+})
+
+it('queues one saved selection for a chosen editable external agent without changing the script', async () => {
+  const script = '阿遥在防波堤听见父亲的录音。'
+  const source = '父亲的录音'
+  const start = script.indexOf(source)
+  const end = start + source.length
+  draftHarness.initial = { title: '防波堤', script, shots: [] }
+  vi.spyOn(api, 'devices').mockResolvedValue([
+    { id: 'agent-id', name: 'Claude Code', kind: 'agent', scopes: ['view', 'edit'], expiresAt: null },
+  ] as never)
+  const store = storyStore({
+    document: savedStoryDocument('防波堤', script),
+    principal: { id: 'owner', name: '小林', kind: 'person', scopes: ['view', 'edit', 'admin'] },
+  })
+  vi.spyOn(api, 'execute').mockImplementation(async (request) => {
+    const next = (request.args as { film: Record<string, unknown> }).film
+    const rev = store.state.rev + 1
+    store.set({
+      doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, [FILM]: { ...store.state.doc.nodes[FILM]!, params: next } } },
+      rev,
+    })
+    return { ok: true, rev } as never
+  })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+
+  await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: start, selectionEnd: end })
+  await shown.click('请求分镜')
+  await vi.waitFor(() => expect(shown.text()).toContain('Claude Code'))
+  expect(shown.text()).toContain(`选中 ${source.length} 字和关联参考 · 仅返回建议`)
+  await shown.click('选择 Claude Code')
+  await shown.click('提交请求')
+  await vi.waitFor(() => expect(shown.text()).toContain('等待助手处理'))
+
+  const saved = filmSchema.parse(store.state.doc.nodes[FILM]?.params)
+  expect(activeEpisode(saved).storyRequest).toMatchObject({
+    agentId: 'agent-id',
+    scene: '防波堤',
+    source,
+    anchor: { start, end },
+  })
+  expect(store.state.doc.nodes[STORY]?.params).toEqual({ title: '防波堤', script, shots: [] })
+  expect(shown.text()).not.toContain('agent-id')
+})
+
+it('does not submit a stale selected source or overwrite a pending request', async () => {
+  const script = '阿遥看向灯塔。'
+  draftHarness.initial = { title: '防波堤', script, shots: [] }
+  vi.spyOn(api, 'devices').mockResolvedValue([
+    { id: 'agent-id', name: 'Codex', kind: 'agent', scopes: ['view', 'edit'], expiresAt: null },
+  ] as never)
+  const execute = vi.spyOn(api, 'execute')
+  const staleStore = storyStore({
+    document: savedStoryDocument('防波堤', '阿遥走向灯塔。'),
+    principal: { id: 'owner', name: '小林', kind: 'person', scopes: ['view', 'edit', 'admin'] },
+  })
+  const stale = mount(<StoryEditor store={staleStore} mode="script" />)
+  await stale.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: script.length })
+  await stale.click('请求分镜')
+  await vi.waitFor(() => expect(stale.text()).toContain('Codex'))
+  await stale.click('选择 Codex')
+  await stale.click('提交请求')
+  await vi.waitFor(() => expect(stale.text()).toContain('原文已修改，请重新选择'))
+  expect(execute).not.toHaveBeenCalled()
+
+  const pending = filmSchema.parse(savedStoryDocument('防波堤', script).nodes[FILM]?.params)
+  const episode = activeEpisode(pending)
+  const pendingFilm = {
+    ...pending,
+    episodes: [
+      {
+        ...episode,
+        storyRequest: { id: 'request', agentId: 'agent-id', scene: '防波堤', source: script, anchor: { start: 0, end: script.length } },
+      },
+    ],
+  }
+  const pendingStore = storyStore({
+    document: {
+      ...savedStoryDocument('防波堤', script),
+      nodes: { ...savedStoryDocument('防波堤', script).nodes, [FILM]: { type: FILM, params: pendingFilm } },
+    },
+    principal: { id: 'owner', name: '小林', kind: 'person', scopes: ['view', 'edit', 'admin'] },
+  })
+  const shown = mount(<StoryEditor store={pendingStore} mode="script" />)
+  await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: script.length })
+  expect(shown.tagged('button').find((button) => button['aria-label'] === '请求分镜')).toEqual(expect.objectContaining({ disabled: '' }))
+  expect(shown.text()).toContain('等待助手处理')
+
+  execute.mockImplementation(async (request) => {
+    const next = (request.args as { film: Record<string, unknown> }).film
+    const rev = pendingStore.state.rev + 1
+    pendingStore.set({
+      doc: {
+        ...pendingStore.state.doc,
+        nodes: { ...pendingStore.state.doc.nodes, [FILM]: { ...pendingStore.state.doc.nodes[FILM]!, params: next } },
+      },
+      rev,
+    })
+    return { ok: true, rev } as never
+  })
+  await shown.click('取消请求')
+  await vi.waitFor(() => expect(filmSchema.parse(pendingStore.state.doc.nodes[FILM]?.params).episodes[0]?.storyRequest).toBeUndefined())
+  expect(pendingStore.state.doc.nodes[STORY]?.params).toEqual({ title: '防波堤', script, shots: [] })
 })
 
 it('does not copy a failed save or any selection for a view-only member', async () => {

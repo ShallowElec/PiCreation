@@ -10,10 +10,17 @@ import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
 
-interface SelectionSpan {
+export interface SelectionSpan {
   start: number
   end: number
   text: string
+}
+
+export interface StoryRequestAgent {
+  id: string
+  name: string
+  access: string
+  expiresAt: number | null
 }
 
 const EMPTY_SELECTION: SelectionSpan = { start: 0, end: 0, text: '' }
@@ -42,6 +49,17 @@ export function ScriptWorkspace({
   onImportTable,
   onCopyRequest,
   onCopySelection,
+  requestEnabled,
+  requestPending,
+  requestStale,
+  requestAgents,
+  requestLoading,
+  requestError,
+  onOpenRequest,
+  onRetryRequest,
+  onSubmitRequest,
+  onCancelRequest,
+  onManageAgents,
   onExtract,
   onLitShot,
   onLocated,
@@ -71,6 +89,17 @@ export function ScriptWorkspace({
   onImportTable(): void
   onCopyRequest(): void
   onCopySelection(selection: SelectionSpan): Promise<void>
+  requestEnabled: boolean
+  requestPending: boolean
+  requestStale: boolean
+  requestAgents: readonly StoryRequestAgent[] | null
+  requestLoading: boolean
+  requestError: string
+  onOpenRequest(selection: SelectionSpan): void
+  onRetryRequest(): void
+  onSubmitRequest(selection: SelectionSpan, agentId: string): Promise<boolean>
+  onCancelRequest(): void
+  onManageAgents(): void
   onExtract(text: string, start: number, end: number, openBoard: boolean): void
   onLitShot(shotId: string | null): void
   onLocated(): void
@@ -83,6 +112,8 @@ export function ScriptWorkspace({
   const editorRef = useRef<HTMLTextAreaElement>(null)
   const savedScrollRef = useRef<number | null>(null)
   const [selection, setSelection] = useState<SelectionSpan>(EMPTY_SELECTION)
+  const [requestSelection, setRequestSelection] = useState<SelectionSpan | null>(null)
+  const [agentId, setAgentId] = useState('')
 
   const hasShots = plan.shots.length > 0
   const showShotCol = hasShots && !focus
@@ -159,6 +190,22 @@ export function ScriptWorkspace({
     void onCopySelection(selection)
   }
 
+  const openRequest = () => {
+    if (!selection.text || requestPending) return
+    setRequestSelection(selection)
+    setAgentId('')
+    onOpenRequest(selection)
+  }
+
+  const submitRequest = async () => {
+    if (!requestSelection || !agentId) return
+    if (await onSubmitRequest(requestSelection, agentId)) {
+      setRequestSelection(null)
+      setAgentId('')
+      setSelection(EMPTY_SELECTION)
+    }
+  }
+
   return (
     <main ref={shellRef} className="story-main script-shell" aria-label="剧本">
       <div className={showShotCol ? 'script-container' : 'script-container single'}>
@@ -216,6 +263,15 @@ export function ScriptWorkspace({
             )}
           </div>
         </header>
+
+        {requestPending && (
+          <div className="script-request-pending" role="status">
+            <span>{requestStale ? '原文已修改' : '等待助手处理'}</span>
+            <button type="button" className="story-btn xs quiet" disabled={locked} onClick={onCancelRequest}>
+              取消请求
+            </button>
+          </div>
+        )}
 
         {importOpen && mayEdit && (
           <section className="story-import-panel" aria-label="粘贴分镜表">
@@ -281,11 +337,73 @@ export function ScriptWorkspace({
                   >
                     复制给助手
                   </button>
+                  <button
+                    type="button"
+                    className="story-btn xs quiet"
+                    aria-label="请求分镜"
+                    disabled={!requestEnabled || requestPending || selection.text.length > 6000}
+                    onClick={openRequest}
+                  >
+                    请求分镜
+                  </button>
                   <button type="button" className="icon-button small" aria-label="取消选择" onClick={clearSelection}>
                     <icon.Close size={14} />
                   </button>
                 </div>
               </div>
+            )}
+
+            {requestSelection && (
+              <section className="script-request-panel" aria-label="请求分镜">
+                <p>选中 {requestSelection.text.length} 字和关联参考 · 仅返回建议</p>
+                {requestLoading && <small>正在读取已授权外部助手…</small>}
+                {requestError && (
+                  <span role="alert">
+                    {requestError}
+                    <button type="button" className="story-btn xs quiet" onClick={onRetryRequest}>
+                      重试
+                    </button>
+                  </span>
+                )}
+                {!requestLoading && !requestError && requestAgents?.length === 0 && (
+                  <span>
+                    没有可用的外部助手
+                    <button type="button" className="story-btn xs quiet" onClick={onManageAgents}>
+                      管理外部 Agent
+                    </button>
+                  </span>
+                )}
+                {requestAgents && requestAgents.length > 0 && (
+                  <div className="script-request-agents" aria-label="接收助手">
+                    {requestAgents.map((agent) => (
+                      <button
+                        key={agent.id}
+                        type="button"
+                        className={agentId === agent.id ? 'active' : undefined}
+                        aria-label={`选择 ${agent.name}`}
+                        aria-pressed={agentId === agent.id}
+                        onClick={() => setAgentId(agent.id)}
+                      >
+                        {agent.name}
+                        <small>{agent.access}</small>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="script-request-actions">
+                  <button type="button" className="story-btn xs quiet" onClick={() => setRequestSelection(null)}>
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="story-btn xs primary"
+                    disabled={!agentId || requestLoading}
+                    onClick={() => void submitRequest()}
+                  >
+                    提交请求
+                  </button>
+                </div>
+              </section>
             )}
 
             {showAnchors && hasShots && (

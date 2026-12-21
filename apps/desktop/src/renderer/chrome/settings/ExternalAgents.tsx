@@ -71,10 +71,9 @@ export const listedToken = ({ lastSeen, ...token }: AgentTokenInfo): ListedToken
 
 /** What a token may do, a chip each: its tier, its allowance and whether its client may be asked. */
 function Grant({ token: { scopes, limits } }: { token: Pick<ListedToken, 'scopes' | 'limits'> }) {
-  const tier = TIERS.find((t) => t.scopes.length === scopes.length && t.scopes.every((s) => scopes.includes(s)))
   return (
     <>
-      <Chip>{tier?.label ?? scopes.join('、')}</Chip>
+      <Chip>{agentAccessLabel(scopes)}</Chip>
       {limits?.allowance && <Chip>额度 {money(limits.allowance)}</Chip>}
       {limits?.elicit && <Chip>客户端确认</Chip>}
     </>
@@ -93,11 +92,20 @@ const KEPT = {
   },
 }
 
+/** The current-account Agent principals the settings page lists. MCP has no online session state. */
+export const listAgentTokens = (onServer: boolean): Promise<ListedToken[]> => KEPT[onServer ? 'server' : 'local'].list()
+
+/** The short permission name used in both settings and creative-project summaries. */
+export const agentAccessLabel = (scopes: readonly Scope[]): string => {
+  const tier = TIERS.find((item) => item.scopes.length === scopes.length && item.scopes.every((scope) => scopes.includes(scope)))
+  return tier?.label ?? '自定义权限'
+}
+
 export function ExternalAgents({ store }: { store: Store }) {
   const kept = KEPT[useStore(store, (s) => (s.server ? 'server' : 'local'))]
   const [tokens, setTokens] = useState<ListedToken[]>([])
   const own = useStore(store, (s) => s.principal.account)
-  const refresh = useCallback(() => void kept.list().then(setTokens, act.failed), [kept])
+  const refresh = useCallback(() => void listAgentTokens(kept === KEPT.server).then(setTokens, act.failed), [kept])
   // A token is used from another window, the agent client's, so the list reads again as the person comes back to this
   // one, and says when each was last used; the section shown again reads anew as it mounts.
   useEffect(() => {

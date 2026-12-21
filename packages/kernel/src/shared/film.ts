@@ -88,6 +88,15 @@ const render = z.strictObject({
 export type FilmExport = z.infer<typeof render>
 
 const snapshot = z.strictObject({ id, name: title, created, story: storySchema })
+const storyRequest = z
+  .strictObject({
+    id,
+    agentId: id,
+    scene: z.string().trim().min(1).max(256),
+    source: z.string().min(1).max(6000),
+    anchor: z.strictObject({ start: z.int().nonnegative(), end: z.int().nonnegative() }),
+  })
+  .refine((request) => request.anchor.end - request.anchor.start === request.source.length, '选区长度不符')
 const episodeSchema = z
   .strictObject({
     id,
@@ -95,6 +104,7 @@ const episodeSchema = z
     story: storySchema.optional(),
     history: z.array(snapshot).refine(unique),
     suggestions: z.array(suggestionSchema).refine(unique).optional(),
+    storyRequest: storyRequest.optional(),
     cuts: z.array(cutSchema).min(1).refine(unique),
     activeCut: id,
     takes: z.array(take).refine(unique),

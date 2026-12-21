@@ -11,6 +11,7 @@ import * as icon from '../icons'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Library } from './Library'
+import { AgentAccess } from './AgentAccess'
 import { ShotPanel } from './ShotPanel'
 import { StoryHistory } from './StoryHistory'
 import { useFilm, type FilmEditor } from './project'
@@ -239,17 +240,20 @@ export function ProjectTools({
           >
             <button type="button" className="film-dismiss" aria-label="关闭面板" onClick={close} />
             {panel === 'history' && story && (
-              <StoryHistory
-                film={editor.film}
-                story={story}
-                readOnly={readonly}
-                onChange={editor.change}
-                onClose={close}
-                onLocate={(a, b) => {
-                  close()
-                  onLocate?.(a, b)
-                }}
-              />
+              <div className="film-history-drawer">
+                <AgentAccess store={store} />
+                <StoryHistory
+                  film={editor.film}
+                  story={story}
+                  readOnly={readonly}
+                  onChange={editor.change}
+                  onClose={close}
+                  onLocate={(a, b) => {
+                    close()
+                    onLocate?.(a, b)
+                  }}
+                />
+              </div>
             )}
             {panel === 'shots' && story && (
               <ShotPanel

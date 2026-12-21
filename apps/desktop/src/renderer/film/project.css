@@ -101,13 +101,80 @@ button.film-dismiss {
 .production-drawer > .film-dismiss {
   z-index: -1;
 }
-.production-drawer .story-history {
+.film-history-drawer {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(390px, calc(100vw - 28px));
+  min-width: 0;
+}
+.production-drawer .film-history-drawer .story-history {
   position: relative;
   right: 0;
   top: 0;
   bottom: 0;
+  width: auto;
   border-radius: 0;
   border-width: 0 0 0 1px;
+}
+.film-agent-access {
+  position: relative;
+  z-index: 1;
+  border-left: 1px solid oklch(0.975 0.014 85 / 0.12);
+  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
+  background: var(--sr-s0, #110e0b);
+}
+.film-agent-access > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  color: var(--sr-t2);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.film-agent-access > button:hover,
+.film-agent-access > button[aria-expanded='true'] {
+  color: var(--sr-t1);
+  background: var(--sr-s1);
+}
+.film-agent-access > button small {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--sr-t3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.film-agent-access-list {
+  display: grid;
+  gap: 6px;
+  padding: 7px 14px 9px;
+  border-top: 1px solid oklch(0.975 0.014 85 / 0.08);
+}
+.film-agent-access-list article {
+  display: grid;
+  gap: 2px;
+}
+.film-agent-access-list small,
+.film-agent-access-list span {
+  color: var(--sr-t3);
+}
+.film-agent-access-list span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.film-agent-access-list .link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  color: var(--sr-star);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
 }
 .film-save-issue {
   position: fixed;

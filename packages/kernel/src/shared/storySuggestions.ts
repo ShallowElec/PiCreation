@@ -7,6 +7,7 @@ const anchor = z.strictObject({ start: z.int().nonnegative(), end: z.int().nonne
 /** Suggestions stay deliberately free-form apart from their source identity and ordinary editable shot records. */
 export const suggestionSchema = z.strictObject({
   id: z.string().min(1),
+  requestId: z.string().min(1).max(256).optional(),
   created: z.number().finite().nonnegative(),
   by: z.string().min(1),
   title: z.string(),

@@ -124,11 +124,11 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-async function call(name: string, args: unknown, tier: 'read' | 'edit' = 'edit') {
+async function call(name: string, args: unknown, tier: 'read' | 'edit' = 'edit', agent = 'agent-1') {
   return dispatcher.call(
     name,
     args,
-    { actor: 'external:agent-1' as Actor, turn: 'turn-1', signal: new AbortController().signal, progress: () => undefined },
+    { actor: `external:${agent}` as Actor, turn: 'turn-1', signal: new AbortController().signal, progress: () => undefined },
     { audience: 'mcp', tier },
   )
 }
@@ -187,7 +187,58 @@ const proposal = () => ({
   notes: 'Check the lamp state in the following scene.',
 })
 
+function assign() {
+  const film = emptyFilm()
+  film.episodes[0]!.storyRequest = { id: 'req', agentId: 'agent-1', anchor: range, source, scene: live.title }
+  const saved = session.execute({ command: 'film.save', args: { film } }, undefined)
+  if (!saved.ok) throw new Error(saved.message)
+}
+
 describe('story MCP tools', () => {
+  it('shows only the assigned agent the pending range until the original passage changes', async () => {
+    assign()
+    const index = await call('read_story', {})
+    expect(JSON.parse(index.text).request).toEqual({ id: 'req', anchor: range })
+    expect(index.text).not.toContain(source)
+    expect(JSON.parse((await call('read_story', {}, 'edit', 'other')).text)).not.toHaveProperty('request')
+    saveStory({ ...live, script: 'Edited ' + live.script })
+    expect(JSON.parse((await call('read_story', {})).text)).not.toHaveProperty('request')
+    expect((await call('suggest_storyboard', { ...proposal(), requestId: 'req' })).isError).toBe(true)
+  })
+
+  it('accepts one matching reply and consumes its request in the same edit as the proposed shots', async () => {
+    assign()
+    const reply = { ...proposal(), requestId: 'req' }
+    expect((await call('suggest_storyboard', reply, 'edit', 'other')).isError).toBe(true)
+    expect((await call('suggest_storyboard', { ...reply, shots: [] })).isError).toBe(true)
+    expect((await call('suggest_storyboard', { ...reply, source: script, anchor: { start: 0, end: script.length } })).isError).toBe(true)
+    const before = session.bus.rev
+    expect((await call('suggest_storyboard', reply)).isError).toBeUndefined()
+    expect(session.bus.rev).toBe(before + 1)
+    expect((await call('suggest_storyboard', reply)).isError).toBe(true)
+    const episode = filmSchema.parse(session.bus.document.nodes[FILM]?.params).episodes[0]!
+    expect(episode.storyRequest).toBeUndefined()
+    expect(episode.suggestions).toHaveLength(1)
+    expect(episode.suggestions?.[0]?.requestId).toEqual('req')
+    expect(storySchema.parse(session.bus.document.nodes[STORY]?.params)).toEqual(live)
+  })
+
+  it('returns complete JSON for a large selected shot and refuses to mix revisions across pages', async () => {
+    const action = 'The "lantern" goes out.\n'.repeat(600)
+    saveStory({ ...live, shots: [{ ...live.shots[0]!, action }] })
+    const selected = { episodeId: 'episode-1', scene: live.title, anchor: range }
+    const first = JSON.parse((await call('read_story', selected)).text)
+    let text = first.chunk
+    let page = first
+    while (page.nextOffset) {
+      page = JSON.parse((await call('read_story', { ...selected, rev: first.rev, offset: page.nextOffset })).text)
+      text += page.chunk
+    }
+    expect(JSON.parse(text).shots[0].action).toBe(action)
+    saveStory(live)
+    expect((await call('read_story', { ...selected, rev: first.rev, offset: first.nextOffset })).isError).toBe(true)
+  })
+
   it('offers the story tools only through MCP, with an explicit episode, scene and source range for source text', () => {
     expect(registry.list('builtin').map((tool) => tool.name)).not.toContain('read_story')
     const tools = registry.list('mcp')

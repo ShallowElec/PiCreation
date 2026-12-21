@@ -4,20 +4,23 @@
  * triggers 「添加到画布」, keeping the script and shot list editable afterwards.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { activeEpisode, emptyFilm, filmSchema, type Film } from '@picreation/kernel/shared/film'
+import { activeEpisode, emptyFilm, filmSchema, replaceEpisode, type Film } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import { FILM } from '@picreation/kernel/shared/nodeTypes'
 import { STORY, storySchema } from '@picreation/kernel/shared/story'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as act from '../actions'
+import { send } from '../actions/commands'
+import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
 import type { View } from '../canvas/view'
 import { BillingPills } from '../chrome/BillingPill'
 import { ServerStatus } from '../chrome/ServerStatus'
 import { WorkspaceTabs } from '../chrome/TopClusters'
 import { ProjectTools } from '../film/ProjectTools'
+import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotMedia'
 import * as icon from '../icons'
 import { holds, useStore, type Store, type Workspace } from '../store'
@@ -27,7 +30,7 @@ import { referenceChoices } from './apply'
 import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
 import { newShot, useStory, type StoryShot } from './draft'
 import { agentRequest, agentSelectionRequest, readShots } from './plan'
-import { ScriptWorkspace } from './ScriptWorkspace'
+import { ScriptWorkspace, type SelectionSpan, type StoryRequestAgent } from './ScriptWorkspace'
 import { canMergeShots, mergeShots, reorderShots, splitShot } from './shotEditing'
 import './storyEditor.css'
 
@@ -164,6 +167,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const doc = useStore(store, (s) => s.doc)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const onServer = useStore(store, (s) => Boolean(s.server))
+  const mayBrowseAgents = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
   const { plan, change, status, error, flush, reload, apply, linked } = useStory(store)
 
   const [scriptFocus, setScriptFocus] = useState(false)
@@ -182,6 +187,10 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
   const [applying, setApplying] = useState(false)
   const [leaving, setLeaving] = useState(false)
+  const [requestAgents, setRequestAgents] = useState<StoryRequestAgent[] | null>(null)
+  const [requestLoading, setRequestLoading] = useState(false)
+  const [requestError, setRequestError] = useState('')
+  const [submittedRequest, setSubmittedRequest] = useState<string | null>(null)
 
   const choices = useMemo(() => referenceChoices(doc), [doc])
   const validChoiceIds = useMemo(() => new Set(choices.map((choice) => choice.id)), [choices])
@@ -189,7 +198,21 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     const parsed = filmSchema.safeParse(doc.nodes[FILM]?.params)
     return parsed.success ? parsed.data : emptyFilm()
   }, [doc])
+  const episode = activeEpisode(film)
+  const pendingRequest = episode.storyRequest
+  const requestStale = Boolean(
+    pendingRequest &&
+    (plan.script.slice(pendingRequest.anchor.start, pendingRequest.anchor.end) !== pendingRequest.source ||
+      (plan.title.trim() || episode.name) !== pendingRequest.scene),
+  )
+  const mayRequestStoryboard = mayEdit && mayBrowseAgents
   const busy = applying || leaving
+
+  useEffect(() => {
+    if (!submittedRequest || pendingRequest) return
+    if (episode.suggestions?.some((suggestion) => suggestion.requestId === submittedRequest)) toast('分镜候选已返回')
+    setSubmittedRequest(null)
+  }, [episode.suggestions, pendingRequest, submittedRequest])
 
   /** Saves pending changes before leaving the story workspace; blocks leaving if saving fails or conflicts. */
   const leave = useCallback(
@@ -314,6 +337,125 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setLocalError('复制失败，请手动复制')
     }
   }
+
+  const loadRequestAgents = useCallback(() => {
+    if (!mayRequestStoryboard) return
+    setRequestLoading(true)
+    setRequestError('')
+    void listAgentTokens(onServer).then(
+      (tokens) => {
+        setRequestAgents(
+          tokens
+            .filter(
+              (token) =>
+                token.scopes.includes('view') &&
+                token.scopes.includes('edit') &&
+                (token.expiresAt === null || token.expiresAt > Date.now()),
+            )
+            .map((token) => ({ id: token.id, name: token.name, access: agentAccessLabel(token.scopes), expiresAt: token.expiresAt })),
+        )
+        setRequestLoading(false)
+      },
+      () => {
+        setRequestError('无法读取外部助手')
+        setRequestLoading(false)
+      },
+    )
+  }, [mayRequestStoryboard, onServer])
+
+  const saveStoryRequest = async (selection: SelectionSpan, agentId: string): Promise<boolean> => {
+    if (!mayRequestStoryboard || busy || selection.text.length > 6000) return false
+    const agent = requestAgents?.find((item) => item.id === agentId)
+    if (!agent || (agent.expiresAt !== null && agent.expiresAt <= Date.now())) {
+      setRequestError('请选择可用的外部助手')
+      return false
+    }
+    setApplying(true)
+    setLocalError('')
+    try {
+      if (!(await flush())) {
+        setLocalError('保存失败，未提交')
+        return false
+      }
+      const savedStory = storySchema.safeParse(store.state.doc.nodes[STORY]?.params)
+      const savedFilm = filmSchema.safeParse(store.state.doc.nodes[FILM]?.params ?? emptyFilm())
+      if (!savedStory.success || !savedFilm.success || savedStory.data.script.slice(selection.start, selection.end) !== selection.text) {
+        setLocalError('原文已修改，请重新选择')
+        return false
+      }
+      const current = activeEpisode(savedFilm.data)
+      if (current.id !== episode.id) {
+        setLocalError('剧集已切换，请重新选择')
+        return false
+      }
+      if (current.storyRequest) {
+        setLocalError('已有待处理任务')
+        return false
+      }
+      const request = {
+        id: randomId(),
+        agentId,
+        scene: savedStory.data.title.trim() || current.name,
+        source: selection.text,
+        anchor: { start: selection.start, end: selection.end },
+      }
+      const next = replaceEpisode(savedFilm.data, { ...current, storyRequest: request })
+      const { rev, documentId } = store.state
+      const outcome = await send('film.save', { film: next }, undefined, rev, documentId)
+      if (!outcome.ok) {
+        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未提交')
+        return false
+      }
+      if (!(await store.received(documentId, outcome.rev))) {
+        setLocalError('未连接，提交状态待确认')
+        return false
+      }
+      setSubmittedRequest(request.id)
+      toast('等待助手处理')
+      return true
+    } finally {
+      setApplying(false)
+    }
+  }
+
+  const cancelStoryRequest = async () => {
+    if (!mayRequestStoryboard || !pendingRequest || busy) return
+    setApplying(true)
+    setLocalError('')
+    try {
+      if (!(await flush())) {
+        setLocalError('保存失败，未取消')
+        return
+      }
+      const savedFilm = filmSchema.safeParse(store.state.doc.nodes[FILM]?.params ?? emptyFilm())
+      if (!savedFilm.success) {
+        setLocalError('项目已更新，请重试')
+        return
+      }
+      const current = activeEpisode(savedFilm.data)
+      if (current.storyRequest?.id !== pendingRequest.id) {
+        setLocalError('请求已更新，请重试')
+        return
+      }
+      const { storyRequest: _request, ...withoutRequest } = current
+      const { rev, documentId } = store.state
+      const outcome = await send('film.save', { film: replaceEpisode(savedFilm.data, withoutRequest) }, undefined, rev, documentId)
+      if (!outcome.ok) {
+        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未取消')
+        return
+      }
+      if (!(await store.received(documentId, outcome.rev))) {
+        setLocalError('未连接，提交状态待确认')
+        return
+      }
+      setSubmittedRequest(null)
+      toast('已取消请求')
+    } finally {
+      setApplying(false)
+    }
+  }
+
+  const openAgentSettings = () => store.set({ place: { place: 'settings', section: 'external-agents', from: store.state.place } })
 
   const copyLocalScript = () => {
     if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
@@ -624,6 +766,17 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onImportTable={() => replaceShotsFromText(importedText, 'import')}
             onCopyRequest={copyAgentRequest}
             onCopySelection={copySelectionForAgent}
+            requestEnabled={mayRequestStoryboard}
+            requestPending={Boolean(pendingRequest)}
+            requestStale={requestStale}
+            requestAgents={requestAgents}
+            requestLoading={requestLoading}
+            requestError={requestError}
+            onOpenRequest={loadRequestAgents}
+            onRetryRequest={loadRequestAgents}
+            onSubmitRequest={saveStoryRequest}
+            onCancelRequest={() => void cancelStoryRequest()}
+            onManageAgents={openAgentSettings}
             onExtract={extractSelection}
             onLitShot={setLitShotId}
             onLocated={() => setLocateShotId(null)}

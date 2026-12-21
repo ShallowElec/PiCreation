@@ -138,3 +138,70 @@ it('imports separated pasted drafts as reviewable candidates without changing th
   expect(next.episodes[0]?.suggestions).toHaveLength(2)
   expect(next.episodes[0]?.suggestions?.map((item) => item.shots.length)).toEqual([1, 1])
 })
+
+it('names external suggestions without exposing their token and keeps their source read-only', async () => {
+  const external = { ...suggestion, by: 'external:secret-token' }
+  const proposed = film()
+  proposed.episodes[0]!.suggestions = [external]
+  const { page, props } = render({ film: proposed })
+
+  expect(page.text()).toContain('外部助手')
+  expect(page.text()).not.toContain('secret-token')
+  expect(page.said()).toContain('定位')
+  expect(page.said()).not.toContain('重新解析')
+  await page.type('候选内容', '不应改写原文')
+  page.show(<StoryHistory {...props} />)
+  expect(page.valueOf('候选内容')).toBe(external.source)
+})
+
+it('keeps unselected proposal shots reviewable while appending selected shots with their images and exact anchors', async () => {
+  const first = { ...suggestion.shots[0]!, id: 'first', source: '父亲', imageIds: ['ref-1'] }
+  const second = { ...suggestion.shots[0]!, id: 'second', source: '录音', action: '海浪压过录音。' }
+  const proposed = { ...suggestion, source: '父亲的录音', shots: [first, second] }
+  const proposedFilm = film()
+  proposedFilm.episodes[0]!.suggestions = [proposed]
+  const { onChange, page } = render({ film: proposedFilm })
+
+  await page.type('候选镜头 1 画面', '录音机亮起，海浪压低。')
+  await page.type('候选镜头 1 时长', '3s')
+  await page.type('候选镜头 1 声音', '父亲旁白')
+  await page.type('选择候选镜头 2', '')
+  expect(page.text()).toContain('追加 1 镜')
+  await page.click('追加 1 镜')
+  const [nextFilm, nextStory] = onChange.mock.calls[0] as [Film, StoryDraft]
+  expect(nextFilm.episodes[0]?.suggestions).toEqual([
+    expect.objectContaining({ id: proposed.id, shots: [expect.objectContaining({ id: 'second' })] }),
+  ])
+  expect(nextStory.shots.at(-1)).toMatchObject({
+    id: expect.not.stringMatching(/^first$/),
+    action: '录音机亮起，海浪压低。',
+    duration: '3s',
+    sound: '父亲旁白',
+    imageIds: ['ref-1'],
+    source: '父亲',
+    anchor: { start: 8, end: 10 },
+  })
+})
+
+it('allows ignoring the selected proposal shot and disables actions when none are selected', async () => {
+  const proposed = {
+    ...suggestion,
+    shots: [
+      { ...suggestion.shots[0]!, id: 'first' },
+      { ...suggestion.shots[0]!, id: 'second' },
+    ],
+  }
+  const proposedFilm = film()
+  proposedFilm.episodes[0]!.suggestions = [proposed]
+  const { onChange, page } = render({ film: proposedFilm })
+
+  await page.type('选择候选镜头 1', '')
+  await page.click('忽略已选')
+  const ignored = onChange.mock.calls[0]?.[0] as Film
+  expect(ignored.episodes[0]?.suggestions).toEqual([expect.objectContaining({ shots: [expect.objectContaining({ id: 'first' })] })])
+
+  await page.type('选择候选镜头 1', '')
+  expect(page.text()).toContain('追加 0 镜')
+  await page.click('追加 0 镜')
+  expect(onChange).toHaveBeenCalledTimes(1)
+})

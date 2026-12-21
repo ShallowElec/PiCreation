@@ -29,6 +29,10 @@ When connected to PiCreation through MCP, call `read_story` with no arguments fi
 
 The `settings` list identifies the visual references pinned to each selected shot. Its `pictures` are asset IDs for inspection through `picreation://asset/<asset>`. Keep them out of `imageIds`, which accepts only canvas node IDs from `references`.
 
+When the writer asks for an assigned breakdown, look for `request` in the index returned by `read_story`. If none is available, tell the writer and stop. Read the assigned `request.anchor` in that episode and scene. If the result contains `chunk`, repeat the same read using its `rev` and `offset` set to `nextOffset`. Concatenate the chunks in order, including the last one without a next offset, and parse the result as JSON. Start again from the index if the revision changes.
+
+Submit the reviewed range with `requestId` set to `request.id` in `suggest_storyboard`. A successful submission closes that request. If the request changed or was withdrawn, stop. Never resubmit a refused assignment as a separate proposal.
+
 On a split, retain the existing ID on the part with the original opening. Give only new shots fresh IDs using the writer's convention, or an unused letter suffix. Preserve later numbers and manual edits. Show any conflict with the changed script and recheck both neighboring cuts.
 
 Check the sequence against the source for omitted actions, lines, sounds and on-screen text. Trace each shot back to its source or label the addition. Sum the timed shots, label estimates and call out unresolved timings or budget conflicts. Return the draft for review. A breakdown alone authorizes no media generation or project changes.
