@@ -190,7 +190,7 @@ export function ProjectTools({
   const mode = useStore(store, (s) => s.workspace)
   const runs = useStore(store, (s) => s.runs)
   const doc = useStore(store, (s) => s.doc)
-  const [panel, setPanel] = useState<'library' | 'history' | 'shots'>()
+  const [panel, setPanel] = useState<'library' | 'history' | 'shots' | 'references'>()
   const [focus, setFocus] = useState<string>()
   const count = activeEpisode(editor.film).suggestions?.length ?? 0
   const failed = [...runs.values()].filter((run) => run.state === 'failed' && doc.nodes[run.node]?.params['shotId']).length
@@ -263,14 +263,16 @@ export function ProjectTools({
                 onCanvas={(id) => void showCard(id)}
                 onReferences={(id) => {
                   setFocus(id)
-                  setPanel('library')
+                  setPanel('references')
                 }}
               />
             )}
-            {panel === 'library' && (
+            {(panel === 'library' || panel === 'references') && (
               <Library
                 store={store}
                 film={editor.film}
+                showSettings={panel === 'references'}
+                {...(story ? { story } : {})}
                 readOnly={readonly}
                 {...(focus ? { shotId: focus } : {})}
                 onChange={editor.change}

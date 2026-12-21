@@ -53,10 +53,6 @@ function Preview({ candidate, label }: { candidate?: Pick<ShotCandidate, 'source
   return <img className="shot-preview" src={src} alt={label} />
 }
 
-function shortShot(shot: StoryShot): string {
-  return shot.number || shot.action || '未命名镜头'
-}
-
 const roleName: Record<Role, string> = { reference: '参考', init: '底图', control: '构图', first: '首帧', last: '尾帧' }
 
 function quote(store: Store, node: ShotNode) {
@@ -98,6 +94,7 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
   const [saving, setSaving] = useState(false)
   const episode = activeEpisode(film)
   const shots = shotId ? story.shots.filter((shot) => shot.id === shotId) : story.shots
+  const shortShot = (shot: StoryShot) => shot.number.trim() || String(story.shots.indexOf(shot) + 1)
   const candidates = useMemo(() => new Map(shots.map((shot) => [shot.id, shotCandidates(store, shot.id)])), [store, shots])
   const nodes = useMemo(() => new Map(shots.map((shot) => [shot.id, shotNodes(store, shot.id)])), [store, shots])
   const failures = shots.flatMap((shot) => failedShotNodes(store, shot.id))
@@ -189,7 +186,7 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
     <aside className="shot-panel" aria-label="镜头版本">
       <header className="shot-panel-head">
         <div>
-          <strong>{shotId ? '镜头版本' : '生成复核'}</strong>
+          <strong>{shotId ? '镜头版本' : '选片'}</strong>
           <small>{shots.length} 镜</small>
         </div>
         <button type="button" aria-label="关闭镜头版本" onClick={onClose}>
@@ -269,7 +266,7 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
                   }
                 />
                 <span>
-                  {shortShot(shot)} · {reason}
+                  镜头 {shortShot(shot)} · {reason}
                 </span>
                 <small>{price.label}</small>
               </label>
@@ -368,9 +365,16 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
             <section key={shot.id} className="shot-card" aria-label={`镜头 ${shortShot(shot)}`}>
               <header>
                 <div>
-                  <b>{shortShot(shot)}</b>
+                  <b>镜头 {shortShot(shot)}</b>
                   <small>{shot.action || '未填写动作'}</small>
                 </div>
+                <button
+                  type="button"
+                  className={missing.length || stale.length ? 'link shot-needs-ref' : 'link'}
+                  onClick={() => onReferences(shot.id)}
+                >
+                  设定
+                </button>
                 <button type="button" className="link" onClick={() => onCanvas(options[0]?.node ?? '')} disabled={!options.length}>
                   画布
                 </button>
@@ -386,9 +390,6 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
                 <div className="shot-refs" role="status">
                   {stale.length > 0 && <span>设定已更新</span>}
                   {missing.length > 0 && <span>缺图：{missing.map((item) => item.entity.name).join('、')}</span>}
-                  <button type="button" className="link" onClick={() => onReferences(shot.id)}>
-                    补参考
-                  </button>
                 </div>
               )}
               {failed.length > 0 && (

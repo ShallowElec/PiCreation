@@ -2,6 +2,7 @@ import { assetUrl, libraryThumbUrl, type ProjectSummary } from '@picreation/kern
 import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import type { Entity, EntityRevision, Film, Material } from '@picreation/kernel/shared/film'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
+import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from 'react'
 import { api } from '../bridge'
 import type { Store } from '../store'
@@ -15,10 +16,13 @@ export interface LibraryProps {
   onUse(source: FilmSource): void
   onClose(): void
   shotId?: string
+  story?: StoryDraft
+  showSettings?: boolean
   useLabel?: string
 }
 
 type Tab = 'materials' | 'entities'
+type MaterialDraft = Pick<Material, 'collection' | 'origin'> & { name: string; tags: string }
 const kinds: readonly Entity['kind'][] = ['character', 'place', 'prop', 'voice', 'world', 'style']
 const kindName: Record<Entity['kind'], string> = {
   character: '人物',
@@ -37,6 +41,21 @@ const materialOf = (source: FilmSource, name = source.name): Material => ({
   origin: '导入',
   created: Date.now(),
 })
+
+function materialDraft(material: Material): MaterialDraft {
+  return { name: material.source.name, tags: material.tags.join('，'), collection: material.collection, origin: material.origin }
+}
+
+function tags(value: string): string[] {
+  return [
+    ...new Set(
+      value
+        .split(/[，,\n]/)
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    ),
+  ]
+}
 
 async function mediaInfo(file: File): Promise<Pick<FilmSource, 'kind' | 'duration' | 'width' | 'height'> | null> {
   const kind = file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : null
@@ -130,8 +149,8 @@ const compatibleReference = (entity: Entity, source: FilmSource) =>
 const wrongReference = (entity: Entity, revision: EntityRevision) =>
   revision.references.some((source) => (entity.kind === 'voice' ? source.kind !== 'audio' : source.kind !== 'image'))
 
-export function Library({ store, film, onChange, readOnly, onUse, onClose, shotId, useLabel }: LibraryProps) {
-  const [tab, setTab] = useState<Tab>('materials')
+export function Library({ store, film, onChange, readOnly, onUse, onClose, shotId, useLabel, story, showSettings }: LibraryProps) {
+  const [tab, setTab] = useState<Tab>(showSettings ? 'entities' : 'materials')
   const [expanded, setExpanded] = useState(false)
   const [query, setQuery] = useState('')
   const [tag, setTag] = useState('')
@@ -147,12 +166,20 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
   const [importReport, setImportReport] = useState('')
   const [saving, setSaving] = useState(false)
   const [focusMaterial, setFocusMaterial] = useState<string | null>(null)
+  const [editing, setEditing] = useState<{ id: string; draft: MaterialDraft } | null>(null)
+  const [removing, setRemoving] = useState<string | null>(null)
   const filmRef = useRef(film)
   const materialRefs = useRef(new Map<string, HTMLElement>())
   const writes = useRef(Promise.resolve(true))
   const episode = film.episodes.find((item) => item.id === film.activeEpisode)!
   const shot = shotId ? episode.shots.find((item) => item.id === shotId) : undefined
   const sources = canvasMedia(store)
+  const canvasAssets = new Set(film.materials.map((material) => material.source.asset))
+  const canvasSources = sources.filter((source) => {
+    if (canvasAssets.has(source.asset)) return false
+    canvasAssets.add(source.asset)
+    return true
+  })
   useEffect(() => {
     filmRef.current = film
   }, [film])
@@ -238,19 +265,18 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
       ),
     })
   }
-  const addReference = (entity: Entity, source: FilmSource) => {
-    if (!compatibleReference(entity, source)) return
+  const setReference = (entity: Entity, source: FilmSource, add: boolean) => {
+    if (readOnly || (add && !compatibleReference(entity, source))) return
     void commit((currentFilm) => ({
       ...currentFilm,
       entities: currentFilm.entities.map((item) => {
         if (item.id !== entity.id) return item
         const current = item.revisions.find((revision) => revision.id === item.current)!
-        if (current.references.some((reference) => reference.asset === source.asset)) return item
+        if (item.current !== entity.current || current.references.some((reference) => reference.asset === source.asset) === add) return item
+        const references = add ? [...current.references, source] : current.references.filter((ref) => ref.asset !== source.asset)
         return {
           ...item,
-          revisions: item.revisions.map((revision) =>
-            revision.id === current.id ? { ...revision, references: [...revision.references, source] } : revision,
-          ),
+          revisions: item.revisions.map((revision) => (revision.id === current.id ? { ...revision, references } : revision)),
         }
       }),
     }))
@@ -314,10 +340,15 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
   }
   const importFromUrl = async () => {
     if (!url.trim() || readOnly) return
-    const asset = await api.importUrl(url.trim())
-    const name = decodeURIComponent(new URL(url.trim()).pathname.split('/').pop() ?? '').replace(/\.[^.]+$/, '') || '网页图片'
-    setUrl('')
-    await addMaterials([materialOf({ asset, kind: 'image', name })])
+    try {
+      const address = url.trim()
+      const asset = await api.importUrl(address)
+      const name = decodeURIComponent(new URL(address).pathname.split('/').pop() ?? '').replace(/\.[^.]+$/, '') || '网页图片'
+      const added = await addMaterials([{ ...materialOf({ asset, kind: 'image', name }), origin: '网址' }])
+      if (added.length) setUrl('')
+    } catch (reason) {
+      setImportReport(reason instanceof Error ? `导入失败：${reason.message}` : '导入失败，请重试')
+    }
   }
   const chooseProject = async (key: string) => {
     setFromProject(key)
@@ -327,8 +358,32 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     if (readOnly || !fromProject) return
     const missing = await api.adoptAssets([source.asset, ...(source.poster ? [source.poster] : [])])
     if (missing.length) return
-    const origin = projects.find((project) => project.key === fromProject)?.name ?? '其他项目'
-    await addMaterials([{ ...materialOf(source), origin }])
+    await addMaterials([{ ...materialOf(source), origin: '其他项目' }])
+  }
+  const saveMaterial = async () => {
+    if (!editing) return
+    const { id, draft } = editing
+    const done = await commit((current) => ({
+      ...current,
+      materials: current.materials.map((material) =>
+        material.id === id
+          ? {
+              ...material,
+              source: { ...material.source, name: draft.name.trim() || material.source.name },
+              tags: tags(draft.tags),
+              collection: draft.collection.trim(),
+              origin: draft.origin.trim(),
+            }
+          : material,
+      ),
+    }))
+    if (done) setEditing(null)
+  }
+  const removeMaterial = async () => {
+    if (!removing) return
+    const id = removing
+    const done = await commit((current) => ({ ...current, materials: current.materials.filter((material) => material.id !== id) }))
+    if (done) setRemoving(null)
   }
   const drag = (event: DragEvent<HTMLElement>, source: FilmSource) => {
     event.dataTransfer.setData('application/x-picreation-media', JSON.stringify(source))
@@ -397,13 +452,22 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
               )}
             </div>
           )}
-          {sources.length > 0 && !readOnly && (
+          {canvasSources.length > 0 && !readOnly && (
             <div className="film-library-canvas">
               <span>画布结果</span>
-              {sources.map((source) => (
-                <button key={source.asset} type="button" onClick={() => void addMaterials([materialOf(source, source.name)])}>
-                  加入素材
-                </button>
+              {canvasSources.map((source) => (
+                <article key={source.asset} className="film-library-canvas-media">
+                  <MediaPreview source={source} />
+                  <b data-tip={source.name}>{source.name}</b>
+                  <small>画布</small>
+                  <button
+                    type="button"
+                    aria-label={`加入素材 ${source.name}`}
+                    onClick={() => void addMaterials([{ ...materialOf(source, source.name), origin: '画布' }])}
+                  >
+                    加入素材
+                  </button>
+                </article>
               ))}
             </div>
           )}
@@ -460,6 +524,71 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                 <button type="button" onClick={() => onUse(material.source)}>
                   {material.source.kind === 'audio' ? '添加音频' : (useLabel ?? '使用')}
                 </button>
+                {expanded && !readOnly && (
+                  <button
+                    type="button"
+                    aria-label={`编辑 ${material.source.name}`}
+                    onClick={() => setEditing({ id: material.id, draft: materialDraft(material) })}
+                  >
+                    编辑
+                  </button>
+                )}
+                {editing?.id === material.id && (
+                  <form
+                    className="film-library-material-edit"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void saveMaterial()
+                    }}
+                  >
+                    <input
+                      value={editing.draft.name}
+                      onChange={(event) => setEditing({ ...editing, draft: { ...editing.draft, name: event.target.value } })}
+                      aria-label={`${material.source.name} 名称`}
+                      placeholder="名称"
+                    />
+                    <input
+                      value={editing.draft.tags}
+                      onChange={(event) => setEditing({ ...editing, draft: { ...editing.draft, tags: event.target.value } })}
+                      aria-label={`${material.source.name} 标签`}
+                      placeholder="标签"
+                    />
+                    <input
+                      value={editing.draft.collection}
+                      onChange={(event) => setEditing({ ...editing, draft: { ...editing.draft, collection: event.target.value } })}
+                      aria-label={`${material.source.name} 合集`}
+                      placeholder="合集"
+                    />
+                    <input
+                      value={editing.draft.origin}
+                      onChange={(event) => setEditing({ ...editing, draft: { ...editing.draft, origin: event.target.value } })}
+                      aria-label={`${material.source.name} 来源`}
+                      placeholder="来源"
+                    />
+                    <span className="film-library-material-actions">
+                      <button type="button" disabled={saving} onClick={() => void saveMaterial()}>
+                        保存
+                      </button>
+                      <button type="button" disabled={saving} onClick={() => setEditing(null)}>
+                        取消
+                      </button>
+                      <button type="button" disabled={saving} onClick={() => setRemoving(material.id)}>
+                        移出素材
+                      </button>
+                    </span>
+                    {removing === material.id && (
+                      <div className="film-library-material-remove" role="alert">
+                        移出不会删除原文件或既有镜头
+                        <button type="button" disabled={saving} onClick={() => void removeMaterial()}>
+                          确认移出
+                        </button>
+                        <button type="button" disabled={saving} onClick={() => setRemoving(null)}>
+                          取消
+                        </button>
+                      </div>
+                    )}
+                  </form>
+                )}
               </article>
             ))}
             {!visible.length && (
@@ -501,16 +630,23 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
           <div className="film-library-list">
             {film.entities.map((entity) => {
               const current = entity.revisions.find((revision) => revision.id === entity.current)!
-              const frozen = film.episodes.reduce(
-                (count, item) =>
-                  count +
-                  item.shots.filter((shot) =>
-                    shot.references.some((reference) => reference.entityId === entity.id && reference.revisionId === current.id),
-                  ).length,
-                0,
+              const used = film.episodes.flatMap((item) => {
+                const shots = item.story?.shots ?? story?.shots ?? []
+                return item.shots.flatMap((usedShot) => {
+                  if (!usedShot.references.some((ref) => ref.entityId === entity.id && ref.revisionId === current.id)) return []
+                  const index = shots.findIndex((s) => s.id === usedShot.id)
+                  const number = shots[index]?.number || (index >= 0 ? index + 1 : '已存档')
+                  return [(film.episodes.length > 1 ? item.name + ' · ' : '') + '镜头 ' + number]
+                })
+              })
+              const inTake = film.episodes.some((item) =>
+                item.takes.some((take) => take.references.some((ref) => ref.entityId === entity.id && ref.revisionId === current.id)),
               )
+              const frozen = used.length || Number(inTake)
               const assigned = shot?.references.find((reference) => reference.entityId === entity.id)
-              const usableMaterials = film.materials.filter((material) => compatibleReference(entity, material.source))
+              const usableMaterials = film.materials.filter(
+                ({ source }) => compatibleReference(entity, source) && !current.references.some((ref) => ref.asset === source.asset),
+              )
               return (
                 <article key={entity.id} className="film-library-entity">
                   <header>
@@ -519,6 +655,21 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                     {entity.kind !== 'voice' && !hasPicture(current) && <em>缺图</em>}
                     {wrongReference(entity, current) && <em>参考类型不符</em>}
                   </header>
+                  {current.references.map((source) => (
+                    <div className="film-entity-ref" key={source.asset}>
+                      {source.kind === 'image' ? (
+                        <img alt={source.name} src={assetUrl(source.asset)} loading="lazy" />
+                      ) : (
+                        <audio aria-label={source.name} controls preload="none" src={assetUrl(source.asset)} />
+                      )}
+                      <span>{source.name}</span>
+                      {!readOnly && !frozen && (
+                        <button type="button" aria-label={`移除参考：${source.name}`} onClick={() => setReference(entity, source, false)}>
+                          移除
+                        </button>
+                      )}
+                    </div>
+                  ))}
                   <textarea
                     value={current.notes}
                     placeholder="说明"
@@ -542,7 +693,9 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                   />
                   {frozen > 0 && (
                     <div className="film-library-frozen">
-                      <small>已用于 {frozen} 个镜头；先保存新版本再修改</small>
+                      <small data-tip={used.join('、') || '已选片'}>
+                        {used.length ? used.join('、') : '已选片'} · 版本 {entity.revisions.indexOf(current) + 1}
+                      </small>
                       {!readOnly && (
                         <button type="button" onClick={() => revise(entity)}>
                           保存新版本
@@ -550,7 +703,27 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                       )}
                     </div>
                   )}
-                  {expanded && (
+                  {!readOnly && !frozen && usableMaterials.length > 0 && (
+                    <details className="film-entity-available">
+                      <summary>
+                        添加{entity.kind === 'voice' ? '音频' : '参考图'} · {usableMaterials.length}
+                      </summary>
+                      {usableMaterials.map(({ id, source }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className="film-entity-ref"
+                          aria-label={`添加${entity.kind === 'voice' ? '音频' : '图片'}：${source.name}`}
+                          onClick={() => setReference(entity, source, true)}
+                        >
+                          {source.kind === 'image' && <img src={assetUrl(source.asset)} alt="" loading="lazy" />}
+                          <span>{source.name}</span>
+                          <span>＋</span>
+                        </button>
+                      ))}
+                    </details>
+                  )}
+                  {expanded && (!frozen || current.avoid || current.variant) && (
                     <>
                       <input
                         value={current.avoid}
@@ -600,28 +773,16 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                           新版本
                         </button>
                       )}
-                      {!readOnly && usableMaterials.length > 0 && (
-                        <span className="film-library-reference-add">
-                          {usableMaterials.map((material) => (
-                            <button
-                              key={material.id}
-                              type="button"
-                              disabled={frozen > 0}
-                              onClick={() => addReference(entity, material.source)}
-                            >
-                              添加{entity.kind === 'voice' ? '音频' : '图片'}：{material.source.name}
-                            </button>
-                          ))}
-                        </span>
-                      )}
                     </>
                   )}
                   {shotId && (
                     <div className="film-library-assignment">
                       <span>{assigned ? (assigned.revisionId === entity.current ? '当前版本' : '旧版本') : '未用于此镜'}</span>
-                      <button type="button" disabled={readOnly || assigned?.revisionId === entity.current} onClick={() => assign(entity)}>
-                        {assigned?.revisionId === entity.current ? '已使用' : '用于此镜'}
-                      </button>
+                      {(!assigned || assigned.revisionId === entity.current) && (
+                        <button type="button" disabled={readOnly || !!assigned} onClick={() => assign(entity)}>
+                          {assigned ? '已使用' : '用于此镜'}
+                        </button>
+                      )}
                       {assigned && assigned.revisionId !== entity.current && (
                         <button type="button" disabled={readOnly} onClick={() => assign(entity, entity.current)}>
                           更新版本

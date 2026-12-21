@@ -118,6 +118,16 @@
 .shot-card > header {
   justify-content: space-between;
 }
+.shot-card > header > div {
+  margin-right: auto;
+  min-width: 0;
+}
+.shot-card > header > button {
+  flex: none;
+}
+.shot-card .shot-needs-ref {
+  color: var(--sr-star, #e6bd67);
+}
 .shot-current {
   margin-top: 9px;
 }

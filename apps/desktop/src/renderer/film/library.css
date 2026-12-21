@@ -103,11 +103,33 @@
   display: none;
 }
 .film-library-canvas {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 7px;
   color: var(--sr-t2, #bbb4aa);
+}
+.film-library-canvas > span {
+  grid-column: 1 / -1;
+}
+.film-library-canvas-media {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 5px;
+  border-radius: 5px;
+  background: oklch(0.975 0.014 85 / 0.035);
+}
+.film-library-canvas-media .film-library-thumb,
+.film-library-canvas-media .film-library-audio {
+  aspect-ratio: 16 / 9;
+}
+.film-library-canvas-media b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.film-library-canvas-media small {
+  color: var(--sr-t3, #827b73);
 }
 .film-library-projects {
   display: grid;
@@ -145,6 +167,7 @@
 .film-library-material,
 .film-library-entity {
   display: grid;
+  min-width: 0;
   gap: 6px;
   padding: 8px;
   border-radius: 7px;
@@ -199,6 +222,33 @@
 .film-library-material > button {
   color: var(--sr-star, #e6bd67);
 }
+.film-library-material-edit {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding-top: 2px;
+}
+.film-library-material-actions,
+.film-library-material-remove {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.film-library-material-actions button:last-child {
+  margin-left: auto;
+  color: var(--sr-t3, #827b73);
+}
+.film-library-material-remove {
+  padding: 5px;
+  border-radius: 4px;
+  color: var(--sr-t2, #bbb4aa);
+  background: oklch(0.76 0.13 75 / 0.12);
+}
+.film-library.expanded .film-library-materials {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
 .film-library small {
   color: var(--sr-t3, #827b73);
 }
@@ -217,8 +267,40 @@
   gap: 6px;
 }
 .film-library-frozen button {
+  flex: none;
   margin-left: auto;
   color: var(--sr-star, #e6bd67);
+}
+.film-library-frozen small,
+.film-entity-ref span:first-of-type {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+.film-entity-ref {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-align: left;
+}
+.film-entity-ref img {
+  width: 44px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.film-entity-ref audio {
+  max-width: 52%;
+  height: 30px;
+}
+.film-entity-available summary {
+  cursor: pointer;
+  padding: 6px 2px;
+  color: var(--sr-t2, #bbb4aa);
 }
 .film-library-assignment {
   display: flex;

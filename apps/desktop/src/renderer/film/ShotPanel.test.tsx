@@ -123,6 +123,12 @@ function render(over: Partial<React.ComponentProps<typeof ShotPanel>> = {}) {
   return { page: mount(<ShotPanel {...props} />), props, onChange }
 }
 
+it('can start assigning references even if this shot has no settings or warnings yet', async () => {
+  const { page, props } = render({ film: { ...film, entities: [] } })
+  await page.click('设定')
+  expect(props.onReferences).toHaveBeenCalledWith('s1')
+})
+
 it('pins an explicitly chosen real canvas asset without changing the cut', async () => {
   const { page, onChange } = render()
   expect(page.text()).toContain('设定已更新')
@@ -255,6 +261,13 @@ it('requires confirmation before retrying only failed shot nodes', async () => {
   expect(actions.run).not.toHaveBeenCalled()
   await page.click('确认')
   expect(actions.run).toHaveBeenCalledWith(failedStore, ['node-1'])
+})
+
+it('uses the list position for an unnumbered shot without repeating its full action', () => {
+  const action = '她在码头等最后一班船。'
+  const { page } = render({ shotId: undefined, story: { ...story, shots: [{ ...story.shots[0]!, number: '', action }] } })
+  expect(page.text().split(action)).toHaveLength(2)
+  expect(page.tagged('input')).toContainEqual(expect.objectContaining({ 'aria-label': '选择 1' }))
 })
 
 it('keeps batch generation in review until an explicitly checked shot is confirmed', async () => {

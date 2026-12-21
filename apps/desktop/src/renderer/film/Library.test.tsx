@@ -99,6 +99,142 @@ it('uses large visual cards with a contextual action while audio keeps a real li
   expect(props.onUse).toHaveBeenCalledWith(mediaFilm.materials[0]!.source)
 })
 
+it('shows each unfiled canvas result once with its name, preview and canvas origin', async () => {
+  const canvas = `${'b'.repeat(64)}.png`
+  const video = `${'c'.repeat(64)}.mp4`
+  const fromCanvas = {
+    state: {
+      doc: {
+        nodes: {
+          image: {
+            type: 'image',
+            params: {
+              name: '海面',
+              recipe: null,
+              results: [{ asset: canvas, width: 1280, height: 720 }],
+              current: 0,
+              size: 1,
+              steps: [],
+              outputs: {},
+            },
+          },
+          duplicate: {
+            type: 'image',
+            params: {
+              name: '重复海面',
+              recipe: null,
+              results: [{ asset: canvas, width: 1280, height: 720 }],
+              current: 0,
+              size: 1,
+              steps: [],
+              outputs: {},
+            },
+          },
+          video: {
+            type: 'image',
+            params: {
+              name: '渡轮',
+              recipe: null,
+              results: [{ asset: video, kind: 'video', width: 1280, height: 720, duration: 4, fps: 24 }],
+              current: 0,
+              size: 1,
+              steps: [],
+              outputs: {},
+            },
+          },
+          filed: {
+            type: 'image',
+            params: {
+              name: '已入库',
+              recipe: null,
+              results: [{ asset, width: 1280, height: 720 }],
+              current: 0,
+              size: 1,
+              steps: [],
+              outputs: {},
+            },
+          },
+        },
+      },
+    },
+  } as never
+  expect(canvasMedia(fromCanvas).map((source) => source.name)).toEqual(['海面', '重复海面', '渡轮', '已入库'])
+  const { onChange, page } = render({ store: fromCanvas })
+  expect(page.said()).toEqual(expect.arrayContaining(['加入素材 海面']))
+  expect(page.said()).toContain('加入素材 渡轮')
+  expect(page.tagged('video')).toEqual(expect.arrayContaining([expect.objectContaining({ 'aria-label': '刷帧 渡轮' })]))
+
+  await page.click('加入素材 海面')
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
+  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  expect(saved.materials.at(-1)).toMatchObject({ source: { asset: canvas, name: '海面' }, origin: '画布' })
+})
+
+it('edits material metadata with deduplicated tags without changing its source', async () => {
+  const { onChange, page } = render()
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 名称', '夜晚防波堤')
+  await page.type('防波堤 标签', '海边，')
+  expect(page.valueOf('防波堤 标签')).toBe('海边，')
+  await page.type('防波堤 标签', '海边，夜景，海边')
+  await page.type('防波堤 合集', '开场')
+  await page.type('防波堤 来源', '画布')
+  await page.click('保存')
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
+  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  expect(saved.materials[0]).toEqual({
+    ...film.materials[0],
+    source: { ...film.materials[0]!.source, name: '夜晚防波堤' },
+    tags: ['海边', '夜景'],
+    collection: '开场',
+    origin: '画布',
+  })
+})
+
+it('keeps a failed material edit for retry and removes only the library entry after confirmation', async () => {
+  const onChange = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const { page } = render({ onChange })
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 名称', '新名称')
+  await page.click('保存')
+  await vi.waitFor(() => expect(page.text()).toContain('保存失败，请重试'))
+  expect(page.valueOf('防波堤 名称')).toBe('新名称')
+
+  await page.click('移出素材')
+  expect(page.text()).toContain('移出不会删除原文件或既有镜头')
+  expect(onChange).toHaveBeenCalledTimes(1)
+  await page.click('确认移出')
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(2))
+  const saved = onChange.mock.calls[1]?.[0] as Film
+  expect(saved.materials).toEqual([])
+  expect(saved.episodes).toEqual(film.episodes)
+})
+
+it('keeps a failed URL import for retry without storing its address', async () => {
+  const address = 'https://example.test/private/cover.png?token=not-saved'
+  const imported = `${'f'.repeat(64)}.png`
+  bridge.api.importUrl.mockRejectedValueOnce(new Error('网络错误')).mockResolvedValueOnce(imported)
+  const { onChange, page } = render()
+  await page.type('图片网址', address)
+  await page.click('导入')
+  await vi.waitFor(() => expect(page.text()).toContain('导入失败：网络错误'))
+  expect(page.valueOf('图片网址')).toBe(address)
+
+  await page.click('导入')
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
+  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  expect(saved.materials.at(-1)).toMatchObject({ source: { asset: imported, name: 'cover' }, origin: '网址' })
+  expect(JSON.stringify(saved)).not.toContain(address)
+})
+
+it('does not offer material editing to a read-only viewer', async () => {
+  const { page } = render({ readOnly: true })
+  await page.click('展开管理器')
+  expect(page.said()).not.toContain('编辑 防波堤')
+})
+
 it('distinguishes an empty library from a search with no matches', async () => {
   const { page } = render({ film: { ...film, materials: [] } })
   expect(page.text()).toContain('暂无素材')
@@ -262,6 +398,29 @@ it('imports several selected files together and reports unsupported files withou
   expect(page.text()).toContain('无法读取媒体信息')
 })
 
+it('shows the selected reference and removes it without deleting its material', async () => {
+  const settings: Film = {
+    ...film,
+    entities: [
+      {
+        id: 'place',
+        name: '海边',
+        kind: 'place',
+        current: 'a',
+        revisions: [{ id: 'a', created: 1, notes: '', avoid: '', variant: '', references: [film.materials[0]!.source] }],
+      },
+    ],
+  }
+  const { onChange, page } = render({ film: settings })
+  await page.click('设定')
+  expect(page.tagged('img')).toContainEqual(expect.objectContaining({ alt: '防波堤' }))
+  expect(page.said()).not.toContain('添加图片：防波堤')
+  await page.click('移除参考：防波堤')
+  const next = onChange.mock.calls[0]?.[0] as Film
+  expect(next.entities[0]!.revisions[0]!.references).toEqual([])
+  expect(next.materials).toEqual(film.materials)
+})
+
 it('freezes a referenced setting revision and copies it before later edits', async () => {
   const frozen: Film = {
     ...film,
@@ -285,6 +444,8 @@ it('freezes a referenced setting revision and copies it before later edits', asy
     expect.objectContaining({ disabled: '' }),
   )
   expect(page.text()).toContain('保存新版本')
+  expect(page.said()).not.toContain('移除参考：林遥')
+  expect(page.said()).not.toContain('添加图片：防波堤')
   await page.click('保存新版本')
   const saved = onChange.mock.calls.at(-1)?.[0] as Film
   const entity = saved.entities[0]!
