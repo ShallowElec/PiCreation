@@ -1,0 +1,469 @@
+import { randomUUID } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { colabSd15Recipe, colabSd15Task } from './recipe'
+
+const VERSION = '0.8.1'
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const RUN_TIMEOUT_MS = colabSd15Recipe.deadlineMs
+const OUTPUT_LIMIT = 16 * 1024
+
+export type ColabPhase =
+  'allocating' | 'allocated' | 'uploading' | 'running' | 'downloading' | 'releasing' | 'released' | 'release-unconfirmed'
+
+const PHASES = new Set<ColabPhase>([
+  'allocating',
+  'allocated',
+  'uploading',
+  'running',
+  'downloading',
+  'releasing',
+  'released',
+  'release-unconfirmed',
+])
+
+export interface ColabRecord {
+  version: 1
+  id: string
+  session: string
+  phase: ColabPhase
+  createdAt: string
+  updatedAt: string
+  releaseError?: string
+}
+
+export interface ColabCommandResult {
+  code: number
+  stdout: string
+  stderr: string
+}
+
+export interface ColabCommand {
+  run(command: string, args: readonly string[], options: { signal?: AbortSignal; timeoutMs: number }): Promise<ColabCommandResult>
+}
+
+export interface ColabAvailability {
+  available: boolean
+  version?: string
+  /** The CLI has no non-interactive auth probe. This check never starts OAuth. */
+  authorization: 'unknown'
+  reason?: string
+}
+
+export interface ColabJobResult {
+  image: Uint8Array
+  release: 'released' | 'release-unconfirmed'
+}
+
+export interface ColabTask {
+  prompt: string
+  seed: number
+}
+
+export type ColabFailure = 'login' | 'quota' | 'unavailable' | 'failed'
+
+export class ColabCommandError extends Error {
+  readonly command: readonly string[]
+  readonly failure: ColabFailure
+  readonly output: string
+
+  constructor(command: readonly string[], failure: ColabFailure, output: string) {
+    const message = {
+      login: '请在终端运行 colab sessions 登录',
+      quota: 'Google Colab 当前额度不足',
+      unavailable: '无法检查 Google Colab CLI',
+      failed: 'Google Colab 任务失败',
+    }[failure]
+    super(message)
+    this.name = 'ColabCommandError'
+    this.command = command
+    this.failure = failure
+    this.output = output
+  }
+}
+
+export interface ColabCliOptions {
+  /** Private local storage. It holds the CLI's per-job session token while release is still pending. */
+  dataDir: string
+  command?: string
+  runner?: ColabCommand
+  now?: () => Date
+  id?: () => string
+}
+
+const text = (value: string) =>
+  Array.from(value, (character) => {
+    const code = character.codePointAt(0)!
+    return code < 32 || code === 127 ? ' ' : character
+  })
+    .join('')
+    .trim()
+    .slice(0, 500)
+const validId = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id)
+const isRecipePng = (bytes: Uint8Array, limit: number) =>
+  bytes.length >= 24 &&
+  bytes.length <= limit &&
+  PNG.every((byte, index) => bytes[index] === byte) &&
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(16) === colabSd15Recipe.width &&
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(20) === colabSd15Recipe.height
+
+/** A local adapter for the official CLI. It never picks a default session or starts an OAuth flow. */
+export class ColabCli {
+  readonly #dir: string
+  readonly #command: string
+  readonly #runner: ColabCommand
+  readonly #now: () => Date
+  readonly #id: () => string
+
+  constructor({ dataDir, command = 'colab', runner = processCommand, now = () => new Date(), id = randomUUID }: ColabCliOptions) {
+    this.#dir = dataDir
+    this.#command = command
+    this.#runner = runner
+    this.#now = now
+    this.#id = id
+  }
+
+  /** Checks only the binary version. Authentication stays unknown until a confirmed job uses the user's existing CLI login. */
+  async add(): Promise<ColabAvailability> {
+    let checked: ColabCommandResult
+    try {
+      checked = await this.#run(['version'], 15_000)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      return {
+        available: false,
+        authorization: 'unknown',
+        reason: code === 'ENOENT' ? '未找到 Google Colab CLI' : '无法检查 Google Colab CLI',
+      }
+    }
+    const version = /^Version:\s*(\S+)$/m.exec(checked.stdout)?.[1]
+    if (!version) return { available: false, authorization: 'unknown', reason: '无法读取 Google Colab CLI 版本' }
+    if (version !== VERSION) return { available: false, version, authorization: 'unknown', reason: `需要 Google Colab CLI ${VERSION}` }
+    await this.#prepare()
+    return { available: true, version, authorization: 'unknown' }
+  }
+
+  /** Reads PiCreation's record only. It deliberately does not contact Colab or trigger OAuth. */
+  async status(id: string): Promise<ColabRecord | null> {
+    this.#assertId(id)
+    try {
+      const value: unknown = JSON.parse(await readFile(this.#recordPath(id), 'utf8'))
+      if (!isRecord(value) || value.id !== id) throw new Error('Google Colab 任务记录损坏')
+      return value
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+  }
+
+  /** Records which jobs must be checked after a restart because their release was not confirmed. */
+  async pending(): Promise<string[]> {
+    await this.#prepare()
+    const records = await readdir(join(this.#dir, 'records'), { withFileTypes: true })
+    const ids = await Promise.all(
+      records
+        .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+        .map(async (entry) => this.status(entry.name.slice(0, -'.json'.length))),
+    )
+    return ids
+      .filter((record): record is ColabRecord => record !== null && record.phase !== 'released')
+      .map((record) => record.id)
+      .sort()
+  }
+
+  /** Stops exactly this recorded session. It never calls `stop --all` or a session inferred by the CLI. */
+  async release(id: string, signal?: AbortSignal): Promise<ColabRecord> {
+    const record = await this.#need(id)
+    if (record.phase === 'released') return record
+    return this.#release(record, signal)
+  }
+
+  /**
+   * Runs one confirmed T4 image task. The input and recipe live in a private per-task directory. Any failure attempts
+   * to release the exact session, retaining the record and CLI config whenever that release cannot be confirmed.
+   */
+  async execute(id: string, input: Uint8Array, task: ColabTask, signal?: AbortSignal): Promise<ColabJobResult> {
+    this.#assertId(id)
+    if (!isRecipePng(input, colabSd15Recipe.inputLimit)) throw new Error('底图必须是小于 10 MiB 的 512×512 PNG')
+    const checkedTask = colabSd15Task(task)
+    const availability = await this.add()
+    if (!availability.available) throw new Error(availability.reason ?? 'Google Colab CLI 不可用')
+    if (await this.status(id)) throw new Error('这个任务已有 Google Colab 记录')
+
+    await this.#prepare()
+    const now = this.#now().toISOString()
+    const record: ColabRecord = {
+      version: 1,
+      id,
+      session: `picreation-${id.slice(0, 32)}-${this.#id()
+        .replaceAll(/[^A-Za-z0-9]/g, '')
+        .slice(0, 12)}`,
+      phase: 'allocating',
+      createdAt: now,
+      updatedAt: now,
+    }
+    const job = this.#jobDir(id)
+    const localScript = join(job, colabSd15Recipe.script)
+    const localInput = join(job, 'input.png')
+    const localTask = join(job, 'task.json')
+    const localRequirements = join(job, colabSd15Recipe.requirements)
+    const localOutput = join(job, 'result.png')
+    try {
+      signal?.throwIfAborted()
+      await this.#private(localScript, Buffer.from(checkedTask.script))
+      await this.#private(localInput, input)
+      await this.#private(localTask, Buffer.from(checkedTask.task))
+      await this.#private(localRequirements, Buffer.from(checkedTask.requirements))
+      signal?.throwIfAborted()
+      await this.#save(record)
+    } catch (error) {
+      await rm(job, { recursive: true, force: true })
+      throw error
+    }
+
+    try {
+      await this.#call(record, ['new', '--session', record.session, '--gpu', 'T4'], signal)
+      await this.#update(record, 'allocated')
+      await this.#update(record, 'uploading')
+      await this.#call(
+        record,
+        ['upload', '--session', record.session, localInput, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.input}`],
+        signal,
+      )
+      await this.#call(
+        record,
+        ['upload', '--session', record.session, localTask, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.task}`],
+        signal,
+      )
+      await this.#call(
+        record,
+        ['upload', '--session', record.session, localScript, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.script}`],
+        signal,
+      )
+      await this.#call(
+        record,
+        ['upload', '--session', record.session, localRequirements, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.requirements}`],
+        signal,
+      )
+      await this.#update(record, 'running')
+      await this.#call(record, ['exec', '--session', record.session, '--file', localScript, '--timeout', '0'], signal, RUN_TIMEOUT_MS)
+      await this.#update(record, 'downloading')
+      await this.#call(
+        record,
+        ['download', '--session', record.session, `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.output}`, localOutput],
+        signal,
+      )
+      const output = await stat(localOutput)
+      if (output.size > colabSd15Recipe.outputLimit) throw new Error('Google Colab 返回的图片无效')
+      const image = new Uint8Array(await readFile(localOutput))
+      if (!isRecipePng(image, colabSd15Recipe.outputLimit)) throw new Error('Google Colab 返回的图片无效')
+      const released = await this.#release(record)
+      return { image, release: released.phase === 'released' ? 'released' : 'release-unconfirmed' }
+    } catch (error) {
+      const released = await this.#release(record)
+      if (released.phase === 'release-unconfirmed')
+        throw new Error(`任务失败，GPU 释放未确认：${released.releaseError ?? text(String(error))}`, { cause: error })
+      throw error
+    }
+  }
+
+  async #release(record: ColabRecord, signal?: AbortSignal): Promise<ColabRecord> {
+    await this.#update(record, 'releasing')
+    try {
+      await this.#call(record, ['stop', '--session', record.session], signal)
+      await this.#update(record, 'released')
+      await this.#remove(record)
+      return record
+    } catch (error) {
+      if (this.#missingSession(error, record.session) && (await this.#noActiveSessions(record, signal))) {
+        await this.#update(record, 'released')
+        await this.#remove(record)
+        return record
+      }
+      record.phase = 'release-unconfirmed'
+      record.releaseError = text(error instanceof Error ? error.message : String(error))
+      await this.#removeArtifacts(record.id)
+      await this.#save(record)
+      return record
+    }
+  }
+
+  /** This runs only after `stop` authenticated and reported the exact session missing. */
+  async #noActiveSessions(record: ColabRecord, signal?: AbortSignal): Promise<boolean> {
+    try {
+      signal?.throwIfAborted()
+      const result = await this.#runner.run(this.#command, ['--config', this.#configPath(record.id), '--logtostderr', 'sessions'], {
+        signal,
+        timeoutMs: 90_000,
+      })
+      signal?.throwIfAborted()
+      return result.code === 0 && result.stdout.trim() === '[colab] No active sessions found on server.' && !result.stderr.trim()
+    } catch {
+      return false
+    }
+  }
+
+  #missingSession(error: unknown, session: string): boolean {
+    return (
+      error instanceof ColabCommandError &&
+      error.command.includes('stop') &&
+      error.output.trim() === `[colab] Session '${session}' not found.`
+    )
+  }
+
+  async #remove(record: ColabRecord): Promise<void> {
+    await rm(this.#jobDir(record.id), { recursive: true, force: true })
+    await rm(this.#recordPath(record.id), { force: true })
+  }
+
+  /** Keep the CLI state for a later exact stop, but never retain image inputs or generated code after an unconfirmed release. */
+  async #removeArtifacts(id: string): Promise<void> {
+    const job = this.#jobDir(id)
+    await Promise.all([
+      rm(join(job, 'input.png'), { force: true }),
+      rm(join(job, colabSd15Recipe.task), { force: true }),
+      rm(join(job, colabSd15Recipe.script), { force: true }),
+      rm(join(job, colabSd15Recipe.requirements), { force: true }),
+      rm(join(job, 'result.png'), { force: true }),
+    ])
+  }
+
+  async #call(record: ColabRecord, command: readonly string[], signal?: AbortSignal, timeoutMs = 90_000): Promise<void> {
+    await this.#run(['--config', this.#configPath(record.id), '--logtostderr', ...command], timeoutMs, signal)
+  }
+
+  async #run(args: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<ColabCommandResult> {
+    signal?.throwIfAborted()
+    const result = await this.#runner.run(this.#command, args, { signal, timeoutMs })
+    signal?.throwIfAborted()
+    if (result.code !== 0) throw this.#failure(args, result.stderr || result.stdout)
+    return result
+  }
+
+  #failure(command: readonly string[], output: string): ColabCommandError {
+    const detail = output.toLowerCase()
+    const action = command.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop'].includes(arg))
+    const failure: ColabFailure =
+      action === 'version'
+        ? 'unavailable'
+        : /quota|compute units|insufficient|额度/.test(detail)
+          ? 'quota'
+          : /auth|credential|authorize|login|登录/.test(detail)
+            ? 'login'
+            : 'failed'
+    return new ColabCommandError(command, failure, output)
+  }
+
+  async #prepare(): Promise<void> {
+    await mkdir(join(this.#dir, 'records'), { recursive: true, mode: 0o700 })
+    await mkdir(join(this.#dir, 'jobs'), { recursive: true, mode: 0o700 })
+    await chmod(this.#dir, 0o700)
+  }
+
+  async #need(id: string): Promise<ColabRecord> {
+    const record = await this.status(id)
+    if (!record) throw new Error('找不到 Google Colab 任务')
+    return record
+  }
+
+  #assertId(id: string): void {
+    if (!validId(id)) throw new Error('Google Colab 任务标识无效')
+  }
+
+  #recordPath(id: string): string {
+    return join(this.#dir, 'records', `${id}.json`)
+  }
+
+  #jobDir(id: string): string {
+    return join(this.#dir, 'jobs', id)
+  }
+
+  #configPath(id: string): string {
+    return join(this.#jobDir(id), 'sessions.json')
+  }
+
+  async #update(record: ColabRecord, phase: ColabPhase): Promise<void> {
+    record.phase = phase
+    if (phase !== 'release-unconfirmed') delete record.releaseError
+    await this.#save(record)
+  }
+
+  async #save(record: ColabRecord): Promise<void> {
+    record.updatedAt = this.#now().toISOString()
+    const file = this.#recordPath(record.id)
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    const temporary = `${file}.${randomUUID()}.tmp`
+    await writeFile(temporary, JSON.stringify(record), { mode: 0o600 })
+    await rename(temporary, file)
+    await chmod(file, 0o600)
+  }
+
+  async #private(path: string, bytes: Uint8Array): Promise<void> {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    await writeFile(path, bytes, { mode: 0o600 })
+    await chmod(path, 0o600)
+  }
+}
+
+function isRecord(value: unknown): value is ColabRecord {
+  if (!value || typeof value !== 'object') return false
+  const record = value as Partial<ColabRecord>
+  return (
+    record.version === 1 &&
+    typeof record.id === 'string' &&
+    typeof record.session === 'string' &&
+    record.session.startsWith('picreation-' + record.id.slice(0, 32) + '-') &&
+    /^[a-zA-Z0-9_-]{1,64}$/.test(record.session) &&
+    typeof record.phase === 'string' &&
+    PHASES.has(record.phase as ColabPhase) &&
+    typeof record.createdAt === 'string' &&
+    typeof record.updatedAt === 'string'
+  )
+}
+
+/** Spawn without a shell and cap diagnostic output so a failed CLI cannot exhaust the kernel's memory. */
+const processCommand: ColabCommand = {
+  run: (command, args, { signal, timeoutMs }) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(command, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+      const stdout: Buffer[] = []
+      const stderr: Buffer[] = []
+      let bytes = 0
+      let settled = false
+      let forceKill: ReturnType<typeof setTimeout> | undefined
+      const done = (callback: () => void) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timeout)
+        clearTimeout(forceKill)
+        signal?.removeEventListener('abort', abort)
+        callback()
+      }
+      const collect = (chunks: Buffer[], chunk: Buffer) => {
+        if (bytes >= OUTPUT_LIMIT) return
+        const kept = chunk.subarray(0, OUTPUT_LIMIT - bytes)
+        bytes += kept.length
+        chunks.push(kept)
+      }
+      const abort = () => {
+        if (forceKill) return
+        child.kill('SIGTERM')
+        forceKill = setTimeout(() => child.kill('SIGKILL'), 1_000)
+      }
+      const timeout = setTimeout(abort, timeoutMs)
+      signal?.addEventListener('abort', abort, { once: true })
+      child.stdout.on('data', (chunk: Buffer) => collect(stdout, chunk))
+      child.stderr.on('data', (chunk: Buffer) => collect(stderr, chunk))
+      child.once('error', (error) => done(() => reject(error)))
+      child.once('close', (code, killed) =>
+        done(() =>
+          resolve({
+            code: code ?? (killed ? 128 : 1),
+            stdout: Buffer.concat(stdout).toString('utf8'),
+            stderr: Buffer.concat(stderr).toString('utf8'),
+          }),
+        ),
+      )
+    }),
+}

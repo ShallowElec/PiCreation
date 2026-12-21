@@ -74,6 +74,7 @@ import { agentRoutes } from './routes/agent'
 import { assetsRoutes, importImage } from './routes/assets'
 import { backendsRoutes } from './routes/backends'
 import { bundleRoutes, unpackProject, uploadProject } from './routes/bundle'
+import { colabRoutes } from './routes/colab'
 import { componentsRoutes } from './routes/components'
 import { deliveryRoutes, PreparedDownloads, type Download } from './routes/delivery'
 import { documentRoutes } from './routes/document'
@@ -1374,6 +1375,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...projectRoutes(parts),
     ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
+    ...colabRoutes(parts, !gateway && !options.worker),
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),

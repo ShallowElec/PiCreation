@@ -89,6 +89,72 @@ const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) 
   <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} deselect={none} />
 )
 
+it('shows the Colab confirmation before it sends the selected project image', async () => {
+  const node = picture('n1')
+  const asset = readImage(node)?.results[0]?.asset
+  if (!asset) throw new Error('picture needs an asset')
+  const store = storeWith([node])
+  store.set({
+    principal: {
+      id: 'owner',
+      kind: 'owner',
+      name: '我',
+      account: undefined,
+      root: undefined,
+      scopes: ['view', 'edit', 'run', 'own', 'admin'],
+    },
+  })
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: [],
+    busy: false,
+  })
+  const preview = vi
+    .spyOn(api, 'colabPreview')
+    .mockResolvedValue({ id: '00000000-0000-4000-8000-000000000000', node: 'n1', asset, prompt: '海边的灯塔', seed: 7 })
+  const generated = vi.spyOn(api, 'colabGenerate').mockResolvedValue(undefined)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.click('用 Google Colab 生成')
+  expect(preview).toHaveBeenCalledExactlyOnceWith('n1', asset)
+  expect(page.text()).toContain('Hugging Face · Stable Diffusion 1.5')
+  expect(page.text()).toContain('DPM++ 2M · 20 步 · 强度 0.6 · CFG 7.5')
+  expect(generated).not.toHaveBeenCalled()
+  await page.click('确认并生成')
+  expect(generated).toHaveBeenCalledExactlyOnceWith('00000000-0000-4000-8000-000000000000')
+})
+
+it('does not present another machine’s run as a Colab run', async () => {
+  const node = picture('n1')
+  const store = storeWith([node])
+  store.set({
+    principal: {
+      id: 'owner',
+      kind: 'owner',
+      name: '我',
+      account: undefined,
+      root: undefined,
+      scopes: ['view', 'edit', 'run', 'own', 'admin'],
+    },
+    runs: new Map([['n1', { node: 'n1', state: 'queued', kind: 'generate', lane: { id: 'machine:ssh', slots: 1 } }]]),
+  })
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: [],
+    busy: false,
+  })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect(page.text()).toContain('用 Google Colab 生成')
+  expect(page.text()).not.toContain('Google Colab排队中')
+})
+
 /** Picture `n1` selected: its card, and the inspector beside it. */
 function selectedCard(info = backend) {
   const node = picture('n1')

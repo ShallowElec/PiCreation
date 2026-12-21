@@ -1,0 +1,153 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { ColabCli, type ColabCommand, type ColabCommandResult } from './cli'
+import { colabSd15Recipe } from './recipe'
+
+let dir = ''
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-colab-'))
+})
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+const png = (width = 512, height = 512) => {
+  const image = new Uint8Array(24)
+  image.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+  new DataView(image.buffer).setUint32(16, width)
+  new DataView(image.buffer).setUint32(20, height)
+  return image
+}
+
+class Commands implements ColabCommand {
+  readonly calls: string[][] = []
+  readonly scripts: string[] = []
+  readonly configs: string[] = []
+  failNew = false
+  failureText = 'allocation denied'
+  stop = true
+  stopText = 'session unavailable'
+  sessions: ColabCommandResult = { code: 1, stdout: '', stderr: 'unable to list sessions' }
+
+  async run(_: string, args: readonly string[]): Promise<ColabCommandResult> {
+    this.calls.push([...args])
+    const action = args.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop', 'sessions'].includes(arg))
+    if (action === 'version') return { code: 0, stdout: 'Version: 0.8.1\n', stderr: '' }
+    if (action === 'new') {
+      const config = args[args.indexOf('--config') + 1]!
+      this.configs.push(config)
+      await writeFile(config, 'session token')
+      if (this.failNew) return { code: 1, stdout: '', stderr: this.failureText }
+    }
+    if (action === 'exec') {
+      const file = args[args.indexOf('--file') + 1]!
+      this.scripts.push(await readFile(file, 'utf8'))
+    }
+    if (action === 'download') {
+      await writeFile(args.at(-1)!, png())
+      return { code: 0, stdout: '', stderr: '' }
+    }
+    if (action === 'sessions') return this.sessions
+    if (action === 'stop' && !this.stop) return { code: 1, stdout: '', stderr: this.stopText }
+    return { code: 0, stdout: '', stderr: '' }
+  }
+}
+
+it('runs only the fixed T4 recipe and removes private state after a confirmed release', async () => {
+  const commands = new Commands()
+  const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => 'worker-1' })
+
+  await expect(colab.execute('node_1', png(), { prompt: '雾中的灯塔', seed: 7 })).resolves.toMatchObject({
+    image: png(),
+    release: 'released',
+  })
+
+  const actions = commands.calls.map((args) => args.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop'].includes(arg)))
+  expect(actions).toEqual(['version', 'new', 'upload', 'upload', 'upload', 'upload', 'exec', 'download', 'stop'])
+  expect(commands.calls).toContainEqual(expect.arrayContaining(['new', '--session', 'picreation-node_1-worker1', '--gpu', 'T4']))
+  expect(commands.calls).toContainEqual(expect.arrayContaining(['upload', `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.input}`]))
+  expect(commands.calls).toContainEqual(expect.arrayContaining(['upload', `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.task}`]))
+  expect(commands.calls).toContainEqual(expect.arrayContaining(['upload', `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.script}`]))
+  expect(commands.calls).toContainEqual(expect.arrayContaining(['upload', `${colabSd15Recipe.remoteDir}/${colabSd15Recipe.requirements}`]))
+  expect(commands.scripts).toEqual([expect.stringContaining('StableDiffusionImg2ImgPipeline')])
+  expect(commands.calls).toContainEqual(expect.arrayContaining(['stop', '--session', 'picreation-node_1-worker1']))
+  expect(commands.calls.flat()).not.toContain('--all')
+  await expect(readFile(commands.configs[0]!)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(colab.status('node_1')).resolves.toBeNull()
+  await expect(colab.pending()).resolves.toEqual([])
+})
+
+it('retains a task for recovery until its exact session stop succeeds', async () => {
+  const commands = new Commands()
+  commands.stop = false
+  const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => 'worker-2' })
+
+  await expect(colab.execute('node_2', png(), { prompt: '潮汐', seed: 8 })).resolves.toMatchObject({ release: 'release-unconfirmed' })
+  await expect(colab.pending()).resolves.toEqual(['node_2'])
+  await expect(colab.status('node_2')).resolves.toMatchObject({ phase: 'release-unconfirmed', session: 'picreation-node_2-worker2' })
+  await expect(readFile(commands.configs[0]!)).resolves.toEqual(Buffer.from('session token'))
+  await expect(readFile(join(dir, 'jobs', 'node_2', 'input.png'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(join(dir, 'jobs', 'node_2', colabSd15Recipe.script))).rejects.toMatchObject({ code: 'ENOENT' })
+
+  commands.stop = true
+  await expect(colab.release('node_2')).resolves.toMatchObject({ phase: 'released' })
+  await expect(readFile(commands.configs[0]!)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(colab.pending()).resolves.toEqual([])
+  await expect(colab.status('node_2')).resolves.toBeNull()
+})
+
+it('clears a stale task only after the CLI confirms there are no active sessions', async () => {
+  const commands = new Commands()
+  commands.stop = false
+  commands.stopText = "[colab] Session 'picreation-node_5-worker5' not found."
+  commands.sessions = { code: 0, stdout: '[colab] No active sessions found on server.\n', stderr: '' }
+  const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => 'worker-5' })
+
+  await expect(colab.execute('node_5', png(), { prompt: '渡口', seed: 9 })).resolves.toMatchObject({ release: 'released' })
+  expect(commands.calls.map((args) => args.find((arg) => ['stop', 'sessions'].includes(arg)))).toContain('sessions')
+  await expect(colab.pending()).resolves.toEqual([])
+  await expect(colab.status('node_5')).resolves.toBeNull()
+})
+
+it('keeps a task when the missing-session message is not paired with a clean sessions result', async () => {
+  const commands = new Commands()
+  commands.stop = false
+  commands.stopText = "[colab] Session 'picreation-node_6-worker6' not found."
+  commands.sessions = { code: 0, stdout: '[colab] No active sessions found on server.\n', stderr: 'authentication warning' }
+  const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => 'worker-6' })
+
+  await expect(colab.execute('node_6', png(), { prompt: '礁石', seed: 10 })).resolves.toMatchObject({ release: 'release-unconfirmed' })
+  await expect(colab.pending()).resolves.toEqual(['node_6'])
+})
+
+it('stops the recorded session when allocation fails', async () => {
+  const commands = new Commands()
+  commands.failNew = true
+  commands.failureText = 'credentials at /private/token are expired'
+  const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => 'worker-3' })
+
+  await expect(colab.execute('node_3', png(), { prompt: '海', seed: 0 })).rejects.toThrow('请在终端运行 colab sessions 登录')
+  expect(commands.calls.map((args) => args.find((arg) => ['version', 'new', 'stop'].includes(arg)))).toEqual(['version', 'new', 'stop'])
+  expect(commands.calls.flat()).not.toContain('--all')
+  await expect(colab.pending()).resolves.toEqual([])
+})
+
+it('rejects an invalid input before allocating a session', async () => {
+  const commands = new Commands()
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await expect(colab.execute('node_4', png(256, 512), { prompt: '海', seed: 0 })).rejects.toThrow('512×512 PNG')
+  expect(commands.calls).toEqual([])
+})
+
+it('does not start OAuth while checking the installed CLI version', async () => {
+  const commands = new Commands()
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await expect(colab.add()).resolves.toMatchObject({ available: true, authorization: 'unknown' })
+  expect(commands.calls).toEqual([['version']])
+})

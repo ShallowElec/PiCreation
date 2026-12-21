@@ -57,7 +57,7 @@ const MACHINE: MachineInfo = {
  * The 引擎与平台 place with remote machines turned on as `remoteMachines` says, and a backend of `MACHINE`'s; `scroll` is
  * the place's scroll, as places/Stage.tsx gives it.
  */
-function place(remoteMachines = true, scroll?: PlaceScroll) {
+function place(remoteMachines = true, scroll?: PlaceScroll, scopes = ['view', 'edit', 'run', 'own', 'admin']) {
   const session = {
     document: { nodes: {}, edges: {} },
     runs: [],
@@ -73,9 +73,17 @@ function place(remoteMachines = true, scroll?: PlaceScroll) {
     envs: [],
     gpu: { devices: [] },
     preferences: { remoteMachines },
-    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+    principal: { scopes },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({
+    available: true,
+    added: false,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: [],
+    busy: false,
+  })
   const engines = <Engines store={store} />
   return { store, shown: mount(scroll ? <PlaceScrollContext value={scroll}>{engines}</PlaceScrollContext> : engines) }
 }
@@ -98,6 +106,53 @@ it('shows no machine while remote machines are off', async () => {
   await shown.settle()
   expect(list).not.toHaveBeenCalled()
   expect(shown.said()).not.toContain('添加机器')
+})
+
+it('adds personal Google Colab only for the local owner and asks the CLI before saving it', async () => {
+  const configured = vi.spyOn(api, 'colabConfigure').mockResolvedValue({
+    available: true,
+    added: true,
+    name: '我的 Colab',
+    cli: 'unknown',
+    pending: [],
+    busy: false,
+  })
+  const { shown } = place()
+  await shown.settle()
+  expect(shown.text()).toContain('Google Colab')
+  expect(shown.text()).toContain('colab sessions')
+  await shown.type('Colab 名称', '我的 Colab')
+  await shown.click('添加 Colab')
+  expect(configured).toHaveBeenCalledWith('我的 Colab')
+
+  const member = place(true, undefined, ['view', 'edit', 'run', 'admin'])
+  await member.shown.settle()
+  expect(member.shown.text()).not.toContain('Google Colab')
+})
+
+it('keeps removal unavailable until each pending Colab GPU is released', async () => {
+  const release = vi.spyOn(api, 'colabRelease').mockResolvedValue({
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: [],
+    busy: false,
+  })
+  const { shown } = place()
+  const status = vi.spyOn(api, 'colabStatus').mockResolvedValue({
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: ['job-1'],
+    busy: false,
+  })
+  await shown.settle()
+  expect(status).toHaveBeenCalled()
+  expect(shown.text()).toContain('释放未确认')
+  await shown.click('释放 GPU')
+  expect(release).toHaveBeenCalledWith('job-1')
 })
 
 it('warns on each card when the keys are not in the system keychain', async () => {

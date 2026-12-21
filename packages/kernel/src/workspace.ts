@@ -35,6 +35,11 @@ export const personSchema = z.object({
 export type Person = z.infer<typeof personSchema>
 
 const prefsSchema = personSchema.extend({
+  /** The local owner opted into the personal Colab CLI. No account secrets belong here. */
+  colab: z
+    .object({ name: z.string().min(1).max(80) })
+    .nullable()
+    .optional(),
   /** How each backend that is not left to `notify` takes newer engine builds, by backend id. */
   engineUpdates: z.record(z.string(), updatePolicySchema).optional(),
   /** The preferences that are the machine's, not a person's, though every person's page shows them among theirs. */
