@@ -169,6 +169,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const onServer = useStore(store, (s) => Boolean(s.server))
   const mayBrowseAgents = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
+  const visible = useStore(store, (s) => s.place.place === 'canvas')
   const { plan, change, status, error, flush, reload, apply, linked } = useStory(store)
 
   const [scriptFocus, setScriptFocus] = useState(false)
@@ -341,6 +342,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const loadRequestAgents = useCallback(() => {
     if (!mayRequestStoryboard) return
     setRequestLoading(true)
+    setRequestAgents(null)
     setRequestError('')
     void listAgentTokens(onServer).then(
       (tokens) => {
@@ -772,8 +774,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             requestAgents={requestAgents}
             requestLoading={requestLoading}
             requestError={requestError}
-            onOpenRequest={loadRequestAgents}
-            onRetryRequest={loadRequestAgents}
+            visible={visible}
+            onLoadAgents={loadRequestAgents}
             onSubmitRequest={saveStoryRequest}
             onCancelRequest={() => void cancelStoryRequest()}
             onManageAgents={openAgentSettings}

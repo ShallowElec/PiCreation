@@ -98,6 +98,9 @@ button.film-dismiss {
   z-index: 150;
   box-shadow: -12px 0 44px #0006;
 }
+.production-drawer[hidden] {
+  display: none;
+}
 .production-drawer > .film-dismiss {
   z-index: -1;
 }

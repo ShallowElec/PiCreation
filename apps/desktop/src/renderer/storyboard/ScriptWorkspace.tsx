@@ -55,8 +55,8 @@ export function ScriptWorkspace({
   requestAgents,
   requestLoading,
   requestError,
-  onOpenRequest,
-  onRetryRequest,
+  visible,
+  onLoadAgents,
   onSubmitRequest,
   onCancelRequest,
   onManageAgents,
@@ -95,8 +95,8 @@ export function ScriptWorkspace({
   requestAgents: readonly StoryRequestAgent[] | null
   requestLoading: boolean
   requestError: string
-  onOpenRequest(selection: SelectionSpan): void
-  onRetryRequest(): void
+  visible: boolean
+  onLoadAgents(): void
   onSubmitRequest(selection: SelectionSpan, agentId: string): Promise<boolean>
   onCancelRequest(): void
   onManageAgents(): void
@@ -114,6 +114,12 @@ export function ScriptWorkspace({
   const [selection, setSelection] = useState<SelectionSpan>(EMPTY_SELECTION)
   const [requestSelection, setRequestSelection] = useState<SelectionSpan | null>(null)
   const [agentId, setAgentId] = useState('')
+
+  useEffect(() => {
+    if (!visible || !requestSelection) return
+    setAgentId('')
+    onLoadAgents()
+  }, [visible, requestSelection, onLoadAgents])
 
   const hasShots = plan.shots.length > 0
   const showShotCol = hasShots && !focus
@@ -193,8 +199,6 @@ export function ScriptWorkspace({
   const openRequest = () => {
     if (!selection.text || requestPending) return
     setRequestSelection(selection)
-    setAgentId('')
-    onOpenRequest(selection)
   }
 
   const submitRequest = async () => {
@@ -360,7 +364,7 @@ export function ScriptWorkspace({
                 {requestError && (
                   <span role="alert">
                     {requestError}
-                    <button type="button" className="story-btn xs quiet" onClick={onRetryRequest}>
+                    <button type="button" className="story-btn xs quiet" onClick={onLoadAgents}>
                       重试
                     </button>
                   </span>

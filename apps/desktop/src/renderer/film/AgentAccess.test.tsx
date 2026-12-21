@@ -58,6 +58,16 @@ it('does not expose another person’s Agent principals', () => {
   expect(agents.list).not.toHaveBeenCalled()
 })
 
+it('refreshes the visible grants on return from external agent settings', async () => {
+  agents.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'new', name: 'Codex', scopes: ['view'], expiresAt: null }])
+  const current = store()
+  const page = mount(<AgentAccess store={current} />)
+  await page.click('外部助手')
+  await page.click('管理外部 Agent')
+  await page.settle(() => current.set({ place: { place: 'canvas' } }))
+  expect(page.text()).toContain('Codex')
+})
+
 it('uses the current member account’s server list when that member has own access', async () => {
   agents.list.mockResolvedValueOnce([])
   const current = store(['view', 'own'])

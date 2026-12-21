@@ -189,6 +189,7 @@ export function ProjectTools({
   const editor = useFilm(store)
   const readonly = useStore(store, (s) => !holds(s, 'edit'))
   const mode = useStore(store, (s) => s.workspace)
+  const away = useStore(store, (s) => s.place.place !== 'canvas')
   const runs = useStore(store, (s) => s.runs)
   const doc = useStore(store, (s) => s.doc)
   const [panel, setPanel] = useState<'library' | 'history' | 'shots' | 'references'>()
@@ -226,11 +227,12 @@ export function ProjectTools({
         <icon.Folder />
         <span>素材</span>
       </button>
-      {editor.error && createPortal(<SaveProblem editor={editor} />, document.body)}
+      {editor.error && !away && createPortal(<SaveProblem editor={editor} />, document.body)}
       {panel &&
         createPortal(
           <div
             className="production-drawer"
+            hidden={away}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.stopPropagation()

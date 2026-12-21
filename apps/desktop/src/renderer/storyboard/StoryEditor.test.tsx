@@ -180,6 +180,25 @@ it('copies only a saved UTF-16 selection with the exact MCP range for an externa
   expect(copied).not.toContain('尾文不应泄露')
 })
 
+it('keeps the selected passage and offers newly authorized agents on return from settings', async () => {
+  const script = '她回到防波堤。'
+  draftHarness.initial = { title: '码头', script, shots: [] }
+  vi.spyOn(api, 'devices')
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ id: 'new', name: 'Codex', kind: 'agent', scopes: ['view', 'edit'], expiresAt: null }] as never)
+  const store = storyStore({
+    document: savedStoryDocument('码头', script),
+    principal: { id: 'owner', name: '小林', kind: 'person', scopes: ['view', 'edit', 'admin'] },
+  })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 1, selectionEnd: 6 })
+  await shown.click('请求分镜')
+  await shown.click('管理外部 Agent')
+  await shown.settle(() => store.set({ place: { place: 'canvas' } }))
+  expect(shown.text()).toContain('选中 5 字')
+  expect(shown.text()).toContain('Codex')
+})
+
 it('queues one saved selection for a chosen editable external agent without changing the script', async () => {
   const script = '阿遥在防波堤听见父亲的录音。'
   const source = '父亲的录音'

@@ -11,15 +11,17 @@ export function AgentAccess({ store }: { store: Store }) {
   const onServer = useStore(store, (state) => Boolean(state.server))
   const allowed = useStore(store, (state) => holds(state, onServer ? 'own' : 'admin'))
   const project = useStore(store, (state) => state.project.name)
+  const visible = useStore(store, (state) => state.place.place === 'canvas')
   const [open, setOpen] = useState(false)
   const [tokens, setTokens] = useState<ListedToken[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    if (!open || !allowed) return
+    if (!open || !allowed || !visible) return
     let live = true
     setFailed(false)
+    setTokens(null)
     void listAgentTokens(onServer).then(
       (next) => live && setTokens(next),
       () => live && setFailed(true),
@@ -27,7 +29,7 @@ export function AgentAccess({ store }: { store: Store }) {
     return () => {
       live = false
     }
-  }, [allowed, attempt, onServer, open])
+  }, [allowed, attempt, onServer, open, visible])
 
   if (!allowed) return null
   const settings = () => store.set({ place: { place: 'settings', section: 'external-agents', from: store.state.place } })
