@@ -2,6 +2,7 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { activeCut, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
 import type { CaptionExport, ExportFormat, FilmPreflight } from '@picreation/kernel/shared/filmExport'
+import { audible, pictureLength, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api, randomId } from '../bridge'
@@ -32,7 +33,6 @@ const duration = (frames: number, fps: number) => {
   const seconds = frames / fps
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 }
-const issueText = (preflight: FilmPreflight | null) => preflight?.errors.map((issue) => issue.message) ?? []
 const errorText = (error: unknown) => (error instanceof Error ? error.message : '导出失败，请重试')
 
 function Choice<T extends string>({
@@ -54,12 +54,120 @@ function Choice<T extends string>({
       <div>
         {options.map((option) => (
           <label key={option.value}>
-            <input type="radio" name={label} checked={value === option.value} onChange={() => onChange(option.value)} />
+            <input
+              type="radio"
+              name={label}
+              aria-label={`${label} ${option.label}`}
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+            />
             {option.label}
           </label>
         ))}
       </div>
     </fieldset>
+  )
+}
+
+const captionSummary = (captions: CaptionExport, count: number) => {
+  if (captions === 'none') return '不导出字幕'
+  const label: Record<Exclude<CaptionExport, 'none'>, string> = { srt: 'SRT', embedded: '内嵌', burn: '烧录' }
+  return `${label[captions]} ${count} 段`
+}
+
+const recordSummary = (record: FilmExport) => {
+  const format = record.video.asset.split('.').at(-1)?.toUpperCase() ?? '视频'
+  return `${format}${record.subtitles ? ' · SRT' : ''}`
+}
+
+function PreviewStrip({ cut }: { cut: Cut }) {
+  const clips = cut.clips.filter((clip) => !clip.excluded)
+  return (
+    <section className="film-export-preview-strip" aria-label="镜头预览">
+      {clips.length ? (
+        clips.map((clip) => {
+          const asset = clip.source?.kind === 'image' ? clip.source.asset : clip.source?.poster
+          return asset ? <img key={clip.id} src={assetUrl(asset)} alt={clip.name} /> : <span key={clip.id}>{clip.name}</span>
+        })
+      ) : (
+        <span>暂无画面</span>
+      )}
+    </section>
+  )
+}
+
+function Preflight({
+  cut,
+  output,
+  preflight,
+  checking,
+  problem,
+  onSelectIssue,
+}: {
+  cut: Cut
+  output: Output
+  preflight: FilmPreflight | null
+  checking: boolean
+  problem: string | null
+  onSelectIssue(id: string | undefined): void
+}) {
+  const clips = cut.clips.filter((clip) => !clip.excluded)
+  const sounds = cut.sounds.filter((sound) => audible(cut, sound.track))
+  const frames = preflight?.durationFrames ?? pictureLength(cut)
+  const warnings = preflight?.warnings ?? []
+  const errors = preflight?.errors ?? []
+  return (
+    <section className="film-export-preflight" aria-label="待导出预检">
+      <div className="film-export-preflight-head">
+        <div>
+          <strong>待导出预检</strong>
+          <small>{cut.name}</small>
+        </div>
+        <span>{formats.find((format) => format.value === output.format)?.label}</span>
+      </div>
+      <PreviewStrip cut={cut} />
+      <p className="film-export-preflight-meta">
+        {duration(frames, cut.fps)} · {clips.length} 个画面 · {sounds.length} 段音频 ·{' '}
+        {captionSummary(output.captions, cut.captions.length)}
+      </p>
+      {checking ? (
+        <p className="film-export-note">正在检查…</p>
+      ) : problem ? (
+        <p className="film-export-errors" role="alert">
+          {problem}
+        </p>
+      ) : errors.length ? (
+        <div className="film-export-errors" role="alert">
+          {errors.map((issue) => (
+            <button
+              key={`${issue.code}:${issue.item ?? ''}`}
+              type="button"
+              disabled={!issue.item}
+              onClick={() => onSelectIssue(issue.item)}
+            >
+              {issue.message}
+              {issue.item && ' · 定位'}
+            </button>
+          ))}
+        </div>
+      ) : warnings.length ? (
+        <div className="film-export-warnings">
+          {warnings.map((warning) => (
+            <button
+              key={`${warning.code}:${warning.item ?? ''}`}
+              type="button"
+              disabled={!warning.item}
+              onClick={() => onSelectIssue(warning.item)}
+            >
+              {warning.message}
+              {warning.item && ' · 定位'}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="film-export-ok">预检通过</p>
+      )}
+    </section>
   )
 }
 
@@ -76,7 +184,9 @@ function Inspection({ record, label }: { record: FilmExport; label: string }) {
       <div className="film-export-result-head">
         <div>
           <strong>{record.name}</strong>
-          <small className="film-export-record-label">{label}</small>
+          <small className="film-export-record-label">
+            {label} · {recordSummary(record)}
+          </small>
           <span>
             {record.video.width} × {record.video.height} · {duration(record.frames, record.fps)} · {record.fps} fps ·{' '}
             {record.audio ? '有声音' : '无声音'}
@@ -174,7 +284,12 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     onClose()
     onSelect(id)
   }
+  const changeOutput = <K extends keyof Output>(key: K, value: Output[K]) => {
+    setOutput((current) => ({ ...current, [key]: value }))
+    setReview(null)
+  }
   const start = async () => {
+    setReview(null)
     setProblem(null)
     setChecking(true)
     try {
@@ -203,8 +318,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     if (!job) return
     void api.cancelFilm(job).catch((error: unknown) => setProblem(errorText(error)))
   }
-  const issues = issueText(preflight)
-  const blocked = checking || Boolean(job) || !editable || Boolean(preflight?.errors.length)
+  const blocked = checking || Boolean(job) || !editable || !preflight || Boolean(preflight.errors.length)
 
   return (
     <div className="film-export-backdrop" onPointerDown={(event) => event.target === event.currentTarget && !job && onClose()}>
@@ -233,54 +347,32 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
               value={output.format}
               options={formats}
               disabled={Boolean(job)}
-              onChange={(format) => setOutput((current) => ({ ...current, format }))}
+              onChange={(format) => changeOutput('format', format)}
             />
             <Choice
               label="字幕"
               value={output.captions}
               options={captionOptions}
               disabled={Boolean(job)}
-              onChange={(captions) => setOutput((current) => ({ ...current, captions }))}
+              onChange={(captions) => changeOutput('captions', captions)}
             />
-            {checking && <p className="film-export-note">正在检查媒体与导出条件…</p>}
-            {issues.length > 0 && (
-              <div className="film-export-errors" role="alert">
-                {preflight?.errors.map((issue) => (
-                  <button
-                    key={`${issue.code}:${issue.item ?? ''}`}
-                    type="button"
-                    disabled={!issue.item}
-                    onClick={() => selectIssue(issue.item)}
-                  >
-                    {issue.message}
-                    {issue.item && ' · 定位'}
-                  </button>
-                ))}
-              </div>
-            )}
-            {preflight?.warnings.map((warning) => (
-              <p key={`${warning.code}:${warning.item ?? ''}`} className="film-export-warning">
-                {warning.message}
-              </p>
-            ))}
-            {problem && (
-              <p className="film-export-errors" role="alert">
-                {problem}
-              </p>
-            )}
             {job && <progress aria-label="导出进度" value={progress?.done ?? 0} max={progress?.total ?? 100} />}
           </div>
-          {shown && <Inspection record={shown} label={shown.id === currentFresh?.id ? '刚导出' : '历史'} />}
+          {shown ? (
+            <Inspection record={shown} label={shown.id === currentFresh?.id ? '刚导出' : '历史'} />
+          ) : (
+            <Preflight cut={cut} output={output} preflight={preflight} checking={checking} problem={problem} onSelectIssue={selectIssue} />
+          )}
         </div>
         <footer>
           {history.length > 0 && (
             <label className="film-export-history">
               记录
               <select aria-label="导出记录" value={shown?.id ?? ''} onChange={(event) => setReview(event.target.value || null)}>
-                <option value="">不查看</option>
+                <option value="">当前方案 · 预检</option>
                 {history.map((record) => (
                   <option key={record.id} value={record.id}>
-                    {new Date(record.created).toLocaleString('zh-CN', { hour12: false })}
+                    {new Date(record.created).toLocaleString('zh-CN', { hour12: false })} · {recordSummary(record)}
                   </option>
                 ))}
               </select>

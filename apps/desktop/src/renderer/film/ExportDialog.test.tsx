@@ -77,11 +77,25 @@ it('blocks export on kernel preflight errors and closes only to locate the real 
   await page.settle()
 
   expect(page.text()).toContain('找不到镜头媒体')
+  expect(page.text()).not.toContain('预检通过')
   await page.click('导出')
   expect(exportFilm).not.toHaveBeenCalled()
   await page.click('找不到镜头媒体 · 定位')
   expect(onClose).toHaveBeenCalledOnce()
   expect(onSelect).toHaveBeenCalledWith('shot')
+})
+
+it('fills the preflight side with current cut media and output details before a file exists', async () => {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+
+  expect(page.text()).toContain('待导出预检')
+  expect(page.text()).toContain('初剪')
+  expect(page.text()).toContain('0:02 · 1 个画面 · 0 段音频 · 不导出字幕')
+  expect(page.text()).toContain('预检通过')
+  expect(page.tagged('video')).toEqual([])
+  expect(page.tagged('img').map((image) => image.src)).toEqual([`assets/${asset('a', 'png')}`])
 })
 
 it('shows only a completed kernel export with its real video, inspection frames and downloads', async () => {
@@ -137,6 +151,23 @@ it('keeps export records with their own cut until the user chooses one to review
   expect(page.tagged('video')).toEqual([])
   await page.fire('change', '导出记录', {}, { value: second.id })
   expect(page.tagged('video').map((video) => video.src)).toEqual([`assets/${asset('w', 'mp4')}`])
+})
+
+it('returns from a completed file to the current preflight when export options change', async () => {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  vi.spyOn(api, 'exportFilm').mockResolvedValue(exportRecord())
+  vi.spyOn(api, 'on').mockReturnValue(vi.fn())
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  await page.click('导出')
+  await page.settle()
+  expect(page.tagged('video')).toHaveLength(1)
+
+  await page.type('字幕 烧录字幕', '')
+  await page.settle()
+  expect(page.tagged('video')).toEqual([])
+  expect(page.text()).toContain('待导出预检')
+  expect(page.text()).toContain('烧录 0 段')
 })
 
 it('closes the export dialog with Escape', async () => {

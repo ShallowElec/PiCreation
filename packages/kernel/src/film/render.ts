@@ -105,10 +105,14 @@ export async function preflightCut(
   const errors: FilmIssue[] = []
   const warnings: FilmIssue[] = []
   const clips = cut.clips.filter((clip) => !clip.excluded)
+  const sounds = cut.sounds.filter((sound) => audible(cut, sound.track))
   const durationFrames = renderedFrames(cut)
   if (!clips.length || !durationFrames) errors.push({ code: 'empty-picture', message: '没有可导出的画面' })
   if (options?.encoders && !encoderFor(options.format ?? 'mp4', options.encoders)) {
     errors.push({ code: 'encoder', message: '本机没有可用的视频编码器' })
+  }
+  if (options?.encoders && sounds.length && !audioEncoderFor(options.format ?? 'mp4', options.encoders)) {
+    errors.push({ code: 'encoder', message: '本机没有可用的音频编码器' })
   }
   for (const [index, clip] of clips.entries()) {
     if (!clip.source) {
@@ -138,7 +142,7 @@ export async function preflightCut(
     if (options?.captions && options.captions !== 'none' && caption.review)
       warnings.push({ code: 'caption-review', message: '字幕待复核', item: caption.id })
   }
-  for (const sound of cut.sounds.filter((value) => audible(cut, value.track))) {
+  for (const sound of sounds) {
     if (sound.source.kind === 'image') {
       errors.push({ code: 'missing-media', message: '声音媒体没有音频', item: sound.id })
       continue
@@ -151,7 +155,7 @@ export async function preflightCut(
       errors.push({ code: 'audio-overflow', message: '声音超出画面', item: sound.id })
     }
   }
-  if (cut.sounds.length && !cut.sounds.some((sound) => audible(cut, sound.track))) {
+  if (cut.sounds.length && !sounds.length) {
     warnings.push({ code: 'muted-sound', message: '全部声音轨已静音' })
   }
   return { durationFrames, errors, warnings }

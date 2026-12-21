@@ -89,6 +89,17 @@ describe('film render', () => {
       ]),
     )
   })
+
+  it('preflights the required audio encoder only for audible sounds', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    const withAudio = await preflightCut(value, async () => '/approved/media', { encoders: ['mpeg4'], format: 'mp4' })
+    expect(withAudio.errors).toContainEqual(expect.objectContaining({ code: 'encoder', message: '本机没有可用的音频编码器' }))
+
+    value.muted = ['dialogue']
+    const silent = await preflightCut(value, async () => '/approved/media', { encoders: ['mpeg4'], format: 'mp4' })
+    expect(silent.errors).not.toContainEqual(expect.objectContaining({ message: '本机没有可用的音频编码器' }))
+  })
 })
 
 describe('real FFmpeg export', () => {
