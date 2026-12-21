@@ -184,6 +184,31 @@
   color: #eaa18c;
 }
 
+.film-inspector-import {
+  min-height: 25px;
+  padding: 0 7px;
+  border: 1px solid oklch(0.975 0.014 85 / 0.12);
+  border-radius: 4px;
+  color: var(--sr-t2, #bbb4aa);
+  cursor: pointer;
+  line-height: 25px;
+}
+.film-inspector-import:hover {
+  color: var(--sr-t1, #f2ede5);
+  background: var(--sr-s3, #302925);
+}
+.film-inspector-import:has(input:disabled) {
+  cursor: default;
+  opacity: 0.4;
+}
+.film-inspector-import input {
+  display: none;
+}
+.film-inspector-import-result > p {
+  margin: 8px 0 0;
+  color: var(--sr-t2, #bbb4aa);
+}
+
 .film-inspector-check {
   display: inline-flex;
   align-items: center;

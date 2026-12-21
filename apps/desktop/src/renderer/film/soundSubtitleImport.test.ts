@@ -1,0 +1,59 @@
+import { expect, it } from 'vitest'
+import type { Cut, SoundClip } from '@picreation/kernel/shared/timeline'
+import { applySoundCaptionImport, isSoundCaptionImportCurrent, prepareSoundCaptionImport } from './soundSubtitleImport'
+
+const sound: SoundClip = {
+  id: 'voice',
+  start: 48,
+  frames: 48,
+  track: 'dialogue',
+  source: { asset: `${'a'.repeat(64)}.wav`, kind: 'audio', duration: 8, name: '父亲录音' },
+  inFrame: 72,
+  volume: 1,
+  fadeIn: 0,
+  fadeOut: 0,
+}
+
+const cut: Cut = {
+  id: 'cut',
+  name: '初剪',
+  fps: 24,
+  width: 1920,
+  height: 1080,
+  clips: [
+    { id: 'picture', name: '防波堤', inFrame: 0, frames: 120, speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0, volume: 1 },
+  ],
+  sounds: [sound],
+  captions: [{ id: 'manual', start: 50, frames: 12, text: '手改字幕', soundId: 'voice' }],
+  locked: [],
+  muted: [],
+  solo: [],
+  sync: [],
+}
+
+it('maps source-clocked SRT cues into a trimmed sound without silently clipping out-of-range cues', () => {
+  const prepared = prepareSoundCaptionImport(
+    cut,
+    sound,
+    '1\n00:00:03,500 --> 00:00:04,000\n第一句\n\n2\n00:00:02,500 --> 00:00:03,500\n太早\n\n3\n00:00:05,000 --> 00:00:05,500\n太晚',
+  )
+  expect(prepared).toMatchObject({ format: 'srt', outside: 2, duplicates: 0 })
+  expect(prepared.captions).toEqual([expect.objectContaining({ start: 60, frames: 12, text: '第一句', soundId: 'voice', review: true })])
+})
+
+it('preserves hand edits and makes a repeated import a no-op', () => {
+  const text = '1\n00:00:03,000 --> 00:00:03,500\n新字幕'
+  const first = prepareSoundCaptionImport(cut, sound, text)
+  const applied = applySoundCaptionImport(cut, sound, first)
+  expect(applied.captions).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'manual', text: '手改字幕' })]))
+  const repeated = prepareSoundCaptionImport(applied, applied.sounds[0]!, text)
+  expect(repeated).toMatchObject({ captions: [], duplicates: 1 })
+  expect(applySoundCaptionImport(applied, applied.sounds[0]!, repeated)).toBe(applied)
+})
+
+it('refuses to apply a preview after the sound trim or caption list changes', () => {
+  const prepared = prepareSoundCaptionImport(cut, sound, '1\n00:00:03,000 --> 00:00:03,500\n新字幕')
+  const trimmed = { ...cut, sounds: [{ ...sound, frames: 36 }] }
+  expect(isSoundCaptionImportCurrent(trimmed, trimmed.sounds[0]!, prepared)).toBe(false)
+  expect(() => applySoundCaptionImport(trimmed, trimmed.sounds[0]!, prepared)).toThrow('字幕预览已失效')
+})

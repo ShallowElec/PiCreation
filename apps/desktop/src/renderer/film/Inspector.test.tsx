@@ -140,6 +140,29 @@ it('creates a review-marked caption from the actual voice transcript', async () 
   )
 })
 
+it('imports source-timed subtitles as linked review cues in one change', async () => {
+  const { props, page } = render({ selected: 'voice' })
+  await page.fire(
+    'change',
+    '字幕文件',
+    {},
+    {
+      files: [{ text: async () => '1\n00:00:00,000 --> 00:00:00,500\n潮声\n\n2\n00:00:02,000 --> 00:00:02,500\n太晚' }],
+    },
+  )
+  await page.settle()
+  expect(page.text()).toContain('SRT · 1 条')
+  expect(page.text()).toContain('超范围 1 条，未导入')
+  expect(props.onChange).not.toHaveBeenCalled()
+  await page.click('导入 1 条')
+  expect(props.onChange).toHaveBeenCalledTimes(1)
+  expect(props.onChange).toHaveBeenCalledWith(
+    expect.objectContaining({
+      captions: expect.arrayContaining([expect.objectContaining({ start: 10, frames: 12, soundId: 'voice', review: true })]),
+    }),
+  )
+})
+
 it('requires confirmation before replacing a voice with a project audio source', async () => {
   const replacement = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio' as const, duration: 2, name: '新配音' }
   const { props, page } = render({ selected: 'voice', soundSources: [replacement] })
@@ -163,6 +186,7 @@ it('does not offer a replacement action when a linked caption is locked', () => 
   const replacement = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio' as const, duration: 2, name: '新配音' }
   const { page } = render({ selected: 'voice', soundSources: [replacement], cut: { ...cut, locked: ['captions'] } })
   expect(page.tagged('select').find((select) => select['aria-label'] === '配音素材')).toEqual(expect.objectContaining({ disabled: '' }))
+  expect(page.tagged('input').find((input) => input['aria-label'] === '字幕文件')).toEqual(expect.objectContaining({ disabled: '' }))
 })
 
 it('uses Chinese sound track names and shows seconds beside sound and caption timing', () => {
