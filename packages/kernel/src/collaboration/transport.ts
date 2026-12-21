@@ -101,8 +101,11 @@ function readJson(stream: Readable, length: number | undefined): Promise<Buffer>
       if (size > JSON_LIMIT) stream.destroy(failed('服务响应过大'))
       else parts.push(part)
     })
-    stream.on('error', reject)
-    stream.on('end', () => resolve(Buffer.concat(parts)))
+    stream.once('error', (error) => reject(requestError(error)))
+    stream.once('end', () => resolve(Buffer.concat(parts)))
+    stream.once('close', () => {
+      if (!stream.readableEnded) reject(new KernelError('unavailable', '协作服务连接中断'))
+    })
   })
 }
 
@@ -112,17 +115,31 @@ function readJson(stream: Readable, length: number | undefined): Promise<Buffer>
  */
 export function serviceTransport(origin: string, expectedPin?: string, proxy = ''): { fetch: typeof fetch; pin(): string } {
   const service = serviceOrigin(origin)
-  // Reuse a verified connection for the room's signed requests, never across origins, pins or the initial probe.
+  let seen: string | undefined
+  const checkIdentity: typeof checkServerIdentity = (host, certificate) => {
+    const identity = checkServerIdentity(host, certificate)
+    if (identity) return identity
+    try {
+      const spki = new X509Certificate(certificate.raw).publicKey.export({ type: 'spki', format: 'der' })
+      const pin = `sha256/${createHash('sha256').update(spki).digest('base64')}`
+      if (expectedPin && expectedPin !== pin) return failed('服务证书与已确认指纹不符')
+      seen = pin
+      return undefined
+    } catch {
+      return failed('服务证书无效')
+    }
+  }
+  // Node retires sockets with per-request identity checks. Each pool owns exactly one origin, pin and proxy.
   const agent =
     expectedPin || proxy
       ? new Agent({
           ...(proxy ? { proxyEnv: { HTTPS_PROXY: proxy, NO_PROXY } } : {}),
+          checkServerIdentity: checkIdentity,
           maxCachedSessions: 0,
           keepAlive: !!expectedPin,
           maxFreeSockets: 1,
         })
       : false
-  let seen: string | undefined
   const guarded: typeof fetch = async (input, init) => {
     const url = requestUrl(input)
     sameOrigin(url, service)
@@ -163,18 +180,7 @@ export function serviceTransport(origin: string, expectedPin?: string, proxy = '
         rejectUnauthorized: true,
         // Let Node race the approved addresses before TLS, without replaying an invitation or approval.
         lookup: (_host, options, callback) => (options.all ? callback(null, addresses) : callback(null, selected.address, selected.family)),
-        checkServerIdentity: (host, certificate) => {
-          const identity = checkServerIdentity(host, certificate)
-          if (identity) return identity
-          try {
-            const spki = new X509Certificate(certificate.raw).publicKey.export({ type: 'spki', format: 'der' })
-            const pin = `sha256/${createHash('sha256').update(spki).digest('base64')}`
-            if (url.pathname === '/hello') seen = pin
-            return expectedPin && expectedPin !== pin ? failed('服务证书与已确认指纹不符') : undefined
-          } catch {
-            return failed('服务证书无效')
-          }
-        },
+        ...(!agent ? { checkServerIdentity: checkIdentity } : {}),
       }
       const requestStarted = request(url, options, (response) => {
         void (async () => {

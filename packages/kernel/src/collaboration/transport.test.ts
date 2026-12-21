@@ -1,7 +1,8 @@
 import { createHash, X509Certificate } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { EventEmitter } from 'node:events'
-import { Readable } from 'node:stream'
+import { EventEmitter, once } from 'node:events'
+import type * as Https from 'node:https'
+import { Duplex, Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -55,10 +56,13 @@ function answer(reply?: Reply | PendingReply) {
     const sent = new Sent()
     last = { options, sent }
     queueMicrotask(() => {
-      const checked = (options.checkServerIdentity as (host: string, certificate: { raw: Buffer }) => Error | undefined)(
-        'collab.example.com',
-        { raw },
-      )
+      const agent = options.agent as { options?: { checkServerIdentity?: unknown } } | undefined
+      const checked = (
+        (agent?.options?.checkServerIdentity ?? options.checkServerIdentity) as (
+          host: string,
+          certificate: { raw: Buffer },
+        ) => Error | undefined
+      )('collab.example.com', { raw })
       if (checked) sent.emit('error', checked)
       else callback(reply ?? new Reply())
     })
@@ -77,6 +81,39 @@ beforeEach(async () => {
 afterEach(() => vi.clearAllMocks())
 
 describe('serviceTransport', () => {
+  it('uses a single connection for the signed handshake, room creation and invitation', async () => {
+    const https = await vi.importActual<typeof Https>('node:https')
+    // Run Node's real connection pool against in-memory HTTP replies without opening a socket.
+    const connect = vi.spyOn(https.Agent.prototype, 'createConnection').mockImplementation(() =>
+      Object.assign(
+        new Duplex({
+          read() {},
+          write(_chunk, _encoding, done) {
+            done()
+          },
+        }),
+        { setKeepAlive: vi.fn(), setTimeout: vi.fn(), ref: vi.fn(), unref: vi.fn() },
+      ),
+    )
+    mocked.request.mockImplementation((url: URL, options: Https.RequestOptions, callback: () => void) => {
+      if (!(options.agent instanceof https.Agent)) throw new Error('Expected a dedicated service agent')
+      const req = https.request(url, options, callback)
+      req.once('finish', () => req.socket?.push('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}'))
+      return req
+    })
+    try {
+      const service = serviceTransport(origin, pin())
+      for (const path of ['/hello', '/rooms', '/rooms/id/invite']) {
+        const response = await service.fetch(new URL(path, origin), { method: 'POST', body: '{}' })
+        expect(response.status).toBe(200)
+      }
+      expect(connect).toHaveBeenCalledTimes(1)
+    } finally {
+      for (const socket of connect.mock.results) socket.value?.destroy()
+      connect.mockRestore()
+    }
+  })
+
   it('keeps approved signalling connections scoped to a single service and pin', async () => {
     const client = serviceTransport(origin, pin())
     await client.fetch(new URL('/hello', origin), { method: 'POST', body: '{}' })
@@ -174,6 +211,19 @@ describe('serviceTransport', () => {
     reply.headers['content-length'] = '65537'
     answer(reply)
     await expect(serviceTransport(origin, pin()).fetch(new URL('/rooms', origin))).rejects.toThrow('响应过大')
+  })
+
+  it('reports an interrupted room response without waiting for timeout or repeating the write', async () => {
+    const reply = new PendingReply()
+    reply.headers = { 'content-type': 'application/json' }
+    answer(reply)
+    const result = serviceTransport(origin, pin()).fetch(new URL('/rooms', origin), { method: 'POST', body: '{}' })
+    const rejection = expect(result).rejects.toMatchObject({ code: 'unavailable', message: '协作服务连接中断' })
+    await once(reply, 'resume')
+    reply.push('{"room":')
+    reply.destroy()
+    await rejection
+    expect(mocked.request).toHaveBeenCalledTimes(1)
   })
 
   it('attaches its error listener before tearing down a pre-aborted request', async () => {
