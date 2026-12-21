@@ -78,40 +78,92 @@ beforeEach(async () => {
   answer()
 })
 
-afterEach(() => vi.clearAllMocks())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.clearAllMocks()
+})
+
+// Run Node's real connection pool against in-memory HTTP replies without opening a socket.
+async function connections(immediate = false) {
+  const https = await vi.importActual<typeof Https>('node:https')
+  const sockets: Duplex[] = []
+  const writes: Duplex[] = []
+  vi.spyOn(https.Agent.prototype, 'createConnection').mockImplementation(() => {
+    const socket = Object.assign(
+      new Duplex({
+        read() {},
+        write(_chunk, _encoding, done) {
+          writes.push(this)
+          done()
+        },
+      }),
+      { setKeepAlive: vi.fn(), setTimeout: vi.fn(), ref: vi.fn(), unref: vi.fn() },
+    )
+    sockets.push(socket)
+    if (immediate) queueMicrotask(() => socket.emit('secureConnect'))
+    return socket
+  })
+  mocked.request.mockImplementation((url: URL, options: Https.RequestOptions, callback: () => void) => {
+    if (!(options.agent instanceof https.Agent)) throw new Error('Expected a dedicated service agent')
+    const req = https.request(url, options, callback)
+    req.once('finish', () => req.socket?.push('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}'))
+    return req
+  })
+  return { sockets, writes }
+}
 
 describe('serviceTransport', () => {
   it('uses a single connection for the signed handshake, room creation and invitation', async () => {
-    const https = await vi.importActual<typeof Https>('node:https')
-    // Run Node's real connection pool against in-memory HTTP replies without opening a socket.
-    const connect = vi.spyOn(https.Agent.prototype, 'createConnection').mockImplementation(() =>
-      Object.assign(
-        new Duplex({
-          read() {},
-          write(_chunk, _encoding, done) {
-            done()
-          },
-        }),
-        { setKeepAlive: vi.fn(), setTimeout: vi.fn(), ref: vi.fn(), unref: vi.fn() },
-      ),
-    )
-    mocked.request.mockImplementation((url: URL, options: Https.RequestOptions, callback: () => void) => {
-      if (!(options.agent instanceof https.Agent)) throw new Error('Expected a dedicated service agent')
-      const req = https.request(url, options, callback)
-      req.once('finish', () => req.socket?.push('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}'))
-      return req
-    })
-    try {
-      const service = serviceTransport(origin, pin())
-      for (const path of ['/hello', '/rooms', '/rooms/id/invite']) {
-        const response = await service.fetch(new URL(path, origin), { method: 'POST', body: '{}' })
-        expect(response.status).toBe(200)
-      }
-      expect(connect).toHaveBeenCalledTimes(1)
-    } finally {
-      for (const socket of connect.mock.results) socket.value?.destroy()
-      connect.mockRestore()
+    const { sockets } = await connections(true)
+    const service = serviceTransport(origin, pin())
+    for (const path of ['/hello', '/rooms', '/rooms/id/invite']) {
+      const response = await service.fetch(new URL(path, origin), { method: 'POST', body: '{}' })
+      expect(response.status).toBe(200)
     }
+    expect(sockets).toHaveLength(1)
+    sockets[0]!.destroy()
+  })
+
+  it.each(['stalls', 'resets'])('sends a single room request when the initial TLS handshake %s', async (reason) => {
+    vi.useFakeTimers()
+    const { sockets, writes } = await connections()
+    const result = serviceTransport(origin, pin()).fetch(new URL('/rooms', origin), { method: 'POST', body: '{}' })
+    if (reason === 'resets') {
+      await vi.advanceTimersByTimeAsync(500)
+      sockets[0]!.destroy(Object.assign(new Error('reset before TLS'), { code: 'ECONNRESET' }))
+      await vi.advanceTimersByTimeAsync(1)
+    } else await vi.advanceTimersByTimeAsync(6000)
+    expect(sockets).toHaveLength(2)
+    expect(writes).toHaveLength(0)
+    sockets[1]!.emit('secureConnect')
+    await expect(result).resolves.toMatchObject({ status: 200 })
+    expect(mocked.request).toHaveBeenCalledTimes(1)
+    expect(writes.length).toBeGreaterThan(0)
+    expect(writes.every((socket) => socket === sockets[1])).toBe(true)
+    expect(sockets[0]!.destroyed).toBe(true)
+    sockets[1]!.destroy()
+  })
+
+  it.each(['abort', 'timeout', 'certificate'] as const)('closes both handshakes on %s without sending a room request', async (reason) => {
+    vi.useFakeTimers()
+    const { sockets, writes } = await connections()
+    const controller = new AbortController()
+    const attempted = serviceTransport(origin, pin()).fetch(new URL('/rooms', origin), {
+      method: 'POST',
+      body: '{}',
+      signal: controller.signal,
+    })
+    const error = reason === 'abort' ? 'Stopped' : reason === 'timeout' ? '连接协作服务超时' : '协作服务证书无效'
+    const rejection = expect(attempted).rejects.toThrow(error)
+    await vi.advanceTimersByTimeAsync(6000)
+    if (reason === 'abort') controller.abort(new Error('Stopped'))
+    else if (reason === 'timeout') await vi.advanceTimersByTimeAsync(39000)
+    else sockets[0]!.destroy(Object.assign(new Error('certificate mismatch'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }))
+    await rejection
+    expect(sockets).toHaveLength(2)
+    expect(sockets.every((socket) => socket.destroyed)).toBe(true)
+    expect(writes).toHaveLength(0)
   })
 
   it('keeps approved signalling connections scoped to a single service and pin', async () => {

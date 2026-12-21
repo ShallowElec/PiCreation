@@ -3,7 +3,7 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { Agent, request, type RequestOptions } from 'node:https'
 import { isIP } from 'node:net'
-import { Readable } from 'node:stream'
+import { type Duplex, Readable } from 'node:stream'
 import { checkServerIdentity } from 'node:tls'
 import { NO_PROXY } from '../download'
 import { isPublicAddress } from '../net/address'
@@ -12,6 +12,60 @@ import { KernelError } from '../shared/rpc'
 const JSON_LIMIT = 65_536
 // A fresh TLS handshake on a high-latency link can take nearly 30s. A write must not be replayed on timeout.
 const REQUEST_TIMEOUT = 45_000
+// Some routes reset TLS after 5s or leave TCP open without ever completing the handshake.
+const SECOND_HANDSHAKE = 5_500
+const connectionSignal = Symbol('connectionSignal')
+type ConnectionOptions = RequestOptions & { [connectionSignal]?: AbortSignal }
+
+/** A pinned, direct connection can try one more handshake before handing the single request to Node. */
+class DirectAgent extends Agent {
+  override createConnection(options: ConnectionOptions, ready?: (err: Error | null, socket: Duplex) => void) {
+    const signal = options[connectionSignal]
+    const first = super.createConnection(options)
+    if (!first || !ready || !signal) return first
+    const pending = new Set<Duplex>()
+    let startedSecond = false
+    let settled = false
+    const finish = (error: Error | null, socket: Duplex) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+      for (const candidate of pending) if (error || candidate !== socket) candidate.destroy()
+      pending.clear()
+      ready(error, socket)
+    }
+    const abort = () => finish(signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError'), first)
+    const watch = (socket: Duplex) => {
+      pending.add(socket)
+      const failed = (error: NodeJS.ErrnoException) => {
+        if (settled) return
+        pending.delete(socket)
+        socket.destroy()
+        // Certificate and identity failures must never be hidden by the other candidate.
+        if (error.code !== 'ECONNRESET' && error.code !== 'ETIMEDOUT') return finish(error, socket)
+        if (!startedSecond) startSecond()
+        if (!pending.size) finish(error, socket)
+      }
+      socket.once('error', failed)
+      socket.once('secureConnect', () => {
+        socket.off('error', failed)
+        finish(null, socket)
+      })
+    }
+    const startSecond = () => {
+      if (settled || startedSecond) return
+      startedSecond = true
+      const second = super.createConnection(options)
+      if (second) watch(second)
+    }
+    const timer = setTimeout(startSecond, SECOND_HANDSHAKE).unref()
+    watch(first)
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    return undefined
+  }
+}
 
 type Address = { address: string; family: 4 | 6 }
 
@@ -130,9 +184,10 @@ export function serviceTransport(origin: string, expectedPin?: string, proxy = '
     }
   }
   // Node retires sockets with per-request identity checks. Each pool owns exactly one origin, pin and proxy.
+  const Pool = proxy ? Agent : DirectAgent
   const agent =
     expectedPin || proxy
-      ? new Agent({
+      ? new Pool({
           ...(proxy ? { proxyEnv: { HTTPS_PROXY: proxy, NO_PROXY } } : {}),
           checkServerIdentity: checkIdentity,
           maxCachedSessions: 0,
@@ -172,7 +227,8 @@ export function serviceTransport(origin: string, expectedPin?: string, proxy = '
             signal.reason instanceof Error ? requestError(signal.reason) : new DOMException('The operation was aborted.', 'AbortError'),
           ),
         )
-      const options: RequestOptions = {
+      const options: ConnectionOptions = {
+        [connectionSignal]: signal,
         method,
         headers: Object.fromEntries(headers),
         agent,
