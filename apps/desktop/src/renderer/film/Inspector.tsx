@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { EditAction } from '@picreation/kernel/shared/editCut'
 import type { Take } from '@picreation/kernel/shared/film'
 import type { Caption, Cut, FilmClip, SoundClip, Track } from '@picreation/kernel/shared/timeline'
-import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, sourceEnd, splitCaption, tracksLocked } from './inspector'
+import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, sourceEnd, splitCaption, tracksLocked } from './clipProperties'
 import './inspector.css'
 
 export interface InspectorProps {

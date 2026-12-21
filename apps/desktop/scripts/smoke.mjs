@@ -139,10 +139,12 @@ try {
     // Electron follows these to a Wayland compositor instead of the X server.
     for (const name of ['XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'ELECTRON_OZONE_PLATFORM_HINT']) delete env[name]
   }
-  await step('open the packaged app’s canvas', async () => {
+  await step('open the current project from the packaged app’s home page', async () => {
     const app = await electron.launch({ executablePath: executable, env, timeout: START_TIMEOUT })
     try {
       const window = await app.firstWindow()
+      const home = window.getByRole('main', { name: '项目', exact: true })
+      await home.locator('button[aria-current="true"]').click({ timeout: START_TIMEOUT })
       await window.locator('.canvas').waitFor({ timeout: START_TIMEOUT })
     } finally {
       await app.close()
