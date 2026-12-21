@@ -48,6 +48,15 @@ afterEach(async () => {
 })
 
 describe('the independent collaboration service', () => {
+  it('delimits a signed reply by its UTF-8 byte count without a trailing transfer chunk', async () => {
+    await opened()
+    const response = await fetch(`http://127.0.0.1:${server.address.port}/hello`, { method: 'POST', ...json({ nonce: '测试' }) })
+    expect(response.status).toBe(200)
+    const bytes = await response.bytes()
+    expect(response.headers.get('content-length')).toBe(String(bytes.length))
+    expect(response.headers.has('transfer-encoding')).toBe(false)
+  })
+
   it('signs its identity and keeps private material out of its public state', async () => {
     await opened()
     const hello = await call('/hello', { method: 'POST', ...json({ nonce: 'challenge' }) })

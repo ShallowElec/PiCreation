@@ -10,7 +10,6 @@
     Referrer-Policy "no-referrer"
   }
   reverse_proxy signal:8787 {
-    flush_interval -1
     header_up -X-Forwarded-For
     header_up -X-Forwarded-Host
     header_up -X-Forwarded-Proto

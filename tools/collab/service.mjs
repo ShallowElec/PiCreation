@@ -189,8 +189,13 @@ function body(request) {
 }
 
 function reply(response, status, value) {
-  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-  response.end(json(value))
+  const body = Buffer.from(json(value))
+  response.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': body.length,
+  })
+  response.end(body)
 }
 
 function authorization(request) {
