@@ -22,7 +22,7 @@ const channels = {
   signOut: 'server:sign-out',
   createServerToken: 'server:create-token',
 } as const satisfies Partial<typeof shellChannels>
-const version = 3 satisfies typeof SHELL_VERSION
+const version = 4 satisfies typeof SHELL_VERSION
 
 const shell: ServerShell = {
   version,

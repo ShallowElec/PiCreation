@@ -349,6 +349,10 @@ The first run (`firstRun.ts`, `routes/firstRun.ts`, the `firstRun`, `starterSize
 | `apps/extension`             | No Electron, no Node; of the kernel only `@picreation/kernel/shared/*`, the rest over HTTP                                                                                                         |
 | `apps/desktop/src/renderer`  | No Electron, no Node; of the kernel only `@picreation/kernel/shared/*`, the rest over HTTP; no main or preload code                                                                                |
 
+## Device canvas background
+
+In the local Electron window, a canvas background's per-account settings and optional image live under `userData`, reached only through local-shell IPC and written as whole files, so a fallback kernel port does not create a new browser-storage identity. Browser and server pages retain their origin-scoped IndexedDB record, which a local window migrates once when it first finds no native record.
+
 ## Toolchain
 
 Node and pnpm versions are pinned in `.nvmrc` and `package.json`. TypeScript stays on 6.0 because typescript-eslint does not support 7 yet. ESLint finds bugs and enforces the boundaries above, Prettier formats, Vitest runs tests next to their source, knip reports unused code and dependencies, jscpd reports duplicated code. Vite builds the kernel into `packages/kernel/dist` and electron-vite builds the shell and the page; `pnpm build` runs both. Playwright drives the built app in E2E tests, and the kernel on its own with Chrome in `browser.e2e.ts`; on Linux each test worker starts its own Xvfb for the app (`apps/desktop/e2e/app.ts`), so no window opens on the desktop and workers share no pointer or clipboard.

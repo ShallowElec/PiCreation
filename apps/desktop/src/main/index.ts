@@ -47,6 +47,7 @@ import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
 import { Servers } from './servers'
 import { Updates, type RollbackKernel } from './updates'
+import { DeviceBackgrounds } from './deviceBackground'
 import icon from '../../build/icon.png?asset'
 
 // Tests (and anyone who wants a separate setup) move everything the app writes under one folder.
@@ -66,6 +67,7 @@ const token = randomBytes(32).toString('base64url')
 let servers: Servers
 /** This launch's mark, until its window painted; none when the app only runs the MCP proxy. */
 let launch: StartMark | undefined
+const deviceBackgrounds = new DeviceBackgrounds(join(app.getPath('userData'), 'canvas-backgrounds'))
 
 /** The kernel's log, which a user can send along with a problem; every message that the app failed names it. */
 const logFolder = () => join(app.getPath('userData'), 'logs')
@@ -432,6 +434,8 @@ function handleShellRequests(): void {
     clearSiteSession: (_event, site: unknown) => sites.clear(site),
     localPort: () => local,
     setLocalPort: async (_event, wanted: unknown) => (local = { ...local, port: await saveLocalPort(localPortFile(), wanted) }),
+    deviceBackground: (_event, account: unknown) => deviceBackgrounds.load(account),
+    saveDeviceBackground: (_event, account: unknown, background: unknown) => deviceBackgrounds.save(account, background),
     remote: () => access.remote(),
     setRemote: (_event, change: Parameters<typeof access.setRemote>[0]) => access.setRemote(change),
     lanShare: () => access.lanShare(),

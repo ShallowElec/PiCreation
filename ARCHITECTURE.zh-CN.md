@@ -350,6 +350,10 @@ manifest 不声明权限：旧 manifest 里的 `capabilities` 字段会被忽略
 | `apps/extension`             | 不依赖 Electron 和 Node；内核只能用 `@picreation/kernel/shared/*`，其余走 HTTP                                                                                                                   |
 | `apps/desktop/src/renderer`  | 不依赖 Electron 和 Node；内核只能用 `@picreation/kernel/shared/*`，其余走 HTTP；不 import 主进程或 preload 的代码                                                                                |
 
+## 设备画布背景
+
+本机 Electron 窗口把画布背景按账户分开的设置和可选图片放在 `userData` 下，只经本机 shell IPC 访问并整文件写入，所以内核回退到别的端口不会换一个浏览器存储身份。浏览器和服务器页面仍用按 origin 分开的 IndexedDB，本机窗口第一次找不到原生记录时会迁移那里已有的记录。
+
 ## 工具链
 
 Node 和 pnpm 的版本固定在 `.nvmrc` 和 `package.json` 里。TypeScript 停在 6.0，因为 typescript-eslint 还不支持 7。ESLint 查 bug 并守住上面的边界，Prettier 管格式，Vitest 跑紧挨源文件的测试，knip 报告没用到的代码和依赖，jscpd 报告重复代码。Vite 把内核构建到 `packages/kernel/dist`，electron-vite 构建外壳和页面；`pnpm build` 两者都跑。Playwright 在端到端测试里驱动构建好的应用，并在 `browser.e2e.ts` 里用 Chrome 驱动单独运行的内核；在 Linux 上每个测试 worker 给应用起一个自己的 Xvfb（`apps/desktop/e2e/app.ts`），所以不会在桌面上开窗口，worker 之间也不共用指针和剪贴板。

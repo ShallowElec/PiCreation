@@ -59,7 +59,10 @@ export type AgentInstallResult =
   { state: 'installed' } | { state: 'cancelled' } | { state: 'conflict'; kind: 'mcp' | 'skill' | 'config'; name?: string }
 
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
-export const SHELL_VERSION = 3
+export const SHELL_VERSION = 4
+
+/** The largest raster file a device-only canvas background may keep. */
+export const DEVICE_BACKGROUND_IMAGE_LIMIT = 10 * 1024 * 1024
 
 /** The shell version that added `ServerShell.createToken`: a server's page may be newer than the desktop app it opens in. */
 export const SERVER_TOKENS_VERSION = 2
@@ -247,6 +250,10 @@ export interface Shell {
   localPort(): Promise<LocalPort>
   /** Sets the loopback port the kernel listens on from the next launch; refused outside 1024 to 65535. */
   setLocalPort(port: number): Promise<LocalPort>
+  /** The current device's per-account canvas background, kept outside the local kernel's origin-scoped browser storage. */
+  deviceBackground(account: string): Promise<DeviceBackground | null>
+  /** Replaces this device's per-account canvas background; an omitted image keeps its remembered file. */
+  saveDeviceBackground(account: string, background: DeviceBackground): Promise<void>
   /**
    * Who may reach the kernel and which installed plugins run, through its admin channel, which no page can call. Each
    * call that lets more in first asks the user in a native dialog, which no script can answer; cancelled, it changes
@@ -272,6 +279,15 @@ export interface Shell {
   servers: Servers
 }
 
+/** Settings and an optional image for one device's canvas, which never enter a project or server preference. */
+export interface DeviceBackground {
+  kind: 'solid' | 'image' | 'sky'
+  color: string
+  brightness: number
+  /** Undefined preserves the native image; null removes it. */
+  image?: { type: string; bytes: Uint8Array } | null
+}
+
 export const shellChannels = {
   pickPath: 'shell:pick',
   pickPaths: 'shell:pick-many',
@@ -290,6 +306,8 @@ export const shellChannels = {
   clearSiteSession: 'site:clear',
   localPort: 'kernel:local-port',
   setLocalPort: 'kernel:set-local-port',
+  deviceBackground: 'device-background:get',
+  saveDeviceBackground: 'device-background:save',
   remote: 'security:remote',
   setRemote: 'security:set-remote',
   lanShare: 'security:lan-share',

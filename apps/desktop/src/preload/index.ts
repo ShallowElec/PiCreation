@@ -27,6 +27,8 @@ const shell: Shell = {
   clearSiteSession: (site) => ipcRenderer.invoke(shellChannels.clearSiteSession, site),
   localPort: () => ipcRenderer.invoke(shellChannels.localPort),
   setLocalPort: (port) => ipcRenderer.invoke(shellChannels.setLocalPort, port),
+  deviceBackground: (account) => ipcRenderer.invoke(shellChannels.deviceBackground, account),
+  saveDeviceBackground: (account, background) => ipcRenderer.invoke(shellChannels.saveDeviceBackground, account, background),
   security: {
     remote: () => ipcRenderer.invoke(shellChannels.remote),
     setRemote: (change) => ipcRenderer.invoke(shellChannels.setRemote, change),

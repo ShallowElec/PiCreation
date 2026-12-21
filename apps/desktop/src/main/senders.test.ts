@@ -32,6 +32,8 @@ const DESKTOP_ONLY = [
   'rollback',
   'openSite',
   'setLocalPort',
+  'deviceBackground',
+  'saveDeviceBackground',
   'reveal',
   'servers',
   'serverStatus',

@@ -31,6 +31,8 @@ const AUDIENCE: Record<Channel, Page | 'both'> = {
   clearSiteSession: 'local',
   localPort: 'local',
   setLocalPort: 'local',
+  deviceBackground: 'local',
+  saveDeviceBackground: 'local',
   remote: 'local',
   setRemote: 'local',
   lanShare: 'local',

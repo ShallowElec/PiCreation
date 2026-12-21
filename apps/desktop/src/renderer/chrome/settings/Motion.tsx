@@ -1,6 +1,7 @@
 import type { Preferences } from '@picreation/kernel/shared/api'
 import { useEffect, useState } from 'react'
 import { backgroundKey, isBackgroundImage, saveBackground, type CanvasBackground } from '../../background'
+import { DEVICE_BACKGROUND_IMAGE_LIMIT } from '../../../shared/shell'
 import { Choice } from '../../canvas/controls'
 import { chooseFile } from '../../actions/files'
 import { useStore, type Store } from '../../store'
@@ -26,6 +27,10 @@ async function chooseBackgroundImage(store: Store): Promise<void> {
   const account = backgroundKey(store.state.principal)
   const file = await chooseFile('.png,.jpg,.jpeg,.webp')
   if (!file) return
+  if (file.size > DEVICE_BACKGROUND_IMAGE_LIMIT) {
+    toast('背景图片不能超过 10 MB')
+    return
+  }
   if (!isBackgroundImage(file)) {
     toast('背景图片请使用 PNG、JPEG 或 WebP')
     return

@@ -1,4 +1,6 @@
 import type { PrincipalInfo } from '@picreation/kernel/shared/auth'
+import { DEVICE_BACKGROUND_IMAGE_LIMIT, type DeviceBackground } from '../shared/shell'
+import { shell } from './shell'
 import type { Store } from './store'
 import { toast } from './toast'
 
@@ -37,7 +39,7 @@ export const backgroundKey = (principal: Pick<PrincipalInfo, 'account' | 'id'>):
 const accountOf = (store: Store): string => backgroundKey(store.state.principal)
 const hex = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
 export const isBackgroundImage = (value: unknown): value is Blob =>
-  typeof Blob !== 'undefined' && value instanceof Blob && RASTER.has(value.type)
+  typeof Blob !== 'undefined' && value instanceof Blob && RASTER.has(value.type) && value.size <= DEVICE_BACKGROUND_IMAGE_LIMIT
 
 function patchBackground(current: CanvasBackground, patch: Partial<CanvasBackground>): CanvasBackground | null {
   const next = { ...current }
@@ -131,12 +133,44 @@ function stored(value: StoredBackground): CanvasBackground | null {
   return background?.kind === 'image' && background.image === null ? null : background
 }
 
+async function deviceRecord(background: CanvasBackground, imageChanged: boolean): Promise<DeviceBackground> {
+  const record = { kind: background.kind, color: background.color, brightness: background.brightness } as const
+  if (!imageChanged) return record
+  if (background.image === null) return { ...record, image: null }
+  return { ...record, image: { type: background.image.type, bytes: new Uint8Array(await background.image.arrayBuffer()) } }
+}
+
+function fromDevice(value: DeviceBackground): CanvasBackground | null {
+  const bytes = value.image ? new Uint8Array(value.image.bytes.byteLength) : null
+  if (bytes && value.image) bytes.set(value.image.bytes)
+  const image =
+    bytes && value.image && isBackgroundImage(new Blob([bytes], { type: value.image.type }))
+      ? new Blob([bytes], { type: value.image.type })
+      : null
+  const background = patchBackground(DEFAULT_BACKGROUND, { ...value, image })
+  return background?.kind === 'image' && background.image === null ? null : background
+}
+
+/** A newer page can still run in an older desktop shell during a development reload. */
+const currentShell = () =>
+  shell && typeof shell.deviceBackground === 'function' && typeof shell.saveDeviceBackground === 'function' ? shell : undefined
+
 /** Restores this browser's background for the signed-in person without delaying the app's first paint. */
 export async function restoreBackground(store: Store): Promise<void> {
   const state = ledger(store)
   const revision = state.revision
   const key = accountOf(store)
   const legacySky = store.state.preferences.sky
+  const desktop = currentShell()
+  if (desktop) {
+    const saved = await desktop.deviceBackground(key)
+    if (state.revision !== revision || accountOf(store) !== key) return
+    if (saved !== null) {
+      const background = fromDevice(saved)
+      if (background) store.set({ background })
+      return
+    }
+  }
   const value = await read(key)
   if (value.background === undefined) {
     if (legacySky && state.revision === revision && accountOf(store) === key)
@@ -144,7 +178,16 @@ export async function restoreBackground(store: Store): Promise<void> {
     return
   }
   const background = stored(value)
-  if (background && state.revision === revision && accountOf(store) === key) store.set({ background })
+  if (background && state.revision === revision && accountOf(store) === key) {
+    if (desktop) {
+      const record = await deviceRecord(background, true)
+      if (state.revision !== revision || accountOf(store) !== key) return
+      const written = state.writes.then(() => desktop.saveDeviceBackground(key, record))
+      state.writes = written.catch(() => undefined)
+      await written
+    }
+    if (state.revision === revision && accountOf(store) === key) store.set({ background })
+  }
 }
 
 /** Changes only this device's background. Server preferences and project files never receive it. */
@@ -163,10 +206,15 @@ export function saveBackground(store: Store, patch: Partial<CanvasBackground>): 
     return
   const state = ledger(store)
   const key = accountOf(store)
+  const desktop = currentShell()
   state.revision++
   store.set({ background: next })
   state.writes = state.writes
-    .then(() => write(key, next, patch.image !== undefined))
+    .then(() =>
+      desktop
+        ? deviceRecord(next, patch.image !== undefined).then((record) => desktop.saveDeviceBackground(key, record))
+        : write(key, next, patch.image !== undefined),
+    )
     .catch((error: unknown) => {
       toast('无法保存此设备的背景', 8000, undefined, error instanceof Error ? error.message : String(error))
     })
