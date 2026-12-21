@@ -606,21 +606,16 @@
   white-space: nowrap;
 }
 
-.home-card-menu-wrap {
-  position: relative;
+.flyout.home-card-menu {
+  position: fixed;
+  z-index: 80;
+  box-sizing: border-box;
 }
 
 .home-card-missing-actions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-}
-
-.home-card-menu-wrap > .flyout {
-  right: 0;
-  left: auto;
-  top: calc(100% + 6px);
-  bottom: auto;
 }
 
 .home-card-row2 {

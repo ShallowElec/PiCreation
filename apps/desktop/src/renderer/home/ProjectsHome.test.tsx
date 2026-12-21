@@ -16,7 +16,10 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+vi.mock('../popover', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}))
 
 afterEach(() => vi.restoreAllMocks())
 

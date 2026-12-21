@@ -12,7 +12,6 @@ import { howManyIn, Shared, VIEW_ONLY } from '../canvas/library/ProjectBar'
 import { BillingPills } from '../chrome/BillingPill'
 import { CollaborationButton } from '../collaboration/Collaboration'
 import { openSharing } from '../chrome/ExportCard'
-import { Flyout } from '../chrome/Flyout'
 import { Reveal } from '../chrome/Reveal'
 import { ServerStatus } from '../chrome/ServerStatus'
 import { bytes } from '../chrome/settings/primitives'
@@ -20,6 +19,7 @@ import { SERVER_ROLE } from '../chrome/TopClusters'
 import { Item, RenameField } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { openPlace } from '../places/places'
+import { place, Popover } from '../popover'
 import { backToLocal, pickPath, servers } from '../shell'
 import { holds, useStore, type Store } from '../store'
 import { SearchField } from '../ui/inputs'
@@ -127,6 +127,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const [renaming, setRenaming] = useState<string | null>(null)
   const [menuDir, setMenuDir] = useState<string | null>(null)
+  const menuAnchor = useRef<HTMLElement | null>(null)
   const [busy, setBusy] = useState(false)
   const [draggingFile, setDraggingFile] = useState(false)
   const [unused, setUnused] = useState<{ count: number; bytes: number } | null>(null)
@@ -289,6 +290,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   const openCardMenu = (e: MouseEvent<HTMLButtonElement>, p: ProjectSummary) => {
     e.stopPropagation()
     const next = menuDir === p.dir ? null : p.dir
+    menuAnchor.current = next ? e.currentTarget.parentElement : null
     setMenuDir(next)
     if (next && p.open && mayEdit) countUnused()
   }
@@ -607,7 +609,14 @@ export function ProjectsHome({ store }: { store: Store }) {
                                 <icon.More />
                               </button>
                               {isMenuOpen && (
-                                <Flyout close={closeMenu}>
+                                <Popover
+                                  anchor={menuAnchor}
+                                  close={closeMenu}
+                                  className="flyout home-card-menu"
+                                  where={({ right, top, bottom }, size, screen) =>
+                                    place({ top, bottom, right, left: right - size.width }, size, screen, 'below', 'start', 6)
+                                  }
+                                >
                                   <Item
                                     onClick={() => {
                                       closeMenu()
@@ -667,8 +676,8 @@ export function ProjectsHome({ store }: { store: Store }) {
                                       </Unavailable>
                                     ) : (
                                       <Item
-                                        onClick={(e) => {
-                                          openSharing(e.currentTarget.closest('.home-card-menu-wrap'))
+                                        onClick={() => {
+                                          openSharing(menuAnchor.current)
                                           closeMenu()
                                         }}
                                       >
@@ -728,7 +737,7 @@ export function ProjectsHome({ store }: { store: Store }) {
                                       删除
                                     </Item>
                                   )}
-                                </Flyout>
+                                </Popover>
                               )}
                             </div>
                           )}
