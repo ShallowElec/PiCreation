@@ -132,6 +132,7 @@ it('pins an explicitly chosen real canvas asset without changing the cut', async
   expect(next.episodes[0]!.takes[0]).toMatchObject({ shotId: 's1', source: { asset: asset('a') }, references: [{ revisionId: 'old' }] })
   expect(next.episodes[0]!.shots[0]!.selected).toBe(next.episodes[0]!.takes[0]!.id)
   expect(next.episodes[0]!.cuts).toEqual(film.episodes[0]!.cuts)
+  await vi.waitFor(() => expect(page.text()).toContain('已锁定'))
 })
 
 it('requires confirmation before retrying only failed shot nodes', async () => {
@@ -154,6 +155,75 @@ it('keeps batch generation in review until an explicitly checked shot is confirm
   expect(actions.run).not.toHaveBeenCalled()
   await page.click('确认')
   expect(actions.run).toHaveBeenCalledWith(store, ['node-1'])
+})
+
+it('keeps a batch retry in this story and skips unrelated cards and failed editing steps', async () => {
+  const unrelated = { ...node, id: 'other', params: { ...node.params, shotId: 'other-shot' } }
+  const step = { ...node, id: 'step' }
+  const failedStore = {
+    state: {
+      ...rawStore.state,
+      doc: { nodes: { 'node-1': node, other: unrelated, step }, edges: {} },
+      runs: new Map(['node-1', 'other', 'step'].map((id) => [id, { state: 'failed', kind: id === 'step' ? 'steps' : 'generate' }])),
+    },
+  } as never
+  const { page } = render({ store: failedStore, shotId: undefined })
+  await page.click('重试失败')
+  await page.click('确认')
+  expect(actions.run).toHaveBeenCalledWith(failedStore, ['node-1'])
+})
+
+it('totals the selected jobs by currency without counting a machine or an unpriced platform as free cloud generation', async () => {
+  const models = ['local', 'remote', 'a', 'b', 'c', 'unknown']
+  const batch = {
+    state: {
+      ...rawStore.state,
+      backend: {
+        runsOn: {},
+        backends: models.map((id) => ({
+          id,
+          ready: true,
+          cloud: id !== 'local' && id !== 'remote',
+          ...(id === 'remote' ? { machine: 'studio' } : {}),
+        })),
+        models: models.map((id) => ({
+          id,
+          backend: id,
+          prices: ['a', 'b', 'c'].includes(id) ? [{ tier: '', per: 'run', amount: 0.25, currency: id === 'c' ? 'credits' : 'USD' }] : [],
+        })),
+      },
+      doc: {
+        nodes: Object.fromEntries(
+          models.map((id) => [
+            id,
+            { ...node, id, params: { ...node.params, shotId: id, recipe: { ...recipe, model: id, count: 2 }, results: [] } },
+          ]),
+        ),
+        edges: {},
+      },
+    },
+  } as never
+  const { page } = render({
+    store: batch,
+    story: { ...story, shots: models.map((id) => ({ ...story.shots[0]!, id, number: id })) },
+    shotId: undefined,
+  })
+  for (const id of models) await page.type('选择 ' + id, '')
+  await page.click('生成')
+  expect(page.text()).toContain('本机 1 · 远程 1 · 云端 4')
+  expect(page.text()).toContain('US$1.00 + 0.5 credits')
+  expect(page.text()).toContain('费用未知 1')
+  expect(actions.run).not.toHaveBeenCalled()
+})
+
+it('selects only out-of-date recipes for regeneration and retains successful siblings', async () => {
+  const stale = { ...node, id: 'old', params: { ...node.params, recipe: { ...recipe, prompt: '晴天' } } }
+  const local = { state: { ...rawStore.state, doc: { nodes: { 'node-1': node, old: stale }, edges: {} } } } as never
+  const { page } = render({ store: local, shotId: undefined, film: { ...film, entities: [] } })
+  await page.click('选择过期')
+  await page.click('生成')
+  await page.click('确认')
+  expect(actions.run).toHaveBeenCalledWith(local, ['old'])
 })
 
 it('uses a native playable video when a generated video has no poster', () => {
@@ -196,4 +266,35 @@ it('checks pictured character place and prop separately without treating a voice
   const { page } = render({ film: settings, story: referencedStory })
   expect(page.text()).toContain('缺图：林遥、防波堤、录音机')
   expect(page.text()).not.toContain('父亲')
+})
+
+it('shows two adjacent shots side by side only after an explicit continuity check', async () => {
+  const nextNode = {
+    ...node,
+    id: 'node-2',
+    params: {
+      ...node.params,
+      name: '镜头 2',
+      shotId: 's2',
+      results: [{ ...node.params.results[0]!, asset: asset('d') }],
+    },
+  }
+  const continuityStore = {
+    state: { ...rawStore.state, doc: { ...rawStore.state.doc, nodes: { 'node-1': node, 'node-2': nextNode } } },
+  } as never
+  const continuityStory: StoryDraft = {
+    ...story,
+    shots: [
+      { ...story.shots[0]!, people: '林遥', action: '林遥向左走，看向左侧灯塔。' },
+      { ...story.shots[0]!, id: 's2', number: '2', people: '林遥', action: '林遥向右走，望向右边渡轮。' },
+    ],
+  }
+  const { page } = render({ store: continuityStore, story: continuityStory, shotId: undefined })
+  expect(page.text()).not.toContain('仅供核对')
+  await page.click('检查连续性')
+  expect(page.text()).toContain('仅供核对')
+  expect(page.text()).toContain('方向：左 → 右')
+  expect(page.text()).toContain('视线：左 → 右')
+  expect(page.text()).toContain('林遥向左走，看向左侧灯塔。')
+  expect(page.text()).toContain('林遥向右走，望向右边渡轮。')
 })

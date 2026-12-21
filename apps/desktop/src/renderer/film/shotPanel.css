@@ -75,6 +75,15 @@
 .shot-review header,
 .shot-review footer {
   justify-content: space-between;
+  flex-wrap: wrap;
+}
+.shot-review footer > span {
+  flex-basis: 100%;
+}
+.shot-review-row > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .shot-review-row {
   padding: 7px 0;
@@ -190,15 +199,51 @@
   height: 76px;
   margin-top: 4px;
 }
-.shot-neighbors {
-  display: flex;
-  gap: 6px;
+.shot-continuity-action {
   margin-top: 10px;
-  opacity: 0.65;
 }
-.shot-neighbors .shot-preview {
-  width: 46px;
-  height: 29px;
+.shot-continuity {
+  display: grid;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid #2f2b27;
+  border-radius: 6px;
+  background: #14110f;
+}
+.shot-continuity > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.shot-continuity-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.shot-continuity-pair > div {
+  min-width: 0;
+}
+.shot-continuity-pair .shot-preview {
+  width: 100%;
+  height: 62px;
+  margin-top: 3px;
+}
+.shot-continuity-pair p {
+  display: -webkit-box;
+  margin: 4px 0 0;
+  overflow: hidden;
+  color: #c8c0b7;
+  font-size: 11px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.shot-continuity-items {
+  display: grid;
+  gap: 3px;
+  color: #d8b46f;
+  font-size: 11px;
 }
 .shot-empty {
   margin: 24px 14px;

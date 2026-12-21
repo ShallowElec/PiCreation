@@ -109,9 +109,10 @@ export function shotSettings(film: Film, shot: StoryShot): ShotSetting[] {
   })
 }
 
-export function failedShotNodes(store: Store, shotId?: string): string[] {
+export function failedShotNodes(store: Store, shotId: string): string[] {
   return Object.entries(store.state.doc.nodes).flatMap(([id, node]) => {
     const image = readImage(node)
-    return image && (!shotId || image.shotId === shotId) && store.state.runs.get(id)?.state === 'failed' ? [id] : []
+    const run = store.state.runs.get(id)
+    return image?.recipe && image.shotId === shotId && run?.state === 'failed' && run.kind === 'generate' ? [id] : []
   })
 }
