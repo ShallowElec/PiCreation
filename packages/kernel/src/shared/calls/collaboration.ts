@@ -94,6 +94,8 @@ export interface PeerRoom {
 
 export interface PeerUpdate {
   transfer?: { asset: string; done: number; total: number; state: 'loading' | 'ready' | 'failed'; error?: string }
+  /** Local files whose content hash matches a source in this project. */
+  availableMedia?: string[]
   state: PeerRoom
   signals: PeerSignal[]
   /** Already authorised frames. Deliver them in order over the authenticated RTCDataChannel. */

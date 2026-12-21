@@ -7,6 +7,7 @@ import type {
   PeerSettings,
   PeerUpdate,
 } from '@picreation/kernel/shared/calls/collaboration'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../bridge'
 import * as icon from '../icons'
@@ -20,7 +21,7 @@ import { PeerMedia } from './PeerMedia'
 type Connection = 'connecting' | 'direct' | 'relay' | 'paused'
 type ReviewKind = 'service' | 'invite'
 const genericError = '协作出错，请重试'
-const errorMessage = (_reason: unknown) => genericError
+const errorMessage = (reason: unknown) => (reason instanceof KernelError && reason.code !== 'internal' ? reason.message : genericError)
 const copyText = (text: string, label: string) =>
   void navigator.clipboard.writeText(text).then(
     () => toast(`已复制${label}`),
@@ -48,10 +49,11 @@ interface Collaboration {
   open(mode: 'join' | 'room'): void
   close(): void
   host(permission: PeerPermission): Promise<void>
-  approve(): Promise<void>
+  approve(id: string, request: string): Promise<void>
+  approving?: string
   draft(key: string, value: string): Promise<void>
   submit(overwrite: boolean, revision?: number): Promise<void>
-  flushDraft(): Promise<void>
+  flushDraft(): Promise<boolean>
   discard(): Promise<void>
   inspect(kind: ReviewKind, value: string): Promise<void>
   check(): Promise<void>
@@ -59,7 +61,7 @@ interface Collaboration {
   leave(): Promise<void>
   restart(): Promise<void>
   review: Review | null
-  clearReview(): void
+  busy: boolean
   settings: PeerSettings | null
   enable(enabled: boolean): Promise<void>
   members: HostedMember[]
@@ -82,7 +84,7 @@ const CollaborationContext = createContext<Collaboration>({
   approve: async () => undefined,
   draft: async () => undefined,
   submit: async () => undefined,
-  flushDraft: async () => undefined,
+  flushDraft: async () => true,
   discard: async () => undefined,
   inspect: async () => undefined,
   check: async () => undefined,
@@ -90,7 +92,7 @@ const CollaborationContext = createContext<Collaboration>({
   leave: async () => undefined,
   restart: async () => undefined,
   review: null,
-  clearReview: unavailable,
+  busy: false,
   settings: null,
   enable: async () => undefined,
   members: [],
@@ -112,6 +114,8 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   const [connection, setConnection] = useState<Connection | null>(null)
   const [members, setMembers] = useState<HostedMember[]>([])
   const [review, setReview] = useState<Review | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [approving, setApproving] = useState<string>()
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<'join' | 'room' | null>(null)
   const link = useRef<(() => void) | null>(null)
@@ -277,6 +281,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   const host = async (permission: PeerPermission) => {
     if (activeRoom.current?.owner) return addMember(permission)
     setError(null)
+    setBusy(true)
     try {
       const next = await api.peerHost(permission)
       setMembers([{ room: next, connection: 'connecting' }])
@@ -284,10 +289,13 @@ export function CollaborationProvider({ store, children }: { store: Store; child
       setOpen('room')
     } catch (reason) {
       setError(errorMessage(reason))
+    } finally {
+      setBusy(false)
     }
   }
   const inspect = async (kind: ReviewKind, value: string) => {
     setError(null)
+    setReview(null)
     try {
       const identity = await api.peerInspect(kind, value)
       setReview({ kind, identity })
@@ -295,14 +303,16 @@ export function CollaborationProvider({ store, children }: { store: Store; child
       setError(errorMessage(reason))
     }
   }
-  const approve = async () => {
-    const current = activeRoom.current
-    if (!current?.request) return
+  const approve = async (id: string, request: string) => {
+    if (approving) return
     setError(null)
+    setApproving(id)
     try {
-      await api.peerApprove(current.room, current.request)
+      await api.peerApprove(id, request)
     } catch (reason) {
       setError(errorMessage(reason))
+    } finally {
+      setApproving(undefined)
     }
   }
   const draft = async (key: string, value: string) => {
@@ -326,7 +336,9 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     }
   }
   const flushDraft = async () => {
-    await draftWritesRef.current
+    if (await draftWritesRef.current) return true
+    setError('草稿保存失败，请重试')
+    return false
   }
   const submit = async (overwrite: boolean, revision?: number) => {
     const current = activeRoom.current
@@ -354,8 +366,9 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     if (!current) return
     setError(null)
     try {
-      await flushDraft()
+      await draftWritesRef.current
       await api.peerDiscard(current.room)
+      draftWritesRef.current = Promise.resolve(true)
       draftRef.current = null
       setLocalDraft(null)
     } catch (reason) {
@@ -363,18 +376,22 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     }
   }
   const check = async () => {
-    if (!review) return
+    if (!review || busy) return
     setError(null)
+    setBusy(true)
     try {
       const checked = await api.peerCheck(review.identity.id)
-      setReview({ ...review, checked })
+      setReview((current) => (current?.identity.id === checked.id ? { ...current, checked } : current))
     } catch (reason) {
       setError(errorMessage(reason))
+    } finally {
+      setBusy(false)
     }
   }
   const accept = async () => {
-    if (!review?.checked) return
+    if (!review?.checked || busy) return
     setError(null)
+    setBusy(true)
     try {
       const next = await api.peerAccept(review.checked.id)
       setReview(null)
@@ -384,6 +401,8 @@ export function CollaborationProvider({ store, children }: { store: Store; child
       } else setSettings(await api.peerSettings())
     } catch (reason) {
       setError(errorMessage(reason))
+    } finally {
+      setBusy(false)
     }
   }
   const leave = async () => {
@@ -391,7 +410,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     if (!current) return
     setError(null)
     try {
-      await flushDraft()
+      if (!(await flushDraft())) return
       await api.peerLeave(current.room)
       stop()
       activeRoom.current = null
@@ -411,7 +430,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     if (!current) return
     setError(null)
     try {
-      await flushDraft()
+      if (!(await flushDraft())) return
       await api.peerLeave(current.room)
       stop()
       activeRoom.current = null
@@ -420,8 +439,10 @@ export function CollaborationProvider({ store, children }: { store: Store; child
       draftRef.current = null
       setLocalDraft(null)
       setConnection(null)
+      setMembers((members) => members.filter((member) => member.room.room !== current.room))
       if (current.owner) {
         const next = await api.peerHost(current.permission)
+        setMembers((members) => [...members, { room: next, connection: 'connecting' }])
         connect(next)
         setOpen('room')
       } else setOpen('join')
@@ -448,6 +469,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     close,
     host,
     approve,
+    approving,
     draft,
     submit,
     flushDraft,
@@ -458,7 +480,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     leave,
     restart,
     review,
-    clearReview: () => setReview(null),
+    busy,
     settings,
     enable,
     members,
@@ -525,7 +547,7 @@ export function CollaborationSettings({ store }: { store: Store }) {
           <button
             type="button"
             className="link"
-            disabled={!value.trim()}
+            disabled={!value.trim() || collaboration.busy}
             onClick={() => {
               void collaboration.inspect('service', value)
               setValue('')
@@ -593,8 +615,13 @@ function CollaborationDialog() {
                   <option value="view">仅查看</option>
                   <option value="edit">可编辑</option>
                 </select>
-                <button type="button" className="pill primary" onClick={() => void collaboration.host(permission)}>
-                  邀请协作
+                <button
+                  type="button"
+                  disabled={collaboration.busy}
+                  className="pill primary"
+                  onClick={() => void collaboration.host(permission)}
+                >
+                  {collaboration.busy && !review ? '连接中…' : '邀请协作'}
                 </button>
               </div>
             ) : (
@@ -612,7 +639,7 @@ function CollaborationDialog() {
             <button
               type="button"
               className="link"
-              disabled={!invite.trim()}
+              disabled={!invite.trim() || collaboration.busy}
               onClick={() => {
                 void collaboration.inspect('invite', invite)
                 setInvite('')
@@ -633,7 +660,7 @@ function CollaborationDialog() {
                 permission={permission}
                 onPermission={setPermission}
                 onInvite={() => void collaboration.addMember(permission)}
-                onApprove={(id, request) => void api.peerApprove(id, request)}
+                onApprove={(id, request) => void collaboration.approve(id, request)}
                 onEnd={(id) => void collaboration.endMember(id)}
                 onEndAll={() => void collaboration.endAll()}
               />
@@ -721,20 +748,21 @@ function CollaborationDialog() {
 
 function ReviewSteps({ review, onCheck, onAccept }: { review: Review; onCheck(): void; onAccept(): void }) {
   const checked = review.checked
+  const { busy } = useCollaboration()
   return (
     <Card className="collaboration-review">
       <p>{review.identity.origin}</p>
       <code>{review.identity.fingerprint}</code>
       {review.identity.turnUri && <code>{review.identity.turnUri}</code>}
       {!checked ? (
-        <button type="button" className="link" onClick={onCheck}>
-          检查连接
+        <button type="button" className="link" disabled={busy} onClick={onCheck}>
+          {busy ? '检查中…' : '检查连接'}
         </button>
       ) : (
         <>
           <code>TLS · {checked.tls ?? '已核对'}</code>
-          <button type="button" className="pill primary" onClick={onAccept}>
-            确认
+          <button type="button" className="pill primary" disabled={busy} onClick={onAccept}>
+            {busy ? '连接中…' : '确认'}
           </button>
         </>
       )}
@@ -747,7 +775,19 @@ function RoomStatus({ room, connection, onRestart }: { room: PeerRoom; connectio
   return (
     <div className="collaboration-status">
       <Status tone={paused ? 'warn' : connection === 'relay' ? 'info' : 'ok'}>
-        {paused ? '协作已暂停' : connection === 'relay' ? '中转' : connection === 'direct' ? '直连' : '连接中'}
+        {paused
+          ? '协作已暂停'
+          : connection === 'relay'
+            ? '中转'
+            : connection === 'direct'
+              ? '直连'
+              : room.phase === 'checking'
+                ? room.owner
+                  ? '待确认'
+                  : '等待同意'
+                : room.phase === 'waiting'
+                  ? '等待加入'
+                  : '连接中'}
       </Status>
       {!room.owner && room.phase === 'connected' && (
         <span className="collaboration-note">{room.permission === 'edit' ? '可编辑' : '仅查看'}</span>
@@ -780,6 +820,7 @@ function OwnerRooms({
   onEnd(room: string): void
   onEndAll(): void
 }) {
+  const { approving } = useCollaboration()
   return (
     <div className="collaboration-owner">
       <div className="collaboration-owner-actions">
@@ -815,8 +856,8 @@ function OwnerRooms({
               </button>
             )}
             {room.request && (
-              <button type="button" className="pill primary" onClick={() => onApprove(room.room, room.request!)}>
-                同意
+              <button type="button" disabled={!!approving} className="pill primary" onClick={() => onApprove(room.room, room.request!)}>
+                {approving === room.room ? '连接中…' : '同意'}
               </button>
             )}
             <button type="button" className="link" onClick={() => onEnd(room.room)}>
@@ -851,7 +892,9 @@ function PeerDocument({
   return (
     <div className="collaboration-document" aria-label={document.name}>
       <h3>{document.name}</h3>
-      {connected && <PeerMedia key={room} document={document} room={room} transfer={update?.transfer} />}
+      {connected && (
+        <PeerMedia key={room} document={document} room={room} transfer={update?.transfer} availableMedia={update?.availableMedia} />
+      )}
       {document.items.filter((item) => item.kind !== 'position').map(field)}
       {document.items.some((item) => item.kind === 'position') && (
         <details open={draft?.key.startsWith('position:') || undefined}>

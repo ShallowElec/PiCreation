@@ -125,6 +125,26 @@ describe('PeerFiles', () => {
     await expect(lstat(currentMember.project.assetPath(asset)!)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('restores only hash-verified media from the member project after reconnecting', async () => {
+    const asset = await media(64)
+    approved.mockReturnValue([sourceFor(asset)])
+    const host = new PeerFiles({ owner: () => currentOwner })
+    const guest = new PeerFiles({ member: () => currentMember })
+
+    await guest.request(asset, [sourceFor(asset)])
+    await deliver(guest, host)
+    await finish(host, guest)
+    expect(await guest.available([sourceFor(asset)])).toEqual([asset])
+
+    await writeFile(memberProject.assetPath(asset)!, 'changed')
+    const reconnected = new PeerFiles({ member: () => currentMember })
+    expect(await reconnected.available([sourceFor(asset)])).toEqual([])
+
+    currentMember = sessionFor(await Project.open(join(root, 'other'), '其他项目', '0.1.0'))
+    const otherProject = new PeerFiles({ member: () => currentMember })
+    expect(await otherProject.available([sourceFor(asset)])).toEqual([])
+  })
+
   it('removes the private temporary download when closed', async () => {
     const asset = await media(64)
     const guest = new PeerFiles({ member: () => currentMember })

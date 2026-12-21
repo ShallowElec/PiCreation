@@ -63,12 +63,12 @@ export function inspect(kind: 'service' | 'invite', text: string, client?: strin
   }
 }
 
-export async function checkService(review: Review) {
+export async function checkService(review: Review, proxy: string) {
   let saved: Secrets = {}
   const temporary: Vault = { read: () => saved, change: (change) => Promise.resolve((saved = change(saved))) }
   const value = review.value
   await stun(value.turnUri)
-  const transport = serviceTransport(value.origin)
+  const transport = serviceTransport(value.origin, undefined, proxy)
   const client = new CollaborationClient({ vault: temporary, fetch: transport.fetch })
   const { protocolVersion, serviceId, origin, publicKey, turnUri } = value
   await client.acceptMemberService({ protocolVersion, serviceId, origin, publicKey, turnUri })
@@ -76,8 +76,8 @@ export async function checkService(review: Review) {
   return { ...review.public, tls: transport.pin() }
 }
 
-export function pinned(vault: Vault, origin: string, pin: string) {
-  return new CollaborationClient({ vault, fetch: serviceTransport(origin, pin).fetch })
+export function pinned(vault: Vault, origin: string, pin: string, proxy: string) {
+  return new CollaborationClient({ vault, fetch: serviceTransport(origin, pin, proxy).fetch })
 }
 
 function turnEndpoint(uri: string) {

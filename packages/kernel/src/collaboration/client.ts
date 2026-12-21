@@ -2,6 +2,7 @@
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto'
 import { z } from 'zod'
 import type { Vault } from '../secrets'
+import { KernelError } from '../shared/rpc'
 
 const KEY = 'picreation.collaboration'
 const VERSION = 1
@@ -337,7 +338,7 @@ export class CollaborationClient {
   service(serviceId: string): ServiceDescriptor & { credential?: string; credentialId?: string } {
     const service = this.#saved().services[serviceId]
     if (!service) throw new Error('未添加协作服务')
-    if (service.expiresAt !== undefined && service.expiresAt <= this.#now()) throw new Error('协作服务授权已过期')
+    if (service.expiresAt !== undefined && service.expiresAt <= this.#now()) throw new KernelError('refused', '建房授权已过期')
     return service
   }
 
@@ -471,10 +472,10 @@ export class CollaborationClient {
       .strict()
       .parse(answer)
     if (parsed.serviceId !== service.serviceId || parsed.publicKey !== service.publicKey || parsed.nonce !== nonce)
-      throw new Error('协作服务身份不符')
+      throw new KernelError('refused', '协作服务身份不符')
     const claimed = JSON.stringify({ version: VERSION, serviceId: parsed.serviceId, publicKey: parsed.publicKey, nonce: parsed.nonce })
     if (!verify(null, Buffer.from(claimed), createPublicKey(service.publicKey), fromBase64(parsed.signature)))
-      throw new Error('协作服务身份验证失败')
+      throw new KernelError('refused', '协作服务身份验证失败')
     return { serviceId: parsed.serviceId, publicKey: parsed.publicKey, nonce }
   }
 
@@ -770,7 +771,10 @@ export class CollaborationClient {
       headers: { 'content-type': 'application/json', ...(init.bearer ? { authorization: `Bearer ${init.bearer}` } : {}) },
       body: JSON.stringify(init.body),
     })
-    if (!response.ok) throw new Error(`协作服务拒绝请求（${response.status}）`)
+    if (response.status === 401 && path === '/rooms') throw new KernelError('refused', '建房授权无效或已过期')
+    if ((response.status === 401 || response.status === 404 || response.status === 410) && path.endsWith('/join'))
+      throw new KernelError('refused', '邀请无效或已过期')
+    if (!response.ok) throw new KernelError('unavailable', `协作服务拒绝请求（${response.status}）`)
     return response.status === 204 ? undefined : response.json()
   }
 }

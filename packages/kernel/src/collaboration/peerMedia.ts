@@ -57,6 +57,8 @@ export class PeerFiles {
   readonly #owner?: () => Session
   readonly #member?: () => Session
   readonly #out: string[] = []
+  readonly #available = new Map<string, boolean>()
+  #availableSession?: Session
   #ownerTransfer?: OwnerTransfer
   #memberTransfer?: MemberTransfer
   #closed = false
@@ -78,6 +80,28 @@ export class PeerFiles {
       }
     const owner = this.#ownerTransfer
     return owner && { asset: owner.asset, done: owner.ack, total: owner.total, state: 'loading' }
+  }
+
+  /** Returns only local, content-addressed media that has been checked for this member project. */
+  async available(media: readonly FilmSource[]): Promise<string[]> {
+    const session = this.#memberSession()
+    if (this.#availableSession !== session) {
+      this.#availableSession = session
+      this.#available.clear()
+    }
+    const ids = [...new Set(media.map((source) => source.asset))]
+    const available: string[] = []
+    for (const id of ids) {
+      let confirmed = this.#available.get(id)
+      if (confirmed === undefined) {
+        const path = session.project.assetPath(id)
+        confirmed = path ? await this.#matchesAsset(path, id) : false
+        this.#guardMemberSession(session)
+        this.#available.set(id, confirmed)
+      }
+      if (confirmed) available.push(id)
+    }
+    return available
   }
 
   async request(id: string, media: readonly FilmSource[]): Promise<void> {
@@ -227,7 +251,20 @@ export class PeerFiles {
     const stored = await transfer.session.project.putFile(transfer.file)
     this.#guardMember(transfer)
     if (stored !== transfer.asset) throw new Error('媒体格式不符')
+    if (this.#availableSession === transfer.session) this.#available.set(transfer.asset, true)
     transfer.state = 'ready'
+  }
+
+  async #matchesAsset(path: string, asset: string): Promise<boolean> {
+    try {
+      const facts = await lstat(path)
+      if (!facts.isFile() || facts.size < 1 || facts.size > BUNDLE_LIMIT) return false
+      const checksum = createHash('sha256')
+      for await (const piece of createReadStream(path)) checksum.update(piece as Buffer)
+      return checksum.digest('hex') === asset.slice(0, 64)
+    } catch {
+      return false
+    }
   }
 
   #queue(value: unknown) {
@@ -246,6 +283,10 @@ export class PeerFiles {
     return this.#member()
   }
 
+  #guardMemberSession(session: Session) {
+    if (this.#memberSession() !== session) throw new Error('项目已切换')
+  }
+
   #guardOwner(transfer: OwnerTransfer) {
     this.#guardOwnerSession(transfer.session)
   }
@@ -255,7 +296,7 @@ export class PeerFiles {
   }
 
   #guardMember(transfer: MemberTransfer) {
-    if (this.#memberSession() !== transfer.session) throw new Error('项目已切换')
+    this.#guardMemberSession(transfer.session)
   }
 
   async #failMember(error: string) {

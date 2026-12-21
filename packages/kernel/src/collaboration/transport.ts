@@ -1,18 +1,31 @@
 /** A pinned, public-Internet-only transport for the collaboration signalling service. */
 import { createHash, X509Certificate } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
-import { request, type RequestOptions } from 'node:https'
+import { Agent, request, type RequestOptions } from 'node:https'
 import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { checkServerIdentity } from 'node:tls'
+import { NO_PROXY } from '../download'
 import { isPublicAddress } from '../net/address'
+import { KernelError } from '../shared/rpc'
 
 const JSON_LIMIT = 65_536
-const REQUEST_TIMEOUT = 15_000
+// A fresh TLS handshake on a high-latency link can take nearly 30s. A write must not be replayed on timeout.
+const REQUEST_TIMEOUT = 45_000
 
 type Address = { address: string; family: 4 | 6 }
 
-const failed = (message: string) => new Error(`协作服务连接被拒绝：${message}`)
+const failed = (message: string) => new KernelError('refused', message)
+
+function requestError(error: Error) {
+  const code = (error as NodeJS.ErrnoException).code
+  if (error.name === 'TimeoutError' || code === 'ETIMEDOUT') return new KernelError('unavailable', '连接协作服务超时')
+  if (code === 'ERR_PROXY_TUNNEL') return new KernelError('unavailable', '代理连接失败')
+  if (code === 'ECONNRESET' || code === 'ECONNREFUSED' || code === 'ENETUNREACH' || code === 'EHOSTUNREACH')
+    return new KernelError('unavailable', '无法连接协作服务')
+  if (typeof code === 'string' && (code.startsWith('ERR_TLS_') || code.startsWith('CERT_'))) return failed('协作服务证书无效')
+  return error
+}
 
 function serviceOrigin(value: string): URL {
   let parsed: URL
@@ -31,7 +44,7 @@ function serviceOrigin(value: string): URL {
 export async function publicAddresses(host: string): Promise<Address[]> {
   let answers: { address: string; family: number }[]
   try {
-    answers = await lookup(host, { all: true, verbatim: true })
+    answers = await lookup(host, { all: true, order: 'verbatim' })
   } catch {
     throw failed('无法解析服务地址')
   }
@@ -97,8 +110,18 @@ function readJson(stream: Readable, length: number | undefined): Promise<Buffer>
  * Fetches only the confirmed collaboration service. Without `expectedPin`, the returned fetch can make just an
  * unauthenticated `/hello` probe; construct a new transport with the confirmed pin before sending credentials.
  */
-export function serviceTransport(origin: string, expectedPin?: string): { fetch: typeof fetch; pin(): string } {
+export function serviceTransport(origin: string, expectedPin?: string, proxy = ''): { fetch: typeof fetch; pin(): string } {
   const service = serviceOrigin(origin)
+  // Reuse a verified connection for the room's signed requests, never across origins, pins or the initial probe.
+  const agent =
+    expectedPin || proxy
+      ? new Agent({
+          ...(proxy ? { proxyEnv: { HTTPS_PROXY: proxy, NO_PROXY } } : {}),
+          maxCachedSessions: 0,
+          keepAlive: !!expectedPin,
+          maxFreeSockets: 1,
+        })
+      : false
   let seen: string | undefined
   const guarded: typeof fetch = async (input, init) => {
     const url = requestUrl(input)
@@ -126,11 +149,16 @@ export function serviceTransport(origin: string, expectedPin?: string): { fetch:
         signal?.removeEventListener('abort', abortRequest)
         run()
       }
-      const abort = () => finish(() => reject(signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError')))
+      const abort = () =>
+        finish(() =>
+          reject(
+            signal.reason instanceof Error ? requestError(signal.reason) : new DOMException('The operation was aborted.', 'AbortError'),
+          ),
+        )
       const options: RequestOptions = {
         method,
         headers: Object.fromEntries(headers),
-        agent: false,
+        agent,
         ...(addresses.length > 1 ? { autoSelectFamily: true } : { family: selected.family }),
         rejectUnauthorized: true,
         // Let Node race the approved addresses before TLS, without replaying an invitation or approval.
@@ -167,7 +195,7 @@ export function serviceTransport(origin: string, expectedPin?: string): { fetch:
           }
         })()
       })
-      requestStarted.once('error', (error) => finish(() => reject(error)))
+      requestStarted.once('error', (error) => finish(() => reject(requestError(error))))
       abortRequest = () => requestStarted.destroy(signal?.reason instanceof Error ? signal.reason : undefined)
       if (signal?.aborted) {
         abortRequest()

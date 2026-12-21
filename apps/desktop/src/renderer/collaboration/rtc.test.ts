@@ -163,6 +163,7 @@ it('requests TURN only after the direct deadline and replaces the generation wit
   const { connections, requestRelay, signal, transport } = setup()
 
   await transport.start()
+  await transport.acceptSignal({ generation: 1, transport: 'direct', kind: 'answer', value: { type: 'answer', sdp: 'answer' } })
   await vi.advanceTimersByTimeAsync(100)
   await Promise.resolve()
 
@@ -174,6 +175,58 @@ it('requests TURN only after the direct deadline and replaces the generation wit
     iceServers: [{ urls: 'turns:turn.example.com:5349?transport=tcp' }],
   })
   expect(signal).toHaveBeenLastCalledWith(expect.objectContaining({ generation: 2, transport: 'relay', kind: 'offer' }))
+  transport.close()
+})
+
+it('waits for slow offer signalling before starting the direct ICE deadline', async () => {
+  vi.useFakeTimers()
+  const connections: Connection[] = []
+  let releaseSignal!: () => void
+  const requestRelay = vi.fn(async () => [{ urls: 'turn:turn.example.com' }])
+  const transport = createPeerTransport({
+    signal: vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseSignal = resolve
+        }),
+    ),
+    requestRelay,
+    verifyPeer: vi.fn(async () => true),
+    onState: vi.fn(),
+    onApplicationMessage: vi.fn(),
+    directTimeoutMs: 100,
+    createConnection: (config) => {
+      const connection = new Connection(config)
+      connections.push(connection)
+      return connection as unknown as RTCPeerConnection
+    },
+  })
+
+  const starting = transport.start()
+  await Promise.resolve()
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(requestRelay).not.toHaveBeenCalled()
+  expect(connections).toHaveLength(1)
+
+  releaseSignal()
+  await starting
+  await transport.acceptSignal({ generation: 1, transport: 'direct', kind: 'answer', value: { type: 'answer', sdp: 'answer' } })
+  await vi.advanceTimersByTimeAsync(99)
+  expect(requestRelay).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(requestRelay).toHaveBeenCalledOnce()
+  transport.close()
+})
+
+it('pauses instead of requesting relay when direct SDP signalling times out', async () => {
+  vi.useFakeTimers()
+  const { requestRelay, transport } = setup()
+
+  await transport.start()
+  await vi.advanceTimersByTimeAsync(100)
+
+  expect(requestRelay).not.toHaveBeenCalled()
+  expect(transport.state).toBe('paused')
   transport.close()
 })
 

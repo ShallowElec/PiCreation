@@ -8,32 +8,42 @@ interface Props {
   document: PeerDocument
   room: string
   transfer: PeerUpdate['transfer']
+  availableMedia?: readonly string[]
 }
 
 const kinds = { image: '图片', video: '视频', audio: '音频' }
+const noMedia: readonly string[] = []
 
-export function PeerMedia({ document, room, transfer }: Props) {
+export function PeerMedia({ document, room, transfer, availableMedia = noMedia }: Props) {
   const [ready, setReady] = useState<Set<string>>(() => new Set())
   const [error, setError] = useState('')
-  const [pending, setPending] = useState('')
+  const [requested, setRequested] = useState<Set<string>>(() => new Set())
   useEffect(() => {
     setReady(new Set())
     setError('')
-    setPending('')
+    setRequested(new Set())
   }, [room, document.project])
   useEffect(() => {
+    setReady((ids) => {
+      const added = availableMedia.filter((asset) => !ids.has(asset))
+      return added.length ? new Set([...ids, ...added]) : ids
+    })
+  }, [availableMedia])
+  useEffect(() => {
     if (transfer?.state === 'ready') setReady((ids) => (ids.has(transfer.asset) ? ids : new Set([...ids, transfer.asset])))
-  }, [transfer?.asset, transfer?.state])
+    if (transfer && transfer.state !== 'loading')
+      setRequested((ids) => (ids.has(transfer.asset) ? new Set([...ids].filter((id) => id !== transfer.asset)) : ids))
+  }, [transfer])
   const sources = Array.from(new Map((document.media ?? []).map((source) => [source.asset, source])).values())
   const request = async (asset: string) => {
-    setPending(asset)
+    if (requested.size || transfer?.state === 'loading') return
+    setRequested((ids) => new Set([...ids, asset]))
     setError('')
     try {
       await api.peerMedia(room, asset)
     } catch (e) {
+      setRequested((ids) => new Set([...ids].filter((id) => id !== asset)))
       setError(e instanceof Error && /[\u4e00-\u9fff]/.test(e.message) ? e.message : '无法获取素材')
-    } finally {
-      setPending('')
     }
   }
   return (
@@ -50,7 +60,8 @@ export function PeerMedia({ document, room, transfer }: Props) {
           <summary>素材 · {sources.length}</summary>
           {sources.map((source) => {
             const active = transfer?.asset === source.asset ? transfer : undefined
-            const busy = active?.state === 'loading' || pending === source.asset
+            const requestedHere = requested.has(source.asset)
+            const busy = active?.state === 'loading' || requestedHere
             const src = assetUrl(source.asset)
             return (
               <div className="peer-source" key={source.asset}>
@@ -67,13 +78,15 @@ export function PeerMedia({ document, room, transfer }: Props) {
                   <button
                     type="button"
                     className="pill"
-                    disabled={!!pending || transfer?.state === 'loading'}
+                    disabled={requested.size > 0 || transfer?.state === 'loading'}
                     onClick={() => void request(source.asset)}
                   >
                     {busy
-                      ? active?.total
+                      ? active?.state === 'loading' && active.total
                         ? Math.floor((100 * active.done) / active.total) + '%'
-                        : '正在获取'
+                        : active?.state === 'loading'
+                          ? '正在获取'
+                          : '已请求'
                       : active?.state === 'failed'
                         ? '重试'
                         : '获取' + kinds[source.kind]}

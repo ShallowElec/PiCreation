@@ -387,11 +387,17 @@ export function createCollabService({ config, secrets: initialSecrets, loadSecre
         const caller = session(request, current)
         if (caller.role !== 'owner') throw fail(403, 'only the owner can approve')
         const { requestId } = await body(request)
-        const pending = current.requests.get(text(requestId, 64, 'request id'))
+        const id = text(requestId, 64, 'request id')
+        // A repeat from this room's owner returns the receipt, never another token or approval event.
+        const receipt = current.sessions.get('member')?.approval
+        if (receipt?.id === id) return reply(response, 200, receipt.result)
+        const pending = current.requests.get(id)
         if (!pending || expired(pending)) throw fail(404, 'join request not found')
         const memberToken = secret()
+        const result = { approved: true, ownerKey: current.ownerKey, memberKey: pending.key, verifyCode: pending.verifyCode }
         current.sessions.set('member', {
           role: 'member',
+          approval: { id, result },
           key: pending.key,
           token: digest(memberToken),
           handoff: { token: pending.waitToken, expiresAt: pending.expiresAt },
@@ -409,7 +415,7 @@ export function createCollabService({ config, secrets: initialSecrets, loadSecre
           verifyCode: pending.verifyCode,
           expiresAt: current.expiresAt,
         })
-        return reply(response, 200, { approved: true, ownerKey: current.ownerKey, memberKey: pending.key, verifyCode: pending.verifyCode })
+        return reply(response, 200, result)
       }
       if (request.method === 'POST' && operation === 'signal') {
         const caller = session(request, current)

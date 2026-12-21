@@ -104,6 +104,7 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
   let authenticated = false
   let requestingRelay = false
   let directTimer: ReturnType<typeof setTimeout> | undefined
+  let signalTimer: ReturnType<typeof setTimeout> | undefined
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined
   let pendingCandidates: RTCIceCandidateInit[] = []
   let pendingMessages: Uint8Array[] = []
@@ -121,6 +122,11 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     directTimer = undefined
   }
 
+  const stopSignalTimer = () => {
+    if (signalTimer !== undefined) clearTimeout(signalTimer)
+    signalTimer = undefined
+  }
+
   const stopRecovery = () => {
     if (recoveryTimer !== undefined) clearTimeout(recoveryTimer)
     recoveryTimer = undefined
@@ -128,6 +134,7 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
 
   const reset = () => {
     stopTimer()
+    stopSignalTimer()
     stopRecovery()
     const previous = current
     current = undefined
@@ -159,6 +166,27 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     update('paused')
   }
 
+  const startSignalDeadline = (connection: RTCPeerConnection, messageGeneration: number) => {
+    if (!isCurrent(connection, messageGeneration) || signalTimer !== undefined) return
+    signalTimer = setTimeout(() => {
+      if (!isCurrent(connection, messageGeneration) || authenticated) return
+      // No remote SDP means ICE never had a direct path to try. Do not spend relay credentials for a signalling failure.
+      pause(connection, messageGeneration)
+    }, directTimeoutMs)
+  }
+
+  const startIceDeadline = (connection: RTCPeerConnection, messageGeneration: number) => {
+    if (!isCurrent(connection, messageGeneration) || directTimer !== undefined) return
+    directTimer = setTimeout(
+      () => {
+        if (!isCurrent(connection, messageGeneration) || authenticated) return
+        if (currentKind === 'direct' && mayStartRelay) void fallback(connection, messageGeneration)
+        else pause(connection, messageGeneration)
+      },
+      currentKind === 'direct' && !mayStartRelay ? directTimeoutMs * 2 : directTimeoutMs,
+    )
+  }
+
   const recover = (connection: RTCPeerConnection, messageGeneration: number) => {
     if (!isCurrent(connection, messageGeneration) || !authenticated || recoveryTimer !== undefined) return
     update(currentKind === 'relay' ? 'connecting-relay' : 'connecting-direct')
@@ -186,6 +214,7 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     if (!verified) return pause(connection, messageGeneration)
     authenticated = true
     stopTimer()
+    stopSignalTimer()
     stopRecovery()
     update(currentKind === 'relay' ? 'connected-relay' : 'connected-direct')
     for (const message of pendingMessages.splice(0)) {
@@ -260,8 +289,9 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
       if (connection.iceConnectionState === 'connected' || connection.iceConnectionState === 'completed')
         return recovered(connection, messageGeneration)
       if (connection.iceConnectionState === 'failed') {
-        if (kind === 'direct' && mayStartRelay && !authenticated) void fallback(connection, messageGeneration)
-        else pause(connection, messageGeneration)
+        if (authenticated) return pause(connection, messageGeneration)
+        if (kind === 'direct' && directTimer !== undefined && mayStartRelay) void fallback(connection, messageGeneration)
+        else if (signalTimer === undefined) pause(connection, messageGeneration)
       }
     }
     connection.onconnectionstatechange = () => {
@@ -269,27 +299,25 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
       if (connection.connectionState === 'disconnected') return recover(connection, messageGeneration)
       if (connection.connectionState === 'connected') return recovered(connection, messageGeneration)
       if (connection.connectionState === 'failed' || connection.connectionState === 'closed') {
-        if (kind === 'direct' && mayStartRelay && !authenticated) void fallback(connection, messageGeneration)
-        else pause(connection, messageGeneration)
+        if (authenticated) return pause(connection, messageGeneration)
+        if (kind === 'direct' && directTimer !== undefined && mayStartRelay) void fallback(connection, messageGeneration)
+        else if (signalTimer === undefined) pause(connection, messageGeneration)
       }
     }
-    // An answerer waits for the owner's fallback offer. Both ends must eventually leave an unreachable room.
-    directTimer = setTimeout(
-      () => {
-        if (!isCurrent(connection, messageGeneration) || authenticated) return
-        if (kind === 'direct' && mayStartRelay) void fallback(connection, messageGeneration)
-        else pause(connection, messageGeneration)
-      },
-      kind === 'direct' && !mayStartRelay ? directTimeoutMs * 2 : directTimeoutMs,
-    )
     if (!offer) return
     bindChannel(connection, messageGeneration, connection.createDataChannel('picreation', { ordered: true }))
     const description = await connection.createOffer()
     if (!isCurrent(connection, messageGeneration)) return
     await connection.setLocalDescription(description)
     if (!isCurrent(connection, messageGeneration) || !connection.localDescription) return
-    await emit({ generation: messageGeneration, transport: kind, kind: 'offer', value: connection.localDescription })
-    await releaseLocalCandidates()
+    try {
+      await emit({ generation: messageGeneration, transport: kind, kind: 'offer', value: connection.localDescription })
+      await releaseLocalCandidates()
+    } catch {
+      pause(connection, messageGeneration)
+      return
+    }
+    startSignalDeadline(connection, messageGeneration)
   }
 
   const fallback = async (connection: RTCPeerConnection, messageGeneration: number) => {
@@ -359,8 +387,14 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
       if (!isCurrent(connection, messageGeneration)) return
       await connection.setLocalDescription(answer)
       if (connection.localDescription) {
-        await emit({ generation: messageGeneration, transport: currentKind, kind: 'answer', value: connection.localDescription })
-        await releaseLocalCandidates?.()
+        try {
+          await emit({ generation: messageGeneration, transport: currentKind, kind: 'answer', value: connection.localDescription })
+          await releaseLocalCandidates?.()
+        } catch {
+          pause(connection, messageGeneration)
+          return
+        }
+        startIceDeadline(connection, messageGeneration)
       }
       return
     }
@@ -369,6 +403,8 @@ export function createPeerTransport(options: PeerTransportOptions): PeerTranspor
     if (message.kind === 'answer') {
       await connection.setRemoteDescription(message.value as RTCSessionDescriptionInit)
       await flushCandidates(connection, generation)
+      stopSignalTimer()
+      startIceDeadline(connection, generation)
       return
     }
     const candidate = message.value as RTCIceCandidateInit

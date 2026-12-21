@@ -103,6 +103,12 @@ describe('the independent collaboration service', () => {
     const memberToken = /"memberToken":"([^"]+)"/.exec(event)?.[1]
     expect(memberToken).toEqual(expect.any(String))
     events.abort()
+    // A lost HTTP reply must not create a second session or invalidate the member's first handoff.
+    const repeat = (token, requestId) =>
+      call(`/rooms/${room.roomId}/approve`, { method: 'POST', headers: auth(token), ...json({ requestId }) })
+    expect(await repeat(room.ownerToken, joined.value.requestId)).toEqual(approved)
+    expect((await repeat(memberToken, joined.value.requestId)).status).toBe(403)
+    expect((await repeat(room.ownerToken, 'not-the-approved-request')).status).toBe(404)
     const recovered = await fetch(`http://127.0.0.1:${server.address.port}/rooms/${room.roomId}/events`, {
       headers: auth(joined.value.waitToken),
     })

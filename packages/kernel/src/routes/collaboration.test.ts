@@ -76,7 +76,7 @@ const caller = { client: 'desktop' }
 function serve(current?: () => unknown) {
   const project = { project: { dir: '/projects/one' } }
   return collaborationRoutes(
-    { current: current ?? (() => project), dataDir: '/data' } as never,
+    { current: current ?? (() => project), dataDir: '/data', proxy: () => '' } as never,
     { present: () => true } as never,
     {} as never,
   )

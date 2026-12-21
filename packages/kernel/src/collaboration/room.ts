@@ -99,7 +99,6 @@ export class Room {
     this.#live()
     const { api, service, state, peer } = this.#members
     if (!state.owner || !peer || request !== state.request || state.phase !== 'checking') throw new Error('没有待批准的请求')
-    delete state.request
     const answer = await api.approve(service, state.room, request)
     if (answer.verifyCode !== state.code) throw new Error('协作设备不匹配')
     this.#approved(peer)
@@ -150,6 +149,11 @@ export class Room {
     if (!this.#sync) throw new Error('协作尚未连接')
     return this.#sync
   }
+  // A keystroke queued just before disconnection can still reach the local vault, never the peer.
+  saveDraft(key: string, value: string) {
+    if (!this.#sync || this.state.owner) throw new Error('协作尚未连接')
+    return this.#sync.draft(key, value)
+  }
   async poll(): Promise<PeerUpdate> {
     if (this.state.phase !== 'paused') {
       this.#live()
@@ -161,6 +165,7 @@ export class Room {
         document: changes?.document,
         draft: changes?.draft,
         transfer: changes?.transfer,
+        availableMedia: changes?.availableMedia,
       }
       if (!this.#abort.signal.aborted)
         return { ...this.#visible, state: { ...this.state }, signals: this.#signals.splice(0), outgoing: changes?.outgoing ?? [] }

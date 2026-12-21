@@ -10,7 +10,7 @@ import type { PeerRoom, PeerSettings, collaborationCalls } from '../shared/calls
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 
 /** A single local controller. Only the desktop holding the device identity may start or sign for its link. */
-export function collaborationRoutes({ current, dataDir }: KernelParts, clients: Clients, keychain?: Keychain) {
+export function collaborationRoutes({ current, dataDir, proxy }: KernelParts, clients: Clients, keychain?: Keychain) {
   let opened: Promise<Vault> | undefined
   const active = new Map<string, { room: Room; owner?: Session }>()
   let review: Review | undefined
@@ -117,13 +117,14 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
     },
     async peerInspect(kind, text, ctx) {
       await enabled(ctx)
+      review = undefined
       review = inspect(kind, text, ctx.client)
       return { ...review.public }
     },
     async peerCheck(id, ctx) {
       await enabled(ctx)
       const selected = checked(ctx, id)
-      selected.public = await checkService(selected)
+      selected.public = await checkService(selected, proxy())
       return { ...checked(ctx, id).public }
     },
     async peerAccept(id, ctx) {
@@ -136,7 +137,7 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
         } = choice
         if (!tls) throw new KernelError('refused', '请先核对服务身份')
         review = undefined
-        const api = pinned(vault, value.origin, tls)
+        const api = pinned(vault, value.origin, tls, proxy())
         const { serviceId, origin } = value
         const { publicKey: self } = await api.identity()
         if ('credential' in value) {
@@ -193,7 +194,7 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
         const { origin, tls, serviceId } = vault.read().preferences ?? {}
         if (!origin || !tls || !serviceId) throw new KernelError('refused', '请先添加协作服务')
         const project = await projectKey(vault, target.project.dir)
-        const api = pinned(vault, origin, tls)
+        const api = pinned(vault, origin, tls, proxy())
         const service = api.service(serviceId)
         const { publicKey: self } = await api.identity()
         await api.hello(serviceId)
@@ -218,7 +219,8 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
       })
     },
     peerApprove(room, request, ctx) {
-      return controller(ctx, room).approve(request)
+      const link = controller(ctx, room)
+      return link.work(() => link.approve(request))
     },
     peerPoll(room, ctx) {
       const link = controller(ctx, room)
@@ -250,7 +252,7 @@ export function collaborationRoutes({ current, dataDir }: KernelParts, clients: 
     },
     peerDraft(room, key, value, ctx) {
       const link = controller(ctx, room)
-      return link.work(() => link.sync().draft(key, value))
+      return link.work(() => link.saveDraft(key, value))
     },
     peerSubmit(room, overwrite, rev, ctx) {
       const link = controller(ctx, room)

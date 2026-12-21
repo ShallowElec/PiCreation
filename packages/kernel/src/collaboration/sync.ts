@@ -144,7 +144,14 @@ export class PeerSync {
       value: draft.value,
       status: draft.conflict ? 'conflict' : draft.sent ? 'sent' : 'draft',
     }
-    return { outgoing: [...this.#out.splice(0, 6), ...(await this.#files.poll())], document, draft: visible, transfer: this.#files.status }
+    const availableMedia = document && !this.#owner ? await this.#files.available(document.media ?? []) : undefined
+    return {
+      outgoing: [...this.#out.splice(0, 6), ...(await this.#files.poll())],
+      document,
+      draft: visible,
+      transfer: this.#files.status,
+      availableMedia,
+    }
   }
 
   async requestMedia(asset: string) {

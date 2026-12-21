@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocked = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn(), identity: vi.fn() }))
 
 vi.mock('node:dns/promises', () => ({ lookup: mocked.lookup }))
-vi.mock('node:https', () => ({ request: mocked.request }))
+vi.mock(import('node:https'), async (original) => ({ ...(await original()), request: mocked.request }))
 vi.mock('node:tls', () => ({ checkServerIdentity: mocked.identity }))
 
 import { serviceTransport } from './transport'
@@ -50,7 +50,7 @@ function pin() {
     .digest('base64')}`
 }
 
-function answer(reply = new Reply()) {
+function answer(reply?: Reply | PendingReply) {
   mocked.request.mockImplementation((_url: URL, options: Record<string, unknown>, callback: (response: Reply) => void) => {
     const sent = new Sent()
     last = { options, sent }
@@ -60,7 +60,7 @@ function answer(reply = new Reply()) {
         { raw },
       )
       if (checked) sent.emit('error', checked)
-      else callback(reply)
+      else callback(reply ?? new Reply())
     })
     return sent
   })
@@ -77,6 +77,41 @@ beforeEach(async () => {
 afterEach(() => vi.clearAllMocks())
 
 describe('serviceTransport', () => {
+  it('keeps approved signalling connections scoped to a single service and pin', async () => {
+    const client = serviceTransport(origin, pin())
+    await client.fetch(new URL('/hello', origin), { method: 'POST', body: '{}' })
+    const agent = last?.options.agent
+    expect(agent).toMatchObject({ keepAlive: true })
+    await client.fetch(new URL('/rooms', origin), { method: 'POST', body: '{}' })
+    expect(last?.options.agent).toBe(agent)
+    await serviceTransport(origin, pin()).fetch(new URL('/rooms', origin), { method: 'POST', body: '{}' })
+    expect(last?.options.agent).not.toBe(agent)
+  })
+
+  it('validates the destination and checks the certificate even with an application proxy', async () => {
+    const via = serviceTransport(origin, pin(), 'http://127.0.0.1:7890')
+    mocked.lookup.mockResolvedValueOnce([{ address: '192.168.0.1', family: 4 }])
+    await expect(via.fetch(new URL('/rooms', origin))).rejects.toThrow('本机或内网')
+    expect(mocked.request).not.toHaveBeenCalled()
+    await via.fetch(new URL('/rooms', origin))
+    expect(last?.options.agent).toBeInstanceOf(Object)
+    await expect(serviceTransport(origin, 'sha256/wrong', 'http://127.0.0.1:7890').fetch(new URL('/rooms', origin))).rejects.toThrow(
+      '指纹不符',
+    )
+  })
+
+  it('reports a connection timeout without including the underlying address', async () => {
+    mocked.request.mockImplementation(() => {
+      const sent = new Sent()
+      queueMicrotask(() => sent.emit('error', Object.assign(new Error('private endpoint'), { code: 'ETIMEDOUT' })))
+      return sent
+    })
+    await expect(serviceTransport(origin).fetch(new URL('/hello', origin))).rejects.toMatchObject({
+      message: '连接协作服务超时',
+      code: 'unavailable',
+    })
+  })
+
   it('lets the socket fall back between verified public addresses without repeating the signed HTTP request', async () => {
     const addresses = [
       { address: '2606:4700:4700::1111', family: 6 },

@@ -1,6 +1,7 @@
 import type { PeerRoom, PeerUpdate } from '@picreation/kernel/shared/calls/collaboration'
 import type { Session } from '@picreation/kernel/shared/api'
 import type { Api } from '@picreation/kernel/shared/api'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -114,6 +115,26 @@ it('keeps separate owner links for each invitation and ends only the selected me
   expect(api.peerLeave).toHaveBeenCalledWith(room.room)
 })
 
+it('keeps the same approval available and reports a timeout when the service does not answer', async () => {
+  const request = 'ccad730c-f07b-4939-b31f-f7d248e0e823'
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  vi.mocked(api.peerHost).mockResolvedValueOnce({ ...room, phase: 'checking', request })
+  vi.spyOn(api, 'peerApprove').mockRejectedValueOnce(new KernelError('unavailable', '连接协作服务超时')).mockResolvedValue(undefined)
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.click('同意')
+  await shown.settle()
+  expect(shown.text()).toContain('连接协作服务超时')
+  await shown.click('同意')
+  expect(api.peerApprove).toHaveBeenNthCalledWith(2, room.room, request)
+})
+
 it('copies the owner invitation without exposing the room code as an approval action', async () => {
   vi.stubGlobal('navigator', { clipboard })
   vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
@@ -147,6 +168,34 @@ it('requires invitation identity check before joining', async () => {
   await shown.settle()
   await shown.click('确认')
   expect(api.peerAccept).toHaveBeenCalledWith('d71f8790-7d78-4b4d-bcd1-1d554789dbb7')
+})
+
+it('shows a safe check error, drops the previous invitation and hides unexpected details', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  const inspect = async () => {
+    await shown.type('邀请链接', 'https://collab.example.com/#invite=one-time')
+    await shown.click('核对邀请')
+    await shown.settle()
+  }
+  await inspect()
+  vi.mocked(api.peerCheck).mockRejectedValueOnce(new KernelError('unavailable', '连接协作服务超时'))
+  await shown.click('检查连接')
+  await shown.settle()
+  expect(shown.text()).toContain('连接协作服务超时')
+  vi.mocked(api.peerInspect).mockRejectedValueOnce(new KernelError('invalid', '邀请无效或已过期'))
+  await inspect()
+  expect(shown.text()).toContain('邀请无效或已过期')
+  expect(shown.text()).not.toContain('3C:52:8A')
+  vi.mocked(api.peerInspect).mockRejectedValueOnce(new Error('private endpoint'))
+  await inspect()
+  expect(shown.text()).not.toContain('private endpoint')
 })
 
 it('does not show collaboration controls to a non-owner', async () => {
@@ -264,6 +313,44 @@ it('keeps a typed draft through a stale poll and shows the member’s short code
     true,
     false,
   ])
+})
+
+it('stays in the room with an unsaved edit if the local draft failed to persist', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  vi.mocked(api.peerDraft).mockRejectedValueOnce(new Error('disk full'))
+  link.mockImplementationOnce(((_api: Api, _initial: PeerRoom, onUpdate: (value: PeerUpdate, connection: 'direct') => void) => {
+    onUpdate(
+      {
+        state: { ...room, owner: false, permission: 'edit', phase: 'connected' },
+        signals: [],
+        outgoing: [],
+        document: {
+          project: '海边灯塔',
+          document: room.room,
+          rev: 1,
+          name: '第一场',
+          items: [{ key: 'scene', kind: 'script', name: '剧本', value: '起风了。' }],
+        },
+      },
+      'direct',
+    )
+    return () => undefined
+  }) as typeof link)
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.type('剧本', '渡轮靠岸。')
+  await shown.click('退出协作')
+  await shown.click('确认退出')
+  await shown.settle()
+  expect(shown.valueOf('剧本')).toBe('渡轮靠岸。')
+  expect(shown.text()).toContain('草稿保存失败')
+  expect(api.peerLeave).not.toHaveBeenCalled()
 })
 
 it('unlocks the next edit after the owner confirms the previous draft', async () => {

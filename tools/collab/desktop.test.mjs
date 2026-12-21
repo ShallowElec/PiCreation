@@ -7,6 +7,7 @@ import { createKernel } from '../../packages/kernel/src/kernel'
 import { createCollabService, initState, issueCreator } from './service.mjs'
 
 let owner, member, service, directory, creator
+let dropApproval = false
 const origin = 'https://peer.example.com'
 const keychain = { encrypt: async (value) => Buffer.from(value), decrypt: async (data) => data.toString() }
 const cert = (byte) => Array(32).fill(byte).join(':')
@@ -27,6 +28,11 @@ vi.mock('../../packages/kernel/src/collaboration/transport', () => ({
       const result = Promise.withResolvers()
       stream.writeHead = (status, headers) => {
         stream.headersSent = true
+        if (dropApproval && request.url.endsWith('/approve') && status === 200) {
+          dropApproval = false
+          result.reject(new Error('lost approval reply'))
+          return
+        }
         result.resolve(new Response(Readable.toWeb(stream), { status, headers }))
       }
       init.signal?.addEventListener(
@@ -61,6 +67,7 @@ async function accept(app, kind, code) {
 }
 
 beforeEach(async () => {
+  dropApproval = false
   sent.length = 0
   directory = await mkdtemp(join(tmpdir(), 'pic-peer-test-'))
   owner = await desktop('owner')
@@ -146,6 +153,18 @@ it('limits a viewer to the approved project view and never sends script text to 
   expect(JSON.stringify(document)).not.toContain(directory)
 })
 
+it('accepts an explicit retry of the same approval after losing the service reply', async () => {
+  const { room, invite } = await owner.peerHost('edit')
+  const memberState = await accept(member, 'invite', invite)
+  const { state } = await waiting(owner, room, (r) => r.state.phase === 'checking')
+  dropApproval = true
+  await expect(owner.peerApprove(room, state.request)).rejects.toThrow('lost approval reply')
+  expect((await owner.peerPoll(room)).state).toMatchObject({ phase: 'checking', request: state.request, code: memberState.code })
+  await owner.peerApprove(room, state.request)
+  await waiting(member, room, (r) => r.state.phase === 'approved')
+  expect((await owner.peerPoll(room)).state.phase).toBe('approved')
+})
+
 it('commits a signed edit once and recovers its lost acknowledgement after reapproval', async () => {
   const room = await connect()
   await member.peerDraft(room, 'story', '渡轮已经离开')
@@ -183,6 +202,21 @@ it('keeps the member draft through restart, stops submissions offline and requir
   const synced = await member.peerPoll(next)
   expect(synced.document.items[0].value).toBe('我的版本')
   expect(synced.draft).toBeUndefined()
+})
+
+it('retains the last local keystroke if the channel drops before its queued save', async () => {
+  await script('连夜赶到港口')
+  const room = await connect()
+  await member.peerDraft(room, 'story', '渡')
+  await member.peerPause(room)
+  await member.peerDraft(room, 'story', '渡轮')
+  await expect(member.peerSubmit(room, false, 0)).rejects.toThrow('已暂停')
+  await member.peerLeave(room)
+  await owner.peerLeave(room)
+  const next = await connect()
+  const state = await member.peerPoll(next)
+  expect(state.draft).toMatchObject({ value: '渡轮', status: 'draft' })
+  expect(state.document.items[0].value).toBe('连夜赶到港口')
 })
 
 it('lets the owner start again after closing the last stream of the controlling tab', async () => {
