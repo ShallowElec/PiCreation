@@ -408,9 +408,22 @@
   grid-column: span 3;
 }
 
-@media (min-width: 2100px) {
-  .home-grid.many {
+@media (min-width: 1480px) {
+  .home-grid.many,
+  .home-grid.few-4 {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .home-grid.few-4 > .home-card {
+    grid-column: auto;
+  }
+}
+@media (min-width: 2100px) {
+  .home-grid.many,
+  .home-grid.few-5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .home-grid.few-5 > .home-card:nth-child(n) {
+    grid-column: auto;
   }
 }
 
