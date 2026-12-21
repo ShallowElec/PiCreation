@@ -16,7 +16,7 @@ import { toast } from '../toast'
 import { Card, Status } from '../ui/labels'
 import { openPeerLink } from './link'
 import { PeerCut } from './PeerCut'
-import { PeerLayout, PeerMedia } from './PeerMedia'
+import { PeerAssets, PeerLayout, PeerMedia } from './PeerMedia'
 
 type Connection = 'connecting' | 'direct' | 'relay' | 'paused'
 type ReviewKind = 'service' | 'invite'
@@ -124,6 +124,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   const [approving, setApproving] = useState<string>()
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<'join' | 'room' | null>(null)
+  const panel = useRef<HTMLDetailsElement>(null)
   const link = useRef<(() => void) | null>(null)
   const memberLinks = useRef(new Map<string, () => void>())
   const hostedRooms = useRef<HostedMember[]>([])
@@ -516,10 +517,16 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     endMember,
     endAll,
   }
+  const ready = new Set(update?.availableMedia)
+  if (update?.transfer?.state === 'ready') ready.add(update.transfer.asset)
   return (
     <CollaborationContext value={value}>
       {children}
-      {open && <CollaborationDialog store={store} localProjectName={localProjectName} restoredDraft={restoredDraft} />}
+      {open && (
+        <PeerAssets value={{ ready, panel: connection === 'direct' || connection === 'relay' ? panel : undefined }}>
+          <CollaborationDialog store={store} localProjectName={localProjectName} restoredDraft={restoredDraft} />
+        </PeerAssets>
+      )}
     </CollaborationContext>
   )
 }
@@ -646,7 +653,7 @@ function CollaborationDialog({
         onKeyDown={shared ? (event) => event.stopPropagation() : undefined}
       >
         <header className="collaboration-head">
-          <h2>{shared ? update?.document?.project : '协作'}</h2>
+          <h2>{shared ? update?.document?.name : '协作'}</h2>
           <button type="button" className="icon-button small" aria-label="关闭" onClick={collaboration.close}>
             <icon.Close />
           </button>
@@ -1022,7 +1029,12 @@ function SharedWorkspace({
   onSubmit(): void
   onReturn(): void
 }) {
-  const [view, setView] = useState<SharedView>('canvas')
+  const [view, setView] = useState<SharedView>(() => {
+    if (document.layout?.length) return 'canvas'
+    if (document.items.some((item) => item.kind === 'script' && item.value.trim())) return 'script'
+    if (document.items.some((item) => item.kind === 'shot')) return 'board'
+    return document.items.some((item) => item.kind === 'cut') ? 'edit' : 'canvas'
+  })
   const target = draft && document.items.find((item) => item.key === draft.key)
   const change = (item: PeerItem, value: string) => {
     if (!editable || (draft && draft.key !== item.key)) return
@@ -1031,8 +1043,7 @@ function SharedWorkspace({
   const positions = new Map(
     document.items.filter((item) => item.kind === 'position').map((item) => [item.key.slice('position:'.length), item]),
   )
-  const media = new Set(update.availableMedia)
-  if (update.transfer?.state === 'ready') media.add(update.transfer.asset)
+  const { ready: media } = useContext(PeerAssets)
   const fields = (kinds: readonly PeerItem['kind'][]) =>
     document.items
       .filter((item) => kinds.includes(item.kind))
@@ -1040,8 +1051,8 @@ function SharedWorkspace({
   return (
     <main className="collaboration-shared" aria-label="共享工作区">
       <header className="collaboration-shared-head">
-        <strong>{document.project}</strong>
-        <span className="collaboration-shared-hint">访客 · {room.permission === 'edit' ? '可编辑' : '仅查看'}</span>
+        <strong>{document.name}</strong>
+        <span className="collaboration-shared-hint">访客</span>
         <RoomStatus room={room} connection={connection} />
         <span className="collaboration-local">本机：{projectName}</span>
         {draft && (
@@ -1073,7 +1084,7 @@ function SharedWorkspace({
         ))}
         <span className="collaboration-one-target">一次提交一个目标{target ? ` · ${target.name}` : ''}</span>
       </nav>
-      <section className={`collaboration-shared-view ${view}`}>
+      <section className="collaboration-shared-view" data-view={view}>
         <PeerMedia
           document={document}
           room={room.room}

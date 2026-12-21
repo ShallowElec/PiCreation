@@ -2,6 +2,7 @@ import type { PeerRoom, PeerUpdate } from '@picreation/kernel/shared/calls/colla
 import type { Session } from '@picreation/kernel/shared/api'
 import type { Api } from '@picreation/kernel/shared/api'
 import { KernelError } from '@picreation/kernel/shared/rpc'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -358,7 +359,7 @@ it('keeps a shared view-only project read-only', async () => {
         signals: [],
         outgoing: [],
         document: {
-          project: '海边灯塔',
+          project: 'e75de12b-3430-4020-b3e4-7e5f120076f7',
           document: room.room,
           rev: 1,
           name: '第一场',
@@ -377,10 +378,65 @@ it('keeps a shared view-only project read-only', async () => {
   await shown.settle()
   await shown.click('协作')
   await shown.click('邀请协作')
+  expect(shown.text()).toContain('第一场')
+  expect(shown.text()).not.toContain('e75de12b-3430-4020-b3e4-7e5f120076f7')
+  expect(shown.tagged('textarea')).toContainEqual(expect.objectContaining({ 'aria-label': '剧本' }))
+  await shown.click('画布')
+  expect(shown.text()).toContain('没有画布卡片')
   await shown.click('剧本')
   await shown.type('剧本', '不应写入')
 
   expect(api.peerDraft).not.toHaveBeenCalled()
+})
+
+it('names missing audio once before preview and clears the warning on receipt without requesting unrelated files', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  const voice = { asset: 'a'.repeat(64) + '.mp3', kind: 'audio' as const, name: '父亲的录音' }
+  const cut = emptyCut('first')
+  for (const start of [0, 24])
+    cut.sounds.push({
+      id: String(start),
+      start,
+      frames: 24,
+      track: 'dialogue',
+      source: voice,
+      inFrame: 0,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+    })
+  const initial: PeerUpdate = {
+    state: { ...room, owner: false, phase: 'connected' },
+    signals: [],
+    outgoing: [],
+    availableMedia: [],
+    document: {
+      project: '短片',
+      document: room.room,
+      rev: 1,
+      name: '渡轮',
+      media: [voice, { ...voice, asset: 'b'.repeat(64) + '.mp3', name: '备选' }],
+      items: [{ key: 'cut:first', kind: 'cut', name: cut.name, value: JSON.stringify(cut) }],
+    },
+  }
+  let receive!: (next: PeerUpdate) => void
+  link.mockImplementationOnce(((_api: Api, _initial: PeerRoom, onUpdate: (value: PeerUpdate, conn: 'direct') => void) => {
+    receive = (next) => onUpdate(next, 'direct')
+    receive(initial)
+    return () => undefined
+  }) as typeof link)
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  expect(shown.text()).toContain('缺少 1 个素材')
+  expect(shown.text()).toContain('待获取：父亲的录音')
+  await shown.settle(() => receive({ ...initial, transfer: { asset: voice.asset, state: 'ready', done: 1, total: 1 } }))
+  expect(shown.text()).not.toContain('缺少')
 })
 
 it('shows a recovered-draft prompt after rejoining receives a persisted draft', async () => {

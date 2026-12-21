@@ -19,7 +19,7 @@ test('a returning owner chooses a project before seeing the canvas and can retur
     await expect(home.getByRole('button', { name: '打开「未命名项目 2」' })).toHaveAttribute('aria-current', 'true')
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 680))
     await home.getByRole('button', { name: '更多操作：未命名项目 2', exact: true }).click()
-    await expect(page.getByRole('button', { name: '删除', exact: true })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: /^删除(?: 先打开其他项目)?$/ })).toBeInViewport({ ratio: 1 })
     await page.getByRole('button', { name: '导出项目', exact: true }).click({ trial: true })
     await page.keyboard.press('Escape')
     await home.getByRole('button', { name: '打开「未命名项目」' }).click()

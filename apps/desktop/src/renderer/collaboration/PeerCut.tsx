@@ -1,12 +1,13 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { PeerItem } from '@picreation/kernel/shared/calls/collaboration'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
-import { cutSchema, pictureLength, type Cut, type FilmSource } from '@picreation/kernel/shared/timeline'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { audible, cutSchema, pictureLength, type Cut, type FilmSource } from '@picreation/kernel/shared/timeline'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { timecode } from '../film/assemble'
 import { Inspector } from '../film/Inspector'
 import { Monitor } from '../film/Monitor'
 import { Timeline } from '../film/Timeline'
+import { PeerAssets } from './PeerMedia'
 import './peer.css'
 
 interface Props {
@@ -20,6 +21,7 @@ interface Props {
 const audioUrl = (source: FilmSource) => assetUrl(source.asset)
 
 export function PeerCut({ item, value, editable, onChange, onFocus }: Props) {
+  const { ready, panel } = useContext(PeerAssets)
   const cut = useMemo(() => {
     try {
       return cutSchema.safeParse(JSON.parse(value)).data
@@ -29,6 +31,13 @@ export function PeerCut({ item, value, editable, onChange, onFocus }: Props) {
   }, [value])
   const [open, setOpen] = useState(false)
   if (!cut) return <p role="alert">无法读取剪辑</p>
+  const missing = new Map<string, string>()
+  const requireSource = (source: FilmSource) => {
+    if (!ready.has(source.asset)) missing.set(source.asset, source.name || '未命名素材')
+  }
+  for (const clip of cut.clips) if (!clip.excluded && clip.source) requireSource(clip.source)
+  for (const sound of cut.sounds) if (audible(cut, sound.track)) requireSource(sound.source)
+  const warning = missing.size ? `缺少 ${missing.size} 个素材` : ''
   return (
     <>
       <button
@@ -45,12 +54,39 @@ export function PeerCut({ item, value, editable, onChange, onFocus }: Props) {
         </span>
         <span>查看剪辑</span>
       </button>
-      {open && <SharedTimeline cut={cut} editable={editable} onChange={onChange} onClose={() => setOpen(false)} />}
+      {warning && (
+        <div className="peer-missing">
+          <strong>{warning}</strong>
+          <span>待获取：{[...missing.values()].join('、')}</span>
+          {panel && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                const details = panel.current
+                if (!details) return
+                details.open = true
+                details.scrollIntoView({ block: 'start' })
+                details.querySelector('summary')?.focus({ preventScroll: true })
+              }}
+            >
+              打开素材
+            </button>
+          )}
+        </div>
+      )}
+      {open && <SharedTimeline cut={cut} warning={warning} editable={editable} onChange={onChange} onClose={() => setOpen(false)} />}
     </>
   )
 }
 
-function SharedTimeline({ cut, editable, onClose, onChange }: Pick<Props, 'editable' | 'onChange'> & { cut: Cut; onClose(): void }) {
+function SharedTimeline({
+  cut,
+  warning,
+  editable,
+  onClose,
+  onChange,
+}: Pick<Props, 'editable' | 'onChange'> & { cut: Cut; warning: string; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [frame, setFrame] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -98,7 +134,7 @@ function SharedTimeline({ cut, editable, onClose, onChange }: Pick<Props, 'edita
         <button
           type="button"
           className="pill"
-          disabled={!length}
+          disabled={!length || !!warning}
           onClick={() => {
             if (frame >= length) setFrame(0)
             setPlaying(!playing)
@@ -115,7 +151,13 @@ function SharedTimeline({ cut, editable, onClose, onChange }: Pick<Props, 'edita
         </button>
       </header>
       <div className="peer-player">
-        <Monitor cut={cut} frame={Math.max(0, Math.min(frame, length - 1))} playing={playing} onSeek={setFrame} onPause={pause} />
+        {warning ? (
+          <p className="peer-not-ready" role="status">
+            {warning}，请返回协作获取素材
+          </p>
+        ) : (
+          <Monitor cut={cut} frame={Math.max(0, Math.min(frame, length - 1))} playing={playing} onSeek={setFrame} onPause={pause} />
+        )}
         {selected && (
           <Inspector
             cut={cut}

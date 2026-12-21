@@ -1,6 +1,6 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { PeerDocument, PeerUpdate } from '@picreation/kernel/shared/calls/collaboration'
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import { api } from '../bridge'
 import './peer.css'
 
@@ -16,7 +16,12 @@ interface Props {
 const kinds = { image: '图片', video: '视频', audio: '音频' }
 const noMedia: readonly string[] = []
 
+export const PeerAssets = createContext<{ ready: ReadonlySet<string>; panel?: RefObject<HTMLDetailsElement | null> | undefined }>({
+  ready: new Set(),
+})
+
 export function PeerMedia({ document, room, projectName, transfer, availableMedia = noMedia, showLayout = true }: Props) {
+  const { panel } = useContext(PeerAssets)
   const [ready, setReady] = useState<Set<string>>(() => new Set())
   const [error, setError] = useState('')
   const [requested, setRequested] = useState<Set<string>>(() => new Set())
@@ -73,7 +78,7 @@ export function PeerMedia({ document, room, projectName, transfer, availableMedi
         </details>
       )}
       {!!sources.length && (
-        <details>
+        <details ref={panel}>
           <summary>素材 · {sources.length}</summary>
           {pending && (
             <div className="peer-media-confirm" role="dialog" aria-label="确认获取素材">
@@ -137,7 +142,7 @@ export function PeerLayout({
   onMove,
 }: {
   document: PeerDocument
-  ready: Set<string>
+  ready: ReadonlySet<string>
   editable?: boolean
   onMove?(id: string, x: number, y: number): void
 }) {

@@ -105,3 +105,22 @@
 .peer-player > .film-monitor {
   flex: 1;
 }
+.peer-missing {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 13px;
+}
+.peer-missing strong {
+  color: var(--warn, #eac389);
+  white-space: nowrap;
+}
+.peer-missing span {
+  flex: 1;
+  overflow-wrap: anywhere;
+  color: var(--sr-t2);
+}
+.peer-not-ready {
+  margin: auto;
+  color: var(--sr-t2);
+}

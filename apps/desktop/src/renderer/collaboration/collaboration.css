@@ -162,7 +162,7 @@
   line-height: 1.65;
 }
 
-.collaboration-shared-view.script textarea {
+.collaboration-shared-view[data-view='script'] textarea {
   min-height: min(58vh, 720px);
   font-size: 16px;
 }

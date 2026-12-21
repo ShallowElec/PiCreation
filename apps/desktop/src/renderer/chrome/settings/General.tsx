@@ -22,10 +22,11 @@ export function General({ store }: { store: Store }) {
     <>
       <About store={store} />
       {own && <Storage store={store} />}
+      {/* Keep this deep link above the remote settings that are inserted after their IPC replies. */}
+      <CollaborationSettings store={store} />
       {admin && !server && <LocalConnection />}
       {admin && !server && <Remote store={store} />}
       {admin && <RemoteCompute store={store} />}
-      <CollaborationSettings store={store} />
     </>
   )
 }
