@@ -325,6 +325,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     draftRef,
     setSelection,
     draft: (at, recipe) => startDraft(at, [], recipe),
+    draftExact: (at, recipe) => startDraft(at, [], recipe, undefined, '', undefined, true),
     socketUnder,
     local,
   })

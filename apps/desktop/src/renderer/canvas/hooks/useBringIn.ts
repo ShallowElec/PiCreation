@@ -9,7 +9,7 @@ import { holds, type Store } from '../../store'
 import { toast } from '../../toast'
 import { ASK_TO_EDIT } from '../../ui/labels'
 import { toWorld, type Point, type Rect } from '../camera'
-import { bounds, bringInto, clearSpot, pictureFootprint, TOOLBAR_EDGE } from '../geometry'
+import { bounds, bringInto, intersects, pictureFootprint, TOOLBAR_EDGE } from '../geometry'
 import { incoming, MODEL_TYPE, type Incoming } from '../incoming'
 import type { Dropping, Picture } from '../layers/NodesLayer'
 import type { LibraryState } from '../library/Library'
@@ -41,6 +41,8 @@ interface Bring {
   setSelection(ids: ReadonlySet<string>): void
   /** Starts a new picture at `at` with `recipe`. */
   draft(at: Point, recipe: Recipe): void
+  /** Starts a new picture at exactly `at`, without moving it clear of another card. */
+  draftExact(at: Point, recipe: Recipe): void
   socketUnder: Sockets['socketUnder']
   local(e: { clientX: number; clientY: number }): Point
 }
@@ -162,14 +164,25 @@ export function useBringIn(b: Bring): BringIn {
     [setSelection],
   )
 
-  const bringIn = (what: Incoming, at: Point, into = socketUnder(at)) => {
+  const modelDrop = (at: Point, dimensions: Pick<Recipe, 'width' | 'height'>) => {
+    const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * dimensions.height) / dimensions.width }
+    const rect = { x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }
+    const invalid = act.allRects(store).some((other) => intersects(pictureFootprint(rect), pictureFootprint(other)))
+    return { rect, invalid }
+  }
+
+  const bringIn = (what: Incoming, at: Point, into = socketUnder(at), exactModel = false) => {
     if (what.kind === 'copied') void arrive(act.paste(store, what.copied, at, inView()))
     else if (what.kind === 'project') void act.projects.importFile(what.file).catch(act.failed)
     else if (what.kind === 'recipes') void arrive(act.pasteRecipes(store, what.text, at))
     else if (what.kind === 'pictures') {
       void arrive(act.importPictures(store, what.sources, into ? { into: into.node, role: into.zone } : { at }, inView()))
-    } else if (what.kind === 'model') draft(at, act.modelRecipe(store, what.model))
-    else draft(at, act.newRecipe(store, what.text))
+    } else if (what.kind === 'model') {
+      const recipe = act.modelRecipe(store, what.model)
+      if (exactModel) {
+        if (!modelDrop(at, recipe).invalid) b.draftExact(at, recipe)
+      } else draft(at, recipe)
+    } else draft(at, act.newRecipe(store, what.text))
   }
 
   const [dropping, setDropping] = useState<Dropping | null>(null)
@@ -199,9 +212,8 @@ export function useBringIn(b: Bring): BringIn {
     if (model) {
       // Drag data is protected until drop, so use the new-picture dimensions that every model starts from here.
       const { width, height } = store.state.settings
-      const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * height) / width }
-      const at = clearSpot(world, size, act.allRects(store))
-      const next = { rects: [{ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }], into: null }
+      const { rect, invalid } = modelDrop(world, { width, height })
+      const next = { rects: [rect], into: null, model: true, ...(invalid && { invalid: '已有卡片' as const }) }
       if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
       return
     }
@@ -232,7 +244,8 @@ export function useBringIn(b: Bring): BringIn {
       // A project file comes in as a project of its own and leaves this one as it is, so a page that may open projects
       // (`own`) brings it in where it only looks. One that may edit but not open projects is refused by the kernel in its
       // words; one that may do neither is told it only looks, as for anything else.
-      if (holds(store.state, 'edit') || (what.kind === 'project' && holds(store.state, 'own'))) bringIn(what, at)
+      if (holds(store.state, 'edit') || (what.kind === 'project' && holds(store.state, 'own')))
+        bringIn(what, at, undefined, what.kind === 'model')
       else toast(ASK_TO_EDIT)
     }
   }

@@ -23,6 +23,7 @@ vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toa
 function bringing(scopes: string[], session: object = {}) {
   const store = new Store({ runs: [], preferences: {}, principal: { scopes }, ...session } as unknown as Session, { state: 'idle' })
   const draft = vi.fn()
+  const draftExact = vi.fn()
   let bring: BringIn | undefined
   function Probe() {
     bring = useBringIn({
@@ -39,13 +40,14 @@ function bringing(scopes: string[], session: object = {}) {
       draftRef: { current: null },
       setSelection: () => undefined,
       draft,
+      draftExact,
       socketUnder: () => null,
       local: (e) => ({ x: e.clientX, y: e.clientY }),
     })
     return null
   }
   const page = mount(<Probe />)
-  return { store, draft, page, bring: () => bring }
+  return { store, draft, draftExact, page, bring: () => bring }
 }
 
 /** Drops `data` on the canvas of a page whose person holds `scopes`: the pictures it starts, and what it says. */
@@ -73,8 +75,8 @@ it('a project file dropped on a project shared to be looked at only is still imp
   expect({ imported: imported.mock.calls.map(([file]) => file.name), said }).toEqual({ imported: ['海边.picreation'], said: [] })
 })
 
-it('a model’s landing preview avoids a picture already on the canvas', async () => {
-  const { store, page, bring } = bringing(['view', 'edit'], {
+it('a model stays under the pointer and is refused over another card', async () => {
+  const { store, draft, draftExact, page, bring } = bringing(['view', 'edit'], {
     backend: { models: [], backends: [] },
     settings: { model: '', tier: '', width: 1024, height: 512, count: 1 },
   })
@@ -89,12 +91,15 @@ it('a model’s landing preview avoids a picture already on the canvas', async (
     outputs: {},
   }
   store.set({ doc: { nodes: { picture: { id: 'picture', type: IMAGE, position: { x: occupied.x, y: occupied.y }, params } }, edges: {} } })
+  const newRecipe = vi.spyOn(act, 'newRecipe')
+  let protectedData = true
   const drag = {
     items: [],
     files: [],
     types: [MODEL_TYPE],
     getData: () => {
-      throw new Error('drag data is protected until drop')
+      if (protectedData) throw new Error('drag data is protected until drop')
+      return JSON.stringify({ ref: { kind: 'model', name: '拖入的模型' } })
     },
   }
   await page.settle(() =>
@@ -106,12 +111,40 @@ it('a model’s landing preview avoids a picture already on the canvas', async (
     } as unknown as React.DragEvent),
   )
   const preview = bring()?.dropping?.rects[0]
-  expect(preview).toBeDefined()
-  expect(
-    preview &&
-      preview.x < occupied.x + occupied.w &&
-      occupied.x < preview.x + preview.w &&
-      preview.y < occupied.y + occupied.h &&
-      occupied.y < preview.y + preview.h,
-  ).toBe(false)
+  expect([preview, bring()?.dropping?.invalid]).toEqual([{ x: 340, y: 420, w: 320, h: 160 }, '已有卡片'])
+  expect(newRecipe).not.toHaveBeenCalled()
+  protectedData = false
+  await page.settle(() =>
+    bring()?.handlers.onDrop({
+      preventDefault: () => undefined,
+      dataTransfer: drag,
+      clientX: 500,
+      clientY: 500,
+    } as unknown as React.DragEvent),
+  )
+  expect(draft).not.toHaveBeenCalled()
+  expect(draftExact).not.toHaveBeenCalled()
+
+  store.set({ doc: { nodes: {}, edges: {} } })
+  protectedData = true
+  await page.settle(() =>
+    bring()?.handlers.onDragOver({
+      preventDefault: () => undefined,
+      dataTransfer: drag,
+      clientX: 1000,
+      clientY: 1000,
+    } as unknown as React.DragEvent),
+  )
+  expect([bring()?.dropping?.rects[0], bring()?.dropping?.invalid]).toEqual([{ x: 840, y: 920, w: 320, h: 160 }, undefined])
+  protectedData = false
+  await page.settle(() =>
+    bring()?.handlers.onDrop({
+      preventDefault: () => undefined,
+      dataTransfer: drag,
+      clientX: 1000,
+      clientY: 1000,
+    } as unknown as React.DragEvent),
+  )
+  expect(draft).not.toHaveBeenCalled()
+  expect(draftExact).toHaveBeenCalledWith({ x: 1000, y: 1000 }, expect.objectContaining({ refs: [{ kind: 'model', name: '拖入的模型' }] }))
 })

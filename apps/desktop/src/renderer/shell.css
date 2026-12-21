@@ -3225,6 +3225,17 @@ input.number {
   transform: translateX(-100%);
 }
 
+/* The page itself stops above Corners so no content can pass through its row. This matching, non-interactive layer
+   travels with the stage and carries its shade through that reserved bottom area, rather than exposing the canvas. */
+.stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  translate: 100% 0;
+  background: oklch(from var(--sr-void) l c h / 0.82);
+  pointer-events: none;
+}
+
 /* A place lies one window to the right of the canvas and scrolls as one page. The star's row stays at the bottom-left
    (.corner: 20 px up, as tall as Corners measures it, the marks on its icons a little above), so the page stops short of
    that band and nothing on it passes under the row, a billing pill taller than the star included. The backdrop stays
@@ -3238,7 +3249,6 @@ input.number {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  background: oklch(from var(--sr-void) l c h / 0.82);
   user-select: text;
   font-size: 14px;
   --measure: 1100px;
@@ -8616,6 +8626,33 @@ button.first-run-plan {
 :root[data-motion='off'] .drop-glow {
   animation: none;
   transition: none;
+}
+
+/* A model from the library stays under the pointer. Its shape is a placement decision, not the drifting file preview. */
+.drop-glow.model-drop {
+  border: calc(1px * var(--inv)) solid oklch(0.84 0.035 190 / 0.88);
+  background: oklch(0.84 0.035 190 / 0.06);
+  box-shadow: none;
+  transition: none;
+  animation: none;
+}
+
+.drop-glow.model-drop.invalid {
+  border-color: oklch(0.65 0.22 25 / 0.98);
+  background: oklch(0.65 0.22 25 / 0.13);
+}
+
+.drop-reason {
+  position: absolute;
+  top: calc(-22px * var(--inv));
+  left: 0;
+  padding: calc(2px * var(--inv)) calc(6px * var(--inv));
+  border-radius: calc(4px * var(--inv));
+  color: oklch(0.85 0.12 25);
+  background: oklch(0.18 0.03 25 / 0.92);
+  font-size: calc(12px * var(--inv));
+  line-height: calc(16px * var(--inv));
+  white-space: nowrap;
 }
 
 /* ---- a narrow window: a place has room for one column; below 900 px too the inspector is a sheet (canvas2d.css) ---- */

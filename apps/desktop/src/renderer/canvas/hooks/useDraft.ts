@@ -151,6 +151,7 @@ export interface DraftState {
     feeds?: act.Draft['feeds'],
     suggested?: string,
     textMode?: act.Draft['textMode'],
+    exact?: boolean,
   ): void
   /**
    * Makes the drafted picture. Leaving a draft with words or lines in it keeps it as a picture not run yet, which then
@@ -379,6 +380,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       feeds?: act.Draft['feeds'],
       suggested = '',
       textMode?: act.Draft['textMode'],
+      exact = false,
     ) => {
       select(NOTHING)
       // What a run of the draft before was refused for is not this one's.
@@ -390,7 +392,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       const words = shown && !recipe.prompt && textMode === undefined ? kept.current || suggested : ''
       if (shown) kept.current = ''
       const own = words ? { ...recipe, prompt: words } : recipe
-      const spot = clearSpot(at, draftSize(own), act.allRects(store))
+      const spot = exact ? at : clearSpot(at, draftSize(own), act.allRects(store))
       setDraft({ at: spot, recipe: own, inputs, ...(feeds && { feeds }), ...(textMode !== undefined && { textMode }) })
     },
     [store, setDraft, select],

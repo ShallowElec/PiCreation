@@ -5,10 +5,19 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { devices, expect, type Locator, type Page } from '@playwright/test'
+import sharp from 'sharp'
 import { makePicture, newHome, node, personToken, startKernel, test, TWO_RUNS, unfoldPlaces } from './app'
 
 /** The smallest PNG there is: one transparent pixel, in base64. */
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='
+
+async function pixelsAt(png: Buffer, points: readonly [number, number][]): Promise<number[][]> {
+  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  return points.map(([x, y]) => {
+    const start = (Math.floor(y) * info.width + Math.floor(x)) * info.channels
+    return [...data.subarray(start, start + info.channels)]
+  })
+}
 
 /** The name the browser reaches the kernel by over the network: not a loopback name, so plain HTTP to it is not secure. */
 const NETWORK_NAME = 'picreation.test'
@@ -75,7 +84,7 @@ test('in a browser, the page the kernel serves makes a picture where the user do
   }
 })
 
-test('in a browser, the sky stays in the window behind a place, one sky for the canvas and the places', async ({ page }) => {
+test('in a browser, the sky stays in the window behind a place, whose shade has no bottom seam', async ({ page }) => {
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
@@ -85,6 +94,17 @@ test('in a browser, the sky stays in the window behind a place, one sky for the 
     await page.getByRole('radio', { name: '星空', exact: true }).click()
     await expect.poll(() => page.getByRole('region', { name: '设置' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
     await expect(page.locator('canvas.sky')).toBeInViewport({ ratio: 1 })
+    await page.getByRole('radio', { name: '纯色', exact: true }).click()
+    await page.getByLabel('背景颜色', { exact: true }).fill('#ffffff')
+    await expect(page.locator('.backdrop.backdrop-solid')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+    const place = (await page.locator('.place').boundingBox())!
+    const shot = await page.screenshot({ scale: 'css' })
+    const x = page.viewportSize()!.width - 48
+    const [above, below] = await pixelsAt(shot, [
+      [x, place.y + place.height - 12],
+      [x, page.viewportSize()!.height - 12],
+    ])
+    expect(above).toEqual(below)
   } finally {
     await close()
   }

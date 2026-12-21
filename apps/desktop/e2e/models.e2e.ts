@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
-import { launch, newHome, test, unfoldPlaces } from './app'
+import { launch, makePicture, newHome, node, test, unfoldPlaces } from './app'
 
 /** A safetensors file of one-byte tensors with these names: enough for the library to tell what it is. */
 function safetensors(path: string, names: string[]): void {
@@ -31,10 +31,11 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
     }, folder)
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
+    await makePicture(window, [0.5, 0.5], '占位图片')
     await unfoldPlaces(window)
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
     const tools = place.locator('.place-head .place-tools')
     await expect(tools.getByRole('button', { name: '更多', exact: true })).toBeVisible()
     await tools.getByRole('button', { name: '更多', exact: true }).click()
@@ -69,10 +70,36 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
     // The place slides away under the drag, and the canvas takes the drop where the pointer lets go.
     await expect(place).toHaveCount(0)
     const [w = 0, h = 0] = await window.evaluate(() => [innerWidth, innerHeight])
-    const at = { clientX: w / 2, clientY: h / 2 }
-    await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
-    await expect(window.locator('.drop-glow')).toHaveCount(1)
-    await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
+    const canvas = window.locator('.canvas')
+    const occupied = await node(window, '占位图片').boundingBox()
+    if (!occupied) throw new Error('no picture to test an occupied drop')
+    const overPicture = { clientX: occupied.x + occupied.width / 2, clientY: occupied.y + occupied.height / 2 }
+    await canvas.dispatchEvent('dragover', { dataTransfer, ...overPicture })
+    const invalid = window.locator('.model-drop.invalid')
+    await expect(invalid).toHaveCount(1)
+    await expect(invalid.locator('.drop-reason')).toHaveText('已有卡片')
+    const invalidBox = await invalid.boundingBox()
+    if (!invalidBox) throw new Error('no occupied model preview')
+    expect(Math.abs(invalidBox.x + invalidBox.width / 2 - overPicture.clientX)).toBeLessThan(2)
+    expect(Math.abs(invalidBox.y + invalidBox.height / 2 - overPicture.clientY)).toBeLessThan(2)
+    await canvas.dispatchEvent('drop', { dataTransfer, ...overPicture })
+    await expect(window.locator('.drop-glow')).toHaveCount(0)
+    await expect(window.locator('.draft-card')).toHaveCount(0)
+    await expect(node(window, '占位图片')).toBeVisible()
+
+    const occupiedMiddle = occupied.x + occupied.width / 2
+    const left = w * 0.15
+    const right = w * 0.85
+    const at = { clientX: Math.abs(occupiedMiddle - left) > Math.abs(occupiedMiddle - right) ? left : right, clientY: h * 0.45 }
+    await canvas.dispatchEvent('dragover', { dataTransfer, ...at })
+    const preview = window.locator('.model-drop:not(.invalid)')
+    await expect(preview).toHaveCount(1)
+    const previewBox = await preview.boundingBox()
+    if (!previewBox) throw new Error('no model preview')
+    expect(Math.abs(previewBox.x + previewBox.width / 2 - at.clientX)).toBeLessThan(2)
+    expect(Math.abs(previewBox.y + previewBox.height / 2 - at.clientY)).toBeLessThan(2)
+    await canvas.dispatchEvent('drop', { dataTransfer, ...at })
+    await expect(window.locator('.drop-glow')).toHaveCount(0)
     // No backend here runs the file: the draft keeps it rather than taking a model that can run.
     await expect(window.locator('.draft-card')).toContainText('sdxl-base')
   } finally {

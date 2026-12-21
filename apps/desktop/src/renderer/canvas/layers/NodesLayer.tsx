@@ -41,6 +41,9 @@ export interface Picture {
 export interface Dropping {
   rects: Rect[]
   into: { node: string; zone: Role } | null
+  /** A model stays under the pointer and is refused where its whole card would cover another. */
+  invalid?: '已有卡片'
+  model?: boolean
 }
 
 /**
@@ -311,9 +314,12 @@ export function NodesLayer({
       {dropping?.rects.map((r, i) => (
         <div
           key={i}
-          className="drop-glow"
+          className={`drop-glow${dropping.model ? ' model-drop' : ''}${dropping.invalid ? ' invalid' : ''}`}
+          data-reason={dropping.invalid}
           style={{ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w, height: r.h, animationDelay: `${-i * 0.3}s` }}
-        />
+        >
+          {dropping.invalid && <span className="drop-reason">{dropping.invalid}</span>}
+        </div>
       ))}
     </>
   )
