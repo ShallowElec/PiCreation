@@ -8,7 +8,16 @@ import * as commands from '../actions/commands'
 import { declared, runsFree } from '../canvas/RecipeBar'
 import type { Store } from '../store'
 import { continuityItems } from '../storyboard/continuity'
-import { failedShotNodes, selectedTake, shotCandidates, shotNodes, shotSettings, type ShotCandidate, type ShotNode } from './shotMedia'
+import {
+  failedShotNodes,
+  selectedTake,
+  selectedTakeImpact,
+  shotCandidates,
+  shotNodes,
+  shotSettings,
+  type ShotCandidate,
+  type ShotNode,
+} from './shotMedia'
 import './shotPanel.css'
 
 export interface ShotPanelProps {
@@ -84,6 +93,7 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
   const [connection, setConnection] = useState<{ from: string; to: string; role: Role } | null>(null)
   const [connectionNote, setConnectionNote] = useState<string | null>(null)
   const [selectionNote, setSelectionNote] = useState<string | null>(null)
+  const [selectionChange, setSelectionChange] = useState<{ shot: StoryShot; candidate: ShotCandidate } | null>(null)
   const [continuityShotId, setContinuityShotId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const episode = activeEpisode(film)
@@ -110,7 +120,7 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
   const shotCount = new Set(selectedReview.map((item) => item.shot.id)).size
   const selection = JSON.stringify([batchEstimate, selectedReview.map((item) => [item.node.id, item.node.image.recipe])])
   const pastSpent = store.state.spent?.length ? store.state.spent.map(money).join(' + ') : '无记录'
-  const select = async (shot: StoryShot, candidate: ShotCandidate) => {
+  const saveSelection = async (shot: StoryShot, candidate: ShotCandidate) => {
     if (readOnly || saving) return
     const savedShot = episode.shots.find((item) => item.id === shot.id) ?? { id: shot.id, references: [] }
     const existing = episode.takes.find((take) => take.shotId === shot.id && take.source.asset === candidate.source.asset)
@@ -134,11 +144,21 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
     try {
       if (await onChange(next)) {
         setCompare(null)
-        setSelectionNote(`已锁定「${candidate.source.name}」；剪辑中的片段不变`)
+        setSelectionNote(`已选用「${candidate.source.name}」 剪辑不变`)
+        setSelectionChange(null)
       }
     } finally {
       setSaving(false)
     }
+  }
+  const select = (shot: StoryShot, candidate: ShotCandidate) => {
+    if (readOnly || saving || selectionChange) return
+    const chosen = selectedTake(film, shot.id)
+    if (chosen && chosen.source.asset !== candidate.source.asset) {
+      setSelectionChange({ shot, candidate })
+      return
+    }
+    void saveSelection(shot, candidate)
   }
   const retry = async () => {
     setConfirmRetry(null)
@@ -307,6 +327,28 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
           </button>
         </p>
       )}
+      {selectionChange &&
+        (() => {
+          const chosen = selectedTake(film, selectionChange.shot.id)
+          const impact = chosen && selectedTakeImpact(store, film, story, selectionChange.shot.id, chosen)
+          return (
+            <section className="shot-confirm" role="alert" aria-label="更换选片">
+              <b>更换选片</b>
+              {impact?.cuts.length ? <span>剪辑：{impact.cuts.join('、')}</span> : null}
+              {impact?.followingShots.length ? <span>后续镜头：{impact.followingShots.join('、')}</span> : null}
+              {!impact?.cuts.length && !impact?.followingShots.length && <span>未发现旧版引用</span>}
+              <small>旧时间线和画布不变</small>
+              <div className="shot-confirm-actions">
+                <button type="button" disabled={saving} onClick={() => void saveSelection(selectionChange.shot, selectionChange.candidate)}>
+                  确认更换
+                </button>
+                <button type="button" disabled={saving} onClick={() => setSelectionChange(null)}>
+                  取消
+                </button>
+              </div>
+            </section>
+          )
+        })()}
       <div className="shot-panel-list">
         {shots.map((shot) => {
           const chosen = selectedTake(film, shot.id)
@@ -366,8 +408,8 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
                     <small>{candidate.cost ? money(candidate.cost) : '费用未知'}</small>
                     <button
                       type="button"
-                      disabled={readOnly || saving || chosen?.source.asset === candidate.source.asset}
-                      onClick={() => void select(shot, candidate)}
+                      disabled={readOnly || saving || Boolean(selectionChange) || chosen?.source.asset === candidate.source.asset}
+                      onClick={() => select(shot, candidate)}
                     >
                       {chosen?.source.asset === candidate.source.asset ? '已选' : '选用'}
                     </button>

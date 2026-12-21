@@ -132,7 +132,118 @@ it('pins an explicitly chosen real canvas asset without changing the cut', async
   expect(next.episodes[0]!.takes[0]).toMatchObject({ shotId: 's1', source: { asset: asset('a') }, references: [{ revisionId: 'old' }] })
   expect(next.episodes[0]!.shots[0]!.selected).toBe(next.episodes[0]!.takes[0]!.id)
   expect(next.episodes[0]!.cuts).toEqual(film.episodes[0]!.cuts)
-  await vi.waitFor(() => expect(page.text()).toContain('已锁定'))
+  await vi.waitFor(() => expect(page.text()).toContain('已选用'))
+})
+
+it('confirms a replacement and names only cuts and later shots that still use the old take', async () => {
+  const oldTake = {
+    id: 'take-old',
+    shotId: 's1',
+    source: { asset: asset('a'), kind: 'image' as const, width: 512, height: 512, name: '镜头 1' },
+    created: 1,
+    references: [],
+    notes: '',
+    by: '本机',
+  }
+  const selectedFilm: Film = {
+    ...film,
+    episodes: [
+      {
+        ...film.episodes[0]!,
+        takes: [oldTake],
+        shots: [{ id: 's1', references: [], selected: oldTake.id }],
+        cuts: [
+          {
+            ...film.episodes[0]!.cuts[0]!,
+            name: '粗剪',
+            clips: [
+              {
+                id: 'clip-old',
+                shotId: 's1',
+                name: '开场',
+                source: oldTake.source,
+                inFrame: 0,
+                frames: 24,
+                speed: 1,
+                fit: 'cover',
+                transition: 'cut',
+                transitionFrames: 0,
+                volume: 1,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  }
+  const nextNode = {
+    ...node,
+    id: 'node-2',
+    params: {
+      ...node.params,
+      name: '镜头 2',
+      shotId: 's2',
+      results: [
+        {
+          asset: asset('c'),
+          width: 512,
+          height: 512,
+          made: { recipe, inputs: [{ node: 'node-1', role: 'first', asset: asset('a') }], seed: 3 },
+        },
+      ],
+    },
+  }
+  const unrelatedNode = {
+    ...node,
+    id: 'node-3',
+    params: {
+      ...node.params,
+      name: '镜头 3',
+      shotId: 's3',
+      results: [
+        {
+          asset: asset('d'),
+          width: 512,
+          height: 512,
+          made: { recipe, inputs: [{ node: 'node-1', role: 'first', asset: asset('b') }], seed: 4 },
+        },
+      ],
+    },
+  }
+  const selectedStory: StoryDraft = {
+    ...story,
+    shots: [
+      story.shots[0]!,
+      { ...story.shots[0]!, id: 's2', number: '2', action: '林遥经过灯塔' },
+      { ...story.shots[0]!, id: 's3', number: '3', action: '林遥走向渡轮' },
+    ],
+  }
+  const changedStore = {
+    state: {
+      ...rawStore.state,
+      doc: {
+        nodes: { 'node-1': node, 'node-2': nextNode, 'node-3': unrelatedNode },
+        edges: { 'next-first': { id: 'next-first', from: { node: 'node-1', port: 'image' }, to: { node: 'node-2', port: 'first' } } },
+      },
+    },
+  } as never
+  const { page, onChange, props } = render({ film: selectedFilm, story: selectedStory, store: changedStore })
+
+  await page.click('选用')
+  expect(onChange).not.toHaveBeenCalled()
+  expect(page.text()).toContain('更换选片')
+  expect(page.text()).toContain('剪辑：粗剪')
+  expect(page.text()).toContain('后续镜头：镜头 2')
+  expect(page.text()).not.toContain('后续镜头：镜头 3')
+  await page.click('取消')
+  expect(onChange).not.toHaveBeenCalled()
+
+  await page.click('选用')
+  await page.click('确认更换')
+  const next = onChange.mock.calls[0]?.[0] as Film
+  expect(next.episodes[0]!.shots[0]!.selected).not.toBe(oldTake.id)
+  expect(next.episodes[0]!.cuts).toEqual(selectedFilm.episodes[0]!.cuts)
+  expect(props.onCanvas).not.toHaveBeenCalled()
 })
 
 it('requires confirmation before retrying only failed shot nodes', async () => {

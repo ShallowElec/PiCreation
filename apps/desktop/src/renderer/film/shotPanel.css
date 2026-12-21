@@ -58,6 +58,15 @@
 .shot-confirm {
   color: #f1d39b;
 }
+.shot-confirm[aria-label] {
+  display: grid;
+  gap: 5px;
+  justify-content: stretch;
+}
+.shot-confirm-actions {
+  display: flex;
+  gap: 7px;
+}
 .shot-review {
   margin: 10px 12px;
   padding: 9px;

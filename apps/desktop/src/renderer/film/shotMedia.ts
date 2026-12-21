@@ -2,7 +2,7 @@ import { kindOf, readImage, shownResult, type ImageParams, type Result } from '@
 import { activeEpisode, type Entity, type EntityRevision, type Film, type Take } from '@picreation/kernel/shared/film'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import type { Cost } from '@picreation/plugin-api'
-import type { StoryShot } from '@picreation/kernel/shared/story'
+import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import type { Store } from '../store'
 
 export interface ShotCandidate {
@@ -66,6 +66,47 @@ export function selectedTake(film: Film, shotId: string): Take | undefined {
   const episode = activeEpisode(film)
   const selected = episode?.shots.find((shot) => shot.id === shotId)?.selected
   return selected ? episode?.takes.find((take) => take.id === selected) : undefined
+}
+
+export interface SelectedTakeImpact {
+  cuts: string[]
+  followingShots: string[]
+}
+
+const shotName = (shot: StoryShot) => (shot.number ? `镜头 ${shot.number}` : shot.action || '未命名镜头')
+
+/** Lists only live canvas and edit references to the take that is about to be replaced. */
+export function selectedTakeImpact(store: Store, film: Film, story: StoryDraft, shotId: string, take: Take): SelectedTakeImpact {
+  const episode = activeEpisode(film)
+  const sourceNodes = new Set(
+    Object.entries(store.state.doc.nodes).flatMap(([id, node]) => {
+      const image = readImage(node)
+      return image?.results.some((result) => result.asset === take.source.asset) ? [id] : []
+    }),
+  )
+  const currentSources = new Set(
+    [...sourceNodes].filter((id) => {
+      const image = readImage(store.state.doc.nodes[id])
+      return image && shownResult(image)?.asset === take.source.asset
+    }),
+  )
+  const usedBy = new Set<string>()
+  for (const edge of Object.values(store.state.doc.edges)) if (currentSources.has(edge.from.node)) usedBy.add(edge.to.node)
+  for (const [id, node] of Object.entries(store.state.doc.nodes)) {
+    const image = readImage(node)
+    if (
+      image?.results.some((result) => result.made?.inputs.some((input) => input.asset === take.source.asset && sourceNodes.has(input.node)))
+    )
+      usedBy.add(id)
+  }
+  const index = story.shots.findIndex((shot) => shot.id === shotId)
+  const followingShots = story.shots
+    .filter((shot, shotIndex) => shotIndex > index && [...usedBy].some((id) => readImage(store.state.doc.nodes[id])?.shotId === shot.id))
+    .map(shotName)
+  return {
+    cuts: episode.cuts.filter((cut) => cut.clips.some((clip) => clip.source?.asset === take.source.asset)).map((cut) => cut.name),
+    followingShots,
+  }
 }
 
 export interface ShotSetting {
