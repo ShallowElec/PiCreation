@@ -10,10 +10,13 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import type { ModelChoice } from '@picreation/plugin-api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { thumbUrl, type BackendInfo } from '@picreation/kernel/shared/api'
+import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import {
   fitChange,
   freshness,
+  currentInputs,
   inputEdges,
+  isPictureAsset,
   isStale,
   money,
   offersFor,
@@ -21,6 +24,7 @@ import {
   placesOf,
   promptSource,
   runRecipe,
+  shownAsset,
   readImage,
   roleName,
   stepChain,
@@ -37,6 +41,7 @@ import { readText } from '@picreation/kernel/shared/text'
 import { currentValues, fieldPatch, fieldsProblem, listedModel, type FieldValue } from '@picreation/kernel/shared/modelFields'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
+import { api } from '../bridge'
 import type { ModelPick } from '../actions'
 import { ChevronDown, Clock, Close, Copy, Film, Frame, Models, Pencil, Pick, Picture, Plugin, Text as TextGlyph, Unlink } from '../icons'
 import { modelTitle, tierName, vaeName } from '../labels'
@@ -385,6 +390,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
           />
         </Section>
       )}
+      {recipe?.output === 'image' && <ColabRun key={id} store={store} id={id} run={run} />}
       {p.results.length > 0 && (
         <Section store={store} name="结果">
           <ResultsStrip store={store} id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
@@ -423,6 +429,146 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
         </Section>
       ))}
     </Panel>
+  )
+}
+
+/** A confirmed, single-image Colab job. This bypasses local model availability but never bypasses the owner-only kernel check. */
+function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnType<Store['state']['runs']['get']> }) {
+  const doc = useStore(store, (s) => s.doc)
+  const localOwner = useStore(store, (s) => s.serverState === undefined && holds(s, 'own') && holds(s, 'admin'))
+  const [colab, setColab] = useState<ColabStatus | null>(null)
+  const [asset, setAsset] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{ id: string; asset: string; prompt: string; seed: number } | null>(null)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const choices = useMemo(() => {
+    const linked = currentInputs(doc, id).flatMap((input) => (input.asset && isPictureAsset(input.asset) ? [input.asset] : []))
+    const shown = Object.keys(doc.nodes).flatMap((node) => {
+      const value = shownAsset(doc, node)
+      return value && isPictureAsset(value) ? [value] : []
+    })
+    return [...new Set([...linked, ...shown])]
+  }, [doc, id])
+  useEffect(() => {
+    setAsset((chosen) => (chosen && choices.includes(chosen) ? chosen : (choices[0] ?? null)))
+  }, [choices])
+  const refresh = () => api.colabStatus(false).then(setColab, () => setColab(null))
+  const active = run?.state === 'running' || run?.state === 'queued' ? run.lane?.id === 'machine:colab' : false
+  const wasColab = useRef(false)
+  useEffect(() => {
+    if (!localOwner) return
+    void refresh()
+  }, [localOwner])
+  useEffect(() => {
+    if (localOwner && wasColab.current && !active) void refresh()
+    wasColab.current = active
+  }, [active, localOwner])
+  if (!localOwner) return null
+  const request = () => {
+    if (!asset) return
+    setSending(true)
+    setError(null)
+    void api
+      .colabPreview(id, asset)
+      .then(
+        (next) => setPreview(next),
+        (reason: unknown) => setError(act.reason(reason)),
+      )
+      .finally(() => setSending(false))
+  }
+  const generate = () => {
+    if (!preview) return
+    setSending(true)
+    setError(null)
+    void api
+      .colabGenerate(preview.id)
+      .then(
+        () => {
+          setPreview(null)
+        },
+        (reason: unknown) => {
+          setPreview(null)
+          setError(act.reason(reason))
+        },
+      )
+      .finally(() => setSending(false))
+  }
+  const release = (pending: string) => {
+    setSending(true)
+    setError(null)
+    void api
+      .colabRelease(pending)
+      .then(setColab, (reason: unknown) => setError(act.reason(reason)))
+      .finally(() => setSending(false))
+  }
+  const available = colab?.available && colab.added && !colab.busy && colab.pending.length === 0
+  if (!active && !preview && !colab?.added && !colab?.pending.length) return null
+  return (
+    <Section store={store} name="Google Colab">
+      {active && run ? (
+        <div className="inspector-stats">
+          <Stat label={run.state === 'queued' ? '排队中' : '生成中'}>
+            {run.state === 'running' ? `${Math.round(run.progress * 100)}%` : '等待中'}
+          </Stat>
+          {run.state === 'running' && run.phase && <Stat label="状态">{run.phase}</Stat>}
+          <button className="link" onClick={() => act.stopRun(store, id)}>
+            取消
+          </button>
+        </div>
+      ) : preview ? (
+        <div className="machine-part">
+          <img className="result-thumb" src={thumbUrl(preview.asset)} alt="底图预览" />
+          <div className="inspector-stats">
+            <Stat label="模型">Hugging Face · Stable Diffusion 1.5</Stat>
+            <Stat label="算力">T4 · 512 × 512</Stat>
+            <Stat label="底图">1 张</Stat>
+          </div>
+          <Stat label="提示词">{preview.prompt}</Stat>
+          <div className="inspector-stats">
+            <Stat label="种子" mono>
+              {preview.seed}
+            </Stat>
+            <Stat label="采样">DPM++ 2M · 20 步 · 强度 0.6 · CFG 7.5</Stat>
+          </div>
+          <p className="quiet">确认后申请 T4，可能消耗计算单元。</p>
+          <div className="machine-remove">
+            <button className="link" disabled={sending} onClick={() => setPreview(null)}>
+              返回
+            </button>
+            <button className="pill primary" disabled={sending} onClick={generate}>
+              确认并生成
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="machine-part">
+          {asset && <img className="result-thumb" src={thumbUrl(asset)} alt="已选底图" />}
+          {choices.length > 1 ? (
+            <select aria-label="Colab 底图" value={asset ?? ''} onChange={(event) => setAsset(event.target.value)}>
+              {choices.map((value, index) => (
+                <option key={value} value={value}>
+                  图片 {index + 1}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {!asset && <p className="quiet">先在项目中选择一张图片。</p>}
+          {error && <p className="engine-problem bad">{error}</p>}
+          {colab?.pending.map((pending) => (
+            <div className="machine-remove" key={pending}>
+              <p>上次任务的 GPU 释放未确认。</p>
+              <button className="link" disabled={sending} onClick={() => release(pending)}>
+                释放 GPU
+              </button>
+            </div>
+          ))}
+          <button className="link" disabled={!asset || !available || sending} onClick={request}>
+            {error ? '重试' : '用 Google Colab 生成'}
+          </button>
+          {!available && !colab?.pending.length && <p className="quiet">请先在「远程机器」添加 Colab，或等待当前任务结束。</p>}
+        </div>
+      )}
+    </Section>
   )
 }
 

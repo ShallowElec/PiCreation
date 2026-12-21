@@ -316,6 +316,7 @@ export class RunQueue {
    */
   add(node: string, run: Run, lane: Lane, origin?: RunOrigin, from?: unknown, paused = false): void {
     if (this.#has(node)) return
+    this.#failed.delete(node)
     const made = from === undefined ? {} : { from }
     // It runs with the inputs it was made with, which it reads from no picture as it starts.
     this.#waiting.push({

@@ -9,6 +9,7 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import type { GpuState, ServerInfo } from '@picreation/kernel/shared/api'
+import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { KeyProtection, MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
@@ -178,6 +179,9 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
   // The owner alone decides the downloads members ask for and the workflows they drop, so theirs alone is the card that
   // counts them.
   const waiting = useStore(store, (s) => (holds(s, 'admin') ? (s.serverState?.view?.waiting ?? 0) : 0))
+  const remoteMachines = useStore(store, (s) => s.preferences.remoteMachines)
+  const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
+  const own = useStore(store, (s) => holds(s, 'own'))
   const { machines, error, again } = useMachines(store, server === undefined)
   // A countdown to the next try, or a session whose time and cost go on.
   const now = useNow(machines?.machines.some((m) => m.state.state === 'lost' || (m.billed && m.session)) ?? false)
@@ -212,6 +216,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
           {list.map((m) => (
             <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} store={store} />
           ))}
+          {remoteMachines && mayAdmin && own && <ColabCard />}
           <button className="machine-add" onClick={onAdd}>
             <Plus />
             <span>添加机器</span>
@@ -221,6 +226,117 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
         </div>
       )}
     </section>
+  )
+}
+
+/** The personal Colab CLI is local-only: it is deliberately absent from shared servers and members' settings. */
+function ColabCard() {
+  const [status, setStatus] = useState<ColabStatus | null>(null)
+  const [name, setName] = useState('Google Colab')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const refresh = () => {
+    setError(null)
+    return api.colabStatus(true).then(
+      (next) => {
+        setStatus(next)
+        setName(next.name)
+      },
+      (reason: unknown) => setError(act.reason(reason)),
+    )
+  }
+  useEffect(() => {
+    void refresh()
+  }, [])
+  const change = (next: string | null) => {
+    setBusy(true)
+    setError(null)
+    void api
+      .colabConfigure(next)
+      .then(
+        (updated) => {
+          setStatus(updated)
+          setName(updated.name)
+        },
+        (reason: unknown) => setError(act.reason(reason)),
+      )
+      .finally(() => setBusy(false))
+  }
+  const release = (id: string) => {
+    setBusy(true)
+    setError(null)
+    void api
+      .colabRelease(id)
+      .then(setStatus, (reason: unknown) => setError(act.reason(reason)))
+      .finally(() => setBusy(false))
+  }
+  const cli = status?.cli
+  const ready = cli === 'ready' || cli === 'unknown'
+  return (
+    <Card className="machine-card">
+      <header className="engine-card-head">
+        <span className="machine-title">
+          <span className="machine-name">
+            <EngineIcon />
+            {status?.name ?? 'Google Colab'}
+          </span>
+        </span>
+        <Status tone={status?.added ? 'ok' : 'neutral'}>{status?.added ? '已添加' : '未添加'}</Status>
+      </header>
+      <span className="engine-chips">
+        <Chip tone="info">T4</Chip>
+        <Chip>按任务</Chip>
+        {status?.busy && <Chip tone="info">生成中</Chip>}
+        {status?.pending.length ? <Chip tone="warn">释放未确认</Chip> : null}
+      </span>
+      {cli === 'missing' || cli === 'unsupported' ? (
+        <p className="engine-problem bad">
+          {status?.message ?? '请先安装 Google Colab CLI'}
+          <br />
+          <code>uv tool install google-colab-cli==0.8.1</code>
+        </p>
+      ) : null}
+      {!status?.added && cli !== 'missing' && cli !== 'unsupported' && (
+        <p className="quiet">
+          在终端运行 <code>colab sessions</code>，按官方提示登录。
+        </p>
+      )}
+      {error && <p className="engine-problem bad">{error}</p>}
+      {status?.pending.map((id) => (
+        <div className="machine-remove" key={id}>
+          <p>上次任务的 GPU 释放未确认。</p>
+          <button className="link" disabled={busy} onClick={() => release(id)}>
+            释放 GPU
+          </button>
+        </div>
+      ))}
+      {!status?.added ? (
+        <div className="machine-remove">
+          <input
+            className="machine-name-field"
+            aria-label="Colab 名称"
+            value={name}
+            maxLength={80}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <button className="link" disabled={!ready || busy || !name.trim()} onClick={() => change(name.trim())}>
+            添加 Colab
+          </button>
+          <button className="link" disabled={busy} onClick={() => void refresh()}>
+            检查
+          </button>
+        </div>
+      ) : (
+        <div className="machine-remove">
+          <button className="link" disabled={busy || status.pending.length > 0} onClick={() => change(null)}>
+            移除
+          </button>
+          <button className="link" disabled={busy} onClick={() => void refresh()}>
+            检查
+          </button>
+        </div>
+      )}
+    </Card>
   )
 }
 
