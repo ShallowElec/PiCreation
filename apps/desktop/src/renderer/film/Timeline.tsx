@@ -1,6 +1,6 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
-import { Link, Lock, Sound } from '../icons'
+import { Eye, Link, Lock, Sound } from '../icons'
 import { cutProblems, pictureEnd, type EditAction } from '@picreation/kernel/shared/editCut'
 import type { Cut, FilmClip, FilmSource, Track } from '@picreation/kernel/shared/timeline'
 import './timeline.css'
@@ -54,6 +54,22 @@ export const snapToTimeline = (frame: number, candidates: readonly number[], pix
   )
   return nearest !== undefined && Math.abs(nearest - frame) * pixelsPerFrame <= 8 ? nearest : rounded
 }
+/** Finds the insertion slot while retaining the shown timeline coordinates, so a long drag can cross any number of visible clips. */
+export const timelineMoveIndex = (cut: Cut, clipId: string, desiredStart: number) => {
+  const moving = cut.clips.findIndex((clip) => clip.id === clipId)
+  if (moving === -1) return undefined
+  const target = Math.max(0, Math.round(desiredStart))
+  let start = 0
+  let insertion = 0
+  for (let index = 0; index < cut.clips.length; index++) {
+    const clip = cut.clips[index]!
+    const frames = clip.excluded ? 0 : clip.frames
+    if (index !== moving && target < start + frames / 2) return insertion
+    if (index !== moving) insertion++
+    start += frames
+  }
+  return insertion
+}
 const time = (frame: number, fps: number) =>
   `${String(Math.floor(frame / fps / 60)).padStart(2, '0')}:${String(Math.floor(frame / fps) % 60).padStart(2, '0')}:${String(frame % fps).padStart(2, '0')}`
 
@@ -79,7 +95,7 @@ function decodedWave(url: string) {
   return next
 }
 
-const wavePeaks = (wave: DecodedWave, inFrame: number, frames: number, fps: number, sourceDuration?: number, bars = 72) => {
+const wavePeaks = (wave: DecodedWave, inFrame: number, frames: number, fps: number, bars: number, sourceDuration?: number) => {
   const start = Math.min(wave.values.length, Math.max(0, Math.floor((inFrame / fps) * wave.sampleRate)))
   const sourceEnd =
     sourceDuration === undefined ? wave.values.length : Math.min(wave.values.length, Math.floor(sourceDuration * wave.sampleRate))
@@ -95,12 +111,14 @@ const wavePeaks = (wave: DecodedWave, inFrame: number, frames: number, fps: numb
 
 function AudioWave({
   url,
+  pixels,
   inFrame,
   frames,
   fps,
   sourceDuration,
 }: {
   url?: string
+  pixels: number
   inFrame: number
   frames: number
   fps: number
@@ -115,13 +133,15 @@ function AudioWave({
     let live = true
     void decodedWave(url)
       .then((decoded) => {
-        if (live) setPeaks(wavePeaks(decoded, inFrame, frames, fps, sourceDuration))
+        if (live) setPeaks(wavePeaks(decoded, inFrame, frames, fps, Math.max(1, Math.min(1024, Math.floor(pixels / 3))), sourceDuration))
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (live) setPeaks(null)
+      })
     return () => {
       live = false
     }
-  }, [fps, frames, inFrame, sourceDuration, url])
+  }, [fps, frames, inFrame, sourceDuration, url, pixels])
   const read = Boolean(peaks)
   return (
     <span className={`film-wave${read ? '' : ' empty'}`} aria-label={read ? '声音波形' : '未读取波形'}>
@@ -174,19 +194,32 @@ function TrackControls({ cut, track, onChange, readOnly }: Pick<TimelineProps, '
       >
         <Lock />
       </button>
-      {track !== 'picture' && (
+      {track === 'captions' ? (
         <button
           type="button"
-          aria-label={`${labels[track]} 静音`}
-          data-tip="静音"
-          aria-pressed={cut.muted.includes(track)}
           disabled={readOnly}
+          aria-label={cut.muted.includes(track) ? '显示预览字幕' : '隐藏预览字幕'}
+          data-tip="预览字幕"
+          aria-pressed={!cut.muted.includes(track)}
           onClick={() => toggle('muted')}
         >
-          <Sound on={cut.muted.includes(track)} />
+          <Eye />
         </button>
+      ) : (
+        track !== 'picture' && (
+          <button
+            type="button"
+            aria-label={`${labels[track]} 静音`}
+            data-tip="静音"
+            aria-pressed={cut.muted.includes(track)}
+            disabled={readOnly}
+            onClick={() => toggle('muted')}
+          >
+            <Sound on={cut.muted.includes(track)} />
+          </button>
+        )
       )}
-      {track !== 'picture' && (
+      {track !== 'picture' && track !== 'captions' && (
         <button
           type="button"
           aria-label={`${labels[track]} 独奏`}
@@ -217,7 +250,8 @@ function TrackControls({ cut, track, onChange, readOnly }: Pick<TimelineProps, '
 export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onChange, readOnly, audioUrl, tools }: TimelineProps) {
   const [scale, setScale] = useState(3)
   const [width, setWidth] = useState(960)
-  const [hidden, setHidden] = useState<Track[]>(() => ['ambience', 'effects', 'music'])
+  const [hidden, setHidden] = useState<Track[]>([])
+  const [showEmpty, setShowEmpty] = useState(false)
   const [drag, setDrag] = useState<Drag>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const suppressClick = useRef<string | undefined>(undefined)
@@ -288,15 +322,20 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
     const delta = target - drag.start
     if (drag.kind === 'clip' && delta) {
       const index = cut.clips.findIndex((clip) => clip.id === drag.id)
-      const target = Math.max(0, Math.min(cut.clips.length - 1, index + Math.sign(delta)))
-      onEdit({ type: 'moveClip', clip: drag.id, to: target })
+      const to = timelineMoveIndex(cut, drag.id, target)
+      if (index !== -1 && to !== undefined && to !== index) onEdit({ type: 'moveClip', clip: drag.id, to })
     }
     if (drag.kind === 'sound' && delta) onEdit({ type: 'moveSound', sound: drag.id, start: Math.max(0, drag.start + delta) })
     if (drag.kind === 'caption' && delta) onEdit({ type: 'moveCaption', caption: drag.id, start: Math.max(0, drag.start + delta) })
     if (drag.kind === 'trim' && delta) {
-      if (cut.clips.some((clip) => clip.id === drag.id))
-        onEdit({ type: 'rippleTrim', clip: drag.id, frames: Math.max(1, drag.frames + delta) })
-      else onEdit({ type: 'trimSound', sound: drag.id, frames: Math.max(1, drag.frames + delta) })
+      const clipIndex = cut.clips.findIndex((clip) => clip.id === drag.id)
+      const frames = Math.max(1, drag.frames + delta)
+      if (clipIndex !== -1) {
+        const clip = cut.clips[clipIndex]!
+        const next = cut.clips[clipIndex + 1]
+        if (!clip.excluded && next && !next.excluded) onEdit({ type: 'roll', left: clip.id, frames: frames - clip.frames })
+        else if (frames < clip.frames) onEdit({ type: 'rippleTrim', clip: clip.id, frames })
+      } else onEdit({ type: 'trimSound', sound: drag.id, frames })
     }
     setDrag(null)
   }
@@ -311,7 +350,13 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
       data-film-clip={item.id}
       style={{ left: x(pictureStarts[index]!), width: Math.max(54, item.frames * scale) }}
       aria-label={`${item.name}，${item.frames} 帧`}
-      onClick={() => onSelect(item.id)}
+      onClick={() => {
+        if (suppressClick.current === item.id) {
+          suppressClick.current = undefined
+          return
+        }
+        onSelect(item.id)
+      }}
       onPointerDown={(event) =>
         begin(event, { kind: 'clip', id: item.id, start: pictureStarts[index]!, frames: item.frames, startX: 0 }, 'picture')
       }
@@ -352,14 +397,9 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
             ＋
           </button>
         </span>
-        {hidden.some((track) => ['ambience', 'effects', 'music'].includes(track)) && (
-          <button
-            type="button"
-            className="film-show-empty"
-            aria-label="显示其他音轨"
-            onClick={() => setHidden((current) => current.filter((track) => !['ambience', 'effects', 'music'].includes(track)))}
-          >
-            显示其他音轨
+        {(['ambience', 'effects', 'music'] as const).some((track) => !cut.sounds.some((s) => s.track === track)) && (
+          <button type="button" className="film-show-empty" aria-pressed={showEmpty} onClick={() => setShowEmpty(!showEmpty)}>
+            {showEmpty ? '隐藏空音轨' : '显示其他音轨'}
           </button>
         )}
         {problems.length > 0 && (
@@ -456,7 +496,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
             )}
           </div>
           {(['dialogue', 'ambience', 'effects', 'music'] as const)
-            .filter((track) => track === 'dialogue' || !hidden.includes(track) || cut.sounds.some((sound) => sound.track === track))
+            .filter((track) => track === 'dialogue' || showEmpty || cut.sounds.some((sound) => sound.track === track))
             .map((track) => {
               const sounds = cut.sounds.filter((sound) => sound.track === track)
               const collapsed = hidden.includes(track)
@@ -499,6 +539,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                                   </span>
                                   <AudioWave
                                     url={audioUrl?.(item.source)}
+                                    pixels={x(item.frames)}
                                     inFrame={item.inFrame}
                                     frames={item.frames}
                                     fps={cut.fps}

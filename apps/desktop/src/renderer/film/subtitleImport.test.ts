@@ -1,0 +1,91 @@
+import { expect, it } from 'vitest'
+import type { Cut } from '@picreation/kernel/shared/timeline'
+import { applyCaptionImport, isCaptionImportCurrent, parseSubtitles, prepareCaptionImport } from './subtitleImport'
+
+const cut: Cut = {
+  id: 'cut',
+  name: '初剪',
+  fps: 24,
+  width: 1920,
+  height: 1080,
+  clips: [
+    {
+      id: 'picture',
+      name: '防波堤',
+      inFrame: 0,
+      frames: 120,
+      speed: 1,
+      fit: 'cover',
+      transition: 'cut',
+      transitionFrames: 0,
+      volume: 1,
+    },
+  ],
+  sounds: [],
+  captions: [],
+  locked: [],
+  muted: [],
+  solo: [],
+  sync: [],
+}
+
+it('parses UTF-8 SRT without changing multiline cue text or time', () => {
+  expect(parseSubtitles('1\n00:00:01,500 --> 00:00:03,000\n潮水正在\n退去。')).toEqual({
+    format: 'srt',
+    cues: [{ start: 1.5, end: 3, text: '潮水正在\n退去。' }],
+  })
+})
+
+it('parses common WebVTT identifiers and timing settings', () => {
+  expect(parseSubtitles('WEBVTT\n\nchapter-a\n00:00.500 --> 00:01.500 align:start\n潮声')).toEqual({
+    format: 'vtt',
+    cues: [{ start: 0.5, end: 1.5, text: '潮声' }],
+  })
+})
+
+it('rejects malformed subtitle timing instead of creating a shifted cue', () => {
+  expect(() => parseSubtitles('1\n00:00:03,000 --> 00:00:01,000\n倒放')).toThrow('结束时间必须晚于开始时间')
+})
+
+it('checks caption locks and picture bounds before an import can modify the cut', () => {
+  expect(() => prepareCaptionImport({ ...cut, locked: ['captions'] }, '1\n00:00:00,000 --> 00:00:01,000\n潮声')).toThrow('字幕轨已锁定')
+  expect(() => prepareCaptionImport(cut, '1\n00:00:04,500 --> 00:00:05,500\n潮声')).toThrow('超出画面时长')
+})
+
+it('adds review-marked captions with unique ids or explicitly replaces the prior caption list', () => {
+  const text = '1\n00:00:00,000 --> 00:00:01,000\n第一句\n\n2\n00:00:01,000 --> 00:00:02,000\n第二句'
+  const first = prepareCaptionImport(cut, text)
+  const existing = { ...cut, captions: [{ ...first.captions[0]!, id: 'subtitle-1' }] }
+  const appended = applyCaptionImport(existing, prepareCaptionImport(existing, text), 'append')
+  expect(appended.captions).toHaveLength(3)
+  expect(new Set(appended.captions.map((caption) => caption.id)).size).toBe(3)
+  expect(appended.captions.slice(1)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ text: '第一句', review: true }),
+      expect.objectContaining({ text: '第二句', review: true }),
+    ]),
+  )
+  const replacement = prepareCaptionImport(appended, text)
+  expect(applyCaptionImport(appended, replacement, 'replace').captions).toEqual(
+    expect.arrayContaining([expect.objectContaining({ text: '第一句' }), expect.objectContaining({ text: '第二句' })]),
+  )
+})
+
+it('reports cues that need frame alignment instead of hiding their timing conversion', () => {
+  expect(prepareCaptionImport(cut, '1\n00:00:00,010 --> 00:00:01,010\n潮声').rounded).toBe(1)
+})
+
+it('rejects a preview after its cut, frame clock, picture length, captions or caption lock changes', () => {
+  const prepared = prepareCaptionImport(cut, '1\n00:00:00,000 --> 00:00:01,000\n潮声')
+  const changed: Cut[] = [
+    { ...cut, id: 'other' },
+    { ...cut, fps: 30 },
+    { ...cut, clips: [{ ...cut.clips[0]!, frames: 48 }] },
+    { ...cut, captions: [{ id: 'old', start: 0, frames: 24, text: '旧字幕' }] },
+    { ...cut, locked: ['captions'] },
+  ]
+  for (const next of changed) {
+    expect(isCaptionImportCurrent(next, prepared)).toBe(false)
+    expect(() => applyCaptionImport(next, prepared, 'append')).toThrow('字幕预览已失效')
+  }
+})

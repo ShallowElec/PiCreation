@@ -87,6 +87,6 @@ export function soundSourceTime(sound: SoundClip, frame: number, fps: number): n
 }
 
 export function activeCaptions(cut: Cut, frame: number): string[] {
-  if (!audible(cut, 'captions')) return []
+  if (cut.muted.includes('captions')) return []
   return cut.captions.filter((caption) => frame >= caption.start && frame < caption.start + caption.frames).map((caption) => caption.text)
 }

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { mount } from '../fakeDom'
-import { snapToTimeline, timelineFitScale, timelineRulerTime, Timeline } from './Timeline'
+import { snapToTimeline, timelineFitScale, timelineMoveIndex, timelineRulerTime, Timeline } from './Timeline'
 import type { Cut } from '@picreation/kernel/shared/timeline'
 
 vi.hoisted(() => {
@@ -74,6 +74,15 @@ it('keeps unused sound tracks collapsed while retaining picture, captions, dialo
   expect(page.text()).not.toContain('空轨')
 })
 
+it('shows populated audio tracks and lets the editor toggle subtitles separately from solo audio', async () => {
+  const sound = { ...cut.sounds[0]!, id: 'music', track: 'music' as const, source: { ...cut.sounds[0]!.source, name: '片尾曲' } }
+  const { page, props } = render({ cut: { ...cut, sounds: [sound] } })
+  expect(page.text()).toContain('片尾曲')
+  expect(page.said()).not.toContain('T1 字幕 独奏')
+  await page.click('隐藏预览字幕')
+  expect(props.onChange).toHaveBeenCalledWith(expect.objectContaining({ muted: ['captions'] }))
+})
+
 it('repairs an overflowing recording by moving it to the prior cut or extending the final picture', async () => {
   const { props, page } = render()
   await page.click('移到前一切点')
@@ -90,6 +99,37 @@ it('snaps within eight screen pixels to the playhead or a cut and keeps a 5.5s t
   expect(snapToTimeline(to + 3, [to], 3)).toBe(to + 3)
   expect(snapToTimeline(to + 2, [to], 3, true)).toBe(to + 2)
   expect(snapToTimeline(to, [to], 8) - from).toBe(-60)
+})
+
+it('maps a picture drag to the full insertion slot after removing its own duration', () => {
+  const clips = ['shot-1', 'shot-2', 'shot-3', 'shot-4'].map((id) => ({ ...cut.clips[0]!, id, name: id, frames: 24 }))
+  const sequence = { ...cut, clips: [...clips.slice(0, 2), { ...clips[2]!, excluded: true }, clips[3]!] }
+  expect(timelineMoveIndex(sequence, 'shot-1', 70)).toBe(3)
+  expect(timelineMoveIndex(sequence, 'shot-4', 1)).toBe(0)
+  expect(timelineMoveIndex(sequence, 'missing', 70)).toBeUndefined()
+  const full = { ...cut, clips: ['a', 'b', 'c', 'd'].map((id) => ({ ...cut.clips[0]!, id, frames: 60 })) }
+  expect(timelineMoveIndex(full, 'b', 180)).toBe(2)
+})
+
+it('reorders a picture across multiple clips and rolls an adjacent cut from its end handle', async () => {
+  const clips = ['shot-1', 'shot-2', 'shot-3', 'shot-4'].map((id) => ({ ...cut.clips[0]!, id, name: id, frames: 60 }))
+  const { page, props } = render({ cut: { ...cut, clips } })
+
+  await page.fire('pointerdown', 'film-video', { clientX: 100, pointerId: 1 })
+  await page.fire('pointerup', 'film-video', { clientX: 1_000, pointerId: 1 })
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'moveClip', clip: 'shot-1', to: 3 })
+
+  const scale = timelineFitScale(240, 960)
+  await page.fire('pointerdown', 'film-handle', { clientX: 100, pointerId: 2 })
+  await page.fire('pointerup', 'film-handle', { clientX: 100 + 10 * scale, pointerId: 2 })
+  expect(props.onEdit).toHaveBeenCalledWith({ type: 'roll', left: 'shot-1', frames: 10 })
+})
+
+it('does not start a picture drag when the picture track is locked', async () => {
+  const { page, props } = render({ cut: { ...cut, locked: ['picture'] } })
+  await page.fire('pointerdown', 'film-video', { clientX: 100, pointerId: 1 })
+  await page.fire('pointerup', 'film-video', { clientX: 1_000, pointerId: 1 })
+  expect(props.onEdit).not.toHaveBeenCalled()
 })
 
 it('fits a twelve-second cut to the available lane and labels ruler time as minutes and seconds', () => {

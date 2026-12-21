@@ -102,5 +102,50 @@ it('shows only a completed kernel export with its real video, inspection frames 
   ])
   expect(page.text()).toContain('检测到 1 段黑场；如为有意留黑可保留。')
   expect(page.text()).toContain('检测到无声片段')
+  expect(page.text()).toContain('刚导出')
   expect(page.said()).toEqual(expect.arrayContaining(['下载视频', '下载 SRT']))
+})
+
+it('keeps export records with their own cut until the user chooses one to review', async () => {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  const first = exportRecord()
+  const second: FilmExport = {
+    ...exportRecord(),
+    id: 'render-2',
+    cutId: 'cut-2',
+    name: '精剪',
+    video: { ...exportRecord().video, asset: asset('w', 'mp4'), name: '精剪' },
+  }
+  const firstCut = episode()
+  firstCut.exports = [first, second]
+  const page = mount(<ExportDialog store={store} episode={firstCut} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+
+  expect(page.tagged('video')).toEqual([])
+  await page.fire('change', '导出记录', {}, { value: first.id })
+  expect(page.tagged('video').map((video) => video.src)).toEqual([`assets/${asset('v', 'mp4')}`])
+  expect(page.text()).toContain('历史')
+
+  const secondCut: Episode = {
+    ...firstCut,
+    activeCut: 'cut-2',
+    cuts: [...firstCut.cuts, { ...firstCut.cuts[0]!, id: 'cut-2', name: '精剪' }],
+  }
+  page.show(<ExportDialog store={store} episode={secondCut} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+
+  expect(page.tagged('video')).toEqual([])
+  await page.fire('change', '导出记录', {}, { value: second.id })
+  expect(page.tagged('video').map((video) => video.src)).toEqual([`assets/${asset('w', 'mp4')}`])
+})
+
+it('closes the export dialog with Escape', async () => {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  const onClose = vi.fn()
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={onClose} onSelect={vi.fn()} />)
+  await page.settle()
+
+  await page.key('Escape')
+
+  expect(onClose).toHaveBeenCalledOnce()
 })

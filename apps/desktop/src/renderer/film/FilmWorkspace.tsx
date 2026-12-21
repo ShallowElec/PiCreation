@@ -13,6 +13,7 @@ import { toast } from '../toast'
 import { changeRate, fromBoard, makePicture, timecode } from './assemble'
 import { ExportDialog } from './ExportDialog'
 import { Inspector } from './Inspector'
+import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
 import { visualSlices } from './playback'
@@ -55,7 +56,7 @@ export function FilmWorkspace({ store }: { store: Store }) {
   const [exporting, setExporting] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [reverse, setReverse] = useState(false)
-  const [height, setHeight] = useState(40)
+  const [height, setHeight] = useState(32)
   const [markers, setMarkers] = useState<{ start?: number; end?: number }>({})
   const length = pictureLength(cut)
   const ranges = useMemo(() => visualSlices(cut), [cut])
@@ -609,6 +610,7 @@ export function FilmWorkspace({ store }: { store: Store }) {
                 onChange={(e) => update({ ...cut, captionSize: Number(e.target.value) })}
               />
             </label>
+            {!readOnly && <ImportCaptions key={cut.id} cut={cut} onChange={update} />}
             {cut.clips
               .filter((c) => c.excluded)
               .map((c) => (
@@ -630,17 +632,20 @@ export function FilmWorkspace({ store }: { store: Store }) {
         tabIndex={0}
         aria-label="调整时间线高度"
         aria-orientation="horizontal"
-        aria-valuemin={35}
-        aria-valuemax={48}
+        aria-valuemin={25}
+        aria-valuemax={60}
         aria-valuenow={height}
         className="film-size"
         onPointerDown={resize}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))
-            setHeight(Math.min(48, Math.max(35, 100 - (e.clientY / window.innerHeight) * 100)))
+            setHeight(Math.min(60, Math.max(25, 100 - (e.clientY / window.innerHeight) * 100)))
         }}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') setHeight(Math.min(48, Math.max(35, height + (e.key === 'ArrowUp' ? 1 : -1))))
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault()
+            setHeight(Math.min(60, Math.max(25, height + (e.key === 'ArrowUp' ? 1 : -1))))
+          }
         }}
       />
       <div className="film-lower" style={{ height: height + 'vh' }} {...dropEvents(false)}>

@@ -72,6 +72,7 @@ it('mixes only audible sounds with fade gain and keeps captions in absolute time
   expect(soundSourceTime(timeline.sounds[0]!, 18, 24)).toBe(1.25)
   expect(activeCaptions(timeline, 24)).toEqual(['潮水正在上涨'])
   expect(activeCaptions({ ...timeline, muted: ['captions'] }, 24)).toEqual([])
+  expect(activeCaptions({ ...timeline, solo: ['dialogue'] }, 24)).toEqual(activeCaptions(timeline, 24))
 })
 
 it('keeps cut duration free of excluded clips and clamps browser gain without changing export gain', () => {

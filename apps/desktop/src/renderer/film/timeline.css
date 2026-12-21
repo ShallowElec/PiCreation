@@ -31,7 +31,7 @@
   margin-left: auto;
   gap: 2px;
 }
-.film-timeline button {
+.film-timeline :where(button) {
   font: inherit;
   color: inherit;
   border: 0;
@@ -129,7 +129,9 @@
 }
 .film-tracks {
   position: relative;
-  min-height: 100%;
+  min-height: calc(100% - 28px);
+  display: flex;
+  flex-direction: column;
 }
 .film-playhead {
   position: absolute;
@@ -147,11 +149,21 @@
   min-height: 28px;
   border-bottom: 1px solid oklch(0.975 0.014 85 / 0.055);
 }
-.film-audio.active {
-  min-height: 62px;
+.film-audio.active:has(.film-lane) {
+  min-height: 48px;
+  flex: 1 0 56px;
 }
-.film-picture {
-  min-height: 56px;
+.film-picture:has(.film-lane) {
+  flex: 1.2 0 72px;
+  min-height: 64px;
+}
+.film-captions:has(.film-lane) {
+  min-height: 32px;
+  flex: 0.3 0 32px;
+  max-height: 44px;
+}
+.film-audio.empty:has(.film-lane) {
+  flex: 0.45 0 30px;
 }
 .film-track-head {
   position: sticky;
@@ -204,6 +216,9 @@
   border: 1px solid #426a7e;
   color: #e9f3f6;
 }
+.film-item:not(.selected, .excluded):hover {
+  filter: brightness(1.14);
+}
 .film-video {
   top: 5px;
   bottom: 5px;
@@ -245,8 +260,8 @@
 }
 .film-thumb {
   align-self: stretch;
-  flex: 0 0 48px;
-  width: 48px;
+  flex: 0 0 min(28%, 132px);
+  width: min(28%, 132px);
   margin-left: -8px;
   background: linear-gradient(135deg, #79899b, #28333d);
   object-fit: cover;
@@ -276,16 +291,15 @@
   align-items: center;
   gap: 1px;
   width: 100%;
-  height: 28px;
-  align-self: end;
+  height: 100%;
+  align-self: center;
   min-width: 40px;
   overflow: hidden;
 }
 .film-wave i {
   display: block;
   flex: 1 1 1px;
-  max-width: 4px;
-  height: max(2px, calc(var(--peak) * 27px));
+  height: max(2px, calc(var(--peak) * 97%));
   background: color-mix(in oklab, currentColor 70%, transparent);
   border-radius: 2px;
 }
@@ -327,18 +341,6 @@
   font-size: 11px;
 }
 @media (max-width: 760px) {
-  .film-track {
-    grid-template-columns: 136px 1fr;
-  }
-  .film-ruler {
-    margin-left: 136px;
-  }
-  .film-track-controls button:nth-child(n + 3) {
-    display: none;
-  }
-  .film-track-head b {
-    min-width: 34px;
-  }
   .film-timeline-bar {
     gap: 6px;
   }

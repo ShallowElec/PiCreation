@@ -63,7 +63,7 @@ function Choice<T extends string>({
   )
 }
 
-function Inspection({ record }: { record: FilmExport }) {
+function Inspection({ record, label }: { record: FilmExport; label: string }) {
   const saveSubtitles = () => {
     if (!record.subtitles) return
     const url = URL.createObjectURL(new Blob([record.subtitles], { type: 'text/plain;charset=utf-8' }))
@@ -76,6 +76,7 @@ function Inspection({ record }: { record: FilmExport }) {
       <div className="film-export-result-head">
         <div>
           <strong>{record.name}</strong>
+          <small className="film-export-record-label">{label}</small>
           <span>
             {record.video.width} × {record.video.height} · {duration(record.frames, record.fps)} · {record.fps} fps ·{' '}
             {record.audio ? '有声音' : '无声音'}
@@ -124,7 +125,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const [problem, setProblem] = useState<string | null>(null)
   const [job, setJob] = useState<string | null>(null)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
-  const [fresh, setFresh] = useState<FilmExport | null>(null)
+  const [fresh, setFresh] = useState<{ episodeId: string; record: FilmExport } | null>(null)
   const [review, setReview] = useState<string | null>(null)
   const close = useRef<HTMLButtonElement>(null)
   const editable = holds(store.state, 'edit')
@@ -132,15 +133,20 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
     () => ({ documentId: store.state.documentId, episodeId: episode.id, cut, ...output }),
     [cut, episode.id, output, store.state.documentId],
   )
+  const currentFresh = fresh?.episodeId === episode.id && fresh.record.cutId === cut.id ? fresh.record : undefined
   const history = useMemo(() => {
-    const records = fresh ? [fresh, ...episode.exports.filter((record) => record.id !== fresh.id)] : episode.exports
-    return records
-  }, [episode.exports, fresh])
-  const shown = history.find((record) => record.id === review) ?? history[0]
+    const stored = episode.exports.filter((record) => record.cutId === cut.id)
+    return currentFresh ? [currentFresh, ...stored.filter((record) => record.id !== currentFresh.id)] : stored
+  }, [cut.id, currentFresh, episode.exports])
+  const shown = review ? history.find((record) => record.id === review) : undefined
 
   useEffect(() => {
     close.current?.focus()
   }, [])
+  useEffect(() => {
+    setFresh(null)
+    setReview(null)
+  }, [episode.id, cut.id])
   useEffect(() => {
     let live = true
     setChecking(true)
@@ -181,7 +187,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       const stop = api.on('export', (event) => event.job === nextJob && setProgress({ done: event.done, total: event.total }))
       try {
         const record = await api.exportFilm(payload, nextJob)
-        setFresh(record)
+        setFresh({ episodeId: episode.id, record })
         setReview(record.id)
       } finally {
         stop()
@@ -264,17 +270,21 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
             )}
             {job && <progress aria-label="导出进度" value={progress?.done ?? 0} max={progress?.total ?? 100} />}
           </div>
-          {shown && <Inspection record={shown} />}
+          {shown && <Inspection record={shown} label={shown.id === currentFresh?.id ? '刚导出' : '历史'} />}
         </div>
         <footer>
-          {history.length > 1 && (
-            <select aria-label="导出记录" value={shown?.id ?? ''} onChange={(event) => setReview(event.target.value)}>
-              {history.map((record) => (
-                <option key={record.id} value={record.id}>
-                  {new Date(record.created).toLocaleString('zh-CN', { hour12: false })}
-                </option>
-              ))}
-            </select>
+          {history.length > 0 && (
+            <label className="film-export-history">
+              记录
+              <select aria-label="导出记录" value={shown?.id ?? ''} onChange={(event) => setReview(event.target.value || null)}>
+                <option value="">不查看</option>
+                {history.map((record) => (
+                  <option key={record.id} value={record.id}>
+                    {new Date(record.created).toLocaleString('zh-CN', { hour12: false })}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           <span />
           {job ? (
