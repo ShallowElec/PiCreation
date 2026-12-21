@@ -233,11 +233,11 @@ test('the toolbar’s 删除 takes the texts selected with the pictures, as Dele
     await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
     await window.keyboard.press('Escape')
     await addText(window)
-    // A box dragged on empty canvas from above the left picture to below the text takes all three.
     const [first, text] = [await node(window, '甲').boundingBox(), await window.locator('.card2d.text').boundingBox()]
     if (!first || !text) throw new Error('the cards are not on screen')
     const right = await node(window, '乙').boundingBox()
-    await window.mouse.move(first.x - 30, first.y - 30)
+    // Start beside the picture: the project controls can cover the canvas above it.
+    await window.mouse.move(first.x - 30, first.y + first.height / 2)
     await window.mouse.down()
     await window.mouse.move(Math.max(text.x + text.width, (right?.x ?? 0) + (right?.width ?? 0)) + 30, text.y + text.height + 30, {
       steps: 8,
