@@ -115,7 +115,7 @@ it('keeps separate owner links for each invitation and ends only the selected me
   expect(api.peerLeave).toHaveBeenCalledWith(room.room)
 })
 
-it('keeps the same approval available and reports a timeout when the service does not answer', async () => {
+it('requires the owner to type the member short code before approval and keeps a failed request available', async () => {
   const request = 'ccad730c-f07b-4939-b31f-f7d248e0e823'
   vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
   vi.mocked(api.peerHost).mockResolvedValueOnce({ ...room, phase: 'checking', request })
@@ -128,6 +128,12 @@ it('keeps the same approval available and reports a timeout when the service doe
   await shown.settle()
   await shown.click('协作')
   await shown.click('邀请协作')
+  await shown.click('核对')
+  expect(api.peerApprove).not.toHaveBeenCalled()
+  await shown.type('成员核对码', '384 290')
+  await shown.click('同意')
+  expect(api.peerApprove).not.toHaveBeenCalled()
+  await shown.type('成员核对码', '384 291')
   await shown.click('同意')
   await shown.settle()
   expect(shown.text()).toContain('连接协作服务超时')
@@ -291,7 +297,12 @@ it('keeps a typed draft through a stale poll and shows the member’s short code
   await shown.settle()
   await shown.click('协作')
   await shown.click('邀请协作')
+  await shown.click('剧本')
   await shown.type('剧本', '雨停了。')
+  await shown.click('分镜')
+  await shown.click('剧本')
+  await shown.settle()
+  expect(api.peerDraft).toHaveBeenLastCalledWith(room.room, 'scene', '雨停了。')
   update?.(
     {
       state: { ...room, owner: false, permission: 'edit', phase: 'connected', code: '384 291' },
@@ -308,11 +319,86 @@ it('keeps a typed draft through a stale poll and shows the member’s short code
     'direct',
   )
   await shown.settle()
-  expect([shown.valueOf('剧本'), shown.text().includes('核对码：384 291'), shown.said().includes('同意')]).toEqual([
+  expect([shown.valueOf('剧本'), shown.text().includes('请向发起人读出核对码：384 291'), shown.said().includes('同意')]).toEqual([
     '雨停了。',
     true,
     false,
   ])
+})
+
+it('keeps a shared view-only project read-only', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  link.mockImplementationOnce(((_api: Api, _initial: PeerRoom, onUpdate: (value: PeerUpdate, connection: 'direct') => void) => {
+    onUpdate(
+      {
+        state: { ...room, owner: false, permission: 'view', phase: 'connected' },
+        signals: [],
+        outgoing: [],
+        document: {
+          project: '海边灯塔',
+          document: room.room,
+          rev: 1,
+          name: '第一场',
+          items: [{ key: 'scene', kind: 'script', name: '剧本', value: '起风了。' }],
+        },
+      },
+      'direct',
+    )
+    return () => undefined
+  }) as typeof link)
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.click('剧本')
+  await shown.type('剧本', '不应写入')
+
+  expect(api.peerDraft).not.toHaveBeenCalled()
+})
+
+it('shows a recovered-draft prompt after rejoining receives a persisted draft', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  const member: PeerRoom = { ...room, owner: false, permission: 'edit', phase: 'paused' }
+  const resumed: PeerRoom = { ...member, room: '07d3b46a-9fee-44e3-8d91-311c5dc3e60f', phase: 'connected' }
+  link.mockImplementationOnce(((_api: Api, _initial: PeerRoom, onUpdate: (value: PeerUpdate, connection: 'paused') => void) => {
+    onUpdate({ state: member, signals: [], outgoing: [], draft: { key: 'story', value: '本地草稿', status: 'draft' } }, 'paused')
+    return () => undefined
+  }) as typeof link)
+  link.mockImplementationOnce(((_api: Api, _initial: PeerRoom, onUpdate: (value: PeerUpdate, connection: 'direct') => void) => {
+    onUpdate(
+      {
+        state: resumed,
+        signals: [],
+        outgoing: [],
+        document: { project: '海边灯塔', document: room.room, rev: 1, name: '第一场', items: [] },
+        draft: { key: 'story', value: '本地草稿', status: 'draft' },
+      },
+      'direct',
+    )
+    return () => undefined
+  }) as typeof link)
+  vi.mocked(api.peerAccept).mockResolvedValueOnce({ ...resumed, phase: 'checking' })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.click('重新协作')
+  await shown.type('邀请链接', 'https://collab.example.com/#invite=new')
+  await shown.click('核对邀请')
+  await shown.click('检查连接')
+  await shown.click('确认')
+  await shown.settle()
+
+  expect(shown.text()).toContain('已恢复本机草稿')
+  expect(shown.text()).toContain('可继续编辑或放弃草稿')
 })
 
 it('stays in the room with an unsaved edit if the local draft failed to persist', async () => {
@@ -344,8 +430,9 @@ it('stays in the room with an unsaved edit if the local draft failed to persist'
   await shown.settle()
   await shown.click('协作')
   await shown.click('邀请协作')
+  await shown.click('剧本')
   await shown.type('剧本', '渡轮靠岸。')
-  await shown.click('退出协作')
+  await shown.click('返回本机')
   await shown.click('确认退出')
   await shown.settle()
   expect(shown.valueOf('剧本')).toBe('渡轮靠岸。')
@@ -419,6 +506,7 @@ it('unlocks the next edit after the owner confirms the previous draft', async ()
   await shown.settle()
   await shown.click('协作')
   await shown.click('邀请协作')
+  await shown.click('剧本')
   await shown.type('剧本', '雨停了。')
   await shown.click('提交')
   await shown.settle()

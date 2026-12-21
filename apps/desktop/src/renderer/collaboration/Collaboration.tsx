@@ -16,10 +16,11 @@ import { toast } from '../toast'
 import { Card, Status } from '../ui/labels'
 import { openPeerLink } from './link'
 import { PeerCut } from './PeerCut'
-import { PeerMedia } from './PeerMedia'
+import { PeerLayout, PeerMedia } from './PeerMedia'
 
 type Connection = 'connecting' | 'direct' | 'relay' | 'paused'
 type ReviewKind = 'service' | 'invite'
+type SharedView = 'canvas' | 'script' | 'board' | 'edit'
 const genericError = '协作出错，请重试'
 const errorMessage = (reason: unknown) => (reason instanceof KernelError && reason.code !== 'internal' ? reason.message : genericError)
 const copyText = (text: string, label: string) =>
@@ -108,12 +109,14 @@ const useCollaboration = () => useContext(CollaborationContext)
 /** One local peer link stays alive while the owner switches canvas, project home, and settings. */
 export function CollaborationProvider({ store, children }: { store: Store; children: ReactNode }) {
   const documentId = useStore(store, (s) => s.documentId)
+  const localProjectName = useStore(store, (s) => s.project.name)
   const own = useStore(store, (s) => holds(s, 'own'))
   const [settings, setSettings] = useState<PeerSettings | null>(null)
   const [room, setRoom] = useState<PeerRoom | null>(null)
   const [update, setUpdate] = useState<PeerUpdate | null>(null)
   const [localDraft, setLocalDraft] = useState<PeerDraft | null>(null)
   const [rejoiningWithDraft, setRejoiningWithDraft] = useState(false)
+  const [restoredDraft, setRestoredDraft] = useState(false)
   const [connection, setConnection] = useState<Connection | null>(null)
   const [members, setMembers] = useState<HostedMember[]>([])
   const [review, setReview] = useState<Review | null>(null)
@@ -127,6 +130,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   const activeRoom = useRef<PeerRoom | null>(null)
   const draftRef = useRef<PeerDraft | null>(null)
   const draftWritesRef = useRef(Promise.resolve(true))
+  const rejoiningDraftRef = useRef(false)
 
   useEffect(() => {
     hostedRooms.current = members
@@ -154,7 +158,11 @@ export function CollaborationProvider({ store, children }: { store: Store; child
           if (activeRoom.current?.room !== next.room) return
           activeRoom.current = value.state
           setRoom(value.state)
-          if (value.document) setRejoiningWithDraft(false)
+          if (value.document) {
+            if (rejoiningDraftRef.current && value.draft) setRestoredDraft(true)
+            rejoiningDraftRef.current = false
+            setRejoiningWithDraft(false)
+          }
           const ours = draftRef.current
           // An absent draft after submission means the kernel has processed the owner's receipt (or a no-op).
           // Before submission a poll can predate the latest keystroke, so keep the editor's value.
@@ -265,6 +273,8 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     activeRoom.current = null
     setRoom(null)
     setRejoiningWithDraft(false)
+    rejoiningDraftRef.current = false
+    setRestoredDraft(false)
     setUpdate(null)
     draftRef.current = null
     setLocalDraft(null)
@@ -290,6 +300,8 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     try {
       const next = await api.peerHost(permission)
       setRejoiningWithDraft(false)
+      rejoiningDraftRef.current = false
+      setRestoredDraft(false)
       setMembers([{ room: next, connection: 'connecting' }])
       connect(next)
       setOpen('room')
@@ -424,6 +436,8 @@ export function CollaborationProvider({ store, children }: { store: Store; child
       activeRoom.current = null
       setRoom(null)
       setRejoiningWithDraft(false)
+      rejoiningDraftRef.current = false
+      setRestoredDraft(false)
       setUpdate(null)
       draftRef.current = null
       setLocalDraft(null)
@@ -442,7 +456,10 @@ export function CollaborationProvider({ store, children }: { store: Store; child
       if (!(await flushDraft())) return
       await api.peerLeave(current.room)
       stop()
-      setRejoiningWithDraft(!current.owner && !!(draftRef.current ?? update?.draft))
+      const keepDraft = !current.owner && !!(draftRef.current ?? update?.draft)
+      rejoiningDraftRef.current = keepDraft
+      setRejoiningWithDraft(keepDraft)
+      setRestoredDraft(false)
       activeRoom.current = null
       setRoom(null)
       setUpdate(null)
@@ -502,7 +519,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   return (
     <CollaborationContext value={value}>
       {children}
-      {open && <CollaborationDialog />}
+      {open && <CollaborationDialog localProjectName={localProjectName} restoredDraft={restoredDraft} />}
     </CollaborationContext>
   )
 }
@@ -576,7 +593,7 @@ export function CollaborationSettings({ store }: { store: Store }) {
   )
 }
 
-function CollaborationDialog() {
+function CollaborationDialog({ localProjectName, restoredDraft }: { localProjectName: string; restoredDraft: boolean }) {
   const collaboration = useCollaboration()
   const [invite, setInvite] = useState('')
   const [permission, setPermission] = useState<PeerPermission>('view')
@@ -590,6 +607,7 @@ function CollaborationDialog() {
   const editable = !owner && room?.permission === 'edit' && connected && !paused && draft?.status !== 'sent' && draft?.status !== 'conflict'
   const target = draft && update?.document?.items.find((item) => item.key === draft.key)
   const canOverwrite = !!target && connected && !paused && room?.permission === 'edit'
+  const shared = !owner && connected && update?.document !== undefined
   const change = (item: PeerItem, value: string) => {
     if (!room || !editable || (draft?.key && draft.key !== item.key)) return
     void collaboration.draft(item.key, value)
@@ -611,9 +629,15 @@ function CollaborationDialog() {
   }
   return (
     <div className="collaboration-backdrop" role="presentation">
-      <section className="collaboration-dialog" role="dialog" aria-modal="true" aria-label="协作">
+      <section
+        className={`collaboration-dialog${shared ? ' collaboration-workspace' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={shared ? '共享工作区' : '协作'}
+        onKeyDown={shared ? (event) => event.stopPropagation() : undefined}
+      >
         <header className="collaboration-head">
-          <h2>协作</h2>
+          <h2>{shared ? update?.document?.project : '协作'}</h2>
           <button type="button" className="icon-button small" aria-label="关闭" onClick={collaboration.close}>
             <icon.Close />
           </button>
@@ -622,6 +646,12 @@ function CollaborationDialog() {
           <div className="collaboration-status" role="status">
             <Status tone="warn">草稿已保存在本机</Status>
             {!room && <span className="collaboration-note">{review ? '核对身份' : '请重新加入原项目'}</span>}
+          </div>
+        )}
+        {restoredDraft && (
+          <div className="collaboration-status" role="status">
+            <Status tone="info">已恢复本机草稿</Status>
+            <span className="collaboration-note">可继续编辑或放弃草稿</span>
           </div>
         )}
         {!room ? (
@@ -670,7 +700,7 @@ function CollaborationDialog() {
           </>
         ) : (
           <>
-            <RoomStatus room={room} connection={collaboration.connection} onRestart={collaboration.restart} />
+            {!shared && <RoomStatus room={room} connection={collaboration.connection} onRestart={collaboration.restart} />}
             {owner && (
               <OwnerRooms
                 rooms={collaboration.members}
@@ -683,18 +713,34 @@ function CollaborationDialog() {
               />
             )}
 
-            {!owner && (
+            {!owner && shared && update?.document && (
+              <SharedWorkspace
+                document={update.document}
+                room={room}
+                connection={collaboration.connection}
+                update={update}
+                draft={draft}
+                editable={editable}
+                projectName={localProjectName}
+                onFocus={() => void collaboration.flushDraft()}
+                onChange={change}
+                onSubmit={() => submit(false, update.document?.rev)}
+                onReturn={() => setConfirm('leave')}
+              />
+            )}
+            {!owner && !shared && (
               <PeerDocument
                 update={update}
                 draft={draft}
                 editable={editable}
                 room={room.room}
                 connected={connected}
+                localProjectName={localProjectName}
                 onFocus={() => void collaboration.flushDraft()}
                 onChange={change}
               />
             )}
-            {!owner && draft && (
+            {!owner && draft && (!shared || draft.status === 'conflict') && (
               <div className="collaboration-draft">
                 <Status tone={draft.status === 'conflict' ? 'warn' : 'info'}>
                   {paused ? '本地草稿' : draft.status === 'conflict' ? '有冲突' : draft.status === 'sent' ? '已发送' : '草稿'}
@@ -750,7 +796,7 @@ function CollaborationDialog() {
               <button type="button" className="pill danger" onClick={leave}>
                 确认退出
               </button>
-            ) : !owner ? (
+            ) : !owner && !shared ? (
               <button type="button" className="link" onClick={() => setConfirm('leave')}>
                 {room.phase === 'checking' ? '取消申请' : '退出协作'}
               </button>
@@ -787,7 +833,7 @@ function ReviewSteps({ review, onCheck, onAccept }: { review: Review; onCheck():
   )
 }
 
-function RoomStatus({ room, connection, onRestart }: { room: PeerRoom; connection: Connection | null; onRestart(): Promise<void> }) {
+function RoomStatus({ room, connection, onRestart }: { room: PeerRoom; connection: Connection | null; onRestart?(): Promise<void> }) {
   const paused = connection === 'paused' || room.phase === 'paused'
   return (
     <div className="collaboration-status">
@@ -810,8 +856,10 @@ function RoomStatus({ room, connection, onRestart }: { room: PeerRoom; connectio
         <span className="collaboration-note">{room.permission === 'edit' ? '可编辑' : '仅查看'}</span>
       )}
       {paused && <span className="collaboration-note">{room.error === '协作连接已断开' ? '连接已断开' : '重新加入需核对身份'}</span>}
-      {room.code && <span className="collaboration-note">核对码：{room.code}</span>}
-      {paused && (
+      {room.code && (
+        <span className="collaboration-note">{room.owner ? `核对码：${room.code}` : `请向发起人读出核对码：${room.code}`}</span>
+      )}
+      {paused && onRestart && (
         <button type="button" className="link" onClick={() => void onRestart()}>
           重新协作
         </button>
@@ -838,6 +886,21 @@ function OwnerRooms({
   onEndAll(): void
 }) {
   const { approving } = useCollaboration()
+  const [approval, setApproval] = useState<{ room: string; request: string; value: string } | null>(null)
+  useEffect(() => {
+    setApproval((current) =>
+      current && rooms.some((member) => member.room.room === current.room && member.room.request === current.request) ? current : null,
+    )
+  }, [rooms])
+  const approve = (room: PeerRoom) => {
+    if (!room.request) return
+    if (approval?.room !== room.room || approval.request !== room.request) {
+      setApproval({ room: room.room, request: room.request, value: '' })
+      return
+    }
+    if (approval.value !== room.code) return
+    onApprove(room.room, room.request)
+  }
   return (
     <div className="collaboration-owner">
       <div className="collaboration-owner-actions">
@@ -873,9 +936,33 @@ function OwnerRooms({
               </button>
             )}
             {room.request && (
-              <button type="button" disabled={!!approving} className="pill primary" onClick={() => onApprove(room.room, room.request!)}>
-                {approving === room.room ? '连接中…' : '同意'}
-              </button>
+              <div className="collaboration-approval">
+                {approval?.room === room.room && approval.request === room.request && (
+                  <label>
+                    <span>输入成员读出的核对码</span>
+                    <input
+                      aria-label="成员核对码"
+                      autoComplete="off"
+                      value={approval.value}
+                      onChange={(event) => setApproval({ ...approval, value: event.currentTarget.value })}
+                    />
+                  </label>
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    !!approving || (approval?.room === room.room && approval.request === room.request && approval.value !== room.code)
+                  }
+                  className="pill primary"
+                  onClick={() => approve(room)}
+                >
+                  {approving === room.room
+                    ? '连接中…'
+                    : approval?.room === room.room && approval.request === room.request
+                      ? '同意'
+                      : '核对'}
+                </button>
+              </div>
             )}
             <button type="button" className="link" onClick={() => onEnd(room.room)}>
               结束
@@ -887,12 +974,165 @@ function OwnerRooms({
   )
 }
 
+function SharedWorkspace({
+  document,
+  room,
+  connection,
+  update,
+  draft,
+  editable,
+  projectName,
+  onFocus,
+  onChange,
+  onSubmit,
+  onReturn,
+}: {
+  document: NonNullable<PeerUpdate['document']>
+  room: PeerRoom
+  connection: Connection | null
+  update: PeerUpdate
+  draft: PeerDraft | undefined
+  editable: boolean
+  projectName: string
+  onFocus(): void
+  onChange(item: PeerItem, value: string): void
+  onSubmit(): void
+  onReturn(): void
+}) {
+  const [view, setView] = useState<SharedView>('canvas')
+  const target = draft && document.items.find((item) => item.key === draft.key)
+  const change = (item: PeerItem, value: string) => {
+    if (!editable || (draft && draft.key !== item.key)) return
+    onChange(item, value)
+  }
+  const positions = new Map(
+    document.items.filter((item) => item.kind === 'position').map((item) => [item.key.slice('position:'.length), item]),
+  )
+  const media = new Set(update.availableMedia)
+  if (update.transfer?.state === 'ready') media.add(update.transfer.asset)
+  const fields = (kinds: readonly PeerItem['kind'][]) =>
+    document.items
+      .filter((item) => kinds.includes(item.kind))
+      .map((item) => <SharedField key={item.key} item={item} draft={draft} editable={editable} onFocus={onFocus} onChange={change} />)
+  return (
+    <main className="collaboration-shared" aria-label="共享工作区">
+      <header className="collaboration-shared-head">
+        <strong>{document.project}</strong>
+        <span className="collaboration-shared-hint">访客 · {room.permission === 'edit' ? '可编辑' : '仅查看'}</span>
+        <RoomStatus room={room} connection={connection} />
+        <span className="collaboration-local">本机：{projectName}</span>
+        {draft && (
+          <Status tone={draft.status === 'conflict' ? 'warn' : 'info'}>
+            {draft.status === 'sent' ? '已发送' : draft.status === 'conflict' ? '有冲突' : '草稿'}
+          </Status>
+        )}
+        {draft?.status === 'draft' && (
+          <button type="button" className="pill primary" disabled={!editable} onClick={onSubmit}>
+            提交
+          </button>
+        )}
+        <button type="button" className="link" onClick={onReturn}>
+          返回本机
+        </button>
+      </header>
+      <nav className="collaboration-views" aria-label="共享视图">
+        {(
+          [
+            ['canvas', '画布'],
+            ['script', '剧本'],
+            ['board', '分镜'],
+            ['edit', '剪辑'],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} type="button" aria-current={view === id ? 'page' : undefined} onClick={() => setView(id)}>
+            {label}
+          </button>
+        ))}
+        <span className="collaboration-one-target">一次提交一个目标{target ? ` · ${target.name}` : ''}</span>
+      </nav>
+      <section className={`collaboration-shared-view ${view}`}>
+        <PeerMedia
+          document={document}
+          room={room.room}
+          projectName={projectName}
+          transfer={update.transfer}
+          availableMedia={update.availableMedia}
+          showLayout={false}
+        />
+        {view === 'canvas' && (
+          <>
+            {document.layout?.length ? (
+              <PeerLayout
+                document={document}
+                ready={media}
+                editable={editable && !draft}
+                onMove={(id, x, y) => {
+                  const item = positions.get(id)
+                  if (item) change(item, `${x},${y}`)
+                }}
+              />
+            ) : (
+              <p className="collaboration-note">没有画布卡片</p>
+            )}
+            <div className="collaboration-shared-fields">{fields(['text', 'position'])}</div>
+          </>
+        )}
+        {view === 'script' && <div className="collaboration-shared-fields wide">{fields(['script', 'text'])}</div>}
+        {view === 'board' && (
+          <div className="collaboration-shared-fields wide">
+            {document.items.some((item) => item.kind === 'shot') ? fields(['shot']) : <p className="collaboration-note">没有分镜</p>}
+          </div>
+        )}
+        {view === 'edit' && (
+          <div className="collaboration-shared-fields wide">
+            {document.items.some((item) => item.kind === 'cut') ? fields(['cut']) : <p className="collaboration-note">没有剪辑</p>}
+          </div>
+        )}
+      </section>
+    </main>
+  )
+}
+
+function SharedField({
+  item,
+  draft,
+  editable,
+  onFocus,
+  onChange,
+}: {
+  item: PeerItem
+  draft: PeerDraft | undefined
+  editable: boolean
+  onFocus(): void
+  onChange(item: PeerItem, value: string): void
+}) {
+  const value = draft?.key === item.key ? draft.value : item.value
+  const readOnly = !editable || (!!draft && draft.key !== item.key)
+  if (item.kind === 'cut')
+    return <PeerCut item={item} value={value} editable={!readOnly} onChange={(next) => onChange(item, next)} onFocus={onFocus} />
+  const label = item.kind === 'position' ? `${item.name}（x,y）` : item.name
+  return (
+    <label>
+      <span>{label}</span>
+      <textarea
+        aria-label={label}
+        rows={item.kind === 'position' ? 1 : item.kind === 'script' ? 12 : 4}
+        value={value}
+        readOnly={readOnly}
+        onFocus={onFocus}
+        onChange={(event) => onChange(item, event.currentTarget.value)}
+      />
+    </label>
+  )
+}
+
 function PeerDocument({
   update,
   draft,
   editable,
   room,
   connected,
+  localProjectName,
   onFocus,
   onChange,
 }: {
@@ -901,6 +1141,7 @@ function PeerDocument({
   editable: boolean
   room: string
   connected: boolean
+  localProjectName: string
   onFocus(): void
   onChange(item: PeerItem, value: string): void
 }) {
@@ -910,7 +1151,14 @@ function PeerDocument({
     <div className="collaboration-document" aria-label={document.name}>
       <h3>{document.name}</h3>
       {connected && (
-        <PeerMedia key={room} document={document} room={room} transfer={update?.transfer} availableMedia={update?.availableMedia} />
+        <PeerMedia
+          key={room}
+          document={document}
+          room={room}
+          projectName={localProjectName}
+          transfer={update?.transfer}
+          availableMedia={update?.availableMedia}
+        />
       )}
       {document.items.filter((item) => item.kind !== 'position').map(field)}
       {document.items.some((item) => item.kind === 'position') && (
