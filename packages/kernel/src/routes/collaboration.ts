@@ -1,0 +1,225 @@
+import type { Clients } from '../clients'
+import { CollaborationClient, verifyCode } from '../collaboration/client'
+import { Room } from '../collaboration/room'
+import { collaborationVault, projectKey } from '../collaboration/storage'
+import { checkService, fingerprint, inspect, inviteLink, pinned, stun, type Review } from '../collaboration/trust'
+import type { KernelParts } from '../parts'
+import type { Keychain, Vault } from '../secrets'
+import type { PeerRoom, PeerSettings, collaborationCalls } from '../shared/calls/collaboration'
+import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+
+/** A single local controller. Only the desktop holding the device identity may start or sign for its link. */
+export function collaborationRoutes({ current, dataDir }: KernelParts, clients: Clients, keychain?: Keychain) {
+  let opened: Promise<Vault> | undefined
+  let active: Room | undefined
+  let review: Review | undefined
+  let changing = false
+  let closed = false
+  function local(ctx: CallContext) {
+    return !closed && keychain && !ctx.remote && (!ctx.principal || ctx.principal.kind === 'owner')
+  }
+  function storage(ctx: CallContext) {
+    if (!keychain || !local(ctx)) throw new KernelError('forbidden', '仅限本机所有者使用协作')
+    return (opened ??= collaborationVault(dataDir, keychain).catch((error: unknown) => {
+      opened = undefined
+      throw error
+    }))
+  }
+  async function enabled(ctx: CallContext) {
+    const vault = await storage(ctx)
+    if (vault.read().preferences?.enabled !== 'yes') throw new KernelError('unavailable', '请先开启协作')
+    return vault
+  }
+  async function settings(ctx: CallContext): Promise<PeerSettings> {
+    if (!local(ctx)) return { available: false, enabled: false }
+    const vault = await storage(ctx)
+    if (vault.read().preferences?.enabled !== 'yes') return { available: true, enabled: false }
+    const api = new CollaborationClient({ vault })
+    const { publicKey: deviceKey } = await api.identity()
+    const serviceId = vault.read().preferences?.serviceId
+    if (!serviceId) return { available: true, enabled: true, deviceKey }
+    const service = api.service(serviceId)
+    return { available: true, enabled: true, deviceKey, origin: service.origin, fingerprint: fingerprint(service.publicKey) }
+  }
+  function controller(ctx: CallContext, room: string) {
+    if (!local(ctx) || !active || active.caller !== ctx.client || active.state.room !== room)
+      throw new KernelError('forbidden', '协作已结束')
+    return active
+  }
+  function checked(ctx: CallContext, id: string) {
+    if (!review || review.public.id !== id || Date.now() >= review.expires || review.client !== ctx.client)
+      throw new KernelError('conflict', '请重新核对服务身份')
+    return review
+  }
+  async function exclusive<T>(ctx: CallContext, work: () => Promise<T>) {
+    if (changing) throw new KernelError('conflict', '正在连接')
+    changing = true
+    try {
+      if (active) {
+        if (active.state.phase !== 'paused' || active.caller !== ctx.client) throw new KernelError('conflict', '请先结束协作')
+        await leave()
+      }
+      const result = await work()
+      // A reload can close the last stream while an invitation is still being exchanged.
+      if (ctx.client && !clients.present(ctx.client)) {
+        await leave()
+        throw new KernelError('conflict', '协作已结束')
+      }
+      return result
+    } finally {
+      changing = false
+    }
+  }
+  async function leave() {
+    const room = active
+    active = undefined
+    await room?.leave()
+  }
+  const handlers: Handlers<typeof collaborationCalls> = {
+    peerSettings: settings,
+    async peerEnable(on, ctx) {
+      const vault = await storage(ctx)
+      if (changing || active) throw new KernelError('conflict', '请先结束协作')
+      review = undefined
+      await vault.change((all) => ({ ...all, preferences: { ...all.preferences, enabled: on ? 'yes' : 'no' } }))
+      return settings(ctx)
+    },
+    async peerInspect(kind, text, ctx) {
+      await enabled(ctx)
+      review = inspect(kind, text, ctx.client)
+      return { ...review.public }
+    },
+    async peerCheck(id, ctx) {
+      await enabled(ctx)
+      const selected = checked(ctx, id)
+      selected.public = await checkService(selected)
+      return { ...checked(ctx, id).public }
+    },
+    async peerAccept(id, ctx) {
+      const vault = await enabled(ctx)
+      return exclusive(ctx, async () => {
+        const choice = checked(ctx, id)
+        const {
+          value,
+          public: { tls },
+        } = choice
+        if (!tls) throw new KernelError('refused', '请先核对服务身份')
+        review = undefined
+        const api = pinned(vault, value.origin, tls)
+        const { serviceId, origin } = value
+        const { publicKey: self } = await api.identity()
+        if ('credential' in value) {
+          await api.acceptService(value)
+          await vault.change((all) => ({ ...all, preferences: { ...all.preferences, origin, serviceId, tls } }))
+          return null
+        }
+        const { ownerKey: peer, room } = value
+        if (peer === self) throw new KernelError('refused', '不能加入自己的协作')
+        const trusted = vault.read().preferences
+        if (trusted?.serviceId === serviceId && (trusted.tls !== tls || trusted.origin !== origin))
+          throw new KernelError('refused', '协作服务身份已更改')
+        const { request, verifyCode: code } = await api.joinInvite(value)
+        if (code !== verifyCode(room, peer, self) || api.session(serviceId, room).peerKey !== peer)
+          throw new KernelError('refused', '设备核对失败')
+        const state: PeerRoom = { room, request, code, owner: false, permission: 'view', phase: 'checking', ...(await stun(value.turnUri)) }
+        if (closed) throw new KernelError('unavailable', '协作已结束')
+        active = new Room({ state, service: serviceId, caller: ctx.client, self, peer, api, vault })
+        return { ...state }
+      })
+    },
+    async peerForget(ctx) {
+      const vault = await enabled(ctx)
+      return exclusive(ctx, async () => {
+        review = undefined
+        const serviceId = vault.read().preferences?.serviceId
+        if (serviceId) await new CollaborationClient({ vault }).removeService(serviceId)
+        await vault.change((all) => ({ ...all, preferences: { enabled: 'yes' } }))
+      })
+    },
+    async peerHost(permission, ctx) {
+      const vault = await enabled(ctx)
+      return exclusive(ctx, async () => {
+        const { origin, tls, serviceId } = vault.read().preferences ?? {}
+        if (!origin || !tls || !serviceId) throw new KernelError('refused', '请先添加协作服务')
+        const target = current()
+        const project = await projectKey(vault, target.project.dir)
+        const api = pinned(vault, origin, tls)
+        const service = api.service(serviceId)
+        const { publicKey: self } = await api.identity()
+        await api.hello(serviceId)
+        const { room } = await api.createRoom(serviceId)
+        try {
+          const invite = inviteLink(service, room, self, await api.invite(serviceId, room))
+          const guard = () => {
+            if (closed || current() !== target) throw new KernelError('conflict', '项目已切换')
+            return target
+          }
+          guard()
+          const state: PeerRoom = { room, invite, owner: true, permission, phase: 'waiting', ...(await stun(service.turnUri)) }
+          active = new Room({ state, service: serviceId, caller: ctx.client, self, owner: { current: guard, project }, api, vault })
+          return { ...state }
+        } catch (error) {
+          await api.close(serviceId, room)
+          throw error
+        }
+      })
+    },
+    peerApprove(room, request, ctx) {
+      return controller(ctx, room).approve(request)
+    },
+    peerPoll(room, ctx) {
+      const link = controller(ctx, room)
+      return link.work(() => link.poll())
+    },
+    peerSignal(room, signal, ctx) {
+      return controller(ctx, room).channel().send(signal)
+    },
+    peerRelay(room, ctx) {
+      return controller(ctx, room).channel().relay()
+    },
+    peerReady(room, generation, transport, cert, ctx) {
+      return controller(ctx, room).ready(generation, transport, cert)
+    },
+    peerReceive(room, text, ctx) {
+      const link = controller(ctx, room)
+      return link.work(async () => {
+        try {
+          await link.sync().receive(text)
+        } catch (error) {
+          link.pause('同步失败')
+          throw error
+        }
+      })
+    },
+    peerDraft(room, key, value, ctx) {
+      const link = controller(ctx, room)
+      return link.work(() => link.sync().draft(key, value))
+    },
+    peerSubmit(room, overwrite, rev, ctx) {
+      const link = controller(ctx, room)
+      return link.work(() => link.sync().submit(overwrite, rev))
+    },
+    peerDiscard(room, ctx) {
+      const link = controller(ctx, room)
+      return link.work(() => link.sync().discard())
+    },
+    peerPause(room, ctx) {
+      controller(ctx, room).pause()
+    },
+    peerLeave(room, ctx) {
+      controller(ctx, room)
+      return leave()
+    },
+  }
+  return {
+    handlers,
+    async disconnected(client: string) {
+      if (review?.client === client) review = undefined
+      if (active?.caller === client) await leave()
+    },
+    close: async () => {
+      closed = true
+      await leave()
+    },
+  }
+}

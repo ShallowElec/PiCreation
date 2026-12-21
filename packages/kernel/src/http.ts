@@ -69,7 +69,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { createServer as createSecureServer, type Server as SecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
-import { acceptsAdmin } from './admin'
+import { acceptsAdmin, isLoopback } from './admin'
 import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import { BUNDLE_LIMIT } from './bundle'
@@ -541,7 +541,12 @@ export async function serve(
     }
     const client = req.headers[CLIENT_HEADER]
     try {
-      const ctx = { principal, ...(typeof client === 'string' ? { client } : {}), ...(request === undefined ? {} : { request }) }
+      const ctx = {
+        principal,
+        ...(isLoopback(req.socket.remoteAddress) ? {} : { remote: true as const }),
+        ...(typeof client === 'string' ? { client } : {}),
+        ...(request === undefined ? {} : { request }),
+      }
       json(res, 200, await kernel.dispatch(name, args, ctx))
     } catch (error) {
       // Expected failures, such as a remote machine being away, are one line each; only a bug's stack helps. The line

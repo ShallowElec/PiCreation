@@ -12,6 +12,7 @@ import { money } from '@picreation/kernel/shared/image'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import * as act from '../actions'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
+import { CollaborationButton } from '../collaboration/Collaboration'
 import * as icon from '../icons'
 import { openPlace } from '../places/places'
 import { useKeyOf } from '../registry'
@@ -149,6 +150,7 @@ export function ProjectCluster({
           <Chip icon={<icon.Eye />}>{BLOCKED.viewer}</Chip>
         </span>
       )}
+      {mayOwn && !theirs && !renaming && <CollaborationButton />}
       {mayOwn && !renaming && (
         <button className="icon-button small" aria-label="项目菜单" data-tip="项目菜单" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <icon.ChevronDown />

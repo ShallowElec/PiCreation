@@ -10,6 +10,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { howManyIn, Shared, VIEW_ONLY } from '../canvas/library/ProjectBar'
 import { BillingPills } from '../chrome/BillingPill'
+import { CollaborationButton } from '../collaboration/Collaboration'
 import { openSharing } from '../chrome/ExportCard'
 import { Flyout } from '../chrome/Flyout'
 import { Reveal } from '../chrome/Reveal'
@@ -198,6 +199,7 @@ export function ProjectsHome({ store }: { store: Store }) {
         <nav className="home-nav" aria-label="页面">
           <BillingPills store={store} />
           <ServerStatus store={store} />
+          <CollaborationButton home />
           {mayOwn && (
             <button type="button" className="home-nav-btn" onClick={() => openPlace(store, 'models')}>
               <icon.Models />

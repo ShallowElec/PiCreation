@@ -1,0 +1,54 @@
+# PiCreation 协作服务
+
+这个目录部署用于介绍协作者的轻量服务。两端先尝试 WebRTC 直连，失败后才申请中转。服务不保存项目文件，也不包含 Core、Kernel、插件、模型、GPU 或生成队列。
+
+`service.mjs` 负责协作协议。服务只监听回环地址或容器私有网络。Caddy 负责 HTTPS，并从日志中移除请求标识。Coturn 提供 STUN 和短时 TURN REST 凭据。项目数据只在所有者与受邀设备之间流转。
+
+Compose 将信令容器放进内部网络。反代同时连接内部网络和公网网络，用于 ACME 与客户端流量。Coturn 只连接公网网络，因为中转流量需要到达对端。
+
+## 准备服务器
+
+使用专用 Linux 账号、空的状态目录和受信 DNS 域名。主机需要 TCP 80/443、TCP/UDP 3478/5349、UDP 49160–49200。状态目录和 TURN 配置不能放进仓库。在 `compose.env` 填入该账号的数字 UID 和 GID，这样只读的信令容器才能读取权限为 0600 的状态文件。
+
+```sh
+install -d -m 700 /srv/picreation-collab/state /srv/picreation-collab/turn-tls
+umask 077
+openssl rand -hex 32 > /srv/picreation-collab/turn-rest.secret
+node tools/collab/service.mjs init \
+  --state /srv/picreation-collab/state \
+  --origin https://collab.example.com \
+  --turn-uri turns:collab.example.com:5349?transport=tcp \
+  --turn-secret-file /srv/picreation-collab/turn-rest.secret
+cp tools/collab/deploy/turnserver.conf.example /srv/picreation-collab/turnserver.conf
+chmod 600 /srv/picreation-collab/turnserver.conf /srv/picreation-collab/turn-rest.secret
+```
+
+把复制后配置中的 TURN 密钥替换为 `turn-rest.secret` 内容。服务在 `init` 时读取一次，并把它保存在受保护的状态目录中。证书与私钥放在 `turn-tls/fullchain.pem` 和 `turn-tls/privkey.pem`，只允许启动 Coturn 的账号读取。将 `deploy/compose.env.example` 复制到仓库外，填写实际绝对路径，再从这个目录用 Compose 启动。
+
+Compose 会给 Coturn 固定地址。为 `COLLAB_PUBLIC_SUBNET` 选择未使用的私有子网，并在其中为 `TURN_CONTAINER_IP` 选择地址。复制出的 TURN 配置中，两个 `REPLACE_WITH_TURN_CONTAINER_IP` 都替换成该地址，`REPLACE_WITH_PUBLIC_IPV4` 替换成主机公网 IPv4。Docker 发布 TURN 端口时必须这样设置，中转候选地址才可达。主机在上游 NAT 后时，这个公网地址必须是上游 NAT 映射的地址。`external-ip` 的前半部分不能填写私有地址。
+
+```sh
+docker compose --env-file /srv/picreation-collab/compose.env -f tools/collab/compose.yaml up -d --build
+node tools/collab/check.mjs --state /srv/picreation-collab/state
+node tools/collab/check.mjs --state /srv/picreation-collab/state --url https://collab.example.com
+```
+
+外部检查先发送 `GET /health`，再用本机状态中的公钥验证带签名的 `POST /hello`。它不会建房、申请中转凭据或读取项目。`check.mjs --state` 只读公开配置。健康检查通过不代表 NAT 穿透已验证。邀请真实协作者前，分别测试直连、TURN TCP/TLS 回退、过期邀请和撤销创建凭据。
+
+## 管理
+
+服务没有 HTTP 管理接口。每次只签发一个所有者创建凭据，通过受信渠道交付。接收者在本机导入，并核对域名和服务指纹后，桌面才会连接。
+
+```sh
+node tools/collab/service.mjs creator issue --state /srv/picreation-collab/state --owner-key-file /srv/picreation-collab/owner-public.pem
+node tools/collab/service.mjs creator rotate --state /srv/picreation-collab/state --credential <凭据 ID> --owner-key-file /srv/picreation-collab/owner-public.pem
+node tools/collab/service.mjs creator revoke --state /srv/picreation-collab/state --credential <凭据 ID>
+```
+
+不要把签发输出、创建凭据、邀请、TURN 密钥、私钥或项目标题写进 shell 历史、工单和日志。所有者公钥通过权限为 0600 的 PEM 文件提供。轮换和撤销会阻止新建房间和续发中转。已建立协作由所有者在桌面中结束。
+
+## 限额与运行
+
+附带的 Coturn 配置使用 REST 凭据，限制每用户和全局分配数、带宽与中转端口范围，并拒绝 RFC 1918、CGNAT、回环、链路本地、基准测试网段和组播对端。信令服务限制房间、消息尺寸、有效期和 SSE 订阅数。Caddy 禁止响应缓存，并移除日志中的请求头、路径和远端地址。
+
+这是部署模板，不会配置域名、证书、防火墙、NAT 映射、Docker 或 Coturn 密钥。不要暴露 TURN 管理接口。生产部署前应核对 Coturn 官方镜像的当前版本。

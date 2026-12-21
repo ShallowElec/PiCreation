@@ -1,0 +1,282 @@
+import type { PeerRoom, PeerUpdate } from '@picreation/kernel/shared/calls/collaboration'
+import type { Session } from '@picreation/kernel/shared/api'
+import type { Api } from '@picreation/kernel/shared/api'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { CollaborationButton, CollaborationProvider } from './Collaboration'
+
+const clipboard = vi.hoisted(() => ({ writeText: vi.fn(() => Promise.resolve()) }))
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const link = vi.hoisted(() => vi.fn(() => () => undefined))
+vi.mock('./link', () => ({ openPeerLink: link }))
+
+const room: PeerRoom = {
+  room: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+  owner: true,
+  permission: 'view',
+  phase: 'waiting',
+  invite: 'https://collab.example.com/#invite=one-time',
+  code: '384 291',
+}
+
+function page(scopes = ['view', 'edit', 'own']) {
+  return new Store(
+    {
+      documentId: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+      runs: [],
+      document: { nodes: {}, edges: {} },
+      project: { name: '海边灯塔', dir: '/projects/lighthouse' },
+      preferences: {},
+      principal: { scopes },
+      contributions: { entries: [] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+}
+
+beforeEach(() => {
+  link.mockClear()
+  clipboard.writeText.mockClear()
+  vi.spyOn(api, 'peerSettings').mockResolvedValue({ available: true, enabled: false })
+  vi.spyOn(api, 'peerHost').mockResolvedValue(room)
+  vi.spyOn(api, 'peerInspect').mockResolvedValue({
+    id: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+    origin: 'https://collab.example.com',
+    fingerprint: '3C:52:8A',
+  })
+  vi.spyOn(api, 'peerCheck').mockResolvedValue({
+    id: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+    origin: 'https://collab.example.com',
+    fingerprint: '3C:52:8A',
+    tls: 'TLS 已核对',
+  })
+  vi.spyOn(api, 'peerAccept').mockResolvedValue(room)
+  vi.spyOn(api, 'peerLeave').mockResolvedValue(undefined)
+  vi.spyOn(api, 'peerSubmit').mockResolvedValue(undefined)
+  vi.spyOn(api, 'peerDraft').mockResolvedValue(undefined)
+})
+
+it('hides collaboration until the local owner enables an available service', async () => {
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  expect(shown.said()).not.toContain('协作')
+})
+
+it('creates a view-only invitation from the owner’s canvas entry', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  expect(api.peerHost).toHaveBeenCalledWith('view')
+  expect(link).toHaveBeenCalledWith(api, room, expect.any(Function), expect.any(Function))
+  expect(shown.text()).toContain('384 291')
+})
+
+it('copies the owner invitation without exposing the room code as an approval action', async () => {
+  vi.stubGlobal('navigator', { clipboard })
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.click('复制')
+  expect(clipboard.writeText).toHaveBeenCalledWith(room.invite)
+})
+
+it('requires invitation identity check before joining', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  expect(shown.said()).not.toContain('邀请协作')
+  await shown.type('邀请链接', 'https://collab.example.com/#invite=one-time')
+  await shown.click('核对邀请')
+  await shown.settle()
+  expect([shown.valueOf('邀请链接'), shown.text()]).toEqual(['', expect.stringContaining('3C:52:8A')])
+  await shown.click('检查连接')
+  await shown.settle()
+  await shown.click('确认')
+  expect(api.peerAccept).toHaveBeenCalledWith('d71f8790-7d78-4b4d-bcd1-1d554789dbb7')
+})
+
+it('does not show collaboration controls to a non-owner', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  const shown = mount(
+    <CollaborationProvider store={page(['view', 'edit'])}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  expect(shown.said()).not.toContain('协作')
+})
+
+it('leaves the peer room when the open project changes', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  const store = page()
+  const shown = mount(
+    <CollaborationProvider store={store}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  store.set({ documentId: '0c0f501d-4d3b-4c29-9de1-d67d531282b2' })
+  await shown.settle()
+  expect(api.peerLeave).toHaveBeenCalledWith(room.room)
+})
+
+it('only submits a conflict with overwrite after its explicit confirmation', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  link.mockImplementationOnce(((_api: Api, initial: PeerRoom, onUpdate: (value: PeerUpdate, connection: 'direct') => void) => {
+    onUpdate(
+      {
+        state: { ...initial, owner: false, permission: 'edit' },
+        signals: [],
+        outgoing: [],
+        draft: { key: 'scene', value: '雨停了。', status: 'conflict' },
+        document: {
+          project: '海边灯塔',
+          document: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+          rev: 1,
+          name: '第一场',
+          items: [{ key: 'scene', kind: 'script', name: '剧本', value: '海雾漫过堤岸。' }],
+        },
+      },
+      'direct',
+    )
+    return () => undefined
+  }) as typeof link)
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.settle()
+  await shown.click('覆盖项目版本')
+  expect(api.peerSubmit).not.toHaveBeenCalled()
+  await shown.click('确认覆盖项目版本')
+  expect(api.peerSubmit).toHaveBeenCalledWith(room.room, true, 1)
+})
+
+it('keeps a typed draft through a stale poll and shows the member’s short code', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  let update: ((value: PeerUpdate, connection: 'direct') => void) | undefined
+  link.mockImplementationOnce(((_api: Api, initial: PeerRoom, onUpdate: (value: PeerUpdate, connection: 'direct') => void) => {
+    update = onUpdate
+    onUpdate(
+      {
+        state: { ...initial, owner: false, permission: 'edit', phase: 'connected', code: '384 291' },
+        signals: [],
+        outgoing: [],
+        document: {
+          project: '海边灯塔',
+          document: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+          rev: 1,
+          name: '第一场',
+          items: [{ key: 'scene', kind: 'script', name: '剧本', value: '海雾漫过堤岸。' }],
+        },
+      },
+      'direct',
+    )
+    return () => undefined
+  }) as typeof link)
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.type('剧本', '雨停了。')
+  update?.(
+    {
+      state: { ...room, owner: false, permission: 'edit', phase: 'connected', code: '384 291' },
+      signals: [],
+      outgoing: [],
+      document: {
+        project: '海边灯塔',
+        document: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+        rev: 1,
+        name: '第一场',
+        items: [{ key: 'scene', kind: 'script', name: '剧本', value: '海雾漫过堤岸。' }],
+      },
+    },
+    'direct',
+  )
+  await shown.settle()
+  expect([shown.valueOf('剧本'), shown.text().includes('核对码：384 291'), shown.said().includes('同意')]).toEqual([
+    '雨停了。',
+    true,
+    false,
+  ])
+})
+
+it('unlocks the next edit after the owner confirms the previous draft', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  const state: PeerRoom = { ...room, owner: false, permission: 'edit', phase: 'connected' }
+  const snapshot = (rev: number, value: string): PeerUpdate => ({
+    state,
+    signals: [],
+    outgoing: [],
+    document: {
+      project: '海边灯塔',
+      document: room.room,
+      rev,
+      name: '第一场',
+      items: [{ key: 'scene', kind: 'script', name: '剧本', value }],
+    },
+  })
+  let update: ((value: PeerUpdate, connection: 'direct') => void) | undefined
+  link.mockImplementationOnce(((_api: Api, _initial: PeerRoom, onUpdate: (value: PeerUpdate, connection: 'direct') => void) => {
+    update = onUpdate
+    onUpdate(snapshot(1, '起风了。'), 'direct')
+    return () => undefined
+  }) as typeof link)
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.type('剧本', '雨停了。')
+  await shown.click('提交')
+  await shown.settle()
+  expect(shown.text()).toContain('已发送')
+  update?.(snapshot(2, '雨停了。'), 'direct')
+  await shown.settle()
+  expect(shown.text()).not.toContain('已发送')
+  await shown.type('剧本', '渡轮靠岸。')
+  await shown.settle()
+  expect(api.peerDraft).toHaveBeenLastCalledWith(room.room, 'scene', '渡轮靠岸。')
+})

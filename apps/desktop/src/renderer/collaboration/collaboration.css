@@ -1,0 +1,178 @@
+.collaboration-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg, #110e0b) 72%, transparent);
+}
+
+.collaboration-dialog {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(720px, calc(100vh - 32px));
+  overflow: auto;
+  padding: 18px;
+  background: var(--panel, #181411);
+  border: 1px solid var(--line, #2f2c29);
+  border-radius: 14px;
+}
+
+.collaboration-head,
+.collaboration-actions,
+.collaboration-status,
+.collaboration-draft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.collaboration-head h2 {
+  margin: 0 auto 0 0;
+  font-size: 17px;
+}
+
+.collaboration-import,
+.collaboration-document label {
+  display: grid;
+  gap: 5px;
+}
+
+.collaboration-import textarea,
+.collaboration-conflict textarea,
+.collaboration-document textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  resize: vertical;
+  color: inherit;
+  background: var(--field, #211d19);
+  border: 1px solid var(--line, #2f2c29);
+  border-radius: 7px;
+  padding: 8px;
+  font: inherit;
+  line-height: 1.55;
+}
+
+.collaboration-import textarea {
+  min-height: 70px;
+}
+
+.collaboration-document {
+  overflow-y: auto;
+  min-height: min(160px, 25vh);
+  padding-right: 6px;
+}
+
+.collaboration-document h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.collaboration-document label,
+.collaboration-document details {
+  margin-top: 12px;
+}
+
+.collaboration-document summary,
+.collaboration-document label span,
+.collaboration-note {
+  font-size: 12px;
+  color: var(--sr-t2);
+}
+
+.collaboration-document summary {
+  cursor: pointer;
+}
+
+.collaboration-document textarea:read-only {
+  background: transparent;
+}
+
+.collaboration-draft {
+  flex-wrap: wrap;
+}
+
+.collaboration-dialog > button,
+.collaboration-actions button,
+.collaboration-draft button:first-of-type {
+  margin-left: auto;
+}
+
+.collaboration-dialog .link {
+  color: var(--sr-t1);
+  padding: 6px 8px;
+}
+
+.collaboration-dialog .link:disabled {
+  opacity: 0.5;
+}
+
+.collaboration-invite {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.collaboration-invite code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collaboration-invite button {
+  flex: none;
+}
+
+.collaboration-conflict {
+  flex-basis: 100%;
+  order: -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.collaboration-conflict label {
+  display: grid;
+  gap: 5px;
+}
+
+.collaboration-conflict textarea {
+  min-height: 88px;
+}
+
+.collaboration-owner,
+.collaboration-review {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.collaboration-owner code,
+.collaboration-review code,
+.collaboration-device-key {
+  overflow-wrap: anywhere;
+}
+
+.collaboration-note,
+.collaboration-error,
+.collaboration-device-key {
+  margin: 0;
+  font-size: 12px;
+}
+
+.collaboration-error {
+  color: var(--danger, #e78378);
+}
+
+.collaboration-setting {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}

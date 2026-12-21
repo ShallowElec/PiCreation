@@ -1,0 +1,148 @@
+import type { Api } from '@picreation/kernel/shared/api'
+import type { PeerRoom, PeerUpdate } from '@picreation/kernel/shared/calls/collaboration'
+import { afterEach, expect, it, vi } from 'vitest'
+import { openPeerLink } from './link'
+
+class Channel {
+  binaryType: BinaryType = 'blob'
+  bufferedAmountLowThreshold = 0
+  bufferedAmount = 0
+  readyState: RTCDataChannelState = 'connecting'
+  onopen: ((event: Event) => void) | null = null
+  onclose: ((event: Event) => void) | null = null
+  onerror: ((event: Event) => void) | null = null
+  onmessage: ((event: MessageEvent) => void) | null = null
+  readonly sent: ArrayBuffer[] = []
+
+  send(data: string | Blob | ArrayBuffer | ArrayBufferView): void {
+    this.sent.push(data as ArrayBuffer)
+  }
+
+  open() {
+    this.readyState = 'open'
+    this.onopen?.(new Event('open'))
+  }
+}
+
+class Connection {
+  static all: Connection[] = []
+  readonly configuration: RTCConfiguration
+  localDescription: RTCSessionDescription | null = null
+  remoteDescription: RTCSessionDescription | null = null
+  connectionState: RTCPeerConnectionState = 'new'
+  iceConnectionState: RTCIceConnectionState = 'new'
+  onicecandidate: ((event: RTCPeerConnectionIceEvent) => void) | null = null
+  ondatachannel: ((event: RTCDataChannelEvent) => void) | null = null
+  oniceconnectionstatechange: ((event: Event) => void) | null = null
+  onconnectionstatechange: ((event: Event) => void) | null = null
+  readonly channels: Channel[] = []
+
+  constructor(configuration: RTCConfiguration) {
+    this.configuration = configuration
+    Connection.all.push(this)
+  }
+
+  createDataChannel(): RTCDataChannel {
+    const channel = new Channel()
+    this.channels.push(channel)
+    return channel as unknown as RTCDataChannel
+  }
+
+  async createOffer(): Promise<RTCSessionDescriptionInit> {
+    return { type: 'offer', sdp: 'offer' }
+  }
+
+  async createAnswer(): Promise<RTCSessionDescriptionInit> {
+    return { type: 'answer', sdp: 'answer' }
+  }
+
+  async setLocalDescription(description?: RTCSessionDescriptionInit): Promise<void> {
+    this.localDescription = description as RTCSessionDescription
+  }
+
+  async setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void> {
+    this.remoteDescription = description as RTCSessionDescription
+  }
+
+  async addIceCandidate(): Promise<void> {}
+
+  async getStats(): Promise<RTCStatsReport> {
+    return new Map() as unknown as RTCStatsReport
+  }
+
+  close(): void {}
+}
+
+const owner: PeerRoom = {
+  room: '123e4567-e89b-12d3-a456-426614174000',
+  owner: true,
+  permission: 'edit',
+  phase: 'approved',
+}
+
+function api(update: PeerUpdate) {
+  return {
+    peerPoll: vi.fn(async () => update),
+    peerSignal: vi.fn(async () => undefined),
+    peerRelay: vi.fn(async () => ({ urls: ['turns:turn.example.com:5349?transport=tcp'], username: 'user', credential: 'password' })),
+    peerReady: vi.fn(async () => true),
+    peerReceive: vi.fn(async () => undefined),
+    peerPause: vi.fn(async () => undefined),
+  } as unknown as Api
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  Connection.all = []
+})
+
+it('starts only the approved owner and preserves ordered outbound frames until identity verification', async () => {
+  vi.stubGlobal('RTCPeerConnection', Connection)
+  const kernel = api({ state: owner, signals: [], outgoing: ['first', 'second'] })
+  const close = openPeerLink(kernel, owner, vi.fn(), vi.fn())
+
+  await vi.waitFor(() => expect(Connection.all).toHaveLength(1))
+  expect(kernel.peerSignal).toHaveBeenCalledWith(
+    owner.room,
+    expect.objectContaining({ kind: 'offer', value: JSON.stringify({ type: 'offer', sdp: 'offer' }) }),
+  )
+  expect(Connection.all[0]?.channels[0]?.sent).toEqual([])
+
+  Connection.all[0]?.channels[0]?.open()
+  await vi.waitFor(() => expect(Connection.all[0]?.channels[0]?.sent).toHaveLength(2))
+  expect(Connection.all[0]?.channels[0]?.sent.map((value) => new TextDecoder().decode(value))).toEqual(['first', 'second'])
+  expect(kernel.peerReady).toHaveBeenCalledWith(owner.room, 1, 'direct', undefined)
+  Connection.all[0]?.channels[0]?.onclose?.(new Event('close'))
+  await vi.waitFor(() => expect(kernel.peerPause).toHaveBeenCalledWith(owner.room))
+  close()
+})
+
+it('keeps an approved member waiting for the owner offer', async () => {
+  vi.stubGlobal('RTCPeerConnection', Connection)
+  const member = { ...owner, owner: false }
+  const kernel = api({ state: member, signals: [], outgoing: [] })
+  const close = openPeerLink(kernel, member, vi.fn(), vi.fn())
+
+  await vi.waitFor(() => expect(kernel.peerPoll).toHaveBeenCalled())
+  expect(Connection.all).toEqual([])
+  expect(kernel.peerSignal).not.toHaveBeenCalled()
+  close()
+})
+
+it('lets a member obtain TURN credentials only to answer the owner relay offer', async () => {
+  vi.stubGlobal('RTCPeerConnection', Connection)
+  const member = { ...owner, owner: false }
+  const kernel = api({
+    state: member,
+    signals: [{ generation: 2, transport: 'relay', kind: 'offer', value: JSON.stringify({ type: 'offer', sdp: 'relay' }) }],
+    outgoing: [],
+  })
+  const close = openPeerLink(kernel, member, vi.fn(), vi.fn())
+
+  await vi.waitFor(() => expect(kernel.peerRelay).toHaveBeenCalledWith(member.room))
+  expect(Connection.all[0]?.configuration).toMatchObject({
+    iceTransportPolicy: 'relay',
+    iceServers: [{ urls: ['turns:turn.example.com:5349?transport=tcp'] }],
+  })
+  close()
+})

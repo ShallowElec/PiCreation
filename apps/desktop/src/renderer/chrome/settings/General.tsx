@@ -1,4 +1,5 @@
 import { holds, useStore, type Store } from '../../store'
+import { CollaborationSettings } from '../../collaboration/Collaboration'
 import { Switch } from '../../ui/inputs'
 import { About } from './About'
 import { LocalConnection } from './LocalConnection'
@@ -24,6 +25,7 @@ export function General({ store }: { store: Store }) {
       {admin && !server && <LocalConnection />}
       {admin && !server && <Remote store={store} />}
       {admin && <RemoteCompute store={store} />}
+      <CollaborationSettings store={store} />
     </>
   )
 }

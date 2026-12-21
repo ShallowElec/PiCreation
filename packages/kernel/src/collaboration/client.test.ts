@@ -1,0 +1,174 @@
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { describe, expect, it, vi } from 'vitest'
+import { CollaborationClient, type HandshakeClaim, type OperationClaim } from './client'
+import type { Vault } from '../secrets'
+
+const serviceId = '123e4567-e89b-12d3-a456-426614174000'
+const roomId = '223e4567-e89b-12d3-a456-426614174000'
+const requestId = '323e4567-e89b-12d3-a456-426614174000'
+const servicePair = generateKeyPairSync('ed25519')
+const publicKey = servicePair.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+const packageFor = (overrides: Record<string, unknown> = {}) => ({
+  protocolVersion: 1,
+  serviceId,
+  origin: 'https://collab.example.com',
+  publicKey,
+  turnUri: 'turns://turn.example.com:5349',
+  credentialId: '423e4567-e89b-12d3-a456-426614174000',
+  credential: `pc_collab_423e4567-e89b-12d3-a456-426614174000_${'a'.repeat(43)}`,
+  expiresAt: Date.UTC(2030, 0, 1),
+  ...overrides,
+})
+
+function vault(): Vault {
+  let state: Record<string, Record<string, string>> = {}
+  return { read: () => state, change: async (update) => (state = update(state)) }
+}
+
+function buildClient(reply: (url: URL, init?: RequestInit) => unknown = () => ({})) {
+  const fetch = vi.fn(
+    async (url: URL, init?: RequestInit) =>
+      new Response(JSON.stringify(reply(url, init)), { status: 200, headers: { 'content-type': 'application/json' } }),
+  ) as unknown as typeof globalThis.fetch
+  return {
+    client: new CollaborationClient({ vault: vault(), fetch, now: () => Date.UTC(2027, 0, 1), random: () => Buffer.alloc(24, 1) }),
+    fetch,
+  }
+}
+
+const hand = (sender: string, recipient: string): HandshakeClaim => ({
+  version: 1,
+  serviceId,
+  room: roomId,
+  generation: 0,
+  sender,
+  recipient,
+  role: 'edit',
+  localChallenge: 'local',
+  remoteChallenge: 'remote',
+  localFingerprint: 'fingerprint-a',
+  remoteFingerprint: 'fingerprint-b',
+})
+
+describe('CollaborationClient', () => {
+  it('does not contact a service while it inspects and accepts a package', async () => {
+    const { client, fetch } = buildClient()
+    expect(client.inspectService(packageFor()).origin).toBe('https://collab.example.com')
+    await client.acceptService(packageFor())
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'http://collab.example.com',
+    'https://u:p@collab.example.com',
+    'https://collab.example.com/rooms',
+    'https://collab.example.com/?x=1',
+  ])('refuses a service package with an unsafe origin %s', (origin) =>
+    expect(() => buildClient().client.inspectService(packageFor({ origin }))).toThrow('HTTPS'),
+  )
+
+  it('keeps the device private key out of its public identity and signs only valid claims', async () => {
+    const { client } = buildClient()
+    await client.acceptService(packageFor())
+    const mine = await client.identity()
+    expect(mine.publicKey).toContain('PUBLIC KEY')
+    expect(JSON.stringify(mine)).not.toContain('PRIVATE')
+    const signed = client.signHandshake(hand(mine.publicKey, 'peer'))
+    client.verifyHandshake(signed, mine.publicKey)
+    expect(() => client.signHandshake({ ...signed.payload, sender: signed.payload.recipient })).toThrow('握手')
+    const rtc = client.signRtc(
+      {
+        serviceId,
+        room: roomId,
+        generation: 1,
+        sender: mine.publicKey,
+        recipient: 'peer',
+        role: 'edit',
+        transport: 'direct',
+        localFingerprint: 'fingerprint-a',
+        remoteFingerprint: 'fingerprint-b',
+      },
+      'v=0',
+    )
+    client.verifyRtc(rtc, mine.publicKey, 'v=0')
+    expect(() => client.verifyRtc(rtc, mine.publicKey, 'different-sdp')).toThrow('SDP')
+  })
+
+  it('rejects altered signed operations and non-whitelisted operation types', async () => {
+    const { client } = buildClient()
+    await client.acceptService(packageFor())
+    const mine = await client.identity()
+    const claim: OperationClaim = {
+      version: 1,
+      serviceId,
+      room: roomId,
+      generation: 0,
+      sender: mine.publicKey,
+      recipient: 'peer',
+      sequence: 1,
+      operationId: requestId,
+      type: 'text.set',
+      digest: 'abc',
+    }
+    const signed = client.signOperation(claim)
+    expect(() => client.verifyOperation({ ...signed, payload: { ...signed.payload, type: 'node.move' } }, mine.publicKey)).toThrow('验证')
+    expect(() => client.signOperation({ ...claim, type: 'run' as never })).toThrow('操作')
+  })
+
+  it('checks the canonical signed service hello before room setup', async () => {
+    const nonce = Buffer.alloc(24, 1).toString('base64url')
+    const signed = { version: 1, serviceId, publicKey, nonce }
+    const signature = sign(null, Buffer.from(JSON.stringify(signed)), servicePair.privateKey).toString('base64url')
+    const { client, fetch } = buildClient(() => ({ protocolVersion: 1, serviceId, publicKey, nonce, signature }))
+    await client.acceptService(packageFor())
+    await expect(client.hello(serviceId)).resolves.toEqual({ serviceId, publicKey, nonce })
+    expect(fetch).toHaveBeenCalledWith(new URL('https://collab.example.com/hello'), expect.objectContaining({ method: 'POST' }))
+  })
+
+  it('uses the creator token only to make a room and keeps its room token in the vault', async () => {
+    const { client, fetch } = buildClient((url, init) => {
+      expect(url.pathname).toBe('/rooms')
+      expect(new Headers(init?.headers).get('authorization')).toContain('pc_collab_')
+      return { protocolVersion: 1, roomId, ownerToken: 'owner-token', expiresAt: Date.UTC(2027, 0, 2) }
+    })
+    await client.acceptService(packageFor())
+    await expect(client.createRoom(serviceId)).resolves.toEqual({ room: roomId, expiresAt: Date.UTC(2027, 0, 2) })
+    expect(client.session(serviceId, roomId)).toMatchObject({ role: 'owner', token: 'owner-token' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a member waiting token separate until approval arrives', async () => {
+    const { client } = buildClient(() => ({
+      requestId,
+      waitToken: 'wait-token',
+      verifyCode: 'ABC-234',
+      ownerKey: publicKey,
+      memberKey: clientIdentity,
+      expiresAt: Date.UTC(2027, 0, 2),
+    }))
+    let clientIdentity = ''
+    await client.acceptService(packageFor())
+    clientIdentity = (await client.identity()).publicKey
+    await expect(client.join(serviceId, roomId, 'invite.secret')).resolves.toMatchObject({ request: requestId, verifyCode: 'ABC-234' })
+    expect(client.session(serviceId, roomId)).toMatchObject({ role: 'member', token: 'wait-token', pending: true })
+    await expect(client.signal(serviceId, roomId, { generation: 0, transport: 'direct', kind: 'offer', value: 'offer' })).rejects.toThrow(
+      '尚未获批准',
+    )
+  })
+
+  it('refuses relay credentials until direct ICE failure was recorded', async () => {
+    const replies = [
+      { protocolVersion: 1, roomId, ownerToken: 'owner-token', expiresAt: Date.UTC(2027, 0, 2) },
+      { uris: ['turns://turn.example.com:5349'], username: 'u', credential: 'c', expiresAt: Date.UTC(2027, 0, 2) },
+      { uris: ['turns://turn.example.com:5349'], username: 'u', credential: 'c', expiresAt: Date.UTC(2027, 0, 2) },
+    ]
+    const { client, fetch } = buildClient(() => replies.shift()!)
+    await client.acceptService(packageFor())
+    await client.createRoom(serviceId)
+    await expect(client.relay(serviceId, roomId, 1)).rejects.toThrow('直连尚未失败')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    client.markDirectFailed(serviceId, roomId, 1)
+    await expect(client.relay(serviceId, roomId, 1)).rejects.toThrow('对端身份未知')
+    await expect(client.relay(serviceId, roomId, 1)).rejects.toThrow('直连尚未失败')
+  })
+})

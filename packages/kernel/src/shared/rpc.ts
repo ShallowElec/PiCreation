@@ -40,6 +40,8 @@ export const CLIENT_HEADER = 'x-picreation-client'
 
 /** Who made a call; an in-process caller is none of the pages, so it has no `client` and no `principal`, and may do anything. */
 export interface CallContext {
+  /** Set by the HTTP boundary for callers outside the local machine. */
+  remote?: true
   client?: string
   /** Whose token the call came with. */
   principal?: Principal

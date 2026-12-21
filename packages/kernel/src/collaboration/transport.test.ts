@@ -1,0 +1,143 @@
+import { createHash, X509Certificate } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocked = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn(), identity: vi.fn() }))
+
+vi.mock('node:dns/promises', () => ({ lookup: mocked.lookup }))
+vi.mock('node:https', () => ({ request: mocked.request }))
+vi.mock('node:tls', () => ({ checkServerIdentity: mocked.identity }))
+
+import { serviceTransport } from './transport'
+
+const certificate = fileURLToPath(new URL('../fixtures/tls/cert.pem', import.meta.url))
+const origin = 'https://collab.example.com'
+
+class Reply extends Readable {
+  statusCode = 200
+  headers: Record<string, string> = { 'content-type': 'application/json' }
+
+  constructor(text = '{}') {
+    super()
+    this.push(text)
+    this.push(null)
+  }
+
+  _read(): void {}
+}
+
+class PendingReply extends Readable {
+  statusCode = 200
+  headers = { 'content-type': 'text/event-stream' }
+
+  _read(): void {}
+}
+
+class Sent extends EventEmitter {
+  readonly end = vi.fn()
+  readonly destroy = vi.fn((error?: Error) => this.emit('error', error))
+}
+
+let raw = Buffer.alloc(0)
+let last: { options: Record<string, unknown>; sent: Sent } | undefined
+
+function pin() {
+  return `sha256/${createHash('sha256')
+    .update(new X509Certificate(raw).publicKey.export({ type: 'spki', format: 'der' }))
+    .digest('base64')}`
+}
+
+function answer(reply = new Reply()) {
+  mocked.request.mockImplementation((_url: URL, options: Record<string, unknown>, callback: (response: Reply) => void) => {
+    const sent = new Sent()
+    last = { options, sent }
+    queueMicrotask(() => {
+      const checked = (options.checkServerIdentity as (host: string, certificate: { raw: Buffer }) => Error | undefined)(
+        'collab.example.com',
+        { raw },
+      )
+      if (checked) sent.emit('error', checked)
+      else callback(reply)
+    })
+    return sent
+  })
+}
+
+beforeEach(async () => {
+  raw = new X509Certificate(await readFile(certificate)).raw
+  last = undefined
+  mocked.lookup.mockResolvedValue([{ address: '93.184.215.14', family: 4 }])
+  mocked.identity.mockReturnValue(undefined)
+  answer()
+})
+
+afterEach(() => vi.clearAllMocks())
+
+describe('serviceTransport', () => {
+  it('probes only hello without credentials and exposes the observed SPKI pin', async () => {
+    const transport = serviceTransport(origin)
+    await expect(transport.fetch(new URL('/hello', origin), { method: 'POST', body: '{}' })).resolves.toMatchObject({ status: 200 })
+    expect(transport.pin()).toBe(pin())
+    expect(mocked.identity).toHaveBeenCalledWith('collab.example.com', expect.any(Object))
+    expect(last!.options.lookup).toEqual(expect.any(Function))
+    expect(last!.options).toMatchObject({ agent: false, family: 4 })
+    expect(
+      await new Promise((resolve) =>
+        (
+          last!.options.lookup as (host: string, options: unknown, callback: (error: null, address: string, family: number) => void) => void
+        )('changed.example.com', {}, (_error, address, family) => resolve({ address, family })),
+      ),
+    ).toEqual({ address: '93.184.215.14', family: 4 })
+    await expect(transport.fetch(new URL('/rooms', origin), { headers: { authorization: 'Bearer never-send' } })).rejects.toThrow(
+      '确认服务证书',
+    )
+    expect(mocked.request).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses IP and private DNS answers before opening a request', async () => {
+    expect(() => serviceTransport('https://127.0.0.1')).toThrow('不能使用 IP')
+    mocked.lookup.mockResolvedValue([{ address: '127.0.0.1', family: 4 }])
+    await expect(serviceTransport(origin, 'sha256/known').fetch(new URL('/rooms', origin))).rejects.toThrow('本机或内网')
+    expect(mocked.request).not.toHaveBeenCalled()
+  })
+
+  it('requires the confirmed pin before credentials or service requests continue', async () => {
+    answer()
+    await expect(serviceTransport(origin, 'sha256/not-the-server').fetch(new URL('/rooms', origin))).rejects.toThrow('指纹不符')
+    expect(last!.sent.destroy).not.toHaveBeenCalled()
+  })
+
+  it('keeps system certificate and hostname checks in front of pinning', async () => {
+    mocked.identity.mockReturnValueOnce(new Error('hostname does not match'))
+    await expect(serviceTransport(origin).fetch(new URL('/hello', origin))).rejects.toThrow('hostname does not match')
+    expect(serviceTransport(origin, 'sha256/known').pin).toThrow('尚未读取')
+  })
+
+  it('bounds non-streaming service responses', async () => {
+    const reply = new Reply()
+    reply.headers['content-length'] = '65537'
+    answer(reply)
+    await expect(serviceTransport(origin, pin()).fetch(new URL('/rooms', origin))).rejects.toThrow('响应过大')
+  })
+
+  it('attaches its error listener before tearing down a pre-aborted request', async () => {
+    const controller = new AbortController()
+    controller.abort(new DOMException('Stopped', 'AbortError'))
+    await expect(serviceTransport(origin, pin()).fetch(new URL('/rooms', origin), { signal: controller.signal })).rejects.toThrow('Stopped')
+    expect(last!.sent.destroy).toHaveBeenCalled()
+  })
+
+  it('requires an abort signal for event streams and tears the stream down on abort', async () => {
+    const transport = serviceTransport(origin, pin())
+    await expect(transport.fetch(new URL('/rooms/x/events', origin))).rejects.toThrow('取消信号')
+    const controller = new AbortController()
+    answer(new PendingReply())
+    const response = await transport.fetch(new URL('/rooms/x/events', origin), { signal: controller.signal })
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+    controller.abort(new DOMException('Stopped', 'AbortError'))
+    expect(last!.sent.destroy).toHaveBeenCalled()
+  })
+})

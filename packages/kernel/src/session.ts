@@ -202,6 +202,7 @@ export class Session {
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
   readonly #saveDocument: () => void
+  #lastWrite = Promise.resolve()
   readonly #backends: SessionBackends
   readonly #runner: Runner
   readonly #kept: KeptRuns
@@ -315,7 +316,8 @@ export class Session {
     const settled = (state: SaveState) => --saving === 0 && saveState(state)
     this.#saveDocument = () => {
       if (saving++ === 0) saveState({ state: 'saving' })
-      void this.project.save(this.bus.document).then(
+      this.#lastWrite = this.project.save(this.bus.document)
+      void this.#lastWrite.then(
         () => settled({ state: 'saved' }),
         (error: unknown) => {
           settled({ state: 'failed', reason: error instanceof Error ? error.message : String(error) })
@@ -339,6 +341,12 @@ export class Session {
   /** Whether the project's file has the changes, as the pages were last told on `save`. */
   get saved(): SaveState {
     return this.#saved
+  }
+
+  /** Capture the write at dispatch time. A later successful save must not turn this write's failure into an acknowledgement. */
+  written(rev: number): Promise<void> {
+    if (rev !== this.bus.rev) throw new Error('项目版本已更改')
+    return this.#lastWrite
   }
 
   /** The steps the undo and redo of `actor`, at a page of the person `account`, would take (`undoTarget`). */

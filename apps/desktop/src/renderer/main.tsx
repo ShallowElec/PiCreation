@@ -1,6 +1,7 @@
 import '@picreation/starry/tokens.css'
 import './shell.css'
 import './canvas2d.css'
+import './collaboration/collaboration.css'
 import './ui/ui.css'
 import './home/home.css'
 import { chineseIssues } from '@picreation/plugin-api/issues'
@@ -14,6 +15,7 @@ import { View } from './canvas/view'
 import { reconnect } from './bridge'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './chrome/ConnectionNotice'
 import { Corners } from './chrome/Corners'
+import { CollaborationProvider } from './collaboration/Collaboration'
 import { FileBrowser } from './chrome/FileBrowser'
 import { ProjectsHome } from './home/ProjectsHome'
 import { motionOff, setMotion } from './motion'
@@ -40,16 +42,18 @@ function App({ store }: { store: Store }) {
   if (closed !== null) return <ProjectClosed reason={closed} />
   return (
     <OnServer value={server}>
-      <Stage store={store}>
-        {home ? (
-          <ProjectsHome store={store} />
-        ) : workspace === 'canvas' ? (
-          <Canvas store={store} view={view} navigation={navigation} />
-        ) : (
-          <StoryEditor store={store} mode={workspace} view={view} />
-        )}
-      </Stage>
-      <Corners store={store} view={view} navigation={navigation} />
+      <CollaborationProvider store={store}>
+        <Stage store={store}>
+          {home ? (
+            <ProjectsHome store={store} />
+          ) : workspace === 'canvas' ? (
+            <Canvas store={store} view={view} navigation={navigation} />
+          ) : (
+            <StoryEditor store={store} mode={workspace} view={view} />
+          )}
+        </Stage>
+        <Corners store={store} view={view} navigation={navigation} />
+      </CollaborationProvider>
       <FileBrowser root={root} />
       <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />
       <Tips />

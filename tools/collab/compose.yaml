@@ -1,0 +1,77 @@
+services:
+  signal:
+    build:
+      context: ../..
+      dockerfile: tools/collab/Dockerfile
+    command: ['--state', '/data', '--host', '0.0.0.0', '--port', '8787']
+    user: '${COLLAB_UID:?set COLLAB_UID}:${COLLAB_GID:?set COLLAB_GID}'
+    volumes:
+      - ${COLLAB_STATE_DIR:?set COLLAB_STATE_DIR}:/data:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - private
+
+  proxy:
+    image: caddy:2.10.2-alpine
+    depends_on:
+      - signal
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      COLLAB_DOMAIN: ${COLLAB_DOMAIN:?set COLLAB_DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - private
+      - public
+
+  turn:
+    image: coturn/coturn:4.19.2-r0
+    command: ['-c', '/etc/coturn/turnserver.conf']
+    ports:
+      - '3478:3478/tcp'
+      - '3478:3478/udp'
+      - '5349:5349/tcp'
+      - '5349:5349/udp'
+      - '49160-49200:49160-49200/udp'
+    volumes:
+      - ${TURN_CONFIG_FILE:?set TURN_CONFIG_FILE}:/etc/coturn/turnserver.conf:ro
+      - ${TURN_TLS_DIR:?set TURN_TLS_DIR}:/tls:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      public:
+        ipv4_address: ${TURN_CONTAINER_IP:?set TURN_CONTAINER_IP}
+
+networks:
+  private:
+    internal: true
+  public:
+    ipam:
+      config:
+        - subnet: ${COLLAB_PUBLIC_SUBNET:?set COLLAB_PUBLIC_SUBNET}
+
+volumes:
+  caddy_data:
+  caddy_config:

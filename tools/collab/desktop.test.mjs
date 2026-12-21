@@ -1,0 +1,215 @@
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough, Readable } from 'node:stream'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createKernel } from '../../packages/kernel/src/kernel'
+import { createCollabService, initState, issueCreator } from './service.mjs'
+
+let owner, member, service, directory, creator
+const origin = 'https://peer.example.com'
+const keychain = { encrypt: async (value) => Buffer.from(value), decrypt: async (data) => data.toString() }
+const cert = (byte) => Array(32).fill(byte).join(':')
+const sent = []
+
+// Exercise the actual service handler and its long-lived event streams without TLS, sockets, or any external account.
+vi.mock('../../packages/kernel/src/collaboration/transport', () => ({
+  serviceTransport: () => ({
+    pin: () => 'test-pin',
+    fetch: async (url, init = {}) => {
+      const request = Object.assign(Readable.from(init.body ? [init.body] : []), {
+        url: url.pathname,
+        method: init.method ?? 'GET',
+        headers: Object.fromEntries(new Headers(init.headers)),
+      })
+      const stream = new PassThrough()
+      sent.push({ url: url.pathname, body: init.body })
+      const result = Promise.withResolvers()
+      stream.writeHead = (status, headers) => {
+        stream.headersSent = true
+        result.resolve(new Response(Readable.toWeb(stream), { status, headers }))
+      }
+      init.signal?.addEventListener(
+        'abort',
+        () => {
+          request.destroy()
+          stream.end()
+        },
+        { once: true },
+      )
+      void service.open(request, stream).catch(result.reject)
+      return result.promise
+    },
+  }),
+}))
+
+function desktop(name) {
+  return createKernel({
+    dataDir: join(directory, name),
+    projectsDir: join(directory, name, 'projects'),
+    version: '1.0',
+    keychain,
+    fakeBackend: true,
+  })
+}
+
+async function accept(app, kind, code) {
+  const review = await app.peerInspect(kind, code)
+  const checked = await app.peerCheck(review.id)
+  expect(checked.tls).toBe('test-pin')
+  return app.peerAccept(review.id)
+}
+
+beforeEach(async () => {
+  sent.length = 0
+  directory = await mkdtemp(join(tmpdir(), 'pic-peer-test-'))
+  owner = await desktop('owner')
+  member = await desktop('member')
+  const state = join(directory, 'signal')
+  const { deviceKey } = await owner.peerEnable(true)
+  await member.peerEnable(true)
+  await initState({ state, publicOrigin: origin })
+  creator = await issueCreator({ state, ownerKey: deviceKey })
+  const { readFile } = await import('node:fs/promises')
+  const read = async (file) => JSON.parse(await readFile(join(state, file), 'utf8'))
+  service = createCollabService({ config: await read('config.json'), secrets: await read('secrets.json') })
+  await accept(owner, 'service', JSON.stringify(creator))
+})
+afterEach(async () => {
+  await owner?.close()
+  await member?.close()
+  service?.close()
+  await rm(directory, { recursive: true, force: true })
+})
+
+async function waiting(app, room, predicate) {
+  let result
+  await vi.waitFor(async () => {
+    result = await app.peerPoll(room)
+    expect(predicate(result)).toBe(true)
+  })
+  return result
+}
+
+async function connect(permission = 'edit') {
+  const { room, invite } = await owner.peerHost(permission)
+  const publicInvite = JSON.parse(Buffer.from(new URL(invite).hash.slice(8), 'base64url'))
+  expect(publicInvite).not.toHaveProperty('credential')
+  const joining = await accept(member, 'invite', invite)
+  const { state } = await waiting(owner, room, (r) => r.state.phase === 'checking')
+  expect(state.code).toBe(joining.code)
+  expect((await owner.peerPoll(room)).outgoing).toEqual([])
+  await expect(member.peerApprove(room, state.request)).rejects.toThrow()
+  await owner.peerApprove(room, state.request)
+  await waiting(member, room, (r) => r.state.phase === 'approved')
+  const signal = async (from, to, kind, byte) => {
+    const sdp = 'v=0\r\na=fingerprint:sha-256 ' + cert(byte) + '\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n'
+    await from.peerSignal(room, { generation: 1, transport: 'direct', kind, value: JSON.stringify({ type: kind, sdp }) })
+    const next = await waiting(to, room, (r) => r.signals.length === 1)
+    expect(JSON.parse(next.signals[0].value)).toEqual({ type: kind, sdp })
+  }
+  await signal(owner, member, 'offer', 'AA')
+  await signal(member, owner, 'answer', 'BB')
+  expect(await owner.peerReady(room, 1, 'direct', cert('BB'))).toBe(true)
+  expect(await member.peerReady(room, 1, 'direct', cert('AA'))).toBe(true)
+  await deliver(owner, member, room)
+  return room
+}
+async function deliver(from, to, room) {
+  const update = await from.peerPoll(room)
+  expect(update.outgoing.length).toBeGreaterThan(0)
+  for (const frame of update.outgoing) await to.peerReceive(room, frame)
+  return update.outgoing
+}
+async function script(value) {
+  const result = await owner.execute({ command: 'story.save', args: { title: '港口', script: value, shots: [] } })
+  expect(result.ok).toBe(true)
+}
+
+it('keeps service credentials and invitations local until both trust confirmations, and rejects remote controllers', async () => {
+  const before = sent.length
+  const choice = await owner.peerInspect('service', JSON.stringify(creator))
+  await expect(owner.peerAccept(choice.id)).rejects.toThrow('核对')
+  expect(sent).toHaveLength(before)
+  await expect(owner.dispatch('peerHost', ['edit'], { remote: true })).rejects.toThrow()
+  await expect(owner.peerInspect('service', JSON.stringify(creator).replace('{', '{"protocolVersion":1,'))).rejects.toThrow()
+  expect(sent).toHaveLength(before)
+})
+
+it('limits a viewer to the approved project view and never sends script text to the signalling server', async () => {
+  await script('连夜赶到港口')
+  const room = await connect('view')
+  const { document } = await member.peerPoll(room)
+  expect(document.items).toContainEqual({ key: 'story', kind: 'script', name: '港口', value: '连夜赶到港口' })
+  await expect(member.peerDraft(room, 'story', '改动')).rejects.toThrow('仅查看')
+  expect(JSON.stringify(sent)).not.toContain('连夜赶到港口')
+  expect(JSON.stringify(document)).not.toContain(directory)
+})
+
+it('commits a signed edit once and recovers its lost acknowledgement after reapproval', async () => {
+  const room = await connect()
+  await member.peerDraft(room, 'story', '渡轮已经离开')
+  await member.peerSubmit(room, false, 0)
+  const frames = await deliver(member, owner, room)
+  const { rev } = await owner.session()
+  for (const frame of frames) await owner.peerReceive(room, frame)
+  expect((await owner.session()).rev).toBe(rev)
+  await member.peerLeave(room)
+  await owner.peerLeave(room)
+  const next = await connect()
+  const result = await member.peerPoll(next)
+  expect(result.document.items[0].value).toBe('渡轮已经离开')
+  expect(result.draft).toBeUndefined()
+  await expect(owner.peerReceive(next, frames[0])).rejects.toThrow('身份不符')
+})
+
+it('keeps the member draft through restart, stops submissions offline and requires explicit conflict resolution', async () => {
+  const room = await connect()
+  await member.peerDraft(room, 'story', '我的版本')
+  await member.peerPause(room)
+  await expect(member.peerSubmit(room, false, 0)).rejects.toThrow('已暂停')
+  await member.close()
+  member = await desktop('member')
+  await owner.peerLeave(room)
+  await script('项目新版本')
+  const next = await connect()
+  const update = await member.peerPoll(next)
+  expect(update.draft).toMatchObject({ value: '我的版本', status: 'conflict' })
+  await expect(member.peerSubmit(next, false, update.document.rev)).rejects.toThrow('请先核对')
+  await expect(member.peerSubmit(next, true, update.document.rev + 1)).rejects.toThrow('项目已更新')
+  await member.peerSubmit(next, true, update.document.rev)
+  await deliver(member, owner, next)
+  await deliver(owner, member, next)
+  const synced = await member.peerPoll(next)
+  expect(synced.document.items[0].value).toBe('我的版本')
+  expect(synced.draft).toBeUndefined()
+})
+
+it('lets the owner start again after closing the last stream of the controlling tab', async () => {
+  const principal = { id: 'local', name: 'Owner', kind: 'owner', scopes: ['view', 'edit', 'run', 'own', 'admin'] }
+  const client = 'first-tab'
+  const leave = owner.connect(client, principal)
+  const reload = owner.connect(client, principal)
+  await owner.dispatch('peerHost', ['view'], { client, principal })
+  leave()
+  await expect(owner.peerHost('edit')).rejects.toThrow('请先结束协作')
+  reload()
+  expect(await owner.peerHost('edit')).toMatchObject({ owner: true, permission: 'edit' })
+})
+
+it('pauses without acknowledging a change when the project file cannot be written', async () => {
+  const room = await connect()
+  await member.peerDraft(room, 'story', '等待保存')
+  await member.peerSubmit(room, false, 0)
+  const path = join((await owner.session()).project.dir, 'project.json')
+  await rename(path, path + '.bak')
+  await mkdir(path)
+  try {
+    await expect(deliver(member, owner, room)).rejects.toThrow()
+    expect(await owner.peerPoll(room)).toMatchObject({ state: { phase: 'paused' }, outgoing: [] })
+    expect((await member.peerPoll(room)).draft).toMatchObject({ value: '等待保存', status: 'sent' })
+  } finally {
+    await rm(path, { recursive: true })
+    await rename(path + '.bak', path)
+  }
+})

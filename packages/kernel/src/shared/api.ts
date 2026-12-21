@@ -36,6 +36,7 @@ import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
 import { runtimesCalls } from './calls/runtimes'
+import { collaborationCalls } from './calls/collaboration'
 import { machinesCalls, type MachineInstallStep, type MachineServeStep, type MachinesState } from './calls/machines'
 import type { IdleState, ServerView } from './calls/worker'
 import { sitesCalls } from './calls/sites'
@@ -861,6 +862,7 @@ export const CALLS = {
   ...askCalls,
   ...accessCalls,
   ...machinesCalls,
+  ...collaborationCalls,
   ...sitesCalls,
   ...viewCalls,
 } satisfies CallTable

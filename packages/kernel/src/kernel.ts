@@ -86,6 +86,7 @@ import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
 import { firstRunRoutes } from './routes/firstRun'
 import { logsRoutes } from './routes/logs'
+import { collaborationRoutes } from './routes/collaboration'
 import { machinesRoutes } from './routes/machines'
 import { modelsRoutes } from './routes/models'
 import { pluginsRoutes } from './routes/plugins'
@@ -1057,6 +1058,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (client) => {
       asks.cancel((ask) => ask.client === client)
       views.forget(client)
+      void collaboration.disconnected(client).catch((error) => logs.add('kernel', 'warn', String(error)))
     },
     (present) => emit('clients', present),
   )
@@ -1367,6 +1369,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     download: async (request) => siteHandlers.downloadModel(request, {}),
   }))
     tools.register(tool)
+  const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
   const handlers = {
     ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
@@ -1387,6 +1390,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...deliveryRoutes(parts, prepared),
     ...logsRoutes(parts),
     ...machinesRoutes(parts),
+    ...collaboration.handlers,
     ...askRoutes(parts),
     ...accessRoutes(parts),
     ...siteHandlers,
@@ -1590,6 +1594,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       serverNews?.stop()
       serverAdmin?.stop()
       clearInterval(sweeping)
+      await collaboration.close().catch((error) => logs.add('kernel', 'warn', String(error)))
       await remote.close()
       await lanShare.close()
       clearInterval(checking)
