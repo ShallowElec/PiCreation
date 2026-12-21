@@ -455,6 +455,7 @@
 }
 
 .script-shot-thumb {
+  position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
   border-radius: 6px;
@@ -463,6 +464,23 @@
   display: grid;
   place-items: center;
   color: var(--sr-t3);
+}
+
+.script-shot-thumb.ref img,
+.still-box.ref img {
+  opacity: 0.82;
+}
+
+.script-ref-tag {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: oklch(0.13 0.007 62 / 0.82);
+  color: var(--sr-t1);
+  font-size: 10px;
+  line-height: 1.4;
 }
 
 .script-shot-thumb.missing {

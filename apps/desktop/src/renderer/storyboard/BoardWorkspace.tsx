@@ -141,7 +141,7 @@ export function BoardWorkspace({
       <div className="board-still-col">
         <button
           type="button"
-          className={`still-box${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}
+          className={`still-box${media.kind === 'ref' ? ' ref' : ''}${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}
           aria-label={linkedId ? `定位镜头 ${num} 到画布` : `查看镜头 ${num} 详情`}
           onClick={() => (linkedId ? onLocateCanvas(linkedId) : onSelectDetail(shot.id))}
         >
@@ -158,7 +158,7 @@ export function BoardWorkspace({
             <span className="story-thumb-empty">暂无画面</span>
           )}
           {media.kind === 'ref' && <span className="still-top-tag">参考图</span>}
-          {linkedId && <span className="still-corner-tag">已上画布</span>}
+          {linkedId && <span className="still-corner-tag">{media.kind === 'linked' ? '已上画布' : '画布待生成'}</span>}
         </button>
       </div>
     )
@@ -642,7 +642,7 @@ export function BoardWorkspace({
                 </button>
               </div>
               <div className="detail-linked-card">
-                {linkedMedia.url ? (
+                {linkedMedia.kind === 'linked' && linkedMedia.url ? (
                   <ShotThumbImage key={linkedMedia.url} src={linkedMedia.url} alt={linkedMedia.name ?? `镜头 ${num}`} fallback="暂无画面" />
                 ) : (
                   <span className="story-thumb-empty">画布待生成</span>

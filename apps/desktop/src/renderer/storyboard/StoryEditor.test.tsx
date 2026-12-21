@@ -5,7 +5,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import type { Shot } from './plan'
 import type { StoryDraft, StoryShot } from './draft'
-import { findSourceRange, isSourceChanged, StoryEditor } from './StoryEditor'
+import { findSourceRange, isSourceChanged, resolveShotMedia, StoryEditor } from './StoryEditor'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', {
@@ -401,4 +401,65 @@ it('locks the workspace content with inert during apply/leaving and unlocks for 
   await shown.click('添加到画布')
   expect(draftHarness.apply).toHaveBeenCalledOnce()
   expect(store.state.workspace).toBe('canvas')
+})
+
+it('prefers generated canvas output over reference preview, keeps reference preview for ungenerated linked cards, and labels references distinctly in both board and script', async () => {
+  const refFile = asset('e')
+  const genFile = asset('f')
+  const pendingNode = {
+    id: 'pending-1',
+    type: 'image',
+    position: { x: 0, y: 0 },
+    params: { name: '镜头 1', recipe: null, results: [], current: 0, size: 512 },
+  }
+  const refNode = pictureNode('ref-1', '人物参考', refFile)
+  const generatedNode = pictureNode('gen-1', '镜头 1 成片', genFile)
+  const shotWithRef: StoryShot = { ...makeShot({ action: '码头近景' }), id: 's1', imageIds: ['ref-1'] }
+  const shotWithoutRef: StoryShot = { ...makeShot({ action: '灯塔远景' }), id: 's2', imageIds: [] }
+
+  // Priority order: generated > valid reference > ungenerated linked > empty.
+  expect(resolveShotMedia({ nodes: { 'gen-1': generatedNode, 'ref-1': refNode }, edges: {} }, shotWithRef, 'gen-1')).toMatchObject({
+    kind: 'linked',
+    url: `thumbs/512/${genFile}`,
+    nodeId: 'gen-1',
+  })
+  expect(resolveShotMedia({ nodes: { 'pending-1': pendingNode, 'ref-1': refNode }, edges: {} }, shotWithRef, 'pending-1')).toMatchObject({
+    kind: 'ref',
+    url: `thumbs/512/${refFile}`,
+    nodeId: 'pending-1',
+  })
+  expect(resolveShotMedia({ nodes: { 'pending-1': pendingNode }, edges: {} }, shotWithoutRef, 'pending-1')).toMatchObject({
+    kind: 'linked-pending',
+    url: null,
+    nodeId: 'pending-1',
+  })
+  expect(resolveShotMedia({ nodes: {}, edges: {} }, shotWithoutRef, undefined)).toEqual({ kind: 'none', url: null })
+
+  // Board shows reference preview tagged 「参考图」 while detail 「画布图卡」 still shows 「画布待生成」 (never the reference image).
+  draftHarness.initial = { title: '潮声', script: '码头近景', shots: [shotWithRef] }
+  draftHarness.linked = vi.fn(() => 'pending-1')
+  const store = storyStore({ document: { nodes: { 'pending-1': pendingNode, 'ref-1': refNode }, edges: {} } })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
+  expect(shown.text()).toContain('参考图')
+  expect(shown.text()).toContain('画布待生成')
+  await shown.click('详情')
+  // Only the row's reference preview renders an <img>; the detail 「画布图卡」 box stays 「画布待生成」.
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
+  expect(shown.text()).toContain('画布图卡')
+
+  // Script shot column also marks the preview as 「参考图」 (not finished 「已上画布」).
+  shown.show(<StoryEditor store={store} mode="script" />)
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
+  expect(shown.text()).toContain('参考图')
+  expect(shown.text()).toContain('画布待生成')
+  expect(shown.text()).not.toContain('已上画布')
+
+  // Clicking the reference preview in board still locates the linked pending card on canvas.
+  shown.show(<StoryEditor store={store} mode="board" />)
+  await shown.click('定位镜头 1 到画布')
+  expect(store.state.workspace).toBe('canvas')
+  expect(store.state.showNode).toBe('pending-1')
 })

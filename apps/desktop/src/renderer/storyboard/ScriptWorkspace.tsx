@@ -312,7 +312,9 @@ export function ScriptWorkspace({
                     data-tip="定位原文"
                     onClick={() => locateQuote(shot)}
                   >
-                    <div className={`script-shot-thumb${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}>
+                    <div
+                      className={`script-shot-thumb${media.kind === 'ref' ? ' ref' : ''}${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}
+                    >
                       {media.url ? (
                         <ShotThumbImage
                           key={media.url}
@@ -320,19 +322,24 @@ export function ScriptWorkspace({
                           alt={`镜头 ${shotDisplayNumber(shot, index)}`}
                           fallback="暂无封面"
                         />
+                      ) : media.kind === 'linked-pending' ? (
+                        <span className="story-thumb-empty">画布待生成</span>
                       ) : refStatus.needsAttention ? (
                         <icon.Alert />
                       ) : (
                         <span className="story-thumb-empty">暂无封面</span>
                       )}
+                      {media.kind === 'ref' && <span className="script-ref-tag">参考图</span>}
                     </div>
                     <div className="script-shot-copy">
                       <div className="script-shot-top">
                         <span className="mono story-num">{shotDisplayNumber(shot, index)}</span>
                         {refStatus.staleIds.length > 0 ? (
                           <span className="story-shot-state warn">{refStatus.label}</span>
-                        ) : linkedId ? (
+                        ) : media.kind === 'linked' ? (
                           <span className="story-shot-state ok">已上画布</span>
+                        ) : linkedId ? (
+                          <span className="story-shot-state">画布待生成</span>
                         ) : refStatus.needsAttention ? (
                           <span className="story-shot-state warn">{refStatus.label}</span>
                         ) : shot.duration.trim() ? (

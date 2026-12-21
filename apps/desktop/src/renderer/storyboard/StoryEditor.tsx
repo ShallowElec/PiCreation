@@ -5,7 +5,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { useCallback, useMemo, useState } from 'react'
 import * as act from '../actions'
@@ -64,22 +64,27 @@ export function shotRefStatus(
   return { validCount, staleIds, needsAttention: false, label: '' }
 }
 
-/** Resolves the real thumbnail and canvas link state for a shot without inventing placeholder media. */
+/**
+ * Resolves the real thumbnail and canvas link state for a shot without inventing placeholder media.
+ * Priority: generated linked canvas card > valid reference picture preview > ungenerated linked card > empty.
+ */
 export function resolveShotMedia(doc: ProjectDocument, shot: StoryShot, linkedNodeId: string | undefined): ShotMedia {
-  if (linkedNodeId) {
-    const picture = readImage(doc.nodes[linkedNodeId])
-    if (picture) {
-      const shown = shownResult(picture)
-      const still = shown && stillOf(shown)
-      if (still) return { kind: 'linked', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId, name: picture.name }
-      return { kind: 'linked-pending', url: null, nodeId: linkedNodeId, name: picture.name }
-    }
+  const linkedPicture = linkedNodeId ? readImage(doc.nodes[linkedNodeId]) : null
+  if (linkedNodeId && linkedPicture) {
+    const shown = shownResult(linkedPicture)
+    const still = shown && stillOf(shown)
+    if (still) return { kind: 'linked', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId, name: linkedPicture.name }
   }
   for (const id of shot.imageIds) {
     const picture = readImage(doc.nodes[id])
     const shown = picture && shownResult(picture)
-    const still = shown && stillOf(shown)
-    if (picture && still) return { kind: 'ref', url: thumbUrl(still, THUMB_WIDTH), nodeId: id, name: picture.name }
+    const still = shown && kindOf(shown) === 'image' ? stillOf(shown) : null
+    if (picture && still) {
+      return { kind: 'ref', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId ?? id, name: picture.name }
+    }
+  }
+  if (linkedNodeId && linkedPicture) {
+    return { kind: 'linked-pending', url: null, nodeId: linkedNodeId, name: linkedPicture.name }
   }
   return { kind: 'none', url: null }
 }
