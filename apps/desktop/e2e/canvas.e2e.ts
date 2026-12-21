@@ -116,6 +116,7 @@ test('a first run makes no picture until a platform key is pasted on the star ma
     await expect(window.locator('.draft-card .card2d-warn')).toHaveText('未安装')
     await window.keyboard.press('Escape')
     await expect(window.locator('.node')).toHaveCount(0)
+    await expect(map.getByRole('button', { name: '配置图片生成' })).toHaveAttribute('aria-expanded', 'true')
 
     const cloud = map.getByRole('region', { name: '用云端' })
     await cloud.getByRole('button', { name: /更多平台/ }).click()
@@ -356,6 +357,7 @@ test('at three ways a row the ways to start on this machine show whole names and
     await app.context().route('**/rpc/starterSize', (route) => route.fulfill({ json: { bytes: 5.3e9 } }))
     await window.reload()
     await openCurrentProject(window)
+    await openPictureSetup(map)
     const local = map.locator('.first-run-path', { has: window.getByRole('button', { name: '换一个方案' }) })
     await local.getByRole('button', { name: '换一个方案' }).click()
     const rows = local.getByRole('radiogroup', { name: '方案' }).getByRole('radio')

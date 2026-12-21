@@ -1,4 +1,4 @@
-import type { RefObject } from 'react'
+import { Activity, type RefObject } from 'react'
 import { FirstRun } from '../../firstRun/FirstRun'
 import { ZoomCluster } from '../../chrome/ViewMenu'
 import { useStore, type Store } from '../../store'
@@ -136,16 +136,18 @@ export function ScreenLayer({
           />
         )}
         {box && <div ref={marqueeRef} className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
-        {onboarding && !drafting && (
-          <FirstRun
-            store={store}
-            onDone={onboardingDone}
-            onFirstPicture={onFirstPicture}
-            onImport={() => {
-              const row = starterRows(store.state).find((candidate) => candidate.action.do === 'import')
-              if (row) starters.pick(row)
-            }}
-          />
+        {onboarding && (
+          <Activity mode={drafting ? 'hidden' : 'visible'}>
+            <FirstRun
+              store={store}
+              onDone={onboardingDone}
+              onFirstPicture={onFirstPicture}
+              onImport={() => {
+                const row = starterRows(store.state).find((candidate) => candidate.action.do === 'import')
+                if (row) starters.pick(row)
+              }}
+            />
+          </Activity>
         )}
         {/* Not while it is unknown whether the map shows instead, which would come up in their place a moment later. */}
         {empty && !drafting && onboarding === false && (
