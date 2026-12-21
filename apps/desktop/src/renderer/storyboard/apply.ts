@@ -1,0 +1,117 @@
+/** Turns an approved text shot list into ordinary, unrun canvas cards. */
+import type { ProjectDocument } from '@picreation/core'
+import { FRAME, frameAround } from '@picreation/kernel/shared/frame'
+import { IMAGE, OUT, cardRects, kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
+import { NOTE, textBox, type TextParams } from '@picreation/kernel/shared/text'
+import type { Point } from '../canvas/camera'
+import { clearSpot } from '../canvas/geometry'
+import * as image from '../actions/image'
+import { send } from '../actions/commands'
+import type { Store } from '../store'
+import type { Shot } from './plan'
+
+export interface StoryPlan {
+  title: string
+  script: string
+  shots: (Shot & { imageIds: string[] })[]
+}
+
+/** Existing generated stills that can safely feed a shot's reference socket. */
+export function referenceChoices(doc: ProjectDocument): { id: string; name: string }[] {
+  return Object.values(doc.nodes).flatMap((node) => {
+    const picture = readImage(node)
+    const result = picture && shownResult(picture)
+    return result && kindOf(result) === 'image' ? [{ id: node.id, name: picture.name }] : []
+  })
+}
+
+const detail = (shot: Shot): string =>
+  [
+    shot.people && `人物：${shot.people}`,
+    shot.scene && `场景：${shot.scene}`,
+    shot.sound && `声音：${shot.sound}`,
+    shot.duration && `时长：${shot.duration}`,
+    shot.references && `参考图：${shot.references}`,
+    shot.source && `来源：${shot.source}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+const promptPart = (text: string): string => text.trim().replace(/[。！？.!?]+$/u, '')
+const promptFor = (shot: Shot): string => [shot.action, shot.people, shot.scene].map(promptPart).filter(Boolean).join('，')
+
+/**
+ * Adds one horizontal row of ordinary image cards, its notes and its enclosing frame in one undoable canvas edit.
+ * Cards are deliberately left unrun. Their normal prompts and reference wires remain fully editable afterwards.
+ */
+export async function applyShots(store: Store, plan: StoryPlan, at: Point): Promise<string[]> {
+  if (!plan.shots.length) throw new Error('没有可放到画布的分镜')
+  const available = new Set(referenceChoices(store.state.doc).map((choice) => choice.id))
+  const invalid = plan.shots.flatMap((shot) => shot.imageIds.filter((id) => !available.has(id)))
+  if (invalid.length) throw new Error('所选参考图已不存在或不是已生成的静态图片')
+
+  const gap = 80
+  const shots = plan.shots.map((shot) => {
+    const recipe = image.newRecipe(store, promptFor(shot))
+    return { shot, recipe, height: (NODE_SIZE * recipe.height) / recipe.width, words: detail(shot) }
+  })
+  const width = shots.length * NODE_SIZE + Math.max(0, shots.length - 1) * gap
+  const imageHeight = Math.max(...shots.map((shot) => shot.height))
+  const noteHeight = Math.max(0, ...shots.map((shot) => (shot.words ? textBox(shot.words).h : 0)))
+  const script = plan.script.trim()
+  const scriptBox = script ? textBox(script) : null
+  const contentHeight = imageHeight + (noteHeight ? 54 + noteHeight : 0) + (scriptBox ? scriptBox.h + 52 : 0)
+  const middle = clearSpot(at, { w: width + 80, h: contentHeight + 80 }, cardRects(store.state.doc))
+  const left = middle.x - width / 2
+  const top = middle.y - contentHeight / 2 + (scriptBox ? scriptBox.h + 52 : 0)
+  const nodes: { key: string; type: string; position: Point; params: Record<string, unknown> }[] = []
+  const edges: { from: string; to: string; port: string; fromPort: string }[] = []
+
+  for (const [index, item] of shots.entries()) {
+    const { shot, recipe } = item
+    const key = `shot-${index}`
+    const picture: ImageParams = {
+      name: shot.number ? `镜头 ${shot.number}` : `镜头 ${index + 1}`,
+      recipe,
+      results: [],
+      current: 0,
+      size: NODE_SIZE,
+      steps: [],
+      outputs: {},
+    }
+    const x = left + index * (NODE_SIZE + gap)
+    nodes.push({ key, type: IMAGE, position: { x, y: top }, params: picture })
+    const words = detail(shot)
+    if (words)
+      nodes.push({
+        key: `note-${index}`,
+        type: NOTE,
+        position: { x, y: top + imageHeight + 54 },
+        params: { name: `镜头 ${shot.number || index + 1}`, text: words } satisfies TextParams,
+      })
+    for (const source of new Set(shot.imageIds)) edges.push({ from: source, to: key, port: 'reference', fromPort: OUT })
+  }
+  if (script && scriptBox)
+    nodes.push({
+      key: 'script',
+      type: NOTE,
+      position: { x: left, y: top - scriptBox.h - 52 },
+      params: { name: `${plan.title || '分镜'}·剧本`, text: script } satisfies TextParams,
+    })
+
+  const pictureHeights = new Map(shots.map((item, index) => [`shot-${index}`, item.height]))
+  const boxes = nodes.map((node) =>
+    node.type === IMAGE
+      ? pictureFootprint({ x: node.position.x, y: node.position.y, w: NODE_SIZE, h: pictureHeights.get(node.key) ?? imageHeight })
+      : cardFootprint({ x: node.position.x, y: node.position.y, ...textBox((node.params as TextParams).text) }),
+  )
+  const frame = frameAround(boxes, plan.title.trim() || '分镜')
+  if (!frame) throw new Error('没有可放到画布的分镜')
+  nodes.unshift({ key: 'frame', type: FRAME, position: frame.position, params: frame.params })
+  const outcome = await send('canvas.paste', { nodes, edges })
+  if (!outcome.ok) throw new Error('分镜未能添加到画布，请重试')
+  const ids = (outcome.result as { ids?: string[] }).ids ?? []
+  // The store can be one broadcast behind immediately after a command. The returned order is the contract here.
+  return ids.filter((_, index) => nodes[index]?.type === IMAGE).slice(0, plan.shots.length)
+}

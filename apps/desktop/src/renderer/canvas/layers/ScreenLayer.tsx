@@ -79,7 +79,7 @@ export function ScreenLayer({
   onboardingDone(): void
   onFirstPicture(): void
   /** What the empty canvas's starters add, as the add panel's rows; and the add panel, opened at `at` on screen. */
-  starters: { pick(row: AddRow): void; add(at: Point): void }
+  starters: { pick(row: AddRow): void; add(at: Point): void; story(at: Point): void }
 }) {
   const setting = useStore(store, (s) => s.preferences.minimap)
   const viewport = useView(view, (v) => v.viewport)
@@ -138,7 +138,9 @@ export function ScreenLayer({
         {box && <div ref={marqueeRef} className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
         {onboarding && !drafting && <FirstRun store={store} onDone={onboardingDone} onFirstPicture={onFirstPicture} />}
         {/* Not while it is unknown whether the map shows instead, which would come up in their place a moment later. */}
-        {empty && !drafting && onboarding === false && <Starters store={store} pick={starters.pick} add={starters.add} />}
+        {empty && !drafting && onboarding === false && (
+          <Starters store={store} pick={starters.pick} add={starters.add} story={starters.story} />
+        )}
       </Mount>
     </>
   )

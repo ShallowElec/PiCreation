@@ -63,6 +63,8 @@ import { useKeepGrowingInView, type Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 import { useViewChannel } from './viewReport'
+import { StoryEditor } from '../storyboard/StoryEditor'
+import { applyShots, type StoryPlan } from '../storyboard/apply'
 import { inputPort, lines, portName, Wires } from './wires'
 
 /** No wire flows. */
@@ -1046,7 +1048,22 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       {/* Over the clusters, which the canvas's own layer stays under. */}
       {opened &&
         createPortal(
-          opened.kind === 'add' ? (
+          opened.kind === 'story' ? (
+            <StoryEditor
+              store={store}
+              onClose={adding.close}
+              onApply={async (plan: StoryPlan) => {
+                if (opened.project !== store.state.project.dir) throw new Error('项目已切换，请重新开始。')
+                const ids = await applyShots(store, plan, opened.world)
+                // The command succeeded, so never leave a draft that could make duplicate cards on a second submit.
+                adding.close()
+                // A project switch during a slow command leaves this canvas alone.
+                if (opened.project !== store.state.project.dir) return
+                setSelection(new Set(ids))
+                void act.bringIntoSight(store, ids).catch(act.failed)
+              }}
+            />
+          ) : opened.kind === 'add' ? (
             <AddPanel
               store={store}
               from={opened.from}
@@ -1107,6 +1124,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             adding.pick({ kind: 'add', at: { x: w / 2, y: h / 2 }, world: center(), from: { from: 'canvas' } }, row, 'reference')
           },
           add: (at) => adding.add(at, { from: 'canvas' }, center()),
+          story: (at) => adding.story(at, center()),
         }}
       />
     </div>

@@ -1,0 +1,219 @@
+.story-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  background: color-mix(in srgb, var(--sr-s0) 76%, transparent);
+  backdrop-filter: blur(12px);
+}
+.story-editor {
+  width: min(1160px, 100%);
+  max-height: min(720px, calc(100vh - 24px));
+  overflow: auto;
+  border: 0;
+  border-radius: 16px;
+  background: var(--sr-s2);
+  box-shadow: var(--sr-float);
+  color: var(--sr-t1);
+}
+.story-editor > header,
+.story-review-head,
+.story-shot-top,
+.story-review footer,
+.story-head-actions,
+.story-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.story-editor > header {
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--sr-field);
+}
+.story-editor h2,
+.story-editor p {
+  margin: 0;
+}
+.story-editor header p,
+.story-help,
+.story-review-head p,
+.story-source,
+.story-references,
+.story-review footer {
+  color: var(--sr-t3);
+  font-size: 13px;
+}
+.story-close {
+  font-size: 28px;
+  line-height: 1;
+}
+.story-compose {
+  display: grid;
+  gap: 18px;
+  padding: 22px;
+}
+.story-field,
+.story-title,
+.story-script,
+.story-import {
+  display: grid;
+  gap: 7px;
+  color: var(--sr-t2);
+  font-size: 13px;
+}
+.story-field input,
+.story-field textarea,
+.story-title input,
+.story-script textarea,
+.story-import textarea,
+.story-references select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 8px;
+  background: var(--sr-s1);
+  color: var(--sr-t1);
+  padding: 9px 10px;
+  font: inherit;
+}
+.story-script textarea {
+  min-height: 168px;
+  resize: vertical;
+}
+.story-field textarea {
+  min-height: 58px;
+  resize: vertical;
+}
+.story-editor button {
+  border: 0;
+  border-radius: 8px;
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.story-editor button.primary {
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
+}
+.story-editor button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.story-import {
+  grid-template-columns: 1fr auto;
+}
+.story-import > span {
+  grid-column: 1 / -1;
+}
+.story-import textarea {
+  min-height: 78px;
+}
+.story-review {
+  padding: 14px 22px 20px;
+}
+.story-review-head {
+  position: sticky;
+  top: -14px;
+  z-index: 1;
+  padding: 10px 0;
+  background: var(--sr-s2);
+  margin-bottom: 12px;
+}
+.story-head-actions {
+  white-space: nowrap;
+}
+.story-review-head p {
+  margin-top: 7px;
+}
+.story-shots {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  padding: 2px 2px 12px;
+  scroll-snap-type: x proximity;
+}
+.story-shot {
+  flex: 0 0 290px;
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+  border-radius: 12px;
+  background: var(--sr-s3);
+  scroll-snap-align: start;
+}
+.story-shot-top strong {
+  color: var(--sr-star);
+}
+.story-shot-top button {
+  margin-left: 4px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.story-shot-fields {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  gap: 9px;
+}
+.story-field.wide {
+  grid-column: 1 / -1;
+}
+.story-references {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.story-references .missing,
+.story-error {
+  color: var(--sr-err);
+}
+.story-reference {
+  padding: 3px 6px !important;
+  font-size: 11px;
+}
+.story-add-shot {
+  flex: 0 0 160px;
+  min-height: 250px;
+  align-self: stretch;
+  border: 1px dashed var(--sr-field) !important;
+  background: transparent !important;
+}
+.story-review footer {
+  margin-top: 8px;
+}
+.story-error {
+  margin: 14px 22px 0;
+  font-size: 13px;
+}
+.story-review footer .story-error {
+  margin: 0;
+}
+.story-editor .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+@media (max-width: 700px) {
+  .story-editor > header,
+  .story-compose,
+  .story-review {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .story-import {
+    grid-template-columns: 1fr;
+  }
+  .story-import button {
+    justify-self: start;
+  }
+  .story-review-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

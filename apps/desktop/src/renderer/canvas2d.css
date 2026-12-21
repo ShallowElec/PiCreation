@@ -2219,7 +2219,8 @@ body,
 }
 
 .starter-add,
-.starter-sample {
+.starter-sample,
+.starter-story {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2231,12 +2232,24 @@ body,
 }
 
 .starter-add {
-  margin-top: 8px;
   background: var(--sr-chip);
 }
 
+.starter-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  pointer-events: auto;
+}
+
+.starter-story {
+  border: 1px solid var(--sr-field);
+  background: color-mix(in srgb, var(--sr-card) 82%, var(--sr-accent));
+}
+
 .starter-add:hover,
-.starter-sample:hover:not(:disabled) {
+.starter-sample:hover:not(:disabled),
+.starter-story:hover {
   background: var(--sr-field);
   color: var(--sr-t1);
 }

@@ -28,6 +28,8 @@ export type Opened =
   | { kind: 'add'; at: Point; world: Point; from: AddFrom }
   | { kind: 'card'; at: Point; node: string }
   | { kind: 'wire'; at: Point; edge: string }
+  /** The script review starts at this canvas position. */
+  | { kind: 'story'; world: Point; project: string }
 
 /** How many rows 最近 keeps. */
 const RECENT = 5
@@ -109,6 +111,7 @@ export function useAdding(a: Adding) {
 
   /** Opens the add panel at `at` on screen, adding at `world`, or where `at` is when not given. */
   const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at)) => setOpened({ kind: 'add', at, world, from })
+  const story = (at: Point, world = toWorld(view.camera, at)) => setOpened({ kind: 'story', world, project: store.state.project.dir })
 
   /** A right-click let go at `at` on screen, on `target`. */
   const context = (at: Point, target: Element) => {
@@ -207,7 +210,8 @@ export function useAdding(a: Adding) {
       if (node && p) navigation.goTo(nodeRect(node, p), { pulse: action.node })
     } else if (action.do === 'connect') {
       if (from.from === 'input') void act.connect(store, action.node, from.node, from.role)
-    } else if (action.do === 'paste') pasteAt(world)
+    } else if (action.do === 'story') setOpened({ kind: 'story', world, project: store.state.project.dir })
+    else if (action.do === 'paste') pasteAt(world)
     else keys.handlers.selectAll(new KeyboardEvent('keydown'))
   }
 
@@ -281,5 +285,5 @@ export function useAdding(a: Adding) {
     ]
   }
 
-  return { opened, add, context, pick, close, cardEntries, wireEntries, pasteBlocked }
+  return { opened, add, story, context, pick, close, cardEntries, wireEntries, pasteBlocked }
 }

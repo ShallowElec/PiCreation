@@ -69,6 +69,8 @@ type AddAction =
   | { do: 'text' }
   | { do: 'note' }
   | { do: 'import' }
+  /** Opens the script-to-shots review, which creates no media until its confirmation. */
+  | { do: 'story' }
   /** A node of a plugin's `type`. */
   | { do: 'node'; type: string }
   | { do: 'step'; step: Contribution<'editSteps'>; node: string }
@@ -91,6 +93,8 @@ export interface AddRow {
   category?: Category
   /** Its key, at the right. */
   hint?: string
+  /** Extra terms that find this row without changing the visible name. */
+  search?: string
   /** Where a model runs, as an icon at the right. */
   runsOn?: 'local' | 'cloud' | 'machine'
   /** Why it cannot be used now; the row stays, saying so. */
@@ -172,6 +176,7 @@ export function addRows(s: AddSources): AddRow[] {
   return [
     ...(from.from === 'canvas' ? topRows(s) : []),
     ...(feeds ? nodeRows(s) : []),
+    ...(from.from === 'canvas' && feeds ? [storyRow] : []),
     ...(feeds ? modelRows(s) : []),
     ...stepRows(s, from.from === 'output' ? from.node : s.solo),
     ...(from.from === 'canvas' ? [...commandRows(s), ...pictures] : []),
@@ -196,6 +201,18 @@ const importRow: AddRow = {
   category: 'image',
   action: { do: 'import' },
   about: { text: '从电脑里选图片或视频放到画布上' },
+}
+
+/** A scene starts with editable text shots, independently of any installed model. */
+const storyRow: AddRow = {
+  key: 'story:fromScript',
+  section: 'nodes',
+  name: '从故事开始',
+  search: '剧本 分镜',
+  tile: 'frame',
+  category: 'text',
+  action: { do: 'story' },
+  about: { text: '贴进一场戏，整理成可修改的文字分镜' },
 }
 
 function topRows(s: AddSources): AddRow[] {
@@ -483,7 +500,9 @@ const fold = (text: string) => text.normalize('NFKC').toLowerCase()
 export function shownRows(rows: readonly AddRow[], category: Category | 'all', query: string, recent: readonly string[]) {
   const q = fold(query.trim())
   const kept = rows.filter(
-    (r) => (category === 'all' || r.category === category) && (r.section === 'pictures' || !q || fold(r.name).includes(q)),
+    (r) =>
+      (category === 'all' || r.category === category) &&
+      (r.section === 'pictures' || !q || fold(`${r.name} ${r.search ?? ''}`).includes(q)),
   )
   const latest = !q && category === 'all' ? recent.flatMap((key) => kept.find((r) => r.key === key && r.section !== 'top') ?? []) : []
   const order = Object.keys(SECTIONS) as Section[]

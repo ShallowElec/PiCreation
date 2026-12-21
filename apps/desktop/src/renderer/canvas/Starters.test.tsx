@@ -34,14 +34,22 @@ it.each([
   ['a person who may own projects', ['view', 'edit', 'run', 'own'], true],
   ['an editor of someone else’s projects, whom the kernel would refuse', ['view', 'edit', 'run'], false],
 ])('the starters offer the sample board only when it can open, as to %s', async (_, scopes, offered) => {
-  const shown = mount(<Starters store={page(scopes)} pick={() => undefined} add={() => undefined} />)
+  const shown = mount(<Starters store={page(scopes)} pick={() => undefined} add={() => undefined} story={() => undefined} />)
   await shown.settle()
   expect(shown.said().some((name) => name.startsWith('添加'))).toBe(true)
   expect(shown.said().includes('打开示例项目')).toBe(offered)
 })
 
 it('the empty canvas of a page that may only look says it is empty and offers nothing to start', async () => {
-  const shown = mount(<Starters store={page(['view'])} pick={() => undefined} add={() => undefined} />)
+  const shown = mount(<Starters store={page(['view'])} pick={() => undefined} add={() => undefined} story={() => undefined} />)
   await shown.settle()
   expect({ text: shown.text(), buttons: shown.said() }).toEqual({ text: '画布上还没有内容', buttons: [] })
+})
+
+it('offers a script-first path beside adding cards when the canvas can be edited', async () => {
+  const story = vi.fn()
+  const shown = mount(<Starters store={page(['view', 'edit', 'run'])} pick={() => undefined} add={() => undefined} story={story} />)
+  await shown.settle()
+  await shown.click('从故事开始')
+  expect(story).toHaveBeenCalledOnce()
 })

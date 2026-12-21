@@ -27,7 +27,17 @@ const sampleShipped = () =>
     },
   ))
 
-export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow): void; add(at: Point): void }) {
+export function Starters({
+  store,
+  pick,
+  add,
+  story,
+}: {
+  store: Store
+  pick(row: AddRow): void
+  add(at: Point): void
+  story(at: Point): void
+}) {
   const backend = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const doc = useStore(store, (s) => s.doc)
@@ -77,17 +87,29 @@ export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow)
           )
         })}
       </div>
-      <button
-        className="starter-add"
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect()
-          add({ x: r.left + r.width / 2 - PANEL.w / 2, y: r.bottom + 8 })
-        }}
-      >
-        <icon.Plus />
-        添加
-        <kbd>{keyOf('add')}</kbd>
-      </button>
+      <div className="starter-actions">
+        <button
+          className="starter-add"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect()
+            add({ x: r.left + r.width / 2 - PANEL.w / 2, y: r.bottom + 8 })
+          }}
+        >
+          <icon.Plus />
+          添加
+          <kbd>{keyOf('add')}</kbd>
+        </button>
+        <button
+          className="starter-story"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect()
+            story({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
+          }}
+        >
+          <icon.Frame />
+          从故事开始
+        </button>
+      </div>
       <p className="starter-hint">或者双击任意处、把图片拖进来、粘贴进来</p>
       {mayOwn && sample && (
         <button className="starter-sample" disabled={opener.opening} onClick={opener.open}>

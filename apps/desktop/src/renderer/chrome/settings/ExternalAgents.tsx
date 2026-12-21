@@ -53,6 +53,13 @@ const CURRENCIES = [
   { value: 'USD', label: 'USD' },
 ]
 
+const OFFICIAL_SKILLS = [
+  { slug: 'picreation', title: 'PiCreation 基础操作' },
+  { slug: 'picreation-scene-draft', title: '场景起草' },
+  { slug: 'picreation-shot-list', title: '文字分镜' },
+  { slug: 'picreation-continuity', title: '连续性检查' },
+] as const
+
 /** A token as the list shows it: the kernel's own (`Principal`) or, on a server, one the gateway keeps (`AgentTokenInfo`). */
 export type ListedToken = Pick<Principal, 'id' | 'name' | 'scopes' | 'limits' | 'lastUsedAt' | 'expiresAt'>
 
@@ -123,12 +130,18 @@ export function ExternalAgents({ store }: { store: Store }) {
           )}
         </Group>
       </div>
-      <Group title="技能">
-        <Row label="PiCreation 技能" note="通过 MCP 连接的客户端会自动读到它；把技能装成文件的客户端，下载后放进它的技能文件夹。">
-          <button className="link" onClick={() => download('skills/picreation/SKILL.md', 'SKILL.md')}>
-            下载 SKILL.md
-          </button>
-        </Row>
+      <Group title="技能" note="支持 Skills 扩展的 MCP 客户端可读取官方技能。其他客户端可下载后放进自己的技能文件夹。">
+        {OFFICIAL_SKILLS.map((skill) => (
+          <Row key={skill.slug} label={skill.title} detail={`安装位置：${skill.slug}/SKILL.md`}>
+            <button
+              aria-label={`下载${skill.title}技能`}
+              className="link"
+              onClick={() => download(`skills/${skill.slug}/SKILL.md`, 'SKILL.md')}
+            >
+              下载 SKILL.md
+            </button>
+          </Row>
+        ))}
       </Group>
     </>
   )

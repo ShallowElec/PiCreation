@@ -50,9 +50,12 @@ vi.mock(import('../../shell'), async (original) => ({
 }))
 afterEach(() => {
   desk.server = undefined
+  skillDownload.mockReset()
 })
 const toasted = vi.hoisted(() => vi.fn())
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: toasted }))
+const skillDownload = vi.hoisted(() => vi.fn())
+vi.mock(import('../../actions/files'), () => ({ download: skillDownload }))
 
 /**
  * 外部 Agent in the desktop app, with no token given out yet, a step into its place, whose head's 返回 is the last of
@@ -69,6 +72,24 @@ async function section(backs: (() => void)[] = []) {
   await shown.settle()
   return shown
 }
+
+it('offers every official skill as a distinct manual download', async () => {
+  const shown = await section()
+  expect(shown.text()).toContain('支持 Skills 扩展的 MCP 客户端可读取官方技能')
+  expect(shown.text()).not.toContain('通过 MCP 连接的客户端会自动读到它')
+  const skills = [
+    ['PiCreation 基础操作', 'picreation'],
+    ['场景起草', 'picreation-scene-draft'],
+    ['文字分镜', 'picreation-shot-list'],
+    ['连续性检查', 'picreation-continuity'],
+  ] as const
+  for (const [title, slug] of skills) {
+    expect(shown.text()).toContain(title)
+    expect(shown.text()).toContain(`安装位置：${slug}/SKILL.md`)
+    await shown.click(`下载${title}技能`)
+  }
+  expect(skillDownload.mock.calls).toEqual(skills.map(([, slug]) => [`skills/${slug}/SKILL.md`, 'SKILL.md']))
+})
 
 it('whether the client may be asked to confirm is a switch', async () => {
   const shown = await section()

@@ -110,6 +110,7 @@ it('from anywhere on the canvas lists the nodes, the models that run, the steps,
     '新建画框',
     '导入图片…',
     '便签',
+    '从故事开始',
     'Sketch',
     'Painter',
     'Clip',
@@ -119,6 +120,16 @@ it('from anywhere on the canvas lists the nodes, the models that run, the steps,
     '整理',
     '收拾抠图',
   ])
+})
+
+it('offers a script-first storyboard entry only from an editable canvas', () => {
+  expect(rows({ from: 'canvas' }).find((row) => row.key === 'story:fromScript')?.action).toEqual({ do: 'story' })
+  expect(rows({ from: 'canvas' }, { mayEdit: false }).some((row) => row.key === 'story:fromScript')).toBe(false)
+  expect(rows({ from: 'output', node: 'lighthouse' }).some((row) => row.key === 'story:fromScript')).toBe(false)
+})
+
+it.each(['故事', '剧本', '分镜'])('finds the script-first entry by %s', (query) => {
+  expect(shownRows(rows({ from: 'canvas' }), 'all', query, []).map((item) => item.row.key)).toContain('story:fromScript')
 })
 
 it('a right-click on empty canvas puts 粘贴 and 全选 at the top', () => {

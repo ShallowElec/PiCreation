@@ -15,11 +15,15 @@ Give the writer an editable text sequence in their language. For short scenes pu
 | ---------- | ------------------------ | -------------------------- |
 | Source     | Scene and action         | Same scene, next action    |
 | Action     | Initial state and change | Event at the specified cue |
+| People     | On-screen people         | On-screen people           |
+| Scene      | Location and time        | Location and time          |
 | Sound      | Speaker and full line    | Speaker continues          |
 | Duration   | Planned or estimated     | Planned or estimated       |
 | References | Visible items and status | Visible items and status   |
 
 Match references to what is visible in each shot. Keep offscreen speakers in the sound row. A mention alone needs no image. Check the identity and version against the supplied inventory. Distinguish an available image, a planned image with only a description, a confirmed gap and an unchecked item. Mark each gap on the affected shot. Flag conflicting matches.
+
+The table is an editable proposal. Do not create media, alter a PiCreation project or make style choices while returning it. PiCreation also accepts a vertical Markdown or tab-separated table with `镜号`, `画面`, `人物`, `场景`, `声音`, `时长`, `参考图` and `来源` headers.
 
 On a split, retain the existing ID on the part with the original opening. Give only new shots fresh IDs using the writer's convention, or an unused letter suffix. Preserve later numbers and manual edits. Show any conflict with the changed script and recheck both neighboring cuts.
 
