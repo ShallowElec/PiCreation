@@ -233,6 +233,21 @@ describe('real FFmpeg export', () => {
     expect(exported.inspection.frames).toBe(72)
   })
 
+  it('keeps the exact frame count when a hard cut precedes a dissolve', async () => {
+    const timeline = cut(a, b, voice)
+    timeline.clips[1] = { ...timeline.clips[1]!, transition: 'cut', transitionFrames: 0 }
+    timeline.clips.push({ ...timeline.clips[0]!, id: 'c', transition: 'dissolve', transitionFrames: 8 })
+    const result = await renderCut({
+      cut: timeline,
+      runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders: ['mpeg4', 'aac'], process: processes! },
+      resolve: (asset) => paths.get(asset),
+      dir: join(directory, 'cut-then-dissolve'),
+      format: 'mp4',
+      captions: 'none',
+    })
+    expect(result.inspection).toMatchObject({ frames: 72, fps: 24, audio: true })
+  })
+
   it('crops a padded edge out of an enlarged picture without changing its frame count', async () => {
     const sharp = await loadSharp()
     const file = join(directory, 'edge.png')

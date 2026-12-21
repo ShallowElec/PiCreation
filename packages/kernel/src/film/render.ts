@@ -354,8 +354,8 @@ function filterGraph(
     const next = `join${index}`
     if (dissolve) {
       const fade = seconds(dissolve, cut.fps)
-      // Pad the outgoing final frame as a transition handle. The incoming clip begins on schedule, so total length is unchanged.
-      graph.push(`[${label}]tpad=stop_mode=clone:stop_duration=${number(fade)}[hold${index}]`)
+      // concat switches to microseconds. Restore the cut's time base before xfade, which requires identical inputs.
+      graph.push(`[${label}]settb=1/${cut.fps},tpad=stop_mode=clone:stop=${dissolve}[hold${index}]`)
       graph.push(`[hold${index}][${labels[index]!}]xfade=transition=fade:duration=${number(fade)}:offset=${number(elapsed)}[${next}]`)
     } else {
       graph.push(`[${label}][${labels[index]!}]concat=n=2:v=1:a=0[${next}]`)
