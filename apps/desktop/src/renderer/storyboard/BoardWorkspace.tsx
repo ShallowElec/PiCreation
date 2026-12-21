@@ -17,8 +17,8 @@ export type BoardLayout = 'read' | 'grid' | 'strip'
 export type BoardFilter = 'all' | 'missing' | 'linked'
 
 const LAYOUT_LABEL: Record<BoardLayout, string> = { read: '列表', grid: '网格', strip: '横排' }
-const SHOT_SIZES = ['', '大远景', '远景', '全景', '中景', '中近景', '近景', '特写', '大特写'] as const
-const CAM_MOVES = ['', '固定', '缓慢推镜', '拉镜', '缓慢摇镜', '跟拍', '手持'] as const
+const SHOT_SIZES = ['大远景', '远景', '全景', '中远景', '中景', '中近景', '近景', '特写', '大特写']
+const CAM_MOVES = ['固定', '缓慢推镜', '拉镜', '缓慢摇镜', '跟拍', '手持']
 
 const parseSeconds = (value: string): number | null => {
   const num = parseFloat(value.replace(/[^\d.]/g, ''))
@@ -115,6 +115,8 @@ export function BoardWorkspace({
   onBackToScript(): void
 }) {
   const importId = useId()
+  const sizesId = useId()
+  const movesId = useId()
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const [menuShotId, setMenuShotId] = useState<string | null>(null)
   const [caretByShot, setCaretByShot] = useState<Record<string, number>>({})
@@ -333,6 +335,7 @@ export function BoardWorkspace({
           type="button"
           className="story-btn xs quiet"
           disabled={!editable || !shot.action.trim() || at <= 0 || at >= shot.action.length}
+          aria-label="拆分"
           data-tip="在光标处拆分（Ctrl/⌘+Shift+Enter）"
           onClick={() => onSplitShot(shot.id, at)}
         >
@@ -342,7 +345,8 @@ export function BoardWorkspace({
           type="button"
           className="story-btn xs quiet"
           disabled={!editable || !merge.ok}
-          data-tip={merge.ok ? '合并下一镜' : merge.reason}
+          aria-label="合并下一镜"
+          data-tip={merge.ok ? undefined : merge.reason}
           onClick={() => onMergeShot(shot.id)}
         >
           合并下一镜
@@ -601,14 +605,6 @@ export function BoardWorkspace({
     const linkedMedia = linkedId ? resolveShotMedia(doc, detailShot, linkedId) : null
     const selectedRefs = new Set(detailShot.imageIds)
     const refStatus = shotRefStatus(detailShot, validChoiceIds)
-    const sizeOptions =
-      detailShot.size && !SHOT_SIZES.includes(detailShot.size as (typeof SHOT_SIZES)[number])
-        ? [...SHOT_SIZES, detailShot.size]
-        : SHOT_SIZES
-    const moveOptions =
-      detailShot.camera && !CAM_MOVES.includes(detailShot.camera as (typeof CAM_MOVES)[number])
-        ? [...CAM_MOVES, detailShot.camera]
-        : CAM_MOVES
 
     return (
       <aside className="board-detail-panel" aria-label="镜头详情">
@@ -653,33 +649,35 @@ export function BoardWorkspace({
             </label>
             <label className="detail-field">
               <span>景别</span>
-              <select
+              <input
                 aria-label="景别"
-                disabled={!mayEdit}
+                placeholder="选填"
+                readOnly={!mayEdit}
+                list={sizesId}
                 value={detailShot.size ?? ''}
                 onChange={(event) => onUpdateShot(detailShot.id, { size: event.target.value })}
-              >
-                {sizeOptions.map((option) => (
-                  <option key={option || 'empty'} value={option}>
-                    {option || '无'}
-                  </option>
+              />
+              <datalist id={sizesId}>
+                {SHOT_SIZES.map((option) => (
+                  <option key={option} value={option} />
                 ))}
-              </select>
+              </datalist>
             </label>
             <label className="detail-field">
               <span>运镜</span>
-              <select
+              <input
                 aria-label="运镜"
-                disabled={!mayEdit}
+                placeholder="选填"
+                readOnly={!mayEdit}
+                list={movesId}
                 value={detailShot.camera ?? ''}
                 onChange={(event) => onUpdateShot(detailShot.id, { camera: event.target.value })}
-              >
-                {moveOptions.map((option) => (
-                  <option key={option || 'empty'} value={option}>
-                    {option || '无'}
-                  </option>
+              />
+              <datalist id={movesId}>
+                {CAM_MOVES.map((option) => (
+                  <option key={option} value={option} />
                 ))}
-              </select>
+              </datalist>
             </label>
             <label className="detail-field">
               <span>人物</span>

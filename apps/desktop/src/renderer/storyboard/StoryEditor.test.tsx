@@ -1,4 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { emptyFilm } from '@picreation/kernel/shared/film'
+import { FILM } from '@picreation/kernel/shared/nodeTypes'
+import { STORY } from '@picreation/kernel/shared/story'
 import { useState, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
@@ -79,6 +82,7 @@ afterEach(() => {
   draftHarness.apply = vi.fn(async () => ['img-1'])
   draftHarness.linked = vi.fn(() => undefined)
   draftHarness.latest = null
+  vi.stubGlobal('navigator', { platform: 'Linux' })
 })
 
 const asset = (ch: string) => `${ch.repeat(64)}.png`
@@ -111,6 +115,18 @@ function storyStore(over: object = {}) {
   return store
 }
 
+function savedStoryDocument(title: string, script: string) {
+  const film = emptyFilm()
+  const episode = { ...film.episodes[0]!, id: 'episode-1', name: '第一场' }
+  return {
+    nodes: {
+      [STORY]: { type: STORY, params: { title, script, shots: [] } },
+      [FILM]: { type: FILM, params: { ...film, activeEpisode: episode.id, episodes: [episode] } },
+    },
+    edges: {},
+  }
+}
+
 it('offers editing alongside the storyboard and extracts selected text into a shot without leaving the script', async () => {
   const store = storyStore()
   const shown = mount(<StoryEditor store={store} mode="script" />)
@@ -137,6 +153,75 @@ it('offers editing alongside the storyboard and extracts selected text into a sh
     }),
   ])
   expect(shown.text()).toContain('分镜（1）')
+})
+
+it('copies only a saved UTF-16 selection with the exact MCP range for an external agent', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { platform: 'Linux', clipboard: { writeText } })
+  const script = '前文不应泄露\n  阿遥😀\n尾文不应泄露'
+  const source = '  阿遥😀'
+  const start = script.indexOf(source)
+  const end = start + source.length
+  draftHarness.initial = { title: '', script, shots: [] }
+  const store = storyStore({ document: savedStoryDocument('', script) })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+
+  await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: start, selectionEnd: end })
+  await shown.click('复制给助手')
+  await shown.settle()
+
+  expect(draftHarness.flush).toHaveBeenCalledOnce()
+  expect(writeText).toHaveBeenCalledOnce()
+  const copied = writeText.mock.calls[0]?.[0] ?? ''
+  expect(copied).toContain(JSON.stringify({ episodeId: 'episode-1', scene: '第一场', anchor: { start, end } }))
+  expect(copied).toContain(`已选原文：\n${source}`)
+  expect(copied).not.toContain('前文不应泄露')
+  expect(copied).not.toContain('尾文不应泄露')
+})
+
+it('does not copy a failed save or any selection for a view-only member', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { platform: 'Linux', clipboard: { writeText } })
+  const script = '阿遥看向灯塔。'
+  draftHarness.initial = { title: '防波堤', script, shots: [] }
+  draftHarness.flush = vi.fn(async () => false)
+  const shown = mount(<StoryEditor store={storyStore({ document: savedStoryDocument('防波堤', script) })} mode="script" />)
+
+  await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: script.length })
+  await shown.click('复制给助手')
+  await shown.settle()
+  expect(writeText).not.toHaveBeenCalled()
+  expect(shown.text()).toContain('保存失败，未复制')
+
+  draftHarness.flush = vi.fn(async () => true)
+  const viewer = mount(
+    <StoryEditor
+      store={storyStore({
+        document: savedStoryDocument('防波堤', script),
+        principal: { id: 'viewer', name: '访客', kind: 'person', scopes: ['view'] },
+      })}
+      mode="script"
+    />,
+  )
+  await viewer.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: script.length })
+  expect(viewer.said()).not.toContain('复制给助手')
+  expect(writeText).not.toHaveBeenCalled()
+})
+
+it('refuses an overlong selection before it can reach the clipboard', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { platform: 'Linux', clipboard: { writeText } })
+  const script = '原文'.repeat(3001)
+  draftHarness.initial = { title: '防波堤', script, shots: [] }
+  const shown = mount(<StoryEditor store={storyStore({ document: savedStoryDocument('防波堤', script) })} mode="script" />)
+
+  await shown.fire('mouseup', 'script-editor', {}, { value: script, selectionStart: 0, selectionEnd: script.length })
+  await shown.click('复制给助手')
+  await shown.settle()
+
+  expect(draftHarness.flush).not.toHaveBeenCalled()
+  expect(writeText).not.toHaveBeenCalled()
+  expect(shown.tagged('button').find((button) => button['aria-label'] === '复制给助手')).toEqual(expect.objectContaining({ disabled: '' }))
 })
 
 it('matches whole source excerpts when locating, alerts when edited past 12 chars or fully deleted, and never selects unrelated text', async () => {
@@ -239,6 +324,20 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
   expect(shown.text()).toContain('删除镜头 1？')
   await shown.click('删除')
   expect(draftHarness.latest?.shots.map((s) => s.id)).toEqual(['s1'])
+})
+
+it('accepts custom framing and camera notes without requiring a preset or a value', async () => {
+  draftHarness.initial = { title: '', script: '', shots: [makeShot({ action: '渡轮靠岸' })] }
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('详情')
+  await shown.type('景别', '中远景，留出左侧船灯')
+  await shown.type('运镜', '贴水面横移，再跟焦')
+  expect(draftHarness.latest?.shots[0]).toMatchObject({ size: '中远景，留出左侧船灯', camera: '贴水面横移，再跟焦' })
+  await shown.type('景别', '')
+  await shown.type('运镜', '')
+  expect(draftHarness.latest?.shots[0]).toMatchObject({ size: '', camera: '' })
 })
 
 it('splits a shot at the text caret while preserving the existing canvas linkage', async () => {

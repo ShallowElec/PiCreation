@@ -39,6 +39,7 @@ export function ScriptWorkspace({
   onSplitScript,
   onImportTable,
   onCopyRequest,
+  onCopySelection,
   onExtract,
   onLitShot,
   onLocated,
@@ -66,6 +67,7 @@ export function ScriptWorkspace({
   onSplitScript(): void
   onImportTable(): void
   onCopyRequest(): void
+  onCopySelection(selection: SelectionSpan): Promise<void>
   onExtract(text: string, start: number, end: number, openBoard: boolean): void
   onLitShot(shotId: string | null): void
   onLocated(): void
@@ -147,6 +149,11 @@ export function ScriptWorkspace({
     if (shellRef.current) savedScrollRef.current = shellRef.current.scrollTop
     onExtract(selection.text, selection.start, selection.end, openBoard)
     setSelection(EMPTY_SELECTION)
+  }
+
+  const copySelection = () => {
+    if (!selection.text) return
+    void onCopySelection(selection)
   }
 
   return (
@@ -261,6 +268,15 @@ export function ScriptWorkspace({
                   </button>
                   <button type="button" className="story-btn xs quiet" onClick={() => triggerExtract(true)}>
                     添加并查看
+                  </button>
+                  <button
+                    type="button"
+                    className="story-btn xs quiet"
+                    aria-label="复制给助手"
+                    disabled={selection.text.length > 6000}
+                    onClick={copySelection}
+                  >
+                    复制给助手
                   </button>
                   <button type="button" className="icon-button small" aria-label="取消选择" onClick={clearSelection}>
                     <icon.Close size={14} />

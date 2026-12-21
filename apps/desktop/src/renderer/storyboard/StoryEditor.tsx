@@ -4,8 +4,11 @@
  * triggers 「添加到画布」, keeping the script and shot list editable afterwards.
  */
 import type { ProjectDocument } from '@picreation/core'
+import { activeEpisode, emptyFilm, filmSchema } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import { FILM } from '@picreation/kernel/shared/nodeTypes'
+import { STORY, storySchema } from '@picreation/kernel/shared/story'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { useCallback, useMemo, useState } from 'react'
 import * as act from '../actions'
@@ -22,7 +25,7 @@ import { Chip, Status } from '../ui/labels'
 import { referenceChoices } from './apply'
 import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
 import { newShot, useStory, type StoryShot } from './draft'
-import { agentRequest, readShots } from './plan'
+import { agentRequest, agentSelectionRequest, readShots } from './plan'
 import { ScriptWorkspace } from './ScriptWorkspace'
 import { canMergeShots, mergeShots, reorderShots, splitShot } from './shotEditing'
 import './storyEditor.css'
@@ -260,6 +263,42 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       () => toast('指令已复制'),
       () => setLocalError('复制失败，请手动复制剧本'),
     )
+  }
+
+  const copySelectionForAgent = async ({ start, end, text }: { start: number; end: number; text: string }) => {
+    if (text.length > 6000) {
+      setLocalError('选区不能超过 6000 个字符')
+      return
+    }
+    setLocalError('')
+    if (!(await flush())) {
+      setLocalError(error || '保存失败，未复制')
+      return
+    }
+    const story = storySchema.safeParse(store.state.doc.nodes[STORY]?.params)
+    const film = filmSchema.safeParse(store.state.doc.nodes[FILM]?.params ?? emptyFilm())
+    if (!story.success || !film.success || story.data.script.slice(start, end) !== text) {
+      setLocalError('剧本已更新，请重新选择')
+      return
+    }
+    const episode = activeEpisode(film.data)
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setLocalError('无法访问剪贴板，请手动复制')
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(
+        agentSelectionRequest({
+          episodeId: episode.id,
+          scene: story.data.title.trim() || episode.name,
+          anchor: { start, end },
+          source: text,
+        }),
+      )
+      toast('已复制选区指令')
+    } catch {
+      setLocalError('复制失败，请手动复制')
+    }
   }
 
   const copyLocalScript = () => {
@@ -569,6 +608,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onSplitScript={() => replaceShotsFromText(plan.script, 'split')}
             onImportTable={() => replaceShotsFromText(importedText, 'import')}
             onCopyRequest={copyAgentRequest}
+            onCopySelection={copySelectionForAgent}
             onExtract={extractSelection}
             onLitShot={setLitShotId}
             onLocated={() => setLocateShotId(null)}
