@@ -11,8 +11,9 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const actions = vi.hoisted(() => ({ run: vi.fn() }))
+const actions = vi.hoisted(() => ({ run: vi.fn(), connect: vi.fn() }))
 vi.mock('../actions/image', () => ({ run: actions.run }))
+vi.mock('../actions/commands', () => ({ connect: actions.connect }))
 const asset = (letter: string) => `${letter.repeat(64)}.png`
 const recipe = defaultRecipe(
   { model: 'm', tier: '', width: 512, height: 512, count: 1 },
@@ -104,7 +105,10 @@ const rawStore = {
 }
 const store = rawStore as never
 
-beforeEach(() => actions.run.mockClear())
+beforeEach(() => {
+  actions.run.mockClear()
+  actions.connect.mockClear()
+})
 
 function render(over: Partial<React.ComponentProps<typeof ShotPanel>> = {}) {
   const onChange = vi.fn().mockResolvedValue(true)
@@ -122,6 +126,70 @@ function render(over: Partial<React.ComponentProps<typeof ShotPanel>> = {}) {
   }
   return { page: mount(<ShotPanel {...props} />), props, onChange }
 }
+
+function withNext(model: string, output = 'image', edges = {}, extra = {}) {
+  const target = { ...node, id: 'next', params: { ...node.params, shotId: 's2', recipe: { ...recipe, model, output }, results: [] } }
+  const backend = {
+    runsOn: {},
+    models: [{ id: 'm', backend: 'local', capabilities: ['references', 'image-to-image', 'control', 'image-to-video', 'last-frame'] }],
+    backends: [{ id: 'local', offers: { controls: [{ id: 'depth' }] } }],
+  }
+  const local = {
+    state: { ...rawStore.state, backend, doc: { nodes: { [node.id]: node, next: target, ...extra }, edges } },
+  } as never
+  return render({
+    store: local,
+    story: { ...story, shots: [...story.shots, { ...story.shots[0]!, id: 's2', number: '2B' }] },
+  })
+}
+
+it.each([
+  ['image', ['参考', '底图', '构图'], '构图', 'control'],
+  ['video', ['参考', '首帧', '尾帧'], '尾帧', 'last'],
+] as const)(
+  'offers only supported %s inputs and connects the shown picture without generating or changing the cut',
+  async (output, labels, label, port) => {
+    const { page, props, onChange } = withNext('m', output)
+    expect(page.said().filter((name) => name.startsWith('用作镜头 2B'))).toEqual(labels.map((item) => '用作镜头 2B 的' + item))
+    await page.click('用作镜头 2B 的' + label)
+    expect(actions.connect).toHaveBeenCalledWith(props.store, node.id, 'next', port)
+    expect(actions.run).not.toHaveBeenCalled()
+    expect(onChange).not.toHaveBeenCalled()
+  },
+)
+
+it('keeps the existing input until its replacement is explicitly confirmed', async () => {
+  const edge = { id: 'in', from: { node: 'other', port: 'image' }, to: { node: 'next', port: 'init' } }
+  const { page, props } = withNext('m', 'image', { in: edge })
+  await page.click('用作镜头 2B 的底图')
+  expect(page.text()).toContain('替换镜头 2B 的底图')
+  await page.click('取消')
+  expect(actions.connect).not.toHaveBeenCalled()
+  await page.click('用作镜头 2B 的底图')
+  await page.click('确认替换')
+  expect(actions.connect).toHaveBeenCalledWith(props.store, node.id, 'next', 'init')
+})
+
+it('opens a next shot with no model on the canvas without guessing its inputs', async () => {
+  const { page, props } = withNext('')
+  await page.click('为镜头 2B 选择模型')
+  expect(props.onCanvas).toHaveBeenCalledWith('next')
+  expect(actions.connect).not.toHaveBeenCalled()
+})
+
+it('asks for a target card before offering any input when the next shot has two cards', () => {
+  const extra = { ...node, id: 'other', params: { ...node.params, name: '备选', shotId: 's2' } }
+  const { page } = withNext('m', 'image', {}, { other: extra })
+  expect(page.tagged('select')).toContainEqual(expect.objectContaining({ 'aria-label': '选择镜头 2B 的图卡' }))
+  expect(page.said().some((text) => text.startsWith('用作镜头'))).toBe(false)
+})
+
+it('shows the actual role of a connected picture without offering another connection', () => {
+  const edge = { id: 'linked', from: { node: node.id, port: 'image' }, to: { node: 'next', port: 'init' } }
+  const { page } = withNext('m', 'image', { linked: edge })
+  expect(page.text()).toContain('已连接 · 底图')
+  expect(page.said().some((text) => text.startsWith('用作镜头'))).toBe(false)
+})
 
 it('can start assigning references even if this shot has no settings or warnings yet', async () => {
   const { page, props } = render({ film: { ...film, entities: [] } })

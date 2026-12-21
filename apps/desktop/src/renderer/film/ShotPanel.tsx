@@ -1,6 +1,20 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { activeEpisode, replaceEpisode, type Film, type Take } from '@picreation/kernel/shared/film'
-import { connectBlocker, freshness, isStale, money, placeOf, replacedLine, sumCosts, type Role } from '@picreation/kernel/shared/image'
+import {
+  connectBlocker,
+  freshness,
+  inputEdges,
+  isStale,
+  kindOf,
+  money,
+  placeOf,
+  replacedLine,
+  roleName,
+  rolesFor,
+  shownResult,
+  sumCosts,
+  type Role,
+} from '@picreation/kernel/shared/image'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import { useMemo, useState } from 'react'
 import * as imageActions from '../actions/image'
@@ -53,7 +67,102 @@ function Preview({ candidate, label }: { candidate?: Pick<ShotCandidate, 'source
   return <img className="shot-preview" src={src} alt={label} />
 }
 
-const roleName: Record<Role, string> = { reference: '参考', init: '底图', control: '构图', first: '首帧', last: '尾帧' }
+/** A canvas wire follows the picture shown on its card, which can differ from the take pinned to the cut. */
+function ReusePicture({
+  store,
+  source,
+  targets,
+  number,
+  readOnly,
+  onCanvas,
+}: Pick<ShotPanelProps, 'store' | 'readOnly' | 'onCanvas'> & {
+  source: ShotNode
+  targets: ShotNode[]
+  number: string
+}) {
+  const [targetId, setTargetId] = useState('')
+  const [replace, setReplace] = useState<{ role: Role; edge: string } | null>(null)
+  const picture = shownResult(source.image)
+  if (!picture || kindOf(picture) !== 'image' || !targets.length) return null
+  const { doc, backend } = store.state
+  const target = targets.length === 1 ? targets[0] : targets.find((item) => item.id === targetId)
+  const recipe = target?.image.recipe
+  const name = '镜头 ' + number
+  const linked = target && inputEdges(doc, target.id).find(({ edge }) => edge.from.node === source.id)
+  const roles = target && recipe ? rolesFor(recipe.output).filter((role) => !connectBlocker(doc, source.id, target.id, role, backend)) : []
+  const confirm = replace && target && roles.includes(replace.role) && replacedLine(doc, target.id, replace.role)?.id === replace.edge
+  const connect = (role: Role) => {
+    if (!target || readOnly) return
+    const edge = replacedLine(doc, target.id, role)
+    if (edge && !(confirm && replace.role === role)) return setReplace({ role, edge: edge.id })
+    setReplace(null)
+    void commands.connect(store, source.id, target.id, role)
+  }
+  return (
+    <div className="shot-reuse" role="group" aria-label={`画布图用于${name}`}>
+      <button type="button" className="shot-thumb" onClick={() => onCanvas(source.id)} aria-label={`查看画布图 ${source.image.name}`}>
+        <img src={assetUrl(picture.asset)} alt="画布图" />
+      </button>
+      <small>画布图 → {name}</small>
+      {targets.length > 1 && (
+        <select
+          aria-label={`选择${name} 的图卡`}
+          value={target?.id ?? ''}
+          onChange={(event) => {
+            setTargetId(event.target.value)
+            setReplace(null)
+          }}
+        >
+          <option value="" disabled>
+            选择图卡
+          </option>
+          {targets.map((item, index) => (
+            <option key={item.id} value={item.id}>
+              {index + 1} · {item.image.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {target &&
+        (linked ? (
+          <small>已连接 · {roleName[linked.role]}</small>
+        ) : !recipe?.model ? (
+          <button type="button" className="link" aria-label={`为${name} 选择模型`} onClick={() => onCanvas(target.id)}>
+            选择模型
+          </button>
+        ) : !roles.length ? (
+          <button type="button" className="link" onClick={() => onCanvas(target.id)}>
+            查看图卡
+          </button>
+        ) : confirm ? (
+          <div className="shot-replace" role="alert">
+            <span>
+              替换{name} 的{roleName[replace.role]}？
+            </span>
+            <button type="button" className="link" disabled={readOnly} onClick={() => connect(replace.role)}>
+              确认替换
+            </button>
+            <button type="button" className="link" onClick={() => setReplace(null)}>
+              取消
+            </button>
+          </div>
+        ) : (
+          roles.map((role) => (
+            <button
+              type="button"
+              key={role}
+              className="link"
+              disabled={readOnly}
+              aria-label={`用作${name} 的${roleName[role]}`}
+              onClick={() => connect(role)}
+            >
+              {roleName[role]}
+            </button>
+          ))
+        ))}
+    </div>
+  )
+}
 
 function quote(store: Store, node: ShotNode) {
   const { backend, doc } = store.state
@@ -86,8 +195,6 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
   const [confirmRetry, setConfirmRetry] = useState<string | null>(null)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [confirmBatch, setConfirmBatch] = useState<string | null>(null)
-  const [connection, setConnection] = useState<{ from: string; to: string; role: Role } | null>(null)
-  const [connectionNote, setConnectionNote] = useState<string | null>(null)
   const [selectionNote, setSelectionNote] = useState<string | null>(null)
   const [selectionChange, setSelectionChange] = useState<{ shot: StoryShot; candidate: ShotCandidate } | null>(null)
   const [continuityShotId, setContinuityShotId] = useState<string | null>(null)
@@ -170,17 +277,6 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
       store,
       selectedReview.map((item) => item.node.id),
     )
-  }
-  const requestConnect = (from: string, to: string, role: Role) => {
-    const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend)
-    if (blocker) return setConnectionNote(blocker)
-    if (replacedLine(store.state.doc, to, role)) return setConnection({ from, to, role })
-    void commands.connect(store, from, to, role)
-  }
-  const approveConnect = async () => {
-    const next = connection
-    setConnection(null)
-    if (next) await commands.connect(store, next.from, next.to, next.role)
   }
   return (
     <aside className="shot-panel" aria-label="镜头版本">
@@ -297,25 +393,6 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
           </button>
         </section>
       )}
-      {connection && (
-        <section className="shot-confirm" role="alert">
-          <span>将替换目标镜头的{roleName[connection.role]}连接，继续？</span>
-          <button type="button" onClick={() => void approveConnect()}>
-            确认替换
-          </button>
-          <button type="button" onClick={() => setConnection(null)}>
-            取消
-          </button>
-        </section>
-      )}
-      {connectionNote && (
-        <p className="shot-note" role="status">
-          {connectionNote}
-          <button type="button" className="link" onClick={() => setConnectionNote(null)}>
-            知道了
-          </button>
-        </p>
-      )}
       {selectionNote && (
         <p className="shot-note" role="status">
           {selectionNote}
@@ -355,7 +432,7 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
           const next = nextShot
             ? (selectedTake(film, nextShot.id) ?? shotCandidates(store, nextShot.id).find((candidate) => candidate.current))
             : undefined
-          const nextNode = nextShot ? shotNodes(store, nextShot.id)[0] : undefined
+          const targets = nextShot ? shotNodes(store, nextShot.id).filter((item) => item.image.recipe) : []
           const continuity = nextShot ? continuityItems(shot, nextShot) : []
           const settings = shotSettings(film, shot)
           const missing = settings.filter((setting) => setting.missingPicture)
@@ -414,26 +491,21 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
                     >
                       {chosen?.source.asset === candidate.source.asset ? '已选' : '选用'}
                     </button>
-                    {candidate.current && nextNode && (
-                      <div className="shot-reuse">
-                        {(['reference', 'first', 'last'] as const)
-                          .filter((role) => !connectBlocker(store.state.doc, candidate.node, nextNode.id, role, store.state.backend))
-                          .map((role) => (
-                            <button
-                              key={role}
-                              type="button"
-                              className="link"
-                              disabled={readOnly}
-                              onClick={() => requestConnect(candidate.node, nextNode.id, role)}
-                            >
-                              给下一镜{roleName[role]}
-                            </button>
-                          ))}
-                      </div>
-                    )}
                   </article>
                 ))}
               </div>
+              {nextShot &&
+                (nodes.get(shot.id) ?? []).map((source) => (
+                  <ReusePicture
+                    key={`${source.id}:${shownResult(source.image)?.asset}:${nextShot.id}`}
+                    store={store}
+                    source={source}
+                    targets={targets}
+                    number={shortShot(nextShot)}
+                    readOnly={readOnly}
+                    onCanvas={onCanvas}
+                  />
+                ))}
               {compare && options.some((item) => item.id === compare) && (
                 <div className="shot-compare" aria-label="版本对比">
                   <div>

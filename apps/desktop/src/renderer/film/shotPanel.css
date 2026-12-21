@@ -196,13 +196,46 @@
 .shot-options article > button:last-child:disabled {
   color: #7e776f;
 }
-.shot-reuse {
-  display: grid;
-  gap: 2px;
+.shot-reuse,
+.shot-replace {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.shot-reuse img {
+  display: block;
+  width: 42px;
+  height: 30px;
+  object-fit: contain;
+  border-radius: 3px;
+  background: #100e0c;
+}
+.shot-reuse small {
+  overflow-wrap: anywhere;
+  color: #c4bcb2;
+  font-size: inherit;
+}
+.shot-reuse select {
+  max-width: 130px;
+  color: inherit;
+  background: #211d19;
+  border: 1px solid #514a40;
+  border-radius: 4px;
+  padding: 4px;
 }
 .shot-reuse .link {
-  font-size: 10px;
-  text-align: left;
+  padding: 6px 4px;
+}
+.shot-replace {
+  flex-basis: 100%;
+  margin-top: 0;
+  overflow-wrap: anywhere;
+}
+.shot-replace span {
+  margin-right: auto;
 }
 .shot-compare {
   display: grid;
