@@ -117,6 +117,27 @@ it('starts only the approved owner and preserves ordered outbound frames until i
   close()
 })
 
+it('drops ICE candidates queued during verification once the channel is ready', async () => {
+  vi.stubGlobal('RTCPeerConnection', Connection)
+  const kernel = api({ state: owner, signals: [], outgoing: ['edit'] })
+  const ready = Promise.withResolvers<boolean>()
+  vi.mocked(kernel.peerReady).mockReturnValueOnce(ready.promise)
+  const close = openPeerLink(kernel, owner, vi.fn(), vi.fn())
+  try {
+    await vi.waitFor(() => expect(kernel.peerSignal).toHaveBeenCalledTimes(1))
+    const peer = Connection.all[0]!
+    peer.channels[0]!.open()
+    await vi.waitFor(() => expect(kernel.peerReady).toHaveBeenCalled())
+    peer.onicecandidate?.({ candidate: { candidate: 'late' } } as RTCPeerConnectionIceEvent)
+    ready.resolve(true)
+    await vi.waitFor(() => expect(peer.channels[0]!.sent).toHaveLength(1))
+    expect(kernel.peerSignal).toHaveBeenCalledTimes(1)
+    expect(kernel.peerPause).not.toHaveBeenCalled()
+  } finally {
+    close()
+  }
+})
+
 it('keeps an approved member waiting for the owner offer', async () => {
   vi.stubGlobal('RTCPeerConnection', Connection)
   const member = { ...owner, owner: false }

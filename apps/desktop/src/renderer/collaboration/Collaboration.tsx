@@ -44,6 +44,7 @@ interface Collaboration {
   room: PeerRoom | null
   update: PeerUpdate | null
   pendingDraft: PeerDraft | null
+  rejoiningWithDraft: boolean
   connection: Connection | null
   error: string | null
   open(mode: 'join' | 'room'): void
@@ -76,6 +77,7 @@ const CollaborationContext = createContext<Collaboration>({
   room: null,
   update: null,
   pendingDraft: null,
+  rejoiningWithDraft: false,
   connection: null,
   error: null,
   open: unavailable,
@@ -111,6 +113,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   const [room, setRoom] = useState<PeerRoom | null>(null)
   const [update, setUpdate] = useState<PeerUpdate | null>(null)
   const [localDraft, setLocalDraft] = useState<PeerDraft | null>(null)
+  const [rejoiningWithDraft, setRejoiningWithDraft] = useState(false)
   const [connection, setConnection] = useState<Connection | null>(null)
   const [members, setMembers] = useState<HostedMember[]>([])
   const [review, setReview] = useState<Review | null>(null)
@@ -151,6 +154,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
           if (activeRoom.current?.room !== next.room) return
           activeRoom.current = value.state
           setRoom(value.state)
+          if (value.document) setRejoiningWithDraft(false)
           const ours = draftRef.current
           // An absent draft after submission means the kernel has processed the owner's receipt (or a no-op).
           // Before submission a poll can predate the latest keystroke, so keep the editor's value.
@@ -260,6 +264,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     if (current) void api.peerLeave(current.room).catch(() => undefined)
     activeRoom.current = null
     setRoom(null)
+    setRejoiningWithDraft(false)
     setUpdate(null)
     draftRef.current = null
     setLocalDraft(null)
@@ -284,6 +289,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     setBusy(true)
     try {
       const next = await api.peerHost(permission)
+      setRejoiningWithDraft(false)
       setMembers([{ room: next, connection: 'connecting' }])
       connect(next)
       setOpen('room')
@@ -400,6 +406,8 @@ export function CollaborationProvider({ store, children }: { store: Store; child
         setOpen('room')
       } else setSettings(await api.peerSettings())
     } catch (reason) {
+      // Accept consumes the approval. A failed join needs a new identity review.
+      setReview(null)
       setError(errorMessage(reason))
     } finally {
       setBusy(false)
@@ -415,12 +423,13 @@ export function CollaborationProvider({ store, children }: { store: Store; child
       stop()
       activeRoom.current = null
       setRoom(null)
+      setRejoiningWithDraft(false)
       setUpdate(null)
       draftRef.current = null
       setLocalDraft(null)
       setConnection(null)
       setMembers((members) => members.filter((member) => member.room.room !== current.room))
-      setOpen(null)
+      if (!current.owner || members.length < 2) setOpen(null)
     } catch (reason) {
       setError(errorMessage(reason))
     }
@@ -433,6 +442,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
       if (!(await flushDraft())) return
       await api.peerLeave(current.room)
       stop()
+      setRejoiningWithDraft(!current.owner && !!(draftRef.current ?? update?.draft))
       activeRoom.current = null
       setRoom(null)
       setUpdate(null)
@@ -460,10 +470,11 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   }
   const value: Collaboration = {
     enabled,
-    room,
+    room: room ?? members[0]?.room ?? null,
     update,
     pendingDraft: localDraft,
-    connection,
+    rejoiningWithDraft,
+    connection: room ? connection : (members[0]?.connection ?? null),
     error,
     open: show,
     close,
@@ -607,6 +618,12 @@ function CollaborationDialog() {
             <icon.Close />
           </button>
         </header>
+        {collaboration.rejoiningWithDraft && (
+          <div className="collaboration-status" role="status">
+            <Status tone="warn">草稿已保存在本机</Status>
+            {!room && <span className="collaboration-note">{review ? '核对身份' : '请重新加入原项目'}</span>}
+          </div>
+        )}
         {!room ? (
           <>
             {collaboration.settings?.origin ? (
@@ -735,7 +752,7 @@ function CollaborationDialog() {
               </button>
             ) : !owner ? (
               <button type="button" className="link" onClick={() => setConfirm('leave')}>
-                退出协作
+                {room.phase === 'checking' ? '取消申请' : '退出协作'}
               </button>
             ) : null}
           </>
@@ -792,7 +809,7 @@ function RoomStatus({ room, connection, onRestart }: { room: PeerRoom; connectio
       {!room.owner && room.phase === 'connected' && (
         <span className="collaboration-note">{room.permission === 'edit' ? '可编辑' : '仅查看'}</span>
       )}
-      {paused && <span className="collaboration-note">重新加入需核对身份</span>}
+      {paused && <span className="collaboration-note">{room.error === '协作连接已断开' ? '连接已断开' : '重新加入需核对身份'}</span>}
       {room.code && <span className="collaboration-note">核对码：{room.code}</span>}
       {paused && (
         <button type="button" className="link" onClick={() => void onRestart()}>

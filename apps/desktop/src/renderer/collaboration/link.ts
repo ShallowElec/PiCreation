@@ -32,6 +32,7 @@ export function openPeerLink(
   let polling = false
   let paused = false
   let started = false
+  let verified = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let calls = Promise.resolve()
   const outgoing: string[] = []
@@ -66,6 +67,8 @@ export function openPeerLink(
     directIceServers: room.stun ? [{ urls: room.stun }] : [],
     signal: async (signal) => {
       await serial(async () => {
+        // ICE gathering may finish after peerReady has closed signalling, even for a candidate already queued here.
+        if (verified && signal.kind === 'candidate') return
         await api.peerSignal(room.room, { ...signal, value: JSON.stringify(signal.value) })
       })
     },
@@ -74,7 +77,10 @@ export function openPeerLink(
       return [{ urls: relay.urls, username: relay.username, credential: relay.credential }]
     },
     verifyPeer: async ({ generation, transport: kind, fingerprint }) =>
-      Boolean(await serial(() => api.peerReady(room.room, generation, kind, fingerprint))),
+      serial(async () => {
+        verified = await api.peerReady(room.room, generation, kind, fingerprint)
+        return verified
+      }),
     onState: (state) => {
       if (!live) return
       const connection = connectionFor(state)

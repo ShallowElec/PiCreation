@@ -353,6 +353,43 @@ it('stays in the room with an unsaved edit if the local draft failed to persist'
   expect(api.peerLeave).not.toHaveBeenCalled()
 })
 
+it('shows where the local draft is during reapproval without revealing it in a new room', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  const member: PeerRoom = { ...room, owner: false, permission: 'edit', phase: 'paused' }
+  link.mockImplementationOnce(((_api: Api, _initial: PeerRoom, onUpdate: (value: PeerUpdate, connection: 'paused') => void) => {
+    onUpdate(
+      {
+        state: member,
+        signals: [],
+        outgoing: [],
+        draft: { key: 'story', value: '本地未发布的片段', status: 'draft' },
+      },
+      'paused',
+    )
+    return () => undefined
+  }) as typeof link)
+  vi.mocked(api.peerAccept).mockResolvedValueOnce({ ...member, room: '07d3b46a-9fee-44e3-8d91-311c5dc3e60f', phase: 'checking' })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.click('重新协作')
+  await shown.settle()
+  expect(shown.text()).toContain('草稿已保存在本机')
+  await shown.type('邀请链接', 'https://collab.example.com/#invite=new')
+  await shown.click('核对邀请')
+  await shown.click('检查连接')
+  await shown.click('确认')
+  await shown.settle()
+  expect(shown.text()).toContain('等待同意')
+  expect(shown.text()).toContain('草稿已保存在本机')
+  expect(shown.text()).not.toContain('本地未发布的片段')
+})
+
 it('unlocks the next edit after the owner confirms the previous draft', async () => {
   vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
   const state: PeerRoom = { ...room, owner: false, permission: 'edit', phase: 'connected' }
