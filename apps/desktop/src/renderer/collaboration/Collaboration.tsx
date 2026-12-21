@@ -519,7 +519,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   return (
     <CollaborationContext value={value}>
       {children}
-      {open && <CollaborationDialog localProjectName={localProjectName} restoredDraft={restoredDraft} />}
+      {open && <CollaborationDialog store={store} localProjectName={localProjectName} restoredDraft={restoredDraft} />}
     </CollaborationContext>
   )
 }
@@ -549,7 +549,7 @@ export function CollaborationSettings({ store }: { store: Store }) {
   if (!own || !collaboration.settings?.available) return null
   const { settings, review } = collaboration
   return (
-    <section className="settings-group" aria-label="协作服务">
+    <section className="settings-group" aria-label="协作服务" data-setting="collaboration">
       <header>
         <h2>协作服务</h2>
       </header>
@@ -560,6 +560,7 @@ export function CollaborationSettings({ store }: { store: Store }) {
       {settings.enabled && (
         <>
           {settings.origin && <p className="collaboration-note">当前服务 · {settings.origin}</p>}
+          {settings.creatorExpired && <p className="collaboration-error">建房授权已过期，请重新导入服务配置</p>}
           {settings.deviceKey && (
             <div className="collaboration-device-key">
               <span>设备码：{settings.deviceKey}</span>
@@ -593,7 +594,15 @@ export function CollaborationSettings({ store }: { store: Store }) {
   )
 }
 
-function CollaborationDialog({ localProjectName, restoredDraft }: { localProjectName: string; restoredDraft: boolean }) {
+function CollaborationDialog({
+  store,
+  localProjectName,
+  restoredDraft,
+}: {
+  store: Store
+  localProjectName: string
+  restoredDraft: boolean
+}) {
   const collaboration = useCollaboration()
   const [invite, setInvite] = useState('')
   const [permission, setPermission] = useState<PeerPermission>('view')
@@ -656,7 +665,21 @@ function CollaborationDialog({ localProjectName, restoredDraft }: { localProject
         )}
         {!room ? (
           <>
-            {collaboration.settings?.origin ? (
+            {collaboration.settings?.creatorExpired ? (
+              <div className="collaboration-actions">
+                <span className="collaboration-error">建房授权已过期</span>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    collaboration.close()
+                    store.set({ place: { place: 'settings', section: 'general', setting: 'collaboration', from: store.state.place } })
+                  }}
+                >
+                  更新授权
+                </button>
+              </div>
+            ) : collaboration.settings?.origin ? (
               <div className="collaboration-actions">
                 <select aria-label="邀请权限" value={permission} onChange={(e) => setPermission(e.currentTarget.value as PeerPermission)}>
                   <option value="view">仅查看</option>

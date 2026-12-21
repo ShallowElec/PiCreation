@@ -335,11 +335,20 @@ export class CollaborationClient {
     return invite
   }
 
-  service(serviceId: string): ServiceDescriptor & { credential?: string; credentialId?: string } {
+  service(serviceId: string): ServiceDescriptor & { credential?: string; credentialId?: string; creatorExpired?: true } {
     const service = this.#saved().services[serviceId]
     if (!service) throw new Error('未添加协作服务')
-    if (service.expiresAt !== undefined && service.expiresAt <= this.#now()) throw new KernelError('refused', '建房授权已过期')
+    // Joining another owner's room needs the pinned identity, never our old creator grant.
+    if (service.expiresAt !== undefined && service.expiresAt <= this.#now())
+      return { ...this.inspectService(service), creatorExpired: true }
     return service
+  }
+
+  creator(serviceId: string) {
+    const service = this.service(serviceId)
+    if (service.creatorExpired) throw new KernelError('refused', '建房授权已过期')
+    if (!service.credential) throw new KernelError('refused', '协作服务没有建房授权')
+    return { ...service, credential: service.credential }
   }
 
   async removeService(serviceId: string): Promise<void> {
@@ -480,8 +489,7 @@ export class CollaborationClient {
   }
 
   async createRoom(serviceId: string): Promise<{ room: string; expiresAt: number }> {
-    const service = this.service(serviceId)
-    if (!service.credential) throw new Error('协作服务没有建房授权')
+    const service = this.creator(serviceId)
     const device = await this.identity()
     const answer = await this.#request(service, '/rooms', {
       method: 'POST',

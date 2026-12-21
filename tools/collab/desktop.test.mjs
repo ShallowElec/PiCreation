@@ -143,6 +143,21 @@ it('keeps service credentials and invitations local until both trust confirmatio
   expect(sent).toHaveLength(before)
 })
 
+it('keeps the service settings accessible when the creator grant expires but refuses to host before any request', async () => {
+  const { deviceKey } = await owner.peerSettings()
+  const before = sent.length
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(creator.expiresAt)
+  try {
+    const settings = await owner.peerSettings()
+    expect(settings).toMatchObject({ available: true, enabled: true, origin, deviceKey, creatorExpired: true })
+    expect(settings).not.toHaveProperty('credential')
+    await expect(owner.peerHost('edit')).rejects.toThrow('建房授权已过期')
+    expect(sent).toHaveLength(before)
+  } finally {
+    clock.mockRestore()
+  }
+})
+
 it('limits a viewer to the approved project view and never sends script text to the signalling server', async () => {
   await script('连夜赶到港口')
   const room = await connect('view')

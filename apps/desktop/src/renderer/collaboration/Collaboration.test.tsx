@@ -74,6 +74,29 @@ it('hides collaboration until the local owner enables an available service', asy
   expect(shown.said()).not.toContain('协作')
 })
 
+it('still accepts an invitation when this device can no longer create rooms', async () => {
+  const store = page()
+  vi.mocked(api.peerSettings).mockResolvedValue({
+    available: true,
+    enabled: true,
+    origin: 'https://collab.example.com',
+    creatorExpired: true,
+  })
+  const shown = mount(
+    <CollaborationProvider store={store}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  expect(shown.text()).toContain('建房授权已过期')
+  expect(shown.text()).not.toContain('邀请协作')
+  expect(shown.text()).toContain('加入协作')
+  await shown.click('更新授权')
+  expect(store.state.place).toMatchObject({ place: 'settings', section: 'general', setting: 'collaboration' })
+  expect(shown.text()).not.toContain('加入协作')
+})
+
 it('creates a view-only invitation from the owner’s canvas entry', async () => {
   vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
   const shown = mount(

@@ -10,6 +10,7 @@ export type PeerPermission = z.infer<typeof permission>
 export interface PeerSettings {
   available: boolean
   enabled: boolean
+  creatorExpired?: boolean
   deviceKey?: string
   origin?: string
   fingerprint?: string

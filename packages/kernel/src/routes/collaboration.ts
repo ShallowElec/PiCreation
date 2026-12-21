@@ -40,7 +40,14 @@ export function collaborationRoutes({ current, dataDir, proxy }: KernelParts, cl
     const serviceId = vault.read().preferences?.serviceId
     if (!serviceId) return { available: true, enabled: true, deviceKey }
     const service = api.service(serviceId)
-    return { available: true, enabled: true, deviceKey, origin: service.origin, fingerprint: fingerprint(service.publicKey) }
+    return {
+      available: true,
+      enabled: true,
+      deviceKey,
+      origin: service.origin,
+      fingerprint: fingerprint(service.publicKey),
+      ...(service.creatorExpired && { creatorExpired: true }),
+    }
   }
   function controller(ctx: CallContext, room: string) {
     const found = active.get(room)
@@ -195,7 +202,7 @@ export function collaborationRoutes({ current, dataDir, proxy }: KernelParts, cl
         if (!origin || !tls || !serviceId) throw new KernelError('refused', '请先添加协作服务')
         const project = await projectKey(vault, target.project.dir)
         const api = pinned(vault, origin, tls, proxy())
-        const service = api.service(serviceId)
+        const service = api.creator(serviceId)
         const { publicKey: self } = await api.identity()
         await api.hello(serviceId)
         const { room } = await api.createRoom(serviceId)
