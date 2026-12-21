@@ -37,7 +37,11 @@ node tools/collab/check.mjs --state /srv/picreation-collab/state --url https://c
 
 ## 管理
 
-服务没有 HTTP 管理接口。每次只签发一个所有者创建凭据，通过受信渠道交付。接收者在本机导入，并核对域名和服务指纹后，桌面才会连接。
+双方在「设置 → 通用 → 协作服务」开启协作。所有者复制设备码，交由运维人员存为私有 PEM 文件。签发授权后，所有者将返回的 JSON 粘贴到「服务配置」，核对服务身份。升级时保留原状态目录，已有配置时再次执行 `init` 会被拒绝。
+
+所有者打开项目，在画布点击「协作」，默认权限为「仅查看」。成员从项目页进入「协作」，粘贴邀请并检查服务身份。双方核对同一组短码后，由所有者点击「同意」。断线后使用新的邀请加入，成员可以核对本地草稿与项目版本。
+
+服务没有 HTTP 管理接口。通过受信渠道向每位所有者单独交付建房授权。
 
 ```sh
 node tools/collab/service.mjs creator issue --state /srv/picreation-collab/state --owner-key-file /srv/picreation-collab/owner-public.pem

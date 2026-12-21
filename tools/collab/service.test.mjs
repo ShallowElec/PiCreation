@@ -1,5 +1,8 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 import { generateKeyPairSync, verify } from 'node:crypto'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -213,4 +216,47 @@ it('bounds subscriptions for each device and closes active streams when the owne
   expect((await call(path, { method: 'DELETE', headers })).status).toBe(200)
   expect(await first.text()).toContain('event: ready')
   expect((await subscribe()).status).toBe(404)
+})
+
+it('refuses to replace a service identity or invalidate creators on repeated setup', async () => {
+  await opened()
+  const ownerKey = pem()
+  const creator = await issueCreator({ state: directory, ownerKey })
+  const original = await readFile(join(directory, 'config.json'), 'utf8')
+  await expect(initState({ state: directory, publicOrigin: 'https://collab.example.com' })).rejects.toThrow('already initialized')
+  expect(await readFile(join(directory, 'config.json'), 'utf8')).toBe(original)
+  const response = await call('/rooms', {
+    method: 'POST',
+    headers: { ...auth(creator.credential), 'content-type': 'application/json' },
+    body: JSON.stringify({ ownerKey }),
+  })
+  expect(response.status).toBe(201)
+})
+
+it('keeps the existing creator credential usable if the replacement owner key is invalid', async () => {
+  await opened()
+  const ownerKey = pem()
+  const { credential, credentialId } = await issueCreator({ state: directory, ownerKey })
+  const badKey = join(directory, 'invalid.pem')
+  await writeFile(badKey, 'invalid', { mode: 0o600 })
+  const cli = fileURLToPath(new URL('./service.mjs', import.meta.url))
+  await expect(
+    promisify(execFile)(process.execPath, [
+      cli,
+      'creator',
+      'rotate',
+      '--state',
+      directory,
+      '--credential',
+      credentialId,
+      '--owner-key-file',
+      badKey,
+    ]),
+  ).rejects.toThrow('invalid public key')
+  const response = await call('/rooms', {
+    method: 'POST',
+    headers: { ...auth(credential), 'content-type': 'application/json' },
+    body: JSON.stringify({ ownerKey }),
+  })
+  expect(response.status).toBe(201)
 })

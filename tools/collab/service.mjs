@@ -1,7 +1,17 @@
-import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto'
+import {
+  createHash,
+  createHmac,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  randomUUID,
+  sign,
+  timingSafeEqual,
+} from 'node:crypto'
 import { createServer } from 'node:http'
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 
 const VERSION = 1
 const MAX_BODY = 65_536
@@ -17,19 +27,13 @@ const now = () => Date.now()
 const id = () => randomUUID()
 const secret = () => randomBytes(32).toString('base64url')
 const digest = (value) => createHmac('sha256', 'picreation-collab').update(value).digest('base64url')
-const equal = (left, right) => left.length === right.length && timingEqual(left, right)
+const equal = (left, right) => left.length === right.length && timingSafeEqual(Buffer.from(left), Buffer.from(right))
 const hello = ({ serviceId, publicKey, nonce }) => JSON.stringify({ version: VERSION, serviceId, publicKey, nonce })
 const shortCode = (roomId, ownerKey, memberKey) => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   const bytes = createHash('sha256').update(`${roomId}\n${ownerKey}\n${memberKey}`).digest()
   const part = (from) => [...bytes.subarray(from, from + 3)].map((byte) => alphabet[byte % alphabet.length]).join('')
   return `${part(0)}-${part(3)}`
-}
-
-function timingEqual(left, right) {
-  let difference = 0
-  for (let index = 0; index < left.length; index += 1) difference |= left.charCodeAt(index) ^ right.charCodeAt(index)
-  return difference === 0
 }
 
 function json(value) {
@@ -66,12 +70,6 @@ async function readable(file) {
   return readFile(file, 'utf8')
 }
 
-async function writePrivate(file, value) {
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-  await writeFile(file, json(value), { mode: 0o600 })
-  if (process.platform !== 'win32') await chmod(file, 0o600)
-}
-
 export async function initState({ state, publicOrigin, turnUri, turnSecretFile } = {}) {
   if (!state || !publicOrigin) throw new Error('init needs --state and --origin')
   const configFile = resolve(state, 'config.json')
@@ -91,8 +89,12 @@ export async function initState({ state, publicOrigin, turnUri, turnSecretFile }
     turnSecret,
     creators: [],
   }
-  await writePrivate(configFile, config)
-  await writePrivate(secretsFile, secrets)
+  await mkdir(state, { recursive: true, mode: 0o700 })
+  const files = await readdir(state)
+  if (files.includes('config.json') || files.includes('secrets.json')) throw new Error('service already initialized')
+  const options = { flag: 'wx', mode: 0o600 }
+  await writeFile(configFile, json(config), options)
+  await writeFile(secretsFile, json(secrets), options)
   return config
 }
 
@@ -110,7 +112,14 @@ async function stateAt(state) {
 }
 
 async function saveSecrets(value) {
-  await writePrivate(resolve(value.root, 'secrets.json'), value.secrets)
+  // The live service reads this file on every authorization. It must see a complete credential list.
+  const temporary = resolve(value.root, id() + '.tmp')
+  try {
+    await writeFile(temporary, json(value.secrets), { mode: 0o600, flag: 'wx' })
+    await rename(temporary, resolve(value.root, 'secrets.json'))
+  } finally {
+    await rm(temporary, { force: true })
+  }
 }
 
 function credential(parts) {
@@ -120,7 +129,10 @@ function credential(parts) {
 }
 
 export async function issueCreator({ state, ownerKey, expiresAt = now() + CREATOR_MS }) {
-  const service = await stateAt(state)
+  return addCreator(await stateAt(state), ownerKey, expiresAt)
+}
+
+async function addCreator(service, ownerKey, expiresAt) {
   const owner = publicKey(ownerKey)
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= now()) throw new Error('invalid creator expiry')
   const credentialId = id()
@@ -144,8 +156,7 @@ async function rotateCreator({ state, credentialId, ownerKey, expiresAt }) {
   const current = service.secrets.creators.find((entry) => entry.id === credentialId)
   if (!current || current.revokedAt) throw new Error('creator credential not found')
   current.revokedAt = now()
-  await saveSecrets(service)
-  return issueCreator({ state, ownerKey: ownerKey ?? current.owner, expiresAt: expiresAt ?? now() + CREATOR_MS })
+  return addCreator(service, ownerKey ?? current.owner, expiresAt ?? now() + CREATOR_MS)
 }
 
 export async function revokeCreator({ state, credentialId }) {

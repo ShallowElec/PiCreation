@@ -37,7 +37,11 @@ The external check sends `GET /health`, then verifies the signed `POST /hello` i
 
 ## Service administration
 
-The service has no HTTP administration API. Issue one owner credential at a time and deliver its JSON through a trusted channel. The recipient imports it locally and verifies the displayed domain and service fingerprint before the desktop contacts the service.
+In Settings → General → Collaboration, both desktops enable collaboration. The owner copies the device code into a private PEM file for the operator. After the operator issues a credential, the owner pastes its JSON into the service configuration and checks the identity. Keep the original state directory across upgrades. Repeating `init` on an existing configuration is refused.
+
+Open a project and select Collaborate. Access defaults to view only. The member pastes the invitation on the project page and checks the service identity. Compare the codes on both screens before the owner approves. After a disconnect, use a fresh invitation. The member reviews any pending change against the owner's current version.
+
+The service has no HTTP administration API. Issue one credential per owner and deliver its JSON through a trusted channel.
 
 ```sh
 node tools/collab/service.mjs creator issue --state /srv/picreation-collab/state --owner-key-file /srv/picreation-collab/owner-public.pem
