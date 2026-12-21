@@ -52,7 +52,7 @@ import { SearchPanel } from './SearchPanel'
 import { useServerTrouble } from './servers/Servers'
 import { ENGINE_LOGS } from './settings/Engine'
 import { SettingsText } from './settings/sections'
-import { FocusBack, PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
+import { FocusBack, PeopleCluster, presenceLabel, ProjectCluster, WorkspaceTabs } from './TopClusters'
 import { Item } from './ViewMenu'
 
 /** The rail's panels, each by the command of the entry that opens it. */
@@ -105,6 +105,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const runs = useStore(store, (s) => s.runs)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
   const home = useStore(store, (s) => s.home)
+  const workspace = useStore(store, (s) => s.workspace)
+  const inStory = workspace !== 'canvas'
   const library = useStore(store, (s) => s.library)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const history = useStore(store, (s) => s.history)
@@ -156,10 +158,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   // A panel or the agent's line is about the canvas, which a place slides out of view and the library flies away from:
   // the line there would go on changing a project no longer in sight.
   useEffect(() => {
-    if (!away && !library && !home) return
+    if (!away && !library && !home && !inStory) return
     setPanel(null)
     setAgentOpen(false)
-  }, [away, library, home, setAgentOpen])
+  }, [away, library, home, inStory, setAgentOpen])
   // The row is a way out of the canvas, taken once a place is left or a picture is edited or looked into; left unfolded,
   // it would wait over the canvas for a choice already made.
   const editing = edited !== null
@@ -386,7 +388,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     mayOwn && !library
       ? () => {
           setPanel(null)
-          store.set({ home: true, library: false })
+          store.set({ home: true, library: false, workspace: 'canvas', storyAt: null })
         }
       : null
 
@@ -454,7 +456,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       open={agentOpen}
       close={closeAgent}
       field={agentField}
-      covered={carded || panel !== null || away || library || home}
+      covered={carded || panel !== null || away || library || home || inStory}
     />
   )
   // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
@@ -523,12 +525,12 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
             about the canvas, so a picture looked into, edited, compared or reviewed hides it until the canvas is back.
           */}
-          {!carded && !panel && !away && !library && !home && !open && !edited && !covered && !quiet && imported && (
+          {!carded && !panel && !away && !library && !home && !inStory && !open && !edited && !covered && !quiet && imported && (
             <ImportNotice store={store} view={view} report={imported} close={closeImported} />
           )}
         </div>
       )}
-      {!away && !home && (
+      {!away && !home && !inStory && (
         <>
           {!covered && (
             <nav className="rail cluster" aria-label="工具">
@@ -553,10 +555,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           ) : (
             !edited && <ProjectCluster store={store} back={back} onHome={goHome} />
           )}
+          {!covered && !open && !edited && !library && (
+            <WorkspaceTabs floating active="canvas" onSelect={(next) => store.set({ workspace: next, storyAt: null })} />
+          )}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
         </>
       )}
-      {!home && <div className="agent-dock">{prompt}</div>}
+      {!home && !inStory && <div className="agent-dock">{prompt}</div>}
       <DeliveryHost store={store} />
       {/* Outside the corner, which would draw it under the cards; a failure leaves its mark beside the star instead. */}
       <Mount id="canvas.screen.corner" store={store} tray={corner}>

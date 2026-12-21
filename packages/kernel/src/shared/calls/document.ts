@@ -36,7 +36,7 @@ export const documentCalls = {
    * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`. On a server's
    * kernel, deleting pictures someone else started, or results of them, asks the person first.
    */
-  execute: call('view', request).returns<Outcome | Declined>(),
+  execute: call('view', request.extend({ documentId: z.string().min(1).optional() })).returns<Outcome | Declined>(),
   /**
    * Takes back the newest step, the owner's of anyone, anyone else's only of their own; when that is a turn whose undo
    * deletes what the person edited since, it asks them first. With `step`, the revision the step the page means last

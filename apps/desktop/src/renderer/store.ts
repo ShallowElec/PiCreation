@@ -61,6 +61,7 @@ export interface AwaitedStart {
 }
 
 export interface State {
+  documentId: Session['documentId']
   project: Session['project']
   doc: ProjectDocument
   rev: number
@@ -138,6 +139,10 @@ export interface State {
   openSearch: boolean
   /** The independent Projects Home page is shown in place of the canvas. */
   home: boolean
+  /** The active project workspace: canvas, script, or storyboard. */
+  workspace: Workspace
+  /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
+  storyAt: { x: number; y: number } | null
   /** The user asked for the library, the sky of every project above the open one; the canvas flies there and back. */
   library: boolean
   /** Where the window is: the canvas, or a place beside it at one of its sections (places/places.ts). */
@@ -264,6 +269,9 @@ export interface State {
   stopped: ReadonlyMap<string, { said: string }>
 }
 
+/** Active view inside a project: canvas, script writing, or storyboard. */
+export type Workspace = 'canvas' | 'script' | 'board'
+
 /** The edit tools of the tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
 export type RailTool = 'brush' | 'lasso' | 'object' | 'crop' | 'pad' | 'trim'
 
@@ -389,6 +397,8 @@ export class Store {
       search: '',
       openSearch: false,
       home: false,
+      workspace: 'canvas',
+      storyAt: null,
       library: false,
       place: CANVAS,
       lastSection: {},
@@ -494,6 +504,12 @@ export class Store {
   /** Resolves once this copy shows the document at revision `rev` or later. */
   reached(rev: number): Promise<void> {
     return this.#until(() => this.#state.rev >= rev)
+  }
+
+  /** A pending editor must remain usable if its broadcast never arrives before the connection drops. */
+  async received(documentId: string, rev: number): Promise<boolean> {
+    await this.#until(() => this.#state.rev >= rev || !this.#state.online || this.#state.documentId !== documentId)
+    return this.#state.rev >= rev && this.#state.documentId === documentId
   }
 
   #until(done: () => boolean): Promise<void> {

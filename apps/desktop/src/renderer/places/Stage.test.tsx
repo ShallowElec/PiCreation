@@ -458,3 +458,14 @@ it('Ctrl+, in another place opens 设置, as it does on the canvas', async () =>
   await page.settle()
   expect(store.state.place).toEqual({ place: 'settings', section: 'network' })
 })
+
+it.each([
+  ['script', '回到剧本'],
+  ['board', '回到分镜'],
+] as const)('labels the place back button %s -> %s when opened from a story workspace', async (workspace, label) => {
+  const store = ownPage()
+  store.set({ workspace, place: { place: 'settings', section: 'network' } })
+  const page = mount(<Stage store={store}>{null}</Stage>)
+  await page.settle()
+  expect(page.said()).toContain(label)
+})

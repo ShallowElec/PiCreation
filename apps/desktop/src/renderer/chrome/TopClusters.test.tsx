@@ -6,7 +6,7 @@ import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import { Store } from '../store'
 import { gateway } from '../gateway'
 import { DeliveryHost } from './ExportCard'
-import { PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
+import { PeopleCluster, presenceLabel, ProjectCluster, WorkspaceTabs } from './TopClusters'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -181,4 +181,13 @@ it('shows a visible 项目 return button on the canvas when onHome is provided',
   expect(shown.said()).toContain('项目')
   await shown.click('项目')
   expect(onHome).toHaveBeenCalledOnce()
+})
+
+it('renders only 画布/剧本/分镜 in WorkspaceTabs and switches views on click', async () => {
+  const onSelect = vi.fn()
+  const shown = mount(<WorkspaceTabs active="canvas" onSelect={onSelect} floating />)
+  expect(shown.said()).toEqual(['画布', '剧本', '分镜'])
+  expect(shown.tagged('button').find((b) => b['aria-current'] === 'page')).toBeDefined()
+  await shown.click('剧本')
+  expect(onSelect).toHaveBeenCalledWith('script')
 })

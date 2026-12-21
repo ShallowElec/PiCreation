@@ -3,6 +3,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { FRAME, frameAround } from '@picreation/kernel/shared/frame'
 import { IMAGE, OUT, cardRects, kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
+import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { NOTE, textBox, type TextParams } from '@picreation/kernel/shared/text'
 import type { Point } from '../canvas/camera'
 import { clearSpot } from '../canvas/geometry'
@@ -11,11 +12,7 @@ import { send } from '../actions/commands'
 import type { Store } from '../store'
 import type { Shot } from './plan'
 
-export interface StoryPlan {
-  title: string
-  script: string
-  shots: (Shot & { imageIds: string[] })[]
-}
+export type StoryPlan = StoryDraft
 
 /** Existing generated stills that can safely feed a shot's reference socket. */
 export function referenceChoices(doc: ProjectDocument): { id: string; name: string }[] {
@@ -28,6 +25,8 @@ export function referenceChoices(doc: ProjectDocument): { id: string; name: stri
 
 const detail = (shot: Shot): string =>
   [
+    shot.size && `景别：${shot.size}`,
+    shot.camera && `运镜：${shot.camera}`,
     shot.people && `人物：${shot.people}`,
     shot.scene && `场景：${shot.scene}`,
     shot.sound && `声音：${shot.sound}`,
@@ -59,8 +58,8 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   const width = shots.length * NODE_SIZE + Math.max(0, shots.length - 1) * gap
   const imageHeight = Math.max(...shots.map((shot) => shot.height))
   const noteHeight = Math.max(0, ...shots.map((shot) => (shot.words ? textBox(shot.words).h : 0)))
-  const script = plan.script.trim()
-  const scriptBox = script ? textBox(script) : null
+  const script = plan.script
+  const scriptBox = script.trim() ? textBox(script) : null
   const contentHeight = imageHeight + (noteHeight ? 54 + noteHeight : 0) + (scriptBox ? scriptBox.h + 52 : 0)
   const middle = clearSpot(at, { w: width + 80, h: contentHeight + 80 }, cardRects(store.state.doc))
   const left = middle.x - width / 2
@@ -73,6 +72,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
     const key = `shot-${index}`
     const picture: ImageParams = {
       name: shot.number ? `镜头 ${shot.number}` : `镜头 ${index + 1}`,
+      shotId: shot.id,
       recipe,
       results: [],
       current: 0,
@@ -109,7 +109,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   const frame = frameAround(boxes, plan.title.trim() || '分镜')
   if (!frame) throw new Error('请先添加镜头')
   nodes.unshift({ key: 'frame', type: FRAME, position: frame.position, params: frame.params })
-  const outcome = await send('canvas.paste', { nodes, edges })
+  const outcome = await send('canvas.paste', { nodes, edges }, undefined, store.state.rev, store.state.documentId)
   if (!outcome.ok) throw new Error('添加到画布失败，请重试')
   const ids = (outcome.result as { ids?: string[] }).ids ?? []
   // The store can be one broadcast behind immediately after a command. The returned order is the contract here.

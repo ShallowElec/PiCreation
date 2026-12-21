@@ -7,7 +7,7 @@ import type { NodeRecord, Position as Point, ProjectDocument } from '@picreation
 import { frameAround, membersOf, readFrame, type Box as Rect } from './frame'
 import { nodeRect, readImage } from './image'
 import { bounds, CARD_CHROME, CARD_GAP, cardFootprint, cardRect, cardRoom, intersects, orderGroups, pictureFootprint } from './layout'
-import { VIEW } from './savedView'
+import { onCanvas } from './nodeTypes'
 
 /** The space between tidied pieces, in world units: between cards, past their titles and ports (`cardFootprint`). */
 const GAP = 24
@@ -113,7 +113,7 @@ export type TidyTarget = { ids: readonly string[] } | { frame: string } | 'canva
 
 /** Where a node other than a frame is drawn, as the canvas draws it (renderer/canvas/hooks/useScene.ts); a saved view is not. */
 const drawn = (node: NodeRecord): Rect | null => {
-  if (readFrame(node) || node.type === VIEW) return null
+  if (readFrame(node) || !onCanvas(node.type)) return null
   const p = readImage(node)
   return p ? nodeRect(node, p) : cardRect(node)
 }

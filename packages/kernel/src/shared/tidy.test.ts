@@ -114,9 +114,9 @@ describe('tidyMoves', () => {
     expect(groups(applied(doc, moves!), ['f'])).toEqual([['a', 'b', 'c']])
   })
 
-  it('leaves a saved view where it is when tidying the canvas, as it is not on it', () => {
+  it.each([VIEW, 'story'])('leaves the project’s %s in place when tidying the canvas', (type) => {
     const cards = docOf({ a: [0, 0], b: [900, 900] })
-    const saved = { id: 'v', type: VIEW, position: { x: 5000, y: 5000 }, params: { name: '视图 1', w: 1000, h: 800, order: 1 } }
+    const saved = { id: 'v', type, position: { x: 5000, y: 5000 }, params: { name: '视图 1', w: 1000, h: 800, order: 1 } }
     const doc = { ...cards, nodes: { ...cards.nodes, v: saved } }
     expect(tidyMoves(doc, 'canvas')?.map((m) => m.id)).toEqual(['b'])
   })

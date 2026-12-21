@@ -2,6 +2,7 @@
 import { CommandError, defineCommand, equal, removeAt, type Transaction } from '@picreation/core'
 import { z } from 'zod'
 import { readFrame } from './shared/frame'
+import { STORY, storySchema } from './shared/story'
 import { PROMPT, readImage, storedTextMode } from './shared/image'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 
@@ -320,8 +321,25 @@ const arrange = defineCommand({
   },
 })
 
+const saveStory = defineCommand({
+  id: 'story.save',
+  title: '编辑剧本与分镜',
+  effect: 'edit',
+  args: storySchema,
+  run(tx, draft) {
+    const node = tx.document.nodes[STORY]
+    if (!node) {
+      tx.add('nodes', { id: STORY, type: STORY, position: { x: 0, y: 0 }, params: draft })
+    } else {
+      if (node.type !== STORY) throw new CommandError('剧本保存失败，项目中有同名记录')
+      tx.put('nodes', { ...node, params: draft })
+    }
+  },
+})
+
 /** The app's commands, each step field's type read through `fieldType` to name step changes in the undo history. */
 export const appCommands = (fieldType: StepFieldType) => [
+  saveStory,
   setRecipe,
   setRecipes,
   setSteps(fieldType),

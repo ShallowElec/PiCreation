@@ -1,0 +1,976 @@
+/**
+ * Storyboard workspace: three layouts (list default, balanced grid, horizontal strip with collapsible duration ruler),
+ * merged view settings popover, direct prose editing without layout reflow, optional right-hand detail panel and real
+ * canvas-linked thumbnails. Never requires shot numbers or optional fields.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import { useCallback, useId, useState } from 'react'
+import { Flyout } from '../chrome/Flyout'
+import { Item } from '../chrome/ViewMenu'
+import * as icon from '../icons'
+import { Card, Chip, Status } from '../ui/labels'
+import type { StoryDraft, StoryShot } from './draft'
+import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
+
+export type BoardLayout = 'read' | 'grid' | 'strip'
+export type BoardFilter = 'all' | 'missing' | 'linked'
+
+const LAYOUT_LABEL: Record<BoardLayout, string> = { read: '列表', grid: '网格', strip: '横排' }
+const SHOT_SIZES = ['', '大远景', '远景', '全景', '中景', '中近景', '近景', '特写', '大特写'] as const
+const CAM_MOVES = ['', '固定', '缓慢推镜', '拉镜', '缓慢摇镜', '跟拍', '手持'] as const
+
+const parseSeconds = (value: string): number | null => {
+  const num = parseFloat(value.replace(/[^\d.]/g, ''))
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
+const formatDuration = (value: string): string => {
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  return /^\d+(?:\.\d+)?$/.test(trimmed) ? `${trimmed}s` : trimmed
+}
+
+const nudgeDuration = (current: string, delta: number): string => {
+  const base = parseSeconds(current) ?? 3
+  const next = Math.max(0.5, Number((base + delta).toFixed(1)))
+  return `${next}s`
+}
+
+export function BoardWorkspace({
+  doc,
+  plan,
+  choices,
+  validChoiceIds,
+  mayEdit,
+  applying,
+  leaving,
+  layout,
+  hideStills,
+  hideNotes,
+  filter,
+  detailShotId,
+  rulerOpen,
+  importOpen,
+  importedText,
+  linked,
+  onChangeLayout,
+  onToggleHideStills,
+  onToggleHideNotes,
+  onChangeFilter,
+  onSelectDetail,
+  onToggleRuler,
+  onToggleImport,
+  onChangeImported,
+  onImportTable,
+  onAddShot,
+  onUpdateShot,
+  onMoveShot,
+  onRemoveShot,
+  onApply,
+  onLocateCanvas,
+  onLocateAllCanvas,
+  onLocateScript,
+  onBackToScript,
+}: {
+  doc: ProjectDocument
+  plan: StoryDraft
+  choices: readonly { id: string; name: string }[]
+  validChoiceIds: ReadonlySet<string>
+  mayEdit: boolean
+  applying: boolean
+  leaving: boolean
+  layout: BoardLayout
+  hideStills: boolean
+  hideNotes: boolean
+  filter: BoardFilter
+  detailShotId: string | null
+  rulerOpen: boolean
+  importOpen: boolean
+  importedText: string
+  linked(shotId: string): string | undefined
+  onChangeLayout(layout: BoardLayout): void
+  onToggleHideStills(): void
+  onToggleHideNotes(): void
+  onChangeFilter(filter: BoardFilter): void
+  onSelectDetail(shotId: string | null): void
+  onToggleRuler(): void
+  onToggleImport(): void
+  onChangeImported(value: string): void
+  onImportTable(): void
+  onAddShot(afterIndex?: number): void
+  onUpdateShot(id: string, patch: Partial<StoryShot>): void
+  onMoveShot(index: number, direction: -1 | 1): void
+  onRemoveShot(shot: StoryShot, index: number): void
+  onApply(): void
+  onLocateCanvas(nodeId: string): void
+  onLocateAllCanvas(): void
+  onLocateScript(shotId: string): void
+  onBackToScript(): void
+}) {
+  const importId = useId()
+  const [viewMenuOpen, setViewMenuOpen] = useState(false)
+  const [menuShotId, setMenuShotId] = useState<string | null>(null)
+  const closeViewMenu = useCallback(() => setViewMenuOpen(false), [])
+  const closeShotMenu = useCallback(() => setMenuShotId(null), [])
+
+  const editable = mayEdit && !applying && !leaving
+  const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
+  const unlinkedCount = plan.shots.length - linkedCount
+  const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds).needsAttention).length
+  const knownSeconds = plan.shots.reduce((sum, shot) => sum + (parseSeconds(shot.duration) ?? 0), 0)
+  const unknownSeconds = plan.shots.filter((shot) => parseSeconds(shot.duration) === null).length
+
+  const filtered = plan.shots.filter((shot) => {
+    if (filter === 'missing') return shotRefStatus(shot, validChoiceIds).needsAttention
+    if (filter === 'linked') return Boolean(linked(shot.id))
+    return true
+  })
+
+  const detailIndex = detailShotId ? plan.shots.findIndex((shot) => shot.id === detailShotId) : -1
+  const detailShot = detailIndex >= 0 ? (plan.shots[detailIndex] ?? null) : null
+  const viewDirty = hideStills || hideNotes || filter !== 'all'
+  const gridCells = filtered.length + (mayEdit ? 1 : 0)
+  const gridBalance = gridCells <= 6 ? 'cells-few' : gridCells <= 8 ? 'cells-mid' : ''
+
+  const renderThumb = (shot: StoryShot, index: number) => {
+    const linkedId = linked(shot.id)
+    const media = resolveShotMedia(doc, shot, linkedId)
+    const refStatus = shotRefStatus(shot, validChoiceIds)
+    const num = shotDisplayNumber(shot, index)
+    return (
+      <div className="board-still-col">
+        <button
+          type="button"
+          className={`still-box${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}
+          aria-label={linkedId ? `定位镜头 ${num} 到画布` : `查看镜头 ${num} 详情`}
+          onClick={() => (linkedId ? onLocateCanvas(linkedId) : onSelectDetail(shot.id))}
+        >
+          {media.url ? (
+            <ShotThumbImage key={media.url} src={media.url} alt={`镜头 ${num}`} fallback="暂无画面" />
+          ) : media.kind === 'linked-pending' ? (
+            <span className="story-thumb-empty">画布待生成</span>
+          ) : refStatus.needsAttention ? (
+            <span className="story-thumb-empty warn">
+              <icon.Alert />
+              <span>{refStatus.label}</span>
+            </span>
+          ) : (
+            <span className="story-thumb-empty">暂无画面</span>
+          )}
+          {media.kind === 'ref' && <span className="still-top-tag">参考图</span>}
+          {linkedId && <span className="still-corner-tag">已上画布</span>}
+        </button>
+      </div>
+    )
+  }
+
+  const renderShotNotes = (shot: StoryShot) => {
+    const linkedId = linked(shot.id)
+    const media = resolveShotMedia(doc, shot, linkedId)
+    const refStatus = shotRefStatus(shot, validChoiceIds)
+    // Show the missing/stale reference hint once per shot: in the empty thumbnail when visible, or as an independent
+    // button below the prose when stills are hidden or the thumbnail is occupied by an image/pending canvas card.
+    const thumbShowsGap = !hideStills && !media.url && media.kind !== 'linked-pending' && refStatus.needsAttention
+    const showInlineGap = refStatus.needsAttention && !thumbShowsGap
+    const noteChips = hideNotes
+      ? []
+      : [shot.size?.trim(), shot.camera?.trim(), shot.people.trim(), shot.scene.trim()].filter((v): v is string => Boolean(v))
+    const showSound = Boolean(shot.sound.trim()) && (!hideNotes || !shot.action.trim())
+    if (!showSound && noteChips.length === 0 && !showInlineGap && !linkedId) return null
+    return (
+      <div className="shot-meta">
+        {showSound && (
+          <div className="shot-sound-line">
+            <icon.Sound on />
+            <span>{shot.sound}</span>
+          </div>
+        )}
+        <div className="shot-chips">
+          {noteChips.map((text, idx) => (
+            <Chip key={`${text}-${idx}`}>{text}</Chip>
+          ))}
+          {showInlineGap && (
+            <button type="button" className="shot-gap-action" onClick={() => onSelectDetail(shot.id)}>
+              <icon.Alert />
+              <span>{refStatus.label}</span>
+            </button>
+          )}
+          {linkedId && (
+            <button type="button" className="shot-link-action" onClick={() => onLocateCanvas(linkedId)}>
+              <icon.Viewfinder />
+              <span>定位到画布</span>
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const renderShotMenu = (shot: StoryShot, index: number) => {
+    const isMenuOpen = menuShotId === shot.id
+    const linkedId = linked(shot.id)
+    const num = shotDisplayNumber(shot, index)
+    return (
+      <div className="shot-menu-wrap">
+        <button
+          type="button"
+          className="icon-button small"
+          aria-label={`镜头 ${num} 更多操作`}
+          aria-expanded={isMenuOpen}
+          onClick={(event) => {
+            event.stopPropagation()
+            setMenuShotId(isMenuOpen ? null : shot.id)
+          }}
+        >
+          <icon.More />
+        </button>
+        {isMenuOpen && (
+          <Flyout close={closeShotMenu}>
+            <Item
+              onClick={() => {
+                closeShotMenu()
+                onSelectDetail(shot.id)
+              }}
+            >
+              编辑详情
+            </Item>
+            {linkedId && (
+              <Item
+                onClick={() => {
+                  closeShotMenu()
+                  onLocateCanvas(linkedId)
+                }}
+              >
+                定位到画布
+              </Item>
+            )}
+            {(shot.source.trim() || shot.anchor) && (
+              <Item
+                onClick={() => {
+                  closeShotMenu()
+                  onLocateScript(shot.id)
+                }}
+              >
+                定位原文
+              </Item>
+            )}
+            {mayEdit && (
+              <>
+                <Item
+                  onClick={() => {
+                    closeShotMenu()
+                    onAddShot(index)
+                  }}
+                >
+                  在下方插入镜头
+                </Item>
+                <hr />
+                <Item
+                  onClick={() => {
+                    closeShotMenu()
+                    onRemoveShot(shot, index)
+                  }}
+                >
+                  删除镜头
+                </Item>
+              </>
+            )}
+          </Flyout>
+        )}
+      </div>
+    )
+  }
+
+  const renderReadRow = (shot: StoryShot, index: number) => {
+    const num = shotDisplayNumber(shot, index)
+    const selected = detailShot?.id === shot.id
+    return (
+      <article key={shot.id} className={`story-shot board-row${hideStills ? ' no-still' : ''}${selected ? ' selected' : ''}`}>
+        <div className="board-row-main">
+          <div className="board-num-col">
+            <span className="board-num mono">{num}</span>
+            {mayEdit && (
+              <div className="board-reorder">
+                <button type="button" aria-label="前移镜头" data-tip="上移" disabled={index === 0} onClick={() => onMoveShot(index, -1)}>
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  aria-label="后移镜头"
+                  data-tip="下移"
+                  disabled={index === plan.shots.length - 1}
+                  onClick={() => onMoveShot(index, 1)}
+                >
+                  ↓
+                </button>
+              </div>
+            )}
+          </div>
+          {!hideStills && renderThumb(shot, index)}
+          <div className="board-words">
+            <textarea
+              className="shot-text-input"
+              aria-label="画面"
+              rows={2}
+              readOnly={!editable}
+              value={shot.action}
+              placeholder="填写画面描述"
+              onChange={(event) => onUpdateShot(shot.id, { action: event.target.value })}
+            />
+            {renderShotNotes(shot)}
+          </div>
+          <div className="board-row-end">
+            {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
+            <button
+              type="button"
+              className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
+              aria-pressed={selected}
+              onClick={() => onSelectDetail(selected ? null : shot.id)}
+            >
+              详情
+            </button>
+            {renderShotMenu(shot, index)}
+          </div>
+        </div>
+      </article>
+    )
+  }
+
+  const renderGridCard = (shot: StoryShot, index: number) => {
+    const num = shotDisplayNumber(shot, index)
+    const selected = detailShot?.id === shot.id
+    return (
+      <article key={shot.id} className={`story-shot board-grid-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}`}>
+        <header>
+          <span className="board-num mono">{num}</span>
+          <div className="story-inline-row">
+            {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
+            <button
+              type="button"
+              className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
+              aria-pressed={selected}
+              onClick={() => onSelectDetail(selected ? null : shot.id)}
+            >
+              详情
+            </button>
+            {renderShotMenu(shot, index)}
+          </div>
+        </header>
+        {!hideStills && renderThumb(shot, index)}
+        <textarea
+          className="shot-text-input"
+          aria-label="画面"
+          rows={3}
+          readOnly={!editable}
+          value={shot.action}
+          placeholder="填写画面描述"
+          onChange={(event) => onUpdateShot(shot.id, { action: event.target.value })}
+        />
+        {renderShotNotes(shot)}
+      </article>
+    )
+  }
+
+  const renderStripCard = (shot: StoryShot, index: number) => {
+    const num = shotDisplayNumber(shot, index)
+    const selected = detailShot?.id === shot.id
+    const linkedId = linked(shot.id)
+    return (
+      <article key={shot.id} className={`story-shot board-strip-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}`}>
+        <header>
+          <span className="board-num mono">{num}</span>
+          <div className="story-inline-row">
+            {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
+            <button
+              type="button"
+              className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
+              aria-pressed={selected}
+              onClick={() => onSelectDetail(selected ? null : shot.id)}
+            >
+              详情
+            </button>
+          </div>
+        </header>
+        {!hideStills && renderThumb(shot, index)}
+        <textarea
+          className="shot-text-input"
+          aria-label="画面"
+          rows={3}
+          readOnly={!editable}
+          value={shot.action}
+          placeholder="填写画面描述"
+          onChange={(event) => onUpdateShot(shot.id, { action: event.target.value })}
+        />
+        {renderShotNotes(shot)}
+        <footer>
+          {mayEdit && (
+            <>
+              <button
+                type="button"
+                className="icon-button small"
+                aria-label="前移镜头"
+                data-tip="前移"
+                disabled={index === 0}
+                onClick={() => onMoveShot(index, -1)}
+              >
+                <icon.ArrowBack />
+              </button>
+              <button
+                type="button"
+                className="icon-button small"
+                aria-label="后移镜头"
+                data-tip="后移"
+                disabled={index === plan.shots.length - 1}
+                onClick={() => onMoveShot(index, 1)}
+              >
+                <icon.ArrowForward />
+              </button>
+            </>
+          )}
+          {linkedId && (
+            <button type="button" className="story-btn xs quiet strip-locate" onClick={() => onLocateCanvas(linkedId)}>
+              画布
+            </button>
+          )}
+          {renderShotMenu(shot, index)}
+        </footer>
+      </article>
+    )
+  }
+
+  const renderDetailPanel = () => {
+    if (!detailShot) return null
+    const num = shotDisplayNumber(detailShot, detailIndex)
+    const linkedId = linked(detailShot.id)
+    const linkedMedia = linkedId ? resolveShotMedia(doc, detailShot, linkedId) : null
+    const selectedRefs = new Set(detailShot.imageIds)
+    const refStatus = shotRefStatus(detailShot, validChoiceIds)
+    const sizeOptions =
+      detailShot.size && !SHOT_SIZES.includes(detailShot.size as (typeof SHOT_SIZES)[number])
+        ? [...SHOT_SIZES, detailShot.size]
+        : SHOT_SIZES
+    const moveOptions =
+      detailShot.camera && !CAM_MOVES.includes(detailShot.camera as (typeof CAM_MOVES)[number])
+        ? [...CAM_MOVES, detailShot.camera]
+        : CAM_MOVES
+
+    return (
+      <aside className="board-detail-panel" aria-label="镜头详情">
+        <header className="board-detail-head">
+          <h3>
+            <span className="mono story-num">{num}</span>
+            <span>镜头详情</span>
+          </h3>
+          <div className="story-inline-row">
+            {linkedId && (
+              <button type="button" className="story-btn xs quiet" onClick={() => onLocateCanvas(linkedId)}>
+                定位到画布
+              </button>
+            )}
+            <button type="button" className="icon-button small" aria-label="关闭详情" onClick={() => onSelectDetail(null)}>
+              <icon.Close size={14} />
+            </button>
+          </div>
+        </header>
+
+        <div className="board-detail-body">
+          <div className="detail-grid-2">
+            <label className="detail-field">
+              <span>镜号</span>
+              <input
+                aria-label="镜号"
+                placeholder="默认按顺序"
+                readOnly={!mayEdit}
+                value={detailShot.number}
+                onChange={(event) => onUpdateShot(detailShot.id, { number: event.target.value })}
+              />
+            </label>
+            <label className="detail-field">
+              <span>时长</span>
+              <input
+                aria-label="时长"
+                placeholder="选填"
+                readOnly={!mayEdit}
+                value={detailShot.duration}
+                onChange={(event) => onUpdateShot(detailShot.id, { duration: event.target.value })}
+              />
+            </label>
+            <label className="detail-field">
+              <span>景别</span>
+              <select
+                aria-label="景别"
+                disabled={!mayEdit}
+                value={detailShot.size ?? ''}
+                onChange={(event) => onUpdateShot(detailShot.id, { size: event.target.value })}
+              >
+                {sizeOptions.map((option) => (
+                  <option key={option || 'empty'} value={option}>
+                    {option || '无'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="detail-field">
+              <span>运镜</span>
+              <select
+                aria-label="运镜"
+                disabled={!mayEdit}
+                value={detailShot.camera ?? ''}
+                onChange={(event) => onUpdateShot(detailShot.id, { camera: event.target.value })}
+              >
+                {moveOptions.map((option) => (
+                  <option key={option || 'empty'} value={option}>
+                    {option || '无'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="detail-field">
+              <span>人物</span>
+              <input
+                aria-label="人物"
+                placeholder="选填"
+                readOnly={!mayEdit}
+                value={detailShot.people}
+                onChange={(event) => onUpdateShot(detailShot.id, { people: event.target.value })}
+              />
+            </label>
+            <label className="detail-field">
+              <span>场景</span>
+              <input
+                aria-label="场景"
+                placeholder="选填"
+                readOnly={!mayEdit}
+                value={detailShot.scene}
+                onChange={(event) => onUpdateShot(detailShot.id, { scene: event.target.value })}
+              />
+            </label>
+            <label className="detail-field full">
+              <span>声音</span>
+              <input
+                aria-label="声音"
+                placeholder="对白、旁白或环境音"
+                readOnly={!mayEdit}
+                value={detailShot.sound}
+                onChange={(event) => onUpdateShot(detailShot.id, { sound: event.target.value })}
+              />
+            </label>
+            <label className="detail-field full">
+              <span>参考说明</span>
+              <input
+                aria-label="参考说明"
+                placeholder="选填"
+                readOnly={!mayEdit}
+                value={detailShot.references}
+                onChange={(event) => onUpdateShot(detailShot.id, { references: event.target.value })}
+              />
+            </label>
+          </div>
+
+          <section className="detail-section" aria-label="参考图">
+            <div className="detail-sec-head">
+              <span>参考图</span>
+              {refStatus.staleIds.length > 0 ? (
+                <div className="story-inline-row">
+                  <Status tone="warn">参考图已失效</Status>
+                  {editable && (
+                    <button
+                      type="button"
+                      className="story-btn xs warn"
+                      onClick={() => onUpdateShot(detailShot.id, { imageIds: detailShot.imageIds.filter((id) => validChoiceIds.has(id)) })}
+                    >
+                      移除失效参考图
+                    </button>
+                  )}
+                </div>
+              ) : refStatus.needsAttention ? (
+                <Status tone="warn">缺参考图</Status>
+              ) : refStatus.validCount > 0 ? (
+                <Chip>已关联 {refStatus.validCount} 张</Chip>
+              ) : (
+                <span className="detail-muted">无参考图</span>
+              )}
+            </div>
+            {editable && choices.length > 0 && (
+              <select
+                aria-label="选择参考图"
+                value=""
+                onChange={(event) => {
+                  const id = event.target.value
+                  if (id && !selectedRefs.has(id)) onUpdateShot(detailShot.id, { imageIds: [...detailShot.imageIds, id] })
+                }}
+              >
+                <option value="">选择参考图</option>
+                {choices
+                  .filter((choice) => !selectedRefs.has(choice.id))
+                  .map((choice) => (
+                    <option key={choice.id} value={choice.id}>
+                      {choice.name}
+                    </option>
+                  ))}
+              </select>
+            )}
+            {detailShot.imageIds.length > 0 && (
+              <div className="detail-ref-list">
+                {detailShot.imageIds.map((id) => {
+                  const choice = choices.find((item) => item.id === id)
+                  return (
+                    <span key={id} className="detail-ref-chip">
+                      <span>{choice?.name ?? '图片已移除'}</span>
+                      {mayEdit && (
+                        <button
+                          type="button"
+                          aria-label={`移除参考图 ${choice?.name ?? id}`}
+                          onClick={() => onUpdateShot(detailShot.id, { imageIds: detailShot.imageIds.filter((item) => item !== id) })}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+
+          {linkedId && linkedMedia && (
+            <section className="detail-section" aria-label="画布关联">
+              <div className="detail-sec-head">
+                <span>画布图卡</span>
+                <button type="button" className="story-btn xs quiet" onClick={() => onLocateCanvas(linkedId)}>
+                  定位到画布
+                </button>
+              </div>
+              <div className="detail-linked-card">
+                {linkedMedia.url ? (
+                  <ShotThumbImage key={linkedMedia.url} src={linkedMedia.url} alt={linkedMedia.name ?? `镜头 ${num}`} fallback="暂无画面" />
+                ) : (
+                  <span className="story-thumb-empty">画布待生成</span>
+                )}
+              </div>
+            </section>
+          )}
+
+          {detailShot.source.trim() && (
+            <section className="detail-section" aria-label="原文来源">
+              <div className="detail-sec-head">
+                <span>原文来源</span>
+                <button type="button" className="story-btn xs quiet" onClick={() => onLocateScript(detailShot.id)}>
+                  定位原文
+                </button>
+              </div>
+              <p className="detail-source-text">{detailShot.source}</p>
+            </section>
+          )}
+
+          {mayEdit && (
+            <div className="detail-danger-foot">
+              <button type="button" className="story-btn sm danger" onClick={() => onRemoveShot(detailShot, detailIndex)}>
+                <icon.Trash />
+                <span>删除镜头</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </aside>
+    )
+  }
+
+  return (
+    <main className="story-main board-page" aria-label="分镜">
+      <div className="board-main">
+        <section className="board-shell">
+          <header className="board-top">
+            <div className="board-heading">
+              <h1>{plan.title.trim() ? `${plan.title.trim()} · 分镜` : '分镜'}</h1>
+              <div className="board-summary">
+                <Chip>{plan.shots.length} 镜</Chip>
+                {knownSeconds > 0 && (
+                  <Chip>
+                    {knownSeconds.toFixed(knownSeconds % 1 ? 1 : 0)}s{unknownSeconds > 0 ? '+' : ''}
+                  </Chip>
+                )}
+                {missingCount > 0 && (
+                  <button
+                    type="button"
+                    className="board-warn-link"
+                    onClick={() => onChangeFilter(filter === 'missing' ? 'all' : 'missing')}
+                  >
+                    <icon.Alert />
+                    <span>缺参考 {missingCount}</span>
+                  </button>
+                )}
+                {filter !== 'all' && (
+                  <button type="button" className="story-btn xs quiet" onClick={() => onChangeFilter('all')}>
+                    {filter === 'missing' ? '筛选：缺参考' : '筛选：已上画布'} ×
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="board-actions">
+              <div className="board-view-wrap">
+                <button
+                  type="button"
+                  className={viewDirty ? 'story-btn sm warn' : 'story-btn sm'}
+                  aria-expanded={viewMenuOpen}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setViewMenuOpen((open) => !open)
+                  }}
+                >
+                  {layout === 'grid' ? <icon.Grid /> : layout === 'strip' ? <icon.Compare /> : <icon.Queue />}
+                  <span>{LAYOUT_LABEL[layout]}</span>
+                  <icon.ChevronDown />
+                </button>
+                {viewMenuOpen && (
+                  <Flyout close={closeViewMenu}>
+                    <div className="board-view-pop">
+                      <div className="vp-section">
+                        <span className="vp-label">排布</span>
+                        <div className="vp-seg" role="group" aria-label="分镜排布">
+                          {(
+                            [
+                              ['read', '列表'],
+                              ['grid', '网格'],
+                              ['strip', '横排'],
+                            ] as const
+                          ).map(([value, label]) => (
+                            <button
+                              key={value}
+                              type="button"
+                              className={layout === value ? 'active' : ''}
+                              aria-pressed={layout === value}
+                              onClick={() => {
+                                onChangeLayout(value)
+                                closeViewMenu()
+                              }}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="vp-section">
+                        <span className="vp-label">显示内容</span>
+                        <label className="vp-check">
+                          <span>隐藏画面</span>
+                          <input type="checkbox" aria-label="隐藏画面" checked={hideStills} onChange={onToggleHideStills} />
+                        </label>
+                        <label className="vp-check">
+                          <span>隐藏标注</span>
+                          <input type="checkbox" aria-label="隐藏标注" checked={hideNotes} onChange={onToggleHideNotes} />
+                        </label>
+                      </div>
+
+                      <div className="vp-section">
+                        <span className="vp-label">筛选镜头</span>
+                        <div className="vp-filters">
+                          {(
+                            [
+                              ['all', '全部'],
+                              ['missing', '缺参考'],
+                              ['linked', '已上画布'],
+                            ] as const
+                          ).map(([value, label]) => (
+                            <button
+                              key={value}
+                              type="button"
+                              className={filter === value ? 'story-btn xs primary' : 'story-btn xs'}
+                              aria-pressed={filter === value}
+                              onClick={() => {
+                                onChangeFilter(value)
+                                closeViewMenu()
+                              }}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </Flyout>
+                )}
+              </div>
+
+              {mayEdit && (
+                <button
+                  type="button"
+                  className={importOpen ? 'story-btn sm active' : 'story-btn sm'}
+                  aria-expanded={importOpen}
+                  onClick={onToggleImport}
+                >
+                  <icon.Import />
+                  <span>导入分镜</span>
+                </button>
+              )}
+
+              {mayEdit && (
+                <button type="button" className="story-btn sm" onClick={() => onAddShot()}>
+                  <icon.Plus />
+                  <span>添加镜头</span>
+                </button>
+              )}
+
+              {plan.shots.length > 0 && unlinkedCount === 0 ? (
+                <button type="button" className="story-btn sm primary" disabled={leaving} onClick={onLocateAllCanvas}>
+                  定位到画布
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="story-btn sm primary"
+                  disabled={!mayEdit || applying || leaving || plan.shots.length === 0}
+                  onClick={onApply}
+                >
+                  {applying ? '添加中…' : linkedCount > 0 ? `添加其余 ${unlinkedCount} 镜` : '添加到画布'}
+                </button>
+              )}
+            </div>
+          </header>
+
+          {importOpen && mayEdit && (
+            <section className="story-import-panel" aria-label="粘贴分镜表">
+              <div className="story-import-head">
+                <label htmlFor={importId}>粘贴分镜表</label>
+                <span className="story-import-help">支持 Markdown 表格或从表格软件复制的内容</span>
+              </div>
+              <textarea
+                id={importId}
+                aria-label="粘贴分镜表"
+                value={importedText}
+                placeholder="支持 Markdown 表格或从表格软件复制的内容"
+                onChange={(event) => onChangeImported(event.target.value)}
+              />
+              <div className="story-import-actions">
+                <button type="button" className="story-btn sm" onClick={onToggleImport}>
+                  取消
+                </button>
+                <button type="button" className="story-btn sm primary" disabled={!importedText.trim()} onClick={onImportTable}>
+                  确认导入
+                </button>
+              </div>
+            </section>
+          )}
+
+          {plan.shots.length === 0 ? (
+            <Card className="ui-empty">
+              <h3>还没有镜头</h3>
+              <p>手动添加镜头，或在剧本页选中文字添加</p>
+              <div className="ui-empty-ways">
+                {mayEdit && (
+                  <button type="button" className="pill primary" onClick={() => onAddShot()}>
+                    添加镜头
+                  </button>
+                )}
+                <button type="button" className="pill" onClick={onBackToScript}>
+                  回到剧本
+                </button>
+              </div>
+            </Card>
+          ) : filtered.length === 0 ? (
+            <Card className="ui-empty">
+              <h3>没有符合筛选条件的镜头</h3>
+              <div className="ui-empty-ways">
+                <button type="button" className="pill" onClick={() => onChangeFilter('all')}>
+                  显示全部镜头
+                </button>
+              </div>
+            </Card>
+          ) : layout === 'read' ? (
+            <div className={`board-reading${hideStills ? ' narrow' : ''}`} aria-label="分镜列表">
+              {filtered.map((shot) => renderReadRow(shot, plan.shots.indexOf(shot)))}
+              {mayEdit && (
+                <button type="button" className="story-btn sm quiet board-read-add" onClick={() => onAddShot()}>
+                  <icon.Plus />
+                  <span>添加镜头</span>
+                </button>
+              )}
+            </div>
+          ) : layout === 'grid' ? (
+            <div className={`board-grid-view ${gridBalance}`} aria-label="分镜列表">
+              {filtered.map((shot) => renderGridCard(shot, plan.shots.indexOf(shot)))}
+              {mayEdit && (
+                <button type="button" className="board-grid-add" onClick={() => onAddShot()}>
+                  <icon.Plus />
+                  <span>添加镜头</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="board-strip-view" aria-label="分镜列表">
+                {filtered.map((shot) => renderStripCard(shot, plan.shots.indexOf(shot)))}
+                {mayEdit && (
+                  <button type="button" className="board-grid-add strip-add" onClick={() => onAddShot()}>
+                    <icon.Plus />
+                    <span>添加镜头</span>
+                  </button>
+                )}
+              </div>
+
+              <section className="duration-ruler-dock" aria-label="镜头时长">
+                <div className="ruler-dock-head">
+                  <div className="story-inline-row">
+                    <icon.Clock />
+                    <strong>镜头时长</strong>
+                    <span className="mono">
+                      {knownSeconds > 0 ? `${knownSeconds.toFixed(knownSeconds % 1 ? 1 : 0)}s${unknownSeconds > 0 ? '+' : ''}` : '时长待定'}
+                    </span>
+                  </div>
+                  <button type="button" className="story-btn xs quiet" aria-expanded={rulerOpen} onClick={onToggleRuler}>
+                    {rulerOpen ? '收起' : '展开'}
+                  </button>
+                </div>
+                {rulerOpen && (
+                  <div className="ruler-dock-body">
+                    <div className="ruler-bar-track">
+                      {plan.shots.map((shot, index) => {
+                        const sec = parseSeconds(shot.duration) ?? 3
+                        return (
+                          <div
+                            key={shot.id}
+                            className={`ruler-seg${shotRefStatus(shot, validChoiceIds).needsAttention ? ' missing' : ''}`}
+                            style={{ flex: sec }}
+                          >
+                            <div className="ruler-seg-top">
+                              <span className="mono story-num">{shotDisplayNumber(shot, index)}</span>
+                              <span className="mono">{shot.duration.trim() ? formatDuration(shot.duration) : '~3s'}</span>
+                            </div>
+                            {mayEdit && (
+                              <div className="ruler-seg-ctrl">
+                                <button
+                                  type="button"
+                                  className="story-btn xs"
+                                  aria-label={`减少镜头 ${shotDisplayNumber(shot, index)} 时长`}
+                                  onClick={() => onUpdateShot(shot.id, { duration: nudgeDuration(shot.duration, -0.5) })}
+                                >
+                                  −0.5
+                                </button>
+                                <button
+                                  type="button"
+                                  className="story-btn xs"
+                                  aria-label={`增加镜头 ${shotDisplayNumber(shot, index)} 时长`}
+                                  onClick={() => onUpdateShot(shot.id, { duration: nudgeDuration(shot.duration, 0.5) })}
+                                >
+                                  +0.5
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </section>
+      </div>
+
+      {renderDetailPanel()}
+    </main>
+  )
+}

@@ -54,6 +54,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
           dir: scopes.includes('edit') ? s.project.dir : '',
           ...(ctx.principal?.projectOwner === undefined ? {} : { owner: ctx.principal.projectOwner }),
         },
+        documentId: s.documentId,
         document: s.bus.document,
         rev: s.bus.rev,
         history: s.history(actorOf(ctx.principal), account),
@@ -117,7 +118,15 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       }
       // A recipe set to a model the person brought in a file of theirs carries that file, as the card made of it does.
       const kept = withKeptSources(request, s.bus.document, (model) => parts.keptSource(model, account))
-      if (!(kept instanceof Promise)) return s.execute(kept, ctx.principal)
+      if (!(kept instanceof Promise)) {
+        const outcome = s.execute(kept, ctx.principal)
+        if (outcome.ok && request.command === 'story.save') {
+          // A writer may immediately close the project when this returns.
+          await s.project.saved()
+          if (s.saved.state === 'failed') return { ok: false, code: 'failed', message: '剧本保存失败，请重试', rev: outcome.rev }
+        }
+        return outcome
+      }
       const sent = await kept
       const now = current()
       if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while its file was taken', rev: now.bus.rev }

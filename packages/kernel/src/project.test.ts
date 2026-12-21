@@ -17,6 +17,41 @@ afterEach(async () => {
 /** Bytes the project takes for a PNG: the signature, then something that tells pictures apart. */
 const png = (shade: number) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, shade)
 const node = { id: 'n', type: 'image', position: { x: 1, y: 2 }, params: { name: '灯塔' } }
+const story = {
+  id: 'story',
+  type: 'story',
+  position: { x: -10000, y: -10000 },
+  params: {
+    title: '潮汐来信',
+    script: '林遥按下播放键。',
+    shots: [
+      {
+        id: 'shot-2',
+        number: '2',
+        action: '渡轮亮灯',
+        people: '林遥',
+        scene: '防波堤',
+        sound: '船笛',
+        duration: '',
+        references: '',
+        source: '远处，渡轮的灯亮了。',
+        imageIds: ['picture'],
+      },
+      {
+        id: 'shot-1',
+        number: '1',
+        action: '按下播放键',
+        people: '林遥',
+        scene: '防波堤',
+        sound: '咔哒',
+        duration: '',
+        references: '',
+        source: '林遥按下播放键。',
+        imageIds: [],
+      },
+    ],
+  },
+}
 
 describe('Project', () => {
   it('creates a project in an empty folder and reopens what was saved', async () => {
@@ -25,6 +60,20 @@ describe('Project', () => {
     const reopened = await Project.open(dir, 'ignored', '0.1.0')
     expect(reopened.name).toBe('海边')
     expect(reopened.document.nodes['n']).toEqual(node)
+  })
+
+  it('reopens a hidden story node with its shot order and picture links', async () => {
+    const picture = { ...node, id: 'picture' }
+    await (await Project.open(dir, '海边', '0.1.0')).save({ nodes: { story, picture }, edges: {} })
+
+    const reopened = await Project.open(dir, 'ignored', '0.1.0')
+    expect(reopened.document.nodes['story']).toEqual(story)
+    expect(
+      (reopened.document.nodes['story']?.params['shots'] as { id: string; imageIds: string[] }[]).map((shot) => [shot.id, shot.imageIds]),
+    ).toEqual([
+      ['shot-2', ['picture']],
+      ['shot-1', []],
+    ])
   })
 
   it('reopens each node with the stacking order it was saved with, and one saved without an order without one', async () => {

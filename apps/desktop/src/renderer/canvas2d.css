@@ -1666,7 +1666,7 @@ body,
  * pointer, so the canvas under it still takes the wheel and the drags the hint is about.
  */
 .cluster.nav-hint {
-  top: 12px;
+  top: 58px;
   left: 50%;
   z-index: 9;
   height: 36px;
@@ -1688,7 +1688,7 @@ body,
 /* Picking what feeds a port: what to do, along the top of the canvas, with the way out. */
 .pick-banner {
   position: absolute;
-  top: 16px;
+  top: 58px;
   left: 50%;
   z-index: 3;
   display: flex;
@@ -1969,6 +1969,49 @@ body,
   top: 12px;
   height: 38px;
   padding-right: 6px;
+}
+
+.workspace-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.workspace-tabs.cluster {
+  top: 12px;
+  left: 50%;
+  height: 38px;
+  padding: 3px;
+  transform: translateX(-50%);
+}
+
+.workspace-tab {
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  color: var(--sr-t3);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background var(--sr-quick),
+    color var(--sr-quick);
+}
+
+.workspace-tab:hover:not(:disabled) {
+  color: var(--sr-t1);
+  background: oklch(0.975 0.014 85 / 0.06);
+}
+
+.workspace-tab.active {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+  font-weight: 600;
+}
+
+.workspace-tab:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .project-name {

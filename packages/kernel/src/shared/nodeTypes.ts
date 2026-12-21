@@ -3,6 +3,11 @@
  * slash (`someone.thing/box`), so a node whose plugin is missing still says which plugin it needs.
  */
 import type { Contribution } from './api'
+import { VIEW } from './savedView'
+import { STORY } from './story'
+
+/** Project records that do not occupy space must not be selected or moved with the cards. */
+export const onCanvas = (type: string): boolean => type !== VIEW && type !== STORY
 
 /** The app's id in the contributions index. */
 export const APP = 'picreation.app'

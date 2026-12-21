@@ -12,7 +12,7 @@ import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
-import { VIEW } from './savedView'
+import { onCanvas } from './nodeTypes'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
 import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type TextParams } from './text'
 
@@ -336,6 +336,8 @@ export type Result = z.infer<typeof resultSchema>
 
 export const imageParamsSchema = z.object({
   name: z.string(),
+  /** The source shot keeps its identity when its number or place in the draft changes. */
+  shotId: z.string().min(1).optional(),
   /** `null` for an imported picture, which is never run. */
   recipe: recipeSchema.nullable(),
   results: z.array(resultSchema),
@@ -419,7 +421,7 @@ export function cardRects(doc: ProjectDocument): { x: number; y: number; w: numb
   return Object.values(doc.nodes).flatMap((n) => {
     const p = readImage(n)
     if (p) return [nodeRect(n, p)]
-    return readFrame(n) || n.type === VIEW ? [] : [cardRoom(n)]
+    return readFrame(n) || !onCanvas(n.type) ? [] : [cardRoom(n)]
   })
 }
 

@@ -1,17 +1,10 @@
-export interface Shot {
-  number: string
-  action: string
-  people: string
-  scene: string
-  sound: string
-  duration: string
-  references: string
-  source: string
-}
+import type { StoryShot } from '@picreation/kernel/shared/story'
 
-export const hasContent = (shot: Shot): boolean => Boolean(shot.action.trim() || shot.source.trim() || shot.sound.trim())
+export type Shot = Omit<StoryShot, 'id' | 'imageIds' | 'anchor'>
 
-const emptyShot = (number: string): Shot => ({
+const hasContent = (shot: Shot): boolean => Boolean(shot.action.trim() || shot.source.trim() || shot.sound.trim())
+
+export const emptyShot = (number: string): Shot => ({
   number,
   action: '',
   people: '',
@@ -30,6 +23,10 @@ const labels: Record<string, keyof Omit<Shot, 'number'>> = {
   来源: 'source',
   action: 'action',
   画面: 'action',
+  size: 'size',
+  景别: 'size',
+  camera: 'camera',
+  运镜: 'camera',
   动作: 'action',
   people: 'people',
   人物: 'people',
@@ -102,7 +99,13 @@ function horizontalTable(rows: readonly TableRow[]): Shot[] | undefined {
 }
 
 function verticalTable(rows: readonly TableRow[]): Shot[] | undefined {
-  const start = rows.findIndex((row) => row.cells.some((cell) => numberLabels.has(keyOf(cell))))
+  const start = rows.findIndex(
+    ({ cells }) =>
+      cells.some((cell) => numberLabels.has(keyOf(cell))) ||
+      (cells.length > 1 &&
+        cells.every((cell) => labels[keyOf(cell)]) &&
+        cells.some((cell) => ['action', 'source', 'sound'].includes(labels[keyOf(cell)] ?? ''))),
+  )
   const header = rows[start]
   if (!header) return undefined
   const fields = header.cells.map((cell) => (numberLabels.has(keyOf(cell)) ? 'number' : labels[keyOf(cell)]))
@@ -114,7 +117,7 @@ function verticalTable(rows: readonly TableRow[]): Shot[] | undefined {
     fields.forEach((field, index) => {
       if (field) shot[field] = row.cells[index] ?? ''
     })
-    if (!shot.number) throw new Error(`第 ${row.line} 行缺少镜号`)
+    if (fields.includes('number') && !shot.number) throw new Error(`第 ${row.line} 行缺少镜号`)
     return shot
   })
 }

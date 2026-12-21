@@ -15,7 +15,7 @@ import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import * as icon from '../icons'
 import { openPlace } from '../places/places'
 import { useKeyOf } from '../registry'
-import { holds, useProjectSpent, useStore, type Store } from '../store'
+import { holds, useProjectSpent, useStore, type Store, type Workspace } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
@@ -24,6 +24,42 @@ import { ServerStatus } from './ServerStatus'
 import { Flyout } from './Flyout'
 import { Reveal } from './Reveal'
 import { Item, RenameField } from './ViewMenu'
+
+const WORKSPACE_TABS: readonly [Workspace, string][] = [
+  ['canvas', '画布'],
+  ['script', '剧本'],
+  ['board', '分镜'],
+]
+
+/** Top-level project view switcher shared by the canvas floating bar and the script/storyboard topbar. */
+export function WorkspaceTabs({
+  active,
+  onSelect,
+  floating = false,
+  disabled = false,
+}: {
+  active: Workspace
+  onSelect(next: Workspace): void
+  floating?: boolean
+  disabled?: boolean
+}) {
+  return (
+    <nav className={floating ? 'workspace-tabs cluster' : 'workspace-tabs'} aria-label="视图">
+      {WORKSPACE_TABS.map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          className={active === id ? 'workspace-tab active' : 'workspace-tab'}
+          aria-current={active === id ? 'page' : undefined}
+          disabled={disabled}
+          onClick={() => onSelect(id)}
+        >
+          {label}
+        </button>
+      ))}
+    </nav>
+  )
+}
 
 /**
  * The way out of a picture's focus view or its edit view, in words where the project's cluster stands (design §6.1):

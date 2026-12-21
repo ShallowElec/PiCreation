@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { agentRequest, readShots } from './plan'
 
 describe('readShots', () => {
+  it('imports an unnumbered shot table with optional camera notes', () => {
+    expect(readShots('画面\t景别\t运镜\n候船室空了\t全景\t缓推')).toMatchObject([
+      { number: '', action: '候船室空了', size: '全景', camera: '缓推' },
+    ])
+  })
+
   it('reads the horizontal table returned by the shot-list skill', () => {
     expect(
       readShots(String.raw`| Shot | 12 | 12A |

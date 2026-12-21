@@ -305,3 +305,49 @@ describe('canvas.arrange', () => {
     ])
   })
 })
+
+describe('story.save', () => {
+  const draft = { title: '潮汐', script: '早上。\n\n  晚上。  ', shots: [] }
+
+  it('keeps the exact script in the project and undoes edits independently of pictures', () => {
+    const bus = edited()
+    const original = bus.document
+    const save = (script: string) => bus.execute({ command: 'story.save', actor: 'user', args: { ...draft, script } })
+    expect(save(draft.script).ok).toBe(true)
+    expect(bus.document.nodes['story']?.params).toEqual(draft)
+    expect(save('下一场').ok).toBe(true)
+    bus.undo({ actor: 'user' })
+    expect(bus.document.nodes['story']?.params).toEqual(draft)
+    bus.undo({ actor: 'user' })
+    expect(bus.document).toEqual(original)
+  })
+
+  it('rejects a competing first draft without creating a second story', () => {
+    const bus = edited()
+    expect(bus.execute({ command: 'story.save', args: draft, actor: 'user', baseRev: 0 }).ok).toBe(true)
+    expect(bus.execute({ command: 'story.save', args: { ...draft, script: '另一个窗口' }, actor: 'user', baseRev: 0 })).toMatchObject({
+      ok: false,
+      code: 'stale',
+    })
+    expect(bus.document.nodes['story']?.params).toEqual(draft)
+  })
+
+  it('rejects ambiguous shot identities but allows blank descriptions and labels', () => {
+    const bus = edited()
+    const shot = {
+      id: 'wave',
+      number: '',
+      action: '',
+      scene: '',
+      people: '',
+      source: '',
+      sound: '潮声',
+      duration: '',
+      references: '',
+      imageIds: [],
+    }
+    const save = (shots: (typeof shot)[]) => bus.execute({ command: 'story.save', args: { ...draft, shots }, actor: 'user' })
+    expect(save([shot, shot])).toMatchObject({ ok: false, code: 'invalid_args' })
+    expect(save([shot, { ...shot, id: 'lamp', sound: '' }]).ok).toBe(true)
+  })
+})

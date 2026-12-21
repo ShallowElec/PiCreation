@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { launch, test } from './app'
+import { launch, openCurrentProject, test } from './app'
 
 test('a scene script becomes editable text shots, then unrun canvas cards that one undo removes together', async () => {
   const app = await launch()
@@ -9,21 +9,26 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
     const starters = window.getByRole('region', { name: '从这里开始' })
     await starters.getByRole('button', { name: '写剧本', exact: true }).click()
 
-    const editor = window.getByRole('dialog', { name: '剧本与分镜' })
+    const editor = window.getByRole('main', { name: '剧本' })
     await editor.getByLabel('场景名称').fill('潮声')
     await editor
       .getByLabel('剧本', { exact: true })
       .fill('人物：阿遥\n场景：海岛码头，黄昏\n阿遥提着录音机跑向灯塔。\n阿遥停下，听见远处的船笛。')
     await editor.getByRole('button', { name: '按行拆分', exact: true }).click()
 
-    const shots = editor.getByLabel('分镜列表').locator('.story-shot')
+    const board = window.getByRole('main', { name: '分镜' })
+    const shots = board.getByLabel('分镜列表').getByRole('article')
     await expect(shots).toHaveCount(2)
-    await expect(shots.first().getByLabel('人物')).toHaveValue('阿遥')
-    await expect(shots.first().getByLabel('场景')).toHaveValue('海岛码头，黄昏')
-    await expect(shots.getByText(/缺参考图/)).toHaveCount(2)
+    await expect(shots.getByText('缺参考图', { exact: true })).toHaveCount(2)
+    await shots.first().getByRole('button', { name: '详情', exact: true }).click()
+    const detail = board.getByRole('complementary', { name: '镜头详情' })
+    await expect(detail.getByLabel('人物')).toHaveValue('阿遥')
+    await expect(detail.getByLabel('场景')).toHaveValue('海岛码头，黄昏')
+    await detail.getByRole('button', { name: '关闭详情' }).click()
     await shots.first().getByLabel('画面').fill('阿遥沿海堤跑向灯塔。')
 
-    await editor.getByRole('button', { name: '添加到画布', exact: true }).click()
+    await board.getByRole('button', { name: '添加到画布', exact: true }).click()
+    await expect(board).toHaveCount(0)
     await expect(editor).toHaveCount(0)
     await expect(window.locator('.frame')).toHaveCount(1)
     const pictures = window.locator('.node.card2d:not(.text)')
@@ -39,6 +44,38 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
     await expect(window.locator('.frame')).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(0)
     await expect(starters).toBeVisible()
+    await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()
+    await expect(shots).toHaveCount(2)
+    await expect(shots.first().getByLabel('画面')).toHaveValue('阿遥沿海堤跑向灯塔。')
+    await expect(board.getByRole('button', { name: '添加到画布', exact: true })).toBeEnabled()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a selection stays in the project after reopening without placing anything on the canvas', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const views = page.getByRole('navigation', { name: '视图' })
+    const script = page.getByRole('main', { name: '剧本' })
+    const body = script.getByRole('textbox', { name: '剧本', exact: true })
+    const passage = '  只听见水声。\n\n有一封信从门下滑进来。'
+    await views.getByRole('button', { name: '剧本', exact: true }).click()
+    await body.fill(passage)
+    await body.press('Control+a')
+    await script.getByRole('button', { name: '添加到分镜', exact: true }).click()
+    await expect(body).toHaveValue(passage)
+    await views.getByRole('button', { name: '画布', exact: true }).click()
+    await expect(page.getByRole('region', { name: '从这里开始' })).toBeVisible()
+    await expect(page.locator('.node')).toHaveCount(0)
+    await page.reload()
+    await openCurrentProject(page)
+    await expect(page.locator('.node')).toHaveCount(0)
+    await views.getByRole('button', { name: '剧本', exact: true }).click()
+    await expect(body).toHaveValue(passage)
+    await views.getByRole('button', { name: '分镜', exact: true }).click()
+    await expect(page.getByRole('main', { name: '分镜' }).getByRole('textbox', { name: '画面' })).toHaveValue(passage)
   } finally {
     await app.close()
   }

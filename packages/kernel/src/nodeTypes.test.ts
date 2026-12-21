@@ -86,6 +86,11 @@ describe('NodeTypes', () => {
     expect(types().check([change], doc)).toBe(reason)
   })
 
+  it('refuses a second hidden script made by a generic node or paste command', () => {
+    const after = node('story', { title: '', script: '孤立的草稿', shots: [] })
+    expect(types().check([{ table: 'nodes', id: after.id, after }], { nodes: { n1: after }, edges: {} })).toContain('剧本')
+  })
+
   it('lets a node its type would refuse be moved, so a damaged one can still be moved out of the way', () => {
     const before = node('image', { ...picture, size: 0 })
     const after = { ...before, position: { x: 50, y: 0 } }

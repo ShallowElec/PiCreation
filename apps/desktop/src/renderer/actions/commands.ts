@@ -145,8 +145,14 @@ export function runPluginCommand(id: string): void {
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
  * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell.
  */
-export async function send(command: string, args: unknown, plugin?: string, baseRev?: number): Promise<Outcome | Declined> {
-  const request = { command, args, ...(baseRev === undefined ? {} : { baseRev }) }
+export async function send(
+  command: string,
+  args: unknown,
+  plugin?: string,
+  baseRev?: number,
+  documentId?: string,
+): Promise<Outcome | Declined> {
+  const request = { command, args, ...(baseRev === undefined ? {} : { baseRev }), ...(documentId === undefined ? {} : { documentId }) }
   const outcome = await noteSending(
     (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
       failed(error)

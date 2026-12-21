@@ -1,69 +1,404 @@
-import { expect, it, vi } from 'vitest'
 import type { Session } from '@picreation/kernel/shared/api'
+import { useState, type ReactNode } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { StoryEditor } from './StoryEditor'
+import type { Shot } from './plan'
+import type { StoryDraft, StoryShot } from './draft'
+import { findSourceRange, isSourceChanged, StoryEditor } from './StoryEditor'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', {
     HTMLIFrameElement: class {},
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
-    confirm: () => true,
   })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-function page() {
-  return new Store(
-    {
-      document: { nodes: {}, edges: {} },
-      rev: 0,
-      runs: [],
-      principal: { name: '小林', kind: 'person', scopes: ['view', 'edit'] },
-    } as unknown as Session,
-    { state: 'idle' },
-  )
+vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+
+let nextMockId = 1
+const makeShot = (fields: Partial<Shot> = {}): StoryShot => ({
+  id: `shot-${nextMockId++}`,
+  number: fields.number ?? '',
+  action: fields.action ?? '',
+  people: fields.people ?? '',
+  scene: fields.scene ?? '',
+  sound: fields.sound ?? '',
+  duration: fields.duration ?? '',
+  references: fields.references ?? '',
+  source: fields.source ?? '',
+  imageIds: [],
+})
+
+const draftHarness = vi.hoisted(() => ({
+  initial: { title: '', script: '', shots: [] as StoryShot[] },
+  status: 'saved' as 'saved' | 'saving' | 'error' | 'conflict',
+  error: '',
+  flush: vi.fn(async () => true),
+  reload: vi.fn(),
+  apply: vi.fn(async () => ['img-1']),
+  linked: vi.fn((_shotId: string): string | undefined => undefined),
+  latest: null as StoryDraft | null,
+}))
+
+vi.mock('./draft', () => ({
+  newShot: (fields?: Partial<Shot>) => makeShot(fields),
+  useStory: () => {
+    const [plan, setPlan] = useState<StoryDraft>(() => draftHarness.initial)
+    draftHarness.latest = plan
+    return {
+      plan,
+      change: (next: StoryDraft | ((prev: StoryDraft) => StoryDraft)) =>
+        setPlan((prev) => {
+          const updated = typeof next === 'function' ? next(prev) : next
+          draftHarness.latest = updated
+          return updated
+        }),
+      status: draftHarness.status,
+      error: draftHarness.error,
+      flush: () => draftHarness.flush(),
+      reload: () => draftHarness.reload(),
+      apply: () => draftHarness.apply(),
+      linked: (shotId: string) => draftHarness.linked(shotId),
+    }
+  },
+}))
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  nextMockId = 1
+  draftHarness.initial = { title: '', script: '', shots: [] }
+  draftHarness.status = 'saved'
+  draftHarness.error = ''
+  draftHarness.flush = vi.fn(async () => true)
+  draftHarness.reload = vi.fn()
+  draftHarness.apply = vi.fn(async () => ['img-1'])
+  draftHarness.linked = vi.fn(() => undefined)
+  draftHarness.latest = null
+})
+
+const asset = (ch: string) => `${ch.repeat(64)}.png`
+const pictureNode = (id: string, name: string, file: string) => ({
+  id,
+  type: 'image',
+  position: { x: 0, y: 0 },
+  params: { name, recipe: null, results: [{ asset: file, width: 512, height: 512 }], current: 0, size: 512 },
+})
+
+function storyStore(over: object = {}) {
+  const session = {
+    project: { name: '潮汐来信', dir: '/projects/tide' },
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    asks: [],
+    plugins: { plugins: [] },
+    contributions: { entries: [] },
+    backend: { models: [], backends: [], runsOn: {} },
+    preferences: { keys: {}, remoteMachines: false, budget: null },
+    llmSpent: [],
+    spent: [],
+    saved: { state: 'saved' },
+    principal: { id: 'owner', name: '小林', kind: 'person', scopes: ['view', 'edit', 'own'] },
+    ...over,
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ workspace: 'script' })
+  return store
 }
 
-it('starts with a private scene draft and the external Agent handoff', async () => {
-  const shown = mount(<StoryEditor store={page()} onApply={async () => undefined} onClose={() => undefined} />)
-  await shown.settle()
-  const html = shown.text()
+it('shows only the three views 画布/剧本/分镜 and extracts selected text into a shot without leaving the script', async () => {
+  const store = storyStore()
+  const shown = mount(<StoryEditor store={store} mode="script" />)
 
-  expect(html).toContain('剧本与分镜')
-  expect(html).toContain('按行拆分')
-  expect(html).toContain('复制指令')
-  expect(html).toContain('粘贴分镜表')
-  expect(html).toContain('外部 Agent')
-  expect(html).toContain('点击「复制指令」才会复制剧本')
+  const navButtons = shown.said()
+  expect(navButtons).toEqual(expect.arrayContaining(['画布', '剧本', '分镜']))
+  expect(navButtons).not.toContain('剪辑')
+  expect(shown.tagged('main')).toEqual([expect.objectContaining({ 'aria-label': '剧本' })])
+
+  await shown.type('剧本', '潮水退去。\n  阿遥听见远处的船笛。\n')
+  expect(shown.said()).not.toContain('添加到分镜')
+
+  // Select the second line verbatim (including leading indentation) and add it without leaving script view.
+  await shown.fire('mouseup', 'script-editor', {}, { value: '潮水退去。\n  阿遥听见远处的船笛。\n', selectionStart: 6, selectionEnd: 18 })
+  await shown.click('添加到分镜')
+
+  expect(store.state.workspace).toBe('script')
+  expect(draftHarness.latest?.shots).toEqual([
+    expect.objectContaining({
+      number: '',
+      action: '  阿遥听见远处的船笛。',
+      source: '  阿遥听见远处的船笛。',
+      anchor: { start: 6, end: 18 },
+    }),
+  ])
+  expect(shown.text()).toContain('分镜（1）')
 })
 
-it('closes a newly opened draft when Escape is pressed in the script field', async () => {
-  const close = vi.fn()
-  const shown = mount(<StoryEditor store={page()} onApply={async () => undefined} onClose={close} />)
+it('matches whole source excerpts when locating, alerts when edited past 12 chars or fully deleted, and never selects unrelated text', async () => {
+  const quote = '一二三四五六七八九十十一十二后半段原文'
+  const shot = { ...makeShot({ action: quote, source: quote }), id: 's1', anchor: { start: 0, end: quote.length } }
 
-  await shown.fire('keydown', '剧本与分镜', { key: 'Escape', stopPropagation: () => undefined })
+  // Shifted intact paragraph resolves to its exact new range.
+  const shifted = `前文新增。\n${quote}`
+  expect(findSourceRange(shifted, shot)).toEqual({ start: 6, end: 6 + quote.length })
+  expect(isSourceChanged(shifted, shot)).toBe(false)
 
-  expect(close).toHaveBeenCalledOnce()
+  // Editing after the first 12 characters or deleting the entire script marks the source changed.
+  const tailEdited = '一二三四五六七八九十十一十二已改成别的话'
+  expect(findSourceRange(tailEdited, shot)).toBeNull()
+  expect(isSourceChanged(tailEdited, shot)).toBe(true)
+  expect(findSourceRange('', shot)).toBeNull()
+  expect(isSourceChanged('', shot)).toBe(true)
+
+  // Clicking the shot in the script sidebar when edited or fully deleted alerts instead of selecting unrelated text.
+  draftHarness.initial = { title: '潮声', script: tailEdited, shots: [shot] }
+  const setSelectionRange = vi.fn()
+  const store = storyStore()
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.fire('mouseup', 'script-editor', {}, { setSelectionRange })
+  await shown.click('原文索引')
+  expect(shown.text()).toContain('剧本已改')
+  await shown.click('1 剧本已改')
+  expect(shown.text()).toContain('原文已修改或删除')
+  expect(setSelectionRange).not.toHaveBeenCalled()
+
+  // Deleting the entire script still shows 剧本已改 and warns without selecting anything.
+  await shown.type('剧本', '')
+  expect(shown.text()).toContain('剧本已改')
+  await shown.click('1 剧本已改')
+  expect(shown.text()).toContain('原文已修改或删除')
+  expect(setSelectionRange).not.toHaveBeenCalled()
 })
 
-it('explains how to continue when the clipboard is unavailable', async () => {
-  const shown = mount(<StoryEditor store={page()} onApply={async () => undefined} onClose={() => undefined} />)
-  await shown.type('剧本', '潮水退去。')
+it('preserves copy-prompt fallback, split-by-line for sound-only shots, and inline confirmation before replacing shots', async () => {
+  const store = storyStore()
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+
+  await shown.type('剧本', '镜号\t声音\n\t潮声')
   await shown.click('复制指令')
   expect(shown.text()).toContain('无法访问剪贴板，请手动复制剧本')
-  expect(shown.valueOf('剧本')).toBe('潮水退去。')
-})
+  expect(shown.valueOf('剧本')).toBe('镜号\t声音\n\t潮声')
 
-it('accepts a sound cue without requiring a picture description', async () => {
-  const apply = vi.fn().mockResolvedValue(undefined)
-  const shown = mount(<StoryEditor store={page()} onApply={apply} onClose={() => undefined} />)
+  // Sound-only shot table parses cleanly and switches to storyboard without forcing picture text.
   await shown.type('剧本', '镜号\t声音\n3\t潮声')
   await shown.click('按行拆分')
-  await shown.click('添加到画布')
-  expect(apply).toHaveBeenCalledWith(
-    expect.objectContaining({ shots: [expect.objectContaining({ number: '3', sound: '潮声', action: '' })] }),
+  expect(store.state.workspace).toBe('board')
+  expect(draftHarness.latest?.shots).toEqual([expect.objectContaining({ number: '3', sound: '潮声', action: '' })])
+
+  // Replacing existing shots via import asks for an inline confirmation before overwriting.
+  shown.show(<StoryEditor store={store} mode="board" />)
+  await shown.click('导入分镜')
+  await shown.type('粘贴分镜表', '镜号\t画面\n1\t灯塔远景')
+  await shown.click('确认导入')
+  expect(shown.text()).toContain('替换现有 1 个镜头')
+  expect(draftHarness.latest?.shots[0]?.sound).toBe('潮声')
+  await shown.click('确认替换')
+  expect(draftHarness.latest?.shots).toEqual([expect.objectContaining({ number: '1', action: '灯塔远景' })])
+})
+
+it('supports list/grid/strip layouts, direct prose edits without requiring shot numbers, optional details, reordering and delete confirmation', async () => {
+  const refAsset = asset('a')
+  draftHarness.initial = {
+    title: '潮声',
+    script: '',
+    shots: [
+      { ...makeShot({ action: '码头黄昏', people: '阿遥' }), id: 's1' },
+      { ...makeShot({ action: '灯塔近景', duration: '3s' }), id: 's2' },
+    ],
+  }
+  const store = storyStore({ document: { nodes: { 'ref-1': pictureNode('ref-1', '阿遥定妆', refAsset) }, edges: {} } })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+
+  expect(shown.tagged('main')).toEqual([expect.objectContaining({ 'aria-label': '分镜' })])
+  expect(shown.text()).toContain('缺参考图')
+
+  // Switch layouts via the merged view menu: 网格 then 横排 (with collapsible duration ruler).
+  await shown.click('列表')
+  await shown.click('网格')
+  expect(shown.said()).toContain('网格')
+  await shown.click('网格')
+  await shown.click('横排')
+  expect(shown.text()).toContain('镜头时长')
+  await shown.click('展开')
+  expect(shown.said()).toContain('收起')
+
+  // Reorder shots via 后移镜头 on first card.
+  await shown.click('后移镜头')
+  expect(draftHarness.latest?.shots.map((s) => s.id)).toEqual(['s2', 's1'])
+
+  // Open optional detail panel and delete with inline confirmation.
+  await shown.click('详情')
+  expect(shown.tagged('aside')).toEqual([expect.objectContaining({ 'aria-label': '镜头详情' })])
+  await shown.click('删除镜头')
+  expect(shown.text()).toContain('删除镜头 1？')
+  await shown.click('删除')
+  expect(draftHarness.latest?.shots.map((s) => s.id)).toEqual(['s1'])
+})
+
+it('shows real linked canvas thumbnails with error fallback and turns primary CTA into 定位到画布 once all shots are linked', async () => {
+  const linkedFile = asset('b')
+  draftHarness.initial = {
+    title: '潮声',
+    script: '',
+    shots: [
+      { ...makeShot({ action: '第一镜' }), id: 's1' },
+      { ...makeShot({ action: '第二镜' }), id: 's2' },
+    ],
+  }
+  draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : undefined))
+  const store = storyStore({ document: { nodes: { 'node-1': pictureNode('node-1', '镜头 1', linkedFile) }, edges: {} } })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+
+  expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${linkedFile}`])
+  expect(shown.said()).toContain('添加其余 1 镜')
+
+  // Broken linked thumbnail falls back cleanly instead of staying broken.
+  await shown.fire('error', 'story-thumb-img')
+  expect(shown.tagged('img')).toEqual([])
+  expect(shown.text()).toContain('暂无画面')
+
+  // When every shot is linked to a canvas card, primary action switches to locating them on canvas.
+  draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : 'node-2'))
+  shown.show(<StoryEditor store={store} mode="board" />)
+  expect(shown.said()).toContain('定位到画布')
+  await shown.click('定位到画布')
+  expect(draftHarness.flush).toHaveBeenCalledOnce()
+  expect(store.state.workspace).toBe('canvas')
+})
+
+it('blocks leaving when flush fails, offers retry, and requires confirmation before reload on conflict', async () => {
+  draftHarness.initial = { title: '潮声', script: '保留本地文字', shots: [] }
+  draftHarness.status = 'error'
+  draftHarness.error = '保存失败：磁盘已满'
+  draftHarness.flush = vi.fn(async () => false)
+
+  const store = storyStore()
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+
+  await shown.click('画布')
+  expect(draftHarness.flush).toHaveBeenCalledOnce()
+  expect(store.state.workspace).toBe('script')
+  expect(shown.text()).toContain('保存失败：磁盘已满')
+  await shown.click('重试')
+  expect(draftHarness.flush).toHaveBeenCalledTimes(2)
+
+  // Conflict keeps local script readable and asks before reload replaces it.
+  draftHarness.status = 'conflict'
+  draftHarness.error = '项目已被其他窗口更新'
+  shown.show(<StoryEditor store={store} mode="script" />)
+  expect(shown.valueOf('剧本')).toBe('保留本地文字')
+  await shown.click('加载项目版本')
+  expect(draftHarness.reload).not.toHaveBeenCalled()
+  expect(shown.text()).toContain('替换本地未保存改动')
+  await shown.click('确认加载')
+  expect(draftHarness.reload).toHaveBeenCalledOnce()
+})
+
+it('renders read-only in view-only mode without offering edit or add controls', async () => {
+  draftHarness.initial = { title: '潮声', script: '只读剧本', shots: [{ ...makeShot({ action: '只读镜头' }), id: 's1' }] }
+  const store = storyStore({ principal: { id: 'viewer', name: '访客', kind: 'person', scopes: ['view'] } })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+
+  expect(shown.text()).toContain('仅查看')
+  expect(shown.said()).not.toContain('添加镜头')
+  expect(shown.said()).not.toContain('导入分镜')
+  await shown.type('画面', '试图修改')
+  expect(draftHarness.latest?.shots[0]?.action).toBe('只读镜头')
+})
+
+it('shows only one missing-ref hint per shot, keeps an independent button when stills/notes are hidden, and clears invalid references', async () => {
+  const validAsset = asset('c')
+  draftHarness.initial = {
+    title: '潮声',
+    script: '',
+    shots: [
+      { ...makeShot({ action: '码头', people: '阿遥' }), id: 's1' },
+      { ...makeShot({ action: '灯塔' }), id: 's2', imageIds: ['deleted-node'] },
+    ],
+  }
+  const store = storyStore({ document: { nodes: { 'ref-ok': pictureNode('ref-ok', '阿遥', validAsset) }, edges: {} } })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+
+  // With empty thumbnails visible, each shot shows its hint once (in the thumbnail), never duplicated below prose.
+  expect(shown.text().match(/缺参考图/g)).toHaveLength(1)
+  expect(shown.text().match(/参考图已失效/g)).toHaveLength(1)
+
+  // Hiding stills and notes keeps an independent missing/stale reference button visible once per shot.
+  await shown.click('列表')
+  await shown.fire('click', '隐藏画面')
+  await shown.fire('click', '隐藏标注')
+  expect(shown.said()).toContain('缺参考图')
+  expect(shown.said()).toContain('参考图已失效')
+  expect(shown.text().match(/缺参考图/g)).toHaveLength(1)
+  expect(shown.text().match(/参考图已失效/g)).toHaveLength(1)
+
+  // Clicking the invalid-ref button opens detail where the user can clear the stale reference.
+  await shown.click('参考图已失效')
+  expect(shown.text()).toContain('图片已移除')
+  await shown.click('移除失效参考图')
+  expect(draftHarness.latest?.shots[1]?.imageIds).toEqual([])
+  expect(shown.text()).not.toContain('参考图已失效')
+})
+
+it('locks the workspace content with inert during apply/leaving and unlocks for retry on failure', async () => {
+  draftHarness.initial = {
+    title: '潮声',
+    script: '原文',
+    shots: [{ ...makeShot({ action: '第一镜' }), id: 's1' }],
+  }
+  let rejectApply!: (reason: Error) => void
+  draftHarness.apply = vi.fn(
+    () =>
+      new Promise<string[]>((_, reject) => {
+        rejectApply = reject
+      }),
   )
+  const store = storyStore()
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+
+  // Start applying: content area becomes inert and rejects edits while pending.
+  await shown.click('添加到画布')
+  const lockedDiv = shown.tagged('div').find((d) => d.class === 'story-content')
+  expect(lockedDiv?.['aria-busy']).toBe(true)
+  expect('inert' in (lockedDiv ?? {})).toBe(true)
+
+  await shown.type('画面', '提交期间的误改')
+  expect(draftHarness.latest?.shots[0]?.action).toBe('第一镜')
+
+  // Failure unlocks the content, preserves the draft, shows the error, and lets the user retry.
+  await shown.settle(() => rejectApply(new Error('添加到画布失败')))
+  expect(shown.text()).toContain('添加到画布失败')
+  const unlockedDiv = shown.tagged('div').find((d) => d.class === 'story-content')
+  expect(unlockedDiv?.['aria-busy']).toBeUndefined()
+  expect('inert' in (unlockedDiv ?? {})).toBe(false)
+
+  // Leaving while flush is pending also locks content until flush settles.
+  let finishFlush!: (ok: boolean) => void
+  draftHarness.flush = vi.fn(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finishFlush = resolve
+      }),
+  )
+  await shown.click('画布')
+  expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(true)
+  await shown.type('画面', '离开期间的误改')
+  expect(draftHarness.latest?.shots[0]?.action).toBe('第一镜')
+  await shown.settle(() => finishFlush(false))
+  expect('inert' in (shown.tagged('div').find((d) => d.class === 'story-content') ?? {})).toBe(false)
+
+  draftHarness.apply = vi.fn(async () => ['node-1'])
+  await shown.click('添加到画布')
+  expect(draftHarness.apply).toHaveBeenCalledOnce()
+  expect(store.state.workspace).toBe('canvas')
 })

@@ -3,6 +3,7 @@
  * the document changes; pages send requests and get every change back as an update. Runs that make something are kept
  * on disk while they last (see KeptRuns), so a session opened after a restart picks them up with `resume`.
  */
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -177,6 +178,7 @@ export interface SessionEvents {
 export class Session {
   readonly bus: CommandBus
   readonly runs: RunQueue
+  readonly documentId = randomUUID()
   readonly project: Project
   /** What was spent here, which the budget weighs: the document's records go when a picture does. */
   readonly ledger: Ledger
@@ -199,6 +201,7 @@ export class Session {
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
+  readonly #saveDocument: () => void
   readonly #backends: SessionBackends
   readonly #runner: Runner
   readonly #kept: KeptRuns
@@ -310,6 +313,16 @@ export class Session {
     // Saves run one after another, each writing the whole document, so the last to finish says how the file stands.
     let saving = 0
     const settled = (state: SaveState) => --saving === 0 && saveState(state)
+    this.#saveDocument = () => {
+      if (saving++ === 0) saveState({ state: 'saving' })
+      void this.project.save(this.bus.document).then(
+        () => settled({ state: 'saved' }),
+        (error: unknown) => {
+          settled({ state: 'failed', reason: error instanceof Error ? error.message : String(error) })
+          events.error(error)
+        },
+      )
+    }
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
       update({ broadcast, history: this.history() })
       if (this.#uncarried && this.#priced(broadcast.changes)) {
@@ -319,14 +332,7 @@ export class Session {
       this.runs.recheck()
       // A node that is gone has nothing to run for.
       for (const change of broadcast.changes) if (change.table === 'nodes' && !change.after) this.runs.cancel(change.id)
-      if (saving++ === 0) saveState({ state: 'saving' })
-      void this.project.save(this.bus.document).then(
-        () => settled({ state: 'saved' }),
-        (error: unknown) => {
-          settled({ state: 'failed', reason: error instanceof Error ? error.message : String(error) })
-          events.error(error)
-        },
-      )
+      this.#saveDocument()
     })
   }
 
@@ -359,9 +365,14 @@ export class Session {
    * an in-process caller, which is the owner. It has no default: a step left without its person on a server's kernel
    * is one nobody's undo takes.
    */
-  execute({ command, args, baseRev }: Request, principal: Principal | undefined): Outcome {
+  execute({ command, args, baseRev, documentId }: Request, principal: Principal | undefined): Outcome {
+    if (documentId !== undefined && documentId !== this.documentId)
+      return { ok: false, code: 'stale', message: '项目已切换', rev: this.bus.rev }
     const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
-    return this.bus.execute({ command, args, ...by, ...(baseRev === undefined ? {} : { baseRev }) })
+    const outcome = this.bus.execute({ command, args, ...by, ...(baseRev === undefined ? {} : { baseRev }) })
+    // Retrying an identical draft after a failed write produces no changes and hence no broadcast to save it.
+    if (command === 'story.save' && outcome.ok && this.#saved.state === 'failed') this.#saveDocument()
+    return outcome
   }
 
   /** Redoes as `actor`, for the person `account`, what `history(actor, account)` names. */

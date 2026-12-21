@@ -607,7 +607,18 @@ it('returns to the Projects Home page from the visible 项目 button and hides c
   let store: Store | undefined
   const page = rail('canvas', {}, (s) => (store = s))
   expect(page.said()).toContain('项目')
+  expect(page.said()).toEqual(expect.arrayContaining(['画布', '剧本', '分镜']))
   await page.click('项目')
   expect(store?.state.home).toBe(true)
   expect(page.said().some((name) => name.startsWith('添加'))).toBe(false)
+  expect(page.said()).not.toContain('剧本')
+})
+
+it('switches to 剧本 from the canvas view tabs and hides canvas-only clusters while keeping the corner star', async () => {
+  let store: Store | undefined
+  const page = rail('canvas', {}, (s) => (store = s))
+  await page.click('剧本')
+  expect(store?.state.workspace).toBe('script')
+  expect(page.said().some((name) => name.startsWith('添加'))).toBe(false)
+  expect(page.said()).toContain('页面')
 })

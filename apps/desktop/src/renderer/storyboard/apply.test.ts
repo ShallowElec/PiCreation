@@ -25,6 +25,7 @@ const page = (nodes = {}) =>
     { state: 'idle' },
   )
 const shot = {
+  id: 'station',
   number: '12',
   action: '船靠岸',
   people: '阿澈',
@@ -84,7 +85,7 @@ it('adds unrun shot cards, notes, a frame and deduplicated reference wires in on
     args: {
       nodes: [
         { type: 'frame', params: { name: '夜航' } },
-        { type: IMAGE, params: { name: '镜头 12', recipe: { prompt: '船靠岸，阿澈，雨夜码头' }, results: [] } },
+        { type: IMAGE, params: { name: '镜头 12', shotId: 'station', recipe: { prompt: '船靠岸，阿澈，雨夜码头' }, results: [] } },
         { type: 'note', params: { text: expect.stringContaining('声音：海浪') } },
         { type: 'note', params: { name: '夜航·剧本', text: '船靠岸。' } },
       ],

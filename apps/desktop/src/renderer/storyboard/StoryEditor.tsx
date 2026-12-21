@@ -1,354 +1,552 @@
-/** The review stop between a scene and the canvas: no media is made from this dialog. */
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { holdModal, ownsKeys } from '../modal'
-import { useStore, type Store } from '../store'
+/**
+ * Independent Script and Storyboard workspaces: replaces the old blocking dialog in place.
+ * Saves only to the project through `useStory(store)` and creates ordinary unrun canvas cards only when the user
+ * triggers 「添加到画布」, keeping the script and shot list editable afterwards.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import { thumbUrl } from '@picreation/kernel/shared/api'
+import { readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
+import { useCallback, useMemo, useState } from 'react'
+import * as act from '../actions'
+import { toWorld } from '../canvas/camera'
+import type { View } from '../canvas/view'
+import { BillingPills } from '../chrome/BillingPill'
+import { ServerStatus } from '../chrome/ServerStatus'
+import { WorkspaceTabs } from '../chrome/TopClusters'
+import * as icon from '../icons'
+import { holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
-import { agentRequest, hasContent, readShots, type Shot } from './plan'
-import { referenceChoices, type StoryPlan } from './apply'
+import { Chip, Status } from '../ui/labels'
+import { referenceChoices } from './apply'
+import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
+import { newShot, useStory, type StoryShot } from './draft'
+import { agentRequest, readShots } from './plan'
+import { ScriptWorkspace } from './ScriptWorkspace'
 import './storyEditor.css'
 
-type DraftShot = Shot & { id: string; imageIds: string[] }
+const THUMB_WIDTH: ThumbWidth = 512
 
-let nextDraftId = 1
-const draftId = () => `shot-draft-${nextDraftId++}`
-
-const blankShot = (number: string): DraftShot => ({
-  id: draftId(),
-  number,
-  action: '',
-  people: '',
-  scene: '',
-  sound: '',
-  duration: '',
-  references: '',
-  source: '',
-  imageIds: [],
-})
-
-const drafted = (shots: readonly Shot[]): DraftShot[] => shots.map((shot) => ({ ...shot, id: draftId(), imageIds: [] }))
-
-const sameNumbers = (shots: readonly DraftShot[]): boolean => {
-  const numbers = shots.map((shot) => shot.number.trim()).filter(Boolean)
-  return new Set(numbers).size !== numbers.length
+interface ShotMedia {
+  kind: 'linked' | 'linked-pending' | 'ref' | 'none'
+  url: string | null
+  nodeId?: string
+  name?: string
 }
 
-function ShotFields({ shot, update }: { shot: DraftShot; update(change: Partial<DraftShot>): void }) {
-  const field = (key: keyof Shot, label: string, wide = false) => (
-    <label className={wide ? 'story-field wide' : 'story-field'}>
-      <span>{label}</span>
-      {key === 'action' ? (
-        <textarea value={shot[key]} onChange={(event) => update({ [key]: event.target.value })} />
-      ) : (
-        <input value={shot[key]} onChange={(event) => update({ [key]: event.target.value })} />
-      )}
-    </label>
-  )
-  return (
-    <>
-      {field('number', '镜号')}
-      {field('action', '画面', true)}
-      {field('people', '人物')}
-      {field('scene', '场景')}
-      {field('sound', '声音')}
-      {field('duration', '时长')}
-      {field('references', '参考说明', true)}
-    </>
-  )
+interface PendingConfirm {
+  text: string
+  actionLabel: string
+  danger?: boolean
+  run(): void
 }
 
-function ReferencePicker({
-  choices,
-  shot,
-  update,
-}: {
-  choices: readonly { id: string; name: string }[]
-  shot: DraftShot
-  update(change: Partial<DraftShot>): void
-}) {
-  const selected = new Set(shot.imageIds)
-  const missing = !selected.size && (shot.references || shot.people || shot.scene)
-  return (
-    <div className="story-references">
-      <span className={missing ? 'missing' : undefined}>
-        {missing ? '缺参考图' : selected.size ? `已关联 ${selected.size} 张` : '无参考图'}
-      </span>
-      {choices.length > 0 && (
-        <label>
-          <span className="sr-only">选择参考图</span>
-          <select
-            aria-label={`为镜头 ${shot.number || '新镜头'} 选择参考图`}
-            value=""
-            onChange={(event) => {
-              const id = event.target.value
-              if (id && !selected.has(id)) update({ imageIds: [...shot.imageIds, id] })
-            }}
-          >
-            <option value="">选择参考图</option>
-            {choices
-              .filter((choice) => !selected.has(choice.id))
-              .map((choice) => (
-                <option key={choice.id} value={choice.id}>
-                  {choice.name}
-                </option>
-              ))}
-          </select>
-        </label>
-      )}
-      {shot.imageIds.map((id) => {
-        const choice = choices.find((item) => item.id === id)
-        return (
-          <button
-            type="button"
-            className="story-reference"
-            key={id}
-            onClick={() => update({ imageIds: shot.imageIds.filter((item) => item !== id) })}
-          >
-            {choice?.name ?? '图片已移除'} ×
-          </button>
-        )
-      })}
-    </div>
-  )
+interface ShotRefStatus {
+  validCount: number
+  staleIds: string[]
+  needsAttention: boolean
+  label: string
 }
 
-export function StoryEditor({ store, onApply, onClose }: { store: Store; onApply(plan: StoryPlan): Promise<void>; onClose(): void }) {
-  const document = useStore(store, (state) => state.doc)
-  const [title, setTitle] = useState('未命名场景')
-  const [script, setScript] = useState('')
-  const [imported, setImported] = useState('')
-  const [shots, setShots] = useState<DraftShot[]>([])
-  const [reviewing, setReviewing] = useState(false)
-  const [editedReview, setEditedReview] = useState(false)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const heading = useId()
-  const importId = useId()
-  const first = useRef<HTMLTextAreaElement>(null)
-  const choices = useMemo(() => referenceChoices(document), [document])
-  const review = reviewing && shots.length > 0
-  const issue = shots.some((shot) => !shot.number.trim())
-    ? '请填写镜号'
-    : sameNumbers(shots)
-      ? '镜号重复，请修改'
-      : shots.some((shot) => !hasContent(shot))
-        ? '请填写画面或声音'
-        : ''
-  const valid = review && !issue
+/** Display number for a shot: explicit number when given, otherwise its 1-based position in the list. */
+export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
 
-  const requestClose = useCallback(() => {
-    const changed = script.trim() || imported.trim() || shots.length
-    if (changed && typeof window !== 'undefined' && !window.confirm('关闭后将丢失未保存的剧本和分镜。确定关闭？')) return
-    onClose()
-  }, [imported, onClose, script, shots.length])
-  useEffect(() => {
-    const release = holdModal('story-editor', { above: true })
-    first.current?.focus()
-    return release
-  }, [])
-  useEffect(() => {
-    const close = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && ownsKeys('story-editor') && !busy) requestClose()
-    }
-    window.addEventListener('keydown', close)
-    return () => window.removeEventListener('keydown', close)
-  }, [busy, requestClose])
+/** Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. */
+export function shotRefStatus(
+  shot: Pick<StoryShot, 'imageIds' | 'references' | 'people' | 'scene'>,
+  validIds: ReadonlySet<string>,
+): ShotRefStatus {
+  const staleIds = shot.imageIds.filter((id) => !validIds.has(id))
+  const validCount = shot.imageIds.length - staleIds.length
+  if (staleIds.length > 0) return { validCount, staleIds, needsAttention: true, label: '参考图已失效' }
+  const wantsRef = Boolean(shot.references.trim() || shot.people.trim() || shot.scene.trim())
+  if (validCount === 0 && wantsRef) return { validCount, staleIds, needsAttention: true, label: '缺参考图' }
+  return { validCount, staleIds, needsAttention: false, label: '' }
+}
 
-  const update = (id: string, change: Partial<DraftShot>) => {
-    setEditedReview(true)
-    setShots((current) => current.map((shot) => (shot.id === id ? { ...shot, ...change } : shot)))
-  }
-  const moveShot = (index: number, direction: -1 | 1) => {
-    setEditedReview(true)
-    setShots((current) => {
-      const target = index + direction
-      if (target < 0 || target >= current.length) return current
-      const next = [...current]
-      const moved = next[index]
-      const swapped = next[target]
-      if (!moved || !swapped) return current
-      next[index] = swapped
-      next[target] = moved
-      return next
-    })
-  }
-  const reviewText = (text: string) => {
-    if (editedReview && shots.length && typeof window !== 'undefined' && !window.confirm('将替换已编辑的分镜。继续？')) return
-    try {
-      setShots(drafted(readShots(text)))
-      setReviewing(true)
-      setEditedReview(false)
-      setError('')
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '无法读取分镜表，请检查格式')
+/** Resolves the real thumbnail and canvas link state for a shot without inventing placeholder media. */
+export function resolveShotMedia(doc: ProjectDocument, shot: StoryShot, linkedNodeId: string | undefined): ShotMedia {
+  if (linkedNodeId) {
+    const picture = readImage(doc.nodes[linkedNodeId])
+    if (picture) {
+      const shown = shownResult(picture)
+      const still = shown && stillOf(shown)
+      if (still) return { kind: 'linked', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId, name: picture.name }
+      return { kind: 'linked-pending', url: null, nodeId: linkedNodeId, name: picture.name }
     }
   }
-  const copyRequest = () => {
-    if (!script.trim()) return setError('请先输入剧本')
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      setError('无法访问剪贴板，请手动复制剧本')
+  for (const id of shot.imageIds) {
+    const picture = readImage(doc.nodes[id])
+    const shown = picture && shownResult(picture)
+    const still = shown && stillOf(shown)
+    if (picture && still) return { kind: 'ref', url: thumbUrl(still, THUMB_WIDTH), nodeId: id, name: picture.name }
+  }
+  return { kind: 'none', url: null }
+}
+
+/**
+ * Finds the exact character range of `shot.source` inside `script`.
+ * Prefers `shot.anchor` only when that exact slice still matches `shot.source`; otherwise searches for the whole
+ * `shot.source` text (closest to the original anchor). Returns null whenever the source was edited or removed.
+ */
+export function findSourceRange(script: string, shot: Pick<StoryShot, 'source' | 'anchor'>): { start: number; end: number } | null {
+  const source = shot.source
+  if (!source) return null
+  if (shot.anchor && shot.anchor.start >= 0 && shot.anchor.end > shot.anchor.start && shot.anchor.end <= script.length) {
+    if (script.slice(shot.anchor.start, shot.anchor.end) === source) return shot.anchor
+  }
+  let best = -1
+  let bestDist = Infinity
+  const prefer = shot.anchor?.start ?? 0
+  let from = 0
+  while (from <= script.length) {
+    const idx = script.indexOf(source, from)
+    if (idx === -1) break
+    const dist = Math.abs(idx - prefer)
+    if (dist < bestDist) {
+      best = idx
+      bestDist = dist
+    }
+    from = idx + 1
+  }
+  return best >= 0 ? { start: best, end: best + source.length } : null
+}
+
+/** Whether a shot's source quote was modified or deleted from the current script (including empty script). */
+export const isSourceChanged = (script: string, shot: Pick<StoryShot, 'source' | 'anchor'>): boolean =>
+  Boolean(shot.source) && findSourceRange(script, shot) === null
+
+/** Keyed thumbnail image that falls back cleanly to a quiet empty label when a thumbnail fails to load. */
+export function ShotThumbImage({ src, alt, fallback }: { src: string; alt: string; fallback: string }) {
+  const [broken, setBroken] = useState(false)
+  if (broken) return <span className="story-thumb-empty">{fallback}</span>
+  return <img className="story-thumb-img" src={src} alt={alt} draggable={false} onError={() => setBroken(true)} />
+}
+
+const hasShotData = (shot: StoryShot, linkedId: string | undefined): boolean =>
+  Boolean(
+    shot.number.trim() ||
+    shot.action.trim() ||
+    shot.people.trim() ||
+    shot.scene.trim() ||
+    shot.sound.trim() ||
+    shot.duration.trim() ||
+    shot.references.trim() ||
+    shot.source.trim() ||
+    shot.size?.trim() ||
+    shot.camera?.trim() ||
+    shot.imageIds.length ||
+    linkedId,
+  )
+
+export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script' | 'board'; view?: Pick<View, 'camera' | 'viewport'> }) {
+  const project = useStore(store, (s) => s.project)
+  const doc = useStore(store, (s) => s.doc)
+  const mayOwn = useStore(store, (s) => holds(s, 'own'))
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const { plan, change, status, error, flush, reload, apply, linked } = useStory(store)
+
+  const [scriptFocus, setScriptFocus] = useState(false)
+  const [showAnchors, setShowAnchors] = useState(false)
+  const [litShotId, setLitShotId] = useState<string | null>(null)
+  const [locateShotId, setLocateShotId] = useState<string | null>(null)
+  const [boardLayout, setBoardLayout] = useState<BoardLayout>('read')
+  const [hideStills, setHideStills] = useState(false)
+  const [hideNotes, setHideNotes] = useState(false)
+  const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
+  const [detailShotId, setDetailShotId] = useState<string | null>(null)
+  const [rulerOpen, setRulerOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importedText, setImportedText] = useState('')
+  const [localError, setLocalError] = useState('')
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
+  const [applying, setApplying] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+
+  const choices = useMemo(() => referenceChoices(doc), [doc])
+  const validChoiceIds = useMemo(() => new Set(choices.map((choice) => choice.id)), [choices])
+  const busy = applying || leaving
+
+  /** Saves pending changes before leaving the story workspace; blocks leaving if saving fails or conflicts. */
+  const leave = useCallback(
+    async (after: () => void) => {
+      if (leaving || applying) return
+      if (!mayEdit) {
+        after()
+        return
+      }
+      setLeaving(true)
+      setLocalError('')
+      try {
+        const ok = await flush()
+        if (ok) after()
+      } finally {
+        setLeaving(false)
+      }
+    },
+    [applying, flush, leaving, mayEdit],
+  )
+
+  const switchMode = (next: Workspace) => {
+    if (next === mode) return
+    setPendingConfirm(null)
+    setLocalError('')
+    if (next === 'canvas') {
+      void leave(() => store.set({ workspace: 'canvas', storyAt: null }))
       return
     }
-    setError('')
-    void navigator.clipboard.writeText(agentRequest(script)).then(
-      () => toast('指令已复制'),
-      () => setError('复制失败，请手动复制剧本'),
-    )
+    store.set({ workspace: next })
   }
-  const apply = async () => {
-    if (!valid || busy) return
-    setBusy(true)
-    setError('')
+
+  const goHome = () => {
+    setPendingConfirm(null)
+    setLocalError('')
+    void leave(() => store.set({ home: true, library: false, workspace: 'canvas', storyAt: null }))
+  }
+
+  const locateOnCanvas = (nodeId: string) => {
+    setPendingConfirm(null)
+    void leave(() => store.set({ workspace: 'canvas', storyAt: null, showNode: nodeId }))
+  }
+
+  const locateAllOnCanvas = () => {
+    const ids = plan.shots.flatMap((shot) => {
+      const id = linked(shot.id)
+      return id ? [id] : []
+    })
+    if (!ids.length) return
+    setPendingConfirm(null)
+    void leave(() => {
+      store.set({ workspace: 'canvas', storyAt: null })
+      void act.bringIntoSight(store, ids).catch(act.failed)
+    })
+  }
+
+  const applyToCanvas = async () => {
+    if (!mayEdit || applying || leaving) return
+    setApplying(true)
+    setLocalError('')
+    setPendingConfirm(null)
+    const at = store.state.storyAt ?? (view ? toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }) : { x: 0, y: 0 })
     try {
-      await onApply({ title: title.trim() || '未命名场景', script, shots })
+      const ids = await apply(at)
+      store.set({ workspace: 'canvas', storyAt: null })
+      if (ids.length > 0) void act.bringIntoSight(store, ids).catch(act.failed)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '添加到画布失败，请重试')
-      setBusy(false)
+      setLocalError(reason instanceof Error ? reason.message : '添加到画布失败，请重试')
+    } finally {
+      setApplying(false)
     }
   }
 
+  const copyAgentRequest = () => {
+    if (!plan.script.trim()) {
+      setLocalError('请先输入剧本')
+      return
+    }
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setLocalError('无法访问剪贴板，请手动复制剧本')
+      return
+    }
+    setLocalError('')
+    void navigator.clipboard.writeText(agentRequest(plan.script)).then(
+      () => toast('指令已复制'),
+      () => setLocalError('复制失败，请手动复制剧本'),
+    )
+  }
+
+  const copyLocalScript = () => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setLocalError('无法访问剪贴板，请手动复制剧本')
+      return
+    }
+    setLocalError('')
+    void navigator.clipboard.writeText(plan.script).then(
+      () => toast('已复制本地剧本'),
+      () => setLocalError('复制失败，请手动复制剧本'),
+    )
+  }
+
+  const replaceShotsFromText = (text: string, sourceKind: 'split' | 'import') => {
+    if (!mayEdit || busy) return
+    let parsed
+    try {
+      parsed = readShots(text)
+    } catch (reason) {
+      setLocalError(reason instanceof Error ? reason.message : '无法读取分镜表，请检查格式')
+      return
+    }
+    const commit = () => {
+      const created = parsed.map((shot) => newShot(shot))
+      change((prev) => ({ ...prev, shots: created }))
+      setDetailShotId(null)
+      setLocalError('')
+      if (sourceKind === 'import') {
+        setImportOpen(false)
+        setImportedText('')
+      }
+      store.set({ workspace: 'board' })
+    }
+    if (plan.shots.length > 0) {
+      setPendingConfirm({
+        text: `${sourceKind === 'split' ? '按行拆分' : '导入分镜'}将替换现有 ${plan.shots.length} 个镜头，确认继续？`,
+        actionLabel: '确认替换',
+        danger: true,
+        run: commit,
+      })
+      return
+    }
+    commit()
+  }
+
+  const extractSelection = (text: string, start: number, end: number, openBoard: boolean) => {
+    if (!mayEdit || busy || !text.trim()) return
+    const fresh: StoryShot = { ...newShot({ action: text, source: text }), anchor: { start, end } }
+    const nextOrder = plan.shots.length + 1
+    change((prev) => ({ ...prev, shots: [...prev.shots, fresh] }))
+    setLitShotId(fresh.id)
+    setLocalError('')
+    toast(`已添加镜头 ${nextOrder}`)
+    if (openBoard) {
+      setDetailShotId(fresh.id)
+      store.set({ workspace: 'board' })
+    }
+  }
+
+  const addBlankShot = (afterIndex?: number) => {
+    if (!mayEdit || busy) return
+    const fresh = newShot()
+    change((prev) => {
+      const next = [...prev.shots]
+      const at = afterIndex === undefined ? next.length : Math.min(next.length, afterIndex + 1)
+      next.splice(at, 0, fresh)
+      return { ...prev, shots: next }
+    })
+    setLocalError('')
+  }
+
+  const updateShot = (id: string, patch: Partial<StoryShot>) => {
+    if (!mayEdit || busy) return
+    change((prev) => ({
+      ...prev,
+      shots: prev.shots.map((shot) => (shot.id === id ? { ...shot, ...patch } : shot)),
+    }))
+  }
+
+  const moveShot = (index: number, direction: -1 | 1) => {
+    if (!mayEdit || busy) return
+    change((prev) => {
+      const target = index + direction
+      if (target < 0 || target >= prev.shots.length) return prev
+      const next = [...prev.shots]
+      const moved = next[index]
+      const swapped = next[target]
+      if (!moved || !swapped) return prev
+      next[index] = swapped
+      next[target] = moved
+      return { ...prev, shots: next }
+    })
+  }
+
+  const removeShot = (shot: StoryShot, index: number) => {
+    if (!mayEdit || busy) return
+    const doRemove = () => {
+      change((prev) => ({ ...prev, shots: prev.shots.filter((item) => item.id !== shot.id) }))
+      setDetailShotId((current) => (current === shot.id ? null : current))
+      setLitShotId((current) => (current === shot.id ? null : current))
+    }
+    if (hasShotData(shot, linked(shot.id))) {
+      setPendingConfirm({
+        text: `删除镜头 ${shotDisplayNumber(shot, index)}？`,
+        actionLabel: '删除',
+        danger: true,
+        run: doRemove,
+      })
+      return
+    }
+    doRemove()
+  }
+
+  const locateShotInScript = (shotId: string) => {
+    setLitShotId(shotId)
+    setLocateShotId(shotId)
+    store.set({ workspace: 'script' })
+  }
+
+  const askReloadConflict = () => {
+    setPendingConfirm({
+      text: '加载项目版本将替换本地未保存改动，确认继续？',
+      actionLabel: '确认加载',
+      danger: true,
+      run: () => {
+        setLocalError('')
+        reload()
+      },
+    })
+  }
+
+  const saveTone = status === 'error' ? 'danger' : status === 'conflict' ? 'warn' : status === 'saving' ? 'neutral' : 'ok'
+  const saveText = status === 'error' ? '保存失败' : status === 'conflict' ? '版本冲突' : status === 'saving' ? '正在保存' : '已保存'
+
   return (
-    <div
-      className="story-backdrop"
-      role="presentation"
-      onPointerDown={(event) => event.stopPropagation()}
-      onDrop={(event) => event.preventDefault()}
-    >
-      <section
-        className="story-editor"
-        role="dialog"
-        aria-modal="true"
-        aria-label="剧本与分镜"
-        aria-labelledby={heading}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && !busy) requestClose()
-          event.stopPropagation()
-        }}
-        onPaste={(event) => event.stopPropagation()}
-      >
-        <header>
-          <h2 id={heading}>剧本与分镜</h2>
-          <button type="button" className="story-close" aria-label="关闭" disabled={busy} onClick={requestClose}>
-            ×
-          </button>
-        </header>
-        {!review ? (
-          <div className="story-compose">
-            <label className="story-title">
-              <span>场景名称</span>
-              <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="未命名场景" />
-            </label>
-            <label className="story-script">
-              <span>剧本</span>
-              <textarea
-                aria-label="剧本"
-                ref={first}
-                value={script}
-                onChange={(event) => setScript(event.target.value)}
-                placeholder={'人物：阿遥\n场景：海岛码头，黄昏\n阿遥提着录音机跑向灯塔。\n她说：今晚的潮声不对。'}
-              />
-            </label>
-            <div className="story-actions">
-              <button type="button" className="primary" onClick={() => reviewText(script)}>
-                按行拆分
+    <div className="story-workspace">
+      <header className="story-topbar">
+        <div className="story-topbar-left">
+          {mayOwn && (
+            <>
+              <button type="button" className="project-home" disabled={leaving || applying} onClick={goHome}>
+                <icon.Back />
+                项目
               </button>
-              <button type="button" onClick={copyRequest}>
-                复制指令
-              </button>
-            </div>
-            <p className="story-help">点击「复制指令」才会复制剧本。粘贴到外部 Agent 获取分镜表。</p>
-            <div className="story-import">
-              <label htmlFor={importId}>粘贴分镜表</label>
-              <textarea
-                id={importId}
-                value={imported}
-                onChange={(event) => setImported(event.target.value)}
-                placeholder="支持 Markdown 表格或从表格软件复制的内容"
-              />
-              <button type="button" disabled={!imported.trim()} onClick={() => reviewText(imported)}>
-                导入分镜
-              </button>
-            </div>
-            {error && (
-              <p className="story-error" role="alert">
-                {error}
-              </p>
-            )}
+              <span className="project-sep" aria-hidden="true">
+                /
+              </span>
+            </>
+          )}
+          <span className="story-project-name" data-tip={project.name}>
+            {project.name}
+          </span>
+          <Status tone={saveTone} tip={error || saveText}>
+            {saveText}
+          </Status>
+          {!mayEdit && <Chip icon={<icon.Eye />}>仅查看</Chip>}
+        </div>
+
+        <WorkspaceTabs active={mode} disabled={leaving || applying} onSelect={switchMode} />
+
+        <div className="story-topbar-right">
+          <BillingPills store={store} />
+          <ServerStatus store={store} />
+        </div>
+      </header>
+
+      {status === 'error' && (
+        <div className="story-banner danger" role="alert">
+          <span>{error || '保存失败，草稿已保留'}</span>
+          <div className="story-banner-actions">
+            <button type="button" className="story-btn sm" disabled={leaving} onClick={() => void flush()}>
+              重试
+            </button>
           </div>
+        </div>
+      )}
+
+      {status === 'conflict' && (
+        <div className="story-banner warn" role="alert">
+          <span>{error || '项目中的剧本和分镜已在别处更新，本地修改已保留'}</span>
+          <div className="story-banner-actions">
+            <button type="button" className="story-btn sm" onClick={copyLocalScript}>
+              复制本地剧本
+            </button>
+            <button type="button" className="story-btn sm warn" onClick={askReloadConflict}>
+              加载项目版本
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pendingConfirm && (
+        <div className="story-banner confirm" role="alert">
+          <span>{pendingConfirm.text}</span>
+          <div className="story-banner-actions">
+            <button type="button" className="story-btn sm" onClick={() => setPendingConfirm(null)}>
+              取消
+            </button>
+            <button
+              type="button"
+              className={pendingConfirm.danger ? 'story-btn sm danger' : 'story-btn sm primary'}
+              onClick={() => {
+                const run = pendingConfirm.run
+                setPendingConfirm(null)
+                run()
+              }}
+            >
+              {pendingConfirm.actionLabel}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {localError && (
+        <div className="story-banner danger" role="alert">
+          <span>{localError}</span>
+          <div className="story-banner-actions">
+            <button type="button" className="icon-button small" aria-label="关闭提示" onClick={() => setLocalError('')}>
+              <icon.Close size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="story-content" inert={busy} aria-busy={busy || undefined}>
+        {mode === 'script' ? (
+          <ScriptWorkspace
+            doc={doc}
+            plan={plan}
+            validChoiceIds={validChoiceIds}
+            mayEdit={mayEdit}
+            locked={busy}
+            focus={scriptFocus}
+            showAnchors={showAnchors}
+            litShotId={litShotId}
+            locateShotId={locateShotId}
+            importOpen={importOpen}
+            importedText={importedText}
+            linked={linked}
+            onChangeTitle={(title) => mayEdit && !busy && change((prev) => ({ ...prev, title }))}
+            onChangeScript={(script) => mayEdit && !busy && change((prev) => ({ ...prev, script }))}
+            onToggleFocus={() => setScriptFocus((v) => !v)}
+            onToggleAnchors={() => setShowAnchors((v) => !v)}
+            onToggleImport={() => setImportOpen((v) => !v)}
+            onChangeImported={setImportedText}
+            onSplitScript={() => replaceShotsFromText(plan.script, 'split')}
+            onImportTable={() => replaceShotsFromText(importedText, 'import')}
+            onCopyRequest={copyAgentRequest}
+            onExtract={extractSelection}
+            onLitShot={setLitShotId}
+            onLocated={() => setLocateShotId(null)}
+            onMissingSource={setLocalError}
+            onOpenBoard={() => !busy && store.set({ workspace: 'board' })}
+          />
         ) : (
-          <div className="story-review">
-            <div className="story-review-head">
-              <div>
-                <label className="story-title">
-                  <span>场景名称</span>
-                  <input value={title} onChange={(event) => setTitle(event.target.value)} />
-                </label>
-                <p>只添加卡片，不自动生成图片</p>
-              </div>
-              <div className="story-head-actions">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReviewing(false)
-                    setError('')
-                  }}
-                >
-                  返回剧本
-                </button>
-                <button type="button" className="primary" disabled={!valid || busy} onClick={() => void apply()}>
-                  {busy ? '添加中…' : '添加到画布'}
-                </button>
-              </div>
-            </div>
-            {(issue || error) && (
-              <p className="story-error" role="alert">
-                {issue || error}
-              </p>
-            )}
-            <div className="story-shots" aria-label="分镜列表">
-              {shots.map((shot, index) => (
-                <article className="story-shot" key={shot.id}>
-                  <div className="story-shot-top">
-                    <strong>镜头 {shot.number || '未编号'}</strong>
-                    <div>
-                      <button type="button" aria-label="前移镜头" disabled={index === 0} onClick={() => moveShot(index, -1)}>
-                        ←
-                      </button>
-                      <button type="button" aria-label="后移镜头" disabled={index === shots.length - 1} onClick={() => moveShot(index, 1)}>
-                        →
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="删除镜头"
-                        onClick={() => {
-                          setEditedReview(true)
-                          setShots((all) => all.filter((item) => item.id !== shot.id))
-                        }}
-                      >
-                        删除
-                      </button>
-                    </div>
-                  </div>
-                  <div className="story-shot-fields">
-                    <ShotFields shot={shot} update={(change) => update(shot.id, change)} />
-                  </div>
-                  <ReferencePicker choices={choices} shot={shot} update={(change) => update(shot.id, change)} />
-                  {shot.source && <p className="story-source">来源：{shot.source}</p>}
-                </article>
-              ))}
-              <button
-                type="button"
-                className="story-add-shot"
-                onClick={() => {
-                  setEditedReview(true)
-                  setShots((all) => [...all, blankShot(String(all.length + 1))])
-                }}
-              >
-                ＋ 添加镜头
-              </button>
-            </div>
-          </div>
+          <BoardWorkspace
+            doc={doc}
+            plan={plan}
+            choices={choices}
+            validChoiceIds={validChoiceIds}
+            mayEdit={mayEdit}
+            applying={applying}
+            leaving={leaving}
+            layout={boardLayout}
+            hideStills={hideStills}
+            hideNotes={hideNotes}
+            filter={boardFilter}
+            detailShotId={detailShotId}
+            rulerOpen={rulerOpen}
+            importOpen={importOpen}
+            importedText={importedText}
+            linked={linked}
+            onChangeLayout={setBoardLayout}
+            onToggleHideStills={() => setHideStills((v) => !v)}
+            onToggleHideNotes={() => setHideNotes((v) => !v)}
+            onChangeFilter={setBoardFilter}
+            onSelectDetail={setDetailShotId}
+            onToggleRuler={() => setRulerOpen((v) => !v)}
+            onToggleImport={() => setImportOpen((v) => !v)}
+            onChangeImported={setImportedText}
+            onImportTable={() => replaceShotsFromText(importedText, 'import')}
+            onAddShot={addBlankShot}
+            onUpdateShot={updateShot}
+            onMoveShot={moveShot}
+            onRemoveShot={removeShot}
+            onApply={() => void applyToCanvas()}
+            onLocateCanvas={locateOnCanvas}
+            onLocateAllCanvas={locateAllOnCanvas}
+            onLocateScript={locateShotInScript}
+            onBackToScript={() => !busy && store.set({ workspace: 'script' })}
+          />
         )}
-      </section>
+      </div>
     </div>
   )
 }

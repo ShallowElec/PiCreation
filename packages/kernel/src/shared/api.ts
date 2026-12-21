@@ -692,6 +692,8 @@ export interface History {
  * `project.dir` without `edit` and `app.projects` without `own`: paths on the kernel's machine.
  */
 export interface Session {
+  /** Revisions are meaningful only for this opening of a project, even after a restart at the same path. */
+  documentId: string
   /** `owner` names, on a server, the person who shared the project with this one, who alone renames and publishes it. */
   project: { name: string; dir: string; owner?: string }
   document: ProjectDocument
@@ -781,7 +783,10 @@ export interface Update {
 export type SaveState = { state: 'saving' | 'saved' } | { state: 'failed'; reason: string }
 
 /** A page is always the person at the keyboard; the kernel fills in the actor. */
-export type Request = Omit<Invocation, 'actor' | 'turn' | 'account'>
+export type Request = Omit<Invocation, 'actor' | 'turn' | 'account'> & {
+  /** Deferred writes belong to the project where the person started editing, even across a project switch. */
+  documentId?: string
+}
 
 /**
  * A folder or file on the kernel's machine, by its absolute path, which a page cannot build itself; a member's page on a

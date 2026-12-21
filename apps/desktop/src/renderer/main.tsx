@@ -22,6 +22,7 @@ import { keepPluginModules } from './plugins/load'
 import { Tips } from './popover'
 import { shell } from './shell'
 import { connect, useStore, type Store } from './store'
+import { StoryEditor } from './storyboard/StoryEditor'
 import { OnServer } from './ui/labels'
 
 function App({ store }: { store: Store }) {
@@ -34,11 +35,20 @@ function App({ store }: { store: Store }) {
   const signedOut = useStore(store, (s) => s.signedOut)
   const root = useStore(store, (s) => s.principal.root)
   const home = useStore(store, (s) => s.home)
+  const workspace = useStore(store, (s) => s.workspace)
   if (signedOut) return <SignedOut server={server} why={signedOut} />
   if (closed !== null) return <ProjectClosed reason={closed} />
   return (
     <OnServer value={server}>
-      <Stage store={store}>{home ? <ProjectsHome store={store} /> : <Canvas store={store} view={view} navigation={navigation} />}</Stage>
+      <Stage store={store}>
+        {home ? (
+          <ProjectsHome store={store} />
+        ) : workspace === 'canvas' ? (
+          <Canvas store={store} view={view} navigation={navigation} />
+        ) : (
+          <StoryEditor store={store} mode={workspace} view={view} />
+        )}
+      </Stage>
       <Corners store={store} view={view} navigation={navigation} />
       <FileBrowser root={root} />
       <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />

@@ -18,6 +18,7 @@ import { ROLES, type Principal } from './shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, readImage, type ImageParams, type Recipe } from './shared/image'
 import { intersects, pictureFootprint } from './shared/layout'
 import { readiness } from './shared/readiness'
+import { STORY, type StoryDraft } from './shared/story'
 import { ZipWriter } from './zip'
 
 const TOKEN = 'test-token'
@@ -49,6 +50,37 @@ const recipe = (prompt: string): Recipe => ({
   prompt,
   seed: 7,
 })
+
+const story = {
+  title: '潮汐来信',
+  script: '林遥按下播放键。',
+  shots: [
+    {
+      id: 'shot-2',
+      number: '2',
+      action: '渡轮亮灯',
+      people: '林遥',
+      scene: '防波堤',
+      sound: '船笛',
+      duration: '',
+      references: '',
+      source: '远处，渡轮的灯亮了。',
+      imageIds: ['picture'],
+    },
+    {
+      id: 'shot-1',
+      number: '1',
+      action: '按下播放键',
+      people: '林遥',
+      scene: '防波堤',
+      sound: '咔哒',
+      duration: '',
+      references: '',
+      source: '林遥按下播放键。',
+      imageIds: [],
+    },
+  ],
+} satisfies StoryDraft
 
 async function picture(params: Pick<ImageParams, 'results'> & Partial<ImageParams>, x = 0): Promise<string> {
   const all: ImageParams = { name: '图', recipe: recipe('灯塔'), current: 0, size: 200, steps: [], outputs: {}, ...params }
@@ -144,6 +176,20 @@ describe('a project bundle', () => {
     }
     expect(await readFile(join(report.dir, 'agent', 'ledger.jsonl'), 'utf8')).toBe(ledger)
     expect(report.pictures).toBe(2)
+  })
+
+  it('keeps a hidden story node, shot order and picture links through export and import', async () => {
+    const pictureId = await picture({ results: [] })
+    const draft = { ...story, shots: story.shots.map((shot) => ({ ...shot, imageIds: shot.imageIds.map(() => pictureId) })) }
+    const outcome = await kernel.execute({ command: 'story.save', args: draft })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const original = await openDir()
+
+    const report = await kernel.importProject({ path: await exported() })
+    const imported = ((await savedDocument(report.dir)) as { nodes: Record<string, { type: string; params: typeof story }> }).nodes
+    const restored = imported[STORY]?.params
+    expect(restored).toEqual(draft)
+    expect(await savedDocument(report.dir)).toEqual(await savedDocument(original))
   })
 
   it('moves what a project spent with its bundle, and opening it does not carry its pictures over again', async () => {
