@@ -33,7 +33,7 @@ const fake = vi.hoisted(() => {
     change: vi.fn(async () => {}),
   }
   const api = {
-    service: vi.fn(() => ({})),
+    creator: vi.fn(() => ({ credential: 'test-grant' })),
     identity: vi.fn(async () => ({ publicKey: 'owner' })),
     hello: vi.fn(async () => {}),
     createRoom: vi.fn(async () => ({ room: `${++number}`.padStart(8, '0') + '-0000-4000-8000-000000000000' })),
@@ -48,6 +48,7 @@ const fake = vi.hoisted(() => {
     reset: () => {
       rooms.length = 0
       number = 0
+      api.createRoom.mockClear()
     },
   }
 })
@@ -83,6 +84,17 @@ function serve(current?: () => unknown) {
 }
 
 beforeEach(() => fake.reset())
+
+it('refuses an expired grant before asking the service to create a room', async () => {
+  const routes = serve()
+  fake.api.creator.mockImplementationOnce(() => {
+    throw new Error('建房授权已过期')
+  })
+
+  await expect(routes.handlers.peerHost('edit', caller)).rejects.toThrow('建房授权已过期')
+  expect(fake.api.createRoom).not.toHaveBeenCalled()
+  expect(fake.rooms).toHaveLength(0)
+})
 
 it('keeps independently invited members in separate owner rooms', async () => {
   const routes = serve()
