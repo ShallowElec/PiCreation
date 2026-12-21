@@ -20,26 +20,34 @@ const workspace = fileURLToPath(new URL('../../..', import.meta.url))
 const open = new Set<ElectronApplication>()
 const launches = new WeakMap<TestInfo, number>()
 
-/** Kernels `startKernel` started that have not exited yet. */
-const kernels = new Set<ChildProcess>()
+/** A timed-out close is no longer in `open`. Keep its process until we observe an actual exit. */
+const running = new Map<ChildProcess, () => string>()
+
+function track(child: ChildProcess, state: () => string) {
+  if (child.exitCode !== null || child.signalCode !== null || !child.pid) return
+  running.set(child, state)
+  child.once('exit', () => running.delete(child))
+}
 
 /**
- * Ends a kernel and everything it started. Off Windows it leads a process group of its own (`startKernel`), so one
- * signal reaches its plugin hosts and their programs too, even those a kernel that is stuck would never stop.
+ * Both Playwright's Electron launcher and `startKernel` start a new process group off Windows, so one signal
+ * reaches their plugin hosts too. Only the worker's own children that outlived their tests are left here.
  */
-async function kill(kernel: ChildProcess) {
-  const exited = new Promise((resolve) => kernel.once('exit', resolve))
-  if (process.platform === 'win32') kernel.kill('SIGKILL')
-  else process.kill(-kernel.pid!, 'SIGKILL')
+async function kill(child: ChildProcess) {
+  const state = running.get(child)
+  if (!state || !child.pid) return
+  console.error(`Worker stopping a leftover process: ${state()}`)
+  const exited = new Promise((resolve) => child.once('exit', resolve))
+  if (process.platform === 'win32') child.kill('SIGKILL')
+  else process.kill(-child.pid, 'SIGKILL')
   await exited
 }
 
 /**
  * The tests' `test`. It closes the apps a test leaves open, so a test that times out before its own `finally` still
- * saves their traces. A test that times out never reaches its `finally`, and a kernel it started outlives the worker,
- * so the worker ends the kernels left running as it stops.
+ * saves their traces. If the timeout interrupts a close, the worker cleans up after the test has failed.
  */
-export const test = playwrightTest.extend<{ closeLeftoverApps: void }, { stopLeftoverKernels: void }>({
+export const test = playwrightTest.extend<{ closeLeftoverApps: void }, { stopLeftoverProcesses: void }>({
   closeLeftoverApps: [
     // eslint-disable-next-line no-empty-pattern -- Playwright reads a fixture's dependencies from this pattern; it has none.
     async ({}, use) => {
@@ -48,11 +56,11 @@ export const test = playwrightTest.extend<{ closeLeftoverApps: void }, { stopLef
     },
     { auto: true },
   ],
-  stopLeftoverKernels: [
+  stopLeftoverProcesses: [
     // eslint-disable-next-line no-empty-pattern -- as above.
     async ({}, use) => {
       await use()
-      await Promise.all([...kernels].map(kill))
+      await Promise.all([...running.keys()].map(kill))
     },
     { auto: true, scope: 'worker' },
   ],
@@ -69,14 +77,20 @@ async function record(app: ElectronApplication) {
   launches.set(testInfo, count)
   const path = testInfo.outputPath(`electron-trace-${count}.zip`)
   const context = app.context()
+  let phase = 'starting trace'
+  track(app.process(), () => `Electron #${count}, ${phase}, context closed: ${context.isClosed()}`)
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true, title: testInfo.title })
+  phase = 'running'
   open.add(app)
   const close = app.close.bind(app)
   app.close = async () => {
     open.delete(app)
+    phase = 'saving trace'
     // An app that quit or crashed by itself has no context left to stop tracing in.
     if (!context.isClosed()) await context.tracing.stop({ path })
+    phase = 'waiting for quit'
     await close()
+    phase = 'close returned'
   }
 }
 
@@ -182,8 +196,7 @@ export function startKernel(home: string, args: string[] = []): Promise<{ kernel
     // On Windows a detached kernel would open a console window of its own.
     { env: { ...process.env, PICREATION_MOCK_STEP_MS: '0' }, stdio: ['ignore', 'pipe', 'inherit'], detached: process.platform !== 'win32' },
   )
-  kernels.add(kernel)
-  kernel.once('exit', () => kernels.delete(kernel))
+  track(kernel, () => 'standalone kernel')
   return new Promise((resolve, reject) => {
     kernel.stdout?.on('data', (chunk: Buffer) => {
       const url = chunk.toString().match(/on (http:\/\/\S+\?token=\S+)/)?.[1]

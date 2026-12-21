@@ -108,8 +108,11 @@ test('the queue counts runs as its rows do, and a row selects its picture as the
     await draft.locator('.card2d-field').fill('雾中灯塔')
     await draft.locator('.card2d-field').press('Enter')
     await expect(draft).toHaveCount(0)
-    await makePicture(window, [0.7, 0.3], '海边的小屋')
+    // The draft closes before its create and run requests finish. Let draftAt dismiss the first inspector.
+    await expect(window.locator('.inspector')).toBeVisible()
     const queue = window.getByRole('button', { name: /^队列/ })
+    await expect(queue).toHaveAttribute('aria-label', '队列：1 项生成中')
+    await makePicture(window, [0.7, 0.3], '海边的小屋')
     await expect(queue).toHaveAttribute('aria-label', '队列：1 项生成中，1 项排队中')
     await openQueue(window)
     await window.getByRole('button', { name: '雾中灯塔', exact: true }).click()
