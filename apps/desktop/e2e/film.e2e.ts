@@ -35,6 +35,9 @@ test('exports a two-shot episode with inspected previews after switching episode
     await editor.getByRole('button', { name: '播放', exact: true }).click()
     await expect(editor.getByRole('button', { name: '暂停', exact: true })).toBeVisible()
     await editor.getByRole('button', { name: '暂停', exact: true }).click()
+    await editor.locator('.film-video').last().click()
+    const inspector = editor.getByRole('complementary', { name: '检视器' })
+    await expect(inspector).toBeVisible()
 
     await editor.getByRole('button', { name: '剧集', exact: true }).click()
     const episodes = page.getByRole('dialog', { name: '剧集' })
@@ -42,6 +45,8 @@ test('exports a two-shot episode with inspected previews after switching episode
     await episodes.getByLabel('剧集名称').fill('第 2 集')
     await episodes.getByRole('button', { name: '创建', exact: true }).click()
     await expect(page.getByRole('button', { name: '第 2 集', exact: true })).toBeVisible()
+    await expect(inspector).toBeHidden()
+    await expect(editor.locator('.film-video')).toHaveCount(0)
     await views.getByRole('button', { name: '剧本', exact: true }).click()
     const secondScript = page.getByRole('main', { name: '剧本' })
     await secondScript.getByLabel('剧本', { exact: true }).fill('第二集独立剧本。')

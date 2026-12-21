@@ -17,7 +17,7 @@ import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
 import { elapsedFrames, visualSlices } from './playback'
-import { useFilm } from './project'
+import { useFilm, type FilmEditor } from './project'
 import { Episodes, SaveProblem } from './ProjectTools'
 import { Timeline } from './Timeline'
 import { Versions } from './Versions'
@@ -38,6 +38,11 @@ const sizes = [
 
 export function FilmWorkspace({ store }: { store: Store }) {
   const editor = useFilm(store)
+  const documentId = useStore(store, (s) => s.documentId)
+  return <EpisodeWorkspace key={documentId + '-' + activeEpisode(editor.film).id} editor={editor} store={store} />
+}
+
+function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor }) {
   const { film } = editor
   const episode = activeEpisode(film)
   const cut = activeCut(episode)
