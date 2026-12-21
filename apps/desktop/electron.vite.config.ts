@@ -41,6 +41,7 @@ export default defineConfig({
           '/events',
           '/assets',
           '/thumbs',
+          '/library/',
           '/hello',
           '/export/',
           '/s/',
