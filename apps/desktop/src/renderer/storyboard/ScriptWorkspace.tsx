@@ -4,6 +4,7 @@
  * source index, plus split-by-line, external Agent prompt handoff and shot table import.
  */
 import type { ProjectDocument } from '@picreation/core'
+import type { Film } from '@picreation/kernel/shared/film'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
@@ -20,6 +21,7 @@ const EMPTY_SELECTION: SelectionSpan = { start: 0, end: 0, text: '' }
 export function ScriptWorkspace({
   doc,
   plan,
+  film,
   validChoiceIds,
   mayEdit,
   locked,
@@ -48,6 +50,7 @@ export function ScriptWorkspace({
 }: {
   doc: ProjectDocument
   plan: StoryDraft
+  film: Film
   validChoiceIds: ReadonlySet<string>
   mayEdit: boolean
   locked: boolean
@@ -319,7 +322,7 @@ export function ScriptWorkspace({
               {plan.shots.map((shot, index) => {
                 const linkedId = linked(shot.id)
                 const media = resolveShotMedia(doc, shot, linkedId)
-                const refStatus = shotRefStatus(shot, validChoiceIds)
+                const refStatus = shotRefStatus(shot, validChoiceIds, film)
                 return (
                   <button
                     key={shot.id}
@@ -350,7 +353,7 @@ export function ScriptWorkspace({
                     <div className="script-shot-copy">
                       <div className="script-shot-top">
                         <span className="mono story-num">{shotDisplayNumber(shot, index)}</span>
-                        {refStatus.staleIds.length > 0 ? (
+                        {refStatus.needsAttention ? (
                           <span className="story-shot-state warn">{refStatus.label}</span>
                         ) : media.kind === 'linked' ? (
                           <span className="story-shot-state ok">已上画布</span>

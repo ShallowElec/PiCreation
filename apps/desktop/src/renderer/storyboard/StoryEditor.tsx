@@ -4,7 +4,7 @@
  * triggers 「添加到画布」, keeping the script and shot list editable afterwards.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { activeEpisode, emptyFilm, filmSchema } from '@picreation/kernel/shared/film'
+import { activeEpisode, emptyFilm, filmSchema, type Film } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import { FILM } from '@picreation/kernel/shared/nodeTypes'
@@ -18,6 +18,7 @@ import { BillingPills } from '../chrome/BillingPill'
 import { ServerStatus } from '../chrome/ServerStatus'
 import { WorkspaceTabs } from '../chrome/TopClusters'
 import { ProjectTools } from '../film/ProjectTools'
+import { shotSettings } from '../film/shotMedia'
 import * as icon from '../icons'
 import { holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
@@ -49,6 +50,9 @@ interface PendingConfirm {
 interface ShotRefStatus {
   validCount: number
   staleIds: string[]
+  checkedNames: string[]
+  missingNames: string[]
+  olderNames: string[]
   needsAttention: boolean
   label: string
 }
@@ -57,16 +61,22 @@ interface ShotRefStatus {
 export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
 
 /** Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. */
-export function shotRefStatus(
-  shot: Pick<StoryShot, 'imageIds' | 'references' | 'people' | 'scene'>,
-  validIds: ReadonlySet<string>,
-): ShotRefStatus {
+export function shotRefStatus(shot: StoryShot, validIds: ReadonlySet<string>, film?: Film): ShotRefStatus {
   const staleIds = shot.imageIds.filter((id) => !validIds.has(id))
   const validCount = shot.imageIds.length - staleIds.length
-  if (staleIds.length > 0) return { validCount, staleIds, needsAttention: true, label: '参考图已失效' }
+  const settings = film ? shotSettings(film, shot) : []
+  const visualSettings = settings.filter((setting) => setting.entity.kind !== 'voice')
+  const checkedNames = visualSettings.map((setting) => setting.entity.name)
+  const missingNames = visualSettings.filter((setting) => setting.missingPicture).map((setting) => setting.entity.name)
+  const olderNames = visualSettings.filter((setting) => setting.stale).map((setting) => setting.entity.name)
   const wantsRef = Boolean(shot.references.trim() || shot.people.trim() || shot.scene.trim())
-  if (validCount === 0 && wantsRef) return { validCount, staleIds, needsAttention: true, label: '缺参考图' }
-  return { validCount, staleIds, needsAttention: false, label: '' }
+  const labels = [
+    ...(staleIds.length > 0 ? ['参考图已失效'] : []),
+    ...(missingNames.length > 0 ? [`缺${missingNames.join('、')}参考`] : []),
+    ...(olderNames.length > 0 ? [`${olderNames.join('、')}旧版`] : []),
+    ...(visualSettings.length === 0 && validCount === 0 && !staleIds.length && wantsRef ? ['缺参考图'] : []),
+  ]
+  return { validCount, staleIds, checkedNames, missingNames, olderNames, needsAttention: labels.length > 0, label: labels.join(' · ') }
 }
 
 /**
@@ -175,6 +185,10 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const choices = useMemo(() => referenceChoices(doc), [doc])
   const validChoiceIds = useMemo(() => new Set(choices.map((choice) => choice.id)), [choices])
+  const film = useMemo(() => {
+    const parsed = filmSchema.safeParse(doc.nodes[FILM]?.params)
+    return parsed.success ? parsed.data : emptyFilm()
+  }, [doc])
   const busy = applying || leaving
 
   /** Saves pending changes before leaving the story workspace; blocks leaving if saving fails or conflicts. */
@@ -589,6 +603,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
           <ScriptWorkspace
             doc={doc}
             plan={plan}
+            film={film}
             validChoiceIds={validChoiceIds}
             mayEdit={mayEdit}
             locked={busy}
@@ -619,6 +634,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
           <BoardWorkspace
             doc={doc}
             plan={plan}
+            film={film}
             choices={choices}
             validChoiceIds={validChoiceIds}
             mayEdit={mayEdit}

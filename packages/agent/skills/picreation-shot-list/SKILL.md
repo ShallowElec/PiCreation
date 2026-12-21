@@ -27,6 +27,8 @@ The table is an editable proposal. Do not create media, alter a PiCreation proje
 
 When connected to PiCreation through MCP, call `read_story` with no arguments first for the open episode, scene name and script length. Then call it with the exact episode, scene identity and source range. Keep its returned source text unchanged. Its `references` are the only reusable picture node IDs; `referenceAssets` maps each one to a `picreation://asset/<asset>` resource when you need to inspect it. Do not use a picture or text outside that response. To save a proposal for review, call `suggest_storyboard` with that same episode, range and source text, your proposed shots and concise notes. It creates a separate suggestion: it does not replace the live shot list, generate media or apply a visual style. If the source no longer matches, read the scene again instead of guessing where it moved.
 
+The `settings` list identifies the visual references pinned to each selected shot. Its `pictures` are asset IDs for inspection through `picreation://asset/<asset>`. Keep them out of `imageIds`, which accepts only canvas node IDs from `references`.
+
 On a split, retain the existing ID on the part with the original opening. Give only new shots fresh IDs using the writer's convention, or an unused letter suffix. Preserve later numbers and manual edits. Show any conflict with the changed script and recheck both neighboring cuts.
 
 Check the sequence against the source for omitted actions, lines, sounds and on-screen text. Trace each shot back to its source or label the addition. Sum the timed shots, label estimates and call out unresolved timings or budget conflicts. Return the draft for review. A breakdown alone authorizes no media generation or project changes.

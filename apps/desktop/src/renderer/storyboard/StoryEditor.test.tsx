@@ -1,5 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { emptyFilm } from '@picreation/kernel/shared/film'
+import { emptyFilm, filmSchema } from '@picreation/kernel/shared/film'
 import { FILM } from '@picreation/kernel/shared/nodeTypes'
 import { STORY } from '@picreation/kernel/shared/story'
 import { useState, type ReactNode } from 'react'
@@ -8,7 +8,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import type { Shot } from './plan'
 import type { StoryDraft, StoryShot } from './draft'
-import { findSourceRange, isSourceChanged, resolveShotMedia, StoryEditor } from './StoryEditor'
+import { findSourceRange, isSourceChanged, resolveShotMedia, shotRefStatus, StoryEditor } from './StoryEditor'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', {
@@ -474,6 +474,111 @@ it('shows only one missing-ref hint per shot, keeps an independent button when s
   await shown.click('移除失效参考图')
   expect(draftHarness.latest?.shots[1]?.imageIds).toEqual([])
   expect(shown.text()).not.toContain('参考图已失效')
+})
+
+it('checks every matching visual setting without treating another entity reference as sufficient', () => {
+  const settingAsset = asset('c')
+  const film = emptyFilm()
+  const episode = {
+    ...film.episodes[0]!,
+    shots: [
+      {
+        id: 's1',
+        references: [
+          { entityId: 'lin', revisionId: 'lin-old' },
+          { entityId: 'pier', revisionId: 'pier-current' },
+        ],
+      },
+    ],
+  }
+  const configured = {
+    ...film,
+    episodes: [episode],
+    entities: [
+      {
+        id: 'lin',
+        name: '林遥',
+        kind: 'character' as const,
+        current: 'lin-current',
+        revisions: [
+          { id: 'lin-old', created: 1, notes: '', avoid: '', references: [], variant: '' },
+          {
+            id: 'lin-current',
+            created: 2,
+            notes: '',
+            avoid: '',
+            references: [{ asset: settingAsset, kind: 'image' as const, name: '林遥' }],
+            variant: '',
+          },
+        ],
+      },
+      {
+        id: 'pier',
+        name: '防波堤',
+        kind: 'place' as const,
+        current: 'pier-current',
+        revisions: [
+          {
+            id: 'pier-current',
+            created: 1,
+            notes: '',
+            avoid: '',
+            references: [{ asset: settingAsset, kind: 'image' as const, name: '防波堤' }],
+            variant: '',
+          },
+        ],
+      },
+      {
+        id: 'recorder',
+        name: '录音机',
+        kind: 'prop' as const,
+        current: 'recorder-current',
+        revisions: [
+          {
+            id: 'recorder-current',
+            created: 1,
+            notes: '',
+            avoid: '',
+            references: [{ asset: settingAsset, kind: 'image' as const, name: '录音机' }],
+            variant: '',
+          },
+        ],
+      },
+      {
+        id: 'father',
+        name: '父亲',
+        kind: 'voice' as const,
+        current: 'father-current',
+        revisions: [{ id: 'father-current', created: 1, notes: '', avoid: '', references: [], variant: '' }],
+      },
+    ],
+  }
+  const shot = { ...makeShot({ people: '林遥', scene: '防波堤', action: '林遥握紧录音机', sound: '父亲旁白' }), id: 's1' }
+  const parsed = filmSchema.safeParse(configured)
+  if (!parsed.success) throw parsed.error
+  const status = shotRefStatus(shot, new Set(), configured)
+
+  expect(status.missingNames).toEqual(['林遥'])
+  expect(status.olderNames).toEqual(['林遥'])
+  expect(status.label).toBe('缺林遥参考 · 林遥旧版')
+  expect(status.label).not.toContain('防波堤')
+  expect(status.label).not.toContain('录音机')
+  expect(status.label).not.toContain('父亲')
+
+  draftHarness.initial = { title: '潮声', script: '', shots: [shot] }
+  draftHarness.linked = vi.fn(() => 'linked-1')
+  const document = {
+    nodes: { [FILM]: { type: FILM, params: configured }, 'linked-1': pictureNode('linked-1', '镜头 1', asset('d')) },
+    edges: {},
+  }
+  const boardStore = storyStore({ document })
+  boardStore.set({ workspace: 'board' })
+  const board = mount(<StoryEditor store={boardStore} mode="board" />)
+  expect(board.text()).toContain('缺林遥参考 · 林遥旧版')
+
+  const scriptStore = storyStore({ document })
+  const script = mount(<StoryEditor store={scriptStore} mode="script" />)
+  expect(script.text()).toContain('缺林遥参考 · 林遥旧版')
 })
 
 it('locks the workspace content with inert during apply/leaving and unlocks for retry on failure', async () => {

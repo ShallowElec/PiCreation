@@ -232,6 +232,42 @@ describe('story MCP tools', () => {
     expect(result.text).not.toContain('Mina listens.')
   })
 
+  it('shares only the pinned picture version of a setting in the selected shots', async () => {
+    const lamp = await reference('lamp')
+    const film = emptyFilm()
+    const old = {
+      id: 'old',
+      created: 1,
+      notes: 'Glass',
+      avoid: '',
+      variant: '',
+      references: [{ asset: lamp.asset, kind: 'image' as const, name: 'Lighthouse' }],
+    }
+    film.entities = [
+      {
+        id: 'prop',
+        name: 'Lamp',
+        kind: 'prop',
+        current: 'new',
+        revisions: [old, { ...old, id: 'new', notes: 'Unreleased redesign', references: [] }],
+      },
+      { id: 'place', name: 'Private scene', kind: 'place', current: 'old', revisions: [old] },
+    ]
+    film.episodes[0]!.shots = [
+      { id: 'shot-1', references: [{ entityId: 'prop', revisionId: 'old' }] },
+      { id: 'shot-2', references: [{ entityId: 'place', revisionId: 'old' }] },
+    ]
+    const saved = session.execute({ command: 'film.save', args: { film } }, undefined)
+    expect(saved.ok).toBe(true)
+    const { text } = await call('read_story', { episodeId: 'episode-1', scene: 'Harbor', anchor: range }, 'read')
+    expect(JSON.parse(text)).toMatchObject({
+      settings: [{ shotId: 'shot-1', name: 'Lamp', version: 'old', notes: 'Glass', pictures: [lamp.asset] }],
+      references: [],
+    })
+    expect(text).not.toContain('Unreleased redesign')
+    expect(text).not.toContain('Private scene')
+  })
+
   it('retains a simultaneous writer edit while checking a proposed shot reference', async () => {
     const lamp = await reference('lamp')
     saveStory({ ...live, shots: [{ ...live.shots[0]!, imageIds: [lamp.id] }] })

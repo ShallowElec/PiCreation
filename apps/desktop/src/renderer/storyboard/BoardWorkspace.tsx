@@ -4,6 +4,7 @@
  * canvas-linked thumbnails. Never requires shot numbers or optional fields.
  */
 import type { ProjectDocument } from '@picreation/core'
+import type { Film } from '@picreation/kernel/shared/film'
 import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { Item } from '../chrome/ViewMenu'
@@ -40,6 +41,7 @@ const nudgeDuration = (current: string, delta: number): string => {
 export function BoardWorkspace({
   doc,
   plan,
+  film,
   choices,
   validChoiceIds,
   mayEdit,
@@ -78,6 +80,7 @@ export function BoardWorkspace({
 }: {
   doc: ProjectDocument
   plan: StoryDraft
+  film: Film
   choices: readonly { id: string; name: string }[]
   validChoiceIds: ReadonlySet<string>
   mayEdit: boolean
@@ -129,12 +132,12 @@ export function BoardWorkspace({
   const canReorder = editable && filter === 'all'
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
-  const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds).needsAttention).length
+  const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds, film).needsAttention).length
   const knownSeconds = plan.shots.reduce((sum, shot) => sum + (parseSeconds(shot.duration) ?? 0), 0)
   const unknownSeconds = plan.shots.filter((shot) => parseSeconds(shot.duration) === null).length
 
   const filtered = plan.shots.filter((shot) => {
-    if (filter === 'missing') return shotRefStatus(shot, validChoiceIds).needsAttention
+    if (filter === 'missing') return shotRefStatus(shot, validChoiceIds, film).needsAttention
     if (filter === 'linked') return Boolean(linked(shot.id))
     return true
   })
@@ -148,7 +151,7 @@ export function BoardWorkspace({
   const renderThumb = (shot: StoryShot, index: number) => {
     const linkedId = linked(shot.id)
     const media = resolveShotMedia(doc, shot, linkedId)
-    const refStatus = shotRefStatus(shot, validChoiceIds)
+    const refStatus = shotRefStatus(shot, validChoiceIds, film)
     const num = shotDisplayNumber(shot, index)
     return (
       <div className="board-still-col">
@@ -180,7 +183,7 @@ export function BoardWorkspace({
   const renderShotNotes = (shot: StoryShot) => {
     const linkedId = linked(shot.id)
     const media = resolveShotMedia(doc, shot, linkedId)
-    const refStatus = shotRefStatus(shot, validChoiceIds)
+    const refStatus = shotRefStatus(shot, validChoiceIds, film)
     // Show the missing/stale reference hint once per shot: in the empty thumbnail when visible, or as an independent
     // button below the prose when stills are hidden or the thumbnail is occupied by an image/pending canvas card.
     const thumbShowsGap = !hideStills && !media.url && media.kind !== 'linked-pending' && refStatus.needsAttention
@@ -604,7 +607,7 @@ export function BoardWorkspace({
     const linkedId = linked(detailShot.id)
     const linkedMedia = linkedId ? resolveShotMedia(doc, detailShot, linkedId) : null
     const selectedRefs = new Set(detailShot.imageIds)
-    const refStatus = shotRefStatus(detailShot, validChoiceIds)
+    const refStatus = shotRefStatus(detailShot, validChoiceIds, film)
 
     return (
       <aside className="board-detail-panel" aria-label="镜头详情">
@@ -738,9 +741,11 @@ export function BoardWorkspace({
                   )}
                 </div>
               ) : refStatus.needsAttention ? (
-                <Status tone="warn">缺参考图</Status>
+                <Status tone="warn">{refStatus.label}</Status>
               ) : refStatus.validCount > 0 ? (
                 <Chip>已关联 {refStatus.validCount} 张</Chip>
+              ) : refStatus.checkedNames.length > 0 ? (
+                <Chip>已核对 {refStatus.checkedNames.join('、')}</Chip>
               ) : (
                 <span className="detail-muted">无参考图</span>
               )}
@@ -1085,7 +1090,7 @@ export function BoardWorkspace({
                         return (
                           <div
                             key={shot.id}
-                            className={`ruler-seg${shotRefStatus(shot, validChoiceIds).needsAttention ? ' missing' : ''}`}
+                            className={`ruler-seg${shotRefStatus(shot, validChoiceIds, film).needsAttention ? ' missing' : ''}`}
                             style={{ flex: sec }}
                           >
                             <div className="ruler-seg-top">

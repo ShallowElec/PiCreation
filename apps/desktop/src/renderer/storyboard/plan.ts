@@ -194,5 +194,5 @@ export function agentSelectionRequest({
   source: string
 }): string {
   const args = JSON.stringify({ episodeId, scene, anchor })
-  return `请通过 PiCreation MCP 仅处理以下选区。先调用 read_story（无参数）核对当前剧集，再用下面参数调用 read_story。核对返回的 source 与复制的原文完全一致；只使用该范围、返回的重叠镜头和参考。随后仅调用 suggest_storyboard 回写候选。不要生成媒体，不要修改现有剧本或分镜。\n\nread_story 参数：\n\`\`\`json\n${args}\n\`\`\`\n\n已选原文：\n${source}`
+  return `请通过 PiCreation MCP 仅处理以下选区。先调用 read_story（无参数）核对当前剧集，再用下面参数调用 read_story。核对返回的 source 与复制的原文完全一致；只使用选区内的完整镜头和返回的参考。随后仅调用 suggest_storyboard 回写候选。不要生成媒体，不要修改现有剧本或分镜。\n\nread_story 参数：\n\`\`\`json\n${args}\n\`\`\`\n\n已选原文：\n${source}`
 }

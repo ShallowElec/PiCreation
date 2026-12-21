@@ -67,6 +67,46 @@ interface Reference {
   asset: string
 }
 
+async function hasFile(ctx: ToolContext, asset: string): Promise<boolean> {
+  const path = ctx.session.project.assetPath(asset)
+  if (!path) return false
+  try {
+    return (await lstat(path)).isFile()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+/** Pinned settings are separate from reusable canvas nodes. Never substitute an unapproved, newer version. */
+async function pinnedSettings(ctx: ToolContext, { film, episode }: LocatedStory, shots: StoryDraft['shots']) {
+  const ids = new Set(shots.map((shot) => shot.id))
+  const settings = []
+  for (const shot of episode.shots) {
+    if (!ids.has(shot.id)) continue
+    for (const ref of shot.references) {
+      const entity = film.entities.find((e) => e.id === ref.entityId)
+      const version = entity?.revisions.find((v) => v.id === ref.revisionId)
+      if (!entity || !version || entity.kind === 'voice') continue
+      const pictures = []
+      for (const source of version.references) {
+        if (source.kind === 'image' && (await hasFile(ctx, source.asset))) pictures.push(source.asset)
+      }
+      settings.push({
+        shotId: shot.id,
+        name: entity.name,
+        kind: entity.kind,
+        version: version.id,
+        notes: version.notes,
+        variant: version.variant,
+        avoid: version.avoid,
+        pictures,
+      })
+    }
+  }
+  return settings
+}
+
 /** Only a current picture from a scoped shot may be exposed as an MCP resource or reused by a proposal. */
 async function scopedReferences(ctx: ToolContext, shots: readonly StorySuggestion['shots'][number][]): Promise<Reference[]> {
   const references: Reference[] = []
@@ -77,17 +117,7 @@ async function scopedReferences(ctx: ToolContext, shots: readonly StorySuggestio
     const image = readImage(ctx.session.bus.document.nodes[id])
     const shown = image && shownResult(image)
     if (!shown || kindOf(shown) !== 'image') continue
-    const path = ctx.session.project.assetPath(shown.asset)
-    const exists = path
-      ? await lstat(path).then(
-          (state) => state.isFile(),
-          (error: NodeJS.ErrnoException) => {
-            if (error.code === 'ENOENT') return false
-            throw error
-          },
-        )
-      : false
-    if (exists) references.push({ id, asset: shown.asset })
+    if (await hasFile(ctx, shown.asset)) references.push({ id, asset: shown.asset })
   }
   return references
 }
@@ -156,7 +186,8 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
           'invalid',
           'Read a scene with episodeId, scene and anchor together, or call read_story with no arguments for the index.',
         )
-      const { episode, story } = locate(ctx, episodeId)
+      const located = locate(ctx, episodeId)
+      const { episode, story } = located
       checkScene(episode, story, identity)
       const source = selected(story, range)
       const shots = scopedShots(story, range)
@@ -174,6 +205,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
             shots: shots.map((shot) => ({ ...shot, imageIds: shot.imageIds.filter((id) => allowed.has(id)) })),
             references: references.map((reference) => reference.id),
             referenceAssets: Object.fromEntries(references.map((reference) => [reference.id, reference.asset])),
+            settings: await pinnedSettings(ctx, located, shots),
           },
           null,
           2,
