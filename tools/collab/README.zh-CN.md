@@ -33,7 +33,9 @@ node tools/collab/check.mjs --state /srv/picreation-collab/state
 node tools/collab/check.mjs --state /srv/picreation-collab/state --url https://collab.example.com
 ```
 
-外部检查先发送 `GET /health`，再用本机状态中的公钥验证带签名的 `POST /hello`。它不会建房、申请中转凭据或读取项目。`check.mjs --state` 只读公开配置。健康检查通过不代表 NAT 穿透已验证。邀请真实协作者前，分别测试直连、TURN TCP/TLS 回退、过期邀请和撤销创建凭据。
+单用 `--state` 只读取本机公开配置。单用 `--url` 只检查 `GET /health`，返回 `verified: false`。同时指定两项会用本机公钥核对 `POST /hello` 的签名，验证通过才返回 `verified: true`。超时限额包含两次请求的 TLS 握手和响应正文读取。
+
+检查不会建房、申请中转凭据或读取项目。邀请真实协作者前，分别测试直连、TURN TCP/TLS 回退、邀请过期和撤销建房授权。
 
 ## 管理
 

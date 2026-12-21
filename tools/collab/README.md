@@ -33,7 +33,9 @@ node tools/collab/check.mjs --state /srv/picreation-collab/state
 node tools/collab/check.mjs --state /srv/picreation-collab/state --url https://collab.example.com
 ```
 
-The external check sends `GET /health`, then verifies the signed `POST /hello` identity against the public key in local state. It does not create a room, request TURN credentials, or inspect a project. `check.mjs --state` only reads public configuration. A completed health check does not prove that NAT traversal works. Test direct ICE, TURN TCP/TLS fallback, an expired invitation, and a revoked creator credential before inviting real collaborators.
+`--state` alone reads the local public configuration. `--url` alone checks `GET /health` and reports `verified: false`. Supply both to verify the signed `POST /hello` challenge against the local public key. Only a valid signature returns `verified: true`. The timeout covers both requests, including TLS and response bodies.
+
+The check never creates rooms, requests TURN credentials or reads projects. Test direct ICE, TURN TCP/TLS fallback, an expired invitation and a revoked creator credential before inviting real collaborators.
 
 ## Service administration
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createPublicKey, randomBytes, verify } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { request } from 'node:https'
 import { resolve } from 'node:path'
 
 function usage() {
@@ -35,54 +36,67 @@ async function stateCheck(directory) {
   return { config, summary: { serviceId: config.serviceId, origin: origin.origin, turn } }
 }
 
-async function endpointCheck(value, timeout, expected) {
-  const origin = publicOrigin(value)
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeout)
-  try {
-    const response = await fetch(new URL('/health', origin), { redirect: 'error', signal: controller.signal })
-    if (!response.ok) throw new Error(`/health returned ${response.status}`)
-    const health = await response.json()
-    if (health?.ok !== true) throw new Error('/health did not confirm ok')
-    if (expected && health.serviceId !== expected.serviceId) throw new Error('/health returned a different service')
-    if (!expected) return { origin: origin.origin, ok: true }
-
-    const nonce = randomBytes(32).toString('base64url')
-    const helloResponse = await fetch(new URL('/hello', origin), {
-      method: 'POST',
-      redirect: 'error',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ nonce }),
-      signal: controller.signal,
-    })
-    if (!helloResponse.ok) throw new Error(`/hello returned ${helloResponse.status}`)
-    const hello = await helloResponse.json()
-    if (hello.serviceId !== expected.serviceId || hello.publicKey !== expected.publicKey || hello.nonce !== nonce)
-      throw new Error('/hello returned a different service identity')
-    if (typeof hello.protocolVersion !== 'number' || typeof hello.signature !== 'string')
-      throw new Error('/hello has no identity signature')
-    const message = JSON.stringify({ version: hello.protocolVersion, serviceId: hello.serviceId, publicKey: hello.publicKey, nonce })
-    if (!verify(null, Buffer.from(message), createPublicKey(expected.publicKey), Buffer.from(hello.signature, 'base64url')))
-      throw new Error('/hello signature did not verify')
-    return { origin: origin.origin, ok: true, verified: true }
-  } finally {
-    clearTimeout(timer)
+// Use one deadline for the whole check, including TLS and both response bodies.
+async function readEndpoint(origin, path, signal, body) {
+  const options = body ? { method: 'POST', headers: { 'content-type': 'application/json' }, signal } : { method: 'GET', signal }
+  const response = await new Promise((resolve, reject) => {
+    request(new URL(path, origin), options, resolve).on('error', reject).end(body)
+  }).catch((error) => {
+    throw new Error(`${path} ${signal.aborted ? 'timed out' : 'connection failed'}`, { cause: error })
+  })
+  if (response.statusCode !== 200) {
+    response.destroy()
+    throw new Error(`${path} returned ${response.statusCode}`)
   }
+  const chunks = []
+  let length = 0
+  try {
+    for await (const chunk of response) {
+      length += chunk.length
+      if (length > 65_536) break
+      chunks.push(chunk)
+    }
+  } catch (error) {
+    throw new Error(`${path} ${signal.aborted ? 'timed out' : 'response interrupted'}`, { cause: error })
+  }
+  if (length > 65_536) throw new Error(`${path} response too large`)
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-const state = option('--state')
-const url = option('--url')
-const timeout = Number(option('--timeout-ms') ?? 5_000)
-if ((state === undefined && url === undefined) || !Number.isSafeInteger(timeout) || timeout < 100 || timeout > 30_000) {
-  console.error(usage())
-  process.exitCode = 2
-} else {
-  try {
-    const local = state ? await stateCheck(state) : undefined
-    const result = url ? await endpointCheck(url, timeout, local?.config) : local?.summary
-    console.log(JSON.stringify(result))
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
-    process.exitCode = 1
+export async function endpointCheck(value, timeout, expected) {
+  const origin = publicOrigin(value)
+  const signal = AbortSignal.timeout(timeout)
+  const health = await readEndpoint(origin, '/health', signal)
+  if (health?.ok !== true) throw new Error('/health did not confirm ok')
+  if (expected && health.serviceId !== expected.serviceId) throw new Error('/health returned a different service')
+  if (!expected) return { origin: origin.origin, ok: true, verified: false }
+
+  const nonce = randomBytes(32).toString('base64url')
+  const hello = await readEndpoint(origin, '/hello', signal, JSON.stringify({ nonce }))
+  if (hello.serviceId !== expected.serviceId || hello.publicKey !== expected.publicKey || hello.nonce !== nonce)
+    throw new Error('/hello returned a different service identity')
+  if (typeof hello.protocolVersion !== 'number' || typeof hello.signature !== 'string') throw new Error('/hello has no identity signature')
+  const message = JSON.stringify({ version: hello.protocolVersion, serviceId: hello.serviceId, publicKey: hello.publicKey, nonce })
+  if (!verify(null, Buffer.from(message), createPublicKey(expected.publicKey), Buffer.from(hello.signature, 'base64url')))
+    throw new Error('/hello signature did not verify')
+  return { origin: origin.origin, ok: true, verified: true }
+}
+
+if (import.meta.main) {
+  const state = option('--state')
+  const url = option('--url')
+  const timeout = Number(option('--timeout-ms') ?? 5_000)
+  if ((state === undefined && url === undefined) || !Number.isSafeInteger(timeout) || timeout < 100 || timeout > 30_000) {
+    console.error(usage())
+    process.exitCode = 2
+  } else {
+    try {
+      const local = state ? await stateCheck(state) : undefined
+      const result = url ? await endpointCheck(url, timeout, local?.config) : local?.summary
+      console.log(JSON.stringify(result))
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error))
+      process.exitCode = 1
+    }
   }
 }
