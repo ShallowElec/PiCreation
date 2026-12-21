@@ -96,6 +96,7 @@ it('a model stays under the pointer and is refused over another card', async () 
   const drag = {
     items: [],
     files: [],
+    dropEffect: 'copy',
     types: [MODEL_TYPE],
     getData: () => {
       if (protectedData) throw new Error('drag data is protected until drop')
@@ -112,6 +113,7 @@ it('a model stays under the pointer and is refused over another card', async () 
   )
   const preview = bring()?.dropping?.rects[0]
   expect([preview, bring()?.dropping?.invalid]).toEqual([{ x: 340, y: 420, w: 320, h: 160 }, '已有卡片'])
+  expect(drag.dropEffect).toBe('none')
   expect(newRecipe).not.toHaveBeenCalled()
   protectedData = false
   await page.settle(() =>
@@ -136,6 +138,7 @@ it('a model stays under the pointer and is refused over another card', async () 
     } as unknown as React.DragEvent),
   )
   expect([bring()?.dropping?.rects[0], bring()?.dropping?.invalid]).toEqual([{ x: 840, y: 920, w: 320, h: 160 }, undefined])
+  expect(drag.dropEffect).toBe('copy')
   protectedData = false
   await page.settle(() =>
     bring()?.handlers.onDrop({

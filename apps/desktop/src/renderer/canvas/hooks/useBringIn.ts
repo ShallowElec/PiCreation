@@ -213,6 +213,7 @@ export function useBringIn(b: Bring): BringIn {
       // Drag data is protected until drop, so use the new-picture dimensions that every model starts from here.
       const { width, height } = store.state.settings
       const { rect, invalid } = modelDrop(world, { width, height })
+      if (invalid) e.dataTransfer.dropEffect = 'none'
       const next = { rects: [rect], into: null, model: true, ...(invalid && { invalid: '已有卡片' as const }) }
       if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
       return

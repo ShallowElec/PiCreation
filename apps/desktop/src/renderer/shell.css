@@ -8630,6 +8630,8 @@ button.first-run-plan {
 
 /* A model from the library stays under the pointer. Its shape is a placement decision, not the drifting file preview. */
 .drop-glow.model-drop {
+  /* Hover lifts the occupied card, but the reason a drop is refused must stay above it. */
+  z-index: 4;
   border: calc(1px * var(--inv)) solid oklch(0.84 0.035 190 / 0.88);
   background: oklch(0.84 0.035 190 / 0.06);
   box-shadow: none;
@@ -8644,12 +8646,13 @@ button.first-run-plan {
 
 .drop-reason {
   position: absolute;
-  top: calc(-22px * var(--inv));
-  left: 0;
-  padding: calc(2px * var(--inv)) calc(6px * var(--inv));
-  border-radius: calc(4px * var(--inv));
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, calc(-100% - 12px * var(--inv)));
+  padding: calc(4px * var(--inv)) calc(9px * var(--inv));
+  border-radius: calc(12px * var(--inv));
   color: oklch(0.85 0.12 25);
-  background: oklch(0.18 0.03 25 / 0.92);
+  background: oklch(0.2 0.04 25);
   font-size: calc(12px * var(--inv));
   line-height: calc(16px * var(--inv));
   white-space: nowrap;

@@ -74,10 +74,22 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
     const occupied = await node(window, '占位图片').boundingBox()
     if (!occupied) throw new Error('no picture to test an occupied drop')
     const overPicture = { clientX: occupied.x + occupied.width / 2, clientY: occupied.y + occupied.height / 2 }
+    await window.mouse.move(overPicture.clientX, overPicture.clientY)
     await canvas.dispatchEvent('dragover', { dataTransfer, ...overPicture })
     const invalid = window.locator('.model-drop.invalid')
     await expect(invalid).toHaveCount(1)
     await expect(invalid.locator('.drop-reason')).toHaveText('已有卡片')
+    // The hovered card rises above its neighbours. Probe the painted order without permanently intercepting the drag.
+    const visible = await invalid.locator('.drop-reason').evaluate((label) => {
+      const { x, y, width, height } = label.getBoundingClientRect()
+      label.style.pointerEvents = 'auto'
+      try {
+        return document.elementFromPoint(x + width / 2, y + height / 2) === label
+      } finally {
+        label.style.removeProperty('pointer-events')
+      }
+    })
+    expect(visible).toBe(true)
     const invalidBox = await invalid.boundingBox()
     if (!invalidBox) throw new Error('no occupied model preview')
     expect(Math.abs(invalidBox.x + invalidBox.width / 2 - overPicture.clientX)).toBeLessThan(2)
