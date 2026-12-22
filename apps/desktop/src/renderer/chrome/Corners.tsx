@@ -761,7 +761,17 @@ function useSteadyRows(list: readonly RunState[], nameOf: (id: string) => string
         return run ? [{ run, ended: !now.has(node), name: seen?.name }] : []
       })
     : list.map((run) => ({ run, ended: false, name: nameOf(run.node) }))
-  const hold = { onPointerEnter: () => setHeld(list.map((r) => r.node)), onPointerLeave: () => setHeld(null) }
+  // The element's own `pointerleave` ends it: React tells of a leave by the `pointerout` before it, and none comes from
+  // what is gone from under the pointer, as a row's 取消 is once pressed, so the rows would stay held.
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const letGo = () => setHeld(null)
+    el.addEventListener('pointerleave', letGo)
+    return () => el.removeEventListener('pointerleave', letGo)
+  }, [])
+  const hold = { ref, onPointerEnter: () => setHeld(list.map((r) => r.node)) }
   return { rows, held: held !== null, hold }
 }
 
