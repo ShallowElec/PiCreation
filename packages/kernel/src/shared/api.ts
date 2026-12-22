@@ -588,6 +588,8 @@ export interface ProjectSummary {
   name: string
   /** When its project.json was last written, in ms since the epoch. */
   modified: number
+  /** When its folder was made, in ms since the epoch; absent once that is gone. */
+  created?: number
   /** Its place among the projects opened last, 0 being the one opened most recently; absent when not among them. */
   opened?: number
   pictures: number
@@ -605,6 +607,8 @@ export interface ProjectSummary {
   owner?: string
   /** On a server, with `owner`: whether the person may change the project shared with them, or only look at it. */
   role?: ProjectRole
+  /** On a server, the person's own, which they shared with others. */
+  shared?: true
   /** A project opened before whose folder is gone; it has nothing else to show. */
   missing?: boolean
   /**
@@ -616,8 +620,10 @@ export interface ProjectSummary {
   bounds: { x: number; y: number; w: number; h: number }
   /** Its largest and newest pictures, at most `LAYOUT_LIMIT`, as they sit on its canvas. */
   layout: IslandItem[]
-  /** A still the project selected for its home cover, when it has one. */
+  /** The picture its card shows: the one its film opens with, else its newest; absent when it has none. */
   cover?: string
+  /** The first words of its script, for a card with no picture to show. */
+  words?: string
   /** Shots in its storyboards, those of all its episodes together. */
   shots?: number
   /** Seconds its episodes run, each by its first cut, when there are pictures to play. */

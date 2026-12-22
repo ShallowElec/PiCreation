@@ -2,8 +2,9 @@ import { expect, it, vi } from 'vitest'
 import type { Actor } from '@picreation/core'
 import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
-import { client, start } from './bridge'
-import { connect, onPluginEvent, Store } from './store'
+import { defaultRecipe } from '@picreation/kernel/shared/image'
+import { api, client, start } from './bridge'
+import { connect, keepStart, onPluginEvent, Store, type StartDraft } from './store'
 import { toast } from './toast'
 
 vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -85,6 +86,46 @@ it("outlines on a server the pictures the person's own agent writes, not another
   write(2, 'agent:bob', "by bob's agent")
   write(3, 'agent:builtin', 'by no one')
   expect([...store.state.agentTouched]).toEqual(['by her agent'])
+})
+
+const settings = { model: 'm', tier: '', width: 1024, height: 1024, count: 1 }
+const offered = { capabilities: [], models: [], samplers: [], schedulers: [], controls: [] }
+/** What was written on an empty canvas: `prompt`, and the models picked for it and to start with. */
+const written = (prompt: string): StartDraft => ({ recipe: defaultRecipe(settings, offered, prompt), picked: true, offer: 'sd' })
+
+it.each<[string, StartDraft, [dir: string, account: string], StartDraft]>([
+  ['the words and the choices of this project', written('海边的灯塔'), ['/a', 'ann'], written('海边的灯塔')],
+  ['none of another project', written('海边的灯塔'), ['/b', 'ann'], {}],
+  ['none of another person', written('海边的灯塔'), ['/a', 'bob'], {}],
+  // The sample clears a project without words away, and the next one gets its folder.
+  ['no choices made without words', written(' '), ['/a', 'ann'], {}],
+])('an empty canvas opened again in this window has %s', (_, start, [dir, account], shown) => {
+  const kept = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  }
+  /** The page as it loads with the project in `dir` for the person of `account`. */
+  const load = (dir: string, account: string) => {
+    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '未命名项目', dir }, principal: { account } }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    keepStart(store, storage)
+    return store
+  }
+  load('/a', 'ann').set({ start })
+  expect(load(dir, account).state.start).toEqual(shown)
+})
+
+it('a page someone else signs in to shows nothing of what was written on its empty canvas', async () => {
+  const { store } = page('ann')
+  store.set({ start: written('海边的灯塔') })
+  const principal = { account: 'bob', scopes: ['view', 'edit'] }
+  const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], principal } as unknown as Session
+  vi.spyOn(api, 'session').mockResolvedValueOnce(session)
+  vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
+  await store.reload()
+  expect(store.state.start).toEqual({})
 })
 
 it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {

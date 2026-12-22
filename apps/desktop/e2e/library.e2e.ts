@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { launch, launchAtStart, makePicture, media, newHome, node, openCurrentProject, test } from './app'
+import { canvasKeys, launch, launchAtStart, makePicture, media, newHome, node, openCurrentProject, test } from './app'
 
 test('a returning owner chooses a project before seeing the canvas and can return to the list', async () => {
   const app = await launchAtStart()
@@ -12,18 +12,97 @@ test('a returning owner chooses a project before seeing the canvas and can retur
     await expect(page.locator('.canvas')).toHaveCount(0)
     await openCurrentProject(page)
     await expect(home).toHaveCount(0)
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
     await page.getByRole('button', { name: '项目', exact: true }).click()
     await home.getByRole('button', { name: '新建项目', exact: true }).click()
     await expect(page.locator('.project-name')).toHaveText('未命名项目 2')
     await page.reload()
-    await expect(home.getByRole('button', { name: '打开「未命名项目 2」' })).toHaveAttribute('aria-current', 'true')
+    const made = home.getByRole('button', { name: '打开「未命名项目」', exact: true })
+    await expect(made).toBeVisible()
+    // The open one, empty and never named, is what 新建项目 would make: not listed, and gone back into.
+    await expect(home.getByRole('button', { name: '打开「未命名项目 2」' })).toHaveCount(0)
+    await home.getByRole('button', { name: '新建项目', exact: true }).click()
+    await expect(page.locator('.project-name')).toHaveText('未命名项目 2')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 680))
-    await home.getByRole('button', { name: '更多操作：未命名项目 2', exact: true }).click()
-    await expect(page.getByRole('button', { name: /^删除(?: 先打开其他项目)?$/ })).toBeInViewport({ ratio: 1 })
+    await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
+    await expect(page.getByRole('button', { name: '删除', exact: true })).toBeInViewport({ ratio: 1 })
     await page.getByRole('button', { name: '导出项目', exact: true }).click({ trial: true })
     await page.keyboard.press('Escape')
-    await home.getByRole('button', { name: '打开「未命名项目」' }).click()
+    await made.click()
     await expect(page.locator('.project-name')).toHaveText('未命名项目')
+  } finally {
+    await app.close()
+  }
+})
+
+test('deleting a project by the keyboard moves the focus to the project beside it, or without one to 新建项目', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    // Two to list: the open one, empty and never named, is not.
+    for (const [prompt, next] of [
+      ['雾中灯塔', '未命名项目 2'],
+      ['海边的小屋', '未命名项目 3'],
+    ] as const) {
+      await makePicture(page, [0.4, 0.3], prompt)
+      await page.getByRole('button', { name: '项目', exact: true }).click()
+      await home.getByRole('button', { name: '新建项目', exact: true }).click()
+      await expect(page.locator('.project-name')).toHaveText(next)
+    }
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '更多操作：未命名项目 2', exact: true }).press('Enter')
+    await page.getByRole('button', { name: '删除', exact: true }).press('Enter')
+    await expect(home.getByRole('button', { name: '打开「未命名项目」', exact: true })).toBeFocused()
+    await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).press('Enter')
+    await page.getByRole('button', { name: '删除', exact: true }).press('Enter')
+    await expect(home.getByRole('button', { name: '新建项目', exact: true })).toBeFocused()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a group named in a project’s menu is made by Enter, which puts the focus back on the menu’s button, or by a click elsewhere', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    const menu = home.getByRole('button', { name: '更多操作：未命名项目', exact: true })
+    const type = async (name: string) => {
+      await menu.press('Enter')
+      await page.getByRole('button', { name: /^移到分组/ }).press('Enter')
+      await page.getByRole('button', { name: '新建分组…', exact: true }).press('Enter')
+      await page.getByRole('textbox', { name: '分组名称', exact: true }).fill(name)
+    }
+    await type('短片')
+    await page.keyboard.press('Enter')
+    await expect(home.getByRole('button', { name: '短片', exact: true })).toBeVisible()
+    await expect(menu).toBeFocused()
+    await type('长片')
+    await home.getByRole('heading', { name: '项目', exact: true }).click()
+    await expect(home.getByRole('button', { name: '长片', exact: true })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a long project name is cut short on its card and does not widen the project page', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
+    await page.getByRole('button', { name: '重命名', exact: true }).click()
+    const long = '海边灯塔的一天'.repeat(18)
+    await home.getByRole('textbox', { name: '项目名称', exact: true }).fill(long)
+    await page.keyboard.press('Enter')
+    await expect(home.getByRole('heading', { name: long })).toBeVisible()
+    expect(await home.locator('.home-scroll').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0)
   } finally {
     await app.close()
   }
@@ -88,15 +167,16 @@ async function still(target: Locator) {
 }
 
 /**
- * Double-clicks the sky, which makes a project and opens it, and waits for the page of that project. Opening a project
- * loads the page anew, and what is pressed before the new page is up is lost with the old one.
+ * Double-clicks the sky, which makes a project and opens it, and waits for the page of that project, whose canvas has
+ * the keys then. Opening a project loads the page anew, and what is pressed before the new page is up is lost with the
+ * old one.
  */
 async function doubleClickSky(window: Page) {
   const at = await skyPoint(window)
   const loaded = window.waitForEvent('load')
   await window.mouse.dblclick(at.x, at.y)
   await loaded
-  await window.locator('.canvas').waitFor()
+  await canvasKeys(window)
 }
 
 /** Pinches out over the middle of the canvas: in one burst, or `sustained`, one step a frame until the library shows. */

@@ -10,7 +10,7 @@ import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
 import { api, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
 import { pickPath, serverPath, serverShell, shell } from '../shell'
-import { reloadAfter, type Store } from '../store'
+import { dropStart, reloadAfter, type Store } from '../store'
 import { toast } from '../toast'
 import { failed } from './commands'
 import { chooseFile, download } from './files'
@@ -81,10 +81,29 @@ export function importedReport(): ImportReport | null {
 }
 
 export const projects = {
-  /** Opens the project in `dir`. */
   async open(dir: string): Promise<void> {
     await forgetNow()
     go(await api.openProject(dir))
+  },
+
+  /**
+   * Opens the listed project `gone`, whose folder is gone, in `dir`, where the person says it is now. `followed` hears
+   * how it is listed there, for what the page keeps about it by its key, before the page that then loads anew reads
+   * that; not when the kernel opened another project instead (`openProject`).
+   */
+  async locate(gone: string, dir: string, followed: (now: ProjectSummary) => void): Promise<void> {
+    await forgetNow()
+    const locating = (async () => {
+      const before = new Set((await api.listProjects()).map((p) => p.dir))
+      const answer = await api.openProject(dir, gone)
+      const listed = await api.listProjects()
+      // On a server this page's own project stays the open one.
+      const now = listed.find((p) => (answer ? !before.has(p.dir) : p.open))
+      if (now && !listed.some((p) => p.dir === gone)) followed(now)
+      return answer
+    })()
+    reloadAfter(locating)
+    go(await locating)
   },
 
   /** Opens a new project. */
@@ -114,8 +133,13 @@ export const projects = {
   /** Moves the project to the trash; `listed` lists the projects again, after the move and after 撤销. */
   async trash(p: Listed, listed: () => void): Promise<void> {
     const { batch } = await api.trashProject(p.dir)
+    const putBack = dropStart(p.dir)
     listed()
-    toast(`已删除「${p.name}」`, ACTION_MS, { label: '撤销', run: () => void api.restoreProject(batch).then(listed, failed) })
+    const restored = () => {
+      putBack()
+      listed()
+    }
+    toast(`已删除「${p.name}」`, ACTION_MS, { label: '撤销', run: () => void api.restoreProject(batch).then(restored, failed) })
   },
 
   /**
@@ -162,8 +186,8 @@ export const projects = {
 
   importFile: (file: File): Promise<void> => importFrom({ file }),
 
-  /** Opens the sample board the app came with as a new project. */
-  openSampleBoard: (): Promise<void> => opened(() => api.openSampleBoard()),
+  /** Opens the sample board the app came with as a new project; with `keep` the open one stays though nothing is in it. */
+  openSampleBoard: (keep: boolean): Promise<void> => opened(() => api.openSampleBoard(keep)),
 
   /**
    * Asks for a project file on the kernel's machine and imports it; a desktop window on a server asks for one on this

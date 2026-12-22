@@ -10,7 +10,7 @@ import type { DownloadRequest, LoginProvider, LogLevel, ModelEntry } from '@picr
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { AgentService } from './agentService'
@@ -63,8 +63,8 @@ import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { personalCredentials, PluginManager } from './pluginManager'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
-import { PROJECT_FILE } from './project'
-import { Projects } from './projects'
+import { folderGone, folderThere, PROJECT_FILE, refuseMissing } from './project'
+import { hasProject, holdsProject, Projects } from './projects'
 import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
 import { LAN_SHARE, Remote, type Listener } from './remote'
@@ -169,9 +169,10 @@ import { DownloadRequests } from './workerRequests'
 import { GpuRate } from './workerRate'
 import { WorkerUsage } from './workerUsage'
 import { haltMachine, IdleShutdown, underway } from './idleShutdown'
+import { NEW_PROJECT } from './shared/calls/project'
 import { workerCalls, type RequestedDownload } from './shared/calls/worker'
 import { SERVER_MACHINE } from './shared/calls/machines'
-import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
+import { recordInstall, Workspace } from './workspace'
 
 interface CommonOptions {
   /** Where the kernel keeps preferences, thumbnails, runtimes, installed plugins and the plugins' own data. */
@@ -407,6 +408,7 @@ const FAKE_PLUGIN = 'picreation.fake-backend'
 const SERVER_EVERY_MS = 1000
 /** How long a person's download waits for the server's worker to answer before they hear it cannot be reached. */
 const SERVER_REACH_MS = 60_000
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
 /**
@@ -451,8 +453,8 @@ function peopleOf(people: string | undefined): (account: string) => Vault | null
 }
 
 /**
- * Opens the project used last (when it is gone, the default one) and returns the kernel. The plugins start after it
- * returns, so serving the page is never held up by a plugin. Rejects when no project can be opened at all.
+ * Opens the project used last (when it does not open, the default one or a new one) and returns the kernel. The plugins
+ * start after it returns, so serving the page is never held up by a plugin. Rejects when no project can be opened at all.
  */
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { dataDir, version, base = '/' } = options
@@ -1229,6 +1231,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     if (options.project !== undefined && at !== resolve(options.project))
       throw new KernelError('refused', '在服务器上，每个项目在自己的页面里打开')
     projects.refuseMoving(at)
+    // A folder the person points at may become a new project. One on their list is opened for the project in it: with
+    // its project.json gone, taken by a sync say, an empty one would be saved in its place. A server's kernel is given
+    // one its gateway made.
+    if (options.project !== undefined || projects.isListed(at, account)) await holdsProject(at)
+    else await refuseMissing(at)
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
     const unlock = locked?.dir === at ? null : await lockProject(at)
@@ -1257,6 +1264,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     await other?.close()
     if (unlock) await before?.unlock()
     await projects.opened(dir, account)
+    await projects.named({ [at]: opened.project.name }, account)
   }
 
   /** Where a model download goes on a kernel that runs on a server's worker: to the worker, for the person who asked. */
@@ -1715,33 +1723,81 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   if (!gateway && !options.worker) await projects.recoverRelocations()
   await carried.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
-  notice = await plugins.loadSecrets()
-  const { projects: folder, lastProject: last } = persons.get(OWNER)
+  const notices = [await plugins.loadSecrets()]
+  const { projects: chosen, lastProject: last, recentProjects: recent = [], projectNames = {} } = persons.get(OWNER)
   backends.remember({
     get: (account) => persons.get(account).runsOn ?? {},
     save: (account, runsOn) => persons.patch(account, { runsOn }),
     ...(options.principalHeader ? { pathFree: true } : {}),
   })
-  if (folder) workspace.projects = folder
+  const { own } = workspace
+  /** Has new projects go to this kernel's own folder until the next start rather than to `folder`, which `why` keeps from it. */
+  const leaveFolder = (folder: string, why: string) => {
+    workspace.projects = own
+    logs.add('kernel', 'warn', `new projects go to ${own}, not the projects folder ${folder}: ${why}`)
+    notices.push(`${folderGone(folder)}，新项目先放在默认文件夹`)
+  }
+  if (chosen) {
+    try {
+      // Gone with the projects in it, its disk not mounted say, it is not made again. Where the disk mounts on it, it
+      // is there and empty meanwhile, and what is made in it now would be hidden once the disk is back.
+      if (!(await folderThere(chosen))) leaveFolder(chosen, 'it is not there')
+      else if (recent.some((dir) => dirname(dir) === resolve(chosen)) && (await readdir(chosen)).length === 0)
+        leaveFolder(chosen, 'it is empty, though projects opened from it are remembered')
+      else workspace.projects = chosen
+    } catch (error) {
+      leaveFolder(chosen, messageOf(error))
+    }
+  }
+  /**
+   * Opens the project a start begins in: the last one, else the default one, else a new one. One that does not open
+   * counts as not there, whatever keeps it, or the app would not start at all while a disk is away or another computer
+   * has the project open. Only what keeps a new project from this kernel's own folder too is thrown.
+   */
+  const openFirst = async (): Promise<void> => {
+    if (last) {
+      const name = projectNames[last] ?? basename(last)
+      try {
+        // Opened without its project.json, the folder would become a new, empty project under the name of theirs.
+        if (await hasProject(last)) return await openProject(last, basename(last), OWNER)
+        logs.add('kernel', 'warn', `could not find the last project ${last}`)
+        notices.push(`找不到上次的项目「${name}」`)
+      } catch (error) {
+        logs.add('kernel', 'warn', `could not reopen ${last}: ${messageOf(error)}`)
+        notices.push(`无法打开上次的项目「${name}」（${messageOf(error)}）`)
+      }
+    }
+    for (;;) {
+      const first = workspace.dirOf(NEW_PROJECT)
+      try {
+        // Unless it is the very one that did not open, the default project is the first the app made.
+        if (first !== last && (await hasProject(first))) return await openProject(first, NEW_PROJECT, OWNER)
+      } catch (error) {
+        logs.add('kernel', 'warn', `could not open the default project ${first}: ${messageOf(error)}`)
+      }
+      try {
+        const made = await projects.make(OWNER, version)
+        return await openProject(made, basename(made), OWNER)
+      } catch (error) {
+        if (workspace.projects === own) throw error
+        leaveFolder(workspace.projects, messageOf(error))
+      }
+    }
+  }
   // A worker has no project to open, and runs on no machine but its own.
   if (!options.worker) {
     // Before the project opens, so a run it picks up on a machine finds that machine's backends.
     await machines.sync()
-    let opened = false
-    if (options.project !== undefined) {
+    if (options.project === undefined) await openFirst()
+    else {
       await openProject(options.project, basename(options.project), OWNER)
-      opened = true
-    } else if (last) {
-      try {
-        await openProject(last, basename(last), OWNER)
-        opened = true
-      } catch (error) {
-        logs.add('kernel', 'warn', `could not reopen ${last}: ${error instanceof Error ? error.message : String(error)}`)
-        notice = `无法打开上次的项目「${basename(last)}」，已打开默认项目（${error instanceof Error ? error.message : String(error)}）`
-      }
+      // The gateway may know it only by the folder it was registered at.
+      void gateway
+        ?.ask('renamed', { name: current().project.name })
+        .catch((error: unknown) => logs.add('kernel', 'warn', `could not tell the gateway the project's name: ${messageOf(error)}`))
     }
-    if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT, OWNER)
   }
+  notice = notices.filter((said) => said !== undefined).join('；') || undefined
   const { sharesChanged } = options
   // Set by `openProject` above, which the narrowing of `session` cannot see.
   const started = session as Session | null

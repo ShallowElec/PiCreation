@@ -3,19 +3,23 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { State } from '../store'
 import {
   addHomeGroup,
+  changedText,
   coverThumbUrl,
   filterOrganizedProjects,
   filterProjects,
-  gridBalanceClass,
+  homeFilters,
   homeOrganizationKey,
   homeProjectKey,
+  isBlank,
   mergeCurrentProject,
+  moveHomeProject,
   readHomeOrganization,
-  setHomeGroup,
   shouldStartOnHome,
+  sortProjects,
   toggleArchived,
   toggleFavorite,
   writeHomeOrganization,
+  type HomeOrganization,
 } from './home'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -78,26 +82,89 @@ it('merges the live open project name into summaries and orders the open project
   ])
 })
 
-it('picks the open project thumbUrl or libraryThumbUrl for closed projects and null when missing', () => {
-  const layout = [{ x: 0, y: 0, w: 100, h: 100, thumb: 'abc.png' }]
-  expect(coverThumbUrl(summary({ open: true, cover: 'chosen.png', layout }))).toBe('thumbs/512/chosen.png')
-  expect(coverThumbUrl(summary({ open: true, layout }))).toBe('thumbs/512/abc.png')
-  expect(coverThumbUrl(summary({ open: false, key: 'k9', layout }))).toBe('library/k9/thumbs/512/abc.png')
-  expect(coverThumbUrl(summary({ missing: true, layout }))).toBeNull()
+it('shows the open project by the name another window gave it, while this page has only the app’s', () => {
+  const merged = mergeCurrentProject([summary({ name: '海边灯塔', open: true })], { dir: '/projects/a', name: '未命名项目' }, emptyDoc)
+  expect(merged.map((p) => p.name)).toEqual(['海边灯塔'])
 })
 
-it('filters projects by query and ownership scope and picks balanced grid modifiers', () => {
+it('picks the open project thumbUrl or libraryThumbUrl for closed projects and null when missing', () => {
+  const cover = 'abc.png'
+  expect(coverThumbUrl(summary({ open: true, cover }), 1024)).toBe('thumbs/1024/abc.png')
+  expect(coverThumbUrl(summary({ open: false, key: 'k9', cover }), 512)).toBe('library/k9/thumbs/512/abc.png')
+  expect(coverThumbUrl(summary({ missing: true, cover }), 512)).toBeNull()
+  expect(coverThumbUrl(summary(), 512)).toBeNull()
+})
+
+it('filters projects by query and ownership scope', () => {
   const list = [summary({ dir: '/p/a', name: '海边灯塔' }), summary({ dir: '/p/b', name: '雾港', owner: '阿明', role: 'view' })]
   expect(filterProjects(list, '灯塔', 'all').map((p) => p.name)).toEqual(['海边灯塔'])
   expect(filterProjects(list, '', 'shared').map((p) => p.name)).toEqual(['雾港'])
   expect(filterProjects(list, '', 'mine').map((p) => p.name)).toEqual(['海边灯塔'])
-  expect([gridBalanceClass(2), gridBalanceClass(3), gridBalanceClass(4), gridBalanceClass(5), gridBalanceClass(6)]).toEqual([
-    'few-12',
-    'few-3',
-    'few-4',
-    'few-5',
-    'many',
-  ])
+})
+
+const none: HomeOrganization = { favorites: [], archived: [], groups: {} }
+
+it.each<[string, Partial<ProjectSummary>[], Partial<HomeOrganization>, string[]]>([
+  ['nothing kept', [{}], {}, []],
+  ['a favourite', [{}], { favorites: ['key:k1'] }, ['收藏']],
+  ['a series', [{ episodes: 2 }], {}, ['系列']],
+  ['an archived one', [{}], { archived: ['key:k1'] }, ['归档']],
+  ['a favourite series put away', [{ episodes: 2 }], { favorites: ['key:k1'], archived: ['key:k1'] }, ['归档']],
+  ['a group with one in it, and one without', [{}], { groups: { 短片: ['key:k1'], 广告: [] } }, ['短片']],
+  ['a favourite that is gone', [{}], { favorites: ['key:k9'] }, []],
+  ['one shared with the person beside their own', [{}, { key: 'k2', owner: '阿明' }], {}, ['我的', '共享给我']],
+])('offers only the filters that hold something: %s', (_, projects, kept, labels) => {
+  const filters = homeFilters(projects.map(summary), { ...none, ...kept })
+  expect(filters.map(({ label }) => label)).toEqual(labels)
+})
+
+it('sorts by name as it is read, by when each was made, or leaves them as last opened', () => {
+  const projects = [
+    summary({ name: '第 10 集', created: 1 }),
+    summary({ name: '第 2 集', created: 3 }),
+    summary({ name: '八月列车', created: 2 }),
+  ]
+  const named = (sort: Parameters<typeof sortProjects>[1]) => sortProjects(projects, sort).map((p) => p.name)
+  expect(named('name')).toEqual(['八月列车', '第 2 集', '第 10 集'])
+  expect(named('created')).toEqual(['第 2 集', '八月列车', '第 10 集'])
+  expect(named('opened')).toEqual(['第 10 集', '第 2 集', '八月列车'])
+})
+
+it.each([
+  ['今天 00:05', new Date(2026, 11, 22, 0, 5)],
+  ['今天 21:40', new Date(2026, 11, 22, 21, 40)],
+  ['昨天', new Date(2026, 11, 21, 23, 59)],
+  ['12 月 18 日', new Date(2026, 11, 18, 9)],
+  ['2025 年 12 月 31 日', new Date(2025, 11, 31, 9)],
+])('says %s of a project changed then', (said, at) => {
+  expect(changedText(at.getTime(), new Date(2026, 11, 22, 22))).toBe(said)
+})
+
+it.each<[string, boolean, Partial<ProjectSummary>, object, string?]>([
+  ['the open project, empty and never named', true, {}, {}],
+  ['one numbered, as a second one is', true, { name: '未命名项目 2' }, {}],
+  ['one named on this page, before the list has it', false, {}, {}, '海边灯塔'],
+  ['one named in another window, which only the list has', false, { name: '海边灯塔' }, {}],
+  ['one with a script and no cards', false, {}, { story: {} }],
+  ['one whose cards are gone but not their files', false, { bytes: 4096 }, {}],
+  ['one that is not open', false, { dir: '/projects/harbor' }, {}],
+  ['one outside the projects folder, where a new one goes', false, { elsewhere: true }, {}],
+  ['one whose folder is gone', false, { missing: true }, {}],
+  ['one that cannot be read', false, { problem: 'EACCES' }, {}],
+  ['another person’s', false, { owner: '阿明' }, {}],
+  ['one shared with others', false, { shared: true }, {}],
+])('takes %s for nothing yet: %s', (_, blank, over, nodes, name = '未命名项目') => {
+  const listed = summary({ dir: '/projects/new', name: '未命名项目', bytes: 0, open: true, ...over })
+  expect(isBlank(listed, { name, dir: '/projects/new' }, { nodes, edges: {} } as Parameters<typeof isBlank>[2])).toBe(blank)
+})
+
+it('gives a project’s star, archive and group to the key it has in another folder, out of the group that key had', () => {
+  const organization = { favorites: ['a', 'old'], archived: ['old'], groups: { 短片: ['old', 'a'], 旧片: ['new'] } }
+  expect(moveHomeProject(organization, 'old', 'new')).toEqual({
+    favorites: ['a', 'new'],
+    archived: ['new'],
+    groups: { 短片: ['a', 'new'], 旧片: [] },
+  })
 })
 
 it('keeps favorites, archives and named groups in this browser and filters archived projects out of ordinary views', () => {
@@ -112,7 +179,7 @@ it('keeps favorites, archives and named groups in this browser and filters archi
   const storageKey = homeOrganizationKey({ id: 'device-a' }, { name: '剪辑机' })
   expect(storageKey).not.toContain('海边灯塔')
   let organization = toggleFavorite({ favorites: [], archived: [], groups: {} }, homeProjectKey(lighthouse))
-  organization = setHomeGroup(addHomeGroup(organization, '短片'), homeProjectKey(lighthouse), '短片')
+  organization = addHomeGroup(organization, '短片', homeProjectKey(lighthouse))
   organization = toggleArchived(organization, homeProjectKey(harbor))
   writeHomeOrganization(storageKey, organization)
 

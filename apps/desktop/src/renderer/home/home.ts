@@ -1,20 +1,18 @@
 /**
  * Pure state helpers for the independent Projects Home page: deciding whether a page load lands on the home page or
- * straight on the canvas, merging live state of the open project into `listProjects()` summaries, filtering and
- * picking real thumbnail addresses.
+ * straight on the canvas, merging live state of the open project into `listProjects()` summaries, filtering, sorting,
+ * picking real thumbnail addresses and saying when a project was last changed.
  */
 import type { ProjectDocument } from '@picreation/core'
 import { libraryThumbUrl, thumbUrl, type ProjectSummary } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { PrincipalInfo } from '@picreation/kernel/shared/auth'
-import { miniatureOf } from '@picreation/kernel/shared/miniature'
+import { UNTITLED } from '@picreation/kernel/shared/calls/project'
+import { filmSummary, miniatureOf } from '@picreation/kernel/shared/miniature'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { State } from '../store'
 
 const hasScope = (state: Pick<State, 'principal'>, scope: Scope): boolean => state.principal.scopes.includes(scope)
-
-/** Valid thumbnail width from `THUMB_WIDTHS` crisp enough for wide 16:9 home covers without pulling full originals. */
-const COVER_WIDTH: ThumbWidth = 512
 
 /** Whether `pathname` addresses a specific project page on a server (`/p/<16-hex>/`). */
 const isExplicitProjectPath = (pathname: string): boolean => /\/p\/[0-9a-f]{16}\//.test(pathname)
@@ -40,7 +38,7 @@ export function shouldStartOnHome(state: Pick<State, 'principal' | 'server'>, { 
 }
 
 /**
- * Merges the live open project's name and picture miniature into the summaries from `listProjects()`, and orders
+ * Merges the live open project's name, picture miniature and film into the summaries from `listProjects()`, and orders
  * recently opened projects first (open project first when unlisted), then by last modified time descending.
  */
 export function mergeCurrentProject(
@@ -48,7 +46,7 @@ export function mergeCurrentProject(
   project: State['project'],
   doc: ProjectDocument,
 ): ProjectSummary[] {
-  const live = miniatureOf(Object.values(doc.nodes))
+  const live = { ...miniatureOf(Object.values(doc.nodes)), ...filmSummary(doc.nodes) }
   let found = false
   const merged = summaries.map((item) => {
     if (item.dir !== project.dir) return item.open ? { ...item, open: false } : item
@@ -56,7 +54,8 @@ export function mergeCurrentProject(
     return {
       ...item,
       dir: project.dir,
-      name: project.name,
+      // Named in another window, it still goes by the name the app gave it here.
+      name: UNTITLED.test(project.name) ? item.name : project.name,
       open: true,
       ...live,
     }
@@ -83,6 +82,23 @@ export function mergeCurrentProject(
   })
 }
 
+/**
+ * Whether `listed`, a project as the kernel lists it, is the open one, `project`, and nothing yet: in the projects
+ * folder and there, the person's own and shared with no one, still under the name the app gave it, with nothing in its
+ * document `doc` and no files. It is what 新建项目 would make, so that enters it, and it is not on the page.
+ */
+export const isBlank = (listed: ProjectSummary, project: State['project'], doc: ProjectDocument): boolean =>
+  listed.dir === project.dir &&
+  !listed.elsewhere &&
+  !listed.missing &&
+  listed.problem === undefined &&
+  !listed.owner &&
+  !listed.shared &&
+  UNTITLED.test(listed.name) &&
+  UNTITLED.test(project.name) &&
+  listed.bytes === 0 &&
+  Object.keys(doc.nodes).length === 0
+
 export type ProjectScope = 'all' | 'mine' | 'shared'
 
 export type HomeOrganization = {
@@ -91,9 +107,12 @@ export type HomeOrganization = {
   groups: Record<string, string[]>
 }
 
-export type HomeScope = ProjectScope | 'favorites' | 'archived' | `group:${string}`
+export type HomeScope = ProjectScope | 'favorites' | 'series' | 'archived' | `group:${string}`
 
 const EMPTY_ORGANIZATION: HomeOrganization = { favorites: [], archived: [], groups: {} }
+
+/** How long a group's name may be. */
+export const GROUP_NAME_LENGTH = 40
 
 /** A local-only key. It contains an account or device id and a server label, never project text or credentials. */
 export function homeOrganizationKey(principal: Pick<PrincipalInfo, 'account' | 'id'>, server?: { name: string }): string {
@@ -113,7 +132,7 @@ function validOrganization(value: unknown): HomeOrganization {
   const groups: Record<string, string[]> = {}
   if (record.groups && typeof record.groups === 'object')
     for (const [name, members] of Object.entries(record.groups)) {
-      const clean = name.trim().slice(0, 40)
+      const clean = name.trim().slice(0, GROUP_NAME_LENGTH)
       if (clean) groups[clean] = ids(members)
     }
   return { favorites: ids(record.favorites), archived: ids(record.archived), groups }
@@ -162,11 +181,13 @@ export function toggleArchived(organization: HomeOrganization, key: string): Hom
   }
 }
 
-export function addHomeGroup(organization: HomeOrganization, name: string): HomeOrganization {
-  const clean = name.trim().slice(0, 40)
-  if (!clean || Object.keys(organization.groups).some((group) => group.localeCompare(clean, 'zh-CN', { sensitivity: 'accent' }) === 0))
-    return organization
-  return { ...organization, groups: { ...organization.groups, [clean]: [] } }
+/** Moves a project into the group `name`, made for it unless there is one of that name, in whatever case. */
+export function addHomeGroup(organization: HomeOrganization, name: string, key: string): HomeOrganization {
+  const clean = name.trim()
+  if (!clean) return organization
+  const there = Object.keys(organization.groups).find((group) => group.localeCompare(clean, 'zh-CN', { sensitivity: 'accent' }) === 0)
+  if (there !== undefined) return setHomeGroup(organization, key, there)
+  return setHomeGroup({ ...organization, groups: { ...organization.groups, [clean]: [] } }, key, clean)
 }
 
 export function removeHomeGroup(organization: HomeOrganization, name: string): HomeOrganization {
@@ -182,6 +203,14 @@ export function setHomeGroup(organization: HomeOrganization, key: string, name?:
   return { ...organization, groups }
 }
 
+/** Gives the star, archive and group of the project kept as `from` to `to`, its key since its folder is another. */
+export function moveHomeProject(organization: HomeOrganization, from: string, to: string): HomeOrganization {
+  const follow = (keys: readonly string[]) => keys.map((key) => (key === from ? to : key))
+  const group = homeGroups(organization).find((name) => includes(organization.groups[name] ?? [], from))
+  const grouped = group === undefined ? organization : setHomeGroup(setHomeGroup(organization, from), to, group)
+  return { ...grouped, favorites: follow(organization.favorites), archived: follow(organization.archived) }
+}
+
 /** Filters ordinary project scope first, then this person's local favorite, archive or named-group view. */
 export function filterOrganizedProjects(
   summaries: readonly ProjectSummary[],
@@ -195,9 +224,45 @@ export function filterOrganizedProjects(
     const archived = includes(organization.archived, key)
     if (scope === 'archived') return archived
     if (scope === 'favorites') return !archived && includes(organization.favorites, key)
+    if (scope === 'series') return !archived && project.episodes !== undefined
     if (scope.startsWith('group:')) return !archived && includes(organization.groups[scope.slice(6)] ?? [], key)
     return !archived
   })
+}
+
+/** The person's groups by name. */
+export const homeGroups = (organization: HomeOrganization): string[] =>
+  Object.keys(organization.groups).sort((left, right) => left.localeCompare(right, 'zh-CN'))
+
+/** The filters after 全部, each only once it holds something. Without a project shared with them all are the person's own. */
+export function homeFilters(projects: readonly ProjectSummary[], organization: HomeOrganization): { scope: HomeScope; label: string }[] {
+  const filters: { scope: HomeScope; label: string }[] = [
+    ...(projects.some((p) => p.owner)
+      ? ([
+          { scope: 'mine', label: '我的' },
+          { scope: 'shared', label: '共享给我' },
+        ] as const)
+      : []),
+    { scope: 'favorites', label: '收藏' },
+    { scope: 'series', label: '系列' },
+    { scope: 'archived', label: '归档' },
+    ...homeGroups(organization).map((name) => ({ scope: `group:${name}` as const, label: name })),
+  ]
+  return filters.filter(({ scope }) => filterOrganizedProjects(projects, '', scope, organization).length > 0)
+}
+
+export const HOME_SORTS = [
+  { sort: 'opened', label: '最近打开' },
+  { sort: 'name', label: '名称' },
+  { sort: 'created', label: '创建时间' },
+] as const
+export type HomeSort = (typeof HOME_SORTS)[number]['sort']
+
+/** `projects`, which come in the order they were last opened, in the order of `sort`: by name, or the newest first. */
+export function sortProjects(projects: readonly ProjectSummary[], sort: HomeSort): ProjectSummary[] {
+  if (sort === 'name') return projects.toSorted((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+  if (sort === 'created') return projects.toSorted((a, b) => (b.created ?? 0) - (a.created ?? 0))
+  return [...projects]
 }
 
 /** Filters projects by scope and trimmed case-insensitive query against the project name or owner name. */
@@ -211,19 +276,23 @@ export function filterProjects(summaries: readonly ProjectSummary[], query: stri
   })
 }
 
-/** Returns the lead 16:9 thumbnail URL for a project card, or null when the project has no rendered thumbnails yet. */
-export function coverThumbUrl(project: Pick<ProjectSummary, 'open' | 'key' | 'missing' | 'problem' | 'cover' | 'layout'>): string | null {
-  if (project.missing || project.problem) return null
-  const first = project.cover ?? project.layout.find((item) => item.thumb !== null)?.thumb
-  if (!first) return null
-  return project.open ? thumbUrl(first, COVER_WIDTH) : libraryThumbUrl(project.key, first, COVER_WIDTH)
+/** The address of the picture on a project's card, `width` pixels wide; null for a project without one. */
+export function coverThumbUrl(
+  project: Pick<ProjectSummary, 'open' | 'key' | 'missing' | 'problem' | 'cover'>,
+  width: ThumbWidth,
+): string | null {
+  if (project.missing || project.problem || !project.cover) return null
+  return project.open ? thumbUrl(project.cover, width) : libraryThumbUrl(project.key, project.cover, width)
 }
 
-/** Balanced grid modifier for small project counts so wide screens avoid a single row above empty space. */
-export function gridBalanceClass(count: number): 'few-12' | 'few-3' | 'few-4' | 'few-5' | 'many' {
-  if (count <= 2) return 'few-12'
-  if (count === 3) return 'few-3'
-  if (count === 4) return 'few-4'
-  if (count === 5) return 'few-5'
-  return 'many'
+const TIME = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+
+/** When something last changed, as a card says it: the time only today, the year only of another year. */
+export function changedText(changed: number, now = new Date()): string {
+  const at = new Date(changed)
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (at.toDateString() === now.toDateString()) return `今天 ${TIME.format(at)}`
+  if (at.toDateString() === yesterday.toDateString()) return '昨天'
+  const day = `${at.getMonth() + 1} 月 ${at.getDate()} 日`
+  return at.getFullYear() === now.getFullYear() ? day : `${at.getFullYear()} 年 ${day}`
 }

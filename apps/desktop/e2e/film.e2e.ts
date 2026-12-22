@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { launch, test } from './app'
+import { launch, startOf, test } from './app'
 
 const dockStill = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4EBQEAAOaAYXYH7PuAAAAAElFTkSuQmCC', 'base64')
 const lighthouseStill = Buffer.from(
@@ -15,7 +15,7 @@ test('exports a two-shot episode with inspected previews after switching episode
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
     const views = page.getByRole('navigation', { name: '视图' })
 
-    await page.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '写剧本', exact: true }).click()
+    await startOf(page).getByRole('button', { name: '写剧本', exact: true }).click()
     const script = page.getByRole('main', { name: '剧本' })
     await page.getByRole('button', { name: '版本与建议' }).click()
     await page.getByRole('button', { name: '外部助手' }).click()

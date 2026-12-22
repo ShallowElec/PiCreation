@@ -6,7 +6,7 @@ import { bundleOf, hasModel, neededModels, receiveUpload, saveBundle, unpackBund
 import { freeName } from '../delivery'
 import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
-import type { Project } from '../project'
+import { refuseFolderGone, type Project } from '../project'
 import type { ImportReport } from '../shared/api'
 import { BUNDLE_EXTENSION, type bundleCalls } from '../shared/calls/bundle'
 import { cleanName, day } from '../shared/delivery'
@@ -27,17 +27,20 @@ export async function unpackProject(
   {
     workspace,
     persons,
+    projects,
     openProject,
     backends,
     plugins,
     library,
-  }: Pick<KernelParts, 'workspace' | 'persons' | 'openProject' | 'backends' | 'plugins' | 'library'>,
+  }: Pick<KernelParts, 'workspace' | 'persons' | 'projects' | 'openProject' | 'backends' | 'plugins' | 'library'>,
   archive: string,
   by: CallContext,
 ): Promise<ImportReport> {
   const account = accountOf(by.principal)
-  const folder = await jailed(by.principal, workspace.projectsOf(persons.get(account), by.principal?.root))
-  const { dir, name, document, manifest } = await unpackBundle(archive, folder, (base) => workspace.freeName(base, folder))
+  const root = by.principal?.root
+  const folder = await jailed(by.principal, workspace.projectsOf(persons.get(account), root))
+  await refuseFolderGone(folder, await jailed(by.principal, workspace.ownOf(root)))
+  const { dir, name, document, manifest } = await unpackBundle(archive, folder, (base) => projects.freeName(base, folder, account))
   const opened = await openProject(dir, name, by)
   const info = backends.info(account)
   const found = plugins.info().plugins

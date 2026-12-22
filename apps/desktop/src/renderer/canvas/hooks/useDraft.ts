@@ -100,8 +100,9 @@ interface Drafting {
   /** Flashes node `id` to say "here", as a text the draft waits on for words. */
   pulse(id: string): void
   /**
-   * The first-run map is up: the picture made from a draft is selected with the inspector left folded, so the first
-   * picture is seen on the canvas rather than behind a panel that opened by itself.
+   * The canvas is empty and opened with nothing that could make a picture: the one made from a draft is selected with the
+   * inspector left folded, so a person's first picture is seen on the canvas rather than behind a panel that opened by
+   * itself.
    */
   firstPicture?: boolean
 }
@@ -120,6 +121,8 @@ export interface DraftState {
   setSelection(ids: ReadonlySet<string>): void
   /** Where the draft is drawn in the world; null without one. */
   ghost: Rect | null
+  /** A draft is being made into a picture, which the page's copy of the project does not have yet. */
+  making: boolean
   changeDraft(update: (d: act.Draft) => act.Draft): void
   /**
    * Feeds the draft from picture or text `from` in `role`, as a line into a picture's port does, or says why it cannot.
@@ -155,10 +158,10 @@ export interface DraftState {
     exact?: boolean,
   ): void
   /**
-   * Makes the drafted picture. Leaving a draft with words or lines in it keeps it as a picture not run yet, which then
-   * waits on the start the draft waited on (`awaitingStart`) and runs once something can; one with neither goes, and the
-   * start with it. Words typed for another model before one that takes none was picked stay out of the picture and come
-   * back in the next draft, as a closed draft's do.
+   * Makes the drafted picture. Leaving a draft with words or lines in it, for another view too, keeps it as a picture
+   * not run yet, which then waits on the start the draft waited on (`awaitingStart`) and runs once something can; one
+   * with neither goes, and the start with it. Words typed for another model before one that takes none was picked stay
+   * out of the picture and come back in the next draft, as a closed draft's do.
    */
   finishDraft(start: boolean, others?: act.ModelPick[]): Promise<void>
   /**
@@ -196,6 +199,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
    */
   const kept = useRef('')
   const draftRun = useRef<(() => void) | null>(null)
+  const [making, setMaking] = useState(false)
   const setDraft = useCallback((next: act.Draft | null) => {
     draftRef.current = next
     setDraftState(next)
@@ -316,10 +320,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       }),
     [byId],
   )
-  const finishDraft = useCallback(
+  const makeDraft = useCallback(
     async (start: boolean, others: act.ModelPick[] = []) => {
-      // Sends what is still being typed into the draft.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       const d = draftRef.current
       if (!d) return
       // A text it takes words from joins them, as they are now, to its own (`draftTextMode`).
@@ -374,7 +376,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       else if (start) dropStart()
       const several = start && others.length > 0
       const mark = moves.current
+      setMaking(true)
       const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, start && !several)
+      void store.caughtUp().then(() => setMaking(false))
       // Refused, its words come back in the next draft, as a closed draft's do.
       if (!id && ownWordsShown(store, d)) kept.current = d.recipe.prompt
       const now = store.state.awaitingStart
@@ -385,6 +389,19 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     },
     [store, setDraft, dropStart, withModels, selectUnmoved, firstPicture, pulse],
   )
+  const finishDraft = useCallback(
+    (start: boolean, others?: act.ModelPick[]) => {
+      // Sends what is still being typed into the draft.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      return makeDraft(start, others)
+    },
+    [makeDraft],
+  )
+  // The canvas goes as another view or the project page takes its place: the draft is left as a press away leaves it.
+  // Its field sends what was typed as it goes too, which is after this hook does; the keys are the next view's by then.
+  const leaving = useRef(makeDraft)
+  leaving.current = makeDraft
+  useEffect(() => () => queueMicrotask(() => void leaving.current(false)), [])
   const startDraft = useCallback(
     (
       at: Point,
@@ -460,6 +477,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     draftRun,
     setSelection: select,
     ghost: draft ? draftRect(draft) : null,
+    making,
     changeDraft,
     feedDraft,
     cancelDraft: () => {

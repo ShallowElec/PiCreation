@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CARD_CHROME, CARD_GAP } from '@picreation/kernel/shared/layout'
-import { expect, type Locator, type Page, type Route } from '@playwright/test'
+import { expect, type ElectronApplication, type Locator, type Page, type Route } from '@playwright/test'
 import {
   aimInput,
   cameraOf,
@@ -14,7 +14,9 @@ import {
   media,
   newHome,
   node,
+  openSample,
   resizeCopiedRecipes,
+  startOf,
   stillCamera,
   test,
   TWO_RUNS,
@@ -37,13 +39,22 @@ const SAMPLE_PICTURES = ['海边灯塔', '水彩灯塔', '夜晚灯塔', '雪地
 /** The model every picture of the sample board names, which no backend of a test offers. */
 const SAMPLE_MODEL = 'SDXL 1.0'
 
-async function openPictureSetup(map: Locator) {
-  await expect(map.getByRole('heading', { name: '开始创作' })).toBeVisible()
-  for (const name of ['写剧本', '从分镜开始', '导入图片或视频', '开始剪辑']) await expect(map.getByRole('button', { name })).toBeVisible()
-  const setup = map.getByRole('button', { name: '配置图片生成' })
-  await expect(setup).toHaveAttribute('aria-expanded', 'false')
-  await setup.click()
-  await expect(setup).toHaveAttribute('aria-expanded', 'true')
+/** Turns the ways to start of an empty canvas into the platforms to choose from, all of them. */
+async function showPlatforms(start: Locator) {
+  await start.getByRole('button', { name: '选择平台', exact: true }).click()
+  await start.getByRole('button', { name: /^其他平台/ }).click()
+}
+
+/** Gives 测试平台 (fixtures/platforms), chosen on an empty canvas, a key it refuses, and returns its row. */
+async function refusedRow(start: Locator) {
+  await showPlatforms(start)
+  const row = start.locator('.start-list > li', { hasText: '测试平台' })
+  await row.getByRole('button', { name: '使用 测试平台', exact: true }).click()
+  // The platform refuses any key that does not start with good-.
+  await row.getByLabel('测试平台的API 密钥').fill('bad-0123456789')
+  await row.getByLabel('测试平台的API 密钥').press('Enter')
+  await expect(row.getByText('密钥无效', { exact: true })).toBeVisible()
+  return row
 }
 
 // Scheduled per test so the run's tail stays short as files grow; the total time did not change. Each test starts its
@@ -78,8 +89,6 @@ test('a first run with nothing installed makes no picture, and a new picture off
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
-    // Below the star map, which may reach down to 60px above the window's bottom: on it, a double-click can land on a
-    // key field, which takes it.
     await draftAt(window, [0.5, 0.95])
     const card = window.locator('.draft-card')
     // Waits out the plugins starting, while which a picture asked for waits for its backend. The run button keeps its
@@ -91,8 +100,8 @@ test('a first run with nothing installed makes no picture, and a new picture off
     await window.keyboard.type('雾中灯塔')
     await window.keyboard.press('Enter')
     const ways = window.locator('.menu.start-menu')
-    await expect(ways.getByRole('region', { name: '用云端' })).toBeVisible()
-    await expect(ways.getByRole('region', { name: '在本机运行' })).toBeVisible()
+    await expect(ways.getByRole('region', { name: '这台电脑' })).toBeVisible()
+    await expect(ways.getByRole('region', { name: '云端平台' })).toBeVisible()
     // Counted once the ways show, by when a picture Enter had asked for would be on the canvas.
     await expect(window.locator('.place')).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(0)
@@ -101,7 +110,7 @@ test('a first run with nothing installed makes no picture, and a new picture off
   }
 })
 
-test('a first run makes no picture until a platform key is pasted on the star map, then makes a real one', async () => {
+test('words written on an empty canvas while nothing can make them are the first picture once a platform’s key is given there', async () => {
   // As the test above, with a platform of the test's own beside the built-in ones, all without their keys.
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
@@ -110,39 +119,35 @@ test('a first run makes no picture until a platform key is pasted on the star ma
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '', PICREATION_PLUGIN_DIRS: platform })
   try {
     const window = await app.firstWindow()
-    const map = window.getByRole('region', { name: '开始使用' })
-    await openPictureSetup(map)
-    // Beside the map, which lets a double-click through to the canvas there.
+    const start = startOf(window)
+    const words = start.getByRole('textbox', { name: '提示词', exact: true })
+    await words.fill('雾中灯塔')
+    // Beside the panel, which lets a double-click through to the canvas there, and is as it was once the new picture
+    // goes without being made.
     await draftAt(window, [0.12, 0.5])
     await expect(window.locator('.draft-card .card2d-warn')).toHaveText('未安装')
     await window.keyboard.press('Escape')
     await expect(window.locator('.node')).toHaveCount(0)
-    await expect(map.getByRole('button', { name: '配置图片生成' })).toHaveAttribute('aria-expanded', 'true')
+    await expect(words).toHaveValue('雾中灯塔')
 
-    const cloud = map.getByRole('region', { name: '用云端' })
-    await cloud.getByRole('button', { name: /更多平台/ }).click()
-    await cloud.getByLabel('速写云的API 密钥').fill('sk-test')
+    await showPlatforms(start)
+    await start.getByRole('button', { name: '使用 速写云', exact: true }).click()
+    await start.getByLabel('速写云的API 密钥').fill('sk-test')
     await window.keyboard.press('Enter')
-    await expect(map.getByRole('heading', { name: '双击新建图片' })).toBeVisible()
-    // The way recommended here, now lit, glows as a lit way does instead of keeping the ring that marked it out.
-    await expect(cloud).toHaveClass(/\brecommended\b/)
-    await expect(cloud).toHaveClass(/\blit\b/)
-    expect(await cloud.evaluate((e) => getComputedStyle(e).boxShadow)).not.toContain('inset')
-
-    await draftAt(window, [0.12, 0.5])
-    await window.keyboard.type('雾中灯塔')
+    await expect(start.getByRole('button', { name: '生成', exact: true })).toBeEnabled()
+    await expect(words).toHaveValue('雾中灯塔')
+    await expect(words).toBeFocused()
     await window.keyboard.press('Enter')
     await expect(node(window, '雾中灯塔')).toBeVisible()
+    await expect(start).toHaveCount(0)
     // The first picture is selected with the inspector left folded, as it did not open for this picture by itself.
     await expect(window.getByRole('button', { name: /^展开参数面板/ })).toBeVisible()
-    // A picture a backend made ends the map: its stars rise into the sky.
-    await expect(map).toHaveCount(0)
   } finally {
     await app.close()
   }
 })
 
-test('a key the platform refused stays refused on the map when a later check cannot reach the platform', async () => {
+test('a key the platform refused stays refused on an empty canvas when a later check cannot reach the platform', async () => {
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
   writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
@@ -150,16 +155,9 @@ test('a key the platform refused stays refused on the map when a later check can
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '', PICREATION_PLUGIN_DIRS: platforms })
   try {
     const window = await app.firstWindow()
-    const map = window.getByRole('region', { name: '开始使用' })
-    await openPictureSetup(map)
-    const cloud = map.getByRole('region', { name: '用云端' })
-    await cloud.getByRole('button', { name: /更多平台/ }).click()
-    await cloud.getByLabel('测试平台的API 密钥').fill('bad-0123456789')
-    await window.keyboard.press('Enter')
-    const row = cloud.locator('.first-run-platform', { hasText: '测试平台' })
-    await expect(row.getByText('密钥无效', { exact: true })).toBeVisible()
+    const row = await refusedRow(startOf(window))
 
-    // The map says nothing can run yet, so the place's icon does not say it again.
+    // The canvas says what is missing, so the place's icon does not say it again.
     await unfoldPlaces(window)
     const engines = window.locator('.unfold').getByRole('button', { name: /^引擎与平台/ })
     await expect(engines).not.toHaveAccessibleName(/没有可用的引擎或平台/)
@@ -174,22 +172,19 @@ test('a key the platform refused stays refused on the map when a later check can
 
     await window.keyboard.press('Escape')
     await expect(row.getByText('密钥无效', { exact: true })).toBeVisible()
-    await expect(map.getByRole('heading', { name: '开始创作' })).toBeVisible()
   } finally {
     await app.close()
   }
 })
 
-test('the first run opens the sample board as a project of its own, its pictures on the canvas with nothing to run them, untold of what they lack', async () => {
+test('an empty canvas opens the sample board as a project of its own, its pictures on the canvas with nothing to run them, untold of what they lack', async () => {
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
   writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
-    const map = window.getByRole('region', { name: '开始使用' })
-    await openPictureSetup(map)
-    await map.getByRole('button', { name: '打开示例项目' }).click()
+    await startOf(window).getByRole('button', { name: '打开示例', exact: true }).click()
     // The page loads anew with the board.
     for (const name of SAMPLE_PICTURES) await expect(node(window, name)).toBeVisible()
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
@@ -207,9 +202,7 @@ test('with nothing able to run, the sample’s notice comes once a picture is ru
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
-    const map = window.getByRole('region', { name: '开始使用' })
-    await openPictureSetup(map)
-    await map.getByRole('button', { name: '打开示例项目' }).click()
+    await startOf(window).getByRole('button', { name: '打开示例', exact: true }).click()
     // The page loads anew with the board.
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
     await stillCamera(window)
@@ -232,43 +225,62 @@ test('with nothing able to run, the sample’s notice comes once a picture is ru
 })
 
 /**
- * A first run as the tests above have it, nothing able to make a picture, in the smallest window the app allows unless a
- * test gives its own size; `env` adds to the app's environment, such as plugins of a test's own.
+ * An empty canvas as the tests above have it, nothing able to make a picture, in the smallest window the app allows;
+ * `env` adds to the app's environment, such as plugins of a test's own.
  */
-async function smallFirstRun(env: Record<string, string> = {}, size: [number, number] = [1024, 640]) {
+async function smallFirstRun(env: Record<string, string> = {}) {
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
   writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '', ...env })
   const window = await app.firstWindow()
-  await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h), size)
-  await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual(size)
-  // The page is loaded first, as every test waits for: on a busy machine the kernel serves it slower than the map's
-  // own wait allows.
-  await window.locator('.canvas').waitFor()
-  const map = window.getByRole('region', { name: '开始使用' })
-  await openPictureSetup(map)
-  return { app, window, map }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+  await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
+  return { app, window, start: startOf(window) }
 }
 
-test('in the smallest window the wheel scrolls the first-run map down to the sample board, and the camera stays', async () => {
-  const { app, window, map } = await smallFirstRun()
+/** A plan of Diffusers' to start with, `model` by name, as a machine with a large graphics card is offered. */
+const plan = (id: string, model: string, vramGb: number) => ({
+  id: `picreation.backend-diffusers/${id}`,
+  vramGb,
+  licence: { id: 'CreativeML-OpenRAIL-M', name: 'OpenRAIL-M', commercial: true },
+  engine: { plugin: 'picreation.backend-diffusers', backend: 'diffusers', env: 'diffusers', name: 'Diffusers 本地引擎', bytes: 4.2e9 },
+  model: { name: model, page: `https://huggingface.co/example/${id}` },
+})
+
+/**
+ * Opens the empty canvas anew with `plans` told to the page on the way, as a test's machine has no graphics card for
+ * one, and with room on its disk for all of them.
+ */
+async function offerPlans(app: ElectronApplication, window: Page, plans: readonly object[]) {
+  await app.context().route('**/rpc/firstRun', async (route) => {
+    const info = (await (await route.fetch()).json()) as { disk: object }
+    await route.fulfill({ json: { ...info, plans, disk: { ...info.disk, freeBytes: 500e9, totalBytes: 1000e9 } } })
+  })
+  await app.context().route('**/rpc/starterSize', (route) => route.fulfill({ json: { bytes: 5.3e9 } }))
+  await window.reload()
+  await openCurrentProject(window)
+}
+
+test('in the smallest window the wheel scrolls an empty canvas’s platforms down to the sample, and the camera stays', async () => {
+  const { app, window, start } = await smallFirstRun()
   try {
-    const sample = map.getByRole('button', { name: '打开示例项目' })
-    await expect(sample).not.toBeInViewport()
+    await showPlatforms(start)
+    const sample = start.getByRole('button', { name: '打开示例', exact: true })
+    await expect(sample).not.toBeInViewport({ ratio: 1 })
     const before = await stillCamera(window)
-    const box = (await map.boundingBox())!
+    const box = (await start.boundingBox())!
     await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     for (let i = 0; i < 6; i++) await window.mouse.wheel(0, 200)
-    await expect(sample).toBeInViewport()
+    await expect(sample).toBeInViewport({ ratio: 1 })
     expect(await stillCamera(window)).toEqual(before)
   } finally {
     await app.close()
   }
 })
 
-test('a picture brought in during the first run ends the map, which would cover it', async () => {
-  const { app, window, map } = await smallFirstRun()
+test('a picture brought in on an empty canvas takes the place of what it starts with, which would cover it', async () => {
+  const { app, window, start } = await smallFirstRun()
   try {
     const png = await app.evaluate(({ nativeImage }) =>
       Array.from(nativeImage.createFromBitmap(Buffer.alloc(64 * 64 * 4, 0x80), { width: 64, height: 64 }).toPNG()),
@@ -282,127 +294,189 @@ test('a picture brought in during the first run ends the map, which would cover 
     await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
     await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
     await expect(node(window, 'lighthouse')).toBeVisible()
-    await expect(map).toHaveCount(0)
+    await expect(start).toHaveCount(0)
   } finally {
     await app.close()
   }
 })
 
-test('a platform’s key field on the first-run map shows the focus ring when Tab reaches it', async () => {
-  const { app, map } = await smallFirstRun()
+test('使用 on a platform of an empty canvas opens its key field, which has the keys and shows the focus ring', async () => {
+  const { app, start } = await smallFirstRun()
   try {
-    const row = map.locator('.first-run-platform .first-run-row').first()
-    await row.locator('.first-run-name').click()
-    await map.page().keyboard.press('Tab')
-    await expect(row.locator('input')).toBeFocused()
-    expect(await row.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid')
+    await start.getByRole('button', { name: '选择平台', exact: true }).click()
+    const row = start.locator('.start-list > li').first()
+    await row.getByRole('button', { name: /^使用/ }).click()
+    const field = row.getByRole('textbox')
+    await expect(field).toBeFocused()
+    expect(await field.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid')
   } finally {
     await app.close()
   }
 })
 
-test('at three ways a row a refused key’s row on the first-run map stays on one line, its field open by itself and closed', async () => {
+test('in the smallest window a refused key’s row on an empty canvas stays on one line, its field open by itself and closed', async () => {
   const platforms = fileURLToPath(new URL('./fixtures/platforms', import.meta.url))
-  const { app, window, map } = await smallFirstRun({ PICREATION_PLUGIN_DIRS: platforms }, [1596, 971])
+  const { app, start } = await smallFirstRun({ PICREATION_PLUGIN_DIRS: platforms })
   try {
-    const cloud = map.getByRole('region', { name: '用云端' })
-    await cloud.getByRole('button', { name: /更多平台/ }).click()
-    const platform = cloud.locator('.first-run-platform', { hasText: '测试平台' })
+    const row = await refusedRow(start)
     const middle = async (part: Locator) => {
       const box = (await part.boundingBox())!
       return box.y + box.height / 2
     }
-    const name = platform.locator('.first-run-name')
-    const offLine = async () => Math.abs((await middle(platform.locator('.first-run-row .ui-status'))) - (await middle(name)))
-    // The fixture's platform refuses any key that does not start with good-. A refused key opens its field by itself,
-    // beside the name and 密钥无效, in a card about 370 px wide; its name, of four characters as 火山方舟 is, stays whole.
-    const field = platform.getByLabel('测试平台的API 密钥')
-    await field.fill('bad-0123456789')
-    await window.keyboard.press('Enter')
-    await expect(platform.getByText('密钥无效', { exact: true })).toBeVisible()
-    await expect(platform.getByRole('button', { name: '取消' })).toHaveCount(0)
+    const name = row.locator('.start-name')
+    const offLine = async () => Math.abs((await middle(row.getByText('密钥无效', { exact: true }))) - (await middle(name)))
+    // A refused key opens its field by itself, beside the name and 密钥无效; the name, of four characters as 火山方舟 is,
+    // stays whole.
+    await expect(row.getByLabel('测试平台的API 密钥')).toBeVisible()
     expect(await offLine()).toBeLessThan(2)
     expect(await name.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0)
-    await expect(platform.locator('.first-run-reason').getByRole('link', { name: '获取密钥' })).toBeVisible()
-    // Typed in, the field offers 取消, which closes it, leaving 更换密钥 and 清除密钥 beside the name and 密钥无效.
-    await field.fill('x')
-    await platform.getByRole('button', { name: '取消' }).click()
-    await expect(platform.getByRole('button', { name: '更换密钥' })).toBeVisible()
+    await expect(row.getByRole('link', { name: '获取密钥' })).toBeVisible()
+    // 取消 closes it, leaving 更换密钥 and 清除密钥 beside the name and 密钥无效.
+    await row.getByRole('button', { name: '取消' }).click()
+    await expect(row.getByRole('button', { name: '更换密钥' })).toBeVisible()
     expect(await offLine()).toBeLessThan(2)
   } finally {
     await app.close()
   }
 })
 
-test('at three ways a row the ways to start on this machine show whole names and their sizes inside the card, its facts centred', async () => {
-  const { app, window, map } = await smallFirstRun({}, [1596, 971])
+test('in the smallest window the other models an empty canvas offers show whole names and their sizes, the further ways apart below', async () => {
+  const { app, window, start } = await smallFirstRun()
   try {
-    // Three ways of one engine, as a machine with a large graphics card is offered, two of them names alike but at
-    // their ends; told to the page on the way, as a test's machine has no such card, with room for all of them.
-    const plan = (id: string, name: string, vramGb: number) => ({
-      id: `picreation.backend-diffusers/${id}`,
-      vramGb,
-      licence: { id: 'CreativeML-OpenRAIL-M', name: 'OpenRAIL-M', commercial: true },
-      engine: { plugin: 'picreation.backend-diffusers', backend: 'diffusers', env: 'diffusers', name: 'Diffusers 本地引擎', bytes: 4.2e9 },
-      model: { name, page: `https://huggingface.co/example/${id}` },
-    })
+    // Three of one engine, two of them names alike but at their ends.
     const plans = [
       plan('sdxl', 'SDXL Base 1.0', 12),
       plan('sd35', 'Stable Diffusion 3.5 Medium', 10),
       plan('sdxl-lightning', 'SDXL Lightning 4-step', 12),
     ]
-    await app.context().route('**/rpc/firstRun', async (route) => {
-      const info = (await (await route.fetch()).json()) as { disk: object }
-      await route.fulfill({ json: { ...info, plans, disk: { ...info.disk, freeBytes: 500e9, totalBytes: 1000e9 } } })
-    })
-    await app.context().route('**/rpc/starterSize', (route) => route.fulfill({ json: { bytes: 5.3e9 } }))
-    await window.reload()
-    await openCurrentProject(window)
-    await openPictureSetup(map)
-    const local = map.locator('.first-run-path', { has: window.getByRole('button', { name: '换一个方案' }) })
-    await local.getByRole('button', { name: '换一个方案' }).click()
-    const rows = local.getByRole('radiogroup', { name: '方案' }).getByRole('radio')
+    await offerPlans(app, window, plans)
+    await start.getByRole('button', { name: '其他模型', exact: true }).click()
+    const rows = start.getByRole('radiogroup', { name: '模型' }).getByRole('radio')
     for (const { model } of plans) await expect(rows.filter({ hasText: model.name })).toHaveCount(1)
-    const card = (await local.boundingBox())!
+    const panel = (await start.locator('.start-ask').boundingBox())!
     for (const row of await rows.all()) {
       const box = (await row.boundingBox())!
       const size = (await row.locator('.ui-mono').boundingBox())!
       const cut = await row.evaluate((r) =>
-        [...r.querySelectorAll<HTMLElement>('.first-run-name, .ui-chip')]
+        [...r.querySelectorAll<HTMLElement>('.start-model, .start-engine, .ui-chip')]
           .filter((e) => e.scrollWidth > e.clientWidth)
           .map((e) => e.textContent),
       )
-      expect({ cut, sizeInside: size.x + size.width <= box.x + box.width, rowInside: box.x + box.width <= card.x + card.width }).toEqual({
+      expect({ cut, sizeInside: size.x + size.width <= box.x + box.width, rowInside: box.x + box.width <= panel.x + panel.width }).toEqual({
         cut: [],
         sizeInside: true,
         rowInside: true,
       })
     }
-    // Its facts, such as its size and the time a picture takes, as one row centred under the plan.
-    const facts = await local
-      .locator('.first-run-stats > .ui-stat')
-      .evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((b) => [b.left, b.right] as const))
-    const middle = (Math.min(...facts.map(([left]) => left)) + Math.max(...facts.map(([, right]) => right))) / 2
-    expect(Math.abs(middle - (card.x + card.width / 2))).toBeLessThan(2)
+    const folder = (await start.getByRole('button', { name: '选择模型文件夹…', exact: true }).boundingBox())!
+    const engines = (await start.getByRole('button', { name: '引擎与平台', exact: true }).boundingBox())!
+    expect(engines.x - folder.x - folder.width).toBeCloseTo(20, 1)
   } finally {
     await app.close()
   }
 })
 
-test('while a clear on the first-run map waits to be confirmed, 确认清除 and 取消 stand apart as two links', async () => {
-  const platforms = fileURLToPath(new URL('./fixtures/platforms', import.meta.url))
-  const { app, window, map } = await smallFirstRun({ PICREATION_PLUGIN_DIRS: platforms })
+test('the heading of an empty canvas keeps its place as the panel grows below it, which a low window takes only for as long', async () => {
+  const { app, window, start } = await smallFirstRun()
   try {
-    const cloud = map.getByRole('region', { name: '用云端' })
-    await cloud.getByRole('button', { name: /更多平台/ }).click()
-    const platform = cloud.locator('.first-run-platform', { hasText: '测试平台' })
-    await platform.getByLabel('测试平台的API 密钥').fill('good-0123456789')
-    await window.keyboard.press('Enter')
-    await platform.getByRole('button', { name: '清除密钥' }).click()
+    /** The heading's top, once the panel has risen into place. */
+    const heading = () =>
+      start.evaluate(async (panel) => {
+        await Promise.all(panel.getAnimations().map((a) => a.finished))
+        return panel.querySelector('h2')!.getBoundingClientRect().top
+      })
+    const choose = start.getByRole('button', { name: '选择平台', exact: true })
+    const back = start.getByRole('button', { name: '云端平台', exact: true })
+    // The smallest window has no room for the platforms below the heading's place.
+    const low = await heading()
+    await choose.click()
+    await expect(back).toBeFocused()
+    expect(await heading()).toBeLessThan(low)
+    await back.click()
+    await expect(choose).toBeFocused()
+    expect(await heading()).toBe(low)
+
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 1000))
+    await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1600, 1000])
+    const high = await heading()
+    await choose.click()
+    const row = start.locator('.start-list > li').first()
+    await row.getByRole('button', { name: /^使用/ }).click()
+    await expect(row.getByRole('textbox')).toBeFocused()
+    expect(await heading()).toBe(high)
+  } finally {
+    await app.close()
+  }
+})
+
+test('下载 on an empty canvas makes a new picture of the words typed so far, which waits for what is downloaded', async () => {
+  const { app, window, start } = await smallFirstRun()
+  try {
+    await offerPlans(app, window, [plan('sdxl', 'SDXL Base 1.0', 12)])
+    // Taken, as the kernel answers, with nothing downloaded in a test.
+    await app.context().route('**/rpc/startStarter', (route) => route.fulfill({ json: null }))
+    await start.getByRole('textbox', { name: '提示词', exact: true }).fill('雾中灯塔')
+    await start.getByRole('button', { name: /^下载/ }).click()
+    const card = window.locator('.draft-card')
+    await expect(card.locator('.card2d-field')).toHaveValue('雾中灯塔')
+    await expect(card.locator('.draft-start')).toBeVisible()
+    await expect(start).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('what was typed and picked on an empty canvas is there after 剧本, the project page and the sample', async () => {
+  const { app, window, start } = await smallFirstRun()
+  try {
+    const other = 'Stable Diffusion 3.5 Medium'
+    await offerPlans(app, window, [plan('sdxl', 'SDXL Base 1.0', 12), plan('sd35', other, 10)])
+    const field = start.getByRole('textbox', { name: '提示词', exact: true })
+    await field.fill('雾中灯塔')
+    await start.getByRole('button', { name: '其他模型', exact: true }).click()
+    await start.getByRole('radio', { name: other }).click()
+    const there = async (words: string) => {
+      await expect(field).toHaveValue(words)
+      await expect(start.getByText(other, { exact: true })).toBeVisible()
+    }
+    const views = window.getByRole('navigation', { name: '视图' })
+    await views.getByRole('button', { name: '剧本', exact: true }).click()
+    await expect(start).toHaveCount(0)
+    await views.getByRole('button', { name: '画布', exact: true }).click()
+    await there('雾中灯塔')
+    // The field has the keys again, and one goes on after its words.
+    await expect(field).toBeFocused()
+    await window.keyboard.type('，雨夜')
+    await there('雾中灯塔，雨夜')
+
+    const home = window.getByRole('main', { name: '项目', exact: true })
+    const itsCard = home.getByRole('button', { name: '打开「未命名项目」', exact: true })
+    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await itsCard.click()
+    await there('雾中灯塔，雨夜')
+    // The sample opens as another project, which loads the page anew.
+    await start.getByRole('button', { name: '打开示例', exact: true }).click()
+    await expect(node(window, '海边灯塔')).toBeVisible()
+    await window.getByRole('button', { name: '项目', exact: true }).click()
+    await itsCard.click()
+    await there('雾中灯塔，雨夜')
+  } finally {
+    await app.close()
+  }
+})
+
+test('while a clear on an empty canvas’s platform waits to be confirmed, 确认清除 and 取消 stand apart as two links', async () => {
+  const platforms = fileURLToPath(new URL('./fixtures/platforms', import.meta.url))
+  const { app, start } = await smallFirstRun({ PICREATION_PLUGIN_DIRS: platforms })
+  try {
+    // A key the platform takes would turn the platforms into the first picture's settings.
+    const row = await refusedRow(start)
+    await row.getByRole('button', { name: '取消' }).click()
+    await row.getByRole('button', { name: '清除密钥' }).click()
     // Text links have no padding, so only the space between them keeps them from reading as one string, 确认清除取消.
-    const confirm = (await platform.getByRole('button', { name: '确认清除' }).boundingBox())!
-    const cancel = (await platform.getByRole('button', { name: '取消' }).boundingBox())!
-    expect(cancel.x - (confirm.x + confirm.width)).toBeGreaterThanOrEqual(8)
+    const confirm = (await row.getByRole('button', { name: '确认清除' }).boundingBox())!
+    const cancel = (await row.getByRole('button', { name: '取消' }).boundingBox())!
+    expect(Math.round(cancel.x - (confirm.x + confirm.width))).toBeGreaterThanOrEqual(8)
   } finally {
     await app.close()
   }
@@ -524,37 +598,34 @@ test('a picture card made by double-click by the bottom-right corner comes wholl
   }
 })
 
-test('an empty canvas that can make pictures offers 从这里开始, whose 新建图片 starts a picture to write', async () => {
+test('an empty canvas that can make pictures makes the first of the words in its field, in the middle of the window', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    const starters = window.getByRole('region', { name: '从这里开始' })
-    for (const name of [
-      /^新建图片$/,
-      /^新建视频/,
-      /^新建提示词片段$/,
-      /^导入图片…$/,
-      /^添加\s*A?$/,
-      /^写剧本$/,
-      /^从分镜开始$/,
-      /^导入图片或视频$/,
-      /^开始剪辑$/,
-      /^打开示例项目$/,
-    ])
-      await expect(starters.getByRole('button', { name })).toBeVisible()
-    await starters.getByRole('button', { name: '新建图片', exact: true }).click()
-    await expect(window.locator('.draft-card .card2d-field')).toBeFocused()
-    await expect(starters).toHaveCount(0)
+    const start = startOf(window)
+    for (const name of ['写剧本', '做分镜', '导入图片或视频']) await expect(start.getByRole('button', { name, exact: true })).toBeVisible()
+    await expect(start.getByRole('button', { name: '打开示例', exact: true })).toHaveCount(0)
+    const run = start.getByRole('button', { name: '生成', exact: true })
+    await expect(run).toBeDisabled()
+    await start.getByRole('textbox', { name: '提示词', exact: true }).fill('雾中灯塔')
+    await run.click()
+    const card = node(window, '雾中灯塔')
+    await expect(card).toBeVisible()
+    await expect(start).toHaveCount(0)
+    await stillCamera(window)
+    const box = (await card.boundingBox())!
+    const { w, h } = await window.evaluate(() => ({ w: innerWidth, h: innerHeight }))
+    expect(box.x < w / 2 && w / 2 < box.x + box.width && box.y < h / 2 && h / 2 < box.y + box.height).toBe(true)
   } finally {
     await app.close()
   }
 })
 
-test('打开示例项目 on the empty canvas opens the sample board, and each model it lacks is one line clear of the tool rail', async () => {
+test('打开示例 on the project page opens the sample board, and each model it lacks is one line clear of the tool rail', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await openSample(window)
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
     await expect(window.getByText('已导入「示例项目」')).toBeVisible()
     const notice = window.locator('.import-notice')
@@ -581,9 +652,7 @@ test('with nothing able to run, a sample step’s panel keeps its reason to two 
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
-    const map = window.getByRole('region', { name: '开始使用' })
-    await openPictureSetup(map)
-    await map.getByRole('button', { name: '打开示例项目' }).click()
+    await startOf(window).getByRole('button', { name: '打开示例', exact: true }).click()
     // The page loads anew with the board. With nothing able to run, it tells nothing of what it lacks until a picture is
     // run, so no notice is in the way.
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
@@ -615,7 +684,7 @@ test('重新生成 on a sample picture opens what it lacks, whose 换成默认�
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await openSample(window)
     await window.locator('.import-notice').getByRole('button', { name: '关闭' }).click()
     await stillCamera(window)
     const card = node(window, SAMPLE_PICTURES[0] ?? '')
@@ -640,7 +709,7 @@ test('the sample’s 9:7 picture at 100% keeps 重新生成 and every chip but �
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await openSample(window)
     const notice = window.locator('.import-notice')
     await notice.locator('.import-needs li').getByRole('button', { name: '换成默认模型' }).click()
     await notice.getByRole('button', { name: '关闭' }).click()
@@ -682,7 +751,7 @@ test('the sample tidied and fitted, its cards drawn compact, keeps 白瓷花瓶�
     const window = await app.firstWindow()
     // A desktop's window, in which the whole board fitted draws its cards compact, as the smallest one draws them blocks.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await openSample(window)
     const notice = window.locator('.import-notice')
     // Swapped, every picture's recipe differs from what made it: 已改动 beside the vase's edit step.
     await notice.locator('.import-needs li').getByRole('button', { name: '换成默认模型' }).click()
@@ -712,7 +781,7 @@ test('Shift+2 fits a picture with its run button in the window, and far out a fr
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await openSample(window)
     const notice = window.locator('.import-notice')
     await notice.locator('.import-needs li').getByRole('button', { name: '换成默认模型' }).click()
     await notice.getByRole('button', { name: '关闭' }).click()
