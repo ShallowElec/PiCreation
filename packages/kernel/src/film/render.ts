@@ -180,26 +180,43 @@ async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, heigh
   return ended.code === 0
 }
 
-/** What each kind of film came down to, by the list of encoders tried: that list is made anew when the FFmpeg in use changes. */
-const chosen = new WeakMap<readonly string[], Map<string, Promise<VideoEncoder | undefined>>>()
-const kindOf = (format: ExportFormat, cut: Cut) => [format, cut.width, cut.height, cut.fps].join(' ')
+/** For how long an encoder that failed is passed over: a card that a model had filled is free again once the model goes. */
+const RETRY_MS = 60_000
+
+/** What a kind of film came down to, and until when that holds. */
+interface Choice {
+  encoder: Promise<VideoEncoder | undefined>
+  until: number
+}
+
+/** By the list of encoders tried, which is made anew when the FFmpeg in use changes. */
+const choices = new WeakMap<readonly string[], Map<string, Choice>>()
 
 /** The encoder to use for a film like `cut`: the first of `format`'s that works here. */
 function videoEncoder(runtime: FilmRuntime, format: ExportFormat, cut: Cut): Promise<VideoEncoder | undefined> {
-  const answers = chosen.get(runtime.encoders) ?? new Map<string, Promise<VideoEncoder | undefined>>()
-  chosen.set(runtime.encoders, answers)
-  const kind = kindOf(format, cut)
-  let answer = answers.get(kind)
-  if (!answer) {
-    answer = (async () => {
-      for (const encoder of VIDEO_ENCODERS[format])
-        if (runtime.encoders.includes(encoder.name) && (await works(runtime, encoder, cut))) return encoder
-    })()
-    answers.set(kind, answer)
-    // An FFmpeg that could not be started says nothing about its encoders.
-    answer.catch(() => answers.delete(kind))
+  const known = choices.get(runtime.encoders) ?? new Map<string, Choice>()
+  choices.set(runtime.encoders, known)
+  const kind = [format, cut.width, cut.height, cut.fps].join(' ')
+  const before = known.get(kind)
+  if (before && Date.now() < before.until) return before.encoder
+  const listed = VIDEO_ENCODERS[format].filter(({ name }) => runtime.encoders.includes(name))
+  const choice: Choice = {
+    encoder: (async () => {
+      for (const encoder of listed) if (await works(runtime, encoder, cut)) return encoder
+    })(),
+    until: Infinity,
   }
-  return answer
+  known.set(kind, choice)
+  choice.encoder.then(
+    (encoder) => {
+      if (encoder !== listed[0]) choice.until = Date.now() + RETRY_MS
+    },
+    // An FFmpeg that could not be started says nothing about its encoders.
+    () => {
+      choice.until = 0
+    },
+  )
+  return choice.encoder
 }
 
 function audioEncoderFor(format: ExportFormat, encoders: readonly string[]): string | undefined {
@@ -224,7 +241,7 @@ export async function preflightCut(
   const encoder = options?.runtime && (await videoEncoder(options.runtime, format, cut))
   if (options?.runtime && !encoder) errors.push({ code: 'encoder', message: '本机没有可用的视频编码器' })
   if (format === 'mp4' && encoder?.codec === 'AV1')
-    warnings.push({ code: 'encoder', message: '本机没有 H.264 编码器，将使用 AV1，旧设备可能无法播放' })
+    warnings.push({ code: 'encoder', message: '本机没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放' })
   if (options?.runtime && sounds.length && !audioEncoderFor(format, options.runtime.encoders)) {
     errors.push({ code: 'encoder', message: '本机没有可用的音频编码器' })
   }
@@ -769,7 +786,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
       if (frames !== part.frames) throw new KernelError('unavailable', '导出帧数与时间线不一致')
     } catch (error) {
       // A card may have stopped working since it was tried, as when a model fills its memory: the next export tries again.
-      if (!options.signal?.aborted) chosen.get(options.runtime.encoders)?.delete(kindOf(options.format, cut))
+      if (!options.signal?.aborted) choices.delete(options.runtime.encoders)
       throw await blame(
         error,
         read.map((input) => ({

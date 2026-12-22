@@ -1,7 +1,7 @@
 import { access, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { localProcesses } from '../testing'
 import { loadSharp } from '../loadSharp'
 import type { Cut, FilmSource } from '../shared/timeline'
@@ -126,7 +126,7 @@ describe('film render', () => {
     const check = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
     expect(check).toMatchObject({ codec, errors: [] })
     expect(check.warnings.map((warning) => warning.message)).toEqual(
-      codec === 'AV1' ? ['本机没有 H.264 编码器，将使用 AV1，旧设备可能无法播放'] : [],
+      codec === 'AV1' ? ['本机没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放'] : [],
     )
     await renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, encoder), format: 'mp4', captions: 'none' })
     expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual([encoder])
@@ -154,6 +154,25 @@ describe('film render', () => {
     expect(tried()).toEqual(['h264_nvenc', 'h264_nvenc', 'libx264'])
     await check(hd, { ...runtime, encoders: [...listed] })
     expect(tried()).toHaveLength(4)
+  })
+
+  it('tries an encoder that failed again after a minute, and the first of all only once when it works', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    let full = true
+    const { runtime, tried } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'], (name) => name === 'h264_nvenc' && full)
+    const codecAfter = async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms)
+      return (await preflightCut(value, async () => '/approved/media', { runtime })).codec
+    }
+    expect(await codecAfter(0)).toBe('AV1')
+    full = false
+    expect(await codecAfter(50_000)).toBe('AV1')
+    expect(await codecAfter(20_000)).toBe('H.264')
+    expect(await codecAfter(86_400_000)).toBe('H.264')
+    expect(tried()).toEqual(['h264_nvenc', 'libsvtav1', 'h264_nvenc'])
   })
 
   it('exports with the next encoder after one that passed its trial failed on the film', async () => {
