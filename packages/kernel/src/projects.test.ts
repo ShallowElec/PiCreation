@@ -191,6 +191,9 @@ it('calls a recent that is gone or cannot be read what it was called when last l
   await library.list(OWNER)
   await rm(gone, { recursive: true })
   await writeFile(join(damaged, 'project.json'), '{')
+  // Told apart from the file last listed by its time, which a quick rewrite can leave the same.
+  const later = new Date(Date.now() + 60_000)
+  await utimes(join(damaged, 'project.json'), later, later)
   expect((await library.list(OWNER)).map((p) => p.name)).toEqual(['海边灯塔', '旧城'])
 })
 
