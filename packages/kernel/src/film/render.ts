@@ -368,7 +368,8 @@ function atempo(speed: number): string[] {
     filters.push('atempo=0.5')
     remaining /= 0.5
   }
-  filters.push(`atempo=${number(remaining)}`)
+  // Even at a speed of 1 it drops some samples, which is heard where a sound goes on over a cut.
+  if (remaining !== 1) filters.push(`atempo=${number(remaining)}`)
   return filters
 }
 
@@ -544,7 +545,7 @@ function layersOf(clips: ClipInput[], sounds: SoundInput[], cut: Cut): Layer[] {
 /** The filters that mix `layers`, which FFmpeg reads from its input `first` on, into `[mix]`, the film's sound from frame `start`. */
 function mixOf(layers: Layer[], cut: Cut, first = 0, start = 0): string {
   const graph = layers.map((layer, i) => {
-    const delay = `adelay=${Math.round(seconds(layer.start - start, cut.fps) * 1_000)}:all=1`
+    const delay = `aresample=48000,adelay=${Math.round(seconds(layer.start - start, cut.fps) * 48_000)}S:all=1`
     return `[${first + i}:a]${[...layer.filters, delay].join(',')}[a${i}]`
   })
   graph.push(`${layers.map((_, i) => `[a${i}]`).join('')}amix=inputs=${layers.length}:duration=longest:normalize=0[mix]`)
