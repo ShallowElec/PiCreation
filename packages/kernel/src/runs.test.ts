@@ -181,7 +181,11 @@ describe('RunQueue', () => {
   it.each([
     ['the GPU memory in use', { vram: { usedBytes: 14 * 2 ** 30, totalBytes: 16 * 2 ** 30 } }, 'generate'],
     ['the remote machine it is on', { machine: 'm-aaaaaaaaaa' }, 'generate'],
-    ['the edit step it is on, as a run of steps once a generation reaches its picture’s steps', { step: { index: 1, count: 2 } }, 'steps'],
+    [
+      'the edit step it is on, as a run of steps once a generation reaches its picture’s steps',
+      { step: { id: 's', index: 1, count: 2 } },
+      'steps',
+    ],
   ] as const)('shows %s that a running run reports with its progress', (_, reported, kind) => {
     const { runs, states } = queue()
     runs.add(

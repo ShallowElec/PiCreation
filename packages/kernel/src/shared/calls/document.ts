@@ -66,11 +66,17 @@ export const documentCalls = {
   continueRuns: call('run', nodeIds).returns(),
   /**
    * Runs a picture's edit steps that are out of date, in order, up to the step id given or all of them, as one run of
-   * that picture; `cancel` stops it. It asks past the budget as `run` does. With `free`, as an instant run of a step that
-   * takes a moment sends it, it spends nothing and asks nothing: it runs none of the steps once one of them calls an
-   * engine or costs anything.
+   * that picture; `cancel` stops it. With `again`, the step given runs even when it is current, and its results join
+   * those it has. It asks past the budget as `run` does. With `free`, as an instant run of a step that takes a moment
+   * sends it, it spends nothing and asks nothing: it runs none of the steps once one of them calls an engine or costs
+   * anything.
    */
-  runSteps: call('run', nodeId, z.string().optional(), z.strictObject({ free: z.literal(true) }).optional()).returns(),
+  runSteps: call(
+    'run',
+    nodeId,
+    z.string().optional(),
+    z.strictObject({ free: z.literal(true).optional(), again: z.literal(true).optional() }).optional(),
+  ).returns(),
   /**
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
    * take and what it would cost.

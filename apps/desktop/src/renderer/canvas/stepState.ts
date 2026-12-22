@@ -4,7 +4,7 @@
  */
 import type { BackendInfo, Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
 import { currentResult, type ImageParams } from '@picreation/kernel/shared/image'
-import { staleSteps, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
+import { isChanged, staleSteps, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
 import { BLOCKED, stateTip } from '../ui/labels'
 
 /** The badge of a step that a run is on (`running`) or comes to later (`queued`), which the focus view draws as a dot. */
@@ -60,20 +60,24 @@ export function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undef
 }
 
 /**
- * Step `link`'s state in one word, the same on its card and in its panel: whether it is on, current, and ran before. On
- * a picture `behind` its recipe or inputs it is not current, whatever it read last, as the next run makes it anew.
+ * Step `link`'s state in one word, the same on its card and in its panel: whether it is on, current, and ran before, and
+ * whether its own settings changed since. On a picture `behind` its recipe or inputs it is not current, whatever it read
+ * last, as the next run makes it anew.
  */
-export const stepWord = (link: Link, behind = false): string =>
-  !link.step.on ? '已停用' : link.fresh && !behind ? '已是最新' : link.output ? '待更新' : '未运行'
+export const stepWord = (link: Link, behind = false): string => {
+  if (!link.step.on) return '已停用'
+  if (link.fresh && !behind) return '已是最新'
+  if (!link.output) return '未运行'
+  return isChanged(link) ? '已改动' : '待更新'
+}
 
 export const isBusy = (run: RunState | undefined): boolean => run?.state === 'running' || run?.state === 'queued'
 
 /**
- * The step picture's run `run` is on, by id: the first that is not current, as a run goes through them in order. None
- * while it waits or makes the picture, before it says it is on a step (`RunState.step`).
+ * The step picture's run `run` is on, by id. None while it waits or makes the picture, before it says it is on a step
+ * (`RunState.step`).
  */
-export const runningStep = (links: Link[], run: RunState | undefined): string | undefined =>
-  run?.state === 'running' && run.step ? staleSteps(links)[0]?.step.id : undefined
+export const runningStep = (run: RunState | undefined): string | undefined => (run?.state === 'running' ? run.step?.id : undefined)
 
 /** Whether `run` is making its picture, which the picture's edit steps that are on come after (`Session.generate`). */
 const makingFirst = (run: RunState | undefined): boolean => run?.state === 'running' && run.kind === 'generate' && !run.step
@@ -87,12 +91,9 @@ const makingFirst = (run: RunState | undefined): boolean => run?.state === 'runn
 export function queuedSteps(links: Link[], run: RunState | undefined, same: boolean): ReadonlySet<string> {
   if (makingFirst(run)) return new Set(links.filter((l) => l.step.on && !(same && l.fresh)).map((l) => l.step.id))
   if (run?.state !== 'running' || !run.step) return new Set()
-  const left = run.step.count - run.step.index - 1
-  return new Set(
-    staleSteps(links)
-      .slice(1, 1 + left)
-      .map((l) => l.step.id),
-  )
+  const { id, index, count } = run.step
+  const after = staleSteps(links.slice(links.findIndex((l) => l.step.id === id) + 1))
+  return new Set(after.slice(0, count - index - 1).map((l) => l.step.id))
 }
 
 /** What a run of edit steps is on, as its progress says it in place of the engine's phase, and about how long it has left. */
@@ -129,8 +130,7 @@ export function runStepOf(
     return left === undefined ? { text } : { text, etaSeconds: left + time(after) }
   }
   if (run?.state !== 'running' || !run.step) return undefined
-  const on = runningStep(links, run)
-  const link = links.find((l) => l.step.id === on)
+  const link = links.find((l) => l.step.id === runningStep(run))
   if (!link) return undefined
   const name = kinds.get(link.step.kind)?.data.name ?? BLOCKED.uninstalled
   const { index, count, base } = run.step

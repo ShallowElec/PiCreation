@@ -13,7 +13,7 @@ import type { BackendInfo, BackendSummary, Offers } from './api'
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
 import { onCanvas } from './nodeTypes'
-import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
+import { chain, costSchema, outputSchema, runsOf, shown, stepSchema, type Link, type StepResult } from './steps'
 import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type TextParams } from './text'
 
 export const IMAGE = 'image'
@@ -351,7 +351,7 @@ export const imageParamsSchema = z.object({
     .array(stepSchema)
     .refine((steps) => new Set(steps.map((s) => s.id)).size === steps.length, '两个步骤用了同一个 id')
     .default([]),
-  /** Each step's last output, by step id; kept when a step is removed, so undo brings it back current. */
+  /** What each step made, by step id; kept when a step is removed, so undo brings it back current. */
   outputs: z.record(z.string(), outputSchema).default({}),
   /**
    * How the words of the text feeding this picture's 文本 port join its own prompt. It is the line's, kept here as a
@@ -414,8 +414,8 @@ export function videoOf(
 
 export const currentResult = (p: ImageParams): Result | undefined => p.results[p.current]
 
-/** What a result or an edit step's output is: a picture unless it says otherwise. */
-export const kindOf = (r: Result | Output): MediaKind => ('kind' in r && r.kind) || 'image'
+/** What a result, the picture's own or an edit step's, is: a picture unless it says otherwise. */
+export const kindOf = (r: Result | StepResult): MediaKind => ('kind' in r && r.kind) || 'image'
 
 /** Whether picture `p` is a video: what it shows moves, or, with nothing made yet, its recipe makes one. */
 export function isVideo(p: ImageParams): boolean {
@@ -424,13 +424,14 @@ export function isVideo(p: ImageParams): boolean {
 }
 
 /** The picture a result shows when small or still: itself, a video's poster, nothing for sound. */
-export const stillOf = (r: Result | Output): string | undefined => (kindOf(r) === 'image' ? r.asset : 'poster' in r ? r.poster : undefined)
+export const stillOf = (r: Result | StepResult): string | undefined =>
+  kindOf(r) === 'image' ? r.asset : 'poster' in r ? r.poster : undefined
 
-/** The picture's edit steps in order, each with the picture it reads, its output and whether that is current. */
+/** The picture's edit steps in order, each with the picture it reads, its result in use and whether that is current. */
 export const stepChain = (p: ImageParams): Link[] => chain(currentResult(p)?.asset ?? null, p.steps, p.outputs)
 
-/** What the picture shows, and what lines leaving it carry: the current result as far as its edit steps are current. */
-export const shownResult = (p: ImageParams): Result | Output | undefined => shown(currentResult(p), stepChain(p))
+/** What the picture shows, and what lines leaving it carry: the current result, or what its edit steps made of it. */
+export const shownResult = (p: ImageParams): Result | StepResult | undefined => shown(currentResult(p), stepChain(p))
 
 /** A picture's box in world units: its width is the node's size, its height follows the picture's shape. */
 export function nodeRect(node: NodeRecord, p: ImageParams): { x: number; y: number; w: number; h: number } {
@@ -1107,8 +1108,8 @@ export function sumCosts(costs: Cost[]): Cost[] {
 
 /**
  * What the project's runs cost, summed per currency, in the order the currencies first appear: its pictures' results,
- * and the outputs of the edit steps they still have. Each result asset and each output asset counts once: a pasted
- * picture holds the same assets, and their cost, as the one it was copied from, but was not paid for again.
+ * and the runs of the edit steps they still have. Each result asset, and each run of a step by its first, counts once: a
+ * pasted picture holds the same assets, and their cost, as the one it was copied from, but was not paid for again.
  */
 export function projectCost(doc: ProjectDocument): Cost[] {
   const results = new Set<string>()
@@ -1124,10 +1125,7 @@ export function projectCost(doc: ProjectDocument): Cost[] {
       if (!p) return []
       return [
         ...p.results.flatMap((r) => (once(results, r.asset) ? (r.made?.cost ?? []) : [])),
-        ...p.steps.flatMap((s) => {
-          const output = p.outputs[s.id]
-          return output && once(outputs, output.asset) ? (output.made.cost ?? []) : []
-        }),
+        ...p.steps.flatMap((s) => runsOf(p.outputs[s.id]).flatMap((r) => (once(outputs, r.asset) ? (r.made.cost ?? []) : []))),
       ]
     }),
   )

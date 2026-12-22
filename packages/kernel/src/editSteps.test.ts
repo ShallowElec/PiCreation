@@ -414,7 +414,7 @@ describe('EditSteps.run', () => {
       progress: (p) => reported.push(p),
       store: storing(),
     })
-    const second = { index: 1, count: 2 }
+    const second = { id: 'two', index: 1, count: 2 }
     expect(reported.slice(3)).toEqual([
       { fraction: 0.5, step: second },
       { fraction: 0.5, step: second },

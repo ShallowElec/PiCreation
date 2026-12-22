@@ -24,14 +24,16 @@ import {
 } from '@picreation/kernel/shared/image'
 import {
   chain,
+  choicesOf,
   failedStep,
+  resultsOf,
   staleSteps,
-  staleUpTo,
+  stepsToRun,
   type Link,
-  type Output,
   type Size,
   type Step,
   type StepCheck,
+  type StepResult,
 } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
@@ -225,13 +227,13 @@ export function railBlocker(p: ImageParams, tool: RailTool, kinds: StepKinds, ba
     : undefined
 }
 
-/** The picture's steps with the frame each reads and the frame each made, in order. */
+/** The picture's steps with the frame each reads, in order. */
 function frames(p: ImageParams): { base: Frame | undefined; links: (Link & { in: Frame | undefined })[] } {
   const base = currentResult(p)
   const links = chain(base?.asset ?? null, p.steps, p.outputs)
   const known = new Map<string, Frame>()
   if (base) known.set(base.asset, base)
-  for (const o of Object.values(p.outputs)) known.set(o.asset, o)
+  for (const o of Object.values(p.outputs)) for (const r of resultsOf(o)) known.set(r.asset, r)
   return { base, links: links.map((l) => ({ ...l, in: l.input ? known.get(l.input) : undefined })) }
 }
 
@@ -275,12 +277,10 @@ const otherShape = (a: Size, b: Size): boolean =>
   Math.abs(a.width * b.height - a.height * b.width) > Math.max(a.width + a.height, b.width + b.height) / 2
 
 /**
- * The picture step `link`'s tool works on: the one the step reads, else, for a mask while a step before it has not made
- * that yet, the latest picture made before it of the shape it will read, so the mask is painted at once and not after
- * every step before it has run; the step scales it to the picture it reads when it runs. An output out of date counts
- * only when made from the picture before it, as one made from another may have another shape; and there is none while
- * a step out of date before it changes the shape (`reshapes`, as `checks` tell), which must run first. A border or a
- * crop is measured on the picture it reads, so theirs waits for it.
+ * The picture step `link`'s tool works on: the one the step reads. While a step before it is out of date that is not
+ * the picture it will read: a mask is painted on it all the same, as the step scales it to the picture it reads when it
+ * runs, but for a step that changes the shape (`reshapes`, as `checks` tell), which must run first. A border or a crop
+ * is measured on the picture it reads, so theirs waits for it.
  */
 function toolInput(
   p: ImageParams,
@@ -288,38 +288,43 @@ function toolInput(
   kinds: StepKinds,
   checks: ReadonlyMap<string, StepCheck>,
 ): Frame | undefined {
-  if (link.in || toolOf(kinds, link.step.kind)?.type !== 'mask') return link.in
-  const { base, links } = frames(p)
-  const at = links.findIndex((l) => l.step.id === link.step.id)
-  let latest = base
-  for (const l of links.slice(0, at)) {
-    if (!l.step.on) continue
-    if (l.fresh) latest = l.output
-    else if (reshapes(links, l, kinds, checks)) return undefined
-    else if (l.output && l.output.made.input === latest?.asset) latest = l.output
-  }
-  return latest
+  const { links } = frames(p)
+  const stale = staleBefore(links, link)
+  const waits = toolOf(kinds, link.step.kind)?.type === 'mask' ? stale.some((l) => reshapes(links, l, kinds, checks)) : stale.length > 0
+  return waits ? undefined : link.in
 }
 
+/** The steps of `links` before step `link` that are out of date. */
+const staleBefore = <L extends Link>(links: readonly L[], link: Link): L[] =>
+  links
+    .slice(
+      0,
+      links.findIndex((l) => l.step.id === link.step.id),
+    )
+    .filter((l) => l.step.on && !l.fresh)
+
 /**
- * Whether step `link`'s tool works on a picture not made yet: `paints` while its mask is painted on one made before it
+ * Whether step `link`'s tool works on a picture not made yet: `paints` while its mask is painted on the one before that
  * meanwhile (`toolInput`), else `waits` for the steps before it to run.
  */
 const unmadeOf = (p: ImageParams, link: Link & { in: Frame | undefined }, kinds: StepKinds, checks: ReadonlyMap<string, StepCheck>) =>
-  link.in || toolOf(kinds, link.step.kind) === null ? false : toolInput(p, link, kinds, checks) ? 'paints' : 'waits'
+  !staleBefore(frames(p).links, link).length || toolOf(kinds, link.step.kind) === null
+    ? false
+    : toolInput(p, link, kinds, checks)
+      ? 'paints'
+      : 'waits'
 
 /**
  * What the big picture shows looked at as `look`, its steps checked as `checks`. A step whose tool is in hand shows the
- * input the tool works on (the area to redraw, the edges to extend, the part to keep); otherwise its result once it is
- * current, else its input. Held up to compare, it shows its other side instead.
+ * input the tool works on (the area to redraw, the edges to extend, the part to keep); otherwise its result in use,
+ * else its input. Held up to compare, it shows its other side instead.
  */
 export function editFrame(p: ImageParams, look: EditLook, kinds: StepKinds, checks: ReadonlyMap<string, StepCheck>): Frame | undefined {
   const { base, links } = frames(p)
   if (look.step === null) return base
   const link = links.find((l) => l.step.id === look.step)
   if (!link) return shownResult(p)
-  const result = link.fresh && link.output ? link.output : undefined
-  return onInput(link, look, kinds) !== look.held ? toolInput(p, link, kinds, checks) : (result ?? link.in)
+  return onInput(link, look, kinds) !== look.held ? toolInput(p, link, kinds, checks) : (link.used ?? link.in)
 }
 
 /**
@@ -341,7 +346,7 @@ export function editShown(
   const link = look.held ? frames(p).links.find((l) => l.step.id === look.step) : undefined
   const tool = link && onInput(link, look, kinds) ? toolOf(kinds, link.step.kind) : undefined
   const input = link?.in
-  if (!link?.fresh || !link.output || !input || (tool?.type !== 'pad' && tool?.type !== 'crop')) {
+  if (!link?.fresh || !input || (tool?.type !== 'pad' && tool?.type !== 'crop')) {
     return { frame, rect: { ...rect, h: (rect.w * frame.height) / frame.width } }
   }
   // World units per pixel of the input, which fills the box's width.
@@ -358,8 +363,8 @@ export function editShown(
   return { frame, rect: at, box: { x: middle.x - w / 2, y: middle.y - h / 2, w, h } }
 }
 
-/** Whether holding to compare shows anything else on step `link`: only a step with a current result has two sides. */
-const comparable = (link: Link & { in: Frame | undefined }): boolean => link.fresh && !!link.output && !!link.in
+/** Whether holding to compare shows anything else on step `link`: only a step with a result in use has two sides. */
+const comparable = (link: Link & { in: Frame | undefined }): boolean => !!link.used && !!link.in
 
 /** The border step `step` of picture `p` adds around it, in the picture's pixels, when its tool is the edge handles. */
 export function padOf(p: ImageParams, step: string | null, kinds: StepKinds): Sides | null {
@@ -562,7 +567,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       link={link}
       input={inputSize(links, checks, step)}
       runTo={runTo(links, checks, step, run)}
-      running={runningStep(links, run) === step ? run : undefined}
+      running={runningStep(run) === step ? run : undefined}
       queued={queuedSteps(links, run, same).has(step)}
       unmade={unmadeOf(p, link, kinds, checks)}
       before={runBefore(links, checks, step, run)}
@@ -653,7 +658,7 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
   const kinds = useEditSteps(store)
   const { checks } = useStepChecks(store, id, p, kinds)
   const { links } = frames(p)
-  const running = runningStep(links, run)
+  const running = runningStep(run)
   const queued = queuedSteps(links, run, same)
   const failed = failedStep(links, run)
   const { offered, unable } = addable(p, kinds, backend)
@@ -665,7 +670,8 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
           {links.map((l, i) => {
             const kind = kinds.get(l.step.kind)
             const name = kind?.data.name ?? MISSING
-            const still = l.output && stillOf(l.output)
+            const made = l.used ?? l.output
+            const still = made && stillOf(made)
             const badge = stepBadge(
               l,
               checks.get(l.step.id),
@@ -727,9 +733,9 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
 }
 
 /**
- * The size of the picture step `step` of `links` reads: its input's, or while the step before it has not made that, the
- * size that step plans (`checks`), so what its panel works out from the size, such as a crop held to a ratio, is of
- * the picture it will read. Null while neither is known.
+ * The size of the picture step `step` of `links` will read: the size the step before it plans (`checks`) while that one
+ * is out of date, so what its panel works out from the size, such as a crop held to a ratio, is of the picture it will
+ * read; else its input's. Null while neither is known.
  */
 function inputSize(
   links: readonly (Link & { in: Frame | undefined })[],
@@ -737,10 +743,8 @@ function inputSize(
   step: string,
 ): StepInputSize | null {
   const at = links.findIndex((l) => l.step.id === step)
-  const input = links[at]?.in
-  if (input) return input
-  const before = links.slice(0, at).filter((l) => l.step.on)
-  return checks.get(before.at(-1)?.step.id ?? '')?.output ?? null
+  const before = links.slice(0, at).findLast((l) => l.step.on)
+  return (before && !before.fresh && checks.get(before.step.id)?.output) || (links[at]?.in ?? null)
 }
 
 /**
@@ -776,7 +780,7 @@ function runnableSteps(
 function runTo(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: string, run: RunState | undefined) {
   const link = links.find((l) => l.step.id === step)
   if (!link || link.fresh || !link.step.on || isBusy(run)) return undefined
-  const blocked = blockerWords(checks.get(step)) ?? blockedBy(staleUpTo(links, step), checks)
+  const blocked = blockerWords(checks.get(step)) ?? blockedBy(stepsToRun(links, { until: step }), checks)
   return blocked === undefined ? {} : { blocked }
 }
 
@@ -789,7 +793,7 @@ function runBefore(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: 
   const at = links.findIndex((l) => l.step.id === step)
   const last = links.slice(0, at).findLast((l) => l.step.on)
   if (!last) return undefined
-  const costs = sumCosts(staleUpTo(links, last.step.id).flatMap((l) => checks.get(l.step.id)?.costs ?? []))
+  const costs = sumCosts(stepsToRun(links, { until: last.step.id }).flatMap((l) => checks.get(l.step.id)?.costs ?? []))
   return { step: last.step.id, busy: isBusy(run), costs, blocked: runTo(links, checks, last.step.id, run)?.blocked }
 }
 
@@ -830,7 +834,7 @@ const instant = (links: Link[], link: Link & { in: Size | undefined }, check: St
   (pixels(check.output) <= INSTANT_PIXELS || (!!link.in && pixels(check.output) <= pixels(link.in))) &&
   link.step.on &&
   !link.fresh &&
-  staleUpTo(links, link.step.id).length === 1
+  stepsToRun(links, { until: link.step.id }).length === 1
 
 const pixels = ({ width, height }: Size): number => width * height
 
@@ -942,7 +946,7 @@ function Timeline({
   const { base, links } = frames(p)
   const stale = staleSteps(links)
   const busy = isBusy(run)
-  const running = runningStep(links, run)
+  const running = runningStep(run)
   const queued = queuedSteps(links, run, same)
   const failed = failedStep(links, run)
   const stopped = useStopped(store, id)
@@ -1223,8 +1227,9 @@ function StepCard({
   onMove(by: -1 | 1): void
   onRemove(): void
 }) {
-  const { step, output, fresh } = link
-  const still = output && stillOf(output)
+  const { step, fresh } = link
+  const made = link.used ?? link.output
+  const still = made && stillOf(made)
   const name = kind?.data.name ?? MISSING
   const state = stepBadge(link, check, running, failed, queued, behind)
   const card = useRef<HTMLDivElement>(null)
@@ -1368,21 +1373,21 @@ function StepPanel({
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
   const beforeTip = before && (before.blocked?.tip ?? (before.costs.length ? `预计花费 ${before.costs.map(money).join(' + ')}` : undefined))
-  const variants = link.output?.variants ?? []
-  // Content-addressed: two variants alike share a file, and the first of them counts as the one shown.
-  const shownVariant = variants.findIndex((v) => v.asset === link.output?.asset)
+  const results = choicesOf(link)
+  const inUse = results.findIndex((r) => r.asset === link.used?.asset)
   const choose = (i: number) => {
-    if (i !== shownVariant) void act.chooseVariant(id, step.id, i)
+    const chosen = results[i]
+    if (chosen && i !== inUse) void act.chooseVariant(id, step.id, chosen.asset)
   }
-  // ←/→ go through the variants while the panel itself or the variant strip has the focus. Any other control in the
+  // ←/→ go through the results while the panel itself or the strip of them has the focus. Any other control in the
   // panel, the app's or a plugin's, may take arrows for itself (a caret, a slider, a group of choices) and keeps them.
   const cycle = (e: React.KeyboardEvent) => {
     const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
-    if (!by || variants.length < 2 || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    if (!by || results.length < 2 || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
     if (e.target !== e.currentTarget && !(e.target instanceof Element && e.target.closest('.step-variants'))) return
     e.preventDefault()
     e.stopPropagation()
-    choose((Math.max(0, shownVariant) + by + variants.length) % variants.length)
+    choose((Math.max(0, inUse) + by + results.length) % results.length)
   }
   return (
     <div
@@ -1418,7 +1423,7 @@ function StepPanel({
             )}
           </p>
         )}
-        {variants.length > 1 && <VariantStrip variants={variants} shown={shownVariant} onChoose={choose} />}
+        {results.length > 1 && <ResultStrip results={results} inUse={inUse} onChoose={choose} />}
         {kind ? (
           <StepSettings
             store={store}
@@ -1526,27 +1531,19 @@ function StepPanel({
  */
 const keepEnd = (text: string): string => text.replace(/ (\S+) (\S+)$/, '\u00a0$1\u00a0$2')
 
-/** The variants the step's last run made, to choose the one it shows: click one, or ←/→ while the strip or the panel itself has the focus. */
-function VariantStrip({
-  variants,
-  shown,
-  onChoose,
-}: {
-  variants: NonNullable<Output['variants']>
-  shown: number
-  onChoose(i: number): void
-}) {
+/** The results the step made of the picture it reads, to choose the one in use: click one, or ←/→ while the strip or the panel itself has the focus. */
+function ResultStrip({ results, inUse, onChoose }: { results: StepResult[]; inUse: number; onChoose(i: number): void }) {
   return (
-    <div className="step-variants" role="radiogroup" aria-label="变体">
-      {variants.map((v, i) => {
-        const still = stillOf(v)
-        const label = v.seed === undefined ? `变体 ${i + 1}` : `变体 ${i + 1}（种子 ${v.seed}）`
+    <div className="step-variants" role="radiogroup" aria-label="结果">
+      {results.map((r, i) => {
+        const still = stillOf(r)
+        const label = r.made.seed === undefined ? `结果 ${i + 1}` : `结果 ${i + 1}（种子 ${r.made.seed}）`
         return (
           <button
             key={i}
-            className={i === shown ? 'on' : undefined}
+            className={i === inUse ? 'on' : undefined}
             role="radio"
-            aria-checked={i === shown}
+            aria-checked={i === inUse}
             aria-label={label}
             data-tip={`${label} ←/→`}
             onClick={() => onChoose(i)}

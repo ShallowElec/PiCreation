@@ -9,6 +9,7 @@ import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import { shownResult, type ImageParams, type Socket } from '@picreation/kernel/shared/image'
+import { resultsOf } from '@picreation/kernel/shared/steps'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { duration } from '../motion'
 import type { Rect } from './camera'
@@ -31,7 +32,9 @@ export interface NodeActions {
  */
 export function seeThrough(p: ImageParams, asset: string | undefined): boolean {
   if (!asset?.endsWith('.png')) return false
-  return Object.values(p.outputs).some((o) => o.asset === asset && o.made.step.settings['background'] === 'transparent')
+  return Object.values(p.outputs).some((o) =>
+    resultsOf(o).some((r) => r.asset === asset && r.made.step.settings['background'] === 'transparent'),
+  )
 }
 
 /** A line being dragged onto this picture: the socket it would land on, and why each one cannot be taken. */

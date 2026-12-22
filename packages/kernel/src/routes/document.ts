@@ -156,6 +156,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         client: ctx.client,
         ...(until === undefined ? {} : { until }),
         ...(options?.free ? { free: true } : {}),
+        ...(options?.again ? { again: true } : {}),
       })
     },
     check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),

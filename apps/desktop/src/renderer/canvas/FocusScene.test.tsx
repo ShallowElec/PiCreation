@@ -549,7 +549,7 @@ it('a picture’s step cards in its focus view show the step its run is on, and 
     { id: 's2', costs: [], blocker: '显存不足', cause: 'refused' },
   ])
   const page = scene(docOf(1, 0, ['s1', 's2']), {
-    runs: [{ node: 'p', state: 'running', kind: 'steps', progress: 0.2, step: { index: 0, count: 1 } }],
+    runs: [{ node: 'p', state: 'running', kind: 'steps', progress: 0.2, step: { id: 's1', index: 0, count: 1 } }],
     backend: { models: [], backends: [], runsOn: {} },
   } as unknown as Partial<Session>)
   await page.settle(() => vi.advanceTimersByTime(400))

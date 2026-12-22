@@ -92,6 +92,20 @@ it('warns before dropping the series for format 5 while keeping the active scrip
   expect(lost.join('')).toContain('其他剧集')
 })
 
+it('keeps, down to format 5, the results of the run a step shows, and says how many of its other runs are lost', () => {
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const result = (n: number, at: number, seed: number) => ({ ...picture(n), made: { input: asset(2), step: adjust, seed, at } })
+  const variants = [result(6, 9, 6), result(4, 5, 4), result(5, 5, 5)]
+  const a = { ...nodes['a']!, params: { ...nodes['a']!.params, outputs: { s: { ...result(4, 5, 4), variants } } } }
+  const { file, lost } = downgrade({ ...plain, document: { nodes: { ...nodes, a }, edges } }, 5)
+  const kept = (file['document'] as ProjectDocument).nodes['a']?.params['outputs']
+  const run = [
+    { ...picture(4), seed: 4 },
+    { ...picture(5), seed: 5 },
+  ]
+  expect({ kept, lost }).toEqual({ kept: { s: { ...result(4, 5, 4), variants: run } }, lost: ['1 个编辑步骤的旧结果'] })
+})
+
 describe('downgrade', () => {
   it.each(below)('has a down step for every format below the current one (%i)', (to) => {
     expect(downgrade(plain, to).file.version).toBe(to)

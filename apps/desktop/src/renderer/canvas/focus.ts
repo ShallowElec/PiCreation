@@ -6,7 +6,16 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Contribution } from '@picreation/kernel/shared/api'
-import { currentResult, inputEdges, nodeRect, promptSource, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
+import {
+  currentResult,
+  inputEdges,
+  nodeRect,
+  promptSource,
+  readImage,
+  shownResult,
+  stepChain,
+  type Role,
+} from '@picreation/kernel/shared/image'
 import { textBox } from '@picreation/kernel/shared/text'
 import { depthPoint, MAX_ZOOM, MIN_ZOOM, PERSPECTIVE, type Camera, type Point, type Rect, type Viewport } from './camera'
 import { inspectorRest } from './geometry'
@@ -71,7 +80,7 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
     index === p.current ? [] : [{ kind: 'result' as const, index, asset: r.asset, aspect: aspectOf(r, own) }],
   )
   older.reverse()
-  const steps: FocusCard[] = p.steps.map((s) => ({ kind: 'step', step: s.id, aspect: aspectOf(p.outputs[s.id], own) }))
+  const steps: FocusCard[] = stepChain(p).map((l) => ({ kind: 'step', step: l.step.id, aspect: aspectOf(l.used ?? l.output, own) }))
   if (steps.length) steps.unshift({ kind: 'base', aspect: aspectOf(currentResult(p), own) })
   return [
     { name: '输入', cards: inputs, count: inputs.length },

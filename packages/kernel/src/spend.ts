@@ -17,6 +17,7 @@ import type { RunKind, RunState } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
 import { KernelError } from './shared/rpc'
+import type { StepsRun } from './shared/steps'
 
 /** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
 interface Planned {
@@ -43,7 +44,11 @@ export interface Spender {
   signal?: AbortSignal
 }
 
-export interface SpendRequest extends Spender {
+/**
+ * A run of pictures or of their edit steps, for which `StepsRun` says which. A `free` one spends nothing, as the run
+ * itself makes sure, so it is not weighed, and nobody is asked.
+ */
+export interface SpendRequest extends Spender, StepsRun {
   kind: RunKind
   nodes: string[]
   /**
@@ -53,13 +58,6 @@ export interface SpendRequest extends Spender {
   planned?: Planned[]
   /** A grant an approval of planned pictures gave, for `nodes` that are those pictures now. */
   grant?: string
-  /** For a run of edit steps: the step it runs up to, of the ones out of date; all of them when absent. */
-  until?: string
-  /**
-   * For a run of edit steps, as an instant one is: it spends nothing, which the run makes sure of by running none of
-   * its steps once one calls an engine or costs anything (`Spending.runSteps`); so it is not weighed, and nobody is asked.
-   */
-  free?: true
 }
 
 /**
@@ -109,8 +107,11 @@ export interface Spending {
   readonly ledger: Pick<Ledger, 'add' | 'spentBy' | 'total' | 'outsideRuns'>
   /** What a generation of `node` would be sent as now, or why it would not run, as the backends are for `account`. */
   job(node: string, account: string | undefined): Job | string
-  /** What a run of `node` for `account` would cost, with `recipe` in place of its own when given. */
-  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
+  /**
+   * What a run of `node` for `account` would cost, with `recipe` in place of its own when given, or of its edit steps
+   * that `how` asks for; without `how`, what its run of them under way has still to make.
+   */
+  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, how?: StepsRun): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
   /**
@@ -119,11 +120,8 @@ export interface Spending {
    * (`job`), which are sent as they were.
    */
   generate(nodes: string[], origin: RunOrigin, weighed: Map<string, Cost[]>, jobs: Map<string, Job | string>): void
-  /**
-   * Runs `node`'s edit steps for `origin`, up to step `until` when given; `weighed` is what the gate weighed them at,
-   * which their engine calls use up. A `free` run runs none of them once one calls an engine or costs anything.
-   */
-  runSteps(node: string, origin: RunOrigin, weighed: Cost[], until?: string, free?: boolean): void
+  /** Runs `node`'s edit steps that `how` asks for, for `origin`; `weighed` is what the gate weighed them at, which their engine calls use up. */
+  runSteps(node: string, origin: RunOrigin, weighed: Cost[], how: StepsRun): void
 }
 
 export interface SpendOptions {
@@ -270,8 +268,7 @@ export class SpendGate {
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
-      else if (request.kind === 'steps')
-        for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [], request.until, request.free)
+      else if (request.kind === 'steps') for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [], request)
       else session.generate(request.nodes, origin, each, jobs)
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
@@ -320,7 +317,7 @@ export class SpendGate {
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
     const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
     const [own, more] = await Promise.all([
-      Promise.all(fresh.map((node) => session.estimate(node, kind, request.account, undefined, request.until))),
+      Promise.all(fresh.map((node) => session.estimate(node, kind, request.account, undefined, request))),
       Promise.all(planned.map(({ on, recipe }) => session.estimate(on, 'generate', request.account, recipe))),
     ])
     return { own: own.flat(), each: new Map(fresh.map((node, i) => [node, own[i] ?? []])), more: more.flat(), jobs }

@@ -27,7 +27,7 @@ import {
 import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
-import { callOf, type Step } from './shared/steps'
+import { callOf, resultsOf, type Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_NODE_TYPES } from './appManifest'
@@ -1789,7 +1789,7 @@ describe('Session', () => {
 
     it('runs the steps out of date only up to the step named, leaving those after it out of date', async () => {
       const { session, id, idle, image } = await edited([step('a'), step('b'), step('c')])
-      session.runSteps(id, undefined, [], 'b')
+      session.runSteps(id, undefined, [], { until: 'b' })
       await idle()
       expect(Object.keys(image()?.outputs ?? {})).toEqual(['a', 'b'])
     })
@@ -1809,7 +1809,7 @@ describe('Session', () => {
       ['runs no step that calls an engine, though it costs nothing', FREE, onEngine, []],
     ])('a free run of edit steps, as an instant one is, %s', async (_, kind, using, made) => {
       const { session, id, idle, image } = await edited([step('a', kind)], {}, using)
-      session.runSteps(id, undefined, [], 'a', true)
+      session.runSteps(id, undefined, [], { until: 'a', free: true })
       await idle()
       expect({ made: Object.keys(image()?.outputs ?? {}), failed: session.runs.states(), spent: session.ledger.total() }).toEqual({
         made,
@@ -1841,16 +1841,50 @@ describe('Session', () => {
       expect(stepChain(image()!).map((l) => l.fresh)).toEqual([true])
     })
 
-    it('keeps every picture a step made as its variants, showing the first', async () => {
+    it('keeps every picture a run of a step made, showing the first', async () => {
       const three: MakeStep = async (s, input) => {
         const outputs = await Promise.all([1, 2, 3].map(async (seed) => ({ ...(await makeOne(s, input)).made.outputs[0]!, seed })))
         return { made: { outputs }, spent: [] }
       }
       const { run, image } = await edited([step('a')], {}, { ...backends, steps: stepsOf(three) })
       await run()
-      const output = image()?.outputs['a']
-      expect(output?.variants?.map((v) => v.seed)).toEqual([1, 2, 3])
-      expect(output).toMatchObject({ asset: output?.variants?.[0]?.asset, made: { seed: 1 } })
+      const results = resultsOf(image()?.outputs['a'])
+      expect(results.map((r) => r.made.seed)).toEqual([1, 2, 3])
+      expect(shownResult(image()!)?.asset).toBe(results[0]?.asset)
+    })
+
+    it('makes a current step again when asked, adding to the results it has, and counts what each run cost', async () => {
+      const { session, id, idle, run, image } = await edited([step('u', PAID)])
+      vi.useFakeTimers({ toFake: ['Date'] })
+      await run()
+      const first = shownResult(image()!)?.asset
+      vi.advanceTimersByTime(1000)
+      session.runSteps(id, undefined, [], { until: 'u', again: true })
+      await idle()
+      expect(resultsOf(image()?.outputs['u']).map((r) => r.asset)).toEqual([shownResult(image()!)?.asset, first])
+      expect(projectCost(session.bus.document)).toEqual([yuan(1)])
+    })
+
+    it('counts a run that makes a current step again toward the budget until its results are stored', async () => {
+      const [making, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+      let made = 0
+      const held: MakeStep = async (s, input) => {
+        if (made++) {
+          making.resolve()
+          await go.promise
+        }
+        return makeOne(s, input)
+      }
+      const { session, id, idle, run } = await edited([step('u', PAID)], {}, { ...backends, steps: stepsOf(held) })
+      const underWay = () => session.estimate(id, 'steps', undefined)
+      await run()
+      expect(await underWay()).toEqual([])
+      session.runSteps(id, undefined, [], { until: 'u', again: true })
+      await making.promise
+      expect(await underWay()).toEqual([yuan(0.5)])
+      go.resolve()
+      await idle()
+      expect(await underWay()).toEqual([])
     })
 
     it('makes a picture fed by this one out of date when a step makes a new output', async () => {
@@ -2057,7 +2091,9 @@ describe('Session', () => {
         const { session, id, idle, runs, image } = await edited([step('a'), step('b'), step('c'), blocked], {}, watched)
         session.generate([id])
         await idle()
-        expect(shown).toEqual([expect.objectContaining({ state: 'running', kind: 'steps', step: { index: 0, count: 3, base: true } })])
+        expect(shown).toEqual([
+          expect.objectContaining({ state: 'running', kind: 'steps', step: { id: 'a', index: 0, count: 3, base: true } }),
+        ])
         expect(Object.keys(image()?.outputs ?? {})).toEqual(['a', 'b', 'c'])
         const read = image()?.outputs['c']?.asset
         expect(runs()).toEqual([

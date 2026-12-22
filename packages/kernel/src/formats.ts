@@ -228,12 +228,37 @@ function to4(file: Json): { file: Json; lost: string[] } {
 }
 
 /** Format 5 can keep the open episode's script, the canvas and their media. */
-function to5(file: Json): { file: Json; lost: string[] } {
+function to5(newer: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const file = mapParams(newer, (params) => stepsTo5(params, lose))
   const document = file['document']
-  if (!isObject(document) || !isObject(document['nodes'])) return { file: { ...file, version: 5 }, lost: [] }
+  if (!isObject(document) || !isObject(document['nodes'])) return { file: { ...file, version: 5 }, lost: lost() }
   const { [FILM]: film, ...nodes } = document['nodes']
-  if (!isObject(film) || film['type'] !== FILM) return { file: { ...file, version: 5 }, lost: [] }
-  return { file: { ...file, version: 5, document: { ...document, nodes } }, lost: ['影片剪辑、设定、素材库、历史版本和其他剧集'] }
+  if (!isObject(film) || film['type'] !== FILM) return { file: { ...file, version: 5 }, lost: lost() }
+  return {
+    file: { ...file, version: 5, document: { ...document, nodes } },
+    lost: [...lost(), '影片剪辑、设定、素材库、历史版本和其他剧集'],
+  }
+}
+
+/** A picture's edit steps as format 5 holds them: of all the results a step has, those of the run the chosen one is of. */
+function stepsTo5(params: Json, lose: (what: string) => void): Json {
+  const oneRun = (output: unknown): unknown => {
+    if (!isObject(output) || !isObject(output['made']) || !Array.isArray(output['variants'])) return output
+    const { variants, ...chosen } = output
+    const { at } = output['made']
+    const run = (variants as unknown[]).flatMap((v) => {
+      if (!isObject(v) || !isObject(v['made'])) return [v]
+      const { made, ...result } = v
+      const { at: madeAt, seed } = v['made']
+      if (madeAt === at) return [seed === undefined ? result : { ...result, seed }]
+      lose('个编辑步骤的旧结果')
+      return []
+    })
+    return run.length > 1 ? { ...chosen, variants: run } : chosen
+  }
+  const { outputs } = params
+  return isObject(outputs) ? { ...params, outputs: Object.fromEntries(Object.entries(outputs).map(([id, o]) => [id, oneRun(o)])) } : params
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */

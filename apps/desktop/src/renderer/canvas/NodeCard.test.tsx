@@ -795,7 +795,7 @@ it.each([
 })
 
 it.each<[string, RunState]>([
-  ['on its first step', { node: 'n1', state: 'running', kind: 'steps', progress: 0.33, step: { index: 0, count: 1 } }],
+  ['on its first step', { node: 'n1', state: 'running', kind: 'steps', progress: 0.33, step: { id: 's1', index: 0, count: 1 } }],
   ['before it says which step it is on', { node: 'n1', state: 'running', kind: 'steps', progress: 0.33 }],
 ])('a card running its edit steps, of a recipe that makes 3, says no ×3 %s, as the steps make no pictures', async (_, run) => {
   const page = mount(card(storeWith(picture({ recipe: { ...recipe, count: 3 }, steps: [step('s1')] }), [run])))

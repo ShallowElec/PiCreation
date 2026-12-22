@@ -2,31 +2,33 @@ import { builtinCommands, CommandBus, type ProjectDocument } from '@picreation/c
 import { describe, expect, it } from 'vitest'
 import { appCommands } from './commands'
 import { activeEpisode, emptyFilm, filmSchema } from './shared/film'
-import { defaultRecipe, IMAGE, projectCost, readImage, shownResult, type ImageParams } from './shared/image'
-import type { Step } from './shared/steps'
+import { defaultRecipe, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams } from './shared/image'
+import { stepsToRun, withResults, type Step, type StepResult } from './shared/steps'
 
 const asset = (n: number) => `${String(n).repeat(64)}.png`
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
 
-/** A picture with one inpaint step whose last run made three variants, the first shown, for ¥0.3 in all. */
+/**
+ * A picture with one step that ran twice on it, first with the words 猫, making 1 and 2 for ¥0.2, then with 狗, making 3
+ * for ¥0.1, which it shows; and once on another picture, making 4.
+ */
 function edited(): CommandBus {
-  const step: Step = { id: 's', on: true, kind: 'picreation.steps-basic:inpaint', version: 1, settings: { count: 3 } }
-  const variants = [1, 2, 3].map((n) => ({ asset: asset(n), width: 64, height: 64, seed: 10 + n, cost: yuan(0.1) }))
-  const [first] = variants
-  const output = {
-    asset: first!.asset,
+  const call = (words: string) => ({ kind: 'picreation.steps-basic:inpaint', version: 1, settings: { prompt: words } })
+  const result = (n: number, words: string, at: number, cost: number, input = 0): StepResult => ({
+    asset: asset(n),
     width: 64,
     height: 64,
-    made: { input: asset(0), step: { kind: step.kind, version: step.version, settings: step.settings }, seed: 11, cost: yuan(0.3) },
-    variants,
-  }
+    made: { input: asset(input), step: call(words), seed: 10 + n, cost: yuan(cost), at },
+  })
+  const cat = [result(1, '猫', 2, 0.2), result(2, '猫', 2, 0.2)] as const
+  const output = withResults(withResults(withResults(undefined, [result(4, '猫', 1, 0.4, 9)]), cat), [result(3, '狗', 3, 0.1)])
   const params: ImageParams = {
     name: '图',
     recipe: null,
     results: [{ asset: asset(0), width: 64, height: 64 }],
     current: 0,
     size: 256,
-    steps: [step],
+    steps: [{ id: 's', on: true, ...call('狗') }],
     outputs: { s: output },
   }
   const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
@@ -39,35 +41,38 @@ function edited(): CommandBus {
   })
 }
 
-const choose = (bus: CommandBus, variant: number, step = 's') =>
-  bus.execute({ command: 'image.chooseVariant', args: { id: 'p', step, variant }, actor: 'user' })
-const output = (bus: CommandBus) => readImage(bus.document.nodes['p'])!.outputs['s']!
+const choose = (bus: CommandBus, n: number, step = 's') =>
+  bus.execute({ command: 'image.chooseVariant', args: { id: 'p', step, asset: asset(n) }, actor: 'user' })
 
 describe('image.chooseVariant', () => {
-  it('choosing a variant shows it and undo shows the one before', () => {
+  it('shows an earlier run’s result with the settings that made it, and one undo puts both back', () => {
     const bus = edited()
-    expect(choose(bus, 1)).toMatchObject({ ok: true })
-    expect(shownResult(readImage(bus.document.nodes['p'])!)?.asset).toBe(asset(2))
-    expect(output(bus).made.seed).toBe(12)
+    const now = () => {
+      const p = readImage(bus.document.nodes['p'])!
+      return [shownResult(p)?.asset, p.steps[0]?.settings['prompt'], stepsToRun(stepChain(p)).length]
+    }
+    expect(choose(bus, 2)).toMatchObject({ ok: true })
+    expect(now()).toEqual([asset(2), '猫', 0])
     bus.undo({ actor: 'user' })
-    expect(shownResult(readImage(bus.document.nodes['p'])!)?.asset).toBe(asset(1))
-    expect(output(bus).made.seed).toBe(11)
+    expect(now()).toEqual([asset(3), '狗', 0])
   })
 
-  it('a step’s variants all still count toward the project’s cost once another is chosen', () => {
+  it('leaves every run of a step counting once toward the project’s cost, whichever result is chosen', () => {
     const bus = edited()
+    const cost = () => projectCost(bus.document).map((c) => c.amount.toFixed(2))
+    expect(cost()).toEqual(['0.70'])
     choose(bus, 2)
-    expect(projectCost(bus.document)).toEqual([yuan(0.3)])
-    expect(output(bus).variants).toHaveLength(3)
+    expect(cost()).toEqual(['0.70'])
   })
 
   it.each([
-    ['a variant past the last', 3, 's'],
-    ['a step with no output', 0, 'gone'],
-  ])('refuses %s and leaves the picture as it was', (_, variant, step) => {
+    ['a result it does not have', 7, 's'],
+    ['one it made from another picture than it reads now', 4, 's'],
+    ['a step that is not there', 1, 'gone'],
+  ])('refuses %s and leaves the picture as it was', (_, n, step) => {
     const bus = edited()
     const before = bus.document
-    expect(choose(bus, variant, step)).toMatchObject({ ok: false })
+    expect(choose(bus, n, step)).toMatchObject({ ok: false })
     expect(bus.document).toBe(before)
   })
 })

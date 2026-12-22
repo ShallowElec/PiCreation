@@ -358,7 +358,10 @@ export const FocusScene = memo(function FocusScene({
   // leaves the picture there.
   const chosen = choice && groups[choice.group]?.cards[choice.card]
   const asked = chosen?.kind === 'base' || chosen?.kind === 'step' ? chosen : null
-  const next = p ? ((asked?.kind === 'step' ? p.outputs[asked.step] : asked && currentResult(p)) ?? shownResult(p)) : undefined
+  const stepShown = p && asked?.kind === 'step' ? stepChain(p).find((l) => l.step.id === asked.step) : undefined
+  const next = p
+    ? ((asked?.kind === 'step' ? (stepShown?.used ?? stepShown?.output) : asked && currentResult(p)) ?? shownResult(p))
+    : undefined
   // It takes the place of what is `drawn` once its file is decoded, with its shape and its tab: before that, the file
   // drawn would be cropped to the new shape. To `useDecodedSrc` they are all one picture, `id`.
   const [drawn, setDrawn] = useState({ state: asked, shown: next })
@@ -413,7 +416,7 @@ export const FocusScene = memo(function FocusScene({
     )
   const thumb = (asset: string, w: number) => thumbUrl(asset, steppedWidth(w * zoom, window.devicePixelRatio) ?? 1024)
   const links = stepChain(p)
-  const running = runningStep(links, run)
+  const running = runningStep(run)
   const queued = queuedSteps(links, run, remakesSame(doc, id))
   const behind = isStale(freshness(doc, id))
   const failed = failedStep(links, run)
@@ -487,7 +490,8 @@ export const FocusScene = memo(function FocusScene({
       }
       case 'step': {
         const { link, name, badge } = stepOf(card.step)
-        const s = link?.output && stillOf(link.output)
+        const made = link?.used ?? link?.output
+        const s = made && stillOf(made)
         // The dot says what the badge says, the words in its tip.
         const dot = badge === null ? 'ok' : (badge?.busy ?? badge?.tone ?? 'neutral')
         return {

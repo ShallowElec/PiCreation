@@ -134,7 +134,7 @@ export type RunProgress = Omit<Progress, 'fraction'> & {
   vram?: Vram
   machine?: string
   /** `base`: the run made the picture before it came to its edit steps, which counts as the first of its passes. */
-  step?: { index: number; count: number; base?: true }
+  step?: { id: string; index: number; count: number; base?: true }
   /** It has taken longer than the model usually does, so no time left is known (`estimated`). */
   overdue?: true
 }

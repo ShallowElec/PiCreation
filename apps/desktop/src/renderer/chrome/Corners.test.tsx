@@ -173,8 +173,8 @@ it('a queue row of a run making 4 pictures that an edit step comes after says ×
 })
 
 it.each([
-  [{ index: 1, count: 2 }, '裁剪 2/2 50%'],
-  [{ index: 0, count: 1 }, '裁剪 50%'],
+  [{ id: 's2', index: 1, count: 2 }, '裁剪 2/2 50%'],
+  [{ id: 's1', index: 0, count: 1 }, '裁剪 50%'],
 ])('a queue row of a run of edit steps at %o names the step it is on, as its card does, and no ×N: %s', async (step, words) => {
   const crop = (id: string) => ({ id, on: true, kind: 'test.edit:crop', version: 1, settings: {} })
   const page = queued(4, { node: 'n1', state: 'running', kind: 'steps', progress: 0.5, step }, (store) => {

@@ -23,6 +23,20 @@ describe('the files a copied picture brings along', () => {
       [file('3'), file('4'), file('5')],
     ],
     [
+      'the masks a step and its older results were made with, which choosing one brings back',
+      {
+        steps: [{ settings: { mask: file('b'), strength: 1 } }],
+        outputs: {
+          s: {
+            asset: file('3'),
+            made: { step: { settings: { mask: file('b') } } },
+            variants: [{ asset: file('3') }, { asset: file('4'), made: { step: { settings: { mask: file('e') } } } }],
+          },
+        },
+      },
+      [file('b'), file('3'), file('4'), file('e')],
+    ],
+    [
       "a video step's output and variants with their posters",
       {
         outputs: {

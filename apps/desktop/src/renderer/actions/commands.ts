@@ -393,8 +393,8 @@ export async function setSteps(store: Store, id: string, steps: Step[], visit?: 
   await sendSeen(store, 'image.setSteps', { id, steps }, visit)
 }
 
-/** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
-export const chooseVariant = (id: string, step: string, variant: number) => send('image.chooseVariant', { id, step, variant })
+/** Chooses result `asset` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
+export const chooseVariant = (id: string, step: string, asset: string) => send('image.chooseVariant', { id, step, asset })
 
 /**
  * Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. A line already in a socket that

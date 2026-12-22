@@ -134,6 +134,9 @@ export function placed(copied: Copied, at: Point, others: Rect[], view?: Rect): 
 type Media = { asset?: unknown; poster?: unknown }
 /** A recipe as a copied card may hold it, naming the workflow file its model came from. */
 type Sourced = { source?: { asset?: unknown } }
+/** An edit step's call as a copied card may hold it, whose settings may name files; and a result a step made with one. */
+type Called = { settings?: Record<string, unknown> }
+type Stepped = Media & { made?: { step?: Called } }
 
 /**
  * Every file the copied pictures refer to, so they can be brought over from another project: their pictures and the
@@ -156,14 +159,14 @@ export function assetsOf(copied: Copied): string[] {
       if (r.made?.recipe?.source) add(r.made.recipe.source)
     }
     if (recipe?.source) add(recipe.source)
-    // Edit steps keep files of their own: each step's output and every variant its run made, which can be chosen as the
-    // output later, and those their settings name, such as a painted mask.
-    const { outputs = {}, steps = [] } = n.params as {
-      outputs?: Record<string, { asset?: unknown; poster?: unknown; variants?: { asset?: unknown; poster?: unknown }[] }>
-      steps?: { settings?: Record<string, unknown> }[]
-    }
-    for (const o of Object.values(outputs)) for (const m of [o, ...(o.variants ?? [])]) add(m)
-    for (const st of steps) for (const v of Object.values(st.settings ?? {})) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
+    // Edit steps keep files of their own: every result each step has, any of which can be chosen later, and those the
+    // settings name, such as a painted mask: the step's own, and the ones each result was made with, which choosing it
+    // brings back.
+    const { outputs = {}, steps = [] } = n.params as { outputs?: Record<string, Stepped & { variants?: Stepped[] }>; steps?: Called[] }
+    const made = Object.values(outputs).flatMap((o) => [o, ...(o.variants ?? [])])
+    made.forEach(add)
+    for (const st of [...steps, ...made.map((r) => r.made?.step)])
+      for (const v of Object.values(st?.settings ?? {})) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   return [...found]
 }

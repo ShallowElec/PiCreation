@@ -48,7 +48,19 @@ import {
 import { choicesNamed, exportedMade } from './shared/exported'
 import { replacesOwn } from './shared/text'
 import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
-import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
+import {
+  callOf,
+  mapCalls,
+  shown,
+  stepsToRun,
+  withResults,
+  type Link,
+  type Step,
+  type StepCallRecord,
+  type StepCheck,
+  type StepResult,
+  type StepsRun,
+} from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
@@ -196,11 +208,15 @@ export class Session {
   /** What each run under way has put down in the ledger so far, by its node, which runs one thing at a time. */
   readonly #charged = new Map<string, Cost[]>()
   /**
-   * What the budget gate weighed a run at, for a generation the job it weighed (`job`), and for a run of edit steps the
-   * step it runs up to (all that are out of date when undefined) and whether it is free (`runSteps`), by its node, from
-   * when it is started until its job is made.
+   * What the budget gate weighed a run at, for a generation the job it weighed (`job`), and for a run of edit steps
+   * which it was asked for (`how`), by its node, from when it is started until its job is made.
    */
-  readonly #weighed = new Map<string, { cost: Cost[]; until: string | undefined; free?: boolean; job?: Job | string }>()
+  readonly #weighed = new Map<string, { cost: Cost[]; how?: StepsRun; job?: Job | string }>()
+  /**
+   * What each run under way was asked for that makes a step again (`StepsRun.again`), by its node, until that step's
+   * results are stored: the step may be current, so the picture does not tell that the run has it still to make.
+   */
+  readonly #again = new Map<string, StepsRun>()
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
@@ -275,8 +291,7 @@ export class Session {
       lane: (node, kind, origin) => {
         const p = readImage(this.bus.document.nodes[node])
         if (kind === 'steps') {
-          // The run goes through the steps out of date up to the one it was asked to stop at (`runSteps`).
-          const steps = p ? staleUpTo(stepChain(p), this.#weighed.get(node)?.until).map((l) => l.step) : []
+          const steps = p ? stepsToRun(stepChain(p), this.#weighed.get(node)?.how).map((l) => l.step) : []
           return this.#stepsLane(steps, origin?.account)
         }
         // A generation sends the job the budget gate weighed (`generate`), whose model may no longer be its picture's.
@@ -296,6 +311,7 @@ export class Session {
         if (!this.#resuming) this.#kept.forget((node) => live.has(node)).catch(events.error)
         this.#kept.fail(this.runs.failures()).catch(events.error)
         for (const node of this.#charged.keys()) if (!live.has(node)) this.#charged.delete(node)
+        for (const node of this.#again.keys()) if (!live.has(node)) this.#again.delete(node)
         report(runs)
       }),
     })
@@ -489,12 +505,11 @@ export class Session {
         const settings = this.#renamedSettings(step.kind, step.settings, current)
         return settings === step.settings ? step : { ...step, settings }
       })
-      const outputs = Object.fromEntries(
-        Object.entries(p.outputs).map(([step, o]) => {
-          const settings = this.#renamedSettings(o.made.step.kind, o.made.step.settings, current)
-          return [step, settings === o.made.step.settings ? o : { ...o, made: { ...o.made, step: { ...o.made.step, settings } } }]
-        }),
-      )
+      const renamedCall = (call: StepCallRecord) => {
+        const settings = this.#renamedSettings(call.kind, call.settings, current)
+        return settings === call.settings ? call : { ...call, settings }
+      }
+      const outputs = Object.fromEntries(Object.entries(p.outputs).map(([step, o]) => [step, mapCalls(o, renamedCall)]))
       const axis = (a: GridAxis): GridAxis => {
         if (a.kind !== 'lora') return a
         const now = current('lora', a.id)
@@ -537,7 +552,7 @@ export class Session {
   generate(nodes: string[], origin?: RunOrigin, weighed = new Map<string, Cost[]>(), jobs = new Map<string, Job | string>()): void {
     for (const node of nodes) {
       const job = jobs.get(node)
-      this.#weighed.set(node, { cost: weighed.get(node) ?? [], until: undefined, ...(job === undefined ? {} : { job }) })
+      this.#weighed.set(node, { cost: weighed.get(node) ?? [], ...(job === undefined ? {} : { job }) })
     }
     try {
       this.runs.start(upstreamFirst(this.bus.document, nodes), 'generate', origin)
@@ -547,16 +562,15 @@ export class Session {
   }
 
   /**
-   * Runs picture `node`'s edit steps that are out of date, up to step `until` when given, for `origin`; when none is,
-   * there is nothing to do. `weighed` is what the budget gate weighed them at, which their engine calls use up; what
-   * they cost past it is weighed again. A `free` run, as an instant one is, spends nothing: it runs none of the steps
-   * once one of them, as they are when it starts, calls an engine or costs anything.
+   * Runs the edit steps of picture `node` that `how` asks for (`stepsToRun`), for `origin`; when that is none, there is
+   * nothing to do. `weighed` is what the budget gate weighed them at, which their engine calls use up; what they cost
+   * past it is weighed again. Whether a `free` run spends nothing is told by the steps as they are when it starts.
    */
-  runSteps(node: string, origin?: RunOrigin, weighed: Cost[] = [], until?: string, free = false): void {
+  runSteps(node: string, origin?: RunOrigin, weighed: Cost[] = [], how: StepsRun = {}): void {
     const p = readImage(this.bus.document.nodes[node])
-    if (p && staleUpTo(stepChain(p), until).length === 0) return
+    if (p && stepsToRun(stepChain(p), how).length === 0) return
     // The queue makes the run's job at once, which takes what it was weighed at and how far it goes from here.
-    this.#weighed.set(node, { cost: weighed, until, free })
+    this.#weighed.set(node, { cost: weighed, how })
     try {
       this.runs.start([node], 'steps', origin)
     } finally {
@@ -577,15 +591,15 @@ export class Session {
   /**
    * About what a run of `node` would cost now, for the budget to weigh: making it, by the backend's check times the
    * pictures it makes (with `recipe` in place of its own, for a picture about to be added with `node`'s inputs), and then
-   * its edit steps that are on, which the new picture puts out of date (`generate`); its edit steps, the steps out of
-   * date (up to step `until`, when given). Steps cost what `checkSteps` says, up to the first that cannot run, where
-   * the run stops. For making it, only a priced model is checked, since a check can take seconds (an engine still
-   * loading) and a free run cannot take the spend anywhere. Edit steps are always checked: a step may draw on a priced
-   * model of its own, whatever the recipe's. A check that fails adds nothing: the run itself reports what goes wrong.
-   * Checked as a run for `account` would be.
+   * its edit steps that are on, which the new picture puts out of date (`generate`); its edit steps, the ones `how` asks
+   * for, or for its run under way those it still has to make. Steps cost what `checkSteps` says, up to the first that
+   * cannot run, where the run stops. For making it, only a priced model is checked, since a check can take seconds (an
+   * engine still loading) and a free run cannot take the spend anywhere. Edit steps are always checked: a step may draw
+   * on a priced model of its own, whatever the recipe's. A check that fails adds nothing: the run itself reports what
+   * goes wrong. Checked as a run for `account` would be.
    */
-  async estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]> {
-    if (kind === 'steps') return this.#stepsCost(node, account, (links) => staleUpTo(links, until))
+  async estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, how = this.#again.get(node)): Promise<Cost[]> {
+    if (kind === 'steps') return this.#stepsCost(node, account, (links) => stepsToRun(links, how))
     const job = this.job(node, account)
     if (typeof job === 'string') return []
     const cost = await estimate(forAccount(recipe ? { ...job, recipe } : job, account), this.#pricing)
@@ -928,7 +942,7 @@ export class Session {
         },
       })
       if (!this.finishGeneration(kept, signal)) return
-      const chain = this.#staleChain(kept.job.node)
+      const chain = this.#chainToRun(kept.job.node)
       // Sound has no edit steps, and a picture with none on has nothing more to run.
       if (typeof chain === 'string' || !chain.steps.length) return
       const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
@@ -1006,44 +1020,44 @@ export class Session {
   }
 
   /**
-   * Runs the steps that are out of date, up to the one `runSteps` named if any, each reading the output of the one
-   * before, and stores each output as it is made, so a later step that fails or is cancelled keeps the earlier ones. The
-   * steps are taken as they are now. A failure names the step it stopped on, the picture that step read and its call, so
-   * pages stop showing it as failed once any of those changes.
+   * Runs the steps `runSteps` was asked for, each reading the result of the one before, and stores each one's results as
+   * they are made, so a later step that fails or is cancelled keeps the earlier ones'. The steps are taken as they are
+   * now. A failure names the step it stopped on, the picture that step read and its call, so pages stop showing it as
+   * failed once any of those changes.
    */
   #stepsRun(node: string, origin: RunOrigin | undefined): Run | string {
-    const { cost: weighed = [], until, free = false } = this.#weighed.get(node) ?? {}
-    const chain = this.#staleChain(node, until)
+    const { cost: weighed = [], how = {} } = this.#weighed.get(node) ?? {}
+    const chain = this.#chainToRun(node, how)
     if (typeof chain === 'string') return chain
-    return (signal, progress) => this.#runChain(node, origin, chain, weighed, free, signal, progress)
+    if (how.again) this.#again.set(node, how)
+    return (signal, progress) => this.#runChain(node, origin, chain, weighed, how.free === true, signal, progress)
   }
 
-  /**
-   * Picture `node`'s steps out of date, up to step `until` when given, with the picture and what the first of them
-   * reads; or why they cannot run.
-   */
-  #staleChain(node: string, until?: string): StaleChain | string {
+  /** The steps of picture `node` that `how` asks for, with the picture and what the first of them reads; or why they cannot run. */
+  #chainToRun(node: string, how?: StepsRun): ChainRun | string {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return '这不是图片'
     const links = stepChain(p)
-    const first = shown(currentResult(p), links)
+    const steps = stepsToRun(links, how)
+    const before = steps[0] ? links.slice(0, links.indexOf(steps[0])) : links
+    const first = shown(currentResult(p), before)
     if (!first) return '还没有可编辑的图片'
     const input = stepInput(first)
     if (!input) return '编辑步骤不能用于声音'
-    return { p, input, steps: staleUpTo(links, until).map((l) => l.step) }
+    return { p, input, steps: steps.map((l) => l.step) }
   }
 
   /** Runs `chain` of picture `node` for `origin`, weighed at `weighed`, and `free` or not, as `#stepsRun` says. */
   async #runChain(
     node: string,
     origin: RunOrigin | undefined,
-    { p, input, steps }: StaleChain,
+    { p, input, steps }: ChainRun,
     weighed: Cost[],
     free: boolean,
     signal: AbortSignal,
     progress: Parameters<Run>[1],
   ): Promise<void> {
-    // An output records the step as the picture keeps it, so a step whose settings its plugin migrated to run stays current.
+    // A result records the step as the picture keeps it, so a step whose settings its plugin migrated to run stays current.
     const saved = new Map(steps.map((s) => [s.id, s]))
     // The step a failure stops on: the first not stored yet, reading what the one before it made.
     let at = 0
@@ -1052,7 +1066,8 @@ export class Session {
     try {
       // A run of steps from here, before its check, which may wait on an engine or the network: the budget gate weighs a
       // run by its kind, and an estimate of making the pictures would count them again now that they are stored.
-      progress({ fraction: 0, step: { index: 0, count: steps.length } })
+      const starting = (count: number) => steps[0] && progress({ fraction: 0, step: { id: steps[0].id, index: 0, count } })
+      starting(steps.length)
       // Checked once, from the picture it starts on, the chain runs the steps before the first that cannot run and
       // counts only those, as the edit view's 运行 N 个步骤 does; it then fails on that step, with its reason.
       const checks = await this.#backends.steps.check(origin?.account === undefined ? job : { ...job, account: origin.account })
@@ -1061,7 +1076,7 @@ export class Session {
       // A free run ends here, running nothing and failing nothing, once a step it would run calls an engine or costs
       // anything: the page found them free, and they may have changed since. They stay out of date, for their run button.
       if (free && checks.slice(0, runnable.length).some((c) => c.runs?.length || c.costs.length)) return
-      if (runnable.length && runnable.length !== steps.length) progress({ fraction: 0, step: { index: 0, count: runnable.length } })
+      if (runnable.length && runnable.length !== steps.length) starting(runnable.length)
       await this.#backends.steps.run(
         { ...job, steps: runnable, input },
         {
@@ -1075,7 +1090,7 @@ export class Session {
             this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)
             const kept = saved.get(step.id)
             if (!kept) throw new Error(`没有要运行的这一步：${step.id}`)
-            const output = await this.#storeOutput(made, {
+            const results = await this.#storeResults(made, {
               input: from,
               // As the picture names its models now, which may have changed while it ran (`renameModels`).
               step: {
@@ -1087,8 +1102,9 @@ export class Session {
             })
             const now = readImage(this.bus.document.nodes[node])
             if (signal.aborted || this.#closed || !now) throw new Error('这次编辑已取消')
-            this.#system(node, { outputs: { ...now.outputs, [step.id]: output } })
-            const next = stepInput(output) ?? input
+            if (this.#again.get(node)?.until === step.id) this.#again.delete(node)
+            this.#system(node, { outputs: { ...now.outputs, [step.id]: withResults(now.outputs[step.id], results) } })
+            const next = stepInput(results[0]) ?? input
             at++
             read = next.asset
             return next
@@ -1105,12 +1121,9 @@ export class Session {
     }
   }
 
-  /**
-   * Puts the files a step made into the project: its first variant as the output, with `made`, and all of them as its
-   * variants when it made more than one.
-   */
-  async #storeOutput(made: StepMade, about: Omit<Output['made'], 'seed'>): Promise<Output> {
-    const variants = await Promise.all(
+  /** Puts the files a step made into the project, each as a result made from what `about` says. */
+  async #storeResults(made: StepMade, about: Omit<StepResult['made'], 'seed'>): Promise<[StepResult, ...StepResult[]]> {
+    const [first, ...rest] = await Promise.all(
       made.outputs.map(async (o) => {
         const asset = await this.project.putFile(o.path)
         if ((o.kind === 'image') !== isPictureAsset(asset)) throw new Error('插件给出的文件与它说的类型不符')
@@ -1124,15 +1137,12 @@ export class Session {
           ...(o.duration === undefined ? {} : { duration: o.duration }),
           ...(o.fps === undefined ? {} : { fps: o.fps }),
           ...(poster ? { poster } : {}),
-          ...(o.seed === undefined ? {} : { seed: o.seed }),
-          ...(o.cost ? { cost: o.cost } : {}),
+          made: { ...about, ...(o.seed === undefined ? {} : { seed: o.seed }) },
         }
       }),
     )
-    const [chosen] = variants
-    if (!chosen) throw new Error('插件没有给出结果')
-    const { seed, cost: _cost, ...media } = chosen
-    return { ...media, made: { ...about, ...(seed === undefined ? {} : { seed }) }, ...(variants.length > 1 ? { variants } : {}) }
+    if (!first) throw new Error('插件没有给出结果')
+    return [first, ...rest]
   }
 
   /**
@@ -1233,15 +1243,15 @@ export class Session {
   }
 }
 
-/** A picture's steps out of date that a run goes through, and what the first of them reads (`Session.#staleChain`). */
-interface StaleChain {
+/** The steps of a picture a run goes through, and what the first of them reads (`Session.#chainToRun`). */
+interface ChainRun {
   p: ImageParams
   input: StepInput
   steps: Step[]
 }
 
-/** What a step reads of a result or an output: a picture or a video, by its asset; sound has no edit steps. */
-function stepInput(r: Result | Output): StepInput | null {
+/** What a step reads of a result, the picture's own or a step's: a picture or a video, by its asset; sound has no edit steps. */
+function stepInput(r: Result | StepResult): StepInput | null {
   const kind = kindOf(r)
   if (kind === 'audio') return null
   const { duration, fps } = 'duration' in r ? r : { duration: undefined, fps: undefined }

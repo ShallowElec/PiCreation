@@ -1,7 +1,7 @@
 import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
-import { callOf, type Size, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { callOf, chain, type Size, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -26,7 +26,7 @@ import {
   type Drag,
   type StepKinds,
 } from './EditLayer'
-import { stepChecksKey } from './stepState'
+import { stepChecksKey, stepWord } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -59,6 +59,16 @@ const backend = (
     runsOn,
   } as unknown as BackendInfo
 }
+
+it.each([
+  ['已是最新', '1.png', 1],
+  ['已改动', '1.png', 2],
+  ['待更新', '2.png', 1],
+])('a step reads %s on picture %s with its setting at %i, after it ran on 1.png with 1', (word, base, n) => {
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { n } }
+  const output = { asset: '9.png', width: 4, height: 4, made: { input: '1.png', step: { ...callOf(step), settings: { n: 1 } } } }
+  expect(stepWord(chain(base, [step], { s: output })[0]!)).toBe(word)
+})
 
 it.each([
   ['the backend becomes ready', [picture('m'), backend({ ready: false })], [picture('m'), backend()]],
@@ -630,7 +640,7 @@ it.each([
   ['the run counts it', 2, ['排队中', '排队中']],
   ['the run stops before it', 1, ['未运行', '未运行']],
 ])('a step after the one a run is on reads 排队中 on its card and in its panel only while %s', async (_, count, words) => {
-  const run: RunState = { node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count } }
+  const run: RunState = { node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { id: 'a', index: 0, count } }
   const page = await timeline(
     [
       { id: 'a', costs: [] },
@@ -943,7 +953,7 @@ it('a step’s panel shows a run on the step in its foot, how far it has got and
   const cancel = vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
   const page = await timeline(
     [{ id: 's', costs: [] }],
-    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count: 1 } }],
+    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { id: 's', index: 0, count: 1 } }],
     's',
   )
   const bar = page.tagged('span').find((s) => s.role === 'progressbar')
@@ -954,7 +964,7 @@ it('a step’s panel shows a run on the step in its foot, how far it has got and
 it('an editable device without run access keeps edit controls and omits every run and stop control', async () => {
   const page = await timeline(
     [{ id: 's', costs: [] }],
-    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count: 1 } }],
+    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { id: 's', index: 0, count: 1 } }],
     's',
   )
   await page.settle(() => page.store.set({ principal: { ...page.store.state.principal, scopes: ['view', 'edit'] } }))
@@ -971,7 +981,7 @@ it.each([
   vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
   const page = await timeline(
     [{ id: 's', costs: [] }],
-    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count: 1 } }],
+    [{ node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { id: 's', index: 0, count: 1 } }],
     chosen,
   )
   await page.click(stop)

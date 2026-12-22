@@ -1607,7 +1607,7 @@ test('a redraw that makes three variants shows the first, a click shows another 
     await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '3' }).click()
     await window.getByRole('button', { name: '运行 1 个步骤' }).click()
     await expect(status).toHaveText('已是最新', { timeout: 15_000 })
-    const variants = panel.getByRole('radiogroup', { name: '变体' }).getByRole('radio')
+    const variants = panel.getByRole('radiogroup', { name: '结果' }).getByRole('radio')
     await expect(variants).toHaveCount(3)
     const checked = () => variants.evaluateAll((els) => els.map((el) => el.getAttribute('aria-checked') === 'true'))
     await expect.poll(checked).toEqual([true, false, false])

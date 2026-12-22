@@ -1238,7 +1238,7 @@ it.each([
   [
     'the one a run is on says how far it has got',
     [],
-    { node: 'n1', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count: 1 } } as const,
+    { node: 'n1', state: 'running', kind: 'steps', progress: 0.4, step: { id: 's', index: 0, count: 1 } } as const,
     '40%',
   ],
 ])('a step in the inspector’s 编辑步骤 has the state its timeline card has: %s', async (_, checks, run, state) => {

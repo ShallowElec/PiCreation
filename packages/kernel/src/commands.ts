@@ -5,7 +5,8 @@ import { readFrame } from './shared/frame'
 import { STORY, storySchema } from './shared/story'
 import { emptyFilm, filmSchema, openEpisode } from './shared/film'
 import { FILM } from './shared/nodeTypes'
-import { PROMPT, readImage, storedTextMode } from './shared/image'
+import { PROMPT, readImage, stepChain, storedTextMode } from './shared/image'
+import { choicesOf } from './shared/steps'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 
 /**
@@ -111,25 +112,25 @@ const setSteps = (fieldType: StepFieldType) =>
   })
 
 /**
- * Shows another of the variants an edit step's last run made: its fields become the output's own, which is what the
- * picture, the steps after it and every line leaving it read. What the run cost stays, since every variant was paid for.
+ * Chooses the result `asset` of an edit step, of those made from the picture it reads now, for the picture, the steps
+ * after it and every line leaving it to go by, and gives the step back the words, mask and settings that made it.
  */
 const chooseVariant = defineCommand({
   id: 'image.chooseVariant',
-  title: '选择变体',
+  title: '选择结果',
   effect: 'edit',
-  args: z.strictObject({ id: z.string(), step: z.string(), variant: z.int().min(0) }),
-  run(tx, { id, step, variant }) {
+  args: z.strictObject({ id: z.string(), step: z.string(), asset: z.string() }),
+  run(tx, { id, step, asset }) {
     const node = tx.node(id)
     const p = readImage(node)
     if (!p) throw new CommandError('this node is not a picture')
-    const output = p.outputs[step]
-    const chosen = output?.variants?.[variant]
-    if (!output || !chosen) throw new CommandError(`this step's output has no variant ${variant}`)
-    const { seed, cost: _cost, ...media } = chosen
-    const { seed: _seed, ...made } = output.made
-    const next = { ...media, made: { ...made, ...(seed === undefined ? {} : { seed }) }, variants: output.variants }
-    tx.put('nodes', { ...node, params: { ...node.params, outputs: { ...p.outputs, [step]: next } } })
+    const link = stepChain(p).find((l) => l.step.id === step)
+    const chosen = link && choicesOf(link).find((r) => r.asset === asset)
+    if (!chosen) throw new CommandError(`this step made no ${asset} from the picture it reads`)
+    const variants = link.output?.variants
+    const outputs = { ...p.outputs, [step]: { ...chosen, ...(variants ? { variants } : {}) } }
+    const steps = p.steps.map((s) => (s.id === step ? { ...s, ...chosen.made.step } : s))
+    tx.put('nodes', { ...node, params: { ...node.params, steps, outputs } })
   },
 })
 
