@@ -11,11 +11,13 @@
 // gateway, answering `{ queued: ['download-<id>'], already: [] }`, or 404 as an offer gone stale. A share link's requests,
 // `<base>s/…`, it echoes without the launch token too, as a kernel serves them to anyone with the share's key.
 // Each message the gateway pushes it adds as a line to `heard` in its data folder, and it
-// answers a rename at once; `POST <base>crash` ends it without a word. With FAKE_KERNEL_FAIL set, or while its data folder has a lock as a kernel's before it would
+// answers a rename at once; `POST <base>program` starts a program that runs until its connection to the port in the body
+// closes, and `POST <base>crash` ends the kernel without a word. With FAKE_KERNEL_FAIL set, or while its data folder has a lock as a kernel's before it would
 // leave, it prints why and exits instead of starting; told to shut down, it leaves `shut-down` there, with why it was
 // closed if it was told, or with FAKE_KERNEL_STUCK set does nothing, as a kernel that hangs on its way out.
 //
 // Started with `--worker`, it is the server's worker instead (see `fakeWorker`).
+import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -165,6 +167,10 @@ function fakeKernel() {
       const body = Buffer.concat(chunks).toString('utf8')
       if (req.method === 'POST' && req.url === `${values.base}busy`) {
         process.send({ type: 'busy', ...JSON.parse(body) })
+        return res.writeHead(204).end()
+      }
+      if (req.method === 'POST' && req.url === `${values.base}program`) {
+        spawn(process.execPath, ['-e', `require('node:net').connect(${Number(body)}, '127.0.0.1').resume()`], { stdio: 'ignore' })
         return res.writeHead(204).end()
       }
       if (req.method === 'POST' && req.url === `${values.base}crash`) process.exit(1)

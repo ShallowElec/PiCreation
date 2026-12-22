@@ -430,5 +430,7 @@ process.on('SIGTERM', () => void stop())
 process.on('message', (message: ShellMessage) => {
   if (message.type === 'shutdown') void stop()
 })
-// A shell that died cannot tell the kernel to stop; it stops all the same, after its last save.
+// A shell that died cannot tell the kernel to stop; it stops all the same, after its last save. One that died while the
+// kernel started was heard by nobody.
 process.on('disconnect', () => void stop())
+if (process.connected === false) void stop()

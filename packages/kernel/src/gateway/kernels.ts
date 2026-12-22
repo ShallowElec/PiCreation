@@ -12,6 +12,10 @@
  * one that has not exited a minute later is killed, as a kernel that hangs would hold its slot, and the gateway's close,
  * for good. The kernel that takes its place waits at most 30 s for it, and fails with why after that.
  *
+ * Off Windows a kernel leads a process group of its own, which is killed once it has exited: one that was killed itself
+ * leaves its programs running, its FFmpeg beside that of the project whose turn is next. Ctrl+C at the gateway's
+ * terminal so reaches no kernel, and each stops as the gateway tells it to.
+ *
  * Each kernel gets the gateway's IPC channel and stops when it goes, as the gateway's own children; a gateway started
  * again waits for the lock on a kernel's folder (`dataFolderHeld`) before it starts the folder's kernel anew. Over the
  * channel a kernel asks the gateway what is not its own to answer (`GatewayLink`, `KernelsOptions.asked`): a person's
@@ -363,6 +367,8 @@ export class Kernels {
       serialization: 'json',
       env: { ...process.env, PICREATION_TOKEN: token },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      // On Windows it would open a console window of its own.
+      detached: process.platform !== 'win32',
     })
     kernel.child = child
     kernel.exited = new Promise((resolve) => child.once('exit', () => resolve()))
@@ -418,6 +424,13 @@ export class Kernels {
     child.once('disconnect', () => this.#filmTurns.end(kernel))
     child.once('exit', (code, signal) => {
       clearTimeout(late)
+      try {
+        if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL')
+      } catch (error) {
+        // Most leave nothing running.
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+          this.#o.log(`could not end what the kernel of project ${id} left running: ${String(error)}`)
+      }
       for (const waiting of kernel.waiting.values()) waiting.reject(new KernelError('unavailable', '项目已停止运行：重新打开'))
       kernel.waiting.clear()
       if (kernel.state.phase === 'starting') this.#fail(kernel, kernel.lastLine || `项目已停止运行（${code ?? signal}）`)

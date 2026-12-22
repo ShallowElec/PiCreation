@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { request, ServerResponse } from 'node:http'
-import { connect, createServer, type Socket } from 'node:net'
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -237,6 +237,9 @@ async function serverWith(count: number, maxProjects = 8, also: string[] = []): 
 const get = (url: string, path: string, cookie: string, headers: Record<string, string> = {}) =>
   fetch(new URL(path, url), { headers: { cookie, ...headers }, redirect: 'manual' })
 
+const post = (url: string, path: string, cookie: string, body = '') =>
+  fetch(new URL(path, url), { method: 'POST', headers: { cookie, 'x-picreation-client': 'tab-1' }, body })
+
 /** What the kernel of a project heard of a request, once it is ready to answer. */
 const echoed = (url: string, path: string, cookie: string, headers: Record<string, string> = {}) =>
   vi.waitFor(
@@ -447,6 +450,22 @@ describe("the gateway's projects", () => {
     expect(shutDown(a)).toBe(false)
   })
 
+  it.skipIf(process.platform === 'win32')('ends the programs a kernel leaves running as it crashes', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    let program: Socket | undefined
+    const programs = createServer((socket) => (program = socket.resume())).listen(0, '127.0.0.1')
+    onTestFinished(() => {
+      programs.close()
+      program?.destroy()
+    })
+    await vi.waitFor(() => expect(programs.listening).toBe(true))
+    await post(url, `/p/${ids[0]}/program`, cookie, String((programs.address() as AddressInfo).port))
+    await vi.waitFor(() => expect(program).toBeDefined(), { timeout: 4_000 })
+    await post(url, `/p/${ids[0]}/crash`, cookie)
+    await vi.waitFor(() => expect(program!.destroyed).toBe(true))
+  })
+
   it('starts a kernel only once the one before it has let go of its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
@@ -497,9 +516,6 @@ const heard = async (id: string) =>
 const ownerId = async () => ((await accounts()) as { id: string }[])[0]!.id
 
 describe('the turn to export a film', () => {
-  const post = (url: string, path: string, cookie: string) =>
-    fetch(new URL(path, url), { method: 'POST', headers: { cookie, 'x-picreation-client': 'tab-1' }, body: '' })
-
   /** Two projects that have a film to export: `a`, whose turn it is, and `b`, which waits for `next`. */
   async function exporting() {
     const { url, cookie, ids } = await serverWith(2)
