@@ -5,7 +5,6 @@
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
-import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
 import { MenuItem } from '../canvas/controls'
 import { Shared, VIEW_ONLY } from '../canvas/library/ProjectBar'
@@ -16,7 +15,6 @@ import { Item, RenameField } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { dateTime } from '../labels'
 import { holds, useStore, type Store } from '../store'
-import { toast } from '../toast'
 import { OnServer, Stat, Status, Unavailable } from '../ui/labels'
 import {
   addHomeGroup,
@@ -24,7 +22,6 @@ import {
   coverThumbUrl,
   homeGroups,
   homeProjectKey,
-  removeHomeGroup,
   setHomeGroup,
   toggleArchived,
   toggleFavorite,
@@ -109,6 +106,7 @@ interface CardProps {
   organization: HomeOrganization
   organize(change: (current: HomeOrganization) => HomeOrganization): void
   open(): void
+  removeGroup(name: string): void
   /** Takes the project off the list, its folder left as it is. */
   forget(): void
   /** Lists the projects again. */
@@ -116,17 +114,9 @@ interface CardProps {
 }
 
 /** The person's groups, the project's own ticked: one picked takes it in, or lets it go when it is in there. */
-function GroupRows({ project, organization, organize, back, close }: CardProps & { back(): void; close(): void }) {
+function GroupRows({ project, organization, organize, removeGroup, back, close }: CardProps & { back(): void; close(): void }) {
   const [naming, setNaming] = useState(false)
   const key = homeProjectKey(project)
-  const remove = (name: string) => {
-    const members = organization.groups[name] ?? []
-    organize((current) => removeHomeGroup(current, name))
-    toast(`已删除分组「${name}」`, ACTION_MS, {
-      label: '撤销',
-      run: () => organize((current) => ({ ...current, groups: { ...current.groups, [name]: members } })),
-    })
-  }
   return (
     <>
       <Item onClick={back}>
@@ -146,7 +136,7 @@ function GroupRows({ project, organization, organize, back, close }: CardProps &
             >
               {name}
             </MenuItem>
-            <icon.IconButton small label={`删除分组「${name}」`} onClick={() => remove(name)}>
+            <icon.IconButton small label={`删除分组「${name}」`} onClick={() => removeGroup(name)}>
               <icon.Trash />
             </icon.IconButton>
           </div>

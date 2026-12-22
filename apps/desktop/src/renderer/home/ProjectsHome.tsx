@@ -8,6 +8,7 @@ import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import * as act from '../actions'
+import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
 import { MenuAction, MenuItem } from '../canvas/controls'
 import { BillingPills } from '../chrome/BillingPill'
@@ -20,6 +21,7 @@ import * as icon from '../icons'
 import { jump, placeAt } from '../places/places'
 import { pickPath } from '../shell'
 import { holds, useStore, type Store } from '../store'
+import { toast } from '../toast'
 import { SearchField } from '../ui/inputs'
 import { Card, Chip, Empty, StatusDot } from '../ui/labels'
 import {
@@ -32,6 +34,7 @@ import {
   mergeCurrentProject,
   moveHomeProject,
   readHomeOrganization,
+  removeHomeGroup,
   sortProjects,
   writeHomeOrganization,
   type HomeOrganization,
@@ -160,7 +163,8 @@ export function ProjectsHome({ store }: { store: Store }) {
   }, [organizationKey])
 
   useLayoutEffect(() => {
-    if (restoringScroll.current === null || !scroll.current) return
+    // Until the projects are there, the page is too short to scroll to where it was.
+    if (restoringScroll.current === null || !scroll.current || !summaries) return
     scroll.current.scrollTop = restoringScroll.current
     restoringScroll.current = null
   }, [organizationKey, summaries])
@@ -207,6 +211,11 @@ export function ProjectsHome({ store }: { store: Store }) {
     () => sortProjects(filterOrganizedProjects(listed, query, scope, organization), sort),
     [listed, query, scope, organization, sort],
   )
+  // A filter that holds nothing any more is over: kept, the next project to be starred, archived or grouped would bring
+  // it back by itself, and hide the others.
+  useEffect(() => {
+    if (summaries && scope !== view.scope) updateView({ scope })
+  }, [summaries, scope, view.scope, updateView])
   // Until the projects are read, the page cannot tell whether the open one is what 新建项目 would make.
   const reading = summaries === null && !error
   const none = !reading && !error && !query.trim() && visible.length === 0
@@ -266,6 +275,20 @@ export function ProjectsHome({ store }: { store: Store }) {
         }),
       refresh,
     )
+  }
+
+  const removeGroup = (name: string) => {
+    const members = organization.groups[name] ?? []
+    const scope = `group:${name}` as const
+    const shown = view.scope === scope
+    updateOrganization((current) => removeHomeGroup(current, name))
+    toast(`已删除分组「${name}」`, ACTION_MS, {
+      label: '撤销',
+      run: () => {
+        updateOrganization((current) => ({ ...current, groups: { ...current.groups, [name]: members } }))
+        if (shown) updateView({ scope })
+      },
+    })
   }
 
   const onDragOver = (e: DragEvent<HTMLElement>) => {
@@ -446,6 +469,7 @@ export function ProjectsHome({ store }: { store: Store }) {
                   busy={busy}
                   organization={organization}
                   organize={updateOrganization}
+                  removeGroup={removeGroup}
                   open={() => openCard(p)}
                   locate={() => locateMissing(p)}
                   forget={() => forgetProject(p)}

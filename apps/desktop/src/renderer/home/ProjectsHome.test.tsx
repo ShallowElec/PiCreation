@@ -337,7 +337,10 @@ it('blocks owner-only actions on a project shared with the person', async () => 
   expect(disabled).toEqual(expect.arrayContaining(['仅所有者：由 阿明 共享']))
 })
 
-it('makes a group from a project’s menu, shows it by its own filter, and brings it back once deleted', async () => {
+it.each([
+  ['with its filter, while that was on', '短片', ['项目', '雾港']],
+  ['and leaves all projects shown, while they were', '全部', ['项目', '海边灯塔', '雾港']],
+])('makes a group from a project’s menu, and brings it back once deleted %s', async (_, shown, headings) => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
     item({ key: 'k2', dir: '/projects/harbor', name: '雾港' }),
@@ -359,18 +362,19 @@ it('makes a group from a project’s menu, shows it by its own filter, and bring
   await page.click('移到分组›')
   await page.click('新建分组…')
   await page.fire('focusout', '分组名称', {}, { value: '短片' })
-  await page.click('短片')
-  expect(page.headings()).toEqual(['项目', '雾港'])
+  await page.click(shown)
+  expect(page.headings()).toEqual(headings)
 
   await page.click('更多操作：雾港')
   await page.click('移到分组短片 ›')
   await page.click('删除分组「短片」')
   expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
-  await page.settle(() => toasts.find((toast) => toast.text === '已删除分组「短片」')?.action?.run())
-  expect(page.headings()).toEqual(['项目', '雾港'])
+  await page.settle(() => toasts.findLast((toast) => toast.text === '已删除分组「短片」')?.action?.run())
+  expect(page.said()).toContain('短片')
+  expect(page.headings()).toEqual(headings)
 })
 
-it('stars a project on its cover, and shows the starred ones by a filter', async () => {
+it('stars a project on its cover, and shows the starred ones by a filter, over once none is left', async () => {
   vi.spyOn(api, 'listProjects').mockResolvedValue([
     item({ dir: '/projects/lighthouse', name: '海边灯塔', open: true }),
     item({ key: 'k2', dir: '/projects/harbor', name: '雾港' }),
@@ -382,12 +386,21 @@ it('stars a project on its cover, and shows the starred ones by a filter', async
   await page.click('收藏「雾港」')
   await page.click('收藏')
   expect(page.headings()).toEqual(['项目', '雾港'])
+  await page.click('取消收藏「雾港」')
+  expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
+  // The next one starred does not bring the filter back by itself.
+  await page.click('收藏「海边灯塔」')
+  expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
 })
 
 it('keeps the chosen search, order, layout and scroll position for a return to the project page', async () => {
-  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
-  const saved = vi.spyOn(sessionStorage, 'setItem')
-  const page = mount(<ProjectsHome store={homeStore()} />)
+  vi.spyOn(api, 'listProjects').mockResolvedValue([
+    item({ key: 'k2', dir: '/projects/second', name: '灯塔 2' }),
+    item({ key: 'k3', dir: '/projects/first', name: '灯塔 1' }),
+    item({ key: 'k4', dir: '/projects/harbor', name: '雾港' }),
+  ])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
   await page.settle()
 
   await page.type('搜索项目', '灯塔')
@@ -397,14 +410,15 @@ it('keeps the chosen search, order, layout and scroll position for a return to t
   await page.click('列表')
   await page.fire('scroll', 'home-scroll', {}, { scrollTop: 180 })
 
-  expect(saved).toHaveBeenLastCalledWith(expect.stringContaining('.view'), expect.stringContaining('"scrollTop":180'))
-  expect(saved.mock.calls.map(([, value]) => value)).toEqual(
-    expect.arrayContaining([
-      expect.stringContaining('"query":"灯塔"'),
-      expect.stringContaining('"sort":"name"'),
-      expect.stringContaining('"layout":"list"'),
-    ]),
-  )
+  const again = mount(<ProjectsHome store={store} />)
+  await again.settle()
+  expect(again.valueOf('搜索项目')).toBe('灯塔')
+  expect(again.headings()).toEqual(['项目', '灯塔 1', '灯塔 2', '海边灯塔'])
+  expect(again.tagged('div').map((div) => div.class)).toContain('home-grid list')
+  // Where it stands is what it keeps as it scrolls.
+  const kept = vi.spyOn(sessionStorage, 'setItem')
+  await again.fire('scroll', 'home-scroll')
+  expect(kept).toHaveBeenLastCalledWith(expect.any(String), expect.stringContaining('"scrollTop":180'))
 })
 
 it.each([
