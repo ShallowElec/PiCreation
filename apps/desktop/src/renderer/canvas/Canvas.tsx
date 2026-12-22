@@ -791,7 +791,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const inspected: Inspected | null = inFocus
     ? focusCard?.kind === 'step'
       ? { kind: 'step', id: focus.id, step: focusCard.step }
-      : focusCard && focusCard.kind !== 'plugin'
+      : focusCard && focusCard.kind !== 'plugin' && focusCard.kind !== 'base'
         ? { kind: 'focus', id: focus.id, card: focusCard }
         : { kind: 'picture', id: focus.id }
     : stepInspected && editing?.step

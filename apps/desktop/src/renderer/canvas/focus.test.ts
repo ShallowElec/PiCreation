@@ -1,6 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Contribution } from '@picreation/kernel/shared/api'
-import { IMAGE, PROMPT } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, PROMPT } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
 import { depthPoint, type Camera, type Rect, type Viewport } from './camera'
@@ -13,8 +13,10 @@ import {
   HISTORY,
   INPUTS,
   RUN_ROW,
+  stateBox,
   STEPS,
   stepChoice,
+  type FocusChoice,
   type FocusGroup,
   type Placed,
 } from './focus'
@@ -32,6 +34,13 @@ const picture = (id: string, results: number, current = results - 1, steps: stri
     size: 420,
     steps: steps.map((s) => ({ id: s, on: true, kind: 'test.edit:crop', version: 1, settings: {} })),
   },
+})
+/** What an edit step made, `width` × `height`. */
+const output = (width: number, height: number) => ({
+  asset: asset(9),
+  width,
+  height,
+  made: { input: asset(2), step: { kind: 'test.edit:crop', version: 1, settings: {} } },
 })
 const docOf = (nodes: ReturnType<typeof picture>[], edges: { id: string; from: string; to: string; role: string }[] = []) =>
   ({
@@ -57,7 +66,7 @@ const near = (a: Rect, b: Rect) => a.x < b.x + b.w + 4 && b.x < a.x + a.w + 4 &&
 const notes = { plugin: 'test.notes', kind: 'depthCards', id: 'notes', data: { title: '便签' } } as unknown as Contribution<'depthCards'>
 
 describe('focusGroups', () => {
-  it('holds the inputs by role, the older results newest first without the current one, the steps, then each plugin card', () => {
+  it('holds the inputs by role, the older results newest first without the current one, the steps after 原图, which is not counted, then each plugin card', () => {
     const doc = docOf(
       [picture('p', 4, 1, ['s1', 's2']), picture('ref', 1), picture('base', 1)],
       [
@@ -69,6 +78,7 @@ describe('focusGroups', () => {
     expect(
       groups.map((g) => ({
         name: g.name,
+        count: g.count,
         cards: g.cards.map((c) =>
           c.kind === 'input'
             ? c.role
@@ -82,10 +92,10 @@ describe('focusGroups', () => {
         ),
       })),
     ).toEqual([
-      { name: '输入', cards: ['reference', 'init'] },
-      { name: '历史', cards: [3, 2, 0] },
-      { name: '编辑', cards: ['s1', 's2'] },
-      { name: '便签', cards: ['便签'] },
+      { name: '输入', count: 2, cards: ['reference', 'init'] },
+      { name: '历史', count: 3, cards: [3, 2, 0] },
+      { name: '编辑', count: 2, cards: ['base', 's1', 's2'] },
+      { name: '便签', count: 0, cards: ['便签'] },
     ])
   })
 
@@ -104,6 +114,16 @@ describe('focusGroups', () => {
     ])
   })
 
+  it('gives 原图 and the steps of a picture not made yet the shape its recipe asks for, as its card on the canvas has', () => {
+    const p = picture('p', 0, 0, ['s'])
+    const recipe = defaultRecipe(
+      { model: 'm', tier: '', width: 768, height: 1344, count: 1 },
+      { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] },
+    )
+    Object.assign(p.params, { recipe })
+    expect(focusGroups(docOf([p]), 'p', [])[STEPS]?.cards.map((c) => c.aspect)).toEqual([1.75, 1.75])
+  })
+
   it('draws eight older results and counts every one, with a card after them for the rest', () => {
     const groups = focusGroups(docOf([picture('p', 12)]), 'p', [])
     const layout = focusLayout({ x: 0, y: 0, w: 420, h: 315 }, groups, true)
@@ -117,6 +137,9 @@ describe('focusGroups', () => {
 
 describe('choosing a card', () => {
   const groups = focusGroups(docOf([picture('p', 3), picture('ref', 1)], [{ id: 'e', from: 'ref', to: 'p', role: 'reference' }]), 'p', [])
+  const edited = focusGroups(docOf([picture('p', 1, 0, ['s1', 's2'])]), 'p', [])
+  const firstStep = chooseGroup(edited, null, STEPS)
+  const cardAt = (choice: FocusChoice | null) => choice && edited[choice.group]?.cards[choice.card]
   it.each<[string, () => unknown, unknown]>([
     [
       'with none chosen, an arrow starts at the first card of its group',
@@ -136,6 +159,12 @@ describe('choosing a card', () => {
       { group: HISTORY, card: 1 },
     ],
     ['a key past the groups keeps nothing chosen', () => chooseGroup(groups, null, 8), null],
+    ['编辑’s key chooses its first step rather than 原图', () => cardAt(firstStep), { kind: 'step', step: 's1', aspect: 0.75 }],
+    [
+      'an arrow back from the first step chooses 原图',
+      () => cardAt(stepChoice(edited, firstStep, -1, HISTORY)),
+      { kind: 'base', aspect: 0.75 },
+    ],
   ])('%s', (_, choose, expected) => {
     expect(choose()).toEqual(expected)
   })
@@ -191,8 +220,8 @@ describe('focusLayout', () => {
     const refs = Array.from({ length: count }, (_, i) => picture(`ref${i}`, 1))
     const edges = refs.map((r, i) => ({ id: `e${i}`, from: r.id, to: 'p', role: 'reference' }))
     const p = picture('p', 1, 0, ['s1', 's2', 's3', 's4', 's5'])
-    const { cards, base } = focusLayout(rect, focusGroups(docOf([p, ...refs], edges), 'p', [notes]), deep)
-    const row = [base!, ...cards.slice(STEPS).flat()]
+    const { cards } = focusLayout(rect, focusGroups(docOf([p, ...refs], edges), 'p', [notes]), deep)
+    const row = cards.slice(STEPS).flat()
     const meet = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
     expect((cards[INPUTS] ?? []).filter((input) => row.some((card) => meet(input, card)))).toEqual([])
   })
@@ -244,18 +273,9 @@ describe('focusLayout', () => {
   it('starts the row of steps with the picture as made, portrait, when its steps have made it landscape', () => {
     const p = picture('p', 1, 0, ['s'])
     p.params.results = [{ asset: asset(0), width: 768, height: 1344 }]
-    Object.assign(p.params, {
-      outputs: {
-        s: {
-          asset: asset(9),
-          width: 1344,
-          height: 768,
-          made: { input: asset(0), step: { kind: 'test.edit:crop', version: 1, settings: {} } },
-        },
-      },
-    })
-    const { base } = focusLayout({ x: 1000, y: 500, w: 420, h: 240 }, focusGroups(docOf([p]), 'p', []), true)
-    expect(base!.h > base!.w).toBe(true)
+    Object.assign(p.params, { outputs: { s: output(1344, 768) } })
+    const [first] = focusLayout({ x: 1000, y: 500, w: 420, h: 240 }, focusGroups(docOf([p]), 'p', []), true).cards[STEPS]!
+    expect(first!.h > first!.w).toBe(true)
   })
 
   it.each([2, 7, 12])('flat, the row of older results stays centred over the picture with %i results', (results) => {
@@ -275,15 +295,9 @@ describe('focusLayout', () => {
       { asset: asset(1), width: 896, height: 1152 },
       { asset: asset(2), width: 1344, height: 756 },
     ]
-    const output = (width: number, height: number) => ({
-      asset: asset(9),
-      width,
-      height,
-      made: { input: asset(2), step: { kind: 'test.edit:crop', version: 1, settings: {} } },
-    })
     Object.assign(p.params, { outputs: { s2: output(896, 1152), s4: output(1024, 1024) } })
-    const { cards, base } = focusLayout(wide, focusGroups(docOf([p]), 'p', []), true)
-    const steps = [base!, ...(cards[STEPS] ?? [])]
+    const { cards } = focusLayout(wide, focusGroups(docOf([p]), 'p', []), true)
+    const steps = cards[STEPS] ?? []
     const meet = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
     const middle = (Math.min(...steps.map((c) => c.x)) + Math.max(...steps.map((c) => c.x + c.w))) / 2
     expect({
@@ -324,7 +338,7 @@ describe('focusCamera', () => {
     ({ view, inspector, room, groups, chosen, deep }) => {
       const layout = focusFit(rect, groups, deep, chosen, view, inspector)
       const camera = focusCamera(layout, middleOf(rect), view, inspector)
-      const cards = [...layout.cards.flat(), layout.more, layout.base, layout.lifted].filter((c) => c !== null)
+      const cards = [...layout.cards.flat(), layout.more, layout.lifted].filter((c) => c !== null)
       const shown = [...layout.boxes, ...cards].map((b) => shownBox(camera, b, view))
       const picture = shownBox(camera, { ...rect, z: 0 }, view)
       const [left, top] = [Math.min(...shown.map((b) => b.x)), Math.min(...shown.map((b) => b.y))]
@@ -343,6 +357,35 @@ describe('focusCamera', () => {
         down: seated(off.y, past.top, past.bottom),
         large: same(w, 0.62 * room.w) || same(h, 0.72 * room.h) || same(past.left + past.right, 0) || same(past.top + past.bottom, 0),
       }).toEqual({ inside: true, across: true, down: true, large: true })
+    },
+  )
+
+  const reshaped = windows.flatMap(([size, view, inspector, room]) =>
+    [true, false].flatMap((deep) => [0, 2].map((older) => ({ how: deep ? 'in 3D' : 'flat', size, older, view, inspector, room, deep }))),
+  )
+  it.each(reshaped)(
+    '$how in a window of $size, a picture whose steps reshaped it, with $older older results, shows in each of its shapes with its run row inside the room, clear of what stands around it',
+    ({ view, inspector, room, older, deep }) => {
+      // As made a panorama, and upright after its first step; its second made it the 4:3 it is on the canvas.
+      const p = picture('p', older + 1, older, ['s1', 's2'])
+      p.params.results[older] = { asset: asset(older), width: 3, height: 1 }
+      Object.assign(p.params, { outputs: { s1: output(1, 3), s2: output(4, 3) } })
+      const layout = focusFit(rect, groupsOf(p, 1), deep, older > 0, view, inspector)
+      const camera = focusCamera(layout, middleOf(rect), view, inspector)
+      const box = (b: Placed) => shownBox(camera, b, view)
+      const states = [1 / 3, 3, 3 / 4].map((aspect) => stateBox(rect, aspect))
+      const large = states.map((s) => box({ ...s, z: 0 })).map((b) => ({ ...b, h: b.h + RUN_ROW }))
+      const history = layout.cards[HISTORY]!.map(box)
+      const around = [...layout.cards[INPUTS]!, ...layout.cards[STEPS]!, ...(layout.lifted ? [layout.lifted] : [])].map(box)
+      const right = Math.max(...large.map((b) => b.x + b.w))
+      expect({
+        outside: large.filter((b) => b.x < room.x || b.y < room.y || b.x + b.w > room.x + room.w || b.y + b.h > room.y + room.h),
+        touching: [...around, ...(deep ? [] : history)].filter((c) => large.some((b) => near(b, c))),
+        // Behind the picture in 3D, each still shows a strip beside its widest shape.
+        hidden: deep ? history.filter((c) => c.x + c.w <= right) : [],
+        // And under its tallest, the row leaves the room it leaves under any picture: 96, at a picture 420 wide.
+        spaced: Math.min(...layout.cards[STEPS]!.map((c) => c.y)) - Math.max(...states.map((s) => s.y + s.h)) > 95.9,
+      }).toEqual({ outside: [], touching: [], hidden: [], spaced: true })
     },
   )
 
@@ -376,7 +419,7 @@ describe('focusCamera', () => {
       // The run row as the page draws it at its widest: centred under the picture, RUN_ROW screen px tall.
       const { y, room } = layout.under
       const run = box({ x: middleOf(at).x - room / 2, y, w: room, h: RUN_ROW / camera.z, z: 0 })
-      const steps = [layout.base!, ...layout.cards[STEPS]!].map(box)
+      const steps = layout.cards[STEPS]!.map(box)
       expect({
         clear: Math.min(...steps.map((c) => c.y)) - (run.y + run.h) >= 4,
         inputs: layout.cards[INPUTS]!.map(box).filter((input) => near(input, run)).length,

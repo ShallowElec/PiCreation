@@ -1,6 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
-import { IMAGE } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -98,8 +98,9 @@ it.each<[string, FocusChoice, object[], string[][], boolean?, string[]?]>([
     [{ command: 'image.setCurrent', args: { id: 'p', index: 0 } }],
     [],
   ],
-  ['a step chosen opens it in the editor', { group: 2, card: 1 }, [], [['p', 's2']]],
-  ['a step chosen, on a page that may only look, says to ask the owner', { group: 2, card: 1 }, [], [], false, [ASK_TO_EDIT]],
+  ['a step chosen opens it in the editor', { group: 2, card: 2 }, [], [['p', 's2']]],
+  ['原图 chosen does nothing', { group: 2, card: 0 }, [], []],
+  ['a step chosen, on a page that may only look, says to ask the owner', { group: 2, card: 2 }, [], [], false, [ASK_TO_EDIT]],
 ])('in a focus view, Enter on %s', async (_, choice, commands, edited, mayEdit = true, said = []) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const notices = vi.spyOn(toasts, 'toast')
@@ -201,6 +202,88 @@ it.each([
 ])('a picture in its focus view, %s', (_, depthView, covered) => {
   const page = scene(docOf(4, 3), { preferences: { depthView } as Session['preferences'] })
   expect(Number(page.styleOf('result')?.['--faded'] ?? 0)).toBeCloseTo(covered)
+})
+
+const NO_BACKEND = { models: [], backends: [], runsOn: {} } as unknown as Session['backend']
+
+/**
+ * Picture `p` with a reference in its focus view, on a page whose session also has `session`: made square with seed 7,
+ * cropped to the 4:3 it is on the canvas, then upscaled; its third step, 抠图's, has not run.
+ */
+function reshaped(session: Partial<Session> = {}) {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const recipe = defaultRecipe(
+    { model: 'm', tier: '', width: 512, height: 512, count: 1 },
+    { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] },
+  )
+  const call = (name: string) => ({ kind: `test.edit:${name}`, version: 1, settings: {} })
+  const output = (n: number, from: number, name: string) => ({
+    asset: asset(n),
+    width: 4,
+    height: 3,
+    made: { input: asset(from), step: call(name) },
+  })
+  const doc = docOf(1, 0)
+  Object.assign(doc.nodes.p!.params, {
+    results: [{ asset: asset(0), width: 4, height: 4, made: { recipe, inputs: [], seed: 7 } }],
+    steps: ['crop', 'upscale', 'cutout'].map((name) => ({ id: name, on: true, ...call(name) })),
+    outputs: { crop: output(1, 0, 'crop'), upscale: output(2, 1, 'upscale') },
+  })
+  Object.assign(doc.nodes, { ref: { ...docOf(1, 0).nodes.p, id: 'ref' } })
+  Object.assign(doc.edges, { e: { id: 'e', from: { node: 'ref', port: 'out' }, to: { node: 'p', port: 'reference' } } })
+  return scene(doc, { backend: NO_BACKEND, ...session })
+}
+
+it.each<[string, string[], { file: string; tab: unknown; box: number[] }, Partial<Session>?]>([
+  [
+    '原图 chosen shows the picture as made, a square of the area and about the middle of the 4:3 one it is now',
+    ['原图'],
+    { file: asset(0), tab: '原图种子 7', box: [28, -24, 364, 364] },
+  ],
+  ['a step chosen shows what that step made', ['test.edit:crop'], { file: asset(1), tab: 'test.edit:crop', box: [0, 0, 420, 315] }],
+  [
+    'a step not run yet, chosen, keeps the picture as it is now, and the tab says so',
+    ['test.edit:cutout'],
+    { file: asset(2), tab: 'test.edit:cutout未运行', box: [0, 0, 420, 315] },
+  ],
+  [
+    'a click on the picture goes back from 原图 to the picture as it is now',
+    ['原图', '当前：灯塔'],
+    { file: asset(2), tab: '当前种子 7', box: [0, 0, 420, 315] },
+  ],
+  [
+    'a run that previews over 原图 takes the tab, as 当前 with its own seed',
+    ['原图'],
+    { file: asset(0), tab: expect.stringMatching(/当前种子 随机$/), box: [28, -24, 364, 364] },
+    { runs: [{ node: 'p', kind: 'generate', state: 'running', progress: 0.4, preview: 1 }] } as unknown as Partial<Session>,
+  ],
+])('in a focus view, %s', async (_, clicks, shown, session) => {
+  const page = reshaped(session)
+  for (const card of clicks) await page.fire('click', card)
+  const { transform, width, height } = page.styleOf('main')!
+  const [x, y] = String(transform).match(/-?[\d.]+(?=px)/g)!
+  expect({
+    file: page.tagged('img')[0]?.src?.replace('assets/', ''),
+    // Its own words come first on the page, before the reference's.
+    tab: page.text().split('参考')[0],
+    box: [x, y, parseFloat(String(width)), parseFloat(String(height))].map((n) => Math.round(Number(n))),
+    // Where the reference's wire ends: at the picture's left edge, whatever its shape.
+    wire: Math.round(Number(page.tagged('path')[0]?.d?.split(' ').at(-2))),
+  }).toEqual({ ...shown, wire: shown.box[0] })
+})
+
+it('a clip in its focus view plays on as one of its edit steps is chosen, and stands still as an older result is', async () => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const doc = docOf(2, 1, ['s1'])
+  const { results } = doc.nodes.p!.params as { results: object[] }
+  for (const result of results) Object.assign(result, { kind: 'video' })
+  const page = scene(doc, { backend: NO_BACKEND })
+  const pause = vi.fn()
+  await page.fire('loadedmetadata', '灯塔', {}, { pause })
+  await page.fire('click', 'test.edit:crop')
+  const withStep = pause.mock.calls.length
+  await page.fire('click', '第 1 张')
+  expect({ withStep, withOlder: pause.mock.calls.length }).toEqual({ withStep: 0, withOlder: 1 })
 })
 
 /** Picture `p` in its focus view, whose run of its edit step `s1`, 裁剪, failed on a blocker its check still has. */

@@ -50,6 +50,7 @@ import {
   focusGroups,
   HISTORY,
   LIFT,
+  stateBox,
   type FocusCard,
   type FocusChoice,
   type FocusGroup,
@@ -340,7 +341,14 @@ export const FocusScene = memo(function FocusScene({
   if (!p) return null
   const u = rect.w / 420
   const still = motionOff()
-  const shown = shownResult(p)
+  // The current result before its edit steps: 原图, and what the seed on the picture's tab made.
+  const result = currentResult(p)
+  // 原图 or a step chosen in the row shows large in the picture's place, in its own shape; a step with nothing made yet
+  // leaves the picture there.
+  const chosen = choice && groups[choice.group]?.cards[choice.card]
+  const state = chosen?.kind === 'base' || chosen?.kind === 'step' ? chosen : null
+  const shown = (state?.kind === 'step' ? p.outputs[state.step] : state && result) ?? shownResult(p)
+  const box = state ? stateBox(rect, state.aspect) : rect
   const stopped = shown !== undefined && paused === shown.asset
   // A clip plays in the view, as on its card, with its scrubber; a picture shows its full file.
   const main =
@@ -350,7 +358,7 @@ export const FocusScene = memo(function FocusScene({
         result={shown}
         name={p.name}
         small={false}
-        playing={open && !choice && !stopped}
+        playing={open && (!choice || state !== null) && !stopped}
         hidden={false}
         src={assetUrl}
       />
@@ -364,6 +372,22 @@ export const FocusScene = memo(function FocusScene({
   const behind = isStale(freshness(doc, id))
   const failed = failedStep(links, run)
   const ring = (key: string) => still && <span key={key} className="focus-ring" aria-hidden="true" />
+  /** Edit step `id`: its link, its name, and what its badge in the editor says, null for a current one. */
+  const stepOf = (id: string) => {
+    const link = links.find((l) => l.step.id === id)
+    const name = link ? (kinds.get(link.step.kind)?.data.name ?? link.step.kind) : ''
+    const badge =
+      link &&
+      stepBadge(
+        link,
+        checks.get(id),
+        running === id ? run : undefined,
+        failed?.step === id ? failed.message : undefined,
+        queued.has(id),
+        behind,
+      )
+    return { link, name, badge }
+  }
 
   const face = (
     card: FocusCard,
@@ -409,22 +433,15 @@ export const FocusScene = memo(function FocusScene({
         const s = r && stillOf(r)
         return { label: `第 ${card.index + 1} 张`, body: s && <img src={thumb(s, at.w)} alt="" draggable={false} /> }
       }
+      case 'base': {
+        const s = result && stillOf(result)
+        return { label: '原图', body: s && <img src={thumb(s, at.w)} alt="" draggable={false} />, name: '原图' }
+      }
       case 'step': {
-        const link = links.find((l) => l.step.id === card.step)
+        const { link, name, badge } = stepOf(card.step)
         const s = link?.output && stillOf(link.output)
-        const name = link ? (kinds.get(link.step.kind)?.data.name ?? link.step.kind) : ''
-        // The dot says what the step's badge in the editor says, the words in its tip.
-        const badge =
-          link &&
-          stepBadge(
-            link,
-            checks.get(link.step.id),
-            running === link.step.id ? run : undefined,
-            failed?.step === link.step.id ? failed.message : undefined,
-            queued.has(link.step.id),
-            behind,
-          )
-        const state = badge === null ? 'ok' : (badge?.busy ?? badge?.tone ?? 'neutral')
+        // The dot says what the badge says, the words in its tip.
+        const dot = badge === null ? 'ok' : (badge?.busy ?? badge?.tone ?? 'neutral')
         return {
           label: name,
           // A step with nothing made yet says where it stands in the card it would show its result in, 待设置 or 未运行:
@@ -436,7 +453,7 @@ export const FocusScene = memo(function FocusScene({
           ),
           name: (
             <>
-              <span className={`focus-state ${state}`} aria-hidden="true" />
+              <span className={`focus-state ${dot}`} aria-hidden="true" />
               {name}
             </>
           ),
@@ -460,12 +477,12 @@ export const FocusScene = memo(function FocusScene({
     }
   }
 
-  // The current result before its edit steps: the start of the bottom row, and what the seed on the picture's tab made.
-  const result = currentResult(p)
   // While a run's preview stands over the picture, the tab is that run's: its seed is the recipe's, or drawn as it ends.
   const previewing = run?.state === 'running' && run.preview !== undefined
+  const named = previewing ? null : state
+  const step = named?.kind === 'step' ? stepOf(named.step) : null
   const seed = previewing ? (p.recipe?.seed ?? '随机') : result?.made?.seed
-  const baseStill = result && stillOf(result)
+  const value = step ? step.badge?.text : seed !== undefined && `种子 ${seed}`
   return (
     <div
       ref={scene}
@@ -486,7 +503,7 @@ export const FocusScene = memo(function FocusScene({
       <svg className="focus-wires" width="1" height="1" aria-hidden="true">
         {layout.cards[0]?.map((at, i) => {
           const card = groups[0]?.cards[i]
-          const to = { x: rect.x, y: rect.y + (rect.h * (i + 1)) / ((layout.cards[0]?.length ?? 0) + 1) }
+          const to = { x: box.x, y: box.y + (box.h * (i + 1)) / ((layout.cards[0]?.length ?? 0) + 1) }
           const from = { x: at.x + at.w, y: at.y + at.h / 2 }
           const dx = (to.x - from.x) / 2
           return (
@@ -505,7 +522,7 @@ export const FocusScene = memo(function FocusScene({
         role="button"
         tabIndex={-1}
         className={`focus-card main${choice ? '' : ' chosen'}`}
-        style={placeStyle({ ...rect, z: 0 }, 0)}
+        style={placeStyle({ ...box, z: 0 }, 0)}
         aria-label={`当前：${p.name}`}
         aria-pressed={!choice}
         onClick={() => choose(null)}
@@ -525,8 +542,8 @@ export const FocusScene = memo(function FocusScene({
         {/* What is current is a result: before the first, as while a first run fails, there is none. */}
         {result && (
           <span className="focus-tab">
-            当前
-            {seed !== undefined && <span className="focus-value">种子 {seed}</span>}
+            {step ? step.name : named ? '原图' : '当前'}
+            {value && <span className="focus-value">{value}</span>}
           </span>
         )}
         <div className="focus-run">
@@ -537,20 +554,6 @@ export const FocusScene = memo(function FocusScene({
       {layout.more && (
         <button type="button" className="focus-card more" style={placeStyle(layout.more, 0)} onClick={more}>
           还有 {(groups[1]?.count ?? 0) - (groups[1]?.cards.length ?? 0)} 张
-        </button>
-      )}
-      {layout.base && (
-        // The result its steps start from is the picture's own, as made: choosing it chooses the picture, whose recipe
-        // made it, as every other card here is chosen by a click.
-        <button
-          type="button"
-          className="focus-card step base"
-          style={placeStyle(layout.base, 0)}
-          aria-label="原图"
-          onClick={() => choose(null)}
-        >
-          {baseStill && <img src={thumb(baseStill, layout.base.w)} alt="" draggable={false} />}
-          <span className="focus-name">原图</span>
         </button>
       )}
       {layout.cards.map((placed, g) =>

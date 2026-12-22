@@ -265,24 +265,42 @@ test('with an input chosen in a focus view, a click on the picture makes the pic
   }
 })
 
-test('with an edit step chosen in a focus view, a click on 原图 chooses the picture as made', async () => {
+test('a click on 原图 in the focus view of a picture cropped square shows it large in the shape it was made in, and the 原图 card stays where it was', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.3], '海边')
-    await node(window, '海边').locator('.card2d-title > svg').dblclick()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '放大' }).click()
+    // With motion reduced the view is flat, so the card chosen does not come forward and its box compares exactly.
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await editedWith(window, ['裁剪与调整'])
+    await window.getByRole('radio', { name: '1:1' }).click()
+    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
+    await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
     await window.keyboard.press('Escape')
     await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
     await atRest(window)
-    await window.keyboard.press('3')
-    await expect(window.locator('.focus-card.step.chosen')).toHaveCount(1)
-    await window.locator('.focus-scene.open').getByRole('button', { name: '原图' }).click()
-    await expect(mainOf(window)).toHaveClass(/\bchosen\b/)
-    await expect(window.locator('.focus-card.step.chosen')).toHaveCount(0)
+    /** Width over height of the big picture's card and of the file it shows, once that has loaded. */
+    const shapes = () =>
+      mainOf(window).evaluate((main) => {
+        const { width, height } = main.getBoundingClientRect()
+        const file = main.querySelector<HTMLImageElement>('.card2d-media > img')
+        return file?.complete ? [width / height, file.naturalWidth / file.naturalHeight].map((n) => n.toFixed(2)) : []
+      })
+    await expect.poll(shapes).toEqual(['1.00', '1.00'])
+    const original = window.locator('.focus-scene.open').getByRole('button', { name: '原图' })
+    const before = await original.boundingBox()
+    await original.click()
+    await expect(original).toHaveClass(/\bchosen\b/)
+    await expect
+      .poll(async () => {
+        const [card, file] = await shapes()
+        return { itsOwn: card === file, landscape: Number(file) > 1 }
+      })
+      .toEqual({ itsOwn: true, landscape: true })
+    expect(await original.boundingBox()).toEqual(before)
+    // 原图 is the picture itself: the inspector keeps its settings.
+    await expect(inspectorOf(window).getByRole('button', { name: '提示词', exact: true })).toBeVisible()
   } finally {
     await app.close()
   }
@@ -525,7 +543,7 @@ test('in a 1024×640 window a failed 抠图’s reason in focus lies over the pi
       box(scene.locator('.focus-run .card2d-run')),
       box(scene.locator('.focus-card.main .card2d-media')),
     ])
-    const cards = await Promise.all((await scene.locator('.focus-card.step').all()).map(box))
+    const cards = await Promise.all((await scene.locator('.focus-card:is(.base, .step)').all()).map(box))
     // The picture as made, the sample's 局部重绘 and the 抠图.
     expect(cards).toHaveLength(3)
     // Over the picture's foot and nearly as wide, so the failure takes no room under the picture that the button does

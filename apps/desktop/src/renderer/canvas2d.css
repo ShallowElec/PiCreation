@@ -3625,7 +3625,7 @@ body,
   outline-offset: 3px;
 }
 
-/* A tab on the card's top edge: an input's role in its colour, the picture's 当前, the chosen older result's number. */
+/* A tab on a card's top edge: an input's role in its colour, the state the picture shows, a chosen older result's number. */
 .focus-tab {
   position: absolute;
   left: 10px;

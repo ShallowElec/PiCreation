@@ -6,7 +6,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Contribution } from '@picreation/kernel/shared/api'
-import { currentResult, inputEdges, promptSource, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
+import { currentResult, inputEdges, nodeRect, promptSource, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
 import { textBox } from '@picreation/kernel/shared/text'
 import { depthPoint, MAX_ZOOM, MIN_ZOOM, PERSPECTIVE, type Camera, type Point, type Rect, type Viewport } from './camera'
 import { inspectorRest } from './geometry'
@@ -16,6 +16,8 @@ export type FocusCard = { aspect: number } & (
   | { kind: 'input'; edge: string; from: string; role: Role }
   | { kind: 'text'; edge: string; from: string }
   | { kind: 'result'; index: number }
+  /** 原图, the picture as made, which its edit steps start from. */
+  | { kind: 'base' }
   | { kind: 'step'; step: string }
   | { kind: 'plugin'; entry: Contribution<'depthCards'> }
 )
@@ -23,10 +25,8 @@ export type FocusCard = { aspect: number } & (
 export interface FocusGroup {
   name: string
   cards: FocusCard[]
-  /** What the group bar counts: its cards, or for 历史 every older result, shown or not. */
+  /** What the group bar counts: its cards, but for 历史 every older result, shown or not, and for 编辑 only its steps. */
   count: number
-  /** 编辑's: the shape of the picture as made, before its steps, which may have changed it, as the row starts with it. */
-  base?: number
 }
 
 /** The card chosen: a group's place in the bar and the card's in the group. Nothing chosen is the picture itself. */
@@ -48,13 +48,16 @@ const aspectOf = (r: { width: number; height: number } | undefined, fallback: nu
 
 /**
  * The groups of picture `id`: its inputs, with the text that feeds its prompt last as its port is, its older
- * results newest first, its edit steps, and each of `depthCards` (those shown in the page's context, in order) as a
- * group of its own. The app's three are always there, empty or not, so their keys stay put.
+ * results newest first, its edit steps after the picture as made, and each of `depthCards` (those shown in the page's
+ * context, in order) as a group of its own. The app's three are always there, empty or not, so their keys stay put.
  */
 export function focusGroups(doc: ProjectDocument, id: string, depthCards: readonly Contribution<'depthCards'>[]): FocusGroup[] {
-  const p = readImage(doc.nodes[id])
-  if (!p) return []
-  const own = aspectOf(shownResult(p), 0.75)
+  const node = doc.nodes[id]
+  const p = readImage(node)
+  if (!node || !p) return []
+  // What has nothing made yet stands in the picture's own shape: before its first result, its recipe's.
+  const { w, h } = nodeRect(node, p)
+  const own = h / w
   const inputs: FocusCard[] = inputEdges(doc, id).map(({ edge, role }) => {
     const source = readImage(doc.nodes[edge.from.node])
     return { kind: 'input', edge: edge.id, from: edge.from.node, role, aspect: aspectOf(source ? shownResult(source) : undefined, 0.75) }
@@ -67,10 +70,11 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
   const older = p.results.flatMap((r, index) => (index === p.current ? [] : [{ kind: 'result' as const, index, aspect: aspectOf(r, own) }]))
   older.reverse()
   const steps: FocusCard[] = p.steps.map((s) => ({ kind: 'step', step: s.id, aspect: aspectOf(p.outputs[s.id], own) }))
+  if (steps.length) steps.unshift({ kind: 'base', aspect: aspectOf(currentResult(p), own) })
   return [
     { name: '输入', cards: inputs, count: inputs.length },
     { name: '历史', cards: older.slice(0, HISTORY_SHOWN), count: older.length },
-    { name: '编辑', cards: steps, count: steps.length, base: aspectOf(currentResult(p), own) },
+    { name: '编辑', cards: steps, count: p.steps.length },
     ...depthCards
       .slice(0, PLUGIN_GROUPS)
       .map((entry) => ({ name: entry.data.title, cards: [{ kind: 'plugin' as const, entry, aspect: 0.75 }], count: 0 })),
@@ -85,6 +89,8 @@ export function cardKey(card: FocusCard): string {
       return `input ${card.edge}`
     case 'result':
       return `result ${card.index}`
+    case 'base':
+      return 'base'
     case 'step':
       return `step ${card.step}`
     case 'plugin':
@@ -101,9 +107,10 @@ export function findCard(groups: readonly FocusGroup[], key: string | null): Foc
   return null
 }
 
-/** Group `group`'s first card, or the choice as it was when that group has none. */
+/** Group `group`'s first card, of 编辑 its first step rather than 原图, or the choice as it was when that group has none. */
 export function chooseGroup(groups: readonly FocusGroup[], choice: FocusChoice | null, group: number): FocusChoice | null {
-  return groups[group]?.cards.length ? { group, card: 0 } : choice
+  const card = groups[group]?.cards.findIndex((c) => c.kind !== 'base') ?? -1
+  return card < 0 ? choice : { group, card }
 }
 
 /**
@@ -141,8 +148,6 @@ export interface FocusLayout {
   cards: Placed[][]
   /** The card after the older results drawn that says how many more there are, if there are. */
   more: Placed | null
-  /** The picture as it was before its steps, at the start of the bottom row while it has steps. */
-  base: Placed | null
   /**
    * In 3D, while an older result is chosen, where it stands, as wide as the widest drawn and as tall as the tallest (it
    * keeps its own size, from this box's top left): in front, beside the picture, so the two are seen side by side. In
@@ -152,13 +157,13 @@ export interface FocusLayout {
    */
   lifted: Placed | null
   /**
-   * The picture's bottom edge, which the run row hangs from, RUN_ROW screen px tall at any zoom (`focusCamera`), and how
-   * many world px wide that row may be there (`.focus-run`).
+   * The bottom edge of the picture in its tallest shape, the lowest the run row hangs from, RUN_ROW screen px tall at any
+   * zoom (`focusCamera`), and how many world px wide that row may be there (`.focus-run`).
    */
   under: { y: number; room: number }
   /**
-   * The picture, with room for its tab and its run button, then each card drawn, with room for a tab above it and a
-   * name under it: what the camera fits.
+   * The picture in every shape it shows in, with room for its tab and its run button, then each card drawn, with room
+   * for a tab above it and a name under it: what the camera fits.
    */
   boxes: [Placed, ...Placed[]]
 }
@@ -193,6 +198,16 @@ function containTopRight(box: Rect, aspect: number): Rect {
 }
 
 /**
+ * Where the picture at `rect` shows large in the shape `aspect`, height over width, of 原图 or a step chosen: about the
+ * same middle and as much of the canvas, so it neither jumps nor seems to come nearer.
+ */
+export function stateBox(rect: Rect, aspect: number): Rect {
+  const w = Math.sqrt((rect.w * rect.h) / aspect)
+  const h = w * aspect
+  return { x: rect.x + (rect.w - w) / 2, y: rect.y + (rect.h - h) / 2, w, h }
+}
+
+/**
  * Where each card of `groups` sits around the picture at `rect`: fanned back in 3D when `deep`, in rows when flat.
  * `olderChosen` says an older result is chosen, which then stands beside the picture. `lower` moves the row along the
  * bottom that many world px further down, to make room for the run row (`focusFit`).
@@ -200,13 +215,19 @@ function containTopRight(box: Rect, aspect: number): Rect {
 export function focusLayout(rect: Rect, groups: readonly FocusGroup[], deep: boolean, olderChosen = false, lower = 0): FocusLayout {
   const u = rect.w / UNIT
   const clampH = (w: number, aspect: number) => w * Math.min(1.3, Math.max(0.5, aspect))
+  // The slot: the box about the picture's middle that holds it in each shape it shows in as cards of 编辑 are chosen.
+  // What stands around the picture keeps clear of the slot, so choosing one moves none of it; the row would otherwise
+  // slide away under the pointer.
+  const states = [rect, ...(groups[STEPS]?.cards ?? []).map((c) => stateBox(rect, c.aspect))]
+  const [slotW, slotH] = [Math.max(...states.map((s) => s.w)), Math.max(...states.map((s) => s.h))]
+  const slot = { x: rect.x + (rect.w - slotW) / 2, y: rect.y + (rect.h - slotH) / 2, w: slotW, h: slotH }
 
   const inputs = groups[INPUTS]?.cards ?? []
   const heights = inputs.map((c) => clampH(INPUT.w * u, c.aspect))
   const column = heights.reduce((a, h) => a + h, 0) + Math.max(0, inputs.length - 1) * INPUT.gap * u
   let top = rect.y + rect.h / 2 - column / 2
   const inputCards = heights.map((h) => {
-    const at = { x: rect.x - INPUT.left * u, y: top, w: INPUT.w * u, h, z: deep ? 10 * u : 0 }
+    const at = { x: slot.x - INPUT.left * u, y: top, w: INPUT.w * u, h, z: deep ? 10 * u : 0 }
     top += h + INPUT.gap * u
     return at
   })
@@ -219,20 +240,20 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], deep: boo
   // but no further left than the inputs' column, which stands higher than the picture once it holds three or more.
   const shownCount = older.length + (history && history.count > older.length ? 1 : 0)
   const centred = rect.x + rect.w / 2 - (shownCount * flatW + Math.max(0, shownCount - 1) * FLAT_HISTORY.gap * u) / 2
-  const rowStart = inputs.length ? Math.max(centred, rect.x + (INPUT.w - INPUT.left + FLAT_HISTORY.gap) * u) : centred
-  // In 3D, each older result fills the picture's box moved back along the fan as far as its own shape lets it: at the
+  const rowStart = inputs.length ? Math.max(centred, slot.x + (INPUT.w - INPUT.left + FLAT_HISTORY.gap) * u) : centred
+  // In 3D, each older result fills the slot moved back along the fan as far as its own shape lets it: at the
   // picture's width, a portrait result behind a landscape picture reached down through the row of steps. It keeps to
-  // the box's top-right corner, the way the fan runs: centred, a portrait result behind a landscape picture hid behind
+  // the slot's top-right corner, the way the fan runs: centred, a portrait result behind a landscape picture hid behind
   // it whole, where at the corner a strip of it shows beside the picture.
   const olderAt = (i: number, aspect: number): Placed =>
     deep
       ? {
-          ...containTopRight({ x: rect.x + FAN.x * u * (i + 1), y: rect.y + FAN.y * u * (i + 1), w: rect.w, h: rect.h }, aspect),
+          ...containTopRight({ ...slot, x: slot.x + FAN.x * u * (i + 1), y: slot.y + FAN.y * u * (i + 1) }, aspect),
           z: FAN.z * u * (i + 1),
         }
       : {
           x: rowStart + i * (flatW + FLAT_HISTORY.gap * u),
-          y: rect.y - flatH - FLAT_HISTORY.above * u,
+          y: slot.y - flatH - FLAT_HISTORY.above * u,
           w: flatW,
           h: flatW * aspect,
           z: 0,
@@ -242,45 +263,41 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], deep: boo
   const lifted =
     deep && olderChosen && historyCards.length
       ? {
-          x: rect.x + rect.w + BESIDE * u,
-          y: rect.y,
+          x: slot.x + slot.w + BESIDE * u,
+          y: slot.y,
           w: Math.max(...historyCards.map((c) => c.w)),
           h: Math.max(...historyCards.map((c) => c.h)),
           z: LIFT * u,
         }
       : null
 
-  const steps = groups[STEPS]?.cards ?? []
-  const rowY = rect.y + rect.h + ROW.below * u + lower
-  const plugins = groups.slice(STEPS + 1)
-  const baseAspect = steps.length ? [groups[STEPS]?.base ?? rect.h / rect.w] : []
-  const rowAspects = [...baseAspect, ...steps.map((c) => c.aspect), ...plugins.flatMap((g) => g.cards.map((c) => c.aspect))]
-  // One height for every slot, the tallest card's, each card standing on its bottom: the names under them then share
-  // a line, and the row's top, which focusFit keeps clear of the run row, is the tallest card's.
-  const slotH = Math.max(0, ...rowAspects.map((a) => clampH(ROW.w * u, a)))
+  const row = groups.slice(STEPS)
+  const rowY = slot.y + slot.h + ROW.below * u + lower
+  const rowAspects = row.flatMap((g) => g.cards.map((c) => c.aspect))
+  // One height for every place in the row, the tallest card's, each card standing on its bottom: the names under them
+  // then share a line, and the row's top, which focusFit keeps clear of the run row, is the tallest card's.
+  const rowH = Math.max(0, ...rowAspects.map((a) => clampH(ROW.w * u, a)))
   // Centred under the picture, as the older results are over it, so the view stays balanced about it; but no further
   // left than the inputs' column, a gap clear of it.
   const rowW = rowAspects.length * ROW.pitch * u - (ROW.pitch - ROW.w) * u
   const rowCentred = rect.x + rect.w / 2 - rowW / 2
-  const rowLeft = inputs.length ? Math.max(rowCentred, rect.x + (INPUT.w - INPUT.left + ROW.pitch - ROW.w) * u) : rowCentred
-  const slot = (j: number, aspect: number): Placed => {
-    const h = clampH(ROW.w * u, aspect)
-    return { x: rowLeft + j * ROW.pitch * u, y: rowY + slotH - h, w: ROW.w * u, h, z: deep ? 20 * u : 0 }
-  }
-  const base = baseAspect[0] === undefined ? null : slot(0, baseAspect[0])
-  const first = base ? 1 : 0
-  const stepCards = steps.map((c, j) => slot(first + j, c.aspect))
-  let next = first + steps.length
-  const pluginCards = plugins.map((g) => g.cards.map((c) => slot(next++, c.aspect)))
+  const rowLeft = inputs.length ? Math.max(rowCentred, slot.x + (INPUT.w - INPUT.left + ROW.pitch - ROW.w) * u) : rowCentred
+  let next = 0
+  const rowCards = row.map((g) =>
+    g.cards.map((c): Placed => {
+      const h = clampH(ROW.w * u, c.aspect)
+      return { x: rowLeft + next++ * ROW.pitch * u, y: rowY + rowH - h, w: ROW.w * u, h, z: deep ? 20 * u : 0 }
+    }),
+  )
 
-  const cards = [inputCards, historyCards, stepCards, ...pluginCards]
-  const others = [...cards.flat(), ...(more ? [more] : []), ...(base ? [base] : []), ...(lifted ? [lifted] : [])]
+  const cards = [inputCards, historyCards, ...rowCards]
+  const others = [...cards.flat(), ...(more ? [more] : []), ...(lifted ? [lifted] : [])]
   const boxes: FocusLayout['boxes'] = [
-    { ...rect, z: 0, y: rect.y - TAB * u, h: rect.h + (TAB + RUN) * u },
+    { ...slot, z: 0, y: slot.y - TAB * u, h: slot.h + (TAB + RUN) * u },
     ...others.map((r) => ({ ...r, y: r.y - TAB * u, h: r.h + (TAB + NAME) * u })),
   ]
-  const under = { y: rect.y + rect.h, room: rect.w + 2 * RUN_SIDE * u }
-  return { cards, more, base, lifted, under, boxes }
+  const under = { y: slot.y + slot.h, room: slot.w + 2 * RUN_SIDE * u }
+  return { cards, more, lifted, under, boxes }
 }
 
 /** The most of the room's width and height the picture with its tab and run button takes. */
@@ -367,7 +384,7 @@ export function focusFit(
   let layout = focusLayout(rect, groups, deep, olderChosen)
   // The row moved down makes the view taller, which the camera then shows a little smaller: a few rounds close the gap.
   for (let round = 0; round < 12; round++) {
-    const row = [...(layout.base ? [layout.base] : []), ...layout.cards.slice(STEPS).flat()]
+    const row = layout.cards.slice(STEPS).flat()
     const first = row[0]
     if (!first) break
     const camera = focusCamera(layout, centre, viewport, inspector)
