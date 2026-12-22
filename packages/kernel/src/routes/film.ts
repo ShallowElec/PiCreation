@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { namedAccount, requireScope } from '../auth'
 import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
-import { atempo, clipNamed, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
+import { atempo, clipNamed, diskFull, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessSupervisor } from '../processes'
@@ -122,7 +122,7 @@ export function filmRoutes(
       } catch (error) {
         if (error instanceof KernelError || at.signal.aborted) throw error
         logs.add('kernel', 'warn', `a film job failed: ${error instanceof Error ? error.message : String(error)}`)
-        throw new KernelError('unavailable', said)
+        throw (error as NodeJS.ErrnoException).code === 'ENOSPC' ? diskFull() : new KernelError('unavailable', said)
       }
     })
   return {

@@ -11,6 +11,7 @@ import type { Cut, FilmSource } from '../shared/timeline'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import { ProcessSupervisor } from '../processes'
+import { Project } from '../project'
 
 let root: string
 let kernel: Kernel
@@ -480,9 +481,11 @@ it('cancels an export at once while the encoder being tried for it never answers
   expect((await kernel.session()).filmJob).toMatchObject({ id, state: 'cancelled' })
 })
 
-it('says why an export failed, and leaves what FFmpeg said to the log', async () => {
-  const { fail } = await exporting()
-  fail(new Error('Conversion failed!'))
-  expect(await ended()).toMatchObject({ state: 'failed', error: '请检查媒体文件和 FFmpeg' })
-  expect(JSON.stringify(await kernel.dispatch('logs', [], { principal: owner }))).toContain('Conversion failed!')
+it('says why an export failed, and leaves what the system said to the log', async () => {
+  const { finish } = await exporting()
+  const full = Object.assign(new Error('ENOSPC: no space left on device, copyfile'), { code: 'ENOSPC' })
+  vi.spyOn(Project.prototype, 'putFile').mockRejectedValue(full)
+  finish()
+  expect(await ended()).toMatchObject({ state: 'failed', error: '磁盘空间不足，腾出空间后重试' })
+  expect(JSON.stringify(await kernel.dispatch('logs', [], { principal: owner }))).toContain('ENOSPC')
 })
