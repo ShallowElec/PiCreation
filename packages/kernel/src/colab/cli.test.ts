@@ -1,9 +1,23 @@
+import type * as FsPromises from 'node:fs/promises'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ColabCli, type ColabCommand, type ColabCommandResult } from './cli'
 import { colabSd15Recipe } from './recipe'
+
+// Lets a test fill the disk, which fails every write, or have it go read-only, which fails removing too.
+const disk = vi.hoisted(() => ({ now: 'fine' as 'fine' | 'full' | 'read-only' }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>()
+  const failed = (code: string) => Promise.reject(Object.assign(new Error(`${code}: ${disk.now} disk`), { code }))
+  return {
+    ...actual,
+    writeFile: (...args: Parameters<typeof actual.writeFile>) =>
+      disk.now === 'fine' ? actual.writeFile(...args) : failed(disk.now === 'full' ? 'ENOSPC' : 'EROFS'),
+    rm: (...args: Parameters<typeof actual.rm>) => (disk.now === 'read-only' ? failed('EROFS') : actual.rm(...args)),
+  }
+})
 
 let dir = ''
 
@@ -12,6 +26,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  disk.now = 'fine'
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -33,10 +48,23 @@ class Commands implements ColabCommand {
   stop = true
   stopText = 'session unavailable'
   sessions: ColabCommandResult = { code: 1, stdout: '', stderr: 'unable to list sessions' }
+  /** The sessions holding a GPU: taken by `new`, even one that fails, and not yet given back by `stop`. */
+  readonly held = new Set<string>()
+  /** Called as an action ends. */
+  after: (action: string) => void = () => undefined
 
   async run(_: string, args: readonly string[]): Promise<ColabCommandResult> {
     this.calls.push([...args])
-    const action = args.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop', 'sessions'].includes(arg))
+    const action = args.find((arg) => ['version', 'new', 'upload', 'exec', 'download', 'stop', 'sessions'].includes(arg))!
+    const session = args[args.indexOf('--session') + 1]!
+    if (action === 'new') this.held.add(session)
+    const result = await this.answer(action, args)
+    if (action === 'stop' && result.code === 0) this.held.delete(session)
+    this.after(action)
+    return result
+  }
+
+  private async answer(action: string, args: readonly string[]): Promise<ColabCommandResult> {
     if (action === 'version') return { code: 0, stdout: 'Version: 0.8.1\n', stderr: '' }
     if (args.includes('--logtostderr')) {
       const debug = '2026-12-21 14:14:20,716 - colab_cli.auth - DEBUG - Loading keyring\n'
@@ -174,6 +202,34 @@ it('keeps the release record with a safe release-stage message', async () => {
     phase: 'release-unconfirmed',
     releaseError: '释放 Google Colab GPU 失败，请稍后检查',
   })
+})
+
+it.each(['new', 'upload', 'exec', 'download'])('gives the GPU back when the disk fills up during %s', async (action) => {
+  const commands = new Commands()
+  commands.after = (done) => {
+    if (done === action) disk.now = 'full'
+  }
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await Promise.allSettled([colab.execute('node_7', png(), { prompt: '海', seed: 0 })])
+
+  expect([...commands.held]).toEqual([])
+  await expect(colab.pending()).resolves.toEqual([])
+})
+
+it('gives the GPU back, and says so, when no file of the job can be changed or removed', async () => {
+  const commands = new Commands()
+  commands.after = (done) => {
+    if (done === 'download') disk.now = 'read-only'
+  }
+  const logged: string[] = []
+  const colab = new ColabCli({ dataDir: dir, runner: commands, log: (message) => logged.push(message) })
+
+  await expect(colab.execute('node_8', png(), { prompt: '海', seed: 0 })).resolves.toMatchObject({ release: 'released' })
+
+  expect([...commands.held]).toEqual([])
+  await expect(colab.pending()).resolves.toEqual([])
+  expect(logged).toEqual([expect.stringContaining('EROFS')])
 })
 
 it('rejects an invalid input before allocating a session', async () => {

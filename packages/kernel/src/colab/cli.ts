@@ -10,19 +10,10 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const RUN_TIMEOUT_MS = colabSd15Recipe.deadlineMs
 const OUTPUT_LIMIT = 16 * 1024
 
-export type ColabPhase =
-  'allocating' | 'allocated' | 'uploading' | 'running' | 'downloading' | 'releasing' | 'released' | 'release-unconfirmed'
+export type ColabPhase = 'allocating' | 'allocated' | 'uploading' | 'running' | 'downloading' | 'released' | 'release-unconfirmed'
 
-const PHASES = new Set<ColabPhase>([
-  'allocating',
-  'allocated',
-  'uploading',
-  'running',
-  'downloading',
-  'releasing',
-  'released',
-  'release-unconfirmed',
-])
+/** What a record on disk can say; a released job has none. */
+const PHASES = new Set<ColabPhase>(['allocating', 'allocated', 'uploading', 'running', 'downloading', 'release-unconfirmed'])
 
 export interface ColabRecord {
   version: 1
@@ -101,6 +92,8 @@ export interface ColabCliOptions {
   runner?: ColabCommand
   now?: () => Date
   id?: () => string
+  /** Told what failed and ends no job, such as a file left behind. */
+  log?: (message: string) => void
 }
 
 const text = (value: string) =>
@@ -126,13 +119,24 @@ export class ColabCli {
   readonly #runner: ColabCommand
   readonly #now: () => Date
   readonly #id: () => string
+  readonly #log: (message: string) => void
+  /** Jobs whose GPU was given back, for a record that could not be removed. */
+  readonly #released = new Set<string>()
 
-  constructor({ dataDir, command = 'colab', runner = processCommand, now = () => new Date(), id = randomUUID }: ColabCliOptions) {
+  constructor({
+    dataDir,
+    command = 'colab',
+    runner = processCommand,
+    now = () => new Date(),
+    id = randomUUID,
+    log = (message) => console.warn(message),
+  }: ColabCliOptions) {
     this.#dir = dataDir
     this.#command = command
     this.#runner = runner
     this.#now = now
     this.#id = id
+    this.#log = log
   }
 
   /** Checks only the binary version. Authentication stays unknown until a confirmed job uses the user's existing CLI login. */
@@ -178,16 +182,14 @@ export class ColabCli {
         .map(async (entry) => this.status(entry.name.slice(0, -'.json'.length))),
     )
     return ids
-      .filter((record): record is ColabRecord => record !== null && record.phase !== 'released')
+      .filter((record): record is ColabRecord => record !== null && !this.#released.has(record.id))
       .map((record) => record.id)
       .sort()
   }
 
   /** Stops exactly this recorded session. It never calls `stop --all` or a session inferred by the CLI. */
   async release(id: string, signal?: AbortSignal): Promise<ColabRecord> {
-    const record = await this.#need(id)
-    if (record.phase === 'released') return record
-    return this.#release(record, signal)
+    return this.#release(await this.#need(id), signal)
   }
 
   /**
@@ -290,25 +292,35 @@ export class ColabCli {
     }
   }
 
+  /**
+   * Stops the job's session whatever can still be written about it: its record from before `new` already counts the GPU
+   * as held, and a full disk must not keep it so.
+   */
   async #release(record: ColabRecord, signal?: AbortSignal): Promise<ColabRecord> {
-    await this.#update(record, 'releasing')
     try {
       await this.#call(record, ['stop', '--session', record.session], signal)
-      await this.#update(record, 'released')
-      await this.#remove(record)
-      return record
     } catch (error) {
-      if (this.#missingSession(error, record.session) && (await this.#noActiveSessions(record, signal))) {
-        await this.#update(record, 'released')
-        await this.#remove(record)
+      if (!this.#missingSession(error, record.session) || !(await this.#noActiveSessions(record, signal))) {
+        record.phase = 'release-unconfirmed'
+        record.releaseError = text(error instanceof Error ? error.message : String(error))
+        await this.#files(record, async () => {
+          await this.#removeArtifacts(record.id)
+          await this.#save(record)
+        })
         return record
       }
-      record.phase = 'release-unconfirmed'
-      record.releaseError = text(error instanceof Error ? error.message : String(error))
-      await this.#removeArtifacts(record.id)
-      await this.#save(record)
-      return record
     }
+    record.phase = 'released'
+    this.#released.add(record.id)
+    await this.#files(record, () => this.#remove(record))
+    return record
+  }
+
+  /** Does `work` on the job's files. A failure is only logged, as it says nothing about the GPU. */
+  async #files(record: ColabRecord, work: () => Promise<void>): Promise<void> {
+    await work().catch((error: unknown) =>
+      this.#log(`Google Colab: could not update the files of job ${record.id}: ${error instanceof Error ? error.message : String(error)}`),
+    )
   }
 
   /** This runs only after `stop` authenticated and reported the exact session missing. */
@@ -335,8 +347,9 @@ export class ColabCli {
   }
 
   async #remove(record: ColabRecord): Promise<void> {
-    await rm(this.#jobDir(record.id), { recursive: true, force: true })
+    // The record first, as the job counts as unreleased while it is there.
     await rm(this.#recordPath(record.id), { force: true })
+    await rm(this.#jobDir(record.id), { recursive: true, force: true })
   }
 
   /** Keep the CLI state for a later exact stop, but never retain image inputs or generated code after an unconfirmed release. */
@@ -420,7 +433,6 @@ export class ColabCli {
 
   async #update(record: ColabRecord, phase: ColabPhase): Promise<void> {
     record.phase = phase
-    if (phase !== 'release-unconfirmed') delete record.releaseError
     await this.#save(record)
   }
 

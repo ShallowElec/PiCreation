@@ -16,10 +16,10 @@ interface PendingPreview {
 const lane = { id: 'machine:colab', slots: 1 }
 
 export function colabRoutes(
-  { current, prefs, dataDir, machinePreferences, version }: KernelParts,
+  { current, prefs, dataDir, logs, machinePreferences, version }: KernelParts,
   desktop: boolean,
 ): Handlers<typeof colabCalls> {
-  const cli = new ColabCli({ dataDir: join(dataDir, 'colab') })
+  const cli = new ColabCli({ dataDir: join(dataDir, 'colab'), log: (message) => logs.add('kernel', 'warn', message) })
   const previews = new Map<string, PendingPreview>()
   let active: string | undefined
   let changing = false
