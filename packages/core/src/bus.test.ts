@@ -569,6 +569,49 @@ describe('CommandBus', () => {
     expect(bus.redoLabel).toBeUndefined()
   })
 
+  it('names other steps to undo and redo after each thing that changes which are next', () => {
+    const { bus, run, create } = setup()
+    const [a, b] = [{ actor: 'user:a' }, { actor: 'user:b' }] as const
+    const names = () => [bus.undoLabelOf(a), bus.redoLabelOf(a)]
+    const [from, to] = [create(b), create(b)]
+    const line = run('edge.connect', { from: { node: from, port: 'out' }, to: { node: to, port: 'in' } }, b)
+    create(a)
+    expect(names()).toEqual(['添加卡片', undefined])
+    run('edge.disconnect', { id: line.ok && (line.result as { id: string }).id }, a)
+    expect(names()).toEqual(['断开连线', undefined])
+    bus.undoByActor('user:a', a)
+    expect(names()).toEqual(['添加卡片', '断开连线'])
+    bus.redoByActor('user:a', a)
+    expect(names()).toEqual(['断开连线', undefined])
+    // The line cannot come back while one of its cards is gone.
+    run('node.delete', { ids: [from] }, b)
+    expect(names()).toEqual(['添加卡片', undefined])
+    bus.undoByActor('user:b', b)
+    expect(names()).toEqual(['断开连线', undefined])
+    bus.undoByActor('user:a', a)
+    expect(names()).toEqual(['添加卡片', '断开连线'])
+    create(a)
+    expect(names()).toEqual(['添加卡片', undefined])
+  })
+
+  it('compares nothing again for the name of one’s next step until a record in one’s steps is written', () => {
+    let compared = 0
+    const { bus, run, create } = setup({ basis: () => void compared++ })
+    const [a, b] = [{ actor: 'user:a' }, { actor: 'user:b' }] as const
+    const [mine, other] = [create(a), create(b)]
+    run('node.setParams', { id: mine, params: { v: 1 } }, a)
+    run('node.setParams', { id: mine, params: { v: 2 } }, b)
+    for (let i = 0; i < 50; i++) run('node.setParams', { id: mine, params: { w: i } }, b)
+    expect(bus.undoLabelOf(a)).toBe('添加卡片')
+    // The versions of the one step someone wrote over, however many edits followed.
+    expect(compared).toBe(3)
+    run('node.setParams', { id: other, params: { v: 1 } }, b)
+    expect(bus.undoLabelOf(a)).toBe('添加卡片')
+    expect(compared).toBe(3)
+    run('node.setParams', { id: mine, params: { v: 1 } }, b)
+    expect(bus.undoLabelOf(a)).toBe('修改')
+  })
+
   it('refuses an undo naming a step with nothing left to take back, and leaves the older step to undo', () => {
     const { bus, a } = overwritten()
     expect(bus.undo({ actor: 'user', baseRev: 5, step: 4 })).toMatchObject({ ok: false, code: 'other_step', rev: 5 })
