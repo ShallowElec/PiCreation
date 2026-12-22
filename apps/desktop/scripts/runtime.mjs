@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The Node the kernel ships with: the current LTS, within the kernel's `engines`. */
-const NODE = '26.13.1'
+const NODE = '26.15.1'
 /** As long as the kernel gives a metadata request: a blocked host fails over in seconds instead of hanging the build. */
 const SUMS_TIMEOUT = 20_000
 
