@@ -363,6 +363,22 @@ it('matches whole source excerpts when locating, alerts when edited past 12 char
   expect(setSelectionRange).not.toHaveBeenCalled()
 })
 
+it('takes the field with the caret and the selection away when the page turns to another episode', async () => {
+  const shot = { ...makeShot({ source: '灯塔亮了。' }), anchor: { start: 5, end: 10 } }
+  draftHarness.initial = { title: '', script: '海面很静。灯塔亮了。', shots: [shot] }
+  const [first] = emptyFilm.episodes
+  const nodes = storedFilm({ ...emptyFilm, episodes: [first!, { ...first!, id: 'two', name: '第 2 集' }] })
+  const store = storyStore({ document: { nodes, edges: {} } })
+  store.set({ opened: { episode: 'two', cuts: {} } })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.click('原文索引')
+  await shown.click('1 灯塔亮了。')
+  expect(shown.text()).toContain('已选 5 字')
+  await shown.settle(() => store.set({ doc: { ...store.state.doc }, opened: { cuts: {} } }))
+  expect(shown.text()).not.toContain('已选')
+  await expect(shown.key('潮')).rejects.toThrow('Nothing has the focus')
+})
+
 it('preserves copy-prompt fallback, split-by-line for sound-only shots, and inline confirmation before replacing shots', async () => {
   const store = storyStore()
   const shown = mount(<StoryEditor store={store} mode="script" />)

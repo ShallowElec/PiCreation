@@ -733,6 +733,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       <div className="story-content" inert={busy} aria-busy={busy || undefined}>
         {mode === 'script' ? (
           <ScriptWorkspace
+            // Someone's undo can turn the page to another episode while a person types: the rest must not go into its script.
+            key={film.activeEpisode}
             doc={doc}
             plan={plan}
             film={film}
