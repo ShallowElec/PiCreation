@@ -27,7 +27,8 @@ it('holds an upload in the folder for large files, and only until it is kept', a
   const temp = await mkdtemp(join(tmpdir(), 'uploads-'))
   onTestFinished(() => rm(temp, { recursive: true, force: true }))
   const putFile = vi.fn(async (_file: string) => 'kept.mp4')
-  const upload = importMedia({ current: () => ({ project: { putFile } }), temp } as unknown as KernelParts)
+  const session = { project: { putFile } }
+  const upload = importMedia({ current: () => session, temp } as unknown as KernelParts)
   async function* chunks() {
     yield MP4
   }
