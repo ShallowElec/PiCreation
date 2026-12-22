@@ -14,14 +14,24 @@ const HEADS: Record<string, number[]> = {
 const write = (file: string) => writeFile(file, new Uint8Array(HEADS[extname(file)] ?? []))
 
 /**
- * It lists `encoders`; `refuses` says which of them fail here, at what width; `state` is what there is to a file, by its
- * path; and what it is asked to export comes out as `film` says.
+ * It lists `encoders`; `refuses` says which of them fail here, at what width, in their trial or on the film; `state` is
+ * what there is to a file, by its path; and what it is asked to export comes out as `film` says.
  */
 export function fakeFfmpeg(
   film: Cut,
   encoders: string[],
-  refuses: (encoder: string, width: number) => boolean = () => false,
-  state: Record<string, 'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off' | 'tagged'> = {},
+  refuses: (encoder: string, width: number, trial: boolean) => boolean = () => false,
+  state: Record<
+    string,
+    | 'warned about'
+    | 'of no known kind'
+    | 'without a picture that decodes'
+    | 'cut off'
+    | 'tagged'
+    | 'in mono'
+    | 'short of sound'
+    | 'too large for the disk'
+  > = {},
 ) {
   const runs: string[][] = []
   const value = (args: string[], option: string) => args[args.indexOf(option) + 1]!
@@ -40,13 +50,25 @@ export function fakeFfmpeg(
         if (states.includes('of no known kind')) return { code: 1, tail: ['Invalid data found when processing input'] }
         if (states.includes('warned about')) onLine?.('stderr', '[h264] co located POCs unavailable')
         const duration = basename(args.at(-1)!).startsWith('film.') ? pictureLength(film) / film.fps : 10
-        const streams = [{ ...picture, ...(states.includes('tagged') ? { color_space: 'smpte170m' } : {}) }, { codec_type: 'audio' }]
+        const streams = [
+          { ...picture, ...(states.includes('tagged') ? { color_space: 'smpte170m' } : {}) },
+          {
+            codec_type: 'audio',
+            channels: states.includes('in mono') ? 1 : 6,
+            duration: states.includes('short of sound') ? '0.035' : `${duration}`,
+          },
+        ]
         onLine?.('stdout', JSON.stringify({ format: { duration: `${duration}` }, streams }))
         return { code: 0, tail: [] }
       }
       const width = Number(/color=s=(\d+)x/.exec(args.join(' '))?.[1] ?? film.width)
-      if (args.includes('-c:v') && refuses(value(args, '-c:v'), width)) return { code: 1, tail: ['Error while opening encoder'] }
+      if (args.includes('-c:v') && refuses(value(args, '-c:v'), width, args.at(-1) === '-'))
+        return { code: 1, tail: ['Error while opening encoder'] }
       if (states.includes('without a picture that decodes')) return { code: 1, tail: ['Error while decoding'] }
+      if (states.includes('too large for the disk')) {
+        onLine?.('stderr', '[out#0/mp4 @ 0x55] Error writing trailer: No space left on device')
+        return { code: 228, tail: ['Conversion failed!'] }
+      }
       // Every picture is trimmed to its frames, so they add up to what the run writes.
       const trims = [...args.join(' ').matchAll(/(start|end)_frame=(\d+)/g)]
       const frames = trims.reduce((sum, [, edge, at]) => sum + (edge === 'end' ? Number(at) : -Number(at)), 0)

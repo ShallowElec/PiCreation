@@ -1,23 +1,20 @@
-/** Work shared by a series lives outside the individual episodes. Only the open episode uses the live story node. */
+/**
+ * A film is kept as one record for each thing people edit, so an undo, a refused save and a damaged record each concern
+ * that thing alone. A record's id says what it is: its type, the episode it belongs to and the item. `readFilm` puts the
+ * records together as the `Film` the interface works with, and `filmEdit` takes an edit of one apart again.
+ */
+import { equal } from '@picreation/core'
 import { z } from 'zod'
+import { planClipRanges, type PlannedClipRange } from './editCut'
+import { isFilmType, type FilmType } from './nodeTypes'
 import { storySchema, type StoryDraft } from './story'
-import { suggestionSchema } from './storySuggestions'
-import { cutSchema, emptyCut, sourceSchema } from './timeline'
+import { suggestionSchema, type StorySuggestion } from './storySuggestions'
+import { cutRecordSchema, emptyCut, sourceSchema, type Cut, type CutPlace, type CutRecord, type Track } from './timeline'
 
 const id = z.string().min(1).max(256)
 const title = z.string().trim().min(1).max(128)
 const created = z.int().nonnegative()
 const unique = (items: readonly { id: string }[]) => new Set(items.map((item) => item.id)).size === items.length
-
-const material = z.strictObject({
-  id,
-  source: sourceSchema,
-  tags: z.array(z.string()),
-  collection: z.string(),
-  origin: z.string(),
-  created,
-})
-export type Material = z.infer<typeof material>
 
 export const entityKinds = ['character', 'place', 'prop', 'voice', 'world', 'style'] as const
 const revision = z.strictObject({
@@ -28,131 +25,446 @@ const revision = z.strictObject({
   references: z.array(sourceSchema),
   variant: z.string(),
 })
-const entity = z
-  .strictObject({
-    id,
-    name: title,
-    kind: z.enum(entityKinds),
-    revisions: z.array(revision).min(1).refine(unique),
-    current: id,
-  })
-  .refine((e) => e.revisions.some((r) => r.id === e.current), '找不到当前设定')
-export type Entity = z.infer<typeof entity>
 export type EntityRevision = z.infer<typeof revision>
-
 const reference = z.strictObject({ entityId: id, revisionId: id })
-const take = z.strictObject({
-  id,
-  shotId: id,
-  source: sourceSchema,
-  created,
-  references: z.array(reference),
-  notes: z.string(),
-  by: z.string(),
-})
-export type Take = z.infer<typeof take>
-const review = z.strictObject({
-  id,
-  cutId: id,
-  created,
-  frame: z.int().nonnegative(),
-  text: z.string(),
-  author: z.string(),
-  assignee: z.string(),
-  status: z.enum(['open', 'changed', 'approved']),
-})
-export type Review = z.infer<typeof review>
-const render = z.strictObject({
-  id,
-  cutId: id,
-  name: title,
-  created,
-  video: sourceSchema,
-  frames: z.int().positive(),
-  fps: z.int().positive(),
-  stills: z.array(sourceSchema).length(3),
-  audio: z.boolean(),
-  black: z.array(z.strictObject({ start: z.number().nonnegative(), end: z.number().nonnegative() })),
-  warnings: z
-    .array(
-      z.strictObject({
-        code: z.enum(['black', 'silence', 'duration-drift']),
-        message: z.string(),
-        start: z.number().optional(),
-        end: z.number().optional(),
-      }),
-    )
-    .optional(),
-  subtitles: z.string().optional(),
-})
-export type FilmExport = z.infer<typeof render>
+type Reference = z.infer<typeof reference>
 
-const snapshot = z.strictObject({ id, name: title, created, story: storySchema })
-const storyRequest = z
-  .strictObject({
-    id,
-    agentId: id,
-    scene: z.string().trim().min(1).max(256),
-    source: z.string().min(1).max(6000),
-    anchor: z.strictObject({ start: z.int().nonnegative(), end: z.int().nonnegative() }),
-  })
-  .refine((request) => request.anchor.end - request.anchor.start === request.source.length, '选区长度不符')
-const episodeSchema = z
-  .strictObject({
-    id,
+/** What a record of each type holds. Its item's id and its episode are in its own id, so they are not repeated here. */
+export const filmRecords = {
+  episode: z.strictObject({ name: title, created }),
+  story: storySchema,
+  'story-version': z.strictObject({ name: title, created, story: storySchema }),
+  suggestion: suggestionSchema.omit({ id: true }),
+  'story-request': z
+    .strictObject({
+      id,
+      agentId: id,
+      scene: z.string().trim().min(1).max(256),
+      source: z.string().min(1).max(6000),
+      anchor: z.strictObject({ start: z.int().nonnegative(), end: z.int().nonnegative() }),
+    })
+    .refine((request) => request.anchor.end - request.anchor.start === request.source.length, '选区长度不符'),
+  shot: z.strictObject({ references: z.array(reference), selected: id.optional() }),
+  cut: cutRecordSchema,
+  take: z.strictObject({
+    shotId: id,
+    source: sourceSchema,
+    created,
+    references: z.array(reference),
+    notes: z.string(),
+    by: z.string(),
+  }),
+  review: z.strictObject({
+    cutId: id,
+    created,
+    frame: z.int().nonnegative(),
+    text: z.string(),
+    author: z.string(),
+    assignee: z.string(),
+    status: z.enum(['open', 'changed', 'approved']),
+  }),
+  export: z.strictObject({
+    cutId: id,
     name: title,
-    story: storySchema.optional(),
-    history: z.array(snapshot).refine(unique),
-    suggestions: z.array(suggestionSchema).refine(unique).optional(),
-    storyRequest: storyRequest.optional(),
-    cuts: z.array(cutSchema).min(1).refine(unique),
-    activeCut: id,
-    takes: z.array(take).refine(unique),
-    shots: z.array(z.strictObject({ id, references: z.array(reference), selected: id.optional() })).refine(unique),
-    reviews: z.array(review).refine(unique),
-    exports: z.array(render).refine(unique),
-  })
-  .refine((e) => e.cuts.some((c) => c.id === e.activeCut), '找不到当前剪辑')
-  .refine((e) => e.shots.every((s) => !s.selected || e.takes.some((t) => t.id === s.selected && t.shotId === s.id)), '找不到镜头版本')
-export type Episode = z.infer<typeof episodeSchema>
+    created,
+    video: sourceSchema,
+    frames: z.int().positive(),
+    fps: z.int().positive(),
+    stills: z.array(sourceSchema).length(3),
+    audio: z.boolean(),
+    black: z.array(z.strictObject({ start: z.number().nonnegative(), end: z.number().nonnegative() })),
+    warnings: z
+      .array(
+        z.strictObject({
+          code: z.enum(['black', 'silence', 'duration-drift', 'encoder']),
+          message: z.string(),
+          start: z.number().optional(),
+          end: z.number().optional(),
+        }),
+      )
+      .optional(),
+    subtitles: z.string().optional(),
+  }),
+  entity: z
+    .strictObject({
+      name: title,
+      kind: z.enum(entityKinds),
+      revisions: z.array(revision).min(1).refine(unique),
+      current: id,
+      created,
+    })
+    .refine((e) => e.revisions.some((r) => r.id === e.current), '找不到当前设定'),
+  material: z.strictObject({ source: sourceSchema, tags: z.array(z.string()), collection: z.string(), origin: z.string(), created }),
+} satisfies Record<FilmType, z.ZodType>
 
-export const filmSchema = z
-  .strictObject({
-    activeEpisode: id,
-    episodes: z.array(episodeSchema).min(1).refine(unique),
-    entities: z.array(entity).refine(unique),
-    materials: z.array(material).refine(unique),
-  })
-  .refine(
-    (f) =>
-      f.episodes.some((e) => e.id === f.activeEpisode) && f.episodes.every((e) => (e.id === f.activeEpisode) === (e.story === undefined)),
-    '剧集与剧本不匹配',
-  )
-export type Film = z.infer<typeof filmSchema>
+/** What people call a record of each type. */
+export const filmTypeNames: Record<FilmType, string> = {
+  episode: '剧集',
+  story: '剧本与分镜',
+  'story-version': '剧本版本',
+  suggestion: '分镜建议',
+  'story-request': '分镜请求',
+  shot: '镜头',
+  cut: '剪辑',
+  take: '镜头版本',
+  review: '批注',
+  export: '导出记录',
+  entity: '设定',
+  material: '素材',
+}
+
+type Item<T extends FilmType> = { id: string } & z.infer<(typeof filmRecords)[T]>
+export type Material = Item<'material'>
+export type Entity = Omit<Item<'entity'>, 'created'>
+export type Take = Item<'take'>
+export type Review = Item<'review'>
+export type FilmExport = Item<'export'>
+
+export interface Episode {
+  id: string
+  name: string
+  story: StoryDraft
+  history: Item<'story-version'>[]
+  suggestions?: StorySuggestion[]
+  storyRequest?: z.infer<(typeof filmRecords)['story-request']>
+  cuts: Cut[]
+  /** The cut open: the first, unless whoever reads the film has another open (`openFilm`). */
+  activeCut: string
+  takes: Take[]
+  shots: Item<'shot'>[]
+  reviews: Review[]
+  exports: FilmExport[]
+}
+
+export interface Film {
+  episodes: Episode[]
+  entities: Entity[]
+  materials: Material[]
+}
+
+/** The types an episode has one record of, whose id ends with the episode's. */
+const SINGLE: ReadonlySet<FilmType> = new Set(['episode', 'story', 'story-request'])
+/** The types the whole series shares. */
+const SHARED: ReadonlySet<FilmType> = new Set(['entity', 'material'])
+
+/** The episode a film and the cut an episode start with. Whoever writes to one first gives it the same id. */
+const FIRST_EPISODE = 'episode-1'
+const FIRST_CUT = 'cut-1'
+
+/** The id of the record of `type` for what `path` leads to: the episode, the item, or the one and then the other. */
+export const filmId = (type: FilmType, ...path: string[]): string => [type, ...path].join('/')
+
+export interface FilmPlace {
+  type: FilmType
+  episode?: string
+  item?: string
+}
+
+/** What the record `id` is, or null when the id is not one of a film's. An episode's own id never holds a slash. */
+export function filmPlace(id: string): FilmPlace | null {
+  const [type, first, ...rest] = id.split('/')
+  if (!isFilmType(type) || !first) return null
+  if (SHARED.has(type)) return { type, item: [first, ...rest].join('/') }
+  if (SINGLE.has(type)) return rest.length === 0 ? { type, episode: first } : null
+  const item = rest.join('/')
+  return item ? { type, episode: first, item } : null
+}
 
 export function emptyEpisode(id: string, name: string): Episode {
-  return { id, name, activeCut: 'cut-1', cuts: [emptyCut('cut-1')], history: [], takes: [], shots: [], reviews: [], exports: [] }
+  return {
+    id,
+    name,
+    story: { title: '', script: '', shots: [] },
+    history: [],
+    cuts: [emptyCut(FIRST_CUT)],
+    activeCut: FIRST_CUT,
+    takes: [],
+    shots: [],
+    reviews: [],
+    exports: [],
+  }
 }
 
-export const FIRST_EPISODE = 'episode-1'
-export function emptyFilm(): Film {
-  return { activeEpisode: FIRST_EPISODE, episodes: [emptyEpisode(FIRST_EPISODE, '第 1 集')], entities: [], materials: [] }
+type Params = Record<string, unknown>
+/** A document's nodes, or what stands in their place in a project file nobody has checked yet. */
+type Nodes = Readonly<Record<string, unknown>>
+const paramsOf = (nodes: Nodes, id: string) => (nodes[id] as { params?: Params } | undefined)?.params
+
+interface Read {
+  id: string
+  place: FilmPlace
+  created: number
+  /** The item the record stands for, or undefined when its type refuses what it holds. */
+  value?: unknown
 }
 
-export const activeEpisode = (film: Film) => film.episodes.find((e) => e.id === film.activeEpisode)!
+/** Records never change once stored, so each is checked once. */
+const reads = new WeakMap<object, Read | null>()
+
+function readRecord(id: string, node: unknown): Read | null {
+  if (typeof node !== 'object' || node === null || !isFilmType((node as { type?: unknown }).type)) return null
+  const known = reads.get(node)
+  if (known !== undefined) return known
+  const { type, params } = node as { type: FilmType; params: Params }
+  const place = filmPlace(id)
+  const read =
+    place?.type !== type
+      ? null
+      : filmRecords[type].safeParse(params).success
+        ? { id, place, created: Number(params['created'] ?? 0), value: valueOf(place, params) }
+        : { id, place, created: 0 }
+  reads.set(node, read)
+  return read
+}
+
+/** The item of a record: what it holds under its item's id, without what only keeps its place in a list. */
+function valueOf({ type, item }: FilmPlace, params: Params): unknown {
+  if (item === undefined) return params
+  if (type !== 'cut' && type !== 'entity') return { id: item, ...params }
+  const { created: _, ...own } = params
+  return type === 'cut' ? cutOf(item, own as Omit<CutRecord, 'created'>) : { id: item, ...own }
+}
+
+/** The frame of a cut at `place`, by where its clips start. */
+const frameAt = (place: CutPlace, starts: ReadonlyMap<string, number>): number =>
+  typeof place === 'number' ? place : starts.get(place[0])! + place[1]
+
+/** The place at `frame` of a cut: on the clip there, or on the last one when that is past the end of the picture. */
+function placeAt(frame: number, clips: readonly PlannedClipRange[]): CutPlace {
+  const clip = clips.find(({ end }) => frame < end) ?? clips.at(-1)
+  return clip ? [clip.id, frame - clip.start] : frame
+}
+
+/**
+ * The cut a record holds, with every start as a frame of the cut, and without the links to a clip or a sound that is
+ * gone, which undoing one step among others can leave.
+ */
+function cutOf(id: string, cut: Omit<CutRecord, 'created'>): Cut {
+  const starts = new Map(planClipRanges(cut).map((clip) => [clip.id, clip.start]))
+  const sounds = new Set(cut.sounds.map((sound) => sound.id))
+  return {
+    id,
+    ...cut,
+    sounds: cut.sounds.map(({ linkedClip, ...sound }) => ({
+      ...sound,
+      start: frameAt(sound.start, starts),
+      ...(linkedClip !== undefined && starts.has(linkedClip) ? { linkedClip } : {}),
+    })),
+    captions: cut.captions.map(({ soundId, ...caption }) => ({
+      ...caption,
+      start: frameAt(caption.start, starts),
+      ...(soundId !== undefined && sounds.has(soundId) ? { soundId } : {}),
+    })),
+  }
+}
+
+/** `cut` as its record holds it. */
+function cutRecord(cut: Cut) {
+  const clips = planClipRanges(cut)
+  const start = (track: Track, frame: number) => (cut.sync.includes(track) ? placeAt(frame, clips) : frame)
+  return {
+    ...cut,
+    sounds: cut.sounds.map((sound) => ({ ...sound, start: start(sound.track, sound.start) })),
+    captions: cut.captions.map((caption) => ({ ...caption, start: start('captions', caption.start) })),
+  }
+}
+
+export interface FilmRead {
+  film: Film
+  /** The ids of the records left out, as their types refuse what they hold. */
+  unreadable: string[]
+}
+
+/** The film read last. An edit of a card changes the document and no record of the film, which then stays the same object. */
+let last: { records: readonly Read[]; read: FilmRead } | undefined
+
+/**
+ * The film `nodes` hold. An undo or a deletion by someone else can leave any set of its records, so each is read by
+ * itself: an episode is there while any record of it is, and what refers to something gone refers to nothing.
+ */
+export function readFilm(nodes: Nodes): FilmRead {
+  const records = Object.entries(nodes).flatMap(([id, node]) => readRecord(id, node) ?? [])
+  if (last?.records.length !== records.length || last.records.some((record, i) => record !== records[i]))
+    last = { records, read: assemble(records) }
+  return last.read
+}
+
+const byTime = (a: { created: number; id: string }, b: { created: number; id: string }) =>
+  a.created - b.created || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+function assemble(records: readonly Read[]): FilmRead {
+  const lists = Map.groupBy(records.filter((record) => record.value !== undefined).sort(byTime), ({ place: { type, episode } }) =>
+    episode === undefined ? type : filmId(type, episode),
+  )
+  const list = <T>(type: FilmType, episode?: string) =>
+    (lists.get(episode === undefined ? type : filmId(type, episode)) ?? []).map((record) => record.value as T)
+
+  const entities = list<Entity>('entity')
+  const revisions = new Map(entities.map((entity) => [entity.id, new Set(entity.revisions.map((r) => r.id))]))
+  const there = (ref: Reference) => revisions.get(ref.entityId)?.has(ref.revisionId) ?? false
+  const withReferences = <T extends { references: Reference[] }>(item: T): T =>
+    item.references.every(there) ? item : { ...item, references: item.references.filter(there) }
+
+  const ids = new Set(records.flatMap(({ place }) => place.episode ?? []))
+  // Adding an episode gives each one a record of its own, so until one has such a record the film has its first episode.
+  if (!records.some(({ place }) => place.type === 'episode')) ids.add(FIRST_EPISODE)
+  const own = (episode: string) => lists.get(filmId('episode', episode))?.[0]
+  const places = [...ids]
+    // One whose own record is gone comes after those whose records say when they were made.
+    .map((id) => ({ id, created: own(id)?.created ?? (id === FIRST_EPISODE ? 0 : Number.MAX_SAFE_INTEGER) }))
+    .sort(byTime)
+  const episodes = places.map(({ id }, i): Episode => {
+    const name = (own(id)?.value as { name: string } | undefined)?.name ?? `第 ${i + 1} 集`
+    const empty = emptyEpisode(id, name)
+    const takes = list<Take>('take', id).map(withReferences)
+    const stored = list<Cut>('cut', id)
+    const cuts = stored.length ? stored : empty.cuts
+    const suggestions = list<StorySuggestion>('suggestion', id)
+    const [storyRequest] = list<NonNullable<Episode['storyRequest']>>('story-request', id)
+    return {
+      id,
+      name,
+      story: list<StoryDraft>('story', id)[0] ?? empty.story,
+      history: list('story-version', id),
+      ...(suggestions.length ? { suggestions } : {}),
+      ...(storyRequest ? { storyRequest } : {}),
+      cuts,
+      activeCut: cuts[0]!.id,
+      takes,
+      shots: list<Item<'shot'>>('shot', id).map((shot) => {
+        const { selected, ...unchosen } = withReferences(shot)
+        return takes.some((take) => take.id === selected && take.shotId === shot.id) ? { ...unchosen, selected } : unchosen
+      }),
+      reviews: list('review', id),
+      exports: list<FilmExport>('export', id).reverse(),
+    }
+  })
+  return {
+    film: { episodes, entities, materials: list('material') },
+    unreadable: records.flatMap((record) => (record.value === undefined ? record.id : [])),
+  }
+}
+
+/** What a person has open: the episode and, in each episode, the cut. It is their own view, which no project holds. */
+export const openedSchema = z.strictObject({ episode: z.string().optional(), cuts: z.record(z.string(), z.string()) })
+export type Opened = z.infer<typeof openedSchema>
+
+export interface OpenFilm extends Film {
+  activeEpisode: string
+}
+
+/** `film` with what `opened` says is open. What was never chosen, or is gone since, opens as the first. */
+export function openFilm(film: Film, opened: Opened): OpenFilm {
+  const episodes = film.episodes.map((episode) => {
+    const cut = opened.cuts[episode.id]
+    return cut !== episode.activeCut && episode.cuts.some((c) => c.id === cut) ? { ...episode, activeCut: cut! } : episode
+  })
+  return { ...film, episodes, activeEpisode: (episodes.find((e) => e.id === opened.episode) ?? episodes[0]!).id }
+}
+
+export const activeEpisode = (film: OpenFilm) => film.episodes.find((e) => e.id === film.activeEpisode)!
 export const activeCut = (episode: Episode) => episode.cuts.find((c) => c.id === episode.activeCut)!
 
-export function replaceEpisode(film: Film, episode: Episode): Film {
+export function replaceEpisode<F extends Film>(film: F, episode: Episode): F {
   return { ...film, episodes: film.episodes.map((e) => (e.id === episode.id ? episode : e)) }
 }
 
-export function openEpisode(film: Film, story: StoryDraft, target: string, name?: string): { film: Film; story: StoryDraft } {
-  if (target === film.activeEpisode) throw new Error('已在当前剧集')
-  const previous = film.episodes.find((e) => e.id === target)
-  if (!previous && !name) throw new Error('找不到剧集')
-  if (previous && name) throw new Error('剧集已存在')
-  const { story: nextStory, ...next } = previous ?? emptyEpisode(target, name!)
-  const episodes = film.episodes.map((e) => (e.id === film.activeEpisode ? { ...e, story } : e.id === target ? next : e))
-  if (!previous) episodes.push(next)
-  return { film: { ...film, episodes, activeEpisode: target }, story: nextStory ?? { title: '', script: '', shots: [] } }
+/** What `film.save` takes: the records to store and the ids of those to remove. */
+export interface FilmEdit {
+  put: { id: string; params: Params }[]
+  remove: string[]
+}
+
+/** What each record of `film` holds, by the record's id, but for when an episode, a cut or an entity was made. */
+function recordsOf(film: Film): Map<string, Params> {
+  const records = new Map<string, Params>()
+  const add = (type: FilmType, path: string[], items: readonly { id: string }[]) => {
+    for (const { id, ...params } of items) records.set(filmId(type, ...path, id), params)
+  }
+  add('entity', [], film.entities)
+  add('material', [], film.materials)
+  for (const episode of film.episodes) {
+    records.set(filmId('episode', episode.id), { name: episode.name })
+    records.set(filmId('story', episode.id), { ...episode.story })
+    if (episode.storyRequest) records.set(filmId('story-request', episode.id), episode.storyRequest)
+    add('story-version', [episode.id], episode.history)
+    add('suggestion', [episode.id], episode.suggestions ?? [])
+    add('shot', [episode.id], episode.shots)
+    add('cut', [episode.id], episode.cuts.map(cutRecord))
+    add('take', [episode.id], episode.takes)
+    add('review', [episode.id], episode.reviews)
+    add('export', [episode.id], episode.exports)
+  }
+  return records
+}
+
+/**
+ * What the film `nodes` hold shows by itself in the place of a record whenever they do not hold it, as that record would
+ * hold it: an episode has a script and, until a cut of it is stored, a first cut, and a film without a stored episode has
+ * a first one.
+ */
+export function shownRecord({ id, params }: { id: string; params: Params }, nodes: Nodes): Params | undefined {
+  const place = filmPlace(id)
+  const first = id === filmId('episode', FIRST_EPISODE)
+  if (!place || !(first || place.type === 'story' || place.type === 'cut')) return undefined
+  const { [id]: _, ...others } = nodes
+  if (first && Object.values(others).some((node) => (node as { type?: unknown }).type === 'episode')) return undefined
+  const episode = readFilm(others).film.episodes.find((e) => e.id === place.episode) ?? emptyEpisode(place.episode!, '')
+  const shown = recordsOf({ episodes: [episode], entities: [], materials: [] }).get(id)
+  return shown && 'created' in params ? { ...shown, created: params['created'] } : shown
+}
+
+/** The records to write to `nodes` for an edit that made `to` of `from`: what it changed and nothing else. */
+export function filmEdit(from: Film, to: Film, nodes: Nodes, now: number): FilmEdit {
+  // A new episode is compared with what reading shows of one that has nothing yet, so its empty script and first cut are
+  // stored by whoever first writes to them, and undoing the new episode leaves what others wrote in it.
+  const old = new Map(from.episodes.map((episode) => [episode.id, episode]))
+  for (const { id } of to.episodes) if (!old.has(id)) old.set(id, emptyEpisode(id, ''))
+  const before = recordsOf({ ...from, episodes: [...old.values()] })
+  const after = recordsOf(to)
+  const changed = new Set<string>()
+  for (const [id, params] of after) {
+    if (equal(params, before.get(id))) continue
+    // As the document will hold it: a field the interface set to undefined is none there, which alone changes nothing.
+    const held = JSON.parse(JSON.stringify(params)) as Params
+    after.set(id, held)
+    if (!equal(held, before.get(id))) changed.add(id)
+  }
+  // These lists read in the order their items were made: one that is new comes after the one it follows, whatever the
+  // clock of the computer that made that one said. It also ends what was only shown until now, which needs a record to stay.
+  const ordered = (type: FilmType, path: string[], items: readonly { id: string }[], had: readonly { id: string }[], first?: string) => {
+    const adds = items.some((item) => !had.some(({ id }) => id === item.id))
+    let time = -1
+    for (const item of items) {
+      const id = filmId(type, ...path, item.id)
+      time = Number(paramsOf(nodes, id)?.['created'] ?? (item.id === first ? 0 : Math.max(now, time + 1)))
+      if (adds && !nodes[id]) changed.add(id)
+      if (changed.has(id)) after.set(id, { ...after.get(id), created: time })
+    }
+  }
+  ordered('entity', [], to.entities, from.entities)
+  ordered('episode', [], to.episodes, from.episodes, FIRST_EPISODE)
+  for (const { id, cuts } of to.episodes) ordered('cut', [id], cuts, old.get(id)!.cuts, FIRST_CUT)
+  return {
+    put: [...changed].map((id) => ({ id, params: after.get(id)! })).filter(({ id, params }) => !equal(params, paramsOf(nodes, id))),
+    remove: [...before.keys()].filter((id) => !after.has(id) && nodes[id]),
+  }
+}
+
+/** The record `id` of `nodes` as people know it, also one its type refuses: 「第 2 集」的剧本, 剪辑「预告片」, 设定「林晚」. */
+export function filmName(nodes: Nodes, id: string): string {
+  const { type, episode: of, item } = filmPlace(id)!
+  const episode = readFilm(nodes).film.episodes.find((e) => e.id === of)
+  const quoted = (value: unknown) => (typeof value === 'string' && value.trim() ? `「${value.trim().slice(0, 20)}」` : '')
+  const at = quoted(episode?.name)
+  if (type === 'episode') return `剧集${at}`
+  if (type === 'story') return `${at}的剧本`
+  if (type === 'shot') {
+    const index = episode?.story.shots.findIndex((shot) => shot.id === item) ?? -1
+    return `${at}的镜头${index < 0 ? '' : ` ${episode!.story.shots[index]!.number.trim() || index + 1}`}`
+  }
+  const params = paramsOf(nodes, id)
+  const source = params?.['source'] as { name?: unknown } | undefined
+  const name = quoted(params?.['name'] ?? params?.['title'] ?? params?.['text'] ?? source?.name)
+  return name ? filmTypeNames[type] + name : `${at && `${at}的`}${filmTypeNames[type]}`
 }

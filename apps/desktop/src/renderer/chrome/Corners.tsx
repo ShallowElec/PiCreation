@@ -241,13 +241,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     undo: {
       label: history.undo ? `撤销「${history.undo}」 ${keyOf('undo')}` : '撤销',
       icon: <icon.Undo />,
-      onClick: () => void act.undo(),
+      onClick: () => void act.undo(store),
       disabled: !history.undo,
     },
     redo: {
       label: history.redo ? `重做「${history.redo}」 ${keyOf('redo')}` : '重做',
       icon: <icon.Redo />,
-      onClick: () => void act.redo(),
+      onClick: () => void act.redo(store),
       disabled: !history.redo,
     },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },

@@ -52,7 +52,10 @@ export interface KernelParts {
   /** The path the kernel is served under, which the addresses it hands out start with. */
   base: string
   dataDir: string
-  /** The folder in `dataDir` for files too large for the system's, which may be in memory; emptied as the kernel starts. */
+  /**
+   * The folder in `dataDir` for files too large for the system's, which may be in memory. The kernel removes what is named
+   * `picreation-…` in it as it starts.
+   */
   temp: string
   emit<C extends Channel>(channel: C, payload: Events[C]): void
   prefs: PrefsStore

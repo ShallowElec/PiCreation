@@ -4,39 +4,41 @@ import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { namedAccount, requireScope } from '../auth'
-import type { FilmJobs, FilmWork } from '../film/jobs'
-import { preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
+import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
+import { diskFull, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessSupervisor } from '../processes'
 import type { Session } from '../session'
-import type { Principal } from '../shared/auth'
 import type { filmCalls } from '../shared/calls/film'
-import { activeCut, activeEpisode, filmSchema, replaceEpisode, type FilmExport } from '../shared/film'
-import { FILM } from '../shared/nodeTypes'
+import { filmId, readFilm, type FilmExport } from '../shared/film'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
 import type { FilmSource } from '../shared/timeline'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
 
-function savedCut(s: Session, output: Pick<Output, 'documentId' | 'episodeId' | 'cut'>) {
-  const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
-  if (
-    s.documentId !== output.documentId ||
-    !film.success ||
-    film.data.activeEpisode !== output.episodeId ||
-    !equal(activeCut(activeEpisode(film.data)), output.cut)
-  )
-    throw new KernelError('conflict', '剪辑已更改，请重新检查')
+/** The cut of this id as it is stored, whether or not anyone has it open. */
+const cutOf = (s: Session, episodeId: string, cutId: string) =>
+  readFilm(s.bus.document.nodes)
+    .film.episodes.find((episode) => episode.id === episodeId)
+    ?.cuts.find((cut) => cut.id === cutId)
+
+function savedCut(s: Session, { documentId, episodeId, cut }: Pick<Output, 'documentId' | 'episodeId' | 'cut'>) {
+  if (s.documentId !== documentId || !equal(cutOf(s, episodeId, cut.id), cut)) throw new KernelError('conflict', '剪辑已更改，请重新检查')
 }
 
-/** Adds the record of a finished export to its episode, as the film is now: what was edited meanwhile stays. */
-async function keepRecord(s: Session, episodeId: string, record: FilmExport, principal: Principal | undefined): Promise<void> {
-  const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
-  const episode = film.data?.episodes.find((item) => item.id === episodeId)
-  if (!film.success || !episode) throw new KernelError('conflict', '剧集已删除')
-  const updated = replaceEpisode(film.data, { ...episode, exports: [record, ...episode.exports] })
-  const result = s.execute({ command: 'film.save', documentId: s.documentId, baseRev: s.bus.rev, args: { film: updated } }, principal)
+/**
+ * Adds the record of a finished export to its episode. It is stored as what a run made is: undo takes back edits, never a
+ * finished export.
+ */
+async function keepRecord(s: Session, episodeId: string, { id, ...params }: FilmExport): Promise<void> {
+  if (!readFilm(s.bus.document.nodes).film.episodes.some((episode) => episode.id === episodeId))
+    throw new KernelError('conflict', '剧集已删除')
+  const result = s.bus.execute({
+    command: 'film.save',
+    args: { put: [{ id: filmId('export', episodeId, id), params }], remove: [] },
+    actor: 'system',
+  })
   if (!result.ok) throw new KernelError('conflict', '导出记录未保存')
   await s.project.saved()
   if (s.saved.state === 'failed') throw new KernelError('unavailable', '导出记录保存失败')
@@ -82,11 +84,7 @@ export function filmRoutes(
 ): Handlers<typeof filmCalls> {
   /** The FFmpeg in use. It may have to be downloaded first, which a job that is stopped does not wait for. */
   const runtime = async (signal?: AbortSignal): Promise<FilmRuntime> => {
-    signal?.throwIfAborted()
-    const stopped = new Promise<never>((_, reject) => {
-      signal?.addEventListener('abort', () => reject(new KernelError('refused', '已取消')), { once: true })
-    })
-    const found = await Promise.race([components.found('ffmpeg'), stopped])
+    const found = await untilStopped(() => components.found('ffmpeg'), signal)
     return {
       ffmpeg: found.path,
       ffprobe: join(dirname(found.path), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'),
@@ -96,7 +94,7 @@ export function filmRoutes(
   }
   /** Has `work` done in a folder of its own, which goes after; one that cannot go does as the kernel starts next. */
   const inFolder = async <T>(name: string, work: (dir: string) => Promise<T>): Promise<T> => {
-    const dir = await mkdtemp(join(temp, name))
+    const dir = await mkdtemp(join(temp, `picreation-${name}`))
     try {
       return await work(dir)
     } finally {
@@ -113,7 +111,7 @@ export function filmRoutes(
       } catch (error) {
         if (error instanceof KernelError || at.signal.aborted) throw error
         logs.add('kernel', 'warn', `a film job failed: ${error instanceof Error ? error.message : String(error)}`)
-        throw new KernelError('unavailable', said)
+        throw (error as NodeJS.ErrnoException).code === 'ENOSPC' ? diskFull() : new KernelError('unavailable', said)
       }
     })
   return {
@@ -169,6 +167,8 @@ export function filmRoutes(
         await inFolder('film-', async (dir) => {
           const rendered = await renderCut({ cut, dir, runtime: tools, resolve: resolveAsset(s), format, captions, signal, progress })
           const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
+          // Before each copy: the project keeps one that a cancelled export made until its unused files are cleaned.
+          signal.throwIfAborted()
           const stills = await Promise.all(
             [framesAt.first, framesAt.middle, framesAt.last].map(async (path, i): Promise<FilmSource> => ({
               kind: 'image',
@@ -176,6 +176,7 @@ export function filmRoutes(
               name: ['首帧', '中间帧', '尾帧'][i]!,
             })),
           )
+          signal.throwIfAborted()
           const video: FilmSource = {
             kind: 'video',
             asset: await s.project.putFile(rendered.output),
@@ -200,7 +201,7 @@ export function filmRoutes(
             ...(rendered.captions ? { subtitles: await readFile(rendered.captions, 'utf8') } : {}),
           }
           signal.throwIfAborted()
-          await keepRecord(s, episodeId, record, ctx.principal)
+          await keepRecord(s, episodeId, record)
         })
       }).job
     },

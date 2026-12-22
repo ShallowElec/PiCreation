@@ -8,7 +8,7 @@
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { DownloadRequest, LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
-import { mkdir, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
@@ -1059,7 +1059,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     accountNeeded: options.principalHeader ?? false,
   })
   const views = new Views({
-    present: (client) => clients.present(client),
+    present: (client, account) => clients.present(client, undefined, account),
     emit: (command) => emit('view', command),
     selected: (client, selection) => clients.select(client, selection),
   })
@@ -1155,7 +1155,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     version,
     registry: tools,
     dispatcher,
-    client: () => views.active()?.client,
+    client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     skills,
@@ -1188,7 +1188,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     thumbnailAt,
   })
-  registerStoryTools(tools, { newId: randomUUID, now: Date.now })
+  registerStoryTools(tools, { newId: randomUUID, now: Date.now, views })
   registerRunTools(tools, {
     spend,
     plans,
@@ -1689,12 +1689,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   await mkdir(dataDir, { recursive: true })
-  // What a kernel that was killed left there. An FFmpeg it left running may still hold a file, on Windows from being
-  // deleted, which is no reason not to start.
-  await rm(temp, { recursive: true, force: true }).catch((error: unknown) =>
-    logs.add('kernel', 'warn', `could not empty ${temp}: ${String(error)}`),
-  )
   await mkdir(temp, { recursive: true, mode: 0o700 })
+  // What a kernel that was killed left there, and nothing else: the person may have had a folder of that name. An FFmpeg it
+  // left running may still hold a file, on Windows from being deleted, which is no reason not to start.
+  for (const name of (await readdir(temp)).filter((name) => name.startsWith('picreation-')))
+    await rm(join(temp, name), { recursive: true, force: true }).catch((error: unknown) =>
+      logs.add('kernel', 'warn', `could not remove ${join(temp, name)}: ${String(error)}`),
+    )
   await principals.load()
   await prefs.load()
   await shares.load()

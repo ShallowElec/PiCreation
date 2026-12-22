@@ -1,6 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
-import type { Film } from '@picreation/kernel/shared/film'
+import type { OpenFilm } from '@picreation/kernel/shared/film'
 import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -59,7 +59,7 @@ const story: StoryDraft = {
     },
   ],
 }
-const film: Film = {
+const film: OpenFilm = {
   activeEpisode: 'e1',
   materials: [],
   entities: [
@@ -78,6 +78,7 @@ const film: Film = {
     {
       id: 'e1',
       name: '第 1 集',
+      story,
       history: [],
       activeCut: 'cut',
       takes: [],
@@ -205,7 +206,7 @@ it('shows the actual role of a connected picture without offering another connec
 })
 
 it('labels a canvas input when it differs from the version selected for the cut', async () => {
-  const selected: Film = {
+  const selected: OpenFilm = {
     ...film,
     episodes: [
       {
@@ -277,7 +278,7 @@ it('pins an explicitly chosen real canvas asset without changing the cut', async
   expect(page.text()).toContain('设定已更新')
   expect(page.text()).toContain('价格未知')
   await page.click('选用')
-  const next = onChange.mock.calls[0]?.[0] as Film
+  const next = onChange.mock.calls[0]?.[0] as OpenFilm
   expect(next.episodes[0]!.takes[0]).toMatchObject({ shotId: 's1', source: { asset: asset('a') }, references: [{ revisionId: 'old' }] })
   expect(next.episodes[0]!.shots[0]!.selected).toBe(next.episodes[0]!.takes[0]!.id)
   expect(next.episodes[0]!.cuts).toEqual(film.episodes[0]!.cuts)
@@ -294,7 +295,7 @@ it('confirms a replacement and names only cuts and later shots that still use th
     notes: '',
     by: '本机',
   }
-  const selectedFilm: Film = {
+  const selectedFilm: OpenFilm = {
     ...film,
     episodes: [
       {
@@ -389,7 +390,7 @@ it('confirms a replacement and names only cuts and later shots that still use th
 
   await page.click('选用')
   await page.click('确认更换')
-  const next = onChange.mock.calls[0]?.[0] as Film
+  const next = onChange.mock.calls[0]?.[0] as OpenFilm
   expect(next.episodes[0]!.shots[0]!.selected).not.toBe(oldTake.id)
   expect(next.episodes[0]!.cuts).toEqual(selectedFilm.episodes[0]!.cuts)
   expect(props.onCanvas).not.toHaveBeenCalled()
@@ -526,7 +527,7 @@ it('uses a native playable video when a generated video has no poster', () => {
 })
 
 it('checks pictured character place and prop separately without treating a voice as a missing picture', () => {
-  const settings: Film = {
+  const settings: OpenFilm = {
     ...film,
     entities: [
       ...film.entities,

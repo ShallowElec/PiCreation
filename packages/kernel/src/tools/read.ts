@@ -252,8 +252,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const { pictures, texts, notes, frames } = sceneOf(doc)
       const shown = pictures.filter((s) => s.hidden === undefined)
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
-      const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active()
       const account = ctx.account ?? OWNER
+      const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active(account)
       const budget = options.budget(account)
       const turn = ctx.turn === undefined ? '' : `; this turn ${costText(ctx.session.ledger.turn(ctx.turn).total)}`
       const spend = `${budget ? `Budget ${money(budget)}` : 'No budget set'}; spent ${costText(options.spend.spent(account))}${turn}.`

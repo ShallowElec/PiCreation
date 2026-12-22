@@ -1,7 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { emptyEpisode, emptyFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
-import { FILM } from '@picreation/kernel/shared/nodeTypes'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -61,13 +60,17 @@ const film = (exports: FilmExport[] = []): Film => {
     volume: 1,
   }
   const cuts = [{ ...emptyCut('cut'), name: '初剪', clips: [clip] }]
-  return {
-    ...emptyFilm(),
-    activeEpisode: 'episode',
-    episodes: [{ ...emptyEpisode('episode', '第 1 集'), cuts, activeCut: 'cut', exports }],
-  }
+  return { ...readFilm({}).film, episodes: [{ ...emptyEpisode('episode', '第 1 集'), cuts, activeCut: 'cut', exports }] }
 }
-const documentOf = (params: Film) => ({ nodes: { [FILM]: { id: FILM, type: FILM, position: { x: 0, y: 0 }, params } }, edges: {} })
+const documentOf = (value: Film) => ({
+  nodes: Object.fromEntries(
+    filmEdit(readFilm({}).film, value, {}, 1).put.map(({ id, params }) => [
+      id,
+      { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params },
+    ]),
+  ),
+  edges: {},
+})
 const job = (over: Partial<FilmJob> = {}): FilmJob => ({
   id: 'render',
   kind: 'export',

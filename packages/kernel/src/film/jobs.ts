@@ -3,6 +3,7 @@
  * project's, not the page's that asked for it: every page follows it, also one opened later, and the person who started
  * it may stop it from any page of theirs.
  */
+import type { CancelSignal } from '@picreation/plugin-api'
 import { accountOf } from '../auth'
 import type { Principal } from '../shared/auth'
 import type { FilmJob } from '../shared/filmExport'
@@ -14,6 +15,15 @@ const NAMES: Record<FilmJob['kind'], string> = { export: '导出', transcribe: '
 export interface FilmWork {
   signal: AbortSignal
   progress(fraction: number): void
+}
+
+/** Waits for `work` until `signal` stops the job. `work` goes on even then, for the others who wait for it. */
+export async function untilStopped<T>(work: () => Promise<T>, signal: CancelSignal | undefined): Promise<T> {
+  if (signal?.aborted) throw new KernelError('refused', '已取消')
+  const stopped = new Promise<never>((_, reject) => {
+    signal?.addEventListener('abort', () => reject(new KernelError('refused', '已取消')), { once: true })
+  })
+  return Promise.race([work(), stopped])
 }
 
 export class FilmJobs {

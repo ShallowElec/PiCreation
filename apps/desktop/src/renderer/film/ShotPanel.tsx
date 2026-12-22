@@ -1,5 +1,5 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { activeEpisode, replaceEpisode, type Film, type Take } from '@picreation/kernel/shared/film'
+import { activeEpisode, replaceEpisode, type OpenFilm, type Take } from '@picreation/kernel/shared/film'
 import {
   connectBlocker,
   freshness,
@@ -29,11 +29,11 @@ import './shotPanel.css'
 
 export interface ShotPanelProps {
   store: Store
-  film: Film
+  film: OpenFilm
   story: StoryDraft
   shotId?: string
   readOnly: boolean
-  onChange(film: Film): Promise<boolean>
+  onChange(film: OpenFilm): Promise<boolean>
   onClose(): void
   onCanvas(id: string): void
   onReferences(shotId: string): void
@@ -70,7 +70,7 @@ function ReusePicture({
   readOnly,
   onCanvas,
 }: Pick<ShotPanelProps, 'store' | 'readOnly' | 'onCanvas'> & {
-  film: Film
+  film: OpenFilm
   source: ShotNode
   targets: ShotNode[]
   number: string
