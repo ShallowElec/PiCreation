@@ -54,7 +54,8 @@ export function mergeCurrentProject(
     return {
       ...item,
       dir: project.dir,
-      name: project.name,
+      // Named in another window, it still goes by the name the app gave it here.
+      name: UNTITLED.test(project.name) ? item.name : project.name,
       open: true,
       ...live,
     }
@@ -82,11 +83,21 @@ export function mergeCurrentProject(
 }
 
 /**
- * Whether `project` is the open one and nothing yet: the person's own, still under the name the app gave it, with
- * nothing in its document `doc` and no files. It is what 新建项目 would make, so that enters it, and it is not listed.
+ * Whether `listed`, a project as the kernel lists it, is the open one, `project`, and nothing yet: in the projects
+ * folder and there, the person's own and shared with no one, still under the name the app gave it, with nothing in its
+ * document `doc` and no files. It is what 新建项目 would make, so that enters it, and it is not on the page.
  */
-export const isBlank = (project: ProjectSummary, doc: ProjectDocument): boolean =>
-  project.open && !project.owner && UNTITLED.test(project.name) && project.bytes === 0 && Object.keys(doc.nodes).length === 0
+export const isBlank = (listed: ProjectSummary, project: State['project'], doc: ProjectDocument): boolean =>
+  listed.dir === project.dir &&
+  !listed.elsewhere &&
+  !listed.missing &&
+  listed.problem === undefined &&
+  !listed.owner &&
+  !listed.shared &&
+  UNTITLED.test(listed.name) &&
+  UNTITLED.test(project.name) &&
+  listed.bytes === 0 &&
+  Object.keys(doc.nodes).length === 0
 
 export type ProjectScope = 'all' | 'mine' | 'shared'
 

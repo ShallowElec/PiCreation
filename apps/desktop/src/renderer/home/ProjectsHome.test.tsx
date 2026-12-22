@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { useHosting } from '../collaboration/Collaboration'
 import { mount } from '../fakeDom'
 import * as shell from '../shell'
 import { Store } from '../store'
@@ -30,6 +31,7 @@ const storages = vi.hoisted(() => {
   return [session, local]
 })
 
+vi.mock(import('../collaboration/Collaboration'), async (original) => ({ ...(await original()), useHosting: vi.fn(() => false) }))
 vi.mock('../popover', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -37,6 +39,7 @@ vi.mock('../popover', async (original) => ({
 
 beforeEach(() => {
   for (const storage of storages) storage.clear()
+  vi.mocked(useHosting).mockReturnValue(false)
   vi.spyOn(api, 'firstRun').mockResolvedValue({ sampleBoard: true } as FirstRunInfo)
   vi.spyOn(api, 'unusedFiles').mockResolvedValue({ count: 0, bytes: 0 })
 })
@@ -157,6 +160,19 @@ it('lists the open project once it holds something or has a name, and until then
   expect([store.state.home, create.mock.calls.length]).toEqual([false, 0])
   await page.settle(() => store.set({ project: { ...empty, name: '海边灯塔' } }))
   expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
+  await page.click('新建项目')
+  expect(create).toHaveBeenCalledOnce()
+})
+
+it('lists the open project though it is empty, and makes another, while people are let into it', async () => {
+  const empty = { name: '未命名项目', dir: '/projects/empty' }
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ ...empty, open: true, pictures: 0, bytes: 0, cover: undefined })])
+  vi.mocked(useHosting).mockReturnValue(true)
+  const create = vi.spyOn(act.projects, 'create').mockResolvedValue(undefined)
+  const page = mount(<ProjectsHome store={homeStore({ project: empty })} />)
+  await page.settle()
+
+  expect(page.headings()).toEqual(['项目', '未命名项目'])
   await page.click('新建项目')
   expect(create).toHaveBeenCalledOnce()
 })

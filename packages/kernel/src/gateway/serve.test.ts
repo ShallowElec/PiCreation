@@ -1652,9 +1652,9 @@ describe('sharing a project', () => {
   })
 
   it.each(['view', 'edit'] as const)(
-    "lists a project shared with someone to %s in their library with its owner's name and their role, whose folder they may read",
+    "lists a project shared with someone to %s in their library with its owner's name and their role, whose folder they may read, and in its owner's as shared",
     async (role) => {
-      const { url, owner, cookie, project, memberId } = await ownerAndMember()
+      const { url, owner, cookie, project, ownerId, memberId } = await ownerAndMember()
       await callGateway(url, owner, 'projects.share', project, memberId, role)
       const own = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', cookie)).headers.get('location')!)![1]!
       const { heard: echo } = await opened(url, own, cookie)
@@ -1662,6 +1662,10 @@ describe('sharing a project', () => {
       expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ granted: [folder] })
       const { value } = await ask(url, own, cookie, { op: 'list', account: memberId })
       expect(value).toContainEqual({ dir: folder, name: '未命名项目', owner: '阿明', role })
+      await opened(url, project, owner)
+      expect(await ask(url, project, owner, { op: 'list', account: ownerId })).toEqual({
+        value: [{ dir: folder, name: '未命名项目', shared: true }],
+      })
     },
   )
 

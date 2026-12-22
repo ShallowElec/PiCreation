@@ -14,7 +14,7 @@ import { BillingPills } from '../chrome/BillingPill'
 import { ServerStatus } from '../chrome/ServerStatus'
 import { listAgentTokens, type ListedToken } from '../chrome/settings/ExternalAgents'
 import { SERVER_ROLE } from '../chrome/TopClusters'
-import { CollaborationButton } from '../collaboration/Collaboration'
+import { CollaborationButton, useHosting } from '../collaboration/Collaboration'
 import { useOpenSample, useSample } from '../firstRun/sample'
 import * as icon from '../icons'
 import { jump, placeAt } from '../places/places'
@@ -133,6 +133,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   const server = useStore(store, (s) => s.server)
   const principal = useStore(store, (s) => s.principal)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
+  const hosting = useHosting()
   const serverName = server?.name
 
   const [summaries, setSummaries] = useState<ProjectSummary[] | null>(null)
@@ -197,8 +198,9 @@ export function ProjectsHome({ store }: { store: Store }) {
   }, [refresh])
 
   const merged = useMemo(() => (summaries ? mergeCurrentProject(summaries, project, doc) : []), [summaries, project, doc])
-  const blank = merged.find((p) => isBlank(p, doc))
-  const listed = useMemo(() => merged.filter((p) => p !== blank && !hidden.has(p.dir)), [merged, blank, hidden])
+  // By what the list says of it, and while no one else is in it: another window may have named it since.
+  const blank = hosting ? undefined : summaries?.find((p) => isBlank(p, project, doc))?.dir
+  const listed = useMemo(() => merged.filter((p) => p.dir !== blank && !hidden.has(p.dir)), [merged, blank, hidden])
   const filters = useMemo(() => homeFilters(listed, organization), [listed, organization])
   const scope = filters.some((filter) => filter.scope === view.scope) ? view.scope : 'all'
   const visible = useMemo(
@@ -225,7 +227,7 @@ export function ProjectsHome({ store }: { store: Store }) {
 
   const createProject = () => {
     if (busy) return
-    if (blank) {
+    if (blank !== undefined) {
       store.set({ home: false, library: false })
       return
     }

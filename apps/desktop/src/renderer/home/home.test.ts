@@ -82,6 +82,11 @@ it('merges the live open project name into summaries and orders the open project
   ])
 })
 
+it('shows the open project by the name another window gave it, while this page has only the app’s', () => {
+  const merged = mergeCurrentProject([summary({ name: '海边灯塔', open: true })], { dir: '/projects/a', name: '未命名项目' }, emptyDoc)
+  expect(merged.map((p) => p.name)).toEqual(['海边灯塔'])
+})
+
 it('picks the open project thumbUrl or libraryThumbUrl for closed projects and null when missing', () => {
   const cover = 'abc.png'
   expect(coverThumbUrl(summary({ open: true, cover }), 1024)).toBe('thumbs/1024/abc.png')
@@ -135,17 +140,22 @@ it.each([
   expect(changedText(at.getTime(), new Date(2026, 11, 22, 22))).toBe(said)
 })
 
-it.each<[string, boolean, Partial<ProjectSummary>, object]>([
+it.each<[string, boolean, Partial<ProjectSummary>, object, string?]>([
   ['the open project, empty and never named', true, {}, {}],
   ['one numbered, as a second one is', true, { name: '未命名项目 2' }, {}],
-  ['one that has a name', false, { name: '海边灯塔' }, {}],
+  ['one named on this page, before the list has it', false, {}, {}, '海边灯塔'],
+  ['one named in another window, which only the list has', false, { name: '海边灯塔' }, {}],
   ['one with a script and no cards', false, {}, { story: {} }],
   ['one whose cards are gone but not their files', false, { bytes: 4096 }, {}],
-  ['one that is not open', false, { open: false }, {}],
+  ['one that is not open', false, { dir: '/projects/harbor' }, {}],
+  ['one outside the projects folder, where a new one goes', false, { elsewhere: true }, {}],
+  ['one whose folder is gone', false, { missing: true }, {}],
+  ['one that cannot be read', false, { problem: 'EACCES' }, {}],
   ['another person’s', false, { owner: '阿明' }, {}],
-])('takes %s for nothing yet: %s', (_, blank, over, nodes) => {
-  const project = summary({ name: '未命名项目', bytes: 0, open: true, ...over })
-  expect(isBlank(project, { nodes, edges: {} } as Parameters<typeof isBlank>[1])).toBe(blank)
+  ['one shared with others', false, { shared: true }, {}],
+])('takes %s for nothing yet: %s', (_, blank, over, nodes, name = '未命名项目') => {
+  const listed = summary({ dir: '/projects/new', name: '未命名项目', bytes: 0, open: true, ...over })
+  expect(isBlank(listed, { name, dir: '/projects/new' }, { nodes, edges: {} } as Parameters<typeof isBlank>[2])).toBe(blank)
 })
 
 it('gives a project’s star, archive and group to the key it has in another folder, out of the group that key had', () => {

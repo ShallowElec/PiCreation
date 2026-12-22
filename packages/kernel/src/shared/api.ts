@@ -603,6 +603,8 @@ export interface ProjectSummary {
   owner?: string
   /** On a server, with `owner`: whether the person may change the project shared with them, or only look at it. */
   role?: ProjectRole
+  /** On a server, the person's own, which they shared with others. */
+  shared?: true
   /** A project opened before whose folder is gone; it has nothing else to show. */
   missing?: boolean
   /**

@@ -512,8 +512,11 @@ export class Projects {
     const away = new Set(indexed?.filter((p) => p.elsewhere).map((p) => p.dir))
     const elsewhere = (dir: string) => (indexed ? away.has(dir) : !this.#inProjectsFolder(dir))
     const names = indexed ? Object.fromEntries(indexed.map((p) => [p.dir, p.name])) : (this.#o.persons.get(account).projectNames ?? {})
-    const shared = new Map(
-      indexed?.flatMap(({ dir, owner, role }) => (owner === undefined ? [] : [[dir, { owner, ...(role ? { role } : {}) }] as const])),
+    const sharing = new Map(
+      indexed?.map(
+        ({ dir, owner, role, shared }) =>
+          [dir, { ...(owner === undefined ? {} : { owner }), ...(role ? { role } : {}), ...(shared ? { shared } : {}) }] as const,
+      ),
     )
     const dirs = new Set([
       ...(indexed ? indexed.map((p) => p.dir) : [...recent, ...(await this.#inFolder())]),
@@ -528,7 +531,7 @@ export class Projects {
           dir,
           open: dir === open,
           ...(elsewhere(dir) ? { elsewhere: true as const } : {}),
-          ...shared.get(dir),
+          ...sharing.get(dir),
         }
         const blank = {
           ...about,
