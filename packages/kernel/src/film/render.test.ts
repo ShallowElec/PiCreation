@@ -60,7 +60,7 @@ function fakeFfmpeg(film: Cut, encoders: string[], refuses: (encoder: string, wi
     { codec_type: 'audio' },
   ]
   const process: FilmRuntime['process'] = {
-    async run({ command, args, onLine }) {
+    async run({ command, args, cwd, onLine }) {
       runs.push(args)
       if (command === 'ffprobe') {
         const duration = basename(args.at(-1)!).startsWith('film.') ? pictureLength(film) / film.fps : 10
@@ -71,14 +71,16 @@ function fakeFfmpeg(film: Cut, encoders: string[], refuses: (encoder: string, wi
       if (args.includes('-c:v') && refuses(value(args, '-c:v'), width)) return { code: 1, tail: ['Error while opening encoder'] }
       const still = args.find((arg) => arg.endsWith('frame-%d.png'))
       if (still) await Promise.all([0, 1, 2].map((n) => writeFile(still.replace('%d', `${n}`), '')))
+      else if (cwd) await writeFile(join(cwd, args.at(-1)!), '')
       return { code: 0, tail: [] }
     },
   }
   return {
     runtime: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', encoders, process },
-    /** The encoders tried, in order, and the runs that made the film. */
+    runs,
+    /** The encoders tried, in order, and the runs that made the film's picture. */
     tried: () => runs.filter((args) => args.at(-1) === '-' && args.includes('-c:v')).map((args) => value(args, '-c:v')),
-    encoded: () => runs.filter((args) => args.at(-1) !== '-' && args.includes('-c:v')),
+    encoded: () => runs.filter((args) => args.at(-1)!.startsWith('part-')),
   }
 }
 
@@ -215,6 +217,29 @@ describe('film render', () => {
     const { runtime, encoded } = fakeFfmpeg(value, ['libvpx-vp9', 'libopus'])
     await renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, 'webm'), format: 'webm', captions: 'none' })
     expect(encoded()[0]!.join(' ')).toMatch(/-deadline realtime .*-row-mt 1/)
+  })
+
+  it('opens few of the files of a long film at a time, and decodes each video with one thread', async () => {
+    const source = video(media('mp4', 'c'))
+    const short = cut(source, source, sound(media('wav', 'd')))
+    const value: Cut = {
+      ...short,
+      clips: Array.from({ length: 120 }, (_, i) => ({ ...short.clips[i % 2]!, id: `clip ${i}` })),
+      sounds: Array.from({ length: 100 }, (_, i) => ({ ...short.sounds[0]!, id: `sound ${i}`, start: 24 * i })),
+    }
+    const { runtime, runs, encoded } = fakeFfmpeg(value, ['libx264', 'aac'])
+    const path = `C:/Users/${'a'.repeat(150)}.mp4`
+    await renderCut({ cut: value, runtime, resolve: () => path, dir: join(folder, 'long'), format: 'mp4', captions: 'none' })
+    for (const args of encoded()) {
+      const line = args.join(' ')
+      const videos = line.split(`-i ${path}`).length - 1
+      expect(videos).toBeLessThanOrEqual(9)
+      expect(line.split(`-threads 1 -i ${path}`).length - 1).toBe(videos)
+    }
+    // As much as a command may hold on Windows.
+    expect(Math.max(...runs.map((args) => args.join(' ').length))).toBeLessThan(32_767)
+    // Mixed in groups, no sound starts before the group it is mixed in.
+    expect(runs.join(' ')).not.toContain('adelay=-')
   })
 })
 
@@ -364,6 +389,37 @@ describe('real FFmpeg export', () => {
       captions: 'none',
     })
     expect(result.inspection).toMatchObject({ frames: 72, fps: 24, audio: true })
+  })
+
+  it('dissolves between two clips that are encoded apart', async () => {
+    const sharp = await loadSharp()
+    const files = new Map<string, string>()
+    for (const [name, background] of Object.entries({ c: 'red', d: 'blue' })) {
+      files.set(`${name.repeat(64)}.png`, join(directory, `${background}.png`))
+      await sharp({ create: { width: 64, height: 36, channels: 3, background } })
+        .png()
+        .toFile(join(directory, `${background}.png`))
+    }
+    const [red, blue] = [...files.keys()].map((asset): FilmSource => ({ asset, kind: 'image', name: '画面' }))
+    const timeline = cut(a, b, voice)
+    const clip = { ...timeline.clips[0]!, frames: 4 }
+    // Ten clips are encoded in halves; the second opens on the dissolve, and the film's middle is half-way through it.
+    timeline.clips = Array.from({ length: 10 }, (_, i) => ({ ...clip, id: `${i}`, source: i < 5 ? red! : blue! }))
+    timeline.clips[5] = { ...timeline.clips[5]!, transition: 'dissolve', transitionFrames: 4 }
+    timeline.clips[9] = { ...timeline.clips[9]!, frames: 8 }
+    timeline.sounds = []
+    const result = await renderCut({
+      cut: timeline,
+      runtime: runtime(),
+      resolve: (asset) => files.get(asset),
+      dir: join(directory, 'in-parts'),
+      format: 'webm',
+      captions: 'none',
+    })
+    expect(result.inspection.frames).toBe(44)
+    const [r, , b2] = await sharp(result.inspection.framesAt.middle).removeAlpha().raw().toBuffer()
+    expect(Math.abs(r! - b2!)).toBeLessThan(40)
+    expect(r).toBeGreaterThan(80)
   })
 
   it('crops a padded edge out of an enlarged picture without changing its frame count', async () => {

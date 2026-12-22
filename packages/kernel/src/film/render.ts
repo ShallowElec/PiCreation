@@ -1,8 +1,8 @@
 /** Local, deterministic FFmpeg export. The route resolves every asset before this boundary. */
-import { access, mkdir, writeFile } from 'node:fs/promises'
+import { access, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
-import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type FilmSource, type SoundClip } from '../shared/timeline'
+import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
@@ -64,13 +64,15 @@ interface Probe {
   fps: number
   audio: boolean
 }
-interface SourceInput {
-  clip?: FilmClip
-  sound?: SoundClip
-  source: FilmSource
+/** A clip of the film with its file; `audio` is whether that has a sound. */
+interface ClipInput {
+  clip: FilmClip
   path: string
-  index: number
-  probe: Probe
+  audio: boolean
+}
+interface SoundInput {
+  sound: SoundClip
+  path: string
 }
 
 const number = (value: number): string => {
@@ -79,6 +81,7 @@ const number = (value: number): string => {
 }
 const seconds = (frames: number, fps: number): number => frames / fps
 const clipSourceFrames = (clip: FilmClip): number => clip.inFrame + Math.ceil(clip.frames * clip.speed)
+const dissolveFrames = (clip: FilmClip): number => (clip.transition === 'dissolve' ? Math.min(clip.transitionFrames, clip.frames) : 0)
 
 /** The cut's picture timing is authoritative: effects never silently shorten a clip. */
 export function renderedFrames(cut: Cut): number {
@@ -343,16 +346,15 @@ function atempo(speed: number): string[] {
   return filters
 }
 
-function clipVideo(input: SourceInput, cut: Cut): string {
-  const clip = input.clip!
-  const duration = seconds(clip.frames, cut.fps)
-  const filters =
-    input.source.kind === 'image'
-      ? [`trim=duration=${number(duration)}`, 'setpts=PTS-STARTPTS']
-      : [
-          `trim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
-          `setpts=(PTS-STARTPTS)/${number(clip.speed)}`,
-        ]
+/** A clip's pictures as the film shows them, `clip.frames` of them exactly. */
+function clipPictures(clip: FilmClip, cut: Cut): string[] {
+  const still = clip.source!.kind === 'image'
+  const filters = still
+    ? []
+    : [
+        `trim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
+        `setpts=(PTS-STARTPTS)/${number(clip.speed)}`,
+      ]
   if (clip.fit === 'contain')
     filters.push(
       `scale=${cut.width}:${cut.height}:force_original_aspect_ratio=decrease`,
@@ -372,10 +374,19 @@ function clipVideo(input: SourceInput, cut: Cut): string {
     )
   }
   filters.push(`fps=${cut.fps}`, 'setsar=1', 'format=yuv420p')
-  return `[${input.index}:v]${filters.join(',')}[v${input.index}]`
+  // A picture is read once and held. A video whose own frames fall short of its length by a rounding holds its last.
+  filters.push(`tpad=stop_mode=clone:stop=${still ? clip.frames : 1}`, `trim=end_frame=${clip.frames}`)
+  return filters
 }
 
-function soundFilter(input: SourceInput, sound: SoundClip, cut: Cut): string {
+const clipSound = (clip: FilmClip, cut: Cut): string[] => [
+  `atrim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
+  'asetpts=PTS-STARTPTS',
+  ...atempo(clip.speed),
+  `volume=${number(clip.volume)}`,
+]
+
+function trackSound(sound: SoundClip, cut: Cut): string[] {
   const filters = [
     `atrim=start=${number(seconds(sound.inFrame, cut.fps))}:duration=${number(seconds(sound.frames, cut.fps))}`,
     'asetpts=PTS-STARTPTS',
@@ -386,21 +397,7 @@ function soundFilter(input: SourceInput, sound: SoundClip, cut: Cut): string {
     filters.push(
       `afade=t=out:st=${number(seconds(Math.max(0, sound.frames - sound.fadeOut), cut.fps))}:d=${number(seconds(Math.min(sound.fadeOut, sound.frames), cut.fps))}`,
     )
-  filters.push(`adelay=${Math.round(seconds(sound.start, cut.fps) * 1_000)}:all=1`)
-  return `[${input.index}:a]${filters.join(',')}[a${input.index}]`
-}
-
-function sourceAudio(input: SourceInput, cut: Cut, offset: number): string | undefined {
-  const clip = input.clip
-  if (!clip || !input.probe.audio || !audible(cut, 'dialogue')) return
-  const filters = [
-    `atrim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
-    'asetpts=PTS-STARTPTS',
-    ...atempo(clip.speed),
-    `volume=${number(clip.volume)}`,
-    `adelay=${Math.round(offset * 1_000)}:all=1`,
-  ]
-  return `[${input.index}:a]${filters.join(',')}[ca${input.index}]`
+  return filters
 }
 
 function captionStyle(cut: Cut): string {
@@ -411,75 +408,110 @@ function captionStyle(cut: Cut): string {
   return `Fontsize=${size},MarginV=${margin},Alignment=2,Bold=1,Outline=1,Shadow=0.5`
 }
 
-function filterGraph(
-  inputs: SourceInput[],
-  cut: Cut,
-  captions: CaptionExport,
-  duration: number,
-  encoder: VideoEncoder,
-): { graph: string; video: string; audio?: string } {
-  const visual = inputs.filter((input) => input.clip)
-  const graph = visual.map((input) => clipVideo(input, cut))
-  const labels = visual.map((input, index) => {
-    const clip = input.clip!
-    const fadeIn = fadeFrames(clip, visual[index - 1]?.clip)
-    const fadeOut = fadeFrames(visual[index + 1]?.clip, clip)
-    if (!fadeIn && !fadeOut) return `v${input.index}`
-    const duration = seconds(clip.frames, cut.fps)
-    const filters = [
-      ...(fadeIn ? [`fade=t=in:st=0:d=${number(seconds(fadeIn, cut.fps))}`] : []),
-      ...(fadeOut ? [`fade=t=out:st=${number(duration - seconds(fadeOut, cut.fps))}:d=${number(seconds(fadeOut, cut.fps))}`] : []),
-    ]
-    const label = `fade${input.index}`
-    graph.push(`[v${input.index}]${filters.join(',')}[${label}]`)
-    return label
+/**
+ * How many clips one FFmpeg reads. Each video it opens keeps some 18 MB of 1080p pictures until its turn comes, whatever
+ * its length, and a film has a hundred of them; so the picture is encoded in parts, which are then joined as they are.
+ */
+const OPEN_CLIPS = 8
+
+/** How many sounds one FFmpeg mixes: each takes some 270 characters of its command, and Windows allows 32,767 in all. */
+const OPEN_SOUNDS = 32
+
+/** Clips `from` up to `to` of the film, which start at its frame `start` and last `frames`. */
+interface Part {
+  from: number
+  to: number
+  start: number
+  frames: number
+}
+
+/** The film's clips in parts of about the same number each, so that none is left with a frame or two. */
+function partsOf(clips: ClipInput[]): Part[] {
+  const count = Math.ceil(clips.length / OPEN_CLIPS)
+  const length = (from: number, to: number) => clips.slice(from, to).reduce((frames, { clip }) => frames + clip.frames, 0)
+  return Array.from({ length: count }, (_, n) => {
+    const from = Math.round((n * clips.length) / count)
+    const to = Math.round(((n + 1) * clips.length) / count)
+    return { from, to, start: length(0, from), frames: length(from, to) }
   })
-  let label = labels[0]!
-  let elapsed = seconds(visual[0]!.clip!.frames, cut.fps)
-  for (let index = 1; index < visual.length; index++) {
-    const input = visual[index]!
-    const clip = input.clip!
-    const dissolve = clip.transition === 'dissolve' ? Math.min(clip.transitionFrames, clip.frames) : 0
-    const next = `join${index}`
-    if (dissolve) {
-      const fade = seconds(dissolve, cut.fps)
-      // concat switches to microseconds. Restore the cut's time base before xfade, which requires identical inputs.
-      graph.push(`[${label}]settb=1/${cut.fps},tpad=stop_mode=clone:stop=${dissolve}[hold${index}]`)
-      graph.push(`[hold${index}][${labels[index]!}]xfade=transition=fade:duration=${number(fade)}:offset=${number(elapsed)}[${next}]`)
-    } else {
-      graph.push(`[${label}][${labels[index]!}]concat=n=2:v=1:a=0[${next}]`)
+}
+
+/** The clips `part` reads, and the filters that make its picture, `[picture]`, of them. */
+function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, encoder: VideoEncoder): { read: ClipInput[]; graph: string } {
+  // A part that opens on a dissolve starts from the last frame of the clip before it, which it reads for that alone.
+  const lead = part.from > 0 && dissolveFrames(clips[part.from]!.clip) > 0
+  const first = lead ? part.from - 1 : part.from
+  const read = clips.slice(first, part.to)
+  const graph = read.map(({ clip }, i) => {
+    const filters = clipPictures(clip, cut)
+    if (lead && i === 0) filters.push(`trim=start_frame=${clip.frames - 1}`, 'setpts=PTS-STARTPTS')
+    else {
+      const fadeIn = fadeFrames(clip, clips[first + i - 1]?.clip)
+      const fadeOut = fadeFrames(clips[first + i + 1]?.clip, clip)
+      if (fadeIn) filters.push(`fade=t=in:st=0:d=${number(seconds(fadeIn, cut.fps))}`)
+      if (fadeOut) filters.push(`fade=t=out:st=${number(seconds(clip.frames - fadeOut, cut.fps))}:d=${number(seconds(fadeOut, cut.fps))}`)
     }
-    elapsed += seconds(clip.frames, cut.fps)
+    return `[${i}:v]${filters.join(',')}[v${i}]`
+  })
+  let label = 'v0'
+  let frames = lead ? 1 : read[0]!.clip.frames
+  for (const [i, { clip }] of read.entries()) {
+    if (i === 0) continue
+    const next = `join${i}`
+    const dissolve = dissolveFrames(clip)
+    if (dissolve) {
+      // concat switches to microseconds. Restore the cut's time base before xfade, which requires identical inputs.
+      graph.push(`[${label}]settb=1/${cut.fps},tpad=stop_mode=clone:stop=${dissolve}[hold${i}]`)
+      graph.push(
+        `[hold${i}][v${i}]xfade=transition=fade:duration=${number(seconds(dissolve, cut.fps))}:offset=${number(seconds(frames, cut.fps))}[${next}]`,
+      )
+    } else graph.push(`[${label}][v${i}]concat=n=2:v=1:a=0[${next}]`)
+    frames += clip.frames
     label = next
   }
-  if (captions === 'burn') {
-    graph.push(`[${label}]subtitles=filename=captions.srt:force_style='${captionStyle(cut)}'[burned]`)
-    label = 'burned'
+  const finish = [
+    ...(lead ? ['trim=start_frame=1', 'setpts=PTS-STARTPTS'] : []),
+    // The captions are timed by the film.
+    ...(burn
+      ? [
+          `setpts=PTS+${part.start}/(${cut.fps}*TB)`,
+          `subtitles=filename=captions.srt:force_style='${captionStyle(cut)}'`,
+          'setpts=PTS-STARTPTS',
+        ]
+      : []),
+    encoder.upload?.filter ?? 'null',
+  ]
+  graph.push(`[${label}]${finish.join(',')}[picture]`)
+  return { read, graph: graph.join(';') }
+}
+
+/** Something the film sounds of: its file, what is done to it, and the frame it starts at. */
+interface Layer {
+  path: string
+  filters: string[]
+  start: number
+}
+
+/** All the film sounds of, in the order it starts. */
+function layersOf(clips: ClipInput[], sounds: SoundInput[], cut: Cut): Layer[] {
+  const layers: Layer[] = []
+  let start = 0
+  for (const { clip, path, audio } of clips) {
+    if (audio && audible(cut, 'dialogue')) layers.push({ path, filters: clipSound(clip, cut), start })
+    start += clip.frames
   }
-  if (encoder.upload) {
-    graph.push(`[${label}]${encoder.upload.filter}[uploaded]`)
-    label = 'uploaded'
-  }
-  const audio: string[] = []
-  let audioOffset = 0
-  for (const input of visual) {
-    const source = sourceAudio(input, cut, audioOffset)
-    if (source) {
-      graph.push(source)
-      audio.push(`[ca${input.index}]`)
-    }
-    audioOffset += seconds(input.clip!.frames, cut.fps)
-  }
-  for (const input of inputs) {
-    if (!input.sound || !audible(cut, input.sound.track)) continue
-    graph.push(soundFilter(input, input.sound, cut))
-    audio.push(`[a${input.index}]`)
-  }
-  if (audio.length) {
-    const labels = audio.join('')
-    graph.push(`${labels}amix=inputs=${audio.length}:duration=longest:normalize=0,atrim=duration=${number(duration)}[mix]`)
-  }
-  return { graph: graph.join(';'), video: label, ...(audio.length ? { audio: 'mix' } : {}) }
+  for (const { sound, path } of sounds) layers.push({ path, filters: trackSound(sound, cut), start: sound.start })
+  return layers.sort((a, b) => a.start - b.start)
+}
+
+/** The filters that mix `layers`, which FFmpeg reads from its input `first` on, into `[mix]`, the film's sound from frame `start`. */
+function mixOf(layers: Layer[], cut: Cut, first = 0, start = 0): string {
+  const graph = layers.map((layer, i) => {
+    const delay = `adelay=${Math.round(seconds(layer.start - start, cut.fps) * 1_000)}:all=1`
+    return `[${first + i}:a]${[...layer.filters, delay].join(',')}[a${i}]`
+  })
+  graph.push(`${layers.map((_, i) => `[a${i}]`).join('')}amix=inputs=${layers.length}:duration=longest:normalize=0[mix]`)
+  return graph.join(';')
 }
 
 function blackOf(lines: string[]): BlackInterval[] {
@@ -569,78 +601,91 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const encoder = await videoEncoder(options.runtime, options.format, cut)
   if (!encoder) throw new Error('本机没有可用的视频编码器')
   await mkdir(options.dir, { recursive: true })
-  const inputs: SourceInput[] = []
+  const clips: ClipInput[] = []
   for (const clip of cut.clips.filter((value) => !value.excluded)) {
     if (!clip.source) continue
     const path = await options.resolve(clip.source.asset)
     if (!path) throw new Error('找不到镜头媒体')
-    const sourceProbe =
-      clip.source.kind === 'image'
-        ? {
-            duration: seconds(clip.frames, cut.fps),
-            width: clip.source.width ?? 0,
-            height: clip.source.height ?? 0,
-            frames: clip.frames,
-            fps: cut.fps,
-            audio: false,
-          }
-        : await probe(options.runtime, path, options.signal)
-    if (clip.source.kind !== 'image' && (!sourceProbe.width || !sourceProbe.height)) throw new Error('镜头媒体没有画面')
-    if (clip.source.kind !== 'image' && seconds(clipSourceFrames(clip), cut.fps) > sourceProbe.duration + 1 / cut.fps)
-      throw new Error('镜头超过源媒体时长')
-    inputs.push({ clip, source: clip.source, path, index: inputs.length, probe: sourceProbe })
+    if (clip.source.kind === 'image') {
+      clips.push({ clip, path, audio: false })
+      continue
+    }
+    const source = await probe(options.runtime, path, options.signal)
+    if (!source.width || !source.height) throw new Error('镜头媒体没有画面')
+    if (seconds(clipSourceFrames(clip), cut.fps) > source.duration + 1 / cut.fps) throw new Error('镜头超过源媒体时长')
+    clips.push({ clip, path, audio: source.audio })
   }
+  const sounds: SoundInput[] = []
   for (const sound of cut.sounds.filter((sound) => audible(cut, sound.track))) {
     const path = await options.resolve(sound.source.asset)
     if (!path) throw new Error('找不到声音媒体')
-    const sourceProbe = await probe(options.runtime, path, options.signal)
-    if (!sourceProbe.audio) throw new Error('声音媒体没有音频')
-    if (seconds(sound.inFrame + sound.frames, cut.fps) > sourceProbe.duration + 1 / cut.fps) throw new Error('声音超过源媒体时长')
-    inputs.push({ sound, source: sound.source, path, index: inputs.length, probe: sourceProbe })
+    const source = await probe(options.runtime, path, options.signal)
+    if (!source.audio) throw new Error('声音媒体没有音频')
+    if (seconds(sound.inFrame + sound.frames, cut.fps) > source.duration + 1 / cut.fps) throw new Error('声音超过源媒体时长')
+    sounds.push({ sound, path })
   }
   const duration = seconds(check.durationFrames, cut.fps)
   const srt = srtOf(cut)
   const captions = join(options.dir, 'captions.srt')
   if (options.captions !== 'none' && srt) await writeFile(captions, srt, 'utf8')
-  const args = ['-hide_banner', '-loglevel', 'error', '-y', ...(encoder.upload?.device ?? [])]
-  for (const input of inputs) {
-    if (input.source.kind === 'image')
-      args.push('-loop', '1', '-framerate', String(cut.fps), '-t', number(seconds(input.clip!.frames, cut.fps)))
-    args.push('-i', input.path)
-  }
-  if (options.captions === 'embedded' && srt) args.push('-i', captions)
-  const graph = filterGraph(inputs, cut, options.captions === 'burn' && srt ? 'burn' : 'none', duration, encoder)
-  args.push('-filter_complex', graph.graph, '-map', `[${graph.video}]`)
-  if (graph.audio) args.push('-map', `[${graph.audio}]`)
-  else args.push('-an')
-  if (options.captions === 'embedded' && srt)
-    args.push('-map', `${inputs.length}:0`, '-c:s', options.format === 'mp4' ? 'mov_text' : 'webvtt')
-  const audioEncoder = graph.audio ? audioEncoderFor(options.format, options.runtime.encoders) : undefined
-  if (graph.audio && !audioEncoder) throw new Error('本机没有可用的音频编码器')
-  args.push(
-    '-c:v',
-    encoder.name,
-    ...encoder.args,
-    ...(graph.audio ? ['-c:a', audioEncoder!] : []),
-    ...(options.format === 'mp4' ? ['-movflags', '+faststart'] : []),
-    '-t',
-    number(duration),
-    join(options.dir, `film.${options.format}`),
-  )
-  await run(options.runtime, options.runtime.ffmpeg, [...args.slice(0, 3), '-progress', 'pipe:1', ...args.slice(3)], {
-    cwd: options.dir,
-    signal: options.signal,
-    onLine(stream, line) {
-      if (stream !== 'stdout') return
-      const match = /^out_time_us=(\d+)$/.exec(line)
-      if (match) options.progress?.(Math.min(0.99, Number(match[1]) / 1_000_000 / duration))
-      if (line === 'progress=end') options.progress?.(1)
-    },
-  }).catch((error: unknown) => {
+  const layers = layersOf(clips, sounds, cut)
+  const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
+  if (layers.length && !audioEncoder) throw new Error('本机没有可用的音频编码器')
+  const ffmpeg = (args: string[], frame?: (done: number) => void) =>
+    run(options.runtime, options.runtime.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
+      cwd: options.dir,
+      signal: options.signal,
+      onLine(stream, line) {
+        const done = stream === 'stdout' && /^frame=\s*(\d+)$/.exec(line)
+        if (done) frame?.(Number(done[1]))
+      },
+    })
+  const parts = partsOf(clips)
+  try {
+    for (const [n, part] of parts.entries()) {
+      const { read, graph } = pictureOf(clips, part, cut, options.captions === 'burn' && srt !== '', encoder)
+      const files = read.flatMap(({ clip, path }) =>
+        clip.source!.kind === 'image' ? ['-framerate', String(cut.fps), '-i', path] : ['-threads', '1', '-i', path],
+      )
+      await ffmpeg(
+        [
+          ...['-progress', 'pipe:1', ...(encoder.upload?.device ?? []), ...files],
+          ...['-filter_complex', graph, '-map', '[picture]', '-c:v', encoder.name, ...encoder.args, `part-${n}.mp4`],
+        ],
+        (done) => options.progress?.(Math.min(1, (part.start + done) / check.durationFrames)),
+      )
+    }
+  } catch (error) {
     // A card may have stopped working since it was tried, as when a model fills its memory: the next export tries again.
     if (!options.signal?.aborted) chosen.get(options.runtime.encoders)?.delete(kindOf(options.format, cut))
     throw error
-  })
+  }
+  await writeFile(
+    join(options.dir, 'parts.txt'),
+    parts.map(({ frames }, n) => `file part-${n}.mp4\nduration ${number(seconds(frames, cut.fps))}\n`).join(''),
+  )
+  const files = (group: Layer[]) => group.flatMap(({ path }) => ['-i', path])
+  for (let n = 0; layers.length > OPEN_SOUNDS; n++) {
+    const group = layers.splice(0, OPEN_SOUNDS)
+    // Not the first one's: a mix made before starts where its own earliest does.
+    const start = Math.min(...group.map((layer) => layer.start))
+    const path = `sound-${n}.wav`
+    // In floats, which keep what is louder than a file can hold until the last of the mix.
+    await ffmpeg([...files(group), '-filter_complex', mixOf(group, cut, 0, start), '-map', '[mix]', '-c:a', 'pcm_f32le', path])
+    layers.push({ path, filters: [], start })
+  }
+  const embedded = options.captions === 'embedded' && srt !== ''
+  await ffmpeg([
+    ...['-f', 'concat', '-i', 'parts.txt', ...files(layers)],
+    ...(embedded ? ['-i', captions] : []),
+    ...['-map', '0:v', '-c:v', 'copy'],
+    ...(layers.length ? ['-filter_complex', mixOf(layers, cut, 1), '-map', '[mix]', '-c:a', audioEncoder!] : ['-an']),
+    ...(embedded ? ['-map', `${1 + layers.length}:0`, '-c:s', options.format === 'mp4' ? 'mov_text' : 'webvtt'] : []),
+    ...(options.format === 'mp4' ? ['-movflags', '+faststart'] : []),
+    ...['-t', number(duration), `film.${options.format}`],
+  ])
+  // Together they are as large as the film, which is copied into the project next.
+  await Promise.all(parts.map((_, n) => rm(join(options.dir, `part-${n}.mp4`))))
   const output = join(options.dir, `film.${options.format}`)
   const inspection = await inspect(options.runtime, output, options.dir, options.signal)
   if (inspection.width !== cut.width || inspection.height !== cut.height) throw new Error('导出分辨率与剪辑设置不一致')
