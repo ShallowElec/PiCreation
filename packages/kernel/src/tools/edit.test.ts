@@ -15,9 +15,12 @@ import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import { emptyEpisode } from '../shared/film'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
 import { CARD_CHROME, cardRect, CONTROL_ROW, pictureFootprint } from '../shared/layout'
+import { FILM } from '../shared/nodeTypes'
+import { STORY } from '../shared/story'
 import { NOTE, readText, TEXT, textBox, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
@@ -725,6 +728,78 @@ describe('edit tools', () => {
     expect({ name, shotId }).toEqual(made)
   })
 
+  /**
+   * The agent's tools on 第 1 集, whose storyboard has shot `s1`, with no number, and shot `s3`, numbered 3, and what
+   * canvas_view shows of it: selected, so that it is p1, picture `a`, for shot `shotId`, with LoRA `ink` and with picture `b`
+   * as its reference. With `later`, 第 2 集 is the one open.
+   */
+  async function storyboarded(shotId = 's3', later = false) {
+    const blank = { action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+    const story = {
+      title: '',
+      script: '',
+      shots: [
+        { ...blank, id: 's1', number: '' },
+        { ...blank, id: 's3', number: '3' },
+      ],
+    }
+    const episodes = [{ ...emptyEpisode('e1', '第 1 集'), story }, emptyEpisode('e2', '第 2 集')]
+    const record = later
+      ? { id: FILM, type: FILM, params: { activeEpisode: 'e2', episodes, entities: [], materials: [] } }
+      : { id: STORY, type: STORY, params: story }
+    const recipe = { ...defaultRecipe({ ...settings, height: 576 }, catalog, '灯塔'), loras: [{ id: 'ink', strength: 1 }], seed: 7 }
+    const card = { results: [], current: 0, size: 256, steps: [], outputs: {} }
+    const { call, views } = await setup('accept', false, {
+      nodes: {
+        [record.id]: { ...record, position: { x: 0, y: 0 } },
+        a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: { ...card, name: '镜头 3', shotId, recipe } },
+        b: { id: 'b', type: IMAGE, position: { x: 600, y: 0 }, params: { ...card, name: '参考', recipe: null } },
+      },
+      edges: { e: { id: 'e', from: { node: 'b', port: OUT }, to: { node: 'a', port: 'reference' } } },
+    })
+    views.report('tab', { ...view(0, 0), selection: ['a'] })
+    return { call, seen: (await call('canvas_view', {})).text }
+  }
+
+  it.each([
+    [
+      'with its recipe and inputs, when given no others',
+      {},
+      { name: '镜头 3', recipe: { prompt: '夜里的灯塔', model: 'm1', height: 576, loras: [{ id: 'ink', strength: 1 }], seed: null } },
+      [['b', 'reference']],
+    ],
+    [
+      'with the name, model, seed and inputs given',
+      { name: '夜航', model: 'plain', seed: 5, inputs: [] },
+      { name: '夜航', recipe: { prompt: '夜里的灯塔', model: 'plain', height: 576, loras: [], seed: 5 } },
+      [],
+    ],
+  ])('variantOf adds another version of a shot’s picture, for that shot, %s', async (_, given, made, inputs) => {
+    const { call } = await storyboarded()
+    await call('create_pictures', { pictures: [{ prompt: '夜里的灯塔', variantOf: 'p1', ...given }] })
+    const variant = pictureIds().at(-1)!
+    expect(picture(variant)).toMatchObject({ shotId: 's3', from: 'a', ...made })
+    const lines = Object.values(doc().edges).filter((e) => e.to.node === variant)
+    expect(lines.map((e) => [e.from.node, e.to.port])).toEqual(inputs)
+  })
+
+  it.each<[string, Parameters<typeof storyboarded>, string]>([
+    ['by its number', ['s3'], 'shot 3'],
+    ['by its place where it has no number', ['s1'], 'shot 1'],
+    ['with its episode where there are several', ['s3', true], 'shot 3 of 「第 1 集」'],
+  ])('names the shot a picture is for %s, where an agent reads it and in the answer to variantOf', async (_, project, shot) => {
+    const { call, seen } = await storyboarded(...project)
+    const made = await call('create_pictures', { pictures: [{ prompt: '夜里的灯塔', variantOf: 'p1' }] })
+    const read = await call('inspect_item', { item: 'p3' })
+    expect(seen).toContain(`p1 「镜头 3」 · ${shot} · m1`)
+    expect(made.text).toContain(`p3 "镜头 3" for ${shot} (m1`)
+    expect(read.text).toContain(`p3 「镜头 3」 · ${shot} · at`)
+  })
+
+  it('names no shot for a picture whose shot was deleted', async () => {
+    expect((await storyboarded('gone')).seen).toContain('p1 「镜头 3」 · m1')
+  })
+
   it('rewires a line to a new role and takes a line away', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
@@ -788,7 +863,7 @@ describe('edit tools', () => {
     expect(doc().nodes).toEqual({})
   })
 
-  it('refuses to connect to a picture someone changed since, and to change it after', async () => {
+  it('refuses to connect to a picture someone changed since, to change it after and to make another version of it', async () => {
     const { call, user } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
     const ids = pictureIds()
@@ -796,8 +871,9 @@ describe('edit tools', () => {
     const results = [
       await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'reference' }] }),
       await call('edit_recipes', { items: ['p2'], prompt: { set: '暴风雨' } }),
+      await call('create_pictures', { pictures: [{ prompt: '暴风雨', variantOf: 'p2' }] }),
     ]
-    expect(results.map((r) => r.text.includes('Look at it again'))).toEqual([true, true])
+    expect(results.map((r) => r.text.includes('Look at it again'))).toEqual([true, true, true])
     expect([doc().edges, picture(ids[1]!)?.recipe?.prompt]).toEqual([{}, '人改的海浪'])
   })
 
