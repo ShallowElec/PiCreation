@@ -9,6 +9,9 @@ import type { Shell } from '../shared/shell'
 import { ownAppImage, security } from './remote'
 
 vi.mock('electron', () => ({ dialog: { showMessageBox: vi.fn() } }))
+/** The person's own home folder, as the system has it. */
+const person = vi.hoisted(() => ({ home: '/nowhere' }))
+vi.mock(import('node:os'), async (original) => ({ ...(await original()), homedir: () => person.home }))
 
 const ask = vi.mocked(dialog.showMessageBox)
 const OFF: RemoteState = { enabled: false, host: '0.0.0.0', port: 47600, tls: null, urls: [], networks: {} }
@@ -60,6 +63,7 @@ function calls(served: RemoteState, appImage?: string, lan = LAN_OFF, home = '/n
 // In braces, as Vitest calls a function that a hook returns once the test is over, and this one would be the mock.
 beforeEach(() => {
   ask.mockReset()
+  person.home = '/nowhere'
 })
 
 const widening: [string, RemoteState, (s: Shell['security']) => Promise<unknown>, string][] = [
@@ -141,6 +145,15 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
   ['a token name too long to read', (s) => s.createToken({ name: 'a'.repeat(65), kind: 'agent', scopes: ['view'], ttlDays: 1 })],
   ['a token lasting longer than ms can count', (s) => s.createToken({ name: 'a', kind: 'agent', scopes: ['view'], ttlDays: 1e15 })],
   ['an agent it does not install into', (s) => s.installAgent({ client: 'vim' as 'codex', scopes: ['view'] })],
+  [
+    'an allowance whose currency is words of the page’s own',
+    (s) =>
+      s.installAgent({
+        client: 'codex',
+        scopes: ['view', 'run'],
+        limits: { allowance: { amount: 5, currency: 'CNY。\n\n不会产生费用' } },
+      }),
+  ],
 ])('refuses %s before asking', async (_, act) => {
   const { access, made } = calls(OFF)
   await expect(act(access)).rejects.toThrow()
@@ -149,7 +162,7 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
 })
 
 it.each([
-  ['its allowance', { allowance: { amount: 5, currency: 'USD' } }, '花费上限为 5 USD'],
+  ['its allowance, which counts in each project', { allowance: { amount: 5, currency: 'USD' } }, '每个项目花费上限为 5 USD'],
   ['that it asks before every spend when it has none', undefined, '每次花钱都会先问你'],
 ])('asking for an agent token that may run says %s', async (_, limits, words) => {
   ask.mockResolvedValue(CANCEL)
@@ -181,9 +194,22 @@ it('asking to install into an agent names the files it writes and all the agent 
   expect(said.filter((words) => !shown().includes(words))).toEqual([])
 })
 
+it('names the files of an install in full when they are not in the person’s own home, as with PICREATION_HOME', async () => {
+  ask.mockResolvedValue(CANCEL)
+  person.home = '/home/a'
+  await calls(OFF).access.installAgent({ client: 'codex', scopes: ['view'] })
+  expect(['新建 /nowhere/.codex/config.toml', '到 /nowhere/.codex/skills'].filter((words) => !shown().includes(words))).toEqual([])
+})
+
+/** A home folder of the test's own, which is the person's from then on. */
+async function homeFolder(): Promise<string> {
+  person.home = await realpath(await mkdtemp(join(tmpdir(), 'picreation-remote-')))
+  return person.home
+}
+
 it('asking to install into an agent says that it found no configuration of its, and only then', async () => {
   ask.mockResolvedValue(CANCEL)
-  const home = await realpath(await mkdtemp(join(tmpdir(), 'picreation-remote-')))
+  const home = await homeFolder()
   const { access } = calls(OFF, undefined, LAN_OFF, home)
   try {
     await access.installAgent({ client: 'codex', scopes: ['view'] })
@@ -202,7 +228,7 @@ it('asking to install into an agent says that it found no configuration of its, 
  * agrees; `told` is what that holds as the kernel is told that the connection is in it.
  */
 async function installed(config: string) {
-  const home = await realpath(await mkdtemp(join(tmpdir(), 'picreation-remote-')))
+  const home = await homeFolder()
   const file = join(home, '.claude.json')
   ask.mockImplementation(() => writeFile(file, config).then(() => ALLOW))
   let told = ''

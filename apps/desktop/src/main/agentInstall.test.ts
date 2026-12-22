@@ -187,6 +187,8 @@ it.each<[string, AgentClient, () => Promise<unknown>, string, string]>([
     '.claude.json',
   ],
   ['a folder linked to nowhere', 'codex', () => symlink(join(root, 'gone'), join(home, '.codex')), 'link', '.codex'],
+  ['a file where its folder goes', 'codex', () => put(join(home, '.codex'), ''), 'denied', '.codex/config.toml'],
+  ['a folder where its configuration goes', 'codex', () => put(join(home, '.codex/config.toml/a'), ''), 'denied', '.codex/config.toml'],
   [
     'a configuration made read-only',
     'claude-code',
@@ -201,6 +203,14 @@ it.each<[string, AgentClient, () => Promise<unknown>, string, string]>([
   expect(await install(client, { confirm })).toEqual({ state: 'conflict', kind, path: join(home, path) })
   expect(confirm).not.toHaveBeenCalled()
   expect(await tree(home)).toEqual(before)
+})
+
+it('stops at a file where the skills go, naming it, with nothing changed and no token made', async () => {
+  await put(join(home, '.claude', 'skills'), '')
+  const connect = vi.fn()
+  expect(await install('claude-code', { connect })).toEqual({ state: 'conflict', kind: 'denied', path: join(home, '.claude', 'skills') })
+  expect(connect).not.toHaveBeenCalled()
+  expect(await tree(home)).toEqual({ '.claude': null, '.claude/skills': '' })
 })
 
 it('changes nothing and makes no token when the person says no', async () => {

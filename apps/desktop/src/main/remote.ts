@@ -5,6 +5,7 @@
  * remote access or share links on the network off, which only takes access away, asks nothing. Each request is checked
  * as the kernel checks it before anything is asked, so the user never allows one the kernel then refuses.
  */
+import { homedir } from 'node:os'
 import { sep } from 'node:path'
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
 import { ADMIN_CALLS, remoteSettingsSchema, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
@@ -26,6 +27,9 @@ const NAME_MAX = 64
 
 /** Control, format and line-separator characters, which could break the dialog's lines or reorder its text. */
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+
+/** A currency's code. The kernel takes any text for one, and the dialog says it as the app's own words. */
+const CURRENCY = /^[A-Z]{3}$/
 
 const SCOPE_WORDS: Record<Scope, string> = {
   view: '查看画布',
@@ -83,6 +87,8 @@ export function agentTokenRequest(
   if (request.name.length > NAME_MAX || UNPRINTABLE.test(request.name)) {
     throw new Error(`访问令牌的名称最多 ${NAME_MAX} 个字符，且不能含换行或控制字符`)
   }
+  const allowance = request.limits?.allowance
+  if (allowance && !CURRENCY.test(allowance.currency)) throw new Error('额度的币种需为三个大写字母，例如 CNY')
   return request
 }
 
@@ -91,7 +97,7 @@ function grants(request: TokenRequest, holder: string): string[] {
   const allowance = request.limits?.allowance
   const days = request.ttlMs === null ? null : request.ttlMs / DAY_MS
   // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
-  const spending = allowance ? `花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
+  const spending = allowance ? `每个项目花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
   return [
     `${holder}可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`,
     // Every grant is in the dialog, or page code could add this one to a request that reads the same without it.
@@ -137,7 +143,8 @@ export function security(
   appImage?: string,
 ): Shell['security'] {
   const confirm = (message: string, detail: string, action: string) => confirmIn(window(), message, detail, action)
-  const shown = (path: string) => (path.startsWith(computer.home + sep) ? `~${path.slice(computer.home.length)}` : path)
+  // The person's own home alone: with PICREATION_HOME, `computer.home` is another folder, where no agent of theirs looks.
+  const shown = (path: string) => (path.startsWith(homedir() + sep) ? `~${path.slice(homedir().length)}` : path)
 
   const setRemote = async (change: Partial<RemoteSettings>) => {
     const now = await admin('remote.get')

@@ -37,8 +37,8 @@ const LOCK_PAUSE_MS = 20
  */
 const SAVING_MS = 50
 
-/** What the system answers when it does not let the app read, write or replace a file. */
-const DENIED: ReadonlySet<string | undefined> = new Set(['EACCES', 'EPERM', 'EROFS'])
+/** What the system answers when it does not let the app use a path, or a file is where a folder should be, or the reverse. */
+const DENIED: ReadonlySet<string | undefined> = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOTDIR', 'EEXIST', 'EISDIR'])
 
 /** One thing an install did: `undo` takes it back when a later one fails, `done` tidies up once all are in place. */
 interface Step {
@@ -350,8 +350,8 @@ export async function installAgent(installation: AgentInstallation): Promise<Age
   const edit = client === 'codex' ? codexConfig : claudeConfig
   return allOrNothing(async (steps) => {
     const places = placesOf(client, home, env)
-    const config = await real(places.config)
-    const skills = await real(places.skills)
+    const config = await permitted(places.config, () => real(places.config))
+    const skills = await permitted(places.skills, () => real(places.skills))
     // What stops the install is better said now than after the person agreed to it.
     edit(config, (await permitted(config, () => read(config))).toString(), { url: '', token: '' })
     const plan = { config, found: existsSync(config), skills, count: AGENT_SKILLS.length }
