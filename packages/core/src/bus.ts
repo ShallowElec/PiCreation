@@ -3,7 +3,6 @@ import {
   compact,
   deepFreeze,
   emptyDocument,
-  withRecord,
   type AnyRecord,
   type Change,
   type NodeRecord,
