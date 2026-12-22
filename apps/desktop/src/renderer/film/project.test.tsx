@@ -88,7 +88,7 @@ function open({ scopes = ['view', 'edit'], dir = '/projects/tide' } = {}) {
   /** Edits the film and sends the edit; the function it resolves with waits for the answer: whether the project has it. */
   const edit = async (change: (film: Film) => Film) => {
     let saved!: Promise<boolean>
-    await act(async () => void (saved = editor.change(change as Parameters<FilmEditor['change']>[0])))
+    await act(async () => void (saved = editor.change((open) => ({ ...open, ...change(open) }))))
     return () => act(async () => saved)
   }
   return { store, write, others, stored, hold, saves, edit, read: () => editor }
