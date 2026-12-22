@@ -1,6 +1,7 @@
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, it, vi } from 'vitest'
 import {
+  asksToMove,
   busyDialog,
   colabDialog,
   exportDialog,
@@ -195,6 +196,15 @@ it.each<[QuitAnswer, boolean, string[], string[]]>([
 ])('asks the same before the window goes to a server, and on 「%s」 goes %s, giving back %j', async (gpu, quits, freed, confirms) => {
   const asked = ['Google Colab 的 GPU 仍在占用']
   expect(await quit([], 'cancel', undefined, { gpu, may: mayMove })).toMatchObject({ quits, asked, freed, confirms })
+})
+
+it.each<[string, MachineInfo[] | Error, { gpu?: QuitAnswer; unread?: string }, boolean]>([
+  ['here, to ask, while a GPU of Google Colab is left', [], { gpu: 'cancel' }, true],
+  ['here, to ask, while there is no telling of one', [], { unread: '无法读取任务记录' }, true],
+  ['there while none is left', [], {}, false],
+  ['there when the kernel does not say', new Error('fetch failed'), {}, false],
+])('an app left on a server starts %s', async (_, machines, left, here) => {
+  expect(await quit(machines, 'cancel', undefined, { ...left, may: asksToMove })).toMatchObject({ quits: here, asked: [], confirms: [] })
 })
 
 it('lets the window go to a server without asking while no task of Google Colab holds a GPU', async () => {

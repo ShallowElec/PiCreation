@@ -40,7 +40,7 @@ import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
-import { mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
+import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { installAgent, type AgentInstallPlan } from './agentInstall'
@@ -370,7 +370,7 @@ function shownServer(): ServerEntry {
 
 /** Moves the window to server `id`, or to 本机 with null, and opens there at the next start, unless the person stays. */
 async function choose(id: string | null): Promise<void> {
-  if (id !== null && !(await askMove())) return
+  if (id !== null && !(await mayMove(beforeMove))) return
   await servers.choose(id)
   const entry = id === null ? null : servers.list.get(id)!
   const { shown } = theWindow
@@ -706,13 +706,12 @@ const colabAsks = {
   release: async (id: string) => void (await rpc('colabRelease', id)),
 }
 
-/** Asks, before the window goes to a server, about a GPU of Google Colab, as the pages there show none held from here. */
-const askMove = () =>
-  mayMove({
-    ...colabAsks,
-    failed: (message) => dialog.showErrorBox('没有切换到服务器', message),
-    log: (message) => console.error(`[window] ${message}`),
-  })
+/** The same before the window goes to a server, as the pages there show no GPU held from here. */
+const beforeMove = {
+  ...colabAsks,
+  failed: (message: string) => dialog.showErrorBox('没有切换到服务器', message),
+  log: (message: string) => console.error(`[window] ${message}`),
+}
 
 /**
  * Asks, before the kernel stops, about a film being exported, then about each remote machine and Colab GPU that would go
@@ -810,7 +809,13 @@ if (proxying) {
       })
       await servers.list.load()
       started = true
-      await openWindow(servers.list.current ?? null)
+      const { current } = servers.list
+      if (current && (await asksToMove(beforeMove))) {
+        // As before any move there: asked over 本机, where 取消 stays and the page shows the GPU.
+        await servers.choose(null)
+        await openWindow(null)
+        await choose(current.id)
+      } else await openWindow(current ?? null)
     })
     .catch((error: unknown) => {
       // Without a kernel there is nothing to show, and a window whose page did not load stays black: say why instead

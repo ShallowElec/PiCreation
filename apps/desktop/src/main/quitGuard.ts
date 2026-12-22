@@ -5,7 +5,7 @@
  * its worker, which turns it off by itself. Shutting down a machine opened to several people asks again first, naming
  * who is online there and how many jobs run and wait, as they lose their work with it. A GPU of Google Colab that a task
  * holds, or that was not seen to be given back, is asked about too, and so is a kernel that cannot tell of any, also
- * before the window goes to a server, whose pages show none of it.
+ * before the window goes to a server, whose pages show none of it, or the app starts on one.
  */
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
@@ -171,6 +171,12 @@ export async function mayMove(d: ColabDeps): Promise<boolean> {
   const left = await colabLeft(d)
   const answer = await askColab(d, left, '继续')
   return answer === 'shutdown' ? giveBack(d, left, '继续') : answer === 'quit'
+}
+
+/** Whether there is a GPU of Google Colab for `mayMove` to ask about, or may be. */
+export async function asksToMove(d: ColabDeps): Promise<boolean> {
+  const { held, pending, unread } = await colabLeft(d)
+  return held.length + pending.length > 0 || unread !== undefined
 }
 
 /** Takes `nothing` for `what` a kernel does not say, as before there were questions: one would only hold the app open. */
