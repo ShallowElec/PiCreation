@@ -1,7 +1,6 @@
 /** FFmpeg's optional Whisper filter runs on the chosen audio trim. Only the editor can accept the resulting captions. */
 import { constants } from 'node:fs'
 import { copyFile, lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SoundClip } from '../shared/timeline'
 import { KernelError } from '../shared/rpc'
@@ -13,11 +12,13 @@ interface Transcription {
   fps: number
   language: 'auto' | 'zh' | 'en'
   models: string
+  /** Where it makes a folder of its own, for as long as it runs. */
+  temp: string
   signal: AbortSignal
   runtime(): Promise<FilmRuntime>
 }
 
-export async function transcribe({ source, sound, fps, language, models, signal, runtime }: Transcription): Promise<string> {
+export async function transcribe({ source, sound, fps, language, models, temp, signal, runtime }: Transcription): Promise<string> {
   const model = join(models, 'whisper', 'ggml-base.bin')
   const file = await lstat(model).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null
@@ -41,7 +42,7 @@ export async function transcribe({ source, sound, fps, language, models, signal,
     )
   )
     throw new KernelError('unavailable', '当前 FFmpeg 不支持 Whisper 转写')
-  const dir = await mkdtemp(join(tmpdir(), 'picreation-speech-'))
+  const dir = await mkdtemp(join(temp, 'speech-'))
   try {
     // Fixed relative names keep the user's paths out of filter syntax and keep subtitle text out of process logs.
     await copyFile(model, join(dir, 'model.bin'), constants.COPYFILE_FICLONE)

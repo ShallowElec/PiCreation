@@ -8,7 +8,7 @@
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { DownloadRequest, LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
@@ -451,6 +451,7 @@ function peopleOf(people: string | undefined): (account: string) => Vault | null
  */
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { dataDir, version, base = '/' } = options
+  const temp = join(dataDir, 'temp')
   const clientOf = options.worker ? undefined : options.clientOf
   // A worker opens no project, so it never makes this folder.
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
@@ -1293,6 +1294,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     version,
     base,
     dataDir,
+    temp,
     emit,
     prefs,
     persons,
@@ -1681,6 +1683,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   await mkdir(dataDir, { recursive: true })
+  // What a kernel that was killed left there. An FFmpeg it left running may still hold a file, on Windows from being
+  // deleted, which is no reason not to start.
+  await rm(temp, { recursive: true, force: true }).catch((error: unknown) =>
+    logs.add('kernel', 'warn', `could not empty ${temp}: ${String(error)}`),
+  )
+  await mkdir(temp, { recursive: true, mode: 0o700 })
   await principals.load()
   await prefs.load()
   await shares.load()

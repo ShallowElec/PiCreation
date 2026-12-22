@@ -1,7 +1,6 @@
 /** Encode a saved cut. Pictures, audio and inspection frames never pass through the RPC as bytes or file paths. */
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { requireScope } from '../auth'
@@ -92,7 +91,10 @@ function tempo(speed: number) {
   return filters
 }
 
-export function filmRoutes({ current, components, emit, library }: KernelParts, processes: ProcessSupervisor): Handlers<typeof filmCalls> {
+export function filmRoutes(
+  { current, components, emit, library, temp }: KernelParts,
+  processes: ProcessSupervisor,
+): Handlers<typeof filmCalls> {
   let running: { job: string; client: string | undefined; controller: AbortController } | undefined
   let extracting: AbortController | undefined
   const runtime = async (): Promise<FilmRuntime> => {
@@ -143,7 +145,7 @@ export function filmRoutes({ current, components, emit, library }: KernelParts, 
         if (!source) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
         if (!source.audio) throw new KernelError('invalid', '视频没有原声')
         const duration = seconds(clip.frames, cut.fps)
-        dir = await mkdtemp(join(tmpdir(), 'picreation-film-audio-'))
+        dir = await mkdtemp(join(temp, 'sound-'))
         const output = join(dir, 'source.wav')
         const ended = await tools.process.run({
           name: 'FFmpeg',
@@ -218,6 +220,7 @@ export function filmRoutes({ current, components, emit, library }: KernelParts, 
           fps: request.cut.fps,
           language: request.language,
           models: library.dir,
+          temp,
           signal: controller.signal,
           runtime,
         })
@@ -249,7 +252,7 @@ export function filmRoutes({ current, components, emit, library }: KernelParts, 
       try {
         const tools = await runtime()
         guard()
-        dir = await mkdtemp(join(tmpdir(), 'picreation-film-'))
+        dir = await mkdtemp(join(temp, 'film-'))
         const { cut, format, captions } = output
         const rendered = await renderCut({
           cut,

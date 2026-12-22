@@ -47,6 +47,19 @@ it('tells the shell the proxy at start and each time it changes, but not when ot
   }
 })
 
+it('starts with nothing in its folder for large temporary files, whatever a kernel that was killed left there', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const temp = join(dir, 'data', 'temp')
+  await mkdir(join(temp, 'media-left'), { recursive: true })
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    expect(await readdir(temp)).toEqual([])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it.each([
   ['an agent’s token with how its MCP client reaches the kernel', 'agent', true],
   ['a person’s token alone', 'person', false],
