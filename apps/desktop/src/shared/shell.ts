@@ -51,12 +51,29 @@ export interface LocalPort {
 /** A token for an external agent, working for `ttlDays` days or, with null, for good. */
 export type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
 
-/** A coding agent whose own user configuration the desktop may update after a second native confirmation. */
-export type AgentClient = 'codex' | 'claude-code'
+/** The coding agents the desktop app installs PiCreation into, each by its own name. */
+export const AGENT_CLIENTS = { codex: 'Codex', 'claude-code': 'Claude Code' } as const
 
-/** The result of a requested coding-agent setup; conflicts are left untouched for manual resolution. */
+export type AgentClient = keyof typeof AGENT_CLIENTS
+
+/**
+ * What the token an install makes for `client` may do. The token takes the agent's name and works until it is revoked;
+ * the page never sees it.
+ */
+export type AgentInstallRequest = { client: AgentClient } & Pick<AgentTokenRequest, 'scopes' | 'limits'>
+
+/**
+ * Why an install stopped at a file or folder: `taken`, another server has PiCreation's name there; `unreadable`, it is
+ * not what the agent reads; `link`, it leads nowhere; `busy`, it kept changing; `denied`, the app may not write it.
+ */
+export type AgentConflict = 'taken' | 'unreadable' | 'link' | 'busy' | 'denied'
+
+/**
+ * How an install ended: in place, `kept` naming the skills the person changed, which stay as they are; or with nothing
+ * changed, `path` being what stopped it, from the home folder's `~` on when it is in there.
+ */
 export type AgentInstallResult =
-  { state: 'installed' } | { state: 'cancelled' } | { state: 'conflict'; kind: 'mcp' | 'skill' | 'config'; name?: string }
+  { state: 'installed'; kept: string[] } | { state: 'cancelled' } | { state: 'conflict'; kind: AgentConflict; path: string }
 
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
 export const SHELL_VERSION = 4
@@ -273,8 +290,11 @@ export interface Shell {
      * the user cancels.
      */
     createToken(request: AgentTokenRequest): Promise<{ token: string; mcp?: McpLaunch } | null>
-    /** Installs this newly made token's fixed loopback MCP config and PiCreation skills; never starts the agent. */
-    installAgent?(request: { client: AgentClient; token: string }): Promise<AgentInstallResult>
+    /**
+     * Installs PiCreation into a coding agent on this computer: its skills, and its MCP connection with a token made for
+     * it, in place of the one installed there before. Never starts the agent.
+     */
+    installAgent(request: AgentInstallRequest): Promise<AgentInstallResult>
   }
   servers: Servers
 }

@@ -3,7 +3,7 @@ import { ROLES } from '@picreation/kernel/shared/auth'
 import type { AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { LocalPort, ServerShell } from '../../../shared/shell'
+import type { AgentInstallResult, LocalPort, ServerShell } from '../../../shared/shell'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
@@ -131,21 +131,29 @@ it('the place’s 返回 on a token just made keeps the token on screen and says
   expect(shown.text()).toContain('pc-shown-once')
 })
 
-it('offers one-click installation only for the supported local client, while keeping manual setup visible', async () => {
-  createToken.mockResolvedValue({
-    token: 'pc-shown-once',
-    mcp: { url: 'http://127.0.0.1:47620/mcp', command: 'picreation-kernel', args: [], dataDir: '/projects' },
-  })
-  installAgent.mockResolvedValue({ state: 'installed' })
+it('installs into a coding agent with what the form grants, asks for no name, and lists the token it made', async () => {
+  installAgent.mockResolvedValue({ state: 'installed', kept: [] })
   const shown = await section()
-  await shown.type('令牌名称', 'Claude Code')
-  await shown.click('创建访问令牌')
-  expect(shown.text()).toContain('Claude Code 命令')
-  expect(shown.text()).toContain('一键安装')
-  expect(shown.text()).toContain('~/.claude.json 和 ~/.claude/skills')
-  await shown.click('安装')
-  expect(installAgent).toHaveBeenCalledWith({ client: 'claude-code', token: 'pc-shown-once' })
-  expect(shown.text()).toContain('已安装')
+  await shown.click('仅查看')
+  const list = vi.mocked(api.devices).mockClear()
+  await shown.click('安装到 Codex')
+  expect(installAgent).toHaveBeenCalledWith({ client: 'codex', scopes: ['view'] })
+  expect(shown.text()).toContain('已安装，重启 Codex 后生效')
+  expect(list).toHaveBeenCalledOnce()
+})
+
+it.each<[string, AgentInstallResult, string]>([
+  ['which skills it kept', { state: 'installed', kept: ['picreation', 'mine'] }, '已保留你改过的 Skill：picreation、mine'],
+  [
+    'what stopped it and what helps',
+    { state: 'conflict', kind: 'taken', path: '~/.claude.json' },
+    '~/.claude.json 里已有名为 picreation 的连接，未改动。删除它后重试',
+  ],
+])('says after an install %s', async (_, result, words) => {
+  installAgent.mockResolvedValue(result)
+  const shown = await section()
+  await shown.click('安装到 Claude Code')
+  expect(shown.text()).toContain(words)
 })
 
 it.each<[string, LocalPort | null, boolean]>([
@@ -156,7 +164,7 @@ it.each<[string, LocalPort | null, boolean]>([
 ])('says of an HTTP config’s port, %s', (_, local, warned) => {
   const html = renderToStaticMarkup(<ConfigPort local={local} />)
   expect(html.includes('端口 47620 被占用')).toBe(warned)
-  expect(html.includes('临时端口 47621，应用恢复 47620 后需改回')).toBe(warned)
+  expect(html.includes('临时端口 47621，应用恢复 47620 后需重新安装或改回')).toBe(warned)
 })
 
 /** 外部 Agent of a member's page on a server, whose gateway keeps `tokens`. */

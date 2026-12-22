@@ -1,118 +1,278 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
-import { installAgent } from './agentInstall'
+import { dirname, join, relative } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { AgentClient } from '../shared/shell'
+import { installAgent, type AgentInstallation } from './agentInstall'
 
-const roots: string[] = []
-const TOKEN = 'pc_token_for_agent_setup'
-const ENDPOINT = 'http://127.0.0.1:47620/mcp'
-const skills = ['picreation', 'picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity']
-
-async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'picreation-agent-install-'))
-  roots.push(root)
-  const source = join(root, 'source')
-  for (const name of skills) {
-    await mkdir(join(source, name), { recursive: true })
-    await writeFile(join(source, name, 'SKILL.md'), `# ${name}\n`)
+// Lets a test have something happen just as a file is written: the agent saving its configuration, or the disk refusing.
+const disk = vi.hoisted(() => ({ writing: undefined as ((path: string) => Promise<void> | void) | undefined }))
+vi.mock(import('node:fs/promises'), async (original) => {
+  const actual = await original()
+  const write = async (...args: Parameters<typeof actual.writeFile>) => {
+    await disk.writing?.(String(args[0]))
+    return actual.writeFile(...args)
   }
-  return { root, home: join(root, 'home'), source }
+  return { ...actual, writeFile: write }
+})
+
+const URL = 'http://127.0.0.1:47620/mcp'
+const TOKEN = 'pc_made_for_this_install'
+const CODEX = `[mcp_servers.picreation]\nurl = "${URL}"\nhttp_headers = { "Authorization" = "Bearer ${TOKEN}" }\n`
+
+let root = ''
+let home = ''
+let shipped = ''
+/** What was done with the token made for an install: taken back, or its forerunners. */
+let token = { undo: vi.fn(() => Promise.resolve()), done: vi.fn(() => Promise.resolve()) }
+
+/** Writes `text` at `path`, making its folders. */
+async function put(path: string, text: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, text)
 }
 
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'picreation-agent-')))
+  home = join(root, 'home')
+  shipped = join(root, 'shipped')
+  token = { undo: vi.fn(() => Promise.resolve()), done: vi.fn(() => Promise.resolve()) }
+  await mkdir(home)
+  await put(join(shipped, 'picreation', 'references', 'tools.md'), 'tools\n')
+  for (const name of ['picreation', 'picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity'])
+    await put(join(shipped, name, 'SKILL.md'), `# ${name}\n`)
+})
+
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  disk.writing = undefined
+  await rm(root, { recursive: true, force: true })
 })
 
-const request = (home: string, skillSource: string, client: 'codex' | 'claude-code', confirm = vi.fn().mockResolvedValue(true)) => ({
-  client,
-  token: TOKEN,
-  endpoint: ENDPOINT,
-  home,
-  skillSource,
-  confirm,
-})
-
-it('installs Codex without reformatting its existing configuration', async () => {
-  const { home, source } = await fixture()
-  await mkdir(join(home, '.codex'), { recursive: true })
-  const config = join(home, '.codex', 'config.toml')
-  await writeFile(config, 'model = "gpt-5"\n\n[mcp_servers.other]\nurl = "https://mcp.example.com"\n')
-  const confirm = vi.fn().mockResolvedValue(true)
-
-  await expect(installAgent(request(home, source, 'codex', confirm))).resolves.toEqual({ state: 'installed' })
-  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ config, skillNames: skills }))
-  await expect(readFile(config, 'utf8')).resolves.toBe(
-    'model = "gpt-5"\n\n[mcp_servers.other]\nurl = "https://mcp.example.com"\n\n[mcp_servers.picreation]\nurl = "http://127.0.0.1:47620/mcp"\nhttp_headers = { "Authorization" = "Bearer pc_token_for_agent_setup" }\n',
-  )
-  await expect(readFile(join(home, '.codex', 'skills', 'picreation', 'SKILL.md'), 'utf8')).resolves.toBe('# picreation\n')
-})
-
-it('merges Claude Code MCP servers without rewriting the rest of its JSON', async () => {
-  const { home, source } = await fixture()
-  await mkdir(home, { recursive: true })
-  const config = join(home, '.claude.json')
-  await writeFile(
-    config,
-    '{\n  "theme": "dark",\n  "mcpServers": {\n    "other": { "type": "http", "url": "https://mcp.example.com" }\n  }\n}\n',
-  )
-
-  await expect(installAgent(request(home, source, 'claude-code'))).resolves.toEqual({ state: 'installed' })
-  const written = await readFile(config, 'utf8')
-  expect(written).toContain('"theme": "dark"')
-  expect(written).toContain('"other": { "type": "http", "url": "https://mcp.example.com" }')
-  expect(JSON.parse(written).mcpServers.picreation).toEqual({
-    type: 'http',
-    url: ENDPOINT,
-    headers: { Authorization: `Bearer ${TOKEN}` },
+/** Installs into `client` in the test's home folder; the person agrees unless `over` says otherwise. */
+const install = (client: AgentClient, over: Partial<AgentInstallation> = {}) =>
+  installAgent({
+    client,
+    home,
+    env: {},
+    skillSource: shipped,
+    confirm: () => Promise.resolve(true),
+    connect: () => Promise.resolve({ url: URL, token: TOKEN, ...token }),
+    ...over,
   })
-  await expect(readFile(join(home, '.claude', 'skills', 'picreation-continuity', 'SKILL.md'), 'utf8')).resolves.toBe(
-    '# picreation-continuity\n',
-  )
-})
 
-it('leaves a matching user configuration and skills untouched', async () => {
-  const { home, source } = await fixture()
-  await mkdir(join(home, '.codex', 'skills', 'picreation'), { recursive: true })
+/** All that is under `folder`, hidden or not: each file by its text, each link by where it leads, each folder by none. */
+async function tree(folder: string): Promise<Record<string, string | null>> {
+  const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+  const all = entries.map(async (entry) => {
+    const path = join(entry.parentPath, entry.name)
+    const held = entry.isSymbolicLink() ? `-> ${await readlink(path)}` : entry.isFile() ? await readFile(path, 'utf8') : null
+    return [relative(folder, path), held] as const
+  })
+  return Object.fromEntries(await Promise.all(all))
+}
+
+it('installs every skill whole and the connection into Codex, keeping what its configuration held', async () => {
   const config = join(home, '.codex', 'config.toml')
-  await writeFile(config, '[mcp_servers.picreation]\nurl = "https://keep.example.com"\n')
-  await writeFile(join(home, '.codex', 'skills', 'picreation', 'SKILL.md'), '# personal\n')
-  const confirm = vi.fn()
+  await put(config, '# mine\nmodel = "gpt-5"\n')
+  expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(config, 'utf8')).toBe(`# mine\nmodel = "gpt-5"\n\n${CODEX}`)
+  expect(await tree(join(home, '.codex', 'skills'))).toMatchObject(await tree(shipped))
+  expect((await lstat(config)).mode & 0o777).toBe(0o600)
+})
 
-  await expect(installAgent(request(home, source, 'codex', confirm))).resolves.toEqual({ state: 'conflict', kind: 'mcp' })
+const HEADERS = `"headers": {\n        "Authorization": "Bearer ${TOKEN}"\n      }`
+it.each([
+  [
+    'on several lines',
+    '{\n  "theme": "dark",\n  "mcpServers": {\n    "other": { "url": "https://a.example" }\n  }\n}\n',
+    `{\n  "theme": "dark",\n  "mcpServers": {\n    "other": { "url": "https://a.example" },\n    "picreation": {\n      "type": "http",\n      "url": "${URL}",\n      ${HEADERS}\n    }\n  }\n}\n`,
+  ],
+  [
+    'indented with tabs, with no servers yet',
+    '{\n\t"mcpServers": {},\n\t"list": ["}", "\\""]\n}',
+    `{\n\t"mcpServers": {\n\t\t"picreation": {\n\t\t\t"type": "http",\n\t\t\t"url": "${URL}",\n\t\t\t"headers": {\n\t\t\t\t"Authorization": "Bearer ${TOKEN}"\n\t\t\t}\n\t\t}\n\t},\n\t"list": ["}", "\\""]\n}`,
+  ],
+  [
+    'on one line',
+    '{ "theme": "dark" }',
+    `{ "theme": "dark", "mcpServers": {"picreation":{"type":"http","url":"${URL}","headers":{"Authorization":"Bearer ${TOKEN}"}}} }`,
+  ],
+  [
+    'that is blank',
+    '\n',
+    `{\n  "mcpServers": {\n    "picreation": {\n      "type": "http",\n      "url": "${URL}",\n      ${HEADERS}\n    }\n  }\n}\n`,
+  ],
+])('adds the connection to a Claude Code configuration %s in its own layout, every other byte as it was', async (_, before, after) => {
+  await put(join(home, '.claude.json'), before)
+  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(join(home, '.claude.json'), 'utf8')).toBe(after)
+})
+
+it('installing again renews the address and token where they are, and lets go of the token before', async () => {
+  const config = join(home, '.claude.json')
+  const mine = (url: string, bearer: string) =>
+    `{"mcpServers": {"picreation": {"timeout": 9, "url": "${url}", "headers": {"X-Mine": "1", "authorization": "Bearer ${bearer}"}}}, "a": 1}`
+  await put(config, mine('http://localhost:47621/mcp', 'pc_before'))
+  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(config, 'utf8')).toBe(mine(URL, TOKEN))
+  expect([token.done.mock.calls.length, token.undo.mock.calls.length]).toEqual([1, 0])
+})
+
+const claude = (config: string) => () => put(join(home, '.claude.json'), config)
+it.each<[string, AgentClient, () => Promise<unknown>, string, string]>([
+  [
+    'another server of its name',
+    'codex',
+    () => put(join(home, '.codex/config.toml'), '[mcp_servers.picreation]\n'),
+    'taken',
+    '.codex/config.toml',
+  ],
+  [
+    'a server of its name elsewhere',
+    'claude-code',
+    claude('{"mcpServers":{"picreation":{"url":"https://a.example/mcp"}}}'),
+    'taken',
+    '.claude.json',
+  ],
+  ['a program of its name', 'claude-code', claude('{"mcpServers":{"picreation":{"command":"picreation"}}}'), 'taken', '.claude.json'],
+  ['a configuration that does not parse', 'claude-code', claude('{"theme": "dark",}'), 'unreadable', '.claude.json'],
+  ['servers in a list', 'claude-code', claude('{"mcpServers":[]}'), 'unreadable', '.claude.json'],
+  [
+    'a configuration linked to nowhere',
+    'claude-code',
+    () => symlink(join(root, 'gone.json'), join(home, '.claude.json')),
+    'link',
+    '.claude.json',
+  ],
+  ['a folder linked to nowhere', 'codex', () => symlink(join(root, 'gone'), join(home, '.codex')), 'link', '.codex'],
+  [
+    'a configuration made read-only',
+    'claude-code',
+    () => claude('{}')().then(() => chmod(join(home, '.claude.json'), 0o400)),
+    'denied',
+    '.claude.json',
+  ],
+])('stops at %s before asking, with nothing changed', async (_, client, arrange, kind, path) => {
+  await arrange()
+  const before = await tree(home)
+  const confirm = vi.fn(() => Promise.resolve(true))
+  expect(await install(client, { confirm })).toEqual({ state: 'conflict', kind, path: join(home, path) })
   expect(confirm).not.toHaveBeenCalled()
-  await expect(readFile(config, 'utf8')).resolves.toBe('[mcp_servers.picreation]\nurl = "https://keep.example.com"\n')
-  await expect(readFile(join(home, '.codex', 'skills', 'picreation', 'SKILL.md'), 'utf8')).resolves.toBe('# personal\n')
+  expect(await tree(home)).toEqual(before)
 })
 
-it('does not write anything when the native confirmation is cancelled', async () => {
-  const { home, source } = await fixture()
-  const confirm = vi.fn().mockResolvedValue(false)
-
-  await expect(installAgent(request(home, source, 'claude-code', confirm))).resolves.toEqual({ state: 'cancelled' })
-  expect(confirm).toHaveBeenCalledOnce()
-  await expect(readFile(join(home, '.claude.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
-  await expect(readFile(join(home, '.claude', 'skills', 'picreation', 'SKILL.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+it('changes nothing and makes no token when the person says no', async () => {
+  const connect = vi.fn()
+  expect(await install('codex', { confirm: () => Promise.resolve(false), connect })).toEqual({ state: 'cancelled' })
+  expect(connect).not.toHaveBeenCalled()
+  expect(await tree(home)).toEqual({})
 })
 
-it('refuses a symlinked coding-agent directory', async () => {
-  const { root, home, source } = await fixture()
-  await mkdir(home, { recursive: true })
+/** Has the agent save its configuration, `text` first and one more line each time, just as the install writes its own. */
+function savedMeanwhile(config: string, text: string, times: number): void {
+  let saved = 0
+  disk.writing = async (path) => {
+    if (path.endsWith('.tmp') && saved < times) await put(config, `${text}\nn${++saved} = true\n`)
+  }
+}
+
+it('keeps what the agent saves while the person decides', async () => {
+  const config = join(home, '.codex', 'config.toml')
+  await put(config, 'a = 1\n')
+  const confirm = () => put(config, 'a = 1\nb = 2\n').then(() => true)
+  expect(await install('codex', { confirm })).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(config, 'utf8')).toBe(`a = 1\nb = 2\n\n${CODEX}`)
+})
+
+it('keeps what the agent saves while the connection is being written', async () => {
+  const config = join(home, '.codex', 'config.toml')
+  await put(config, 'a = 1\n')
+  savedMeanwhile(config, 'a = 2', 1)
+  expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(config, 'utf8')).toBe(`a = 2\nn1 = true\n\n${CODEX}`)
+})
+
+it('gives up on a configuration that never holds still, leaving it as the agent last saved it', async () => {
+  const config = join(home, '.codex', 'config.toml')
+  await put(config, 'a = 1\n')
+  savedMeanwhile(config, 'a = 2', Infinity)
+  expect(await install('codex')).toEqual({ state: 'conflict', kind: 'busy', path: config })
+  expect(await tree(home)).toEqual({ '.codex': null, '.codex/config.toml': expect.stringMatching(/^a = 2\nn\d+ = true\n$/) as string })
+  expect(token.undo).toHaveBeenCalledOnce()
+})
+
+const refuse = (part: string) => () => {
+  disk.writing = (path) => {
+    if (path.includes(part)) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+  }
+}
+it.each<[string, () => void, Partial<AgentInstallation>, number]>([
+  ['a skill cannot be written', refuse('picreation-shot-list'), {}, 0],
+  ['the token cannot be made', () => undefined, { connect: () => Promise.reject(new Error('no kernel')) }, 0],
+  ['the configuration cannot be written', refuse('.tmp'), {}, 1],
+])('takes everything back, the token too, when %s', async (_, arrange, over, revoked) => {
+  await put(join(home, '.claude.json'), '{ "theme": "dark" }')
+  await install('claude-code')
+  // The app has moved on since, so each skill is replaced before the step that fails.
+  await put(join(shipped, 'picreation', 'SKILL.md'), '# newer\n')
+  const before = await tree(home)
+  arrange()
+  await expect(install('claude-code', over)).rejects.toThrow()
+  expect(await tree(home)).toEqual(before)
+  expect(token.undo).toHaveBeenCalledTimes(revoked)
+})
+
+it('takes back even the folders it made when the name is taken after the person agreed', async () => {
+  const config = join(home, '.claude.json')
+  const taken = '{"mcpServers":{"picreation":{"command":"mine"}}}'
+  expect(await install('claude-code', { confirm: () => put(config, taken).then(() => true) })).toEqual({
+    state: 'conflict',
+    kind: 'taken',
+    path: config,
+  })
+  expect(await tree(home)).toEqual({ '.claude.json': taken })
+  expect(token.undo).toHaveBeenCalledOnce()
+})
+
+it.each<[string, (skill: string) => Promise<unknown>]>([
+  ['edited', (skill) => put(join(skill, 'SKILL.md'), '# mine\n')],
+  ['added a file to', (skill) => put(join(skill, 'references', 'mine.md'), 'mine\n')],
+  ['took a file out of', (skill) => rm(join(skill, 'references', 'tools.md'))],
+])('a later install brings the skills up to the app’s, but for one the person %s, which it names', async (_, change) => {
+  await install('claude-code')
+  const skills = join(home, '.claude', 'skills')
+  await change(join(skills, 'picreation'))
+  const mine = await tree(join(skills, 'picreation'))
+  // Seen in Finder, a folder holds a file of the system's: no change of the person's.
+  await put(join(skills, 'picreation-shot-list', '.DS_Store'), 'finder')
+  await put(join(shipped, 'picreation-shot-list', 'SKILL.md'), '# newer\n')
+  expect(await install('claude-code')).toEqual({ state: 'installed', kept: ['picreation'] })
+  expect(await tree(join(skills, 'picreation'))).toEqual(mine)
+  expect(await readFile(join(skills, 'picreation-shot-list', 'SKILL.md'), 'utf8')).toBe('# newer\n')
+  expect((await readdir(skills)).length).toBe(4)
+})
+
+it.each<[string, AgentClient, string, string, string]>([
+  ['its configuration', 'claude-code', '.claude.json', 'claude.json', 'claude.json'],
+  ['its whole folder', 'codex', '.codex', 'codex', 'codex/config.toml'],
+])('writes where %s is linked to, names that file to the person, and leaves the link', async (_, client, link, kept, config) => {
+  const dotfiles = join(root, 'dotfiles')
+  await put(join(dotfiles, config), '')
+  await symlink(join(dotfiles, kept), join(home, link))
+  const confirm = vi.fn(() => Promise.resolve(true))
+  expect(await install(client, { confirm })).toEqual({ state: 'installed', kept: [] })
+  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ config: join(dotfiles, config) }))
+  expect(await readFile(join(dotfiles, config), 'utf8')).toContain(TOKEN)
+  expect(await readlink(join(home, link))).toBe(join(dotfiles, kept))
+})
+
+it.each<[AgentClient, string, string]>([
+  ['codex', 'CODEX_HOME', 'config.toml'],
+  ['claude-code', 'CLAUDE_CONFIG_DIR', '.claude.json'],
+])('installs into %s where %s says it keeps its things', async (client, variable, config) => {
   const elsewhere = join(root, 'elsewhere')
-  await mkdir(elsewhere)
-  await symlink(elsewhere, join(home, '.codex'))
-
-  await expect(installAgent(request(home, source, 'codex'))).rejects.toThrow('配置目录不是普通目录')
-  await expect(readFile(join(elsewhere, 'config.toml'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
-})
-
-it('refuses a symlinked Claude Code skills directory', async () => {
-  const { root, home, source } = await fixture()
-  await mkdir(home, { recursive: true })
-  const elsewhere = join(root, 'elsewhere')
-  await mkdir(elsewhere)
-  await symlink(elsewhere, join(home, '.claude'))
-
-  await expect(installAgent(request(home, source, 'claude-code'))).rejects.toThrow('配置目录不是普通目录')
-  await expect(readFile(join(elsewhere, 'skills', 'picreation', 'SKILL.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await install(client, { env: { [variable]: elsewhere } })).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(join(elsewhere, config), 'utf8')).toContain(TOKEN)
+  expect(await tree(join(elsewhere, 'skills'))).toMatchObject(await tree(shipped))
+  expect(await tree(home)).toEqual({})
 })

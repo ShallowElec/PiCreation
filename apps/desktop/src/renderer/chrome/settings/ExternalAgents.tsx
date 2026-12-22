@@ -1,18 +1,27 @@
 /**
  * 外部 Agent: the tokens MCP clients such as Claude Code act on the canvas with, what each may do, and the configs to
  * paste into a client. The page lists and revokes them; on this machine only the shell makes one, after a native
- * confirmation no script can answer, so page code cannot hand itself a token, and in a browser the section gives the
- * CLI's command instead. On a server the tokens are the person's own, kept by the gateway, and reach their own projects
- * there; most people reach it from a browser alone, so a page with no shell that makes one asks the gateway itself,
- * after a confirmation in the page, for a token the gateway bounds (`PAGE_TOKEN_DAYS`, an allowance) and tells the
- * person's other devices of.
+ * confirmation no script can answer, so page code cannot hand itself a token, or installs into a coding agent with one
+ * the page never sees; in a browser the section gives the CLI's command instead. On a server the tokens are the
+ * person's own, kept by the gateway, and reach their own projects there; most people reach it from a browser alone, so
+ * a page with no shell that makes one asks the gateway itself, after a confirmation in the page, for a token the gateway
+ * bounds (`PAGE_TOKEN_DAYS`, an allowance) and tells the person's other devices of.
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { McpLaunch } from '@picreation/kernel/shared/admin'
 import type { Principal, Scope } from '@picreation/kernel/shared/auth'
 import { PAGE_TOKEN_DAYS, type AgentMcp, type AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
-import { SERVER_TOKENS_VERSION, type AgentInstallResult, type AgentTokenRequest, type LocalPort } from '../../../shared/shell'
+import {
+  AGENT_CLIENTS,
+  SERVER_TOKENS_VERSION,
+  type AgentClient,
+  type AgentConflict,
+  type AgentInstallRequest,
+  type AgentTokenRequest,
+  type LocalPort,
+  type Shell,
+} from '../../../shared/shell'
 import * as act from '../../actions'
 import { download } from '../../actions/files'
 import { api } from '../../bridge'
@@ -229,12 +238,12 @@ function Making({ store, onServer, tokens, made }: { store: Store; onServer: boo
     return <NewToken store={store} create={create} tokens={tokens} made={made} />
   }
   if (!shell) return <FromTheCommandLine />
-  const { createToken } = shell.security
+  const { createToken, installAgent } = shell.security
   const create = async (request: AgentTokenRequest): Promise<Made | null> => {
     const answer = await createToken(request)
     return answer && { token: answer.token, ...(answer.mcp && { reach: { local: answer.mcp } }) }
   }
-  return <NewToken store={store} create={create} tokens={tokens} made={made} />
+  return <NewToken store={store} create={create} install={installAgent} tokens={tokens} made={made} />
 }
 
 function FromTheCommandLine() {
@@ -255,18 +264,22 @@ function FromTheCommandLine() {
 }
 
 /**
- * The form a token is made with. `inPage`, the page confirms it itself, as the gateway that makes it takes it from a
- * page only for `PAGE_TOKEN_DAYS` at most, when it may run with an allowance, and never one that asks its client.
+ * The form a token is made with: what it may do, then `install` for a coding agent on this computer, which gets one of
+ * its own, or a name for one to set a client up with by hand. `inPage`, the page confirms it itself, as the gateway that
+ * makes it takes it from a page only for `PAGE_TOKEN_DAYS` at most, when it may run with an allowance, and never one
+ * that asks its client.
  */
 function NewToken({
   store,
   create: make,
+  install,
   tokens,
   made,
   inPage = false,
 }: {
   store: Store
   create(request: AgentTokenRequest): Promise<Made | null>
+  install?: Shell['security']['installAgent']
   tokens: readonly ListedToken[]
   made(): void
   inPage?: boolean
@@ -295,16 +308,16 @@ function NewToken({
 
   // Null when left empty, undefined when typed but not above 0.
   const allowance = tier.value === 'run' ? typedAmount(amount) : null
-  const create = async () => {
-    if (allowance === undefined) return toast('额度需大于 0，或留空')
+  /** What the form lets a token do; undefined, said in a toast, while the allowance typed is none. */
+  const granted = (): Grants | undefined => {
+    if (allowance === undefined) return void toast('额度需大于 0，或留空')
     const limits = { ...(allowance !== null && { allowance: { amount: allowance, currency } }), ...(elicit && { elicit }) }
-    const request: AgentTokenRequest = {
-      name: name.trim(),
-      kind: 'agent',
-      scopes: [...tier.scopes],
-      ttlDays: inPage ? Number(days) : null,
-      ...(Object.keys(limits).length > 0 && { limits }),
-    }
+    return { scopes: [...tier.scopes], ...(Object.keys(limits).length > 0 && { limits }) }
+  }
+  const create = async () => {
+    const grants = granted()
+    if (!grants) return
+    const request: AgentTokenRequest = { name: name.trim(), kind: 'agent', ttlDays: inPage ? Number(days) : null, ...grants }
     if (inPage) return setAsking(request)
     await finish(request)
   }
@@ -319,17 +332,6 @@ function NewToken({
 
   return (
     <Group title="新建访问令牌" note="每个 Agent 客户端用一个访问令牌，便于分别撤销。创建前会再次确认。">
-      <Row label="名称" note="列表里用它区分访问令牌，例如客户端的名称。">
-        <input
-          className="pref-input"
-          value={name}
-          maxLength={64}
-          placeholder="例如 Claude Code"
-          aria-label="令牌名称"
-          onChange={(e) => setName(e.currentTarget.value)}
-          onKeyDown={(e) => isEnter(e) && submit()}
-        />
-      </Row>
       <Row label="权限" note={tier.note}>
         <Choice value={tier.value} options={[...TIERS]} onChange={(v) => setTier(TIERS.find((t) => t.value === v) ?? tier)} />
       </Row>
@@ -360,6 +362,18 @@ function NewToken({
           <Choice value={days} options={PAGE_EXPIRIES} onChange={setDays} />
         </Row>
       )}
+      {install && <Install install={install} granted={granted} made={made} />}
+      <Row label="名称" note="列表里用它区分访问令牌，例如客户端的名称。">
+        <input
+          className="pref-input"
+          value={name}
+          maxLength={64}
+          placeholder="例如 Cursor"
+          aria-label="令牌名称"
+          onChange={(e) => setName(e.currentTarget.value)}
+          onKeyDown={(e) => isEnter(e) && submit()}
+        />
+      </Row>
       <Row label="访问令牌" note="创建后只显示一次。">
         <button
           className={blocked ? 'link unavailable' : 'link'}
@@ -372,6 +386,70 @@ function NewToken({
         </button>
       </Row>
     </Group>
+  )
+}
+
+/** What a token may do, as the form gives it. */
+type Grants = Omit<AgentInstallRequest, 'client'>
+
+/** What stopped an install, with nothing changed, and the one thing that helps. */
+const STOPPED: Record<AgentConflict, (path: string, agent: string) => string> = {
+  taken: (path) => `${path} 里已有名为 picreation 的连接，未改动。删除它后重试`,
+  unreadable: (path) => `无法解析 ${path}，未改动。修正格式后重试`,
+  link: (path) => `${path} 是失效的链接，未改动。修复链接后重试`,
+  busy: (path, agent) => `${path} 一直在变化，未改动。退出 ${agent} 后重试`,
+  denied: (path) => `无法写入 ${path}，未改动。检查权限后重试`,
+}
+
+/** Installs into a coding agent on this computer with what the form grants, and says how it went and what comes next. */
+function Install({ install, granted, made }: { install: Shell['security']['installAgent']; granted(): Grants | undefined; made(): void }) {
+  const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null)
+  // The native dialog takes a moment to come up, and a second press would only wait behind it.
+  const [installing, setInstalling] = useState(false)
+  const [local] = useLocalPort()
+  const start = async (client: AgentClient) => {
+    const grants = granted()
+    if (!grants || installing) return
+    setInstalling(true)
+    setSaid(null)
+    try {
+      const result = await install({ client, ...grants })
+      const agent = AGENT_CLIENTS[client]
+      if (result.state === 'conflict') setSaid({ text: STOPPED[result.kind](result.path, agent), bad: true })
+      if (result.state !== 'installed') return
+      const kept = result.kept.length > 0 ? `。已保留你改过的 Skill：${result.kept.join('、')}` : ''
+      setSaid({ text: `已安装，重启 ${agent} 后生效${kept}` })
+      made()
+    } finally {
+      setInstalling(false)
+    }
+  }
+  return (
+    <>
+      <Row
+        label="一键安装"
+        note={`添加 MCP 连接和 ${OFFICIAL_SKILLS.length} 个 Skill，使用时需保持 PiCreation 运行。`}
+        detail={
+          said && (
+            <small role="status" className={said.bad ? 'bad' : undefined}>
+              {said.text}
+            </small>
+          )
+        }
+      >
+        {(Object.keys(AGENT_CLIENTS) as AgentClient[]).map((client) => (
+          <button
+            key={client}
+            className={installing ? 'link unavailable' : 'link'}
+            aria-disabled={installing ? 'true' : undefined}
+            onClick={() => void start(client).catch(act.failed)}
+          >
+            {`安装到 ${AGENT_CLIENTS[client]}`}
+          </button>
+        ))}
+      </Row>
+      <ConfigPort local={local} />
+    </>
   )
 }
 
@@ -503,48 +581,8 @@ function LocalConfig({ store, mcp, token }: { store: Store; mcp: McpLaunch; toke
         <Choice value={client.value} options={[...CLIENTS]} onChange={(v) => setClient(CLIENTS.find((c) => c.value === v) ?? client)} />
       </Row>
       <Copyable label={client.config} note={client.note} text={mcpConfig(client.value, mcp, token)} />
-      {client.value !== 'stdio' && <AgentInstall client={client.value} token={token} />}
       {client.value !== 'stdio' && <ConfigPort local={local} />}
     </>
-  )
-}
-
-/** The desktop writes only the fixed user-level location for these two supported clients, after another native confirmation. */
-function AgentInstall({ client, token }: { client: HttpClient; token: string }) {
-  const localShell = shell
-  const setup = localShell?.security.installAgent
-  const [result, setResult] = useState<AgentInstallResult | null>(null)
-  const [installing, setInstalling] = useState(false)
-  if (!setup || (client !== 'codex' && client !== 'claude-code')) return null
-  const target = client === 'codex' ? '~/.codex/config.toml 和 ~/.codex/skills' : '~/.claude.json 和 ~/.claude/skills'
-  const install = () => {
-    if (installing) return
-    setInstalling(true)
-    void setup({ client, token })
-      .then((next) => {
-        setResult(next)
-        if (next.state === 'installed') toast('已安装 PiCreation MCP 和技能')
-      }, act.failed)
-      .finally(() => setInstalling(false))
-  }
-  const status =
-    result?.state === 'installed'
-      ? '已安装'
-      : result?.state === 'conflict'
-        ? result.kind === 'skill'
-          ? `技能「${result.name}」已存在，请手动处理`
-          : '已有 PiCreation 配置，请手动处理'
-        : undefined
-  return (
-    <Row label="一键安装" note={`写入 ${target}；添加 MCP 和 4 个官方技能，不启动客户端，也不覆盖同名内容。`} detail={status}>
-      <button
-        className={installing || result?.state === 'installed' ? 'link unavailable' : 'link'}
-        aria-disabled={installing || result?.state === 'installed' ? 'true' : undefined}
-        onClick={install}
-      >
-        {result?.state === 'installed' ? '已安装' : installing ? '安装中' : '安装'}
-      </button>
-    </Row>
   )
 }
 
@@ -610,15 +648,16 @@ function ServerConfig({ mcp, token }: { mcp: AgentMcp; token: string }) {
 }
 
 /**
- * Shown under an HTTP config while the kernel listens elsewhere than it asked: the config carries this launch's port,
- * which stops working once the app is back on the port set, unless that port was just set to this one.
+ * Shown under an HTTP config, and where one is installed, while the kernel listens elsewhere than it asked: the config
+ * carries this launch's port, which stops working once the app is back on the port set, unless that port was just set
+ * to this one.
  */
 export function ConfigPort({ local }: { local: LocalPort | null }) {
   if (!local || local.listening === local.asked || local.listening === local.port) return null
   return (
     <Row
       label="端口"
-      note={`此配置用的是临时端口 ${local.listening}，应用恢复 ${local.port} 后需改回。`}
+      note={`配置里是临时端口 ${local.listening}，应用恢复 ${local.port} 后需重新安装或改回。`}
       detail={<PortTaken local={local} />}
     />
   )

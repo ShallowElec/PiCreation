@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { dialog } from 'electron'
 import type { LanShareState, RemoteState } from '@picreation/kernel/shared/admin'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -29,11 +32,15 @@ const LAUNCH = {
 /** What the dialog at `call` described. */
 const shown = (call = 0) => (ask.mock.calls[call]?.[0] as { detail: string }).detail
 
+/** The skills as the app ships them. */
+const SKILLS = join(import.meta.dirname, '../../../../packages/agent/skills')
+
 /**
- * The calls with an admin channel whose remote access starts as `served`, and share links on the network as `lan`, and
- * every admin call they made but the reads. `remote.set` merges its settings in, as the kernel does.
+ * The calls with an admin channel whose remote access starts as `served`, and share links on the network as `lan`, for
+ * a person whose home folder is `home`, and every admin call they made but the reads. `remote.set` merges its settings
+ * in, as the kernel does.
  */
-function calls(served: RemoteState, appImage?: string, lan = LAN_OFF) {
+function calls(served: RemoteState, appImage?: string, lan = LAN_OFF, home = '/nowhere') {
   let state = served
   const made: unknown[][] = []
   const admin = vi.fn((name: string, ...args: unknown[]) => {
@@ -42,13 +49,16 @@ function calls(served: RemoteState, appImage?: string, lan = LAN_OFF) {
     made.push([name, ...args])
     if (name === 'remote.set') state = { ...state, ...(args[0] as Partial<RemoteState>) }
     return Promise.resolve(
-      name === 'tokens.create' ? { principal: {}, token: 'pc_a_b', mcp: LAUNCH } : { code: '123456', expiresAt: 1, urls: [] },
+      name === 'tokens.create' ? { principal: { id: 'made' }, token: 'pc_a_b', mcp: LAUNCH } : { code: '123456', expiresAt: 1, urls: [] },
     )
   })
-  return { access: security(admin as never, () => null, appImage), made }
+  return { access: security(admin as never, () => null, { home, env: {}, skillSource: SKILLS }, appImage), made }
 }
 
-beforeEach(() => ask.mockReset())
+// In braces, as Vitest calls a function that a hook returns once the test is over, and this one would be the mock.
+beforeEach(() => {
+  ask.mockReset()
+})
 
 const widening: [string, RemoteState, (s: Shell['security']) => Promise<unknown>, string][] = [
   ['turning remote access on', OFF, (s) => s.setRemote({ enabled: true }), '开启'],
@@ -57,6 +67,7 @@ const widening: [string, RemoteState, (s: Shell['security']) => Promise<unknown>
   ['making a pairing code', ON, (s) => s.pair({ role: 'viewer', ttlDays: 7 }), '生成配对码'],
   ['opening share links to the local network', OFF, (s) => s.setLanShare(true), '开启'],
   ['making an agent token', OFF, (s) => s.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null }), '创建'],
+  ['installing into a coding agent', OFF, (s) => s.installAgent({ client: 'codex', scopes: ['view'] }), '安装'],
 ]
 
 it.each(widening)('asks natively before %s, and a cancel calls nothing', async (_, served, act) => {
@@ -127,6 +138,7 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
   ['a token name across lines', (s) => s.createToken({ name: 'x」（只读）\n安全', kind: 'agent', scopes: ['view'], ttlDays: 1 })],
   ['a token name too long to read', (s) => s.createToken({ name: 'a'.repeat(65), kind: 'agent', scopes: ['view'], ttlDays: 1 })],
   ['a token lasting longer than ms can count', (s) => s.createToken({ name: 'a', kind: 'agent', scopes: ['view'], ttlDays: 1e15 })],
+  ['an agent it does not install into', (s) => s.installAgent({ client: 'vim' as 'codex', scopes: ['view'] })],
 ])('refuses %s before asking', async (_, act) => {
   const { access, made } = calls(OFF)
   await expect(act(access)).rejects.toThrow()
@@ -158,6 +170,47 @@ it.each([
     ...(elicit && { limits: { elicit } }),
   })
   expect(shown().includes('客户端在它自己的界面里确认')).toBe(elicit)
+})
+
+it('asking to install into an agent names the files it writes and all the agent may do', async () => {
+  ask.mockResolvedValue(CANCEL)
+  await calls(OFF).access.installAgent({ client: 'codex', scopes: ['view', 'run'], limits: { elicit: true } })
+  const said = ['~/.codex/config.toml', '~/.codex/skills', '查看画布、生成图片', '每次花钱都会先问你', '在它自己的界面里确认']
+  expect(said.filter((words) => !shown().includes(words))).toEqual([])
+})
+
+/** Installs into Codex in a home folder of its own while the person, asked, leaves `config` in its configuration and agrees. */
+async function installed(config: string) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'picreation-remote-')))
+  const file = join(home, '.codex', 'config.toml')
+  ask.mockImplementation(async () => {
+    await mkdir(join(home, '.codex'))
+    await writeFile(file, config)
+    return ALLOW
+  })
+  try {
+    const { access, made } = calls(OFF, undefined, LAN_OFF, home)
+    const result = await access.installAgent({ client: 'codex', scopes: ['view', 'edit'] })
+    return { result, made, file, text: await readFile(file, 'utf8') }
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+}
+
+it('gives an agent it installs into a token of its own, and tells the kernel once its configuration holds that', async () => {
+  const { result, made, file, text } = await installed('model = "gpt-5"\n')
+  expect(result).toEqual({ state: 'installed', kept: [] })
+  expect(made).toEqual([
+    ['tokens.create', { name: 'Codex', kind: 'agent', scopes: ['view', 'edit'], ttlMs: null }, file],
+    ['tokens.installed', { id: 'made' }],
+  ])
+  expect([LAUNCH.url, 'Bearer pc_a_b'].filter((written) => !text.includes(written))).toEqual([])
+})
+
+it('revokes the token of an install that could not be finished, and says which file stopped it', async () => {
+  const { result, made } = await installed('[mcp_servers.picreation]\n')
+  expect(result).toEqual({ state: 'conflict', kind: 'taken', path: '~/.codex/config.toml' })
+  expect(made.slice(1)).toEqual([['tokens.revoke', { id: 'made' }]])
 })
 
 it('once allowed, asks the kernel for a code that lasts the days given', async () => {
