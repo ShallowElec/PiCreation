@@ -1,7 +1,7 @@
 import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, newHome, node, stillCamera, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, makePicture, newHome, node, stillCamera, test, TWO_RUNS } from './app'
 
 /** The panel of the selection's settings along the right edge. */
 const inspectorOf = (window: Page) => window.getByRole('complementary', { name: '参数面板' })
@@ -219,7 +219,7 @@ test('with an input chosen in a focus view, a click on the picture makes the pic
     await node(window, '参考').hover()
     await node(window, '参考').locator('.card2d-out').hover()
     await window.mouse.down()
-    await target.locator('[data-port-in="reference"]').hover()
+    await aimInput(window, target, 'reference')
     await window.mouse.up()
     await target.click()
     await window.keyboard.press('Enter')

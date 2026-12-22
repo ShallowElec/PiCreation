@@ -23,6 +23,14 @@ const google = async (routes: Routes) => {
 afterEach(() => fake?.close())
 
 describe('Google Gemini', () => {
+  it('reports that Nano Banana takes references without redraw strength', async () => {
+    const backend = await google({})
+    expect(backend.catalog().models.find((m) => m.id === 'gemini-nano-banana-2.1')?.imageInputs).toEqual({
+      mode: 'references',
+      strength: false,
+    })
+  })
+
   it('makes a picture with Nano Banana from a description and a reference, and keeps only the picture it answers', async () => {
     const backend = await google({ [generate]: { json: image } })
     const reference = await inputPicture()

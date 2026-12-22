@@ -244,6 +244,6 @@ export const APP_MENUS: Entry[] = STAR_ROW.map(([command, when], i) => ({
 
 /**
  * The sections of a picture's details that follow its own settings cards (画面 … 输入), which the page draws itself by
- * their bare ids: 流程 is what the picture would run as, read-only.
+ * their bare ids: 提交内容 is what the picture would run as, read-only.
  */
-export const APP_DETAIL_SECTIONS = [{ id: 'flow', title: '流程' }] as const satisfies NonNullable<Contributes['detailSections']>
+export const APP_DETAIL_SECTIONS = [{ id: 'flow', title: '提交内容' }] as const satisfies NonNullable<Contributes['detailSections']>

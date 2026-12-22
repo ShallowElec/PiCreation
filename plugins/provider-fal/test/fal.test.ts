@@ -79,6 +79,20 @@ describe('fal.ai', () => {
     expect(sent?.json).toMatchObject({ image_url: uploadInitiate.file_url, aspect_ratio: '16:9' })
   })
 
+  it('refuses a second source picture for Kontext before it uploads or submits a paid run', async () => {
+    const backend = await fal({})
+    expect(backend.catalog().models.find((m) => m.id === 'fal-ai/flux-pro/kontext')?.imageInputs).toEqual({
+      mode: 'source',
+      maxImages: 1,
+      strength: false,
+    })
+    const references = [await inputPicture(), await inputPicture()]
+    await expect(runOn(backend, { model: 'fal-ai/flux-pro/kontext', references })).rejects.toThrow(
+      '「FLUX.1 Kontext [pro]」最多接收 1 张图片',
+    )
+    expect(fake.received).toEqual([])
+  })
+
   it('makes a Kling video from a first and last frame, and collects it after a restart without paying again', async () => {
     const backend = await fal({ ...queue('fal-ai/kling-video/v3/pro/image-to-video', resultVideo), ...uploads })
     const frame = await inputPicture()

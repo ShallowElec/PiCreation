@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { connectBlocker, PROMPT, readImage, type Socket } from '@picreation/kernel/shared/image'
+import { connectBlocker, modelInputs, PROMPT, readImage, socketsFor, type Socket } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
@@ -30,12 +30,13 @@ import { masking, useStepChecks } from './EditLayer'
 import { Ground } from './Ground'
 import { chooseModel, recipeStop, type CardActions } from './CardControls'
 import type { PictureVerbs } from './cardActions'
+import { useInputChoice } from './InputChoice'
 import { BarsLayer } from './layers/BarsLayer'
 import { FrameBar } from './FrameNode'
 import { Inspector, type Inspected } from './Inspector'
 import { FramesLayer } from './layers/FramesLayer'
 import { Library, useLibrary } from './library/Library'
-import { NodesLayer } from './layers/NodesLayer'
+import { dropZones, NodesLayer } from './layers/NodesLayer'
 import { CardTiers, frameNameScale } from './lod'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { blockState } from './minimapModel'
@@ -63,7 +64,7 @@ import { useKeepGrowingInView, type Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 import { useViewChannel } from './viewReport'
-import { inputPort, lines, portName, Wires } from './wires'
+import { inputPort, invalidWires, lines, portName, Wires } from './wires'
 
 /** No wire flows. */
 const NO_FLOW: ReadonlySet<string> = new Set()
@@ -267,7 +268,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     startDraft,
     steps,
   })
-  const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom, sameAs } = edit
+  const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom, imageToVideo, imageToVideoBlocker, sameAs } =
+    edit
   /** Escape on the draft: it is left, kept or not (`leaveDraft`), and the camera goes back to where it came to it from. */
   const escapeDraft = () => {
     const back = edit.beforeDraft()
@@ -311,6 +313,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const pickDoc = useMemo(() => (draft ? withDraft(doc, draft) : doc), [doc, draft])
   const { landing, socketUnder } = useLinking({ view, doc, backend, items, hidden, draft: ghost && { rect: ghost, doc: pickDoc } })
 
+  const choice = useInputChoice(store, view, draftRef, (id) => (id === DRAFT ? ghost : (byId.get(id)?.rect ?? null)))
   const bring = useBringIn({
     store,
     view,
@@ -327,6 +330,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     draft: (at, recipe) => startDraft(at, [], recipe),
     draftExact: (at, recipe) => startDraft(at, [], recipe, undefined, '', undefined, true),
     socketUnder,
+    ghost,
+    feedDraft,
+    chooseInput: choice.request,
     local,
   })
 
@@ -487,8 +493,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     rootRef,
   )
   // The new picture's card, not made yet, takes what is linked or picked for a port of its own into its draft.
-  const connect = (from: string, to: string, role: Socket) =>
-    to === DRAFT ? feedDraft(from, role) : void act.connect(store, from, to, role)
+  const connect = (from: string, to: string, zone: Socket, rewire?: string, choose?: boolean) =>
+    choice.request({ from, node: to, zone, rewire, choose }, (role) => {
+      if (to === DRAFT) feedDraft(from, role)
+      else if (rewire) void act.rewire(store, rewire, to, role)
+      else void act.connect(store, from, to, role)
+    })
   const port = usePortPick(store, space, mayEdit, (from: string, to: Port) => connect(from, to.node, to.role))
   // The new picture's ports go with it, made or dropped: their popover and picking with them.
   const draftAsked = port.open?.node === DRAFT || port.picking?.node === DRAFT
@@ -499,11 +509,25 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [draft, draftAsked, port])
   const asked = port.picking ?? port.open
   const sources = useMemo(() => asked && sourcesFor(pickDoc, asked, backend), [asked, pickDoc, backend])
+  const chooseFrom = (id: string, category: 'video' | 'image'): void => {
+    const item = byId.get(id)
+    if (!item) return
+    const { x, y, w, h } = item.rect
+    const at = toScreen(view.camera, { x: x + w, y: y + h / 2 })
+    adding.add(at, { from: 'output', node: id, category }, { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 })
+  }
   /** What picture `id` can be made to do, for its selection toolbar and its right-click menu alike. */
   const verbsOf = (id: string): PictureVerbs => ({
     variant: () => variant(id),
     same: (result) => sameAs(id, result),
-    reference: () => drawFrom(id),
+    reference: () => {
+      if (!drawFrom(id)) chooseFrom(id, 'image')
+    },
+    ...(!imageToVideoBlocker() && {
+      imageToVideo: () => {
+        if (!imageToVideo(id)) chooseFrom(id, 'video')
+      },
+    }),
     compare: () => void compareResults(id),
     focus: () => openDepth(id),
     ...(canEdit(id) && { edit: () => enterEdit(id) }),
@@ -614,6 +638,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }
   // The world's layers draw things where the document has them; the glide shifts what moves (usePositionGlide).
   const edges = lines(doc, hidden, restOf, draft, ghost)
+  const invalid = useMemo(() => invalidWires(pickDoc, backend), [pickDoc, backend])
   // What runs flows along the wires into it, standing still while the GPU here is busy or motion is off.
   const running = useMemo(() => new Set([...runs.values()].flatMap((r) => (r.state === 'running' ? [r.node] : []))), [runs])
   const flowing = quiet || motionOff() ? NO_FLOW : running
@@ -656,6 +681,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }
   useLayoutEffect(() => {
     wires.set({
+      invalid,
       lines: wiresShown ? edges : [],
       rectOf: wireRectOf,
       boxOf: (id) => routedAs(id, wireRectOf(id), true),
@@ -836,6 +862,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       )
     )
   const popped = port.open
+  const popRecipe = asked && readImage(pickDoc.nodes[asked.node])?.recipe
+  const popSpec = popRecipe && modelInputs(backend, popRecipe.model, popRecipe.output)
+  const popInput = popSpec?.images.find((i) => i.role === asked?.role)
+  const popName = asked?.role === PROMPT ? '提示词片段' : popInput?.name
   const popRect = popped && (popped.node === DRAFT ? ghost : byId.get(popped.node)?.rect)
   const openItem = openNode ? byId.get(openNode) : undefined
   // The index knows where the document has each picture; one drawn away from there while it moves (dragged, just
@@ -952,6 +982,18 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 store={store}
                 draft={draft}
                 ghost={ghost}
+                drop={
+                  draft && (link?.target === DRAFT || bring.dropping?.into?.node === DRAFT)
+                    ? dropZones(pickDoc, backend, link, bring.dropping)
+                    : null
+                }
+                takes={
+                  draft && link
+                    ? socketsFor(draft.recipe.output)
+                        .filter((r) => !connectBlocker(pickDoc, link.from, DRAFT, r, backend, link.rewire))
+                        .join(' ')
+                    : null
+                }
                 changeDraft={changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
                 cancelDraft={cancelDraft}
@@ -1006,15 +1048,27 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             : inspected.kind === 'picture' && { editStep: (step: string) => enterEdit(inspected.id, step) })}
         />
       )}
+      {choice.menu}
       {popped && popRect && (
         <PortPopover
           view={view}
           rect={popRect}
           role={popped.role}
+          name={popName}
+          max={popInput?.max}
           connected={Object.values(pickDoc.edges).filter((e) => e.to.node === popped.node && e.to.port === popped.role).length}
-          // Only a role can be one the model cannot take; every model takes a description.
-          blocker={popped.role === PROMPT ? null : connectBlocker(pickDoc, null, popped.node, popped.role, backend)}
-          pickWhy={sources?.size ? null : `画布上没有能连到「${portName[popped.role]}」的${popped.role === PROMPT ? '提示词片段' : '图片'}`}
+          blocker={
+            popped.role === PROMPT
+              ? popSpec?.prompt
+                ? null
+                : '当前工作流不接收提示词'
+              : connectBlocker(pickDoc, null, popped.node, popped.role, backend)
+          }
+          pickWhy={
+            sources?.size
+              ? null
+              : `画布上没有能连到「${popName ?? portName[popped.role]}」的${popped.role === PROMPT ? '提示词片段' : '图片'}`
+          }
           {...(popped.node !== DRAFT && {
             add: () => {
               port.close()
@@ -1042,7 +1096,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           pick={port.pick}
         />
       )}
-      {port.picking && <PickBanner role={port.picking.role} cancel={port.cancel} />}
+      {port.picking && <PickBanner role={port.picking.role} name={popName} cancel={port.cancel} />}
       {/* Over the clusters, which the canvas's own layer stays under. */}
       {opened &&
         createPortal(
@@ -1057,7 +1111,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               solo={solo}
               canEdit={canEdit}
               close={adding.close}
-              pick={(row, role) => adding.pick(opened, row, role)}
+              pick={(row) => adding.pick(opened, row)}
               pasteBlocked={adding.pasteBlocked}
             />
           ) : (
@@ -1104,7 +1158,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           // In the middle of the window, as the add panel A opens does.
           pick: (row) => {
             const { w, h } = view.viewport
-            adding.pick({ kind: 'add', at: { x: w / 2, y: h / 2 }, world: center(), from: { from: 'canvas' } }, row, 'reference')
+            adding.pick({ kind: 'add', at: { x: w / 2, y: h / 2 }, world: center(), from: { from: 'canvas' } }, row)
           },
           add: (at) => adding.add(at, { from: 'canvas' }, center()),
           story: (at) => adding.story(at, center()),

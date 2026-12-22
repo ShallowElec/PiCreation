@@ -1,7 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
-import { defaultRecipe, IMAGE, type Role } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { keymapOf } from '../keymap'
 import { addRows, shownRows, type AddFrom } from './addRows'
@@ -15,14 +15,25 @@ vi.hoisted(() => {
 
 const offered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 /**
- * `sketch` takes references, `painter` paints over a picture; `clip` makes videos; `mask` only segments, for edit steps.
+ * `sketch` takes references, `painter` paints over a picture, `clip` starts videos from words, `motion` needs a first
+ * picture and `ending` needs a first and a last picture; `mask` only segments for edit steps.
  * All run on this machine.
  */
 const backend = {
   models: [
     { id: 'sketch', name: 'Sketch', backend: 'local', tiers: ['high'], capabilities: ['text-to-image', 'references'] },
     { id: 'painter', name: 'Painter', backend: 'local', tiers: ['high'], capabilities: ['text-to-image', 'image-to-image'] },
+    {
+      id: 'editor',
+      name: 'Editor',
+      backend: 'local',
+      tiers: ['high'],
+      capabilities: ['image-to-image', 'references'],
+      imageInputs: { mode: 'source', maxImages: 1, strength: false },
+    },
     { id: 'clip', name: 'Clip', backend: 'local', tiers: ['high'], capabilities: ['text-to-video'] },
+    { id: 'motion', name: 'Motion', backend: 'local', tiers: ['high'], capabilities: ['image-to-video'] },
+    { id: 'ending', name: 'Ending', backend: 'local', tiers: ['high'], capabilities: ['image-to-video', 'last-frame'] },
     { id: 'mask', name: 'Mask', backend: 'local', tiers: ['high'], capabilities: ['segment'] },
   ],
   backends: [{ id: 'local', name: '本机', plugin: 'p', ready: true, offers: offered }],
@@ -75,7 +86,6 @@ function rows(
     solo?: string | null
     canEdit?: boolean
     query?: string
-    role?: Role
     doc?: ProjectDocument
     backend?: BackendInfo
     pasteBlocked?: string
@@ -93,7 +103,6 @@ function rows(
     solo: o.solo ?? null,
     canEdit: () => o.canEdit ?? true,
     query: o.query ?? '',
-    role: o.role ?? 'reference',
     model: 'sketch',
     now: 0,
     pasteBlocked: o.pasteBlocked,
@@ -113,7 +122,10 @@ it('from anywhere on the canvas lists the nodes, the models that run, the steps,
     '写剧本',
     'Sketch',
     'Painter',
+    'Editor',
     'Clip',
+    'Motion',
+    'Ending',
     '去背景',
     '插帧',
     '显示全部',
@@ -173,7 +185,14 @@ it('新建视频 names the platform that refused its key before one never set up
 })
 
 it('lists no model that makes neither pictures nor videos, such as one that only segments for an edit step', () => {
-  expect(names(rows({ from: 'canvas' }).filter((r) => r.section === 'models'))).toEqual(['Sketch', 'Painter', 'Clip'])
+  expect(names(rows({ from: 'canvas' }).filter((r) => r.section === 'models'))).toEqual([
+    'Sketch',
+    'Painter',
+    'Editor',
+    'Clip',
+    'Motion',
+    'Ending',
+  ])
 })
 
 it.each([
@@ -191,20 +210,43 @@ it.each([
 
 it.each([
   ['新建图片', 'Sketch', ['参考图']],
-  ['新建视频', 'Clip', ['视频']],
+  ['新建视频', 'Clip', ['文生视频']],
 ])('%s’s card says what %s, the model it starts with, can do and where it runs', (name, _, tags) => {
   const row = rows({ from: 'canvas' }).find((r) => r.name === name)
   expect(row?.about).toMatchObject({ tags, place: '本机' })
 })
 
-it.each([
-  ['a reference', 'reference', ['Sketch']],
-  ['a picture to paint over', 'init', ['Painter']],
-] as const)('a wire let go on empty canvas, as %s, lists new pictures and only the models that take it so', (_, role, models) => {
-  const listed = rows({ from: 'output', node: 'lighthouse' }, { role })
-  expect(names(listed.filter((r) => r.section === 'nodes'))).toEqual(['新建图片', '新建视频'])
-  expect(names(listed.filter((r) => r.section === 'models'))).toEqual(models)
+it('a wire let go on empty canvas names each compatible model input instead of turning an image role into a first frame', () => {
+  const listed = rows({ from: 'output', node: 'lighthouse' })
+  expect(names(listed.filter((r) => r.section === 'nodes'))).toEqual([])
+  expect(listed.filter((r) => r.section === 'models').map((r) => [r.name, r.action])).toEqual([
+    ['Sketch · 参考图', { do: 'picture', output: 'image', model: 'sketch', role: 'reference' }],
+    ['Painter · 底图', { do: 'picture', output: 'image', model: 'painter', role: 'init' }],
+    ['Editor · 原图', { do: 'picture', output: 'image', model: 'editor', role: 'init' }],
+    ['Motion · 首帧', { do: 'picture', output: 'video', model: 'motion', role: 'first' }],
+    ['Ending · 首帧', { do: 'picture', output: 'video', model: 'ending', role: 'first' }],
+    ['Ending · 尾帧', { do: 'picture', output: 'video', model: 'ending', role: 'last' }],
+  ])
   expect(names(listed.filter((r) => r.section === 'steps'))).toEqual(['去背景'])
+})
+
+it('an output menu can open straight to compatible video inputs without hiding its role names', () => {
+  const listed = rows({ from: 'output', node: 'lighthouse', category: 'video' })
+  expect(names(shownRows(listed, 'video', '', []).map((item) => item.row))).toEqual(['Motion · 首帧', 'Ending · 首帧', 'Ending · 尾帧'])
+})
+
+it.each([
+  [false, undefined, '免费'],
+  [true, undefined, '价格未知'],
+  [true, 0.25, '¥0.25/秒'],
+] as const)('describes the actual place and price on input choices (cloud %s, rate %s)', (cloud, rate, expected) => {
+  const places = backend.backends.map((b) => ({ ...b, cloud }))
+  const models = backend.models.map((m) => ({
+    ...m,
+    ...(rate === undefined ? {} : { prices: [{ tier: 'high', currency: 'CNY', amount: rate, per: 'second' as const }] }),
+  }))
+  const listed = rows({ from: 'output', node: 'lighthouse' }, { backend: { ...backend, backends: places, models } })
+  expect(listed.find((row) => row.name === 'Motion · 首帧')?.about).toMatchObject({ place: '本机', cost: expected })
 })
 
 it('an empty port lists what can feed it: a new picture, an import, and the other pictures, which connect', () => {
@@ -262,7 +304,7 @@ it('a query finds pictures by their description and keeps the other rows whose n
 })
 
 it.each([
-  ['the video chip keeps what makes videos', 'video', ['新建视频', 'Clip']],
+  ['the video chip keeps what makes videos', 'video', ['新建视频', 'Clip', 'Motion', 'Ending']],
   ['the edit chip keeps the steps', 'edit', ['去背景', '插帧']],
   ['the plugin chip keeps the plugins’ nodes and commands', 'plugin', ['便签', '收拾抠图']],
 ] as const)('%s', (_, chip, kept) => {
@@ -271,7 +313,7 @@ it.each([
 
 it('最近 lists what was added last first, once, until a query narrows the list', () => {
   const listed = rows({ from: 'canvas' })
-  const shown = shownRows(listed, 'all', '', ['model:clip', 'node:frame'])
+  const shown = shownRows(listed, 'all', '', ['model:clip:video', 'node:frame'])
   expect(shown.slice(0, 2).map((s) => [s.section, s.row.name])).toEqual([
     ['recent', 'Clip'],
     ['recent', '新建画框'],

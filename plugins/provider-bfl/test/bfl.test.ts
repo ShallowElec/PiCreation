@@ -71,6 +71,23 @@ describe('Black Forest Labs', () => {
     })
   })
 
+  it('refuses a second source picture for Kontext before it checks or submits a paid run', async () => {
+    const backend = await bfl({})
+    expect(backend.catalog().models.find((m) => m.id === 'flux-kontext-pro')?.imageInputs).toEqual({
+      mode: 'source',
+      maxImages: 1,
+      strength: false,
+    })
+    const references = [await inputPicture(), await inputPicture()]
+    const request = await requestFor({ model: 'flux-kontext-pro', references })
+    await expect(backend.check!(request, {})).resolves.toEqual({ ok: false, reason: '「FLUX.1 Kontext [pro]」最多接收 1 张图片' })
+    const init = await inputPicture()
+    const mixed = await requestFor({ model: 'flux-kontext-pro', init: { path: init, strength: 1 }, references: [references[0]!] })
+    await expect(backend.check!(mixed, {})).resolves.toEqual({ ok: false, reason: '「FLUX.1 Kontext [pro]」最多接收 1 张图片' })
+    await expect(runOn(backend, { model: 'flux-kontext-pro', references })).rejects.toThrow('「FLUX.1 Kontext [pro]」最多接收 1 张图片')
+    expect(fake.received).toEqual([])
+  })
+
   it.each([
     ['1 MP', 1024, 1024, 0.045],
     ['4 MP', 2048, 2048, 0.135],

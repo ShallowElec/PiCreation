@@ -119,7 +119,12 @@ describe('runSeconds', () => {
 
   it('tags what a model can do in a fixed order', () => {
     const can: Capability[] = ['last-frame', 'image-to-video', 'control', 'references', 'inpaint', 'image-to-image']
-    expect(capabilityTags(can)).toEqual(['图生图', '局部重绘', '参考图', '构图', '视频', '首尾帧'])
+    expect(capabilityTags(can)).toEqual(['图生图', '局部重绘', '参考图', '构图', '图生视频', '首尾帧'])
+  })
+
+  it('distinguishes text-to-video from image-to-video', () => {
+    expect(capabilityTags(['text-to-video'])).toEqual(['文生视频'])
+    expect(capabilityTags(['image-to-video'])).toEqual(['图生视频'])
   })
 })
 

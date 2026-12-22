@@ -16,12 +16,15 @@ import {
   freshness,
   currentInputs,
   inputEdges,
+  inputSlot,
   isPictureAsset,
   isStale,
+  modelInputs,
   money,
   offersFor,
   olderMade,
   placesOf,
+  PROMPT,
   promptSource,
   runRecipe,
   shownAsset,
@@ -34,6 +37,7 @@ import {
   type ImageParams,
   type Recipe,
   type Result,
+  type Socket,
   type Taken,
 } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
@@ -675,9 +679,10 @@ function RecipeSections({
     if (fields && field) set(fieldPatch(recipe, fields.plugin, recipe.model, { id, title: field.field.title }, value))
   }
   const outputs = outputsOf(backend, recipe)
-  const roles = inputEdges(doc, id).map((e) => e.role)
   // A text that feeds the picture's prompt shows by its own, before or after it, or in its place.
   const source = promptSource(doc, id)
+  const roles = inputEdges(doc, id).map((e) => e.role)
+  const actualPrompt = source ? runRecipe(doc, id, recipe).prompt : undefined
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
@@ -719,6 +724,7 @@ function RecipeSections({
             ) : (
               own
             ))}
+          {source && <Stat label="完整提示词">{actualPrompt || '无提示词'}</Stat>}
           {taken.negative &&
             field(
               '反向提示词',
@@ -883,6 +889,7 @@ function RecipeSections({
 function FocusInspector({ store, id, card, deselect }: Props & { id: string; card: Extract<Inspected, { kind: 'focus' }>['card'] }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const source = useStore(store, (s) => (card.kind === 'result' ? undefined : s.doc.nodes[card.from]))
+  const backend = useStore(store, (s) => s.backend)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const own = useDetailBodies(store, id)
   const p = useMemo(() => readImage(node), [node])
@@ -912,9 +919,15 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
       )
     )
   }
-  if (card.kind === 'input')
+  if (card.kind === 'input') {
+    const input = p.recipe && inputSlot(backend, p.recipe.model, modelInputs(backend, p.recipe.model, p.recipe.output), card.role)
     return (
-      <Panel store={store} icon={<Picture />} name={`${roleName[card.role]}：${readImage(source)?.name ?? '未命名'}`} deselect={deselect}>
+      <Panel
+        store={store}
+        icon={<Picture />}
+        name={`${input?.name ?? roleName[card.role]}：${readImage(source)?.name ?? '未命名'}`}
+        deselect={deselect}
+      >
         {own && (
           <Section store={store} name="输入" locked={!mayEdit}>
             {own.bodies[4]}
@@ -922,6 +935,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
         )}
       </Panel>
     )
+  }
   const r = p.results[card.index]
   if (!r) return null
   const { made } = r
@@ -970,7 +984,7 @@ function MadeStats({ store, made, seed = false }: { store: Store; made: Result['
             </Stat>
           )}
           {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
-          <Stat label="花费">{made.cost ? money(made.cost) : madeFree(backend, made) ? '免费' : '未标价'}</Stat>
+          <Stat label="花费">{made.cost ? money(made.cost) : madeFree(backend, made) ? '免费' : '价格未知'}</Stat>
         </>
       ) : (
         <Stat label="来源">导入</Stat>
@@ -1256,7 +1270,12 @@ function SharedFields({
   const outputs = new Set(recipes.map(({ recipe }) => recipe.output))
   const unit = outputs.size > 1 ? '' : outputs.has('video') ? ' 段' : ' 张'
   // A model picked must take every role any of them is fed in.
-  const roles = [...new Set(recipes.flatMap(({ id }) => inputEdges(doc, id).map((e) => e.role)))]
+  const roleSet = new Set<Socket>()
+  for (const { id } of recipes) {
+    for (const { role } of inputEdges(doc, id)) roleSet.add(role as Socket)
+    if (promptSource(doc, id)) roleSet.add(PROMPT)
+  }
+  const roles = [...roleSet]
   const toEngine = (close: () => void) => (plugin: string) => {
     close()
     jump(store, placeAt('engine', plugin))

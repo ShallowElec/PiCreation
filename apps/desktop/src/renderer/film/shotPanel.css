@@ -222,6 +222,19 @@
   color: #c4bcb2;
   font-size: inherit;
 }
+.shot-reuse-source {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.shot-input-issue {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  flex-basis: 100%;
+  color: #e3b26d;
+}
 .shot-reuse select {
   max-width: 130px;
   color: inherit;

@@ -1025,7 +1025,7 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
 
 /**
  * What a run takes and costs, in the inspector's foot: the time, when known, and the cost, 免费 when the run is `free`,
- * or 未标价 when it is neither priced nor free, as at a platform that names no price, each a label over its value. The
+ * or 价格未知 when it is neither priced nor free, as at a platform that names no price, each a label over its value. The
  * time has no bar: no length of run is full, so a bar would have no scale to read it by.
  */
 export function Estimate({ estimate, free, rate = null }: { estimate: Estimated | null; free: boolean; rate?: Cost | null }) {
@@ -1044,7 +1044,7 @@ export function Estimate({ estimate, free, rate = null }: { estimate: Estimated 
         </Stat>
       ) : (
         // A run charged by the hour has its rate told, without a time to weigh it by.
-        !rate && <Stat label="预计花费">{free ? '免费' : '未标价'}</Stat>
+        !rate && <Stat label="预计花费">{free ? '免费' : '价格未知'}</Stat>
       )}
       {rate && (
         <Stat label="显卡费率" mono>

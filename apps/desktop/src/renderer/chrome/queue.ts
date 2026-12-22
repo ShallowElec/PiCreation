@@ -25,7 +25,7 @@ export const mayContinue = (s: Pick<State, 'doc' | 'server' | 'principal'>, run:
   isPaused(run) && (s.server === undefined || readImage(s.doc.nodes[run.node])?.startedBy?.account === s.principal.account)
 
 /**
- * What the runs still to end of `runs` will cost: the sum of those priced, and 未标价 for any that is not and is not known
+ * What the runs still to end of `runs` will cost: the sum of those priced, and 价格未知 for any that is not and is not known
  * to be free, as one on a platform that names no price or on a machine paid for by the time; 免费 only when every one
  * is known to be, and 无 with none.
  */
@@ -35,7 +35,7 @@ export function comingText(runs: readonly RunState[], nodes: ProjectDocument['no
   if (!going.length) return '无'
   const costs = sumCosts(going.flatMap((r) => (r.cost ? [r.cost] : [])))
   const unpriced = going.some((r) => !r.cost && !runsFree(backend, [readImage(nodes[r.node])?.recipe?.model ?? '']))
-  return [costs.length && `约 ${costs.map(money).join(' + ')}`, unpriced && '未标价'].filter(Boolean).join(' + ') || '免费'
+  return [costs.length && `约 ${costs.map(money).join(' + ')}`, unpriced && '价格未知'].filter(Boolean).join(' + ') || '免费'
 }
 
 /**

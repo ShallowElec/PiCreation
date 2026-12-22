@@ -5,14 +5,20 @@
  * and the project itself, and only while it is mounted, so the cards nobody is working on read neither.
  */
 import type { ProjectDocument } from '@picreation/core'
+import type { Cost, MediaKind } from '@picreation/plugin-api'
 import { thumbUrl, type BackendInfo, type EnvInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   fitBlocker,
   fitChange,
   inputEdges,
+  inputIssue,
+  inputSlot,
+  modelBlocker,
+  modelInputs,
   money,
   placeOf,
   placesOf,
+  PROMPT,
   promptSource,
   readImage,
   runnableModels,
@@ -25,9 +31,12 @@ import {
   type ImageParams,
   type Provenance,
   type Recipe,
+  type Role,
+  type Socket,
 } from '@picreation/kernel/shared/image'
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
+import { roleHue } from '@picreation/kernel/shared/roles'
 import { composePrompt, OWN_PROMPT, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
@@ -36,6 +45,7 @@ import { api } from '../bridge'
 import {
   Again,
   Alert,
+  ChevronDown,
   Close,
   Generate,
   Globe,
@@ -44,6 +54,7 @@ import {
   Minus,
   Models,
   Monitor,
+  Picture,
   Play,
   Plus,
   Settings,
@@ -58,6 +69,7 @@ import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { awaitStart, StartMenu } from '../firstRun/start'
 import { quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
+import { toast } from '../toast'
 import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
@@ -82,6 +94,7 @@ import {
   type Estimated,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
+import { portName } from './wires'
 
 /**
  * What a card does that the canvas knows how: run a picture as its run button does, review its results, select it
@@ -204,9 +217,15 @@ export const stripFits = (h: number, video: boolean, failed: boolean): boolean =
 /** How many pictures or clips one run may make. */
 const MOST = 4
 
-/** The estimate on the run button: what a run costs where it is priced, else about how long it takes. */
-function estimateText(e: Estimated | null): string | null {
-  if (e?.costs.length) return e.costs.map(money).join(' + ')
+/** Formats declared costs; explicit zero prices read as 免费 rather than a currency amount. */
+function costText(costs: readonly Cost[]): string {
+  return costs.every((c) => c.amount === 0) ? '免费' : costs.map(money).join(' + ')
+}
+
+/** The estimate on the run button: what a run costs where it is priced, 价格未知 when unpriced and not free, else time. */
+function estimateText(e: Estimated | null, unknownCost = false): string | null {
+  if (e?.costs.length) return costText(e.costs)
+  if (unknownCost) return '价格未知'
   return e?.seconds === undefined ? null : `约 ${Math.max(1, Math.round(e.seconds))} 秒`
 }
 
@@ -214,8 +233,11 @@ function estimateText(e: Estimated | null): string | null {
  * The estimate as the run button's tip says it after its word, time and cost both where known: a tight row hides the
  * estimate on the button, and the tip is where the card still tells it.
  */
-function estimateTip(e: Estimated | null): string {
-  const parts = [...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]), ...(e?.costs ?? []).map(money)]
+function estimateTip(e: Estimated | null, unknownCost = false): string {
+  const parts = [
+    ...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]),
+    ...(e?.costs.length ? [costText(e.costs)] : unknownCost ? ['价格未知'] : []),
+  ]
   return parts.length ? `，预计${parts.join('，')}` : ''
 }
 
@@ -332,17 +354,41 @@ function wordless(store: Store, id: string): boolean {
   return !(source ? composePrompt(own, act.latestText(store, source.edge.from.node), source.mode) : own).trim()
 }
 
-/** What keeps a picture from running here: where it runs, what it lacks, or that it has no words to be made from. */
-type Stop = PlaceBlocker | 'lacking' | 'prompt'
+/** Every socket connected into picture `id`: its input images and its prompt snippet, if any. */
+function connectedSockets(doc: ProjectDocument, id: string): Socket[] {
+  const roles: Socket[] = inputEdges(doc, id).map((e) => e.role)
+  if (promptSource(doc, id)) roles.push(PROMPT)
+  return roles
+}
+
+/** Input conflict or missing required input for `recipe` on a known model; null when the model is absent or inputs fit. */
+export function cardInputIssue(backend: BackendInfo, recipe: Pick<Recipe, 'model' | 'output'>, roles: readonly Socket[]): string | null {
+  if (!backend.models.some((m) => m.id === recipe.model)) return null
+  return inputIssue(backend, recipe.model, recipe.output, roles)
+}
+
+/** Short single-label text for an input blocker on a run button, keeping the full reason in its tip and toast. */
+function inputShortLabel(issue: string): string {
+  const missing = /^请添加(.+)$/.exec(issue) ?? /^需要 \d+ 张(.+)$/.exec(issue)
+  return missing?.[1] ? `缺${missing[1]}` : '检查输入'
+}
+
+/** What keeps a picture from running here: where it runs, what it lacks, invalid/missing inputs, or no words. */
+type Stop = PlaceBlocker | 'lacking' | 'prompt' | { input: string }
 
 /**
- * What keeps picture `id` from running here (`recipeStop`), then whether it has no words (`wordless`), which its run
- * button does not show as a stop, so a click on it asks for them; null when nothing does or it has no recipe.
+ * What keeps picture `id` from running here (`recipeStop`), then input conflicts or missing required inputs, then
+ * whether it has no words (`wordless`), which its run button does not show as a stop, so a click on it asks for them;
+ * null when nothing does or it has no recipe.
  */
 function stopOf(store: Store, id: string): Stop | null {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return null
-  return recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance) ?? (wordless(store, id) ? 'prompt' : null)
+  const recipe = recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance)
+  if (recipe) return recipe
+  const input = cardInputIssue(store.state.backend, p.recipe, connectedSockets(store.state.doc, id))
+  if (input) return { input }
+  return wordless(store, id) ? 'prompt' : null
 }
 
 /**
@@ -359,11 +405,12 @@ interface Fix {
 /**
  * Goes to what fixes `stop`: where it runs to the 运行于 chooser, which `choose` opens, or the settings of the platform
  * or engine; a recipe its model cannot make to the model chooser (`model`); what it lacks to its 缺 N 项 menu, which
- * `lacking` opens; no words to where they are written (`prompt`).
+ * `lacking` opens; an input conflict to a toast naming it; no words to where they are written (`prompt`).
  */
 function openFix(store: Store, stop: Stop, fix: Fix): void {
   if (stop === 'lacking') fix.lacking()
   else if (stop === 'prompt') fix.prompt()
+  else if ('input' in stop) toast(stop.input)
   else openPlaceFix(store, stop, fix)
 }
 
@@ -546,7 +593,9 @@ export function PromptField({
  * they leave its own out (`replacesOwn`), the chip and the words. Words that name `OWN_PROMPT` take its own inside them
  * however the line joins, so their chip comes first, marked {}, with the prompt they make in its tip. With `unlink`, the
  * chip starts with the way to take the line away, which leaves the picture its own prompt alone: never at the end of the
- * line, where a busy card's stop button comes. `stacked` puts each on its own line, as a panel does.
+ * line, where a busy card's stop button comes. `stacked` puts each on its own line, as a panel does. When valid, an
+ * inline toggle lets the user expand the composed 完整提示词 without leaving the card; with `invalid`, the snippet stays
+ * visible as a warning to disconnect rather than silently applying.
  */
 export function PromptWith({
   store,
@@ -556,6 +605,7 @@ export function PromptWith({
   own,
   unlink,
   stacked,
+  invalid,
 }: {
   store: Store
   from: string
@@ -564,14 +614,17 @@ export function PromptWith({
   own: ReactNode
   unlink?: () => void
   stacked?: boolean
+  invalid?: string | undefined
 }) {
   const node = useStore(store, (s) => s.doc.nodes[from])
   const text = useMemo(() => readText(node), [node])
+  const [fullOpen, setFullOpen] = useState(false)
   const words = text?.text ?? ''
+  const composed = composePrompt(prompt, words, mode)
   const wraps = mode !== undefined && words.includes(OWN_PROMPT)
-  const tip = wraps ? composePrompt(prompt, words, mode) : words
+  const tip = wraps ? composed : words
   const chip = (
-    <span className="prompt-snippet">
+    <span className={`prompt-snippet${invalid ? ' invalid' : ''}`}>
       {unlink ? (
         <button className="prompt-unlink" aria-label="断开" data-tip="断开" onClick={unlink}>
           <Unlink />
@@ -579,22 +632,298 @@ export function PromptWith({
       ) : (
         <TextGlyph />
       )}
-      <span className="prompt-snippet-name" data-tip={tip || undefined} aria-description={tip || undefined}>
+      <span className="prompt-snippet-name" data-tip={invalid ?? (tip || undefined)} aria-description={invalid ?? (tip || undefined)}>
         {text?.name}
       </span>
-      {wraps && (
+      {!invalid && wraps && (
         <span className="prompt-snippet-wraps" aria-hidden>
           {'{}'}
         </span>
       )}
     </span>
   )
+  if (invalid) {
+    return (
+      <span className={`prompt-with invalid${stacked ? ' stacked' : ''}`}>
+        {chip}
+        <span className="prompt-invalid">{invalid}</span>
+      </span>
+    )
+  }
   return (
-    <span className={`prompt-with${stacked ? ' stacked' : ''}`}>
-      {(mode !== 'after' || wraps) && chip}
-      {replacesOwn(words, mode) ? <span className={`prompt-words${words.trim() ? '' : ' none'}`}>{words.trim() || '无提示词'}</span> : own}
-      {mode === 'after' && !wraps && chip}
-    </span>
+    <div className={`prompt-with-box${stacked ? ' stacked' : ''}`}>
+      <span className={`prompt-with${stacked ? ' stacked' : ''}`}>
+        {(mode !== 'after' || wraps) && chip}
+        {replacesOwn(words, mode) ? (
+          <span className={`prompt-words${words.trim() ? '' : ' none'}`}>{words.trim() || '无提示词'}</span>
+        ) : (
+          own
+        )}
+        {mode === 'after' && !wraps && chip}
+        <button
+          type="button"
+          className="prompt-full-toggle"
+          aria-expanded={fullOpen}
+          data-tip={fullOpen ? '收起完整提示词' : '查看完整提示词'}
+          onClick={() => setFullOpen((v) => !v)}
+        >
+          完整提示词
+        </button>
+      </span>
+      {fullOpen && (
+        <div className="prompt-full-preview" role="region" aria-label="完整提示词">
+          {composed.trim() || '无提示词'}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** One picture connected into a card (formal or draft), in document order. */
+export interface LinkedInput {
+  key: string
+  role: Role
+  from: string
+  name: string
+  still: string | undefined
+  empty: boolean
+  remove?: () => void
+}
+
+/**
+ * The card's media inputs row, shared by PictureCard and DraftCard: thumbnails and role names of connected pictures
+ * (preserving order, flagging incompatible/over-limit/empty sources), always-visible placeholders for missing required
+ * inputs (e.g. ＋ 首帧 / ＋ 原图), and in `expanded` (selected or draft) clickable optional input entries—one direct
+ * button when a single use is available, or an in-card expandable menu (kept inside `[data-node]` so `[data-port-in]`
+ * clicks bubble to the canvas port popover) when several uses apply.
+ */
+export function CardInputs({
+  store,
+  model,
+  output,
+  linked,
+  hasPromptLink,
+  expanded,
+  mayEdit,
+  onFixModel,
+}: {
+  store: Store
+  model: string
+  output: MediaKind
+  linked: readonly LinkedInput[]
+  hasPromptLink: boolean
+  expanded: boolean
+  mayEdit: boolean
+  onFixModel?: () => void
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const pickerRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!expanded) setMenuOpen(false)
+  }, [expanded])
+  useEffect(() => {
+    if (!menuOpen) return
+    const down = (e: PointerEvent) => {
+      if (!pickerRef.current?.contains(e.target as Node)) setMenuOpen(false)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', down, true)
+    document.addEventListener('keydown', key, true)
+    return () => {
+      document.removeEventListener('pointerdown', down, true)
+      document.removeEventListener('keydown', key, true)
+    }
+  }, [menuOpen])
+
+  const knownModel = backend.models.some((m) => m.id === model)
+  const spec = modelInputs(backend, model, output)
+  const roles: Socket[] = [...linked.map((i) => i.role), ...(hasPromptLink ? ([PROMPT] as const) : [])]
+  const issue = knownModel ? inputIssue(backend, model, output, roles) : null
+
+  // Count per declared slot (including legacy aliases) and annotate each linked item in original order.
+  const slotTotals = new Map<Role, number>()
+  const items = linked.map((item, index) => {
+    const slot = knownModel ? inputSlot(backend, model, spec, item.role) : undefined
+    const seen = slot ? (slotTotals.get(slot.role) ?? 0) : 0
+    if (slot) slotTotals.set(slot.role, seen + 1)
+    const label = slot?.name ?? portName[item.role]
+    let bad: string | null = null
+    let reason: string | null = null
+    if (knownModel) {
+      if (!slot) {
+        bad = '不支持'
+        reason = modelBlocker(backend, model, [item.role]) ?? `当前模型不支持${portName[item.role]}`
+      } else if (slot.max !== undefined && seen >= slot.max) {
+        bad = '超上限'
+        reason = `最多添加 ${slot.max} 张${slot.name}`
+      } else if (spec.maxImages !== undefined && index >= spec.maxImages) {
+        bad = '超上限'
+        reason = `最多添加 ${spec.maxImages} 张图片`
+      }
+    }
+    if (!bad && item.empty) {
+      bad = '无图'
+      reason = `输入「${item.name}」还没有图片`
+    }
+    return { item, slot, label, bad, reason }
+  })
+
+  const hasLast = linked.some((i) => i.role === 'last')
+  const required = knownModel
+    ? spec.images
+        .map((img) => {
+          const count = slotTotals.get(img.role) ?? 0
+          const min = img.role === 'first' && hasLast ? Math.max(img.min, 1) : img.min
+          return { img, count, missing: Math.max(0, min - count) }
+        })
+        .filter((x) => x.missing > 0)
+    : []
+  const requiredRoles = new Set(required.map((x) => x.img.role))
+  const totalFull = spec.maxImages !== undefined && linked.length >= spec.maxImages
+  const optional =
+    knownModel && expanded && mayEdit && !totalFull
+      ? spec.images.filter((img) => {
+          if (requiredRoles.has(img.role)) return false
+          const count = slotTotals.get(img.role) ?? 0
+          return img.max === undefined || count < img.max
+        })
+      : []
+
+  // Show the issue banner for real conflicts (unsupported, over-limit, or unsupported prompt); missing required slots
+  // already display their dedicated required placeholder buttons.
+  const hasConflict = items.some((x) => x.bad === '不支持' || x.bad === '超上限') || (knownModel && !spec.prompt && hasPromptLink)
+  const conflictText = hasConflict ? issue : null
+
+  if (!items.length && !required.length && !optional.length && !conflictText) return null
+
+  return (
+    <div className="card2d-inputs">
+      {(items.length > 0 || required.length > 0 || optional.length > 0) && (
+        <div className="card2d-inputs-row">
+          {items.map(({ item, label, bad, reason }) => (
+            <span
+              key={item.key}
+              className={`card2d-input-chip${bad ? ' warn' : ''}`}
+              style={{ '--hue': roleHue[item.role] } as CSSProperties}
+              data-tip={reason ?? `${label}：${item.name}`}
+            >
+              {item.still ? (
+                <img className="card2d-input-thumb" src={thumbUrl(item.still)} alt={item.name} draggable={false} />
+              ) : (
+                <span className="card2d-input-thumb empty" aria-hidden="true">
+                  <Picture />
+                </span>
+              )}
+              <span className="role-dot" />
+              <span className="card2d-input-role">{label}</span>
+              {bad && <span className="card2d-input-bad">{bad}</span>}
+              {mayEdit && item.remove && (
+                <button
+                  type="button"
+                  className="card2d-input-remove"
+                  aria-label={`断开「${item.name}」`}
+                  data-tip={`断开「${item.name}」`}
+                  onClick={item.remove}
+                >
+                  <Close />
+                </button>
+              )}
+            </span>
+          ))}
+          {required.map(({ img, missing }) => (
+            <button
+              key={`req-${img.role}`}
+              type="button"
+              className="card2d-input-add required"
+              style={{ '--hue': roleHue[img.role] } as CSSProperties}
+              data-port-in={img.role}
+              disabled={!mayEdit}
+              aria-label={`添加${img.name}`}
+              data-tip={`必选：请添加${img.name}`}
+            >
+              <Plus />
+              <span>{missing > 1 ? `${img.name}（缺 ${missing}）` : img.name}</span>
+            </button>
+          ))}
+          {optional.length === 1 &&
+            optional[0] &&
+            (() => {
+              const only = optional[0]
+              const count = slotTotals.get(only.role) ?? 0
+              const cap = only.max !== undefined ? `（${count}/${only.max}）` : ''
+              return (
+                <button
+                  type="button"
+                  className="card2d-input-add"
+                  style={{ '--hue': roleHue[only.role] } as CSSProperties}
+                  data-port-in={only.role}
+                  aria-label={`添加${only.name}`}
+                  data-tip={`添加${only.name}${cap}`}
+                >
+                  <Plus />
+                  <span>{only.name}</span>
+                  {only.max !== undefined && count > 0 && <small>{`${count}/${only.max}`}</small>}
+                </button>
+              )
+            })()}
+          {optional.length > 1 && (
+            <span className="card2d-input-picker" ref={pickerRef}>
+              <button
+                type="button"
+                className="card2d-input-add"
+                aria-expanded={menuOpen}
+                aria-label="添加输入"
+                data-tip={`添加输入：${optional.map((o) => o.name).join('、')}`}
+                onClick={() => setMenuOpen((o) => !o)}
+              >
+                <Plus />
+                <span>添加输入</span>
+                <ChevronDown />
+              </button>
+              {menuOpen && (
+                <div className="card2d-input-menu" role="menu" aria-label="选择输入用途">
+                  {optional.map((img) => {
+                    const count = slotTotals.get(img.role) ?? 0
+                    return (
+                      <button
+                        key={img.role}
+                        type="button"
+                        role="menuitem"
+                        className="card2d-input-option"
+                        style={{ '--hue': roleHue[img.role] } as CSSProperties}
+                        data-port-in={img.role}
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        <span className="role-dot" />
+                        <span>{img.name}</span>
+                        {img.max !== undefined && <small>{`${count}/${img.max}`}</small>}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </span>
+          )}
+        </div>
+      )}
+      {conflictText && (
+        <div className="card2d-input-issue" role="status">
+          <Alert />
+          <span>{conflictText}</span>
+          {onFixModel && mayEdit && (
+            <button type="button" className="link" onClick={onFixModel}>
+              换模型
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -619,7 +948,7 @@ function ModelChoice({ store, edit, recipe, close }: { store: Store; edit: Recip
   return (
     <ModelMenu
       {...reads}
-      listed={recipeRows(reads.info, recipe, edit.roles(reads.doc))}
+      listed={recipeRows(reads.info, recipe, edit.inputs?.(reads.doc) ?? edit.roles(reads.doc))}
       picked={recipe.model}
       tier={recipe.tier}
       pick={(model) => edit.set(fitChange(recipe, { model }, reads.info))}
@@ -1043,6 +1372,7 @@ export function SoloControls({
  * no words is refused by the backends too, but is no refusal here: its run button asks for them (`runOrFix`).
  */
 function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance | undefined, others: ModelPick[]) {
+  const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const check = useCheck(store, id, others)
   const steps = useStepsCost(store, id)
@@ -1056,11 +1386,12 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const quiet = useStore(store, quietSample)
   const needs = placed ? null : lacks
   const blocked = placed ?? (needs ? null : unsupported(backend, recipe))
-  const why = silent || quiet ? undefined : check?.find((c) => !c.result.ok)?.result.reason
+  const input = quiet ? null : cardInputIssue(backend, recipe, connectedSockets(doc, id))
+  const why = input || silent || quiet ? undefined : check?.find((c) => !c.result.ok)?.result.reason
   const refusal = why === undefined ? undefined : `无法生成：${why}`
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
-  const answered = blocked || needs || silent || refusal || !check ? null : checked(check, recipe.count)
+  const answered = blocked || needs || silent || input || refusal || !check ? null : checked(check, recipe.count)
   // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
   const usual = useStore(store, (s) => declared(s.backend, s.doc, recipe)?.seconds)
   const making = answered && (answered.seconds === undefined && usual !== undefined ? { ...answered, seconds: usual } : answered)
@@ -1070,7 +1401,10 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
     ...(making.seconds === undefined ? {} : { seconds: making.seconds + (steps.seconds ?? 0) }),
     costs: sumCosts([...making.costs, ...steps.costs]),
   }
-  return { blocked, needs, refusal, estimated, stop: steps.stop }
+  const models = [recipe.model, ...others.map((o) => o.model)]
+  const rate = useServerRate(store, models)
+  const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, models) && !rate
+  return { blocked, needs, input, refusal, estimated, unknownCost, stop: steps.stop }
 }
 
 /**
@@ -1138,7 +1472,7 @@ export function RunSummary({
   /** Whether its 缺 N 项 menu is open and how to open it, as a run of the description's Enter does. */
   needing: readonly [boolean, (open: boolean) => void]
 }) {
-  const { blocked, needs, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
+  const { blocked, needs, input, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
   const backend = useStore(store, (s) => s.backend)
   const free = runsFree(backend, [recipe.model, ...others.map((o) => o.model)])
   const rate = useServerRate(store, [recipe.model, ...others.map((o) => o.model)])
@@ -1164,6 +1498,10 @@ export function RunSummary({
             <DeclinedMenu store={store} anchor={warning} shown={needing} rows={[{ model: recipe.model, ids: [id] }]} />
           )}
           {startsFrom(backend, blocked) && <StartMenu store={store} anchor={warning} shown={needing} />}
+        </span>
+      ) : input ? (
+        <span className="card2d-warn" data-tip={input}>
+          {inputShortLabel(input)}
         </span>
       ) : (
         refusal && (
@@ -1334,8 +1672,8 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
   const stop = first === undefined ? null : stopOf(store, first)
   // A first one whose workflow its server's owner declined opens the way out of each declined one in place of 缺 N 项,
   // and one that waits for an engine or a key while nothing can run, the ways to start.
-  const declined = stop !== null && stop !== 'lacking' && stop !== 'prompt' && stop.fix === 'swap'
-  const starts = stop !== null && stop !== 'lacking' && stop !== 'prompt' && startsFrom(backend, stop)
+  const declined = stop !== null && stop !== 'lacking' && stop !== 'prompt' && !('input' in stop) && stop.fix === 'swap'
+  const starts = stop !== null && stop !== 'lacking' && stop !== 'prompt' && !('input' in stop) && startsFrom(backend, stop)
   const at = useRef<HTMLSpanElement>(null)
   const rows = declined
     ? [
@@ -1351,7 +1689,9 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
         ? `缺 ${lacksOf(store.state, first)} 项：补齐后才能生成`
         : stop === 'prompt'
           ? '先输入提示词'
-          : stop.reason
+          : 'input' in stop
+            ? stop.input
+            : stop.reason
       : `${label}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
   return (
     <>
@@ -1430,12 +1770,17 @@ function useRunGo(
   others: ModelPick[],
 ) {
   const check = useRunCheck(store, id, recipe, made, others)
-  const { blocked, needs, refusal, estimated } = check
+  const { blocked, needs, input, refusal, estimated, unknownCost } = check
   const label = runLabel(run, freshness, recipe)
-  const estimate = estimateText(estimated)
+  const estimate = estimateText(estimated, unknownCost)
+  const inputLabel = !blocked && !needs && input ? inputShortLabel(input) : null
   const badge = needs ? `缺 ${needs.needs.length} 项` : refusal ? '无法生成' : undefined
-  const text: RunText = blocked ? blockedText(label, blocked) : { word: label, estimate, ...(badge && { badge }) }
-  return { ...check, label, estimate, text }
+  const text: RunText = blocked
+    ? blockedText(label, blocked)
+    : inputLabel
+      ? { word: inputLabel, estimate: null }
+      : { word: label, estimate, ...(badge && { badge }) }
+  return { ...check, label, estimate, inputLabel, text }
 }
 
 /** RunGo's button, from what `said` of it (`useRunGo`); `lacksApart`, without its 缺 N 项, which a bare row shows apart. */
@@ -1456,7 +1801,7 @@ function RunButton({
   said: ReturnType<typeof useRunGo>
   lacksApart?: boolean
 }) {
-  const { blocked, needs, refusal, estimated, stop, label, estimate } = said
+  const { blocked, needs, input, inputLabel, refusal, estimated, unknownCost, stop, label, estimate } = said
   const own = useState(false)
   const shown = needing ?? own
   const key = useKeyOf(store)
@@ -1469,11 +1814,11 @@ function RunButton({
   const declined = blocked?.fix === 'swap'
   // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
-  const tip = blocked?.reason ?? lacking ?? refusal ?? `${label}${estimateTip(estimated)}${stops} ${key('run')}`
+  const tip = blocked?.reason ?? lacking ?? input ?? refusal ?? `${label}${estimateTip(estimated, unknownCost)}${stops} ${key('run')}`
   if (busy) return null
   if (stopped) return <Stopped said={stopped} />
   return (
-    <span className={`card2d-go${blocked || needs ? ' blocked' : ''}`} ref={at}>
+    <span className={`card2d-go${blocked || needs || inputLabel ? ' blocked' : ''}`} ref={at}>
       <button
         className="card2d-run"
         aria-description={tip}
@@ -1481,9 +1826,9 @@ function RunButton({
         onClick={needs || declined || starts ? () => shown[1](true) : go}
       >
         {label === '生成' ? <Generate /> : <Again />}
-        {blocked?.fix !== 'choose' && <span className="card2d-value">{label}</span>}
+        {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
-        {(blocked || refusal) && <span className="card2d-warn">{blocked ? blocked.label : '无法生成'}</span>}
+        {(blocked || inputLabel || refusal) && <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? '无法生成')}</span>}
       </button>
       {needs && !lacksApart && (
         <ReadinessChip
@@ -1547,8 +1892,18 @@ export function draftBlocker(info: BackendInfo, recipe: Recipe, envs: readonly E
 }
 
 /** What DraftGo's button shows: 生成 with what a run of `recipe` is declared to take and cost, or what fixes `blocked`. */
-export function draftText(info: BackendInfo, doc: ProjectDocument, recipe: Recipe, blocked: PlaceBlocker | null): RunText {
-  return blocked ? blockedText('生成', blocked) : { word: '生成', estimate: estimateText(declared(info, doc, recipe)) }
+export function draftText(
+  info: BackendInfo,
+  doc: ProjectDocument,
+  recipe: Recipe,
+  blocked: PlaceBlocker | null,
+  issue?: string | null,
+): RunText {
+  if (blocked) return blockedText('生成', blocked)
+  if (issue) return { word: inputShortLabel(issue), estimate: null }
+  const estimated = declared(info, doc, recipe)
+  const unknownCost = !!estimated && !estimated.costs.length && !runsFree(info, [recipe.model])
+  return { word: '生成', estimate: estimateText(estimated, unknownCost) }
 }
 
 /**
@@ -1561,6 +1916,7 @@ export function DraftGo({
   store,
   recipe,
   blocked,
+  issue,
   go,
   menu,
   put,
@@ -1568,23 +1924,33 @@ export function DraftGo({
   store: Store
   recipe: Recipe
   blocked: PlaceBlocker | null
+  issue?: string | null | undefined
   go(): void
   menu: readonly [boolean, (open: boolean) => void]
   put(model: string): void
 }) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
+  const rate = useServerRate(store, [recipe.model])
   const key = useKeyOf(store)
   const at = useRef<HTMLSpanElement>(null)
-  const estimated = blocked ? null : declared(backend, doc, recipe)
-  const estimate = estimateText(estimated)
-  const tip = blocked?.reason ?? `生成${estimateTip(estimated)} ${key('run')}`
+  const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
+  const estimated = blocked || inputLabel ? null : declared(backend, doc, recipe)
+  const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, [recipe.model]) && !rate
+  const estimate = estimateText(estimated, unknownCost)
+  const tip = blocked?.reason ?? (inputLabel ? issue : null) ?? `生成${estimateTip(estimated, unknownCost)} ${key('run')}`
   return (
-    <span className={`card2d-go${blocked ? ' blocked' : ''}`} ref={at}>
-      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} aria-description={tip} data-tip={tip} onClick={go}>
+    <span className={`card2d-go${blocked || inputLabel ? ' blocked' : ''}`} ref={at}>
+      <button
+        className="card2d-run"
+        aria-label={blocked?.reason ?? (inputLabel ? issue : null) ?? '生成'}
+        aria-description={tip}
+        data-tip={tip}
+        onClick={go}
+      >
         <Generate />
-        {blocked?.fix !== 'choose' && <span className="card2d-value">生成</span>}
-        {blocked && <span className="card2d-warn">{blocked.label}</span>}
+        {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">生成</span>}
+        {(blocked || inputLabel) && <span className="card2d-warn">{blocked ? blocked.label : inputLabel}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
       </button>
       {blocked?.fix === 'swap' && (

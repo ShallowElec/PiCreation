@@ -5,6 +5,7 @@ import type { Rect } from '../camera'
 import { EditTool, type EditLook } from '../EditLayer'
 import type { Guide } from '../geometry'
 import type { GestureState } from '../hooks/usePointerGestures'
+import type { DropZones } from '../ImageNode'
 import { DraftCard } from '../NodeCard'
 import type { Picture } from './NodesLayer'
 
@@ -13,6 +14,8 @@ export function BarsLayer({
   store,
   draft,
   ghost,
+  drop,
+  takes,
   changeDraft,
   finishDraft,
   cancelDraft,
@@ -25,6 +28,8 @@ export function BarsLayer({
   store: Store
   draft: Draft | null
   ghost: Rect | null
+  drop: DropZones | null
+  takes: string | null
   changeDraft(update: (d: Draft) => Draft): void
   finishDraft(start: boolean, others: ModelPick[]): void
   cancelDraft(): void
@@ -45,6 +50,8 @@ export function BarsLayer({
           store={store}
           draft={draft}
           rect={ghost}
+          drop={drop}
+          takes={takes}
           change={changeDraft}
           create={finishDraft}
           cancel={cancelDraft}

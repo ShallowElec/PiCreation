@@ -62,7 +62,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     scene: { items: [], cards: [], frames: [], hidden: new Map(), index: { query }, selected: NOTHING } as unknown as Scene,
     setSelection: (ids) => said.selections.push(ids),
     setEdgeSelected: (id) => said.edges.push(id),
-    landing: () => ({ target: null, zone: 'reference' }),
+    landing: () => ({ target: null, choose: false, zone: 'reference' }),
     connect: () => undefined,
     dragOut: { armDragOut: () => false, releaseDragSource: () => undefined },
     ...more,
@@ -169,7 +169,7 @@ it('with the pan tool picked, a left drag over pictures pans instead of boxing t
 
 it('a wire drawn out of a port renders the canvas only when the port it would land on changes', () => {
   const landing = (_: string, at: { x: number }) =>
-    at.x < 100 ? { target: null, zone: 'reference' as const } : { target: 'b', zone: 'init' as const }
+    at.x < 100 ? { target: null, choose: false, zone: 'reference' as const } : { target: 'b', choose: false, zone: 'init' as const }
   const { said, send } = canvas(() => [], 'select', { landing })
   send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
   const started = said.renders
@@ -219,7 +219,7 @@ it('a line drawn from a port while a new picture is written keeps that picture a
   const { send } = canvas(() => [], 'select', {
     draftRef: { current: {} },
     finishDraft: async () => void finishes++,
-    landing: () => ({ target: 'draft', zone: 'reference' }),
+    landing: () => ({ target: 'draft', choose: false, zone: 'reference' }),
     connect: (from, to, role) => linked.push([from, to, role]),
   })
   send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
@@ -412,4 +412,16 @@ it.each([
   })
   doubleClick(40, 10, on === 'island' ? { '[data-island]': '/a' } : {})
   expect({ opened: projects.open.mock.calls.length, made: projects.create.mock.calls.length }).toEqual(asked)
+})
+
+it('the named area under the pointer at release decides the input even without another pointer move', () => {
+  const picked: string[] = []
+  const { send } = canvas(() => [], 'select', {
+    landing: (_, at) => ({ target: 'b', zone: at.y > 150 ? 'last' : 'first', choose: at.y === 150 }),
+    connect: (_, __, role) => picked.push(role),
+  })
+  send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
+  send('onPointerMove', 120, 150)
+  send('onPointerUp', 120, 200)
+  expect(picked).toEqual(['last'])
 })

@@ -552,10 +552,10 @@ export class Store {
 }
 
 /**
- * The inspector's sections folded until the user unfolds them: they are read seldom, and 流程 asks the kernel for the
+ * The inspector's sections folded until the user unfolds them: they are read seldom, and 提交内容 asks the kernel for the
  * picture's pipeline each time it shows.
  */
-const FOLDED_AT_FIRST: readonly string[] = ['流程', '对比与网格']
+const FOLDED_AT_FIRST: readonly string[] = ['提交内容', '对比与网格']
 
 /** Where a device keeps the inspector's sections folded. */
 const FOLDED = 'picreation.foldedSections'

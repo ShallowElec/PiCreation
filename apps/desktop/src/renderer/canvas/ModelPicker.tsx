@@ -14,13 +14,13 @@ import { gb } from '@picreation/kernel/shared/gpu'
 import {
   canMake,
   fitRecipe,
-  modelBlocker,
+  inputIssue,
   placeOf,
   placesOf,
   readImage,
   stillOf,
   type Recipe,
-  type Role,
+  type Socket,
 } from '@picreation/kernel/shared/image'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
@@ -207,8 +207,8 @@ export function placeName(info: Pick<BackendInfo, 'backends'>, backend: string):
 interface Row {
   model: BackendModel
   places: string[]
-  /** Why it cannot take the recipe's inputs (`modelBlocker`); null when it can. Where it runs is `rowBlocker`'s. */
-  refused: string | null
+  /** What has to be repaired after choosing this model. It warns, without making the model unpickable. */
+  inputIssue: string | null
   /** Picking it would drop the recipe's LoRAs, which its backend does not offer for it. */
   drops: boolean
 }
@@ -225,12 +225,11 @@ interface RowBlocker {
 }
 
 /**
- * Why `row`'s model cannot run now: it cannot take the recipe's inputs, or where it runs or, not settled yet, every
- * backend that offers it cannot run it (`placesBlocker`), or its backend lists things it still lacks, set up in that
- * engine; null when it can. `envs` tell an engine not installed from one not running.
+ * Why `row`'s model cannot run now: where it runs or, not settled yet, every backend that offers it cannot run it
+ * (`placesBlocker`), or its backend lists things it still lacks, set up in that engine; null when it can. A model
+ * whose inputs need repair remains selectable, so people can switch first and repair the preserved lines afterwards.
  */
 function rowBlocker(info: BackendInfo, envs: readonly EnvInfo[], row: Row): RowBlocker | null {
-  if (row.refused) return { state: 'unsupported', why: row.refused }
   const b = placesBlocker(info, envs, row.model.id)
   // A key the platform refused reads as its card says it, 密钥无效, not as one never given.
   if (b) return { ...b, state: b.state === 'elsewhere' ? 'unsupported' : b.refused ? 'invalidKey' : b.state }
@@ -241,14 +240,14 @@ function rowBlocker(info: BackendInfo, envs: readonly EnvInfo[], row: Row): RowB
 }
 
 /** The models that can make what `recipe` makes, each once, as `info` lists them: its entry where it runs first. */
-export function recipeRows(info: BackendInfo, recipe: Recipe, roles: readonly Role[]): Row[] {
+export function recipeRows(info: BackendInfo, recipe: Recipe, roles: readonly Socket[]): Row[] {
   const seen = new Set<string>()
   return info.models.flatMap((model) => {
     if (seen.has(model.id) || !canMake(info, model.id, recipe.output)) return []
     seen.add(model.id)
     // The same fitting a pick does, so the row says exactly when picking it drops a LoRA.
     const drops = fitRecipe({ ...recipe, model: model.id }, info).loras.length < recipe.loras.length
-    return [{ model, places: placesOf(info, model.id), refused: modelBlocker(info, model.id, roles), drops }]
+    return [{ model, places: placesOf(info, model.id), inputIssue: inputIssue(info, model.id, recipe.output, roles), drops }]
   })
 }
 
@@ -258,18 +257,16 @@ export function taskRows(info: BackendInfo, task: string): Row[] {
   return info.models.flatMap((model) => {
     if (seen.has(model.id) || !model.capabilities.includes(task)) return []
     seen.add(model.id)
-    return [{ model, places: placesOf(info, model.id), refused: null, drops: false }]
+    return [{ model, places: placesOf(info, model.id), inputIssue: null, drops: false }]
   })
 }
-
-const VIDEO = '视频'
 
 /**
  * The group a model is listed under: 视频 for one that makes videos, else its base-model family, else 云端 for a
  * platform's, as a platform names none.
  */
 function groupOf(info: BackendInfo, m: BackendModel): string {
-  if (m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video')) return VIDEO
+  if (m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video')) return '视频'
   if (m.family) return familyName(m.family)
   return placeName(info, m.backend).cloud ? '云端' : '其他'
 }
@@ -452,7 +449,7 @@ function ModelRow({
   onKeys(plugin: string): void
   onMachine(machine: string): void
 }) {
-  const { model, places, drops } = row
+  const { model, places, drops, inputIssue } = row
   const tip = !blocker ? undefined : blocker.state === 'lacking' ? `缺少：${blocker.why}` : blockedTip(blocker.state, blocker.why)
   // A platform the last check did not reach may answer now, so its model stays a choice that says it may not.
   const away = blocker ? undefined : modelUnreached(info, model.id)
@@ -483,11 +480,16 @@ function ModelRow({
         <span className="picker-name">{model.name}</span>
         <span className="picker-chips">
           {capabilityTags(model.capabilities).map((tag) => (
-            <Chip key={tag} tone={tag === VIDEO ? 'video' : 'neutral'}>
+            <Chip key={tag} tone={tag.includes('视频') || tag === '首尾帧' ? 'video' : 'neutral'}>
               {tag}
             </Chip>
           ))}
           {drops && <Chip tone="warn">LoRA 不适用</Chip>}
+          {inputIssue && (
+            <Chip tone="warn" tip={inputIssue}>
+              输入需调整
+            </Chip>
+          )}
         </span>
       </span>
       {blocker?.state === 'lacking' ? (
@@ -608,7 +610,7 @@ export function PlaceChooser({
         const tip = away ?? blocker?.reason ?? unreachedTip(info, m.backend)
         const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
         // A machine's rate is its chip; one not heard of yet may have one.
-        const cost = price ? priceText(price) : cloud ? '未标价' : id === undefined || (machine && !machine.rate) ? '免费' : undefined
+        const cost = price ? priceText(price) : cloud ? '价格未知' : id === undefined || (machine && !machine.rate) ? '免费' : undefined
         const s = seconds.get(m.backend)
         const size = entryOf(m, library)?.size
         const vram = id === undefined ? gpu.devices[0]?.totalBytes : machine?.gpus?.[0]?.totalBytes

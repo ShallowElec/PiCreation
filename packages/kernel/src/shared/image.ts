@@ -609,7 +609,11 @@ export function runBlocker(doc: ProjectDocument, node: string, info: Offering): 
   const misplaced = inputs.find((i) => !rolesFor(output).includes(i.role))
   if (misplaced) return `「${nameOf(misplaced)}」不能作${outputName[output]}的${roleName[misplaced.role]}：改接或断开`
   const sent = sendable(doc, inputs)
-  return typeof sent === 'string' ? sent : null
+  if (typeof sent === 'string') return sent
+  if (!info.models.some((m) => m.id === p.recipe?.model)) return null
+  const connected: Socket[] = inputs.map((i) => i.role)
+  if (promptSource(doc, node)) connected.push(PROMPT)
+  return inputIssue(info, p.recipe.model, output, connected)
 }
 
 const isPicture = <T extends { asset: string | null }>(input: T): input is T & { asset: string } =>
@@ -644,7 +648,7 @@ function reaches(doc: ProjectDocument, start: string, goal: string): boolean {
 }
 
 const notAccepted: Record<Role, string> = {
-  reference: '当前模型不支持参考图：需要编辑 LoRA',
+  reference: '当前模型不支持参考图',
   init: '当前模型不支持底图',
   control: '当前模型没有可用的 ControlNet',
   first: '当前模型不能从图片生成视频',
@@ -655,7 +659,80 @@ const notAccepted: Record<Role, string> = {
 export function modelBlocker(catalog: Offering, model: string, roles: readonly Role[]): string | null {
   const able = capabilitiesOf(catalog, model)
   const role = roles.find((r) => !able.includes(roleNeeds[r]) || (r === 'control' && !offersFor(catalog, model).controls.length))
-  return role ? notAccepted[role] : null
+  if (role) return notAccepted[role]
+  const limits = catalog.models.find((m) => m.id === model)?.imageInputs
+  if (limits?.mode === 'source' && roles.filter((r) => r === 'init' || r === 'reference').length > 1) return '最多添加 1 张原图'
+  if (limits?.maxImages !== undefined && roles.length > limits.maxImages) return `最多添加 ${limits.maxImages} 张图片`
+  if (limits?.references !== undefined && roles.filter((r) => r === 'reference').length > limits.references)
+    return `最多添加 ${limits.references} 张参考图`
+  return null
+}
+
+interface ImageInput {
+  role: Role
+  name: string
+  min: number
+  max?: number
+}
+
+/** The catalog puts the selected running location first. Expose only distinct uses of a picture. */
+export function modelInputs(catalog: Offering, model: string, output: MediaKind) {
+  const entry = catalog.models.find((m) => m.id === model)
+  const limits = entry?.imageInputs
+  const capabilities = capabilitiesOf(catalog, model)
+  const images: ImageInput[] = []
+  for (const role of rolesFor(output)) {
+    if (modelBlocker(catalog, model, [role])) continue
+    if (limits?.mode === 'references' && role === 'init') continue
+    if (limits?.mode === 'source' && role === 'reference') continue
+    if (role === 'reference') {
+      const min =
+        limits?.references ?? (limits?.mode === 'references' && !capabilities.includes('text-to-image') && output === 'image' ? 1 : 0)
+      const max = limits?.references ?? limits?.maxImages
+      images.push({ role, name: '参考图', min, ...(max !== undefined ? { max } : {}) })
+    } else {
+      const required =
+        (role === 'first' && !capabilities.includes('text-to-video')) ||
+        (role === 'init' && !capabilities.includes('text-to-image')) ||
+        (role !== 'control' && limits?.required?.includes(role))
+      const name = role === 'init' && limits?.mode === 'source' ? '原图' : roleName[role]
+      images.push({ role, name, min: required ? 1 : 0, max: 1 })
+    }
+  }
+  return {
+    prompt: entry?.takes?.includes('prompt') ?? true,
+    images,
+    strength: images.some((i) => i.role === 'init') && (limits === undefined || limits.strength === true),
+    ...(limits?.maxImages === undefined ? {} : { maxImages: limits.maxImages }),
+  }
+}
+
+/** Older projects may use either name for a picture when the provider combines both into one input. */
+export function inputSlot(catalog: Offering, model: string, spec: ReturnType<typeof modelInputs>, role: Role) {
+  const mode = catalog.models.find((m) => m.id === model)?.imageInputs?.mode
+  const slot = mode === 'source' && role === 'reference' ? 'init' : mode === 'references' && role === 'init' ? 'reference' : role
+  if (slot !== role && !capabilitiesOf(catalog, model).includes(roleNeeds[role])) return undefined
+  return spec.images.find((i) => i.role === slot)
+}
+
+/** An incomplete set may be wired up one line at a time, but cannot run. Count older aliases without rewriting the graph. */
+export function inputIssue(catalog: Offering, model: string, output: MediaKind, inputs: readonly Socket[]): string | null {
+  const spec = modelInputs(catalog, model, output)
+  if (!spec.prompt && inputs.includes(PROMPT)) return '当前工作流不接收提示词'
+  const pictures = inputs.filter((r) => r !== PROMPT)
+  const misplaced = pictures.find((r) => !rolesFor(output).includes(r))
+  if (misplaced) return `${roleName[misplaced]}不适用于${outputName[output]}`
+  const reason = modelBlocker(catalog, model, pictures)
+  if (reason) return reason
+  const slots = pictures.map((r) => inputSlot(catalog, model, spec, r))
+  for (const item of spec.images) {
+    const { name, min, max } = item
+    const count = slots.filter((slot) => slot === item).length
+    if (count < min) return min > 1 ? `需要 ${min} 张${name}` : `请添加${name}`
+    if (max !== undefined && count > max) return `最多添加 ${max} 张${name}`
+  }
+  if (pictures.includes('last') && !pictures.includes('first')) return '请添加首帧'
+  return null
 }
 
 /**
@@ -693,6 +770,7 @@ export function connectBlocker(
     if (role !== PROMPT) return `提示词片段只能接到「文本」插口，不能作为${roleName[role]}`
     if (!text) return '只有提示词片段能接到这里'
     if (!target.recipe) return '导入的图片不能有输入'
+    if (catalog && !modelInputs(catalog, target.recipe.model, target.recipe.output).prompt) return '当前工作流不接收提示词'
     const taken = promptSource(doc, to)
     return taken && taken.edge.id !== replacing && taken.edge.from.node === from ? '已经连过了' : null
   }
@@ -707,6 +785,11 @@ export function connectBlocker(
   if (feeds && kindOf(feeds) !== 'image') return `只有图片能作为${roleName[role]}`
   const existing = inputEdges(doc, to).filter(({ edge }) => edge.id !== replacing)
   if (existing.some(({ edge }) => edge.from.node === from)) return '已经连过了'
+  if (catalog?.models.find((m) => m.id === model)?.imageInputs) {
+    const kept = existing.filter((i) => i.role !== role || !singleRoles.has(role))
+    const over = modelBlocker(catalog, model, [...kept.map((i) => i.role), role])
+    if (over) return over
+  }
   if (from !== null && reaches(doc, to, from)) return '会连成一个圈'
   return null
 }

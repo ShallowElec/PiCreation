@@ -36,6 +36,7 @@ export function seeThrough(p: ImageParams, asset: string | undefined): boolean {
 
 /** A line being dragged onto this picture: the socket it would land on, and why each one cannot be taken. */
 export interface DropZones {
+  choose?: boolean
   zone: Socket
   blockers: Record<Socket, string | null>
 }

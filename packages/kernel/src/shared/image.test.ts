@@ -10,7 +10,9 @@ import {
   fitRecipe,
   freshness,
   IMAGE,
+  inputIssue,
   modelBlocker,
+  modelInputs,
   money,
   nameFromPrompt,
   offersFor,
@@ -425,7 +427,7 @@ describe('modelBlocker', () => {
   it.each<[string, string, Role[], string | null]>([
     ['nothing for a model without inputs', 'flux', [], null],
     ['nothing for a model that takes every input', 'xl', ['init', 'control'], null],
-    ['the first input a model cannot take', 'flux', ['reference', 'init'], '当前模型不支持参考图：需要编辑 LoRA'],
+    ['the first input a model cannot take', 'flux', ['reference', 'init'], '当前模型不支持参考图'],
     ['a layout for a model whose own backend has no control adapter', 'cloud', ['control'], '当前模型没有可用的 ControlNet'],
   ])('says %s', (_, model, roles, reason) => {
     expect(modelBlocker(two, model, roles)).toBe(reason)
@@ -548,6 +550,72 @@ const sizeOnly: Offering = {
   backends: [{ id: 'b', offers: nothingOffered }],
 }
 
+describe('what a model can actually receive', () => {
+  const model = { id: 'm', name: 'Clip', tiers: [] }
+  const catalog = (extra: Partial<BackendCatalog['models'][number]>): BackendCatalog => ({
+    ...nothingOffered,
+    ready: true,
+    capabilities: [],
+    models: [{ ...model, ...extra }],
+  })
+
+  it('distinguishes a text-only video, a required first frame and optional paired frames', () => {
+    const text = catalog({ capabilities: ['text-to-video'] })
+    const first = catalog({ capabilities: ['image-to-video'] })
+    const both = catalog({ capabilities: ['text-to-video', 'image-to-video', 'last-frame'] })
+    expect(modelInputs(text, 'm', 'video').images).toEqual([])
+    expect(modelInputs(first, 'm', 'video').images).toEqual([{ role: 'first', name: '首帧', min: 1, max: 1 }])
+    expect(inputIssue(first, 'm', 'video', [])).toContain('首帧')
+    expect(inputIssue(both, 'm', 'video', [])).toBeNull()
+    expect(inputIssue(both, 'm', 'video', ['last'])).toContain('首帧')
+    expect(inputIssue(both, 'm', 'video', ['first', 'last'])).toBeNull()
+  })
+
+  it('exposes redraw strength only for workflows that can set denoise', () => {
+    const info = catalog({ capabilities: ['image-to-image'], imageInputs: { required: ['init'] } })
+    expect(modelInputs(info, 'm', 'image').strength).toBe(false)
+    const redraw = catalog({ capabilities: ['image-to-image'], imageInputs: { required: ['init'], strength: true } })
+    expect(modelInputs(redraw, 'm', 'image').strength).toBe(true)
+  })
+
+  it('counts both legacy input names against a single source before connecting or running', () => {
+    const info = catalog({ capabilities: ['image-to-image', 'references'], imageInputs: { mode: 'source', maxImages: 1, strength: false } })
+    const pictures = [picture('a'), picture('b'), picture('c')]
+    const one = doc(pictures, [['a', 'b', 'reference']])
+    expect(modelInputs(info, 'm', 'image')).toEqual({
+      prompt: true,
+      strength: false,
+      maxImages: 1,
+      images: [{ role: 'init', name: '原图', min: 1, max: 1 }],
+    })
+    expect(runBlocker(one, 'b', info)).toBeNull()
+    expect(connectBlocker(one, 'c', 'b', 'init', info)).toContain('1 张')
+    expect(connectBlocker(one, 'c', 'b', 'init', info, 'e0')).toBeNull()
+    const old = doc(pictures, [
+      ['a', 'b', 'reference'],
+      ['c', 'b', 'init'],
+    ])
+    expect(runBlocker(old, 'b', info)).toBe('最多添加 1 张原图')
+    expect(inputIssue(info, 'm', 'image', [])).toContain('原图')
+  })
+
+  it('only offers one use for a shared image list and accepts an old base image', () => {
+    const info = catalog({
+      capabilities: ['text-to-image', 'references', 'image-to-image', 'control'],
+      imageInputs: { mode: 'references', strength: false },
+    })
+    expect(modelInputs(info, 'm', 'image').images).toEqual([{ role: 'reference', name: '参考图', min: 0 }])
+    expect(inputIssue(info, 'm', 'image', ['reference', 'init'])).toBeNull()
+  })
+
+  it('prevents missing or extra references in a workflow with two marked slots', () => {
+    const info = catalog({ capabilities: ['text-to-image', 'references'], imageInputs: { references: 2 } })
+    expect(inputIssue(info, 'm', 'image', ['reference'])).toContain('2 张')
+    expect(inputIssue(info, 'm', 'image', ['reference', 'reference'])).toBeNull()
+    expect(inputIssue(info, 'm', 'image', ['reference', 'reference', 'reference'])).toContain('2 张')
+  })
+})
+
 describe('runBlocker', () => {
   it.each([
     ['an imported picture', doc([picture('a', { recipe: null })]), '导入的图片不需要生成'],
@@ -605,6 +673,12 @@ describe('a text feeding a picture’s description', () => {
   it('keeps a picture fed an empty text from running, though its model takes no prompt', () => {
     const d = fed([text('t', ' '), picture('a', { recipe: { ...recipe, prompt: '' } })], 't', ['a'])
     expect(runBlocker(d, 'a', sizeOnly)).toBe('提示词片段「t」还是空的')
+  })
+
+  it('will not offer a shared prompt to a workflow that has no prompt binding, even through an old connection', () => {
+    const nodes = [text('t', '海边'), picture('a')]
+    expect(connectBlocker(fed(nodes, 't', []), 't', 'a', PROMPT, sizeOnly)).toContain('不接收提示词')
+    expect(runBlocker(fed(nodes, 't', ['a']), 'a', sizeOnly)).toContain('不接收提示词')
   })
 
   /** Picture a with prompt `own`, fed text `words` by `mode`; with none, by a line drawn before lines had one. */

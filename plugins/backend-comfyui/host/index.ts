@@ -44,7 +44,7 @@ import { Comfy, type Image, type Queued, type SavedFile } from './client.ts'
 import { isEditor, onlyInPage, toApi, UNREADABLE, type Editor, type ObjectInfo } from './editor.ts'
 import { carried, Dropped, refsIn, rough, type Stored } from './importer.ts'
 import { ENV, Managed } from './managed.ts'
-import { marksOf, picturesLacking, type Marks } from './marks.ts'
+import { imageInputsOf, marksOf, picturesLacking, type Marks } from './marks.ts'
 import type { Nodes } from './nodes.ts'
 import { stepsOf } from './packSteps.ts'
 import { downloadOf, lacking, libraryKindOf, listedFiles, relocate, templatesOf, type ModelFile, type Template } from './templates.ts'
@@ -342,6 +342,7 @@ export class ComfyBackend implements Backend {
         // A run sets only what `fill` writes, which for one not converted yet may be any of it.
         const takes = w.graph ? takesOf(w.graph, w.marks) : [...SETTINGS]
         const fixed = w.graph && fixedOf(w.graph, w.marks)
+        const imageInputs = w.graph && w.marks ? imageInputsOf(w.marks, w.graph) : undefined
         return w.capabilities
           ? [
               {
@@ -352,6 +353,7 @@ export class ComfyBackend implements Backend {
                 ...(lacking.length ? { lacking } : {}),
                 tiers: [],
                 capabilities: w.capabilities,
+                ...(imageInputs ? { imageInputs } : {}),
                 ...(w.marks?.fields.length ? { fields: w.marks.fields.map((f) => f.field) } : {}),
                 takes,
                 ...(fixed && Object.keys(fixed).length ? { fixed } : {}),

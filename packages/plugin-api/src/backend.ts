@@ -134,6 +134,15 @@ export interface ModelChoice extends Choice {
   levels?: Record<string, QualityLevel>
   /** What it can do; left out, what the backend's catalog says. */
   capabilities?: Capability[]
+  /** Picture inputs that share one list or a single source, or are required by a marked workflow. */
+  imageInputs?: {
+    mode?: 'references' | 'source'
+    maxImages?: number
+    strength?: boolean
+    /** Exact number of images required by marked reference slots. */
+    references?: number
+    required?: ('init' | 'first' | 'last')[]
+  }
   limits?: Limits
   /** About how long one run takes, in seconds: the app shows progress from it when the backend reports none. */
   seconds?: number

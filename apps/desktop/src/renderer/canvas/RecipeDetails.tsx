@@ -10,6 +10,8 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import {
   currentResult,
   inputEdges,
+  inputSlot,
+  modelInputs,
   offersFor,
   outputName,
   PROMPT,
@@ -101,6 +103,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   const recipe = p.recipe
   const set = (patch: Parameters<typeof act.setRecipe>[2]) => void act.setRecipe(store, id, patch)
   const inputs = inputEdges(doc, id)
+  const inputSpec = modelInputs(backend, recipe.model, recipe.output)
   const text = promptSource(doc, id)
   // The pickers list what the backend that runs the recipe's model offers, which need not be the active one.
   const offers = offersFor(backend, recipe.model)
@@ -273,6 +276,8 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
         const r = source && currentResult(source)
         const still = r && stillOf(r)
         const name = source?.name ?? '?'
+        const roleSpec = inputSlot(backend, recipe.model, inputSpec, role)
+        const label = roleSpec?.name ?? portName[role]
         return (
           <div key={edge.id} className="input-item">
             <div className="input-row">
@@ -281,13 +286,22 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
                 {name}
               </span>
               <span className="role-chip" style={hueOf(role)}>
-                <Chip label={portName[role]} title="换作用">
-                  {(close) => <RoleItems store={store} edge={edge.id} to={id} role={role} output={recipe.output} close={close} />}
+                <Chip label={label} title="换作用">
+                  {(close) => (
+                    <RoleItems
+                      store={store}
+                      edge={edge.id}
+                      to={id}
+                      role={role}
+                      roles={inputSpec.images.map((input) => input.role)}
+                      close={close}
+                    />
+                  )}
                 </Chip>
               </span>
               <CancelButton small label={`断开「${name}」`} onClick={() => void act.disconnect(store, edge.id)} />
             </div>
-            {role === 'init' && (
+            {role === 'init' && inputSpec.strength && (
               <Field label="重绘幅度">
                 <Slider
                   name="重绘幅度"
@@ -300,7 +314,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
                 />
               </Field>
             )}
-            {role === 'init' && <DenoiseEnds />}
+            {role === 'init' && inputSpec.strength && <DenoiseEnds />}
             {role === 'control' && (
               <ControlFields recipe={recipe} controls={offers.controls} family={family} all={all} onAll={setAll} set={set} />
             )}

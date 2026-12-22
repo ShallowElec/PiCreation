@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { CARD_CHROME, CARD_GAP } from '@picreation/kernel/shared/layout'
 import { expect, type Locator, type Page, type Route } from '@playwright/test'
 import {
+  aimInput,
   cameraOf,
   draftAt,
   hoverWire,
@@ -432,8 +433,8 @@ test('a line dropped on the 底图 port of a picture feeds it in to redraw, and 
     await source.hover()
     await source.locator('.card2d-out').hover()
     await window.mouse.down()
-    await target.locator('[data-port-in="init"]').hover()
-    await expect(target.locator('.port2d.target .port2d-tag')).toHaveText('底图在这张上重绘')
+    await aimInput(window, target, 'init')
+    await expect(target.locator('.drop-zone.target .drop-zone-name')).toHaveText('作为底图')
     await window.mouse.up()
     // The new picture is still the one selected: its card says it changed, and the run key makes it again.
     await expect(target.locator('.card2d-tag.warn')).toHaveText('已改动')
@@ -460,7 +461,7 @@ test("the inspector never scrolls sideways, with an input's tip at its right edg
     await expect(target).toBeVisible(TWO_RUNS)
     await node(window, '参考').locator('.card2d-out').hover()
     await window.mouse.down()
-    await target.locator('[data-port-in="init"]').hover()
+    await aimInput(window, target, 'init')
     await window.mouse.up()
     await window.keyboard.press('Control+Enter')
     const inspector = inspectorOf(window)
@@ -832,8 +833,12 @@ test('a line dropped on empty canvas starts a new picture fed by it', async () =
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.move((size[0] ?? 0) * 0.6, (size[1] ?? 0) * 0.25, { steps: 5 })
     await window.mouse.up()
-    // The panel of what to add opens where it was dropped; a new picture takes the line as its reference.
-    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建图片' }).click()
+    // The panel offers compatible model/input pairs; this explicit choice keeps the line as a reference.
+    await window
+      .getByRole('dialog', { name: '添加' })
+      .getByRole('option', { name: /参考图/ })
+      .first()
+      .click()
     await expect(window.locator('.draft-card .port2d.connected')).toHaveText(/^参/)
     await window.keyboard.type('海上的船')
     await window.keyboard.press('Enter')
@@ -867,12 +872,13 @@ test('a line let go near the window’s right edge opens the add panel clear of 
     await window.mouse.up()
     const panel = await window.getByRole('dialog', { name: '添加' }).boundingBox()
     if (!panel) throw new Error('no add panel')
-    // The card itself, which holds its controls whenever they show, and its input ports out at its left.
-    const kept = [...(await source.locator('[data-port-in]').all()), source]
+    // At rest the card itself is the only target: empty input zones only appear while a wire is moved over it.
+    const kept = [source, source.locator('.card2d-out'), source.locator('.card2d-media')]
     const boxes = await Promise.all(kept.map((el) => el.boundingBox()))
     const over = boxes.filter(
       (b) => b && b.x < panel.x + panel.width && panel.x < b.x + b.width && b.y < panel.y + panel.height && panel.y < b.y + b.height,
     )
+    expect(boxes.every(Boolean)).toBe(true)
     expect(boxes.length).toBeGreaterThan(1)
     expect(over).toEqual([])
   } finally {
@@ -939,16 +945,17 @@ test('a line let go on empty canvas stays drawn while the add panel asks what to
   }
 })
 
-test('a click on an empty port of a new picture’s card opens its popover, whose 从画布选 feeds it the picture clicked', async () => {
+test('choosing a reference on a new picture’s card opens its popover, whose 从画布选 feeds it the picture clicked', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.25, 0.3], '海')
     await draftAt(window, [0.65, 0.3])
     const card = window.locator('.draft-card')
-    await card.locator('[data-port-in="reference"]').click()
+    await card.getByRole('button', { name: '添加输入' }).click()
+    await card.getByRole('menuitem', { name: /参考图/ }).click()
     await window.getByRole('dialog', { name: '参考' }).getByRole('button', { name: '从画布选' }).click()
-    await expect(window.getByRole('status').filter({ hasText: '点选一张图连到「参考」' })).toBeVisible()
+    await expect(window.getByRole('status').filter({ hasText: '点选一张图连到「参考图」' })).toBeVisible()
     await media(window, '海').click()
     await expect(card.locator('.port2d.connected')).toHaveText(/^参/)
     await expect(window.locator('.pick-banner')).toHaveCount(0)
@@ -957,20 +964,18 @@ test('a click on an empty port of a new picture’s card opens its popover, whos
   }
 })
 
-test('a line drawn from a picture into an empty new picture’s 参 port feeds it, and the new picture stays', async () => {
+test('a line drawn from a picture into the reference area of a new picture feeds it, and the new picture stays', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.25, 0.3], '海')
     await draftAt(window, [0.65, 0.3])
     const card = window.locator('.draft-card')
-    const target = await card.locator('[data-port-in="reference"]').boundingBox()
-    if (!target) throw new Error('no 参 port on the new picture')
     const source = node(window, '海')
     await source.hover()
     await source.locator('.card2d-out').hover()
     await window.mouse.down()
-    await window.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 })
+    await aimInput(window, card, 'reference')
     await window.mouse.up()
     await expect(card.locator('.port2d.connected')).toHaveText(/^参/)
     await expect(window.getByRole('dialog', { name: '添加' })).toHaveCount(0)
@@ -986,13 +991,11 @@ test('生成 on a picture kept with a 参考 and no prompt queues nothing and as
     await makePicture(window, [0.25, 0.3], '海')
     await draftAt(window, [0.65, 0.3])
     const card = window.locator('.draft-card')
-    const target = await card.locator('[data-port-in="reference"]').boundingBox()
-    if (!target) throw new Error('no 参 port on the new picture')
     const source = node(window, '海')
     await source.hover()
     await source.locator('.card2d-out').hover()
     await window.mouse.down()
-    await window.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 })
+    await aimInput(window, card, 'reference')
     await window.mouse.up()
     await expect(card.locator('.port2d.connected')).toHaveText(/^参/)
     // A click on empty canvas keeps the new picture, fed as it is, unmade and selected.
@@ -1050,28 +1053,25 @@ test("dragging a line's end to another socket changes what it does, and one undo
     const source = node(window, '参考')
     const target = node(window, '成图')
     await expect(target).toBeVisible(TWO_RUNS)
-    const box = await media(window, '成图').boundingBox()
-    if (!box) throw new Error('the picture has no box')
     await source.hover()
     await source.locator('.card2d-out').hover()
     await window.mouse.down()
-    await window.mouse.move(box.x + 10, box.y + box.height / 6, { steps: 8 })
+    await aimInput(window, target, 'reference')
     await window.mouse.up()
     // A line's tag shows while the pointer is on the line.
     await hoverWire(window, source, target)
-    await expect(window.locator('.edge-chip')).toHaveText('参考')
+    await expect(window.locator('.edge-chip')).toHaveText('参考图')
     await window.locator('[data-edge-end]').hover()
     await window.mouse.down()
-    const control = (await target.locator('[data-port-in="control"]').boundingBox())!
-    await window.mouse.move(control.x + control.width / 2, control.y + control.height / 2, { steps: 8 })
-    await expect(target.locator('.port2d.target .port2d-tag')).toHaveText('构图取轮廓和姿态')
+    await aimInput(window, target, 'control')
+    await expect(target.locator('.drop-zone.target .drop-zone-name')).toHaveText('作为构图')
     await window.mouse.up()
     await hoverWire(window, source, target)
     await expect(window.locator('.edge-chip')).toContainText('构图')
     await window.mouse.click(120, 200)
     await window.keyboard.press('Control+z')
     await hoverWire(window, source, target)
-    await expect(window.locator('.edge-chip')).toHaveText('参考')
+    await expect(window.locator('.edge-chip')).toHaveText('参考图')
   } finally {
     await app.close()
   }
@@ -1086,12 +1086,10 @@ test("tidying two wired pictures leaves room on the wire between them for its la
     const source = node(window, '参考')
     const target = node(window, '成图')
     await expect(target).toBeVisible(TWO_RUNS)
-    const box = await media(window, '成图').boundingBox()
-    if (!box) throw new Error('the picture has no box')
     await source.hover()
     await source.locator('.card2d-out').hover()
     await window.mouse.down()
-    await window.mouse.move(box.x + 10, box.y + box.height / 6, { steps: 8 })
+    await aimInput(window, target, 'reference')
     await window.mouse.up()
     await window.mouse.click(120, 200)
     await window.keyboard.press('Shift+T')
@@ -1702,7 +1700,7 @@ test("an open picture's focus view fits in the window", async () => {
   }
 })
 
-test("a picture's 流程 section lists what it would run as, and shows the request it would send with no paths in it", async () => {
+test("a picture's 提交内容 section lists what it would run as, and shows the request it would send with no paths in it", async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1710,9 +1708,9 @@ test("a picture's 流程 section lists what it would run as, and shows the reque
     await node(window, '海边').click()
     const inspector = inspectorOf(window)
     // Folded at first, as it asks the kernel each time it shows.
-    await inspector.getByRole('button', { name: '流程', exact: true }).click()
+    await inspector.getByRole('button', { name: '提交内容', exact: true }).click()
     await expect(inspector.locator('.flow-name')).toHaveText(['输入', '模型', 'LoRA', '采样', '尺寸', '编辑步骤', '输出'])
-    await inspector.getByRole('switch', { name: '原始数据' }).click()
+    await inspector.getByRole('switch', { name: '原始请求' }).click()
     await expect(inspector.locator('.flow-json')).toContainText('"prompt": "海边"')
     await expect(inspector.locator('.flow-json')).not.toContainText(/"(\/|[A-Za-z]:\\)/)
   } finally {
@@ -1850,9 +1848,9 @@ test('zoomed out to half, a picture still offers its port, and a line dragged on
     await source.hover()
     await source.locator('.card2d-out').hover()
     await window.mouse.down()
-    // Over the picture, the line lands on its first port, which shows what it is.
-    await target.hover()
-    await expect(target.locator('.port2d.target .port2d-tag')).toHaveText(/^参考/)
+    // Over the picture, the dragged wire reveals only the compatible named input.
+    await aimInput(window, target, 'reference')
+    await expect(target.locator('.drop-zone.target .drop-zone-name')).toHaveText(/^作为参考图/)
     await window.mouse.up()
   } finally {
     await app.close()

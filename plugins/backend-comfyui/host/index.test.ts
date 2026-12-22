@@ -351,7 +351,10 @@ describe('the ComfyUI backend', () => {
     }
     const backend = await backendOn(fake.url)
     const model = 'workflow:saved/Angles.app.json'
-    expect(backend.catalog().models.find((m) => m.id === model)?.capabilities).toEqual(['text-to-image', 'references'])
+    expect(backend.catalog().models.find((m) => m.id === model)).toMatchObject({
+      capabilities: ['text-to-image', 'references'],
+      imageInputs: { references: 2 },
+    })
     const { body } = await backend.describe(await requestFor({ model, references: ['/pictures/front.png', '/pictures/back.png'] }))
     expect([(body as Graph)['1']!.inputs['image'], (body as Graph)['300']!.inputs['image']]).toEqual([
       'picreation/front.png',
@@ -366,6 +369,7 @@ describe('the ComfyUI backend', () => {
     fake.nodes = { ...fake.nodes, ...(fixture('editor/object_info') as object) }
     fake.saved['Angles.app.json'] = fixture('editor/template_qwen_multiangle.app')
     const backend = await backendOn(fake.url)
+    expect(backend.catalog().models.find((m) => m.id === 'workflow:saved/Angles.app.json')?.imageInputs).toEqual({ references: 1 })
     const request = await requestFor({ model: 'workflow:saved/Angles.app.json', references })
     expect(await backend.check(request)).toEqual({ ok: false, reason })
     await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
@@ -405,6 +409,7 @@ describe('the ComfyUI backend', () => {
       [fieldOf(model, '3', 'denoise'), 'number'],
       [fieldOf(model, '4', 'ckpt_name'), 'choice'],
     ])
+    expect(backend.catalog().models.find((choice) => choice.id === model)?.imageInputs).toBeUndefined()
     const values = { [fieldOf(model, '3', 'denoise')]: 0.6, [fieldOf(model, '4', 'ckpt_name')]: 'v1-5-pruned-emaonly.safetensors' }
     await backend.generate(await requestFor({ model, plugins: { 'picreation.comfyui': values } }), job().context)
     const graph = fake.queued[0]!.graph

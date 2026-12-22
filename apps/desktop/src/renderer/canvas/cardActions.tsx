@@ -22,7 +22,6 @@ import { canDragOut, dragOut, serverShell, shell } from '../shell'
 import { holds, type Store } from '../store'
 import { toast } from '../toast'
 import { BLOCKED, blockedTip } from '../ui/labels'
-import { videoBlocked } from './addRows'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
@@ -39,11 +38,12 @@ export interface PictureVerbs {
   edit?: () => void
   /** 做同款: starts a new picture with the settings of its result `result`, by default the one it shows. */
   same(result?: number): void
-  /**
-   * 用作参考: starts a new picture with it as the reference, a video from a video with the model a new video starts with
-   * (`videoModel`).
-   */
+  /** 用作参考: starts a new draft with it as the reference. */
   reference(): void
+  /** 图生视频: starts a video draft with this picture as its first frame. It never runs the draft. */
+  imageToVideo?: () => void
+  /** Set when no available model can make a video from a first frame. */
+  imageToVideoBlocked?: string
   /** 对比 of the result it shows with the one beside it, as C does with the picture alone selected. */
   compare?: () => void
 }
@@ -195,7 +195,6 @@ export function cardActions(
   const liked = !!result?.liked
   const shown = p && shownResult(p)
   const copied = copy(doc, ids, stepFieldsOf(store.state.contributions.entries))
-  const noVideo = videoBlocked(store.state.backend, store.state.envs)
   const keepBlocked = p && act.keepLikedBlocker(p)
   // 导出 says what it hands out: 视频 or 图片 when they are all one kind, neither for some of each.
   const videos = pictures.filter((id) => {
@@ -279,23 +278,38 @@ export function cardActions(
       },
     one &&
       mayEdit &&
+      !isVideo(one.p) &&
+      !!one.verbs.imageToVideo &&
+      one.verbs.imageToVideoBlocked === undefined && {
+        id: 'imageToVideo',
+        label: '图生视频',
+        group: 'make',
+        about: '把这张图作为首帧',
+        icon: <icon.Film />,
+        bar: true,
+        run: one.verbs.imageToVideo,
+      },
+    one &&
+      mayEdit &&
+      !isVideo(one.p) && {
+        id: 'reference',
+        label: '用作参考',
+        group: 'make',
+        about: '新建以它为参考的图片',
+        icon: <icon.Plus />,
+        bar: true,
+        run: one.verbs.reference,
+      },
+    one &&
+      mayEdit &&
       !!one.p.recipe && {
         id: 'same',
         label: '做同款',
         group: 'make',
         about: '用这张的参数新建',
         icon: <icon.Recipe />,
+        bar: true,
         run: () => one.verbs.same(),
-      },
-    one &&
-      mayEdit && {
-        id: 'reference',
-        label: '用作参考',
-        group: 'make',
-        about: isVideo(one.p) ? '新建以它为参考的视频' : '新建以它为参考的图片',
-        icon: <icon.Plus />,
-        ...(isVideo(one.p) && noVideo ? { disabled: noVideo } : {}),
-        run: one.verbs.reference,
       },
     one &&
       mayEdit &&

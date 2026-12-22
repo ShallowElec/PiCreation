@@ -37,6 +37,7 @@ import { inputsOf, mapInputs, type Account } from './shared/calls/worker'
 import {
   capabilitiesOf,
   fitBlocker,
+  inputIssue,
   resolvePlace,
   runnableModels,
   sumCosts,
@@ -1376,10 +1377,13 @@ export class Backends {
   }
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
-    const unfit = this.#unfit(job.recipe, job.account)
+    const asked = { ...job, recipe: this.currentRecipe(job.recipe) }
+    const unfit = this.#unfit(asked.recipe, asked.account)
     if (unfit) return { ok: false, reason: unfit }
-    const { backend, catalog, calls, credentials } = this.#ready(job.recipe, job.account)
-    return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'check')), credentials)
+    const { backend, catalog, calls, credentials } = this.#ready(asked.recipe, asked.account)
+    const issue = this.#inputIssue(catalog, asked)
+    if (issue) return { ok: false, reason: issue }
+    return calls.check(backend, requestFor(asked, 0, catalog, assetPath, join(this.#requests.root, 'check')), credentials)
   }
 
   /**
@@ -1827,6 +1831,17 @@ export class Backends {
     )
   }
 
+  /** Why the actual picture inputs in a queued job do not fit the model at its selected running place. */
+  #inputIssue(catalog: BackendCatalog, job: Job): string | null {
+    // Text snippets have already been composed into the recipe prompt; only image roles travel in a queued job.
+    return inputIssue(
+      catalog,
+      job.recipe.model,
+      job.recipe.output,
+      job.inputs.map(({ role }) => role),
+    )
+  }
+
   /** Why `place`, chosen for `recipe`'s model, cannot run it: it does not have it now. */
   #lacking(place: string, recipe: Named): Error {
     return new Error(`「${this.#declared.find((d) => d.id === place)?.name ?? place}」现在没有模型「${this.#nameOf(recipe)}」`)
@@ -1949,6 +1964,8 @@ export class Backends {
     // queued (`blocked`). One handed over was sent already: what it made is fetched, whatever its recipe.
     const unfit = handed ? null : this.#unfitOn(backend, catalog, job.recipe)
     if (unfit) throw new Error(unfit)
+    const issue = handed ? null : this.#inputIssue(catalog, job)
+    if (issue) throw new Error(issue)
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
     for (let i = hooks.from?.index ?? 0; i < count; i++) {

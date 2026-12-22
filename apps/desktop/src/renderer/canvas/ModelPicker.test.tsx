@@ -1,6 +1,6 @@
 import type { BackendInfo, BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, PROMPT, type Socket } from '@picreation/kernel/shared/image'
 import type { LibraryModel } from '@picreation/kernel/shared/models'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
@@ -162,6 +162,7 @@ function modelMenu(
   envs: EnvInfo[] = [],
   onKeys: (plugin: string) => void = () => undefined,
   store = storeOf(info, {}, envs),
+  roles: Socket[] = [],
 ) {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
   const recipe = defaultRecipe({ model: picked, tier: '', width: 512, height: 512, count: 1 }, info)
@@ -172,7 +173,7 @@ function modelMenu(
       info={info}
       library={[]}
       gpu={{ devices: [], holders: [], others: [], pressure: 'ok' }}
-      listed={recipeRows(info, recipe, [])}
+      listed={recipeRows(info, recipe, roles)}
       picked={picked}
       tier=""
       pick={() => undefined}
@@ -241,6 +242,22 @@ it('a search finds a model that cannot run, greyed with its state, not 没有找
   await page.type('搜索模型', 'M')
   const text = page.text()
   expect({ found: text.includes('需密钥'), none: text.includes('没有找到') }).toEqual({ found: true, none: false })
+})
+
+it('a model that needs a different input stays selectable and names the repair', async () => {
+  const info = offeredBy({})
+  const next = { id: 'next', name: 'Next', backend: 'b', tiers: [''], capabilities: ['text-to-image'] }
+  const page = modelMenu({ ...info, models: [...info.models, next] } as BackendInfo, 'm', [], () => undefined, undefined, ['reference'])
+  const row = page.tagged('button').find((button) => button['aria-label'] === 'Next')
+  expect({ disabled: row?.['aria-disabled'], warning: page.text().includes('输入需调整') }).toEqual({ disabled: undefined, warning: true })
+})
+
+it('a model that rejects a shared prompt stays selectable and names the repair', () => {
+  const info = offeredBy({})
+  const next = { id: 'next', name: 'Next', backend: 'b', tiers: [''], capabilities: ['text-to-image'], takes: ['size'] }
+  const page = modelMenu({ ...info, models: [...info.models, next] } as BackendInfo, 'm', [], () => undefined, undefined, [PROMPT])
+  const row = page.tagged('button').find((button) => button['aria-label'] === 'Next')
+  expect({ disabled: row?.['aria-disabled'], warning: page.text().includes('输入需调整') }).toEqual({ disabled: undefined, warning: true })
 })
 
 /** The engine's Python environment, in `state`. */

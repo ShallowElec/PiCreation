@@ -11,7 +11,7 @@ import { machineCard } from '../chrome/settings/MachineBilling'
 import { mount } from '../fakeDom'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
-import { OtherCard, PictureCard, TextCard } from './NodeCard'
+import { DraftCard, OtherCard, PictureCard, TextCard } from './NodeCard'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -238,51 +238,69 @@ it('a card keeps showing its thumbnail until the larger one it steps up to has d
   expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/512/${ASSET}`])
 })
 
-/** Each input port of a card: the character it shows, how it is drawn, and what it says. */
+/** Each connected input anchor of a card: its class, edge end, optional port-in and aria-label. */
 const ports = (page: ReturnType<typeof mount>) =>
   [...page.tagged('button'), ...page.tagged('span')]
     .filter((a) => a.class?.split(' ')[0] === 'port2d')
-    .map((a) => ({ class: a.class, says: a['aria-label'] ?? a['data-edge-end'] }))
+    .map((a) => ({
+      class: a.class,
+      end: a['data-edge-end'],
+      in: a['data-port-in'],
+      says: a['aria-label'] ?? a['data-edge-end'],
+    }))
 
-it.each<[string, Partial<ImageParams>, string[]]>([
-  [
-    'a picture takes a reference, a picture to redraw, a layout and a text',
-    {},
-    ['参考：未连接', '底图：未连接', '构图：未连接', '文本：未连接'],
-  ],
-  [
-    'a video takes a reference, a first and a last frame, and a text',
-    { recipe: { ...recipe, output: 'video' } },
-    ['参考：未连接', '首帧：未连接', '尾帧：未连接', '文本：未连接'],
-  ],
-  ['an imported picture takes nothing', { recipe: null }, []],
-])('%s, each on a port of its own', async (_, params, says) => {
+it.each<[string, Partial<ImageParams>]>([
+  ['a picture card', {}],
+  ['a video card', { recipe: { ...recipe, output: 'video' } }],
+  ['an imported picture', { recipe: null }],
+])('%s hangs no empty port circles at rest', async (_, params) => {
   const page = mount(card(storeWith(picture(params))))
   await page.settle()
-  expect(ports(page).map((p) => p.says)).toEqual(says)
+  expect(ports(page)).toEqual([])
 })
 
-it('a connected port picks up its last line and counts its lines, and a port the model cannot take says why', async () => {
-  const page = mount(card(storeWith(), { wired: 'reference:e1 reference:e2' }))
+it('a connected anchor picks up its last line, counts its lines, and flags unsupported wired inputs as invalid', async () => {
+  const page = mount(card(storeWith(), { wired: 'reference:e1 reference:e2 control:e3' }))
   await page.settle()
-  expect(new Set(ports(page))).toEqual(
-    new Set([
-      { class: 'port2d connected', says: 'e2' },
-      { class: 'port2d', says: '底图：未连接' },
-      { class: 'port2d refused', says: '构图：未连接' },
-      { class: 'port2d', says: '文本：未连接' },
-    ]),
-  )
+  expect(ports(page)).toEqual([
+    { class: 'port2d connected', end: 'e2', in: 'reference', says: '参考图：已连接 2' },
+    { class: 'port2d connected invalid', end: 'e3', in: undefined, says: '构图：当前模型没有可用的 ControlNet' },
+  ])
   expect(page.tagged('sup')).toHaveLength(1)
   expect(page.text()).toContain('当前模型没有可用的 ControlNet')
 })
 
-it('while a wire is drawn, a card lights the ports it may land on and shows why the one it snaps to refuses', async () => {
-  const blockers = { reference: null, init: '已经有一张重绘的图', control: null, first: null, last: null, prompt: '只有文本能接到这里' }
-  const page = mount(card(storeWith(), { takes: 'reference control', drop: { zone: 'init', blockers } }))
-  await page.settle()
-  expect(ports(page).map((p) => p.class)).toEqual(['port2d lit', 'port2d target', 'port2d refused lit', 'port2d'])
-  expect(page.text()).toContain('已经有一张重绘的图')
+it('while dragging a wire or file, a card reveals pills, named drop zones with an untagged center on multi-use cards, or refusal', async () => {
+  const blockers = { reference: null, init: null, control: '不支持构图', first: null, last: null, prompt: '只有文本能接到这里' }
+  const dragging = mount(card(storeWith(), { takes: 'reference init' }))
+  await dragging.settle()
+  expect(
+    dragging
+      .tagged('span')
+      .filter((a) => a.class?.startsWith('drop-pill'))
+      .map((a) => a['data-port-in']),
+  ).toEqual(['reference', 'init'])
+
+  const multi = mount(card(storeWith(), { takes: 'reference init', drop: { zone: 'init', blockers } }))
+  await multi.settle()
+  const zones = multi.tagged('div').filter((a) => a.class?.startsWith('drop-zone'))
+  expect(zones.map((z) => ({ cls: z.class, port: z['data-port-in'] }))).toEqual([
+    { cls: 'drop-zone-row', port: undefined },
+    { cls: 'drop-zone', port: 'reference' },
+    { cls: 'drop-zone-ask', port: undefined },
+    { cls: 'drop-zone-row', port: undefined },
+    { cls: 'drop-zone target', port: 'init' },
+  ])
+
+  const refused = mount(card(storeWith(), { takes: '', drop: { zone: 'init', blockers: { ...blockers, init: '已经有一张重绘的图' } } }))
+  await refused.settle()
+  expect(
+    refused
+      .tagged('div')
+      .filter((a) => a.class === 'drop-zone-refused')
+      .map((z) => z['data-port-in']),
+  ).toEqual([undefined])
+  expect(refused.text()).toContain('已经有一张重绘的图')
 })
 
 const NOTES: PluginInfo = {
@@ -1849,4 +1867,358 @@ it('the model picker lists the model a picture was made with once, under 最近'
   await page.click('SDXL')
   await page.settle()
   expect(page.tagged('button').filter((b) => b.role === 'menuitemradio' && b['aria-label'] === 'SDXL')).toHaveLength(1)
+})
+
+it.each<[string, object, Partial<Recipe>, { solo: boolean; wired?: string }, string[], boolean]>([
+  ['pure text-to-image shows no media add button when selected', { capabilities: ['text-to-image'] }, {}, { solo: true }, [], false],
+  [
+    'pure text-to-video shows no media add button when selected',
+    { capabilities: ['text-to-video'] },
+    { output: 'video' },
+    { solo: true },
+    [],
+    false,
+  ],
+  [
+    'single-use reference model hides optional add when unselected',
+    { capabilities: ['text-to-image', 'references'], imageInputs: { mode: 'references', maxImages: 4 } },
+    {},
+    { solo: false },
+    [],
+    false,
+  ],
+  [
+    'single-use reference model exposes a direct data-port-in button when selected',
+    { capabilities: ['text-to-image', 'references'], imageInputs: { mode: 'references', maxImages: 4 } },
+    {},
+    { solo: true },
+    ['reference'],
+    false,
+  ],
+  [
+    'image-to-video model shows a required first-frame placeholder even unselected',
+    { capabilities: ['image-to-video'] },
+    { output: 'video' },
+    { solo: false },
+    ['first'],
+    true,
+  ],
+  [
+    'single-source edit model shows a required source placeholder even unselected',
+    { capabilities: ['image-to-image'], imageInputs: { mode: 'source', maxImages: 1 } },
+    {},
+    { solo: false },
+    ['init'],
+    true,
+  ],
+  [
+    'a video wired with a last frame requires a first frame placeholder',
+    { capabilities: ['text-to-video', 'image-to-video', 'last-frame'] },
+    { output: 'video' },
+    { solo: false, wired: 'last:e1' },
+    ['first'],
+    true,
+  ],
+])('card media input controls: %s', async (_, modelExtra, recipePatch, opts, portsIn, required) => {
+  const info = { ...backend, models: [{ ...backend.models[0], ...modelExtra }] }
+  const node = picture({ recipe: { ...recipe, ...recipePatch } })
+  const store = storeWith(node, [], undefined, info)
+  if (opts.wired === 'last:e1') {
+    store.set({
+      doc: {
+        nodes: { n1: node, s1: picture({ name: '尾帧图', recipe: null }) },
+        edges: { e1: { id: 'e1', from: { node: 's1', port: 'out' }, to: { node: 'n1', port: 'last' } } },
+      },
+    })
+  }
+  const page = mount(card(store, { selected: opts.solo, solo: opts.solo, ...(opts.wired ? { wired: opts.wired } : {}) }))
+  await page.settle()
+  const addButtons = page.tagged('button').filter((b) => b.class?.startsWith('card2d-input-add'))
+  expect({
+    ports: addButtons.map((b) => b['data-port-in']),
+    required: addButtons.some((b) => b.class?.includes('required')),
+  }).toEqual({ ports: portsIn, required })
+})
+
+it.each<[string, object, Partial<Recipe>, string, string]>([
+  ['missing source image', { capabilities: ['image-to-image'], imageInputs: { mode: 'source', maxImages: 1 } }, {}, '缺原图', '请添加原图'],
+  [
+    'missing required reference image',
+    { capabilities: ['image-to-image', 'references'], imageInputs: { mode: 'references', references: 2 } },
+    {},
+    '缺参考图',
+    '需要 2 张参考图',
+  ],
+  ['missing first frame', { capabilities: ['image-to-video'] }, { output: 'video' }, '缺首帧', '请添加首帧'],
+])(
+  'a card run button replaces 生成 with a single short label for %s while keeping full details in its tip',
+  async (_, modelExtra, patch, short, tip) => {
+    const info = { ...backend, models: [{ ...backend.models[0], ...modelExtra }] }
+    const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, ...patch } }), [], undefined, info)))
+    await page.settle()
+    const btn = page.tagged('button').find((b) => b.class === 'card2d-run')
+    expect({ said: page.said().includes(short), noDouble: !page.said().some((s) => s.includes('生成')), tip: btn?.['data-tip'] }).toEqual({
+      said: true,
+      noDouble: true,
+      tip,
+    })
+  },
+)
+
+it('a multi-use selected card expands an in-card menu of data-port-in options', async () => {
+  const page = mount(soloCard(storeWith()))
+  await page.settle()
+  expect(page.said()).toContain('添加输入')
+  await page.click('添加输入')
+  const items = page.tagged('button').filter((b) => b.class === 'card2d-input-option')
+  expect(items.map((b) => b['data-port-in'])).toEqual(['reference', 'init'])
+})
+
+it('connected inputs keep order, count legacy aliases toward the declared slot, flag overflow, and offer model swap or unlink', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const info = {
+    ...backend,
+    models: [{ ...backend.models[0], capabilities: ['image-to-image', 'references'], imageInputs: { mode: 'source', maxImages: 1 } }],
+  }
+  const s1 = picture({ name: '主角正面', recipe: null })
+  const s2 = picture({ name: '主角侧面', recipe: null })
+  const store = storeWith(picture(), [], undefined, info)
+  store.set({
+    doc: {
+      nodes: { n1: picture(), s1, s2 },
+      edges: {
+        e1: { id: 'e1', from: { node: 's1', port: 'out' }, to: { node: 'n1', port: 'reference' } },
+        e2: { id: 'e2', from: { node: 's2', port: 'out' }, to: { node: 'n1', port: 'init' } },
+      },
+    },
+  })
+  const page = mount(soloCard(store, { wired: 'reference:e1 init:e2' }))
+  await page.settle()
+  const thumbs = page.tagged('img').filter((i) => i.class === 'card2d-input-thumb')
+  expect(thumbs.map((i) => i.alt)).toEqual(['主角正面', '主角侧面'])
+  const runBtn = page.tagged('button').find((b) => b.class === 'card2d-run')
+  expect({
+    overflow: page.text().includes('超上限'),
+    banner: page.text().includes('最多添加 1 张'),
+    shortLabel: page.said().includes('检查输入'),
+    noDouble: !page.text().includes('无法生成'),
+    tip: runBtn?.['data-tip'],
+  }).toEqual({ overflow: true, banner: true, shortLabel: true, noDouble: true, tip: '最多添加 1 张原图' })
+  await page.click('换模型')
+  expect(store.state.choosingModel).toBe('n1')
+  await page.click('断开「主角侧面」')
+  expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ command: 'edge.disconnect', args: { id: 'e2' } })
+})
+
+it('a card offers an on-demand prompt snippet button, expands 完整提示词 only when linked, and flags legacy prompts on promptless workflows', async () => {
+  const plain = mount(soloCard(storeWith()))
+  await plain.settle()
+  expect({
+    addSnippet: plain.tagged('button').some((b) => b.class === 'card2d-snippet-add' && b['data-port-in'] === 'prompt'),
+    fullToggle: plain.said().includes('完整提示词'),
+  }).toEqual({ addSnippet: true, fullToggle: false })
+
+  const linked = mount(soloCard(fed('after'), { wired: 'prompt:e1' }))
+  await linked.settle()
+  expect(linked.tagged('button').some((b) => b.class === 'card2d-snippet-add')).toBe(false)
+  await linked.click('完整提示词')
+  expect(linked.tagged('div').some((d) => d.class === 'prompt-full-preview' && d['aria-label'] === '完整提示词')).toBe(true)
+  expect(linked.text()).toContain('海边的灯塔')
+  expect(linked.text()).toContain('雪中灯塔')
+
+  const noPromptInfo = { ...backend, models: [{ ...backend.models[0], takes: ['size'] }] }
+  const noPrompt = storeWith(picture(), [], undefined, noPromptInfo)
+  noPrompt.set({
+    doc: {
+      nodes: { n1: picture(), t1: words },
+      edges: { e1: { id: 'e1', from: { node: 't1', port: 'text' }, to: { node: 'n1', port: 'prompt' } } },
+    },
+  })
+  const legacy = mount(soloCard(noPrompt, { wired: 'prompt:e1' }))
+  await legacy.settle()
+  expect({
+    textarea: legacy.tagged('textarea').length,
+    warning: legacy.text().includes('当前工作流不接收提示词'),
+    unlink: legacy.said().includes('断开'),
+  }).toEqual({ textarea: 0, warning: true, unlink: true })
+})
+
+it('a draft card mirrors formal input controls, drop zones, required blocking, and honest pricing labels', async () => {
+  const cloudBackend = (prices?: { tier: string; per: 'run'; amount: number; currency: string }[]) => ({
+    models: [
+      {
+        id: 'vid',
+        name: 'CloudVid',
+        backend: 'cloud',
+        tiers: [''],
+        capabilities: ['image-to-video'],
+        ...(prices ? { prices } : {}),
+      },
+    ],
+    backends: [
+      {
+        id: 'cloud',
+        name: '云端平台',
+        cloud: true,
+        ready: true,
+        offers: { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] },
+      },
+    ],
+    runsOn: {},
+  })
+  const vidRecipe = { ...recipe, model: 'vid', output: 'video' as const }
+  const source = picture({ name: '起手图', recipe: null })
+  const create = vi.fn()
+
+  // Missing required first frame: blocks create and shows required placeholder + drop zone passthrough.
+  const storeMissing = storeWith(source, [], undefined, cloudBackend())
+  const missing = mount(
+    <DraftCard
+      store={storeMissing}
+      draft={{ at: { x: 0, y: 0 }, recipe: vidRecipe, inputs: [] }}
+      rect={{ x: 0, y: 0, w: 360, h: 240 }}
+      takes="first"
+      drop={{ zone: 'first', blockers: { reference: null, init: null, control: null, first: null, last: null, prompt: null } }}
+      change={() => undefined}
+      create={create}
+      cancel={() => undefined}
+      leave={() => undefined}
+    />,
+  )
+  await missing.settle()
+  const missingRun = missing.tagged('button').find((b) => b.class === 'card2d-run')
+  expect({
+    reqPort: missing.tagged('button').some((b) => b.class === 'card2d-input-add required' && b['data-port-in'] === 'first'),
+    dropZone: missing.tagged('div').some((d) => d.class === 'drop-zone target' && d['data-port-in'] === 'first'),
+    shortLabel: missing.text().includes('缺首帧'),
+    noDouble: !missing.text().includes('生成'),
+    tip: missingRun?.['data-tip'],
+  }).toEqual({ reqPort: true, dropZone: true, shortLabel: true, noDouble: true, tip: '请添加首帧' })
+  await missing.fire('click', 'card2d-run')
+  expect(create).not.toHaveBeenCalled()
+
+  // Wired first frame on unpriced cloud shows 价格未知; explicit zero price shows 免费.
+  const wired = mount(
+    <DraftCard
+      store={storeMissing}
+      draft={{ at: { x: 0, y: 0 }, recipe: vidRecipe, inputs: [{ from: 'n1', role: 'first' }] }}
+      rect={{ x: 0, y: 0, w: 360, h: 240 }}
+      change={() => undefined}
+      create={create}
+      cancel={() => undefined}
+      leave={() => undefined}
+    />,
+  )
+  await wired.settle()
+  expect({
+    thumb: wired.tagged('img').some((i) => i.class === 'card2d-input-thumb' && i.alt === '起手图'),
+    unknown: wired.text().includes('价格未知'),
+  }).toEqual({ thumb: true, unknown: true })
+
+  const freeStore = storeWith(source, [], undefined, cloudBackend([{ tier: '', per: 'run', amount: 0, currency: 'USD' }]))
+  const freeDraft = mount(
+    <DraftCard
+      store={freeStore}
+      draft={{ at: { x: 0, y: 0 }, recipe: vidRecipe, inputs: [{ from: 'n1', role: 'first' }] }}
+      rect={{ x: 0, y: 0, w: 360, h: 240 }}
+      change={() => undefined}
+      create={create}
+      cancel={() => undefined}
+      leave={() => undefined}
+    />,
+  )
+  await freeDraft.settle()
+  expect({ free: freeDraft.text().includes('免费'), unknown: freeDraft.text().includes('价格未知') }).toEqual({
+    free: true,
+    unknown: false,
+  })
+})
+
+it('a draft card folds its submission preview inside 更多设置 without repeating unlinked prompts on the card face', async () => {
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  const info = {
+    ...backend,
+    models: [
+      {
+        ...backend.models[0],
+        id: 'edit',
+        name: 'Kontext',
+        capabilities: ['image-to-image'],
+        imageInputs: { mode: 'source', maxImages: 1, strength: false },
+      },
+    ],
+  }
+  const source = picture({ name: '角色原图', recipe: null })
+  const store = storeWith(source, [], undefined, info)
+  store.set({ doc: { nodes: { n1: source, t1: words }, edges: {} } })
+  const editRecipe = { ...recipe, model: 'edit', prompt: '换成雨夜灯光' }
+
+  const unlinked = mount(
+    <DraftCard
+      store={store}
+      draft={{ at: { x: 0, y: 0 }, recipe: editRecipe, inputs: [{ from: 'n1', role: 'init' }] }}
+      rect={{ x: 0, y: 0, w: 360, h: 240 }}
+      change={() => undefined}
+      create={() => undefined}
+      cancel={() => undefined}
+      leave={() => undefined}
+    />,
+  )
+  await unlinked.settle()
+  expect({ fullToggle: unlinked.said().includes('完整提示词'), repeated: unlinked.text().includes('换成雨夜灯光') }).toEqual({
+    fullToggle: false,
+    repeated: false,
+  })
+
+  const linkedDraft = (promptText: string) => (
+    <DraftCard
+      store={store}
+      draft={{
+        at: { x: 0, y: 0 },
+        recipe: { ...editRecipe, prompt: promptText },
+        inputs: [
+          { from: 'n1', role: 'init' },
+          { from: 't1', role: 'prompt' },
+        ],
+        textMode: 'after',
+      }}
+      rect={{ x: 0, y: 0, w: 360, h: 240 }}
+      change={() => undefined}
+      create={() => undefined}
+      cancel={() => undefined}
+      leave={() => undefined}
+    />
+  )
+  const linked = mount(linkedDraft('换成雨夜灯光'))
+  await linked.settle()
+  await linked.click('更多设置')
+  expect(linked.tagged('div').some((d) => d.class === 'draft-submit-body')).toBe(false)
+  await linked.click('提交内容')
+  const preview = linked.text()
+  expect({
+    region: linked.tagged('div').some((d) => d.class === 'draft-submit-body' && d['aria-label'] === '提交内容'),
+    scrolled: linked.scrolled().some((s) => s.attrs.class === 'draft-submit-body' && s.times === 1),
+    prompt: preview.includes('换成雨夜灯光') && preview.includes('雪中灯塔'),
+    modelAndPlace: preview.includes('Kontext') && preview.includes('本机'),
+    inputAndRole: preview.includes('原图：角色原图'),
+    size: preview.includes('512 × 512'),
+    noStrength: !preview.includes('重绘幅度'),
+    notSentClaim: !preview.includes('已发'),
+  }).toEqual({
+    region: true,
+    scrolled: true,
+    prompt: true,
+    modelAndPlace: true,
+    inputAndRole: true,
+    size: true,
+    noStrength: true,
+    notSentClaim: true,
+  })
+  // Subsequent draft updates keep the submission preview open without collapsing or re-scrolling.
+  await linked.settle(() => linked.show(linkedDraft('换成晨雾灯光')))
+  expect({
+    stillOpen: linked.tagged('div').some((d) => d.class === 'draft-submit-body'),
+    updatedPrompt: linked.text().includes('换成晨雾灯光'),
+    scrollCount: linked.scrolled().find((s) => s.attrs.class === 'draft-submit-body')?.times,
+  }).toEqual({ stillOpen: true, updatedPrompt: true, scrollCount: 1 })
 })

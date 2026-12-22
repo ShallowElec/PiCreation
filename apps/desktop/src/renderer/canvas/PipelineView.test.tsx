@@ -16,7 +16,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-it('the 流程 of an imported picture says it has none, rather than reading one forever', async () => {
+it('the 提交内容 of an imported picture says it has none, rather than reading one forever', async () => {
   const params = { name: '导入', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 }
   const session = {
     document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
@@ -28,7 +28,7 @@ it('the 流程 of an imported picture says it has none, rather than reading one 
   }
   const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
   await page.settle()
-  expect(page.text()).toBe('导入的图片没有生成参数，也就没有流程。')
+  expect(page.text()).toBe('导入的图片没有生成参数，也就没有提交内容。')
 })
 
 const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
@@ -54,11 +54,64 @@ it.each([
   const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
   await page.settle()
   const text = page.text()
-  expect({ sampler: text.includes('采样器'), vae: text.includes('VAE'), seed: text.includes('种子') }).toEqual({
+  expect({
+    sampler: text.includes('采样器'),
+    vae: text.includes('VAE'),
+    seed: text.includes('种子'),
+    request: page.said().includes('原始请求'),
+  }).toEqual({
     sampler: taken,
     vae: taken,
     seed: true,
+    request: true,
   })
+})
+
+it('the 流程 names a single-source input and omits a redraw strength it will not submit', async () => {
+  const model = {
+    id: 'cloud:a:edit',
+    name: 'Edit',
+    tiers: [''],
+    capabilities: ['image-to-image', 'references'],
+    backend: 'a',
+    imageInputs: { mode: 'source' as const, maxImages: 1, strength: false },
+  }
+  const backend = { models: [model], backends: [{ id: 'a', offers }], runsOn: {} }
+  const recipe = defaultRecipe({ model: model.id, tier: '', width: 512, height: 384, count: 1 }, backend, '灯塔')
+  const session = {
+    document: {
+      nodes: {
+        p: {
+          id: 'p',
+          type: IMAGE,
+          position: { x: 0, y: 0 },
+          params: { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} },
+        },
+        source: {
+          id: 'source',
+          type: IMAGE,
+          position: { x: 0, y: 0 },
+          params: { name: '人物底稿', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} },
+        },
+      },
+      edges: { e: { id: 'e', from: { node: 'source', port: 'image' }, to: { node: 'p', port: 'reference' } } },
+    },
+    runs: [],
+    backend,
+    models: { models: [] },
+    contributions: { entries: [] },
+    principal: { scopes: ['view', 'edit'] },
+  }
+  const request = { ...recipe, model: 'edit', kind: 'image', dir: '/run', init: { asset: 'source', strength: 0.7 } }
+  vi.spyOn(api, 'pipeline').mockResolvedValue({
+    request,
+    models: [],
+    inputs: [{ node: 'source', role: 'reference' }],
+    steps: [],
+  } as unknown as PipelineInfo)
+  const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
+  await page.settle()
+  expect({ source: page.text().includes('原图'), strength: page.text().includes('重绘幅度') }).toEqual({ source: true, strength: false })
 })
 
 const feeding = { id: 'e', from: { node: 't', port: TEXT_OUT }, to: { node: 'p', port: PROMPT } }
@@ -104,7 +157,7 @@ it.each<[string, boolean, (doc: ProjectDocument) => ProjectDocument]>([
   expect(pipeline).toHaveBeenCalledTimes(2)
 })
 
-it('the 流程 of an older result made with other words of the snippet that still feeds the picture marks 提示词 as the snippet’s', async () => {
+it('the 提交内容 of an older result made with other words of the snippet that still feeds the picture marks 提示词 as the snippet’s', async () => {
   const model = { id: 'cloud:a:flux-pro', name: 'M', tiers: [''], capabilities: ['text-to-image'], backend: 'a' }
   const backend = { models: [model], backends: [{ id: 'a', offers }], runsOn: {} }
   const recipe = (prompt: string) => defaultRecipe({ model: model.id, tier: '', width: 512, height: 384, count: 1 }, backend, prompt)
@@ -135,5 +188,5 @@ it('the 流程 of an older result made with other words of the snippet that stil
   const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
   await page.settle()
   const chips = page.tagged('span').flatMap((a) => (a.class === 'focus-diff' ? [a['data-tip']] : []))
-  expect({ older: page.text().includes('这张结果的流程'), chips }).toEqual({ older: true, chips: ['提示词片段不同'] })
+  expect({ older: page.text().includes('这张结果的提交内容'), chips }).toEqual({ older: true, chips: ['提示词片段不同'] })
 })

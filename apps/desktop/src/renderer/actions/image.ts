@@ -79,12 +79,19 @@ export interface RecipeEdit {
   set(patch: Partial<Recipe>): void
   /** The roles its inputs feed it in, which a model picked must take. */
   roles(doc: ProjectDocument): Role[]
+  /** Every input socket, including a shared prompt, when the editor has it. */
+  inputs?(doc: ProjectDocument): Socket[]
 }
 
 /** The control row's edit of picture `id`'s recipe in the project. */
 export const pictureEdit = (store: Store, id: string): RecipeEdit => ({
   set: (patch) => void setRecipe(store, id, patch),
   roles: (doc) => inputEdges(doc, id).map((e) => e.role),
+  inputs: (doc) => {
+    const roles: Socket[] = inputEdges(doc, id).map((edge) => edge.role)
+    if (promptSource(doc, id)) roles.push(PROMPT)
+    return roles
+  },
 })
 
 /** A picture not made yet: where its middle will be, its recipe, and the pictures that will feed it. */

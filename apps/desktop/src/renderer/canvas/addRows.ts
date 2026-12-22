@@ -13,10 +13,9 @@ import {
   connectBlocker,
   currentResult,
   kindOf,
-  modelBlocker,
+  modelInputs,
   placeOf,
   readImage,
-  rolesFor,
   runnableModels,
   stillOf,
   videoModel,
@@ -36,7 +35,7 @@ export type AddFrom =
   /** A, the rail's ＋, or a right-click on empty canvas (`menu`), which also offers 粘贴 and 全选. */
   | { from: 'canvas'; menu?: boolean }
   /** A wire drawn from picture `node` and let go on empty canvas. */
-  | { from: 'output'; node: string }
+  | { from: 'output'; node: string; category?: Extract<Category, 'image' | 'video'> }
   /** The 添加 of picture `node`'s empty input port `role`. */
   | { from: 'input'; node: string; role: Role }
 
@@ -64,7 +63,7 @@ type Section = keyof typeof SECTIONS
 
 type AddAction =
   /** A new picture or video, with `model` when given, fed by the wire or feeding the port it opened from. */
-  | { do: 'picture'; output: MediaKind; model?: string }
+  | { do: 'picture'; output: MediaKind; model?: string; role?: Role }
   | { do: 'frame' }
   | { do: 'text' }
   | { do: 'note' }
@@ -128,8 +127,6 @@ export interface AddSources {
   /** Whether picture `id` can be edited now, as its card's 编辑 says. */
   canEdit(id: string): boolean
   query: string
-  /** The role a wire let go on empty canvas feeds the new picture in, from the panel's row of roles. */
-  role: Role
   /** The model a new picture starts with (`newPictureRecipe`), whose facts 新建图片's card shows; empty with none. */
   model: string
   now: number
@@ -153,15 +150,6 @@ function mediaOf(p: ImageParams): MediaKind {
   return shown ? kindOf(shown) : (p.recipe?.output ?? 'image')
 }
 
-/** The role a wire in `role` takes on a new picture making `output`: a video's first frame where it has no such role. */
-export const roleOn = (output: MediaKind, role: Role): Role => (rolesFor(output).includes(role) ? role : 'first')
-
-/** The roles the panel asks for a wire let go on empty canvas: those of a picture, when the wire carries one. */
-export function rolesAsked(doc: ProjectDocument, from: AddFrom): readonly Role[] {
-  const p = from.from === 'output' ? readImage(doc.nodes[from.node]) : null
-  return p && mediaOf(p) === 'image' ? rolesFor('image') : []
-}
-
 /** Every row the panel lists from `s`, before the chips and the query narrow them, but with its pictures found. */
 export function addRows(s: AddSources): AddRow[] {
   const { from, mayEdit } = s
@@ -175,7 +163,7 @@ export function addRows(s: AddSources): AddRow[] {
   const feeds = !source || mediaOf(source) === 'image'
   return [
     ...(from.from === 'canvas' ? topRows(s) : []),
-    ...(feeds ? nodeRows(s) : []),
+    ...(feeds && from.from !== 'output' ? nodeRows(s) : []),
     ...(from.from === 'canvas' && feeds ? [storyRow] : []),
     ...(feeds ? modelRows(s) : []),
     ...stepRows(s, from.from === 'output' ? from.node : s.solo),
@@ -244,7 +232,7 @@ function topRows(s: AddSources): AddRow[] {
  * cannot run (`videoBlocker`), a key a platform refused reading as its card says it, 密钥无效, or that none does;
  * undefined while one can.
  */
-export function videoBlocked(info: BackendInfo, envs: readonly EnvInfo[]): string | undefined {
+function videoBlocked(info: BackendInfo, envs: readonly EnvInfo[]): string | undefined {
   if (videoModel(info)) return undefined
   const blocker = videoBlocker(info, envs)
   return blocker ? blockedTip(blocker.refused ? 'invalidKey' : blocker.state, blocker.why) : NO_VIDEO
@@ -333,15 +321,23 @@ function modelFacts(s: Project, m: BackendModel): Pick<AddRow, 'runsOn'> & { abo
   const at = placeOf(backend, m.id)
   const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
   const here = backend.models.find((x) => x.id === m.id && x.backend === at) ?? m
-  const price = here.prices?.[0]
+  const prices = where ? (here.prices ?? []) : []
+  const lowest = prices.reduce((min, p) => (min && min.amount <= p.amount ? min : p), prices[0])
+  const cost = !lowest
+    ? where && !where.cloud && !where.billed
+      ? '免费'
+      : '价格未知'
+    : prices.some((p) => p.per !== lowest.per || p.currency !== lowest.currency)
+      ? '按档位计费'
+      : priceText(lowest) + (prices.some((p) => p.amount > lowest.amount) ? '起' : '')
   const seconds = runSeconds(here, results)
   return {
     // Where it runs is never guessed: with no place chosen yet, no icon, and the card says it is chosen on first use.
     ...(where ? { runsOn: where.machine ? 'machine' : where.cloud ? 'cloud' : 'local' } : {}),
     about: {
-      tags: capabilityTags(m.capabilities),
+      tags: capabilityTags(here.capabilities),
       place: where?.name ?? '第一次用时选择',
-      ...(price ? { cost: priceText(price) } : {}),
+      cost,
       ...(seconds === undefined ? {} : { seconds }),
     },
   }
@@ -359,15 +355,11 @@ function modelRows(s: AddSources): AddRow[] {
   return runnableModels(backend).flatMap((m): AddRow[] => {
     if (seen.has(m.id)) return []
     seen.add(m.id)
-    // Models that only segment, upscale or make sound serve edit steps; they start no picture.
-    const output: MediaKind | null = canMake(backend, m.id, 'image') ? 'image' : canMake(backend, m.id, 'video') ? 'video' : null
-    if (!output) return []
-    // From a wire, only a model that takes the picture in the role asked for.
-    if (from.from === 'output' && modelBlocker(backend, m.id, [roleOn(output, s.role)])) return []
     const { runsOn, about } = modelFacts(s, m)
-    return [
-      {
-        key: `model:${m.id}`,
+    const outputs = (['image', 'video'] as const).filter((output) => canMake(backend, m.id, output))
+    if (from.from !== 'output')
+      return outputs.map((output) => ({
+        key: `model:${m.id}:${output}`,
         section: 'models',
         name: m.name,
         tile: output,
@@ -375,8 +367,22 @@ function modelRows(s: AddSources): AddRow[] {
         ...(runsOn ? { runsOn } : {}),
         action: { do: 'picture', output, model: m.id },
         about: { ...(m.note ? { text: m.note } : {}), ...about },
-      },
-    ]
+      }))
+    // A pure text model has no place in this list. A model that takes a picture in several ways gets one explicit row
+    // for each, so choosing a row cannot silently reinterpret 底图 or 构图 as 首帧.
+    return outputs.flatMap((output) =>
+      modelInputs(backend, m.id, output).images.map((input) => ({
+        key: `model:${m.id}:${output}:${input.role}`,
+        section: 'models' as const,
+        name: `${m.name} · ${input.name}`,
+        search: `${m.name} ${input.name}`,
+        tile: output,
+        category: output,
+        ...(runsOn ? { runsOn } : {}),
+        action: { do: 'picture' as const, output, model: m.id, role: input.role },
+        about: { text: m.note ? `作为${input.name}。${m.note}` : `作为${input.name}`, ...about },
+      })),
+    )
   })
 }
 

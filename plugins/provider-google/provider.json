@@ -9,6 +9,7 @@
     {
       "id": "gemini-nano-banana-2.1",
       "name": "Nano Banana 2.1",
+      "imageInputs": { "mode": "references", "strength": false },
       "seconds": 20,
       "limits": {
         "sizes": [
@@ -31,6 +32,7 @@
     {
       "id": "gemini-3-pro-image",
       "name": "Nano Banana Pro",
+      "imageInputs": { "mode": "references", "strength": false },
       "seconds": 40,
       "limits": {
         "sizes": [

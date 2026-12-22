@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { cameraOf, launch, makePicture, node, stillCamera, test, TWO_RUNS } from './app'
+import { aimInput, cameraOf, launch, makePicture, node, stillCamera, test, TWO_RUNS } from './app'
 
 test('a prompt snippet made at one picture’s port adds its words after a second picture’s prompt, which a run then draws from', async () => {
   const app = await launch()
@@ -12,7 +12,8 @@ test('a prompt snippet made at one picture’s port adds its words after a secon
     const lighthouse = node(window, '雾中灯塔')
     const cabin = node(window, '海边的小屋')
     await expect(cabin).toBeVisible(TWO_RUNS)
-    await lighthouse.locator('[data-port-in="prompt"]').click()
+    await lighthouse.click()
+    await lighthouse.getByRole('button', { name: '引入提示词片段' }).click()
     await window.getByRole('button', { name: '新建提示词片段' }).click()
     const text = window.locator('.card2d.text')
     await expect(text.locator('.card2d-field')).toBeFocused()
@@ -22,8 +23,8 @@ test('a prompt snippet made at one picture’s port adds its words after a secon
     await window.keyboard.press('Shift+Digit1')
     await text.locator('.card2d-out').hover()
     await window.mouse.down()
-    await cabin.locator('[data-port-in="prompt"]').hover()
-    await expect(cabin.locator('.port2d.target .port2d-tag')).toContainText('文本')
+    await aimInput(window, cabin, 'prompt')
+    await expect(cabin.locator('.drop-zone.target')).toContainText('加入提示词')
     await window.mouse.up()
     // It keeps its own words, the snippet's going after them, so it is out of date until it runs with both.
     await expect(cabin.locator('.prompt-with')).toContainText('海边的小屋')
@@ -42,7 +43,7 @@ test('a text’s line let go on empty canvas drops a new picture the text adds t
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
-    await node(window, '雾中灯塔').locator('[data-port-in="prompt"]').click()
+    await node(window, '雾中灯塔').getByRole('button', { name: '引入提示词片段' }).click()
     await window.getByRole('button', { name: '新建提示词片段' }).click()
     const text = window.locator('.card2d.text')
     await expect(text.locator('.card2d-field')).toBeFocused()
@@ -99,13 +100,13 @@ test('a note added from the add panel takes what is typed next, and has no port 
   }
 })
 
-test('the name of a port fed by a text just left of it slides out clear of the text, hovered or with a wire on it', async () => {
+test('a prompt snippet only reveals its named input while its wire is being moved', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.3], '雾中灯塔')
     const lighthouse = node(window, '雾中灯塔')
-    await lighthouse.locator('[data-port-in="prompt"]').click()
+    await lighthouse.getByRole('button', { name: '引入提示词片段' }).click()
     await window.getByRole('button', { name: '新建提示词片段' }).click()
     const text = window.locator('.card2d.text')
     const port = lighthouse.locator('.port2d.connected')
@@ -114,6 +115,7 @@ test('the name of a port fed by a text just left of it slides out clear of the t
     await expect(text.locator('.card2d-field')).toBeFocused()
     await window.keyboard.press('Escape')
     await window.keyboard.press('Escape')
+    await expect(lighthouse.locator('[data-port-in="prompt"]')).toHaveCount(0)
     /** Which of the text's box and output the port's name tag lies over, once it shows. */
     const tagOver = async () => {
       const tag = await port.locator('.port2d-tag').boundingBox()
@@ -129,6 +131,7 @@ test('the name of a port fed by a text just left of it slides out clear of the t
     await window.mouse.down()
     await expect(lighthouse.locator('.port2d.target')).toHaveCount(1)
     expect(await tagOver()).toEqual([])
+    await expect(lighthouse.locator('.drop-zone[data-port-in="prompt"]')).toBeVisible()
     await window.mouse.up()
   } finally {
     await app.close()

@@ -4,13 +4,15 @@ import {
   connectBlocker,
   freshness,
   inputEdges,
+  inputIssue,
+  inputSlot,
   isStale,
   kindOf,
   money,
+  modelInputs,
   placeOf,
   replacedLine,
   roleName,
-  rolesFor,
   shownResult,
   sumCosts,
   type Role,
@@ -61,12 +63,14 @@ function Preview({ candidate, label }: { candidate?: Pick<ShotCandidate, 'source
 /** A canvas wire follows the picture shown on its card, which can differ from the take pinned to the cut. */
 function ReusePicture({
   store,
+  film,
   source,
   targets,
   number,
   readOnly,
   onCanvas,
 }: Pick<ShotPanelProps, 'store' | 'readOnly' | 'onCanvas'> & {
+  film: Film
   source: ShotNode
   targets: ShotNode[]
   number: string
@@ -78,10 +82,24 @@ function ReusePicture({
   const { doc, backend } = store.state
   const target = targets.length === 1 ? targets[0] : targets.find((item) => item.id === targetId)
   const recipe = target?.image.recipe
-  const name = '镜头 ' + number
+  const name = `镜头 ${number}`
+  const targetLabel = recipe ? `${name}（${recipe.output === 'video' ? '视频' : '图片'}）` : name
   const linked = target && inputEdges(doc, target.id).find(({ edge }) => edge.from.node === source.id)
-  const roles = target && recipe ? rolesFor(recipe.output).filter((role) => !connectBlocker(doc, source.id, target.id, role, backend)) : []
-  const confirm = replace && target && roles.includes(replace.role) && replacedLine(doc, target.id, replace.role)?.id === replace.edge
+  const spec = recipe && modelInputs(backend, recipe.model, recipe.output)
+  const inputs = spec?.images ?? []
+  const roles = target && recipe ? inputs.filter(({ role }) => !connectBlocker(doc, source.id, target.id, role, backend)) : []
+  const blocked =
+    target && recipe ? inputs.map((input) => [input, connectBlocker(doc, source.id, target.id, input.role, backend)] as const) : []
+  const currentInputs = target ? inputEdges(doc, target.id).map(({ role }) => role) : []
+  // A source wire follows the canvas card's current result. The take remains a separately chosen cut version.
+  const selected = source.image.shotId ? selectedTake(film, source.image.shotId) : undefined
+  const differsFromTake = selected && selected.source.asset !== picture.asset
+  const issue = target && recipe ? inputIssue(backend, recipe.model, recipe.output, currentInputs) : null
+  const slot = linked && recipe && spec ? inputSlot(backend, recipe.model, spec, linked.role) : undefined
+  const linkedIssue = linked && (!slot ? '当前模型不支持' : issue?.startsWith('最多添加') ? issue : null)
+  const linkedLabel = linked && (slot?.name ?? roleName[linked.role])
+  const confirm =
+    replace && target && roles.some(({ role }) => role === replace.role) && replacedLine(doc, target.id, replace.role)?.id === replace.edge
   const connect = (role: Role) => {
     if (!target || readOnly) return
     const edge = replacedLine(doc, target.id, role)
@@ -94,7 +112,16 @@ function ReusePicture({
       <button type="button" className="shot-thumb" onClick={() => onCanvas(source.id)} aria-label={`查看画布图 ${source.image.name}`}>
         <img src={assetUrl(picture.asset)} alt="画布图" />
       </button>
-      <small>画布图 → {name}</small>
+      <div className="shot-reuse-source">
+        <small>
+          {differsFromTake ? '画布图（与已选版本不同）' : '画布图'} → {targetLabel}
+        </small>
+        {differsFromTake && (
+          <button type="button" className="link" onClick={() => onCanvas(source.id)}>
+            查看画布图
+          </button>
+        )}
+      </div>
       {targets.length > 1 && (
         <select
           aria-label={`选择${name} 的图卡`}
@@ -116,15 +143,31 @@ function ReusePicture({
       )}
       {target &&
         (linked ? (
-          <small>已连接 · {roleName[linked.role]}</small>
+          linkedIssue ? (
+            <div className="shot-input-issue" role="status">
+              <span>
+                已连接 · {linkedLabel} · {linkedIssue}
+              </span>
+              <button type="button" className="link" onClick={() => onCanvas(target.id)}>
+                换模型
+              </button>
+            </div>
+          ) : (
+            <small>已连接 · {linkedLabel}</small>
+          )
         ) : !recipe?.model ? (
           <button type="button" className="link" aria-label={`为${name} 选择模型`} onClick={() => onCanvas(target.id)}>
             选择模型
           </button>
         ) : !roles.length ? (
-          <button type="button" className="link" onClick={() => onCanvas(target.id)}>
-            查看图卡
-          </button>
+          <div className="shot-input-issue" role="status">
+            <span>
+              {inputs.length ? (blocked.find(([, reason]) => reason)?.[1] ?? '这张图不能接到下一镜') : '下一镜模型不支持图片输入'}
+            </span>
+            <button type="button" className="link" onClick={() => onCanvas(target.id)}>
+              换模型
+            </button>
+          </div>
         ) : confirm ? (
           <div className="shot-replace" role="alert">
             <span>
@@ -138,16 +181,16 @@ function ReusePicture({
             </button>
           </div>
         ) : (
-          roles.map((role) => (
+          roles.map(({ role, name: roleLabel }) => (
             <button
               type="button"
               key={role}
               className="link"
               disabled={readOnly}
-              aria-label={`用作${name} 的${roleName[role]}`}
+              aria-label={`用作${name} 的${roleLabel}`}
               onClick={() => connect(role)}
             >
-              {roleName[role]}
+              {roleLabel}
             </button>
           ))
         ))}
@@ -163,7 +206,7 @@ function quote({ backend, doc }: Pick<Store['state'], 'backend' | 'doc'>, node: 
   const place = !engine ? null : engine.cloud ? '云端' : engine.machine ? '远程' : '本机'
   const costs = declared(backend, doc, recipe)?.costs ?? []
   const unknown = !costs.length && !runsFree(backend, [recipe.model])
-  const label = [place, costs.length ? costs.map(money).join(' + ') : unknown ? '费用未知' : ''].filter(Boolean).join(' · ')
+  const label = [place, costs.length ? costs.map(money).join(' + ') : unknown ? '价格未知' : ''].filter(Boolean).join(' · ')
   return { label, costs, unknown, place }
 }
 
@@ -176,7 +219,7 @@ function batchPrice(quotes: ReturnType<typeof quote>[]) {
     .map(money)
     .join(' + ')
   const unknown = quotes.filter((q) => q.unknown).length
-  return [...places, costs && '预计 ' + costs, unknown && '费用未知 ' + unknown].filter(Boolean).join(' · ')
+  return [...places, costs && '预计 ' + costs, unknown && '价格未知 ' + unknown].filter(Boolean).join(' · ')
 }
 
 /** A pinned take is an immutable asset hash in Film, never a mutation of a prior cut. */
@@ -493,7 +536,7 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
                     <button type="button" className="shot-thumb" onClick={() => setCompare(compare === candidate.id ? null : candidate.id)}>
                       <Preview candidate={candidate} label={`${shortShot(shot)} 候选`} />
                     </button>
-                    <small>{candidate.cost ? money(candidate.cost) : '费用未知'}</small>
+                    <small>{candidate.cost ? money(candidate.cost) : '价格未知'}</small>
                     <button
                       type="button"
                       disabled={readOnly || saving || Boolean(selectionChange) || chosen?.source.asset === candidate.source.asset}
@@ -509,6 +552,7 @@ export function ShotPanel({ store, film, story, shotId, readOnly, onChange, onCl
                   <ReusePicture
                     key={`${source.id}:${shownResult(source.image)?.asset}:${nextShot.id}`}
                     store={store}
+                    film={film}
                     source={source}
                     targets={targets}
                     number={shortShot(nextShot)}

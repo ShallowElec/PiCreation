@@ -131,25 +131,34 @@ function render(over: Partial<React.ComponentProps<typeof ShotPanel>> = {}) {
   return { page: mount(<ShotPanel {...props} />), props, onChange }
 }
 
-function withNext(model: string, output = 'image', edges = {}, extra = {}) {
+function withNext(
+  model: string,
+  output = 'image',
+  edges = {},
+  extra = {},
+  capabilities = ['references', 'image-to-image', 'control', 'image-to-video', 'last-frame'],
+  filmOverride = film,
+  imageInputs = undefined as { mode?: 'references' | 'source'; maxImages?: number } | undefined,
+) {
   const target = { ...node, id: 'next', params: { ...node.params, shotId: 's2', recipe: { ...recipe, model, output }, results: [] } }
   const backend = {
     runsOn: {},
-    models: [{ id: 'm', backend: 'local', capabilities: ['references', 'image-to-image', 'control', 'image-to-video', 'last-frame'] }],
+    models: [{ id: 'm', backend: 'local', capabilities, ...(imageInputs && { imageInputs }) }],
     backends: [{ id: 'local', offers: { controls: [{ id: 'depth' }] } }],
   }
   const local = {
     state: { ...rawStore.state, backend, doc: { nodes: { [node.id]: node, next: target, ...extra }, edges } },
   } as never
   return render({
+    film: filmOverride,
     store: local,
     story: { ...story, shots: [...story.shots, { ...story.shots[0]!, id: 's2', number: '2B' }] },
   })
 }
 
 it.each([
-  ['image', ['参考', '底图', '构图'], '构图', 'control'],
-  ['video', ['参考', '首帧', '尾帧'], '尾帧', 'last'],
+  ['image', ['参考图', '底图', '构图'], '构图', 'control'],
+  ['video', ['参考图', '首帧', '尾帧'], '尾帧', 'last'],
 ] as const)(
   'offers only supported %s inputs and connects the shown picture without generating or changing the cut',
   async (output, labels, label, port) => {
@@ -195,6 +204,68 @@ it('shows the actual role of a connected picture without offering another connec
   expect(page.said().some((text) => text.startsWith('用作镜头'))).toBe(false)
 })
 
+it('labels a canvas input when it differs from the version selected for the cut', async () => {
+  const selected: Film = {
+    ...film,
+    episodes: [
+      {
+        ...film.episodes[0]!,
+        takes: [
+          {
+            id: 'take-b',
+            shotId: 's1',
+            source: { asset: asset('b'), kind: 'image', width: 512, height: 512, name: '镜头 1' },
+            created: 2,
+            references: [],
+            notes: '',
+            by: '本机',
+          },
+        ],
+        shots: [{ ...film.episodes[0]!.shots[0]!, selected: 'take-b' }],
+      },
+    ],
+  }
+  const { page, props } = withNext('m', 'image', {}, {}, undefined, selected)
+  expect(page.text()).toContain('画布图（与已选版本不同） → 镜头 2B（图片）')
+  await page.click('查看画布图')
+  expect(props.onCanvas).toHaveBeenCalledWith(node.id)
+})
+
+it('names an incompatible next shot and opens it for a model change', async () => {
+  const { page, props } = withNext('m', 'image', {}, {}, ['text-to-image'])
+  expect(page.text()).toContain('下一镜模型不支持图片输入')
+  await page.click('换模型')
+  expect(props.onCanvas).toHaveBeenCalledWith('next')
+  expect(actions.connect).not.toHaveBeenCalled()
+})
+
+it('names a supported legacy reference by its actual use on a single-source model', () => {
+  const edge = { id: 'linked', from: { node: node.id, port: 'image' }, to: { node: 'next', port: 'reference' } }
+  const { page } = withNext('m', 'image', { linked: edge }, {}, ['image-to-image', 'references'], film, { mode: 'source', maxImages: 1 })
+  expect(page.text()).toContain('已连接 · 原图')
+  expect(page.text()).not.toContain('当前模型不支持')
+})
+
+it('keeps an old incompatible connection visible and sends its repair to the target card', async () => {
+  const edge = { id: 'linked', from: { node: node.id, port: 'image' }, to: { node: 'next', port: 'reference' } }
+  const { page, props } = withNext('m', 'image', { linked: edge }, {}, ['image-to-image'], film, { mode: 'source', maxImages: 1 })
+  expect(page.text()).toContain('已连接 · 参考 · 当前模型不支持')
+  await page.click('换模型')
+  expect(props.onCanvas).toHaveBeenCalledWith('next')
+})
+
+it('blocks a second source picture at a declared input limit', async () => {
+  const edge = { id: 'in', from: { node: 'other', port: 'image' }, to: { node: 'next', port: 'reference' } }
+  const { page, props } = withNext('m', 'image', { in: edge }, {}, ['text-to-image', 'references'], film, {
+    mode: 'references',
+    maxImages: 1,
+  })
+  expect(page.text()).toContain('最多添加 1 张图片')
+  await page.click('换模型')
+  expect(props.onCanvas).toHaveBeenCalledWith('next')
+  expect(actions.connect).not.toHaveBeenCalled()
+})
+
 it('can start assigning references even if this shot has no settings or warnings yet', async () => {
   const { page, props } = render({ film: { ...film, entities: [] } })
   await page.click('设定')
@@ -204,7 +275,7 @@ it('can start assigning references even if this shot has no settings or warnings
 it('pins an explicitly chosen real canvas asset without changing the cut', async () => {
   const { page, onChange } = render()
   expect(page.text()).toContain('设定已更新')
-  expect(page.text()).toContain('费用未知')
+  expect(page.text()).toContain('价格未知')
   await page.click('选用')
   const next = onChange.mock.calls[0]?.[0] as Film
   expect(next.episodes[0]!.takes[0]).toMatchObject({ shotId: 's1', source: { asset: asset('a') }, references: [{ revisionId: 'old' }] })
@@ -435,7 +506,7 @@ it('totals the selected jobs by currency without counting a machine or an unpric
   await page.click('生成')
   expect(page.text()).toContain('本机 1 · 远程 1 · 云端 4')
   expect(page.text()).toContain('US$1.00 + 0.5 credits')
-  expect(page.text()).toContain('费用未知 1')
+  expect(page.text()).toContain('价格未知 1')
   expect(actions.run).not.toHaveBeenCalled()
 })
 

@@ -166,6 +166,16 @@ const price = z.strictObject({
 
 const params = z.record(z.string(), z.json())
 
+/** How a model distinguishes input pictures in its request, when it does. */
+const imageInputs = z.strictObject({
+  /** Several pictures are all references, or one source picture is edited. */
+  mode: z.enum(['references', 'source']).default('references'),
+  /** The total number of source and reference pictures the request can carry. */
+  maxImages: z.number().int().positive().optional(),
+  /** Whether the request sends the redraw strength. */
+  strength: z.boolean().optional(),
+})
+
 const model = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -204,6 +214,8 @@ const model = z.strictObject({
   /** Overrides the operation's `cost` for this model. */
   cost: operation.shape.cost,
   params: params.optional(),
+  /** The input-picture contract when an API distinguishes fewer roles than the canvas does. */
+  imageInputs: imageInputs.optional(),
   /** What it can do, each with the operation that does it: its capabilities are these keys. */
   uses: z.record(capability, z.strictObject({ operation: z.string(), params: params.optional() })),
 })

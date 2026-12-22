@@ -1911,7 +1911,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
                 </Stat>
               ))
             ) : (
-              <Stat label="价格">未标价</Stat>
+              <Stat label="价格">价格未知</Stat>
             )}
             {seconds !== undefined && (
               <Stat label="用时" mono>

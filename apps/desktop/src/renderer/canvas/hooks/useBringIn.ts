@@ -14,7 +14,9 @@ import { incoming, MODEL_TYPE, type Incoming } from '../incoming'
 import type { Dropping, Picture } from '../layers/NodesLayer'
 import type { LibraryState } from '../library/Library'
 import type { View } from '../view'
-import type { Sockets } from './useLinking'
+import type { useInputChoice } from '../InputChoice'
+import { DRAFT } from './useDraft'
+import type { PictureDrop, Sockets } from './useLinking'
 
 /**
  * Room, in screen pixels, kept at the window's edges for pictures brought in, which are measured with their bar
@@ -37,7 +39,10 @@ interface Bring {
   /** The picture being edited, the pictures being compared and the picture being written, each null when there is none. */
   editingRef: RefObject<unknown>
   comparingRef: RefObject<unknown>
-  draftRef: RefObject<unknown>
+  draftRef: RefObject<act.Draft | null>
+  ghost: Rect | null
+  feedDraft(from: string, role: Role): void
+  chooseInput: ReturnType<typeof useInputChoice>['request']
   setSelection(ids: ReadonlySet<string>): void
   /** Starts a new picture at `at` with `recipe`. */
   draft(at: Point, recipe: Recipe): void
@@ -52,7 +57,7 @@ export interface BringIn {
    * Brings in what a paste or a drop holds, at `at` in the world: pictures, a recipe file, or a model or words for a
    * new picture. Pictures feed port `into`, or the port `at` lies over when not given.
    */
-  bringIn(what: Incoming, at: Point, into?: { node: string; zone: Role }): void
+  bringIn(what: Incoming, at: Point, into?: PictureDrop): void
   /**
    * The part of the world in the window, short of its edges and, unless `placing`, of the room a bar takes under a
    * picture: where what is brought in or added goes, its card measured with that bar, when there is room.
@@ -105,7 +110,8 @@ export function useBringIn(b: Bring): BringIn {
     return { ...top, w: (v.w - IN_VIEW.left - IN_VIEW.side) / c.z, h: (v.h - IN_VIEW.top - IN_VIEW.side) / c.z }
   }, [view])
 
-  const busyElsewhere = () => !!(view.open || editingRef.current || comparingRef.current || draftRef.current || projectsRef.current.shown)
+  const busyElsewhere = (target?: string) =>
+    !!(view.open || editingRef.current || comparingRef.current || (draftRef.current && target !== DRAFT) || projectsRef.current.shown)
 
   /**
    * Pictures that appear while something is brought in, or that it said it made, rise into place one after another
@@ -151,12 +157,12 @@ export function useBringIn(b: Bring): BringIn {
 
   /** Waits for what bringing something in made, animates it in as it shows, and selects it. */
   const arrive = useCallback(
-    async (made: Promise<string[]>) => {
+    async (made: Promise<string[]>, select = true) => {
       bringing.current++
       try {
         const ids = await made
         for (const id of ids) if (!known.current?.has(id)) awaited.current.add(id)
-        if (ids.length) setSelection(new Set(ids))
+        if (select && ids.length) setSelection(new Set(ids))
       } finally {
         bringing.current--
       }
@@ -171,12 +177,31 @@ export function useBringIn(b: Bring): BringIn {
     return { rect, invalid }
   }
 
+  const landing = (into: PictureDrop) => ({ into: into.node, role: into.zone, ...(into.node === DRAFT && b.ghost && { draft: b.ghost }) })
   const bringIn = (what: Incoming, at: Point, into = socketUnder(at), exactModel = false) => {
     if (what.kind === 'copied') void arrive(act.paste(store, what.copied, at, inView()))
     else if (what.kind === 'project') void act.projects.importFile(what.file).catch(act.failed)
     else if (what.kind === 'recipes') void arrive(act.pasteRecipes(store, what.text, at))
     else if (what.kind === 'pictures') {
-      void arrive(act.importPictures(store, what.sources, into ? { into: into.node, role: into.zone } : { at }, inView()))
+      if (!into) return void arrive(act.importPictures(store, what.sources, { at }, inView()))
+      b.chooseInput({ ...into, count: what.sources.length }, (role) => {
+        if (role === 'prompt') return
+        const target = landing({ ...into, zone: role })
+        const current = draftRef.current
+        const made = act.importPictures(store, what.sources, target, inView())
+        if (!target.draft || !current) return void arrive(made)
+        void arrive(
+          made.then((ids) => {
+            // A slow import can outlive the draft, or its inputs may have changed while the files were read.
+            const active = draftRef.current
+            if (active?.at === current.at && active.inputs === current.inputs && active.recipe.model === current.recipe.model) {
+              for (const id of ids) b.feedDraft(id, role)
+            } else if (ids.length) toast('草稿已更改，图片已导入')
+            return ids
+          }),
+          false,
+        )
+      })
     } else if (what.kind === 'model') {
       const recipe = act.modelRecipe(store, what.model)
       if (exactModel) {
@@ -197,7 +222,9 @@ export function useBringIn(b: Bring): BringIn {
     }
     const model = types.includes(MODEL_TYPE)
     const count = files || (model || ['text/uri-list', 'text/html', 'text/plain'].some((t) => types.includes(t)) ? 1 : 0)
-    if (busyElsewhere() || !count) {
+    const world = toWorld(view.camera, local(e))
+    const into = model ? null : socketUnder(world, e.clientX, e.clientY)
+    if (busyElsewhere(into?.node) || !count) {
       e.dataTransfer.dropEffect = 'none'
       if (dropping) setDropping(null)
       return
@@ -208,7 +235,6 @@ export function useBringIn(b: Bring): BringIn {
       if (dropping) setDropping(null)
       return
     }
-    const world = toWorld(view.camera, local(e))
     if (model) {
       // Drag data is protected until drop, so use the new-picture dimensions that every model starts from here.
       const { width, height } = store.state.settings
@@ -218,11 +244,10 @@ export function useBringIn(b: Bring): BringIn {
       if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
       return
     }
-    const into = socketUnder(world)
     // The sizes are not known until the pictures are read; most pictures are wider than tall.
     const size = { w: act.NODE_SIZE, h: act.NODE_SIZE * 0.75 }
     const sizes = Array.from({ length: Math.min(count, 24) }, () => size)
-    const places = act.placeIncoming(store, sizes, into ? { into: into.node, role: into.zone } : { at: world }, inView())
+    const places = act.placeIncoming(store, sizes, into ? landing(into) : { at: world }, inView())
     const next = { rects: places.map((p) => ({ ...p, ...size })), into }
     if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
   }
@@ -240,13 +265,14 @@ export function useBringIn(b: Bring): BringIn {
     const data = e.dataTransfer
     const what = incoming([...data.files], (type) => data.getData(type))
     const at = toWorld(view.camera, local(e))
+    const into = what?.kind === 'pictures' ? socketUnder(at, e.clientX, e.clientY) : null
     if (what?.kind === 'project' && projectsRef.current.shown) projectsRef.current.bring(what.file, at)
-    else if (what && !busyElsewhere()) {
+    else if (what && !busyElsewhere(into?.node)) {
       // A project file comes in as a project of its own and leaves this one as it is, so a page that may open projects
       // (`own`) brings it in where it only looks. One that may edit but not open projects is refused by the kernel in its
       // words; one that may do neither is told it only looks, as for anything else.
       if (holds(store.state, 'edit') || (what.kind === 'project' && holds(store.state, 'own')))
-        bringIn(what, at, undefined, what.kind === 'model')
+        bringIn(what, at, into, what.kind === 'model')
       else toast(ASK_TO_EDIT)
     }
   }

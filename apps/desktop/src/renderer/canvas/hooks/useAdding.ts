@@ -1,5 +1,5 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { fitRecipe, nodeRect, PROMPT, readImage, rolesFor, textModeOf, type Role } from '@picreation/kernel/shared/image'
+import { fitRecipe, modelInputs, nodeRect, PROMPT, readImage, textModeOf, type Role } from '@picreation/kernel/shared/image'
 import { TEXT_MODES } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import * as act from '../../actions'
@@ -8,16 +8,17 @@ import { useKeyOf, useMenu } from '../../registry'
 import { serverShell } from '../../shell'
 import { holds, type Store } from '../../store'
 import type { MenuEntry } from '../AddPanel'
-import { roleOn, type AddFrom, type AddRow } from '../addRows'
+import { type AddFrom, type AddRow } from '../addRows'
 import { toWorld, type Point, type Rect } from '../camera'
 import { cardRect, clearSpot, seenIn } from '../geometry'
 import { cardActions, lined, type CardAction, type PictureVerbs, type SelectionVerbs } from '../cardActions'
+import { inputRoleChoices } from '../EdgeChip'
 import { newStep } from '../EditLayer'
 import { incoming, type Incoming } from '../incoming'
 import type { Navigation } from '../navigation'
 import type { CanvasKeys } from '../useCanvasKeys'
 import type { View } from '../view'
-import { joinName, portName } from '../wires'
+import { joinName } from '../wires'
 import type { BringIn } from './useBringIn'
 import type { DraftState } from './useDraft'
 import type { Scene } from './useScene'
@@ -139,8 +140,8 @@ export function useAdding(a: Adding) {
     })
   }
 
-  /** Does what row `row` of the panel open `o` does; a wire let go on empty canvas feeds what it adds in `role`. */
-  const pick = (o: Extract<Opened, { kind: 'add' }>, row: AddRow, role: Role) => {
+  /** Does what row `row` of the panel open `o` does; the row determines the input for a wire dropped on empty canvas. */
+  const pick = (o: Extract<Opened, { kind: 'add' }>, row: AddRow) => {
     close()
     if (row.section !== 'top' && row.section !== 'pictures') {
       const recent = store.state.preferences.recentAdds
@@ -157,7 +158,8 @@ export function useAdding(a: Adding) {
       const recipe = action.model
         ? fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, store.state.backend)
         : undefined
-      const inputs = from.from === 'output' ? [{ from: from.node, role: roleOn(action.output, role) }] : []
+      // Rows reached from an output name their exact input. Never turn a chosen image role into a video's first frame.
+      const inputs = from.from === 'output' && action.role ? [{ from: from.node, role: action.role }] : []
       startDraft(world, inputs, recipe, from.from === 'input' ? { node: from.node, role: from.role } : undefined)
     } else if (action.do === 'frame') {
       // As big as a picture, with room round it, for pictures to be put in: clear of the cards, which it would take in.
@@ -272,11 +274,15 @@ export function useAdding(a: Adding) {
         cut,
       ]
     }
+    const roles = recipe ? modelInputs(store.state.backend, recipe.model, recipe.output).images.map((input) => input.role) : []
     return [
-      ...rolesFor(recipe?.output ?? 'image').map((r) => ({
-        label: portName[r],
-        picked: r === e.to.port,
-        run: () => void act.rewire(store, edge, e.to.node, r),
+      ...inputRoleChoices(store, edge, e.to.node, e.to.port as Role, roles).map(({ role, name, picked, taken }) => ({
+        label: name,
+        picked,
+        ...(taken ? { disabled: taken } : {}),
+        run: () => {
+          if (!picked && !taken) void act.rewire(store, edge, e.to.node, role)
+        },
       })),
       'line',
       cut,

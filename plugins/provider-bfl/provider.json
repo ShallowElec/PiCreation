@@ -60,6 +60,7 @@
       "seconds": 15,
       "price": [{ "amount": 0.04 }],
       "params": { "kontext": true, "edit": true },
+      "imageInputs": { "mode": "source", "maxImages": 1, "strength": false },
       "uses": {
         "image-to-image": { "operation": "flux" },
         "references": { "operation": "flux" },

@@ -3,11 +3,14 @@ import {
   fitChange,
   inputEdges,
   isVideo,
+  modelInputs,
   ownRecipe,
+  placeOf,
   PROMPT,
   promptSource,
   readImage,
-  videoModel,
+  runnableModels,
+  shownResult,
 } from '@picreation/kernel/shared/image'
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import {
@@ -398,29 +401,49 @@ export function useEditMode(m: EditMode) {
     else view.glide(target, 420)
   }, [editing, byId, steps, view, inHand, unfolded])
 
-  /**
-   * A new picture beside `id`, with `id` as its reference; where `id` is a video, as its menu says, a video with the
-   * model the add panel's 新建视频 starts with, and nothing while none can run, as that menu entry is greyed then.
-   */
-  const drawFrom = useCallback(
-    (id: string) => {
+  /** Makes a draft only with the explicitly selected, runnable model and its selected run location. */
+  const startFrom = useCallback(
+    (id: string, output: 'image' | 'video', role: 'reference' | 'first'): boolean => {
       const item = byId.get(id)
-      if (!item) return
-      const fresh = act.newRecipe(store)
-      const { backend } = store.state
-      const video = isVideo(item.p) && videoModel(backend)
-      if (video === undefined) return
-      const recipe = video ? fitChange(fresh, { model: video, output: 'video' }, backend) : fresh
+      if (!item || isVideo(item.p) || !shownResult(item.p)) return false
+      const { backend, settings } = store.state
+      const model = runnableModels(backend).find(
+        (m) =>
+          m.id === settings.model &&
+          placeOf(backend, m.id) === m.backend &&
+          modelInputs(backend, m.id, output).images.some((input) => input.role === role),
+      )?.id
+      if (!model) return false
+      const recipe = fitChange(act.newRecipe(store), { model, output }, backend)
       const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
       const at = besides(
         item.rect,
         size,
         items.map((i) => i.rect),
       )
-      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, [{ from: id, role: 'reference' }], recipe)
+      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, [{ from: id, role }], recipe)
+      return true
     },
     [byId, items, store, startDraft],
   )
+
+  /** A new image draft beside `id`, with `id` as its reference. */
+  const drawFrom = useCallback((id: string) => startFrom(id, 'image', 'reference'), [startFrom])
+
+  /** A video draft with `id` as its first frame; selection never changes model or run location. */
+  const imageToVideo = useCallback((id: string) => startFrom(id, 'video', 'first'), [startFrom])
+
+  /** The selected model is the only automatic 图生视频 shortcut. Other compatible choices are presented by the add menu. */
+  const imageToVideoBlocker = useCallback(() => {
+    const { backend } = store.state
+    return runnableModels(backend).some(
+      (model) =>
+        placeOf(backend, model.id) === model.backend &&
+        modelInputs(backend, model.id, 'video').images.some((input) => input.role === 'first'),
+    )
+      ? undefined
+      : '没有可用的图生视频模型'
+  }, [store])
 
   /**
    * A new picture beside `id` with the settings of its result `result`, by default the one it shows (做同款): the recipe
@@ -588,6 +611,8 @@ export function useEditMode(m: EditMode) {
     holdCompare,
     moveChosen,
     drawFrom,
+    imageToVideo,
+    imageToVideoBlocker,
     sameAs,
     beforeDraft,
   }

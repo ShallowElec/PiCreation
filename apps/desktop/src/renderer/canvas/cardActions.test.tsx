@@ -109,6 +109,27 @@ it.each([
   })
 })
 
+it('图生视频, 用作参考 and 做同款 are visible picture actions in that order', async () => {
+  const imageToVideo = vi.fn()
+  const reference = vi.fn()
+  const verbs = { variant: none, same: none, reference, imageToVideo }
+  const toolbar = mount(<CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={verbs} />)
+  const labels = toolbar.said()
+  const index = (label: string) => labels.findIndex((name) => name.startsWith(label))
+  const video = index('图生视频')
+  const referenceIndex = index('用作参考')
+  const same = index('做同款')
+  expect(video).toBeGreaterThanOrEqual(0)
+  expect(referenceIndex).toBeGreaterThan(video)
+  expect(same).toBeGreaterThan(referenceIndex)
+  await toolbar.click(toolbar.said().find((name) => name.startsWith('图生视频')) ?? '')
+  expect({ imageToVideo: imageToVideo.mock.calls.length, reference: reference.mock.calls.length, labels: toolbar.said() }).toEqual({
+    imageToVideo: 1,
+    reference: 0,
+    labels: expect.arrayContaining([expect.stringMatching(/^图生视频/)]),
+  })
+})
+
 /** Picture `p` with an edit step `s`: its picture made from `made`'s prompt, the step run on it when `ran`. */
 function stepped(made: string, ran: boolean) {
   const store = page(['view', 'edit', 'run'], true)
@@ -417,22 +438,13 @@ it.each([
   expect(said.filter((label) => /^导出(图片|视频)?$/.test(label))).toEqual(labels)
 })
 
-const clipModel = {
-  models: [{ id: 'clip', name: 'Clip', backend: 'local', tiers: [], capabilities: ['text-to-video'] }],
-  backends: [{ id: 'local', name: '本机', plugin: 'p', ready: true, offers: {} }],
-  runsOn: {},
-}
-
-it.each([
-  ['can run offers it', clipModel, undefined],
-  ['cannot run greys it, as the add panel’s 新建视频 is', backend, '未安装：没有能生成视频的模型'],
-])('用作参考 on a video while a model that makes videos %s', async (_, info, disabled) => {
+it('does not offer 用作参考 on a video because videos cannot be connected as references', async () => {
   const store = page(['view', 'edit', 'run'], true)
   const p = store.state.doc.nodes.p!
   const params = p.params as { results: object[] }
   const clip = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video', width: 4, height: 3 }
-  store.set({ backend: info as never, doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...params, results: [clip] } } } } })
-  expect(entry(await menuOf(store, ['p']), '用作参考')?.disabled).toBe(disabled)
+  store.set({ doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...params, results: [clip] } } } } })
+  expect(entry(await menuOf(store, ['p']), '用作参考')).toBeUndefined()
 })
 
 const OPEN = '在 ComfyUI 中打开'

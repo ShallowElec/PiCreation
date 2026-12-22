@@ -279,7 +279,7 @@ it('two wires running back out of one text into two pictures each turn on lines 
       last = { x, y }
     },
   } as unknown as CanvasRenderingContext2D
-  wires.paint(ctx, { x: 0, y: 0, z: 1 }, 1, { lit: 'L', rest: 'R', free: 'F' })
+  wires.paint(ctx, { x: 0, y: 0, z: 1 }, 1, { lit: 'L', rest: 'R', free: 'F', warning: 'W' })
   // The straight stretches of each wire, level or upright, but the stub out of the port both leave by.
   const out = outputPort(boxes.t!)
   const stretches = (p: Path) => p.filter((c) => (c[0].x === c[3].x || c[0].y === c[3].y) && c[0].x !== out.x)
@@ -359,7 +359,7 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
       last = { x, y }
     },
   } as unknown as CanvasRenderingContext2D
-  const repaint = (at: Camera) => wires.paint(ctx, at, 1, { lit: 'L', rest: 'R', free: 'F' })
+  const repaint = (at: Camera) => wires.paint(ctx, at, 1, { lit: 'L', rest: 'R', free: 'F', warning: 'W' })
   repaint(camera)
   return { wires, strokes, ends, paths, repaint }
 }
@@ -650,4 +650,9 @@ it.each<[string, Rect]>([
       : [id]
   })
   expect(crossed).toEqual([])
+})
+
+it('incompatible lines stay visible with a dashed warning even when selected', () => {
+  const { strokes } = painted([line('old', 'a', 'init')], { invalid: new Set(['old']), wire: 'old' })
+  expect(strokes).toEqual([{ colour: 'W', width: 2.5, dashed: true }])
 })

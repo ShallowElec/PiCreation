@@ -536,6 +536,94 @@ it.each<[string, string[] | undefined, { sent: string[]; ran: string[][]; kept: 
   }).toEqual(done)
 })
 
+const inputBackend = (
+  models: {
+    id: string
+    takes?: string[]
+    imageInputs?: { mode?: 'references' | 'source'; maxImages?: number; required?: ('init' | 'first' | 'last')[] }
+  }[],
+) => {
+  const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+  return {
+    models: models.map((model) => ({
+      ...model,
+      name: model.id,
+      backend: 'b',
+      tiers: [''],
+      capabilities: ['text-to-image', 'image-to-image', 'references'],
+    })),
+    backends: [{ id: 'b', name: 'b', ready: true, offers }],
+    runsOn: {},
+  } as unknown as BackendInfo
+}
+
+it.each<
+  [
+    string,
+    { takes?: string[]; imageInputs?: { mode?: 'references' | 'source'; maxImages?: number; required?: ('init' | 'first' | 'last')[] } },
+    act.Draft['inputs'],
+    string,
+  ]
+>([
+  ['a missing required image', { imageInputs: { required: ['init'] } }, [], '请添加底图'],
+  [
+    'too many reference images',
+    { imageInputs: { mode: 'references', maxImages: 1 } },
+    [
+      { from: 'one', role: 'reference' },
+      { from: 'two', role: 'reference' },
+    ],
+    '最多添加 1 张图片',
+  ],
+  ['a prompt a workflow does not accept', { takes: ['size'] }, [{ from: 't', role: PROMPT }], '当前工作流不接收提示词'],
+])('a draft start blocked by %s stays unscheduled', async (_, model, inputs, reason) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const backend = inputBackend([{ id: 'm', ...model }])
+  const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: '雾' } } })
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 1 }, backend, '雾')
+  store.set({ backend })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, inputs, recipe))
+  await react(() => seen.drafting.finishDraft(true))
+  expect({
+    told: vi.mocked(toast).mock.calls.at(-1)?.[0],
+    sent: execute.mock.calls.length,
+    ran: run.mock.calls.length,
+    kept: !!seen.drafting.draft,
+  }).toEqual({
+    told: reason,
+    sent: 0,
+    ran: 0,
+    kept: true,
+  })
+})
+
+it('a draft start checks the image inputs of every compared model before it clears the draft', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const backend = inputBackend([{ id: 'main' }, { id: 'needs-image', imageInputs: { required: ['init'] } }])
+  const store = storeOf({})
+  const recipe = defaultRecipe({ model: 'main', tier: '', width: 64, height: 64, count: 1 }, backend, '雾')
+  store.set({ backend })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe))
+  await react(() => seen.drafting.finishDraft(true, [{ model: 'needs-image', tier: '' }]))
+  expect({
+    told: vi.mocked(toast).mock.calls.at(-1)?.[0],
+    sent: execute.mock.calls.length,
+    ran: run.mock.calls.length,
+    kept: !!seen.drafting.draft,
+  }).toEqual({
+    told: '请添加底图',
+    sent: 0,
+    ran: 0,
+    kept: true,
+  })
+})
+
 it.each<[string, string | null]>([
   ['the picture it will feed, which would close a loop', '会连成一个圈'],
   ['another picture', null],

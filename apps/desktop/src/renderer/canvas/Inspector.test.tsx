@@ -1,6 +1,6 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, runRecipe, type Input, type Recipe } from '@picreation/kernel/shared/image'
-import { composePrompt, replacesOwn, TEXT, type TextMode } from '@picreation/kernel/shared/text'
+import { composePrompt, replacesOwn, TEXT, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -261,7 +261,7 @@ it.each([
   }).toEqual({ time: true, bar: false, free })
 })
 
-it('the foot of a picture at a platform whose check tells no time says the time its model usually takes, and 未标价 for no price', async () => {
+it('the foot of a picture at a platform whose check tells no time says the time its model usually takes, and 价格未知 for no price', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const info = {
     ...offered,
@@ -271,7 +271,7 @@ it('the foot of a picture at a platform whose check tells no time says the time 
   const { page } = selectedCard(info)
   await page.settle()
   await page.settle(() => vi.advanceTimersByTime(400))
-  expect({ time: page.text().includes('预计用时约 6 秒'), cost: page.text().includes('预计花费未标价') }).toEqual({
+  expect({ time: page.text().includes('预计用时约 6 秒'), cost: page.text().includes('预计花费价格未知') }).toEqual({
     time: true,
     cost: true,
   })
@@ -668,10 +668,42 @@ it('an input’s role is changed from its row in 输入', async () => {
   const page = mount(inspector(storeWith([picture('src'), picture('a')], [], info, edges), { kind: 'picture', id: 'a' }))
   await page.settle()
   await page.click('底图')
-  await page.click('参考取内容和风格')
+  await page.click('参考图取内容和风格')
   expect(execute.mock.calls.map(([call]) => call)).toEqual([
     { command: 'edge.rewire', args: { id: 'e1', to: { node: 'a', port: 'reference' } } },
   ])
+})
+
+it('shows the selected model’s real input name and hides an unsent redraw strength', async () => {
+  const info = {
+    models: [
+      {
+        id: 'm',
+        name: '单图编辑',
+        tiers: [''],
+        capabilities: ['image-to-image', 'references'],
+        backend: 'a',
+        imageInputs: { mode: 'source', maxImages: 1, strength: false },
+      },
+    ],
+    backends: [{ id: 'a', name: '本机', ready: true, offers }],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const edges = { e1: { id: 'e1', from: { node: 'src', port: 'image' }, to: { node: 'a', port: 'reference' } } }
+  const page = mount(inspector(storeWith([picture('src'), picture('a')], [], info, edges), { kind: 'picture', id: 'a' }))
+  await page.settle()
+  expect({ source: page.text().includes('原图'), strength: page.text().includes('重绘幅度') }).toEqual({ source: true, strength: false })
+})
+
+it('shows the composed prompt when a snippet feeds the picture', async () => {
+  const recipe = made()
+  const text = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '人物设定', text: '水彩' } }
+  const edge = { id: 'e', from: { node: 't', port: TEXT_OUT }, to: { node: 'a', port: PROMPT } }
+  const store = storeWith([picture('a', recipe), text as never], [], backend, { e: edge })
+  const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
+  await page.settle()
+  expect(page.text()).toContain(runRecipe(store.state.doc, 'a', recipe).prompt)
+  expect(page.text()).toContain('完整提示词')
 })
 
 it('several pictures of different models say 混合 under 模型, and a model picked is set on all of them in one step', async () => {
@@ -2016,7 +2048,7 @@ it('结果 shows how the current result was made, each a label over its value: i
 
 it.each([
   ['free on this machine', {}, '花费免费'],
-  ['未标价 at a platform that names no price, as its estimate says', { cloud: true }, '花费未标价'],
+  ['价格未知 at a platform that names no price, as its estimate says', { cloud: true }, '花费价格未知'],
 ])('结果 says a result that recorded no cost was %s', async (_, place, said) => {
   const provenance = { app: '1', backend: { id: 'a', plugin: 'p', version: '1' }, models: [] }
   const result = { asset: `${'1'.repeat(64)}.png`, width: 4, height: 3, made: { recipe: made(), inputs: [], provenance } }
@@ -2097,7 +2129,7 @@ it('a panel with nothing to deselect, as the editor’s, has its fold control an
   expect({ head: head.map((b) => b.split(' ')[0]), folded: store.state.inspectorFolded }).toEqual({ head: ['收起参数面板'], folded: true })
 })
 
-/** The app's 流程 section, as the contributions index lists it. */
+/** The app's 提交内容 section, as the contributions index lists it. */
 const flow = {
   plugin: APP,
   version: '',
@@ -2105,15 +2137,15 @@ const flow = {
   builtIn: true,
   kind: 'detailSections',
   id: 'flow',
-  data: { title: '流程' },
+  data: { title: '提交内容' },
 } as Contribution
 
-it('流程 and 对比与网格 start folded, and 流程 asks the kernel nothing until it is unfolded', async () => {
+it('提交内容 and 对比与网格 start folded, and 提交内容 asks the kernel nothing until it is unfolded', async () => {
   const pipeline = vi.spyOn(api, 'pipeline').mockReturnValue(new Promise(() => undefined))
   const page = mount(inspector(storeWith([picture('n1')], [flow]), { kind: 'picture', id: 'n1' }))
   await page.settle()
   const folded = { asked: pipeline.mock.calls.length, grid: page.said().includes('参数网格') }
-  await page.click('流程')
+  await page.click('提交内容')
   expect([folded, pipeline.mock.calls.length]).toEqual([{ asked: 0, grid: false }, 1])
 })
 

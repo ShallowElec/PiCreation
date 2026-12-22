@@ -101,6 +101,8 @@ body,
  * the card's own paint would keep, and over the cards beside it.
  */
 .node.card2d.dropping,
+.node.card2d.taking,
+.node.card2d:has(.card2d-input-menu),
 .node.card2d:hover,
 .node.card2d:focus-within {
   z-index: 2;
@@ -859,6 +861,7 @@ body,
   min-width: 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   height: 100%;
   padding: 0 12px 0 10px;
@@ -1153,6 +1156,13 @@ body,
  * The prompt of a picture a text feeds: its own and the text's chip in the order they join, or the chip and the text's
  * words where they take its place. The chip keeps its name whole up to half the line; its own words take the rest.
  */
+.prompt-with-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
 .prompt-with {
   display: flex;
   align-items: center;
@@ -1160,7 +1170,7 @@ body,
   min-width: 0;
 }
 
-.prompt-with > :not(.prompt-snippet) {
+.prompt-with > :not(.prompt-snippet):not(.prompt-full-toggle) {
   flex: 1;
   min-width: 0;
 }
@@ -1170,8 +1180,391 @@ body,
   align-items: stretch;
 }
 
-.prompt-with.stacked > :not(.prompt-snippet) {
+.prompt-with.stacked > :not(.prompt-snippet):not(.prompt-full-toggle) {
   flex: none;
+}
+
+.prompt-snippet.invalid {
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+}
+
+.prompt-invalid {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sr-warn);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prompt-full-toggle {
+  flex: none;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: #ffffff08;
+  color: var(--sr-t3);
+  font: inherit;
+  font-size: 11px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.prompt-full-toggle:hover,
+.prompt-full-toggle[aria-expanded='true'] {
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+}
+
+.prompt-full-preview {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #ffffff05;
+  box-shadow: inset 0 0 0 1px var(--sr-field);
+  color: var(--sr-t2);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.card2d-snippet-add {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: #ffffff08;
+  box-shadow: inset 0 0 0 1px #ffffff12;
+  color: var(--sr-t3);
+  cursor: pointer;
+}
+
+.card2d-snippet-add:hover,
+.card2d-snippet-add:focus-visible {
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+}
+
+.card2d-snippet-add svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Card media inputs row (shared by PictureCard and DraftCard). */
+.card2d-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.card2d-inputs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.card2d-input-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 5px 0 3px;
+  border-radius: 7px;
+  background: var(--sr-chip);
+  box-shadow: inset 0 0 0 1px var(--sr-field);
+  color: var(--sr-t2);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.card2d-input-chip.warn {
+  background: var(--sr-warn-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--sr-warn) 55%, transparent);
+  color: var(--sr-warn);
+}
+
+.card2d-input-thumb {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--sr-card);
+}
+
+.card2d-input-thumb.empty {
+  display: grid;
+  place-items: center;
+  color: var(--sr-t4);
+}
+
+.card2d-input-thumb.empty svg {
+  width: 12px;
+  height: 12px;
+}
+
+.card2d-input-chip .role-dot,
+.card2d-input-option .role-dot,
+.drop-zone .role-dot,
+.drop-pill .role-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: oklch(var(--sr-line-lit) var(--hue));
+}
+
+.card2d-input-role {
+  white-space: nowrap;
+}
+
+.card2d-input-bad {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #0004;
+  color: var(--sr-warn);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.card2d-input-remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sr-t3);
+  cursor: pointer;
+}
+
+.card2d-input-remove:hover {
+  background: #ffffff14;
+  color: var(--sr-t1);
+}
+
+.card2d-input-remove svg {
+  width: 11px;
+  height: 11px;
+}
+
+.card2d-input-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--sr-chip);
+  box-shadow: inset 0 0 0 1px var(--sr-field);
+  color: var(--sr-t2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.card2d-input-add:hover:not(:disabled),
+.card2d-input-add[aria-expanded='true'] {
+  background: var(--sr-field);
+  color: var(--sr-t1);
+}
+
+.card2d-input-add.required {
+  background: var(--sr-warn-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--sr-warn) 60%, transparent);
+  color: var(--sr-warn);
+}
+
+.card2d-input-add.required:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--sr-warn-soft) 75%, var(--sr-warn));
+}
+
+.card2d-input-add:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.card2d-input-add svg {
+  width: 12px;
+  height: 12px;
+}
+
+.card2d-input-add small {
+  color: var(--sr-t4);
+  font-size: 11px;
+}
+
+.card2d-input-picker {
+  position: relative;
+  display: inline-flex;
+}
+
+.card2d-input-menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--sr-field);
+  border-radius: 10px;
+  background: var(--sr-pop);
+  box-shadow: var(--sr-float);
+}
+
+.card2d-input-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sr-t1);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.card2d-input-option:hover,
+.card2d-input-option:focus-visible {
+  background: var(--sr-chip);
+}
+
+.card2d-input-option small {
+  margin-left: auto;
+  color: var(--sr-t3);
+  font-size: 11px;
+}
+
+.card2d-input-issue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.card2d-input-issue svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.card2d-input-issue .link {
+  margin-left: auto;
+  flex: none;
+  color: var(--sr-t1);
+  font-size: 12px;
+}
+
+/* Collapsible submission preview in DraftCard's 更多设置 menu. */
+.draft-submit-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--sr-t2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.draft-submit-toggle:hover,
+.draft-submit-toggle[aria-expanded='true'] {
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+}
+
+.draft-submit-toggle svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.12s ease;
+}
+
+.draft-submit-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.draft-submit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #ffffff05;
+  border: 1px solid #ffffff0d;
+  max-width: 280px;
+}
+
+.draft-submit-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.draft-submit-prompt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.draft-submit-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.draft-submit-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.draft-submit-input > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .prompt-snippet {
@@ -1428,6 +1821,131 @@ body,
   cursor: grab;
 }
 
+.port2d.connected.invalid {
+  background: var(--sr-warn-soft);
+  box-shadow: none;
+  outline: 1.5px dashed var(--sr-warn);
+  outline-offset: -1.5px;
+  color: var(--sr-warn);
+}
+
+/* Named drop zones shown over the media while a wire or file targets this card. */
+.card2d-drop-zones {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 10px;
+  border-radius: 13px 13px 0 0;
+  background: #110e0bc4;
+  backdrop-filter: blur(6px);
+}
+
+.card2d-drop-zones.multi {
+  justify-content: space-between;
+}
+
+.drop-zone-row {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.drop-zone-ask {
+  flex: 1 1 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--sr-t3);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.drop-zone {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1.5px dashed color-mix(in oklch, oklch(var(--sr-line-lit) var(--hue)) 55%, transparent);
+  background: #1c1916d9;
+  color: var(--sr-t1);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.drop-zone.target {
+  border-style: solid;
+  border-color: oklch(var(--sr-line-lit) var(--hue));
+  background: color-mix(in oklch, oklch(var(--sr-line-lit) var(--hue)) 20%, #1c1916);
+}
+
+.drop-zone.refused {
+  border-color: var(--sr-warn);
+  background: color-mix(in oklch, var(--sr-warn-soft) 85%, #1c1916);
+}
+
+.drop-zone small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--sr-t3);
+}
+
+.drop-zone small.why {
+  color: var(--sr-warn);
+}
+
+.drop-zone-refused {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Compact named pills along the left edge while a wire is dragged elsewhere on the canvas. */
+.card2d-drop-pills {
+  position: absolute;
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.drop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid oklch(var(--sr-line-lit) var(--hue));
+  background: var(--sr-pop);
+  color: var(--sr-t1);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: var(--sr-float);
+}
+
 .port2d.refused {
   background: none;
   box-shadow: none;
@@ -1511,8 +2029,13 @@ body,
   background: oklch(var(--sr-line-lit) var(--hue));
 }
 
+.card2d[data-tier='compact'] .port2d.connected.invalid {
+  background: var(--sr-warn);
+}
+
 .card2d[data-tier='compact'] .port2d-tag,
-.card2d[data-tier='compact'] .port2d sup {
+.card2d[data-tier='compact'] .port2d sup,
+.card2d[data-tier='compact'] .card2d-drop-pills {
   display: none;
 }
 
@@ -3659,7 +4182,6 @@ body,
   color: var(--sr-t4);
 }
 
-.add-roles,
 .add-chips {
   flex: none;
   display: flex;
@@ -3687,7 +4209,6 @@ body,
   color: var(--sr-t4);
 }
 
-.add-roles button,
 .add-item,
 .context-menu button {
   display: flex;
@@ -3701,24 +4222,30 @@ body,
   cursor: pointer;
 }
 
-.add-roles button {
-  flex: 1;
-  justify-content: center;
-  height: 28px;
-  border: 1px solid transparent;
-  background: var(--sr-chip);
-}
-
-.add-roles button.on {
-  border-color: oklch(var(--sr-line-lit) var(--hue));
-  color: var(--sr-t1);
-}
-
 .add-item {
   gap: 10px;
   width: 100%;
   height: 32px;
   padding: 0 6px;
+}
+
+.add-item:has(.add-location) {
+  height: 48px;
+}
+
+.add-location,
+.add-price {
+  color: var(--sr-t2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.add-location {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sr-t3);
 }
 
 .add-item.on,

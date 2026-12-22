@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { CardTiers } from './lod'
-import { besidePort, PortPopover, WireLabels } from './Ports'
+import { besidePort, PickBanner, PortPopover, WireLabels } from './Ports'
 import { View } from './view'
 import { Wires } from './wires'
 
@@ -145,6 +145,36 @@ it.each([
   })
   const page = mount(<WireLabels store={store} wires={wires} tiers={new CardTiers()} select={() => undefined} />)
   expect({ text: page.text(), buttons: page.tagged('button').map((b) => b['aria-description']) }).toEqual({ text: '构图', buttons })
+})
+
+it.each<[string, Socket, { name?: string; max?: number }, string, string]>([
+  ['omits any multi-image claim when the model declares no max', 'reference', { name: '参考图' }, '参考图', '最多'],
+  [
+    'explains 原图 as instruction editing without redraw phrasing and omits cap when max is 1',
+    'init',
+    { name: '原图', max: 1 },
+    '按指令编辑这张图',
+    '重绘',
+  ],
+  ['keeps redraw phrasing for 底图', 'init', { name: '底图', max: 1 }, '在这张上重绘', '最多'],
+  ['shows the declared cap when max exceeds 1', 'reference', { name: '参考图', max: 4 }, '最多 4 张', '可接多张'],
+])('a port popover %s', (_, role, extra, has, lacks) => {
+  const page = mount(
+    <PortPopover view={new View()} rect={RECT} role={role} {...extra} connected={0} blocker={null} pickWhy={null} pick={() => undefined} />,
+  )
+  expect({
+    has: page.text().includes(has),
+    lacks: page.text().includes(lacks),
+    multi: page.text().includes('可接多张'),
+  }).toEqual({ has: true, lacks: false, multi: false })
+})
+
+it.each<[string, string | undefined, string]>([
+  ['uses the caller-provided slot name when given', '原图', '连到「原图」'],
+  ['falls back to the default role name otherwise', undefined, '连到「底图」'],
+])('a pick banner %s', (_, name, says) => {
+  const page = mount(<PickBanner role="init" {...(name ? { name } : {})} cancel={() => undefined} />)
+  expect(page.text()).toContain(says)
 })
 
 const RECT = { x: 0, y: 0, w: 320, h: 240 }

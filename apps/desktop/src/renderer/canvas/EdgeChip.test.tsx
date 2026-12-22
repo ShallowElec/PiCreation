@@ -1,12 +1,12 @@
-import type { Session } from '@picreation/kernel/shared/api'
-import { IMAGE } from '@picreation/kernel/shared/image'
+import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { EdgeChip } from './EdgeChip'
+import { EdgeChip, RoleItems } from './EdgeChip'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
 // commit, and `act` warns unless told it runs in a test.
@@ -99,4 +99,153 @@ it('替换 picked on a text’s line drawn before lines chose is stored, so `{pr
   expect(execute.mock.calls.map(([call]) => call)).toMatchObject([
     { command: 'node.setParams', args: { id: 'b', params: { textMode: 'replace' } } },
   ])
+})
+
+it('a changed model names a legacy alias by the input it actually receives without rewriting it', async () => {
+  const backend = {
+    models: [
+      {
+        id: 'reference-only',
+        name: 'Reference only',
+        backend: 'b',
+        tiers: [''],
+        capabilities: ['text-to-image', 'image-to-image', 'references'],
+        imageInputs: { mode: 'references', strength: false },
+      },
+    ],
+    backends: [
+      { id: 'b', name: '本机', plugin: 'p', ready: true, offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] } },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const target = {
+    id: 'b',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: {
+      name: 'b',
+      recipe: { ...defaultRecipe({ model: 'reference-only', tier: '', width: 512, height: 512, count: 1 }, backend), strength: 0.7 },
+      results: [],
+      current: 0,
+      size: 320,
+    },
+  }
+  const source = {
+    id: 'a',
+    type: IMAGE,
+    position: { x: -400, y: 0 },
+    params: { name: 'a', recipe: null, results: [], current: 0, size: 320 },
+  }
+  const store = new Store(
+    {
+      document: {
+        nodes: { a: source, b: target },
+        edges: { e: { id: 'e', from: { node: 'a', port: 'image' }, to: { node: 'b', port: 'init' } } },
+      },
+      backend,
+      runs: [],
+      contributions: { entries: [] },
+      downloads: { downloads: [] },
+      preferences: {},
+      principal: { scopes: ['view', 'edit'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const page = mount(<RoleItems store={store} edge="e" to="b" role="init" roles={['reference']} close={() => undefined} />)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  await page.click('参考图取内容和风格')
+  expect({ said: page.said(), calls: execute.mock.calls }).toEqual({ said: ['参考图取内容和风格✓'], calls: [] })
+})
+
+it('does not replace an occupied single-frame input when changing a wire role', () => {
+  const picture = (id: string, recipe: object | null) => ({
+    id,
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: id, recipe, results: [], current: 0, size: 320 },
+  })
+  const backend = {
+    models: [{ id: 'frames', name: 'Frames', backend: 'b', tiers: [''], capabilities: ['text-to-video', 'image-to-video', 'last-frame'] }],
+    backends: [
+      { id: 'b', name: '本机', plugin: 'p', ready: true, offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] } },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const recipe = {
+    ...defaultRecipe({ model: 'frames', tier: '', width: 512, height: 512, count: 1 }, backend),
+    output: 'video' as const,
+  }
+  const store = new Store(
+    {
+      document: {
+        nodes: {
+          source: picture('source', null),
+          target: picture('target', recipe),
+        },
+        edges: {
+          first: { id: 'first', from: { node: 'source', port: 'image' }, to: { node: 'target', port: 'first' } },
+          last: { id: 'last', from: { node: 'source', port: 'image' }, to: { node: 'target', port: 'last' } },
+        },
+      },
+      backend,
+      runs: [],
+      contributions: { entries: [] },
+      downloads: { downloads: [] },
+      preferences: {},
+      principal: { scopes: ['view', 'edit'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const page = mount(<RoleItems store={store} edge="last" to="target" role="last" roles={['first', 'last']} close={() => undefined} />)
+  expect({
+    disabled: page.tagged('button').some((button) => button['aria-disabled'] === 'true'),
+    said: page.text().includes('首帧已连接'),
+  }).toEqual({
+    disabled: true,
+    said: true,
+  })
+})
+
+it('does not show a redraw strength the chosen model does not submit', () => {
+  const image = (id: string, recipe: object | null) => ({
+    id,
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: id, recipe, results: [], current: 0, size: 320, steps: [], outputs: {} },
+  })
+  const backend = {
+    models: [
+      {
+        id: 'reference-only',
+        name: 'Reference only',
+        backend: 'b',
+        tiers: [''],
+        capabilities: ['text-to-image', 'image-to-image', 'references'],
+        imageInputs: { mode: 'references', strength: false },
+      },
+    ],
+    backends: [
+      { id: 'b', name: '本机', plugin: 'p', ready: true, offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] } },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const recipe = { ...defaultRecipe({ model: 'reference-only', tier: '', width: 512, height: 512, count: 1 }, backend), strength: 0.7 }
+  const store = new Store(
+    {
+      project: { name: '海', dir: '/projects/sea' },
+      document: {
+        nodes: { source: image('source', null), target: image('target', recipe) },
+        edges: { e: { id: 'e', from: { node: 'source', port: 'image' }, to: { node: 'target', port: 'init' } } },
+      },
+      backend,
+      runs: [],
+      contributions: { entries: [] },
+      downloads: { downloads: [] },
+      preferences: {},
+      principal: { scopes: ['view', 'edit'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const page = mount(<EdgeChip store={store} id="e" x={0} y={0} />)
+  expect(page.tagged('span').filter((element) => element.class === 'edge-strength')).toEqual([])
 })

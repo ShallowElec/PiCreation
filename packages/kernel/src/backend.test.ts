@@ -1122,6 +1122,63 @@ describe('Backends', () => {
       }).toEqual({ run: reason, check: { ok: false, reason }, asked: 0 })
     })
 
+    it.each<[string, Input[], Pick<Recipe, 'output'>, Capability[], ModelChoice['imageInputs'], string]>([
+      ['a required first frame', [], { output: 'video' }, ['image-to-video'], undefined, '请添加首帧'],
+      [
+        'more reference pictures than its request accepts',
+        [input('reference', 'a.png'), input('reference', 'b.png')],
+        { output: 'image' },
+        ['text-to-image', 'references'],
+        { mode: 'references', maxImages: 1 },
+        '最多添加 1 张图片',
+      ],
+    ])('keeps a job with %s from its check and final dispatch', async (_, inputs, output, capabilities, imageInputs, reason) => {
+      const { backends, check, generate } = places({ a: ['m'], b: [] })
+      backends.catalog('a', {
+        ...catalogOf([]),
+        capabilities,
+        models: [{ id: 'm', name: 'M', tiers: ['high'], ...(imageInputs ? { imageInputs } : {}) }],
+      })
+      const asked = job(inputs, { model: 'm', count: 1, ...output })
+      const hooks = {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      }
+
+      expect(await backends.check(asked, files)).toEqual({ ok: false, reason })
+      await expect(backends.runner(files).generate(asked, hooks)).rejects.toThrow(reason)
+      expect(check).not.toHaveBeenCalled()
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    it('picks up a handed job even when its current inputs would block a new dispatch', async () => {
+      const { backends, generate } = places({ a: ['m'], b: [] })
+      backends.catalog('a', {
+        ...catalogOf([]),
+        capabilities: ['image-to-video'],
+        models: [{ id: 'm', name: 'M', tiers: ['high'] }],
+      })
+      const state = { job: 'already-sent' }
+      generate.mockImplementation(async (_backend: string, request: GenerateRequest) => {
+        const file = join(request.dir, 'out.png')
+        await writeFile(file, 'x')
+        return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: 8, height: 8 }] }
+      })
+      await backends.runner(files).generate(job([], { model: 'm', output: 'video', count: 1 }), {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        from: { index: 0, state },
+        submitted: () => {},
+        made: async () => {},
+      })
+
+      expect(generate).toHaveBeenCalledWith('a', expect.anything(), expect.objectContaining({ state, resumes: true }))
+    })
+
     it('refuses a run asked for while the backends start, at a 质量 its model has no tier of, once it starts', async () => {
       const { backends, generate } = places({ a: ['m'], b: null })
       const turbo = job([], { model: 'm', tier: 'turbo' })
@@ -1318,7 +1375,7 @@ describe('Backends', () => {
       card: { name: path },
     })
     const library = [entry(SDXL, '/models/sdxl.safetensors', 'model'), entry(INK, '/models/loras/ink.safetensors', 'lora')]
-    const empty = { capabilities: ['text-to-image' as const], vaes: [], samplers: [], schedulers: [], controls: [] }
+    const empty = { capabilities: ['text-to-image' as const, 'control' as const], vaes: [], samplers: [], schedulers: [], controls: [] }
     /**
      * The same SDXL file and LoRA as three backends name them: diffusers by path, the ComfyUI the app runs by its file
      * name in its folders, which are the library's, and a WebUI elsewhere by the file name without its extension.

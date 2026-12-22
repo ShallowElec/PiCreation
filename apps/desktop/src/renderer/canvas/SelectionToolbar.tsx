@@ -9,6 +9,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import * as act from '../actions'
 import * as icon from '../icons'
+import { useNarrow } from '../narrow'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
@@ -106,14 +107,14 @@ export function MoreMenu({
 }
 
 /** The actions that start a task, whose names show beside their icons; the others' names are their tips. */
-const NAMED = new Set(['edit', 'variant', 'compare'])
+const NAMED = new Set(['edit', 'variant', 'compare', 'imageToVideo', 'reference', 'same'])
 
 /** Action `action` as a toolbar's icon, its tooltip naming it, then what it does or its key. */
-export function ActionButton({ action: a }: { action: CardAction }) {
+export function ActionButton({ action: a, compact = false }: { action: CardAction; compact?: boolean }) {
   return (
     <icon.IconButton
       label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')}
-      {...(NAMED.has(a.id) && { name: a.label })}
+      {...(!compact && NAMED.has(a.id) && { name: a.label })}
       onClick={() => a.run(null)}
     >
       {a.icon}
@@ -153,20 +154,23 @@ export function CardTools({ store, id, verbs }: { store: Store; id: string; verb
   useStore(store, (s) => s.backend)
   useStore(store, (s) => s.envs)
   useStore(store, (s) => s.preferences.exportFolder)
+  const narrow = useNarrow()
   const key = useKeyOf(store)
   if (!node) return null
   const actions = cardActions(store, [id], verbs, key)
+  // On a phone, 图生视频 wins the last free spot over 做同款; if it is unavailable, 做同款 remains visible.
+  const demoteSame = narrow && actions.some((a) => a.id === 'imageToVideo')
   return (
     <div className="bar">
       {actions
-        .filter((a) => a.bar)
+        .filter((a) => a.bar && !(demoteSame && a.id === 'same'))
         .map((a) => (
-          <ActionButton key={a.id} action={a} />
+          <ActionButton key={a.id} action={a} compact={narrow && a.id !== 'imageToVideo'} />
         ))}
       <MoreMenu store={store} menu="node.bar">
         {(close, anchor) =>
           lined(
-            actions.filter((a) => !a.bar),
+            actions.filter((a) => !a.bar || (demoteSame && a.id === 'same')),
             (a) => <ActionRow key={a.id} action={a} close={close} anchor={anchor} />,
           ).map((row, i) => (row === 'line' ? <hr key={i} /> : row))
         }

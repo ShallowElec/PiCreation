@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
 test('in a window narrower than 900 px the inspector is a sheet along the bottom, and ✦ stands above it', async () => {
   const app = await launch()
@@ -197,14 +197,14 @@ test('the inspector of a picture with an input and a text for its prompt does no
     const lighthouse = node(window, '雾中灯塔')
     const cabin = node(window, '海边的小屋')
     await expect(cabin).toBeVisible(TWO_RUNS)
-    await cabin.locator('[data-port-in="prompt"]').click()
+    await cabin.getByRole('button', { name: '引入提示词片段' }).click()
     await window.getByRole('button', { name: '新建提示词片段' }).click()
     // The new snippet's field takes the keys; left, the drag below types nothing into it.
     await expect(window.locator('.card2d.text .card2d-field')).toBeFocused()
     await window.keyboard.press('Escape')
     await lighthouse.locator('.card2d-out').hover()
     await window.mouse.down()
-    await cabin.locator('[data-port-in="reference"]').hover()
+    await aimInput(window, cabin, 'reference')
     await window.mouse.up()
     await cabin.locator('.card2d-media').click()
     const body = window.locator('.inspector .inspector-body')

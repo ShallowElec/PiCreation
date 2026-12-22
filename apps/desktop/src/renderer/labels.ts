@@ -83,7 +83,7 @@ const CAPABILITY_NAMES = {
   references: '参考图',
   control: '构图',
   'instruct-edit': '指令编辑',
-  'text-to-video': '视频',
+  'text-to-video': '文生视频',
   'image-to-video': '图生视频',
   'last-frame': '首尾帧',
   'video-extend': '延长视频',
@@ -132,7 +132,8 @@ const CAPABILITY_TAGS: [string, Capability[]][] = [
   [CAPABILITY_NAMES.inpaint, ['inpaint']],
   [CAPABILITY_NAMES.references, ['references']],
   [CAPABILITY_NAMES.control, ['control']],
-  [CAPABILITY_NAMES['text-to-video'], ['text-to-video', 'image-to-video']],
+  [CAPABILITY_NAMES['text-to-video'], ['text-to-video']],
+  [CAPABILITY_NAMES['image-to-video'], ['image-to-video']],
   [CAPABILITY_NAMES['last-frame'], ['last-frame']],
 ]
 

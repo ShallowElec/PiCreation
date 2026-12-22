@@ -2,8 +2,6 @@
  * The canvas's one add panel (addRows.ts says what it lists), and the menus a right-click on a card or a wire opens.
  * Both sit over the canvas at the point they opened from, kept inside the window, and hold the keys while they show.
  */
-import type { Role } from '@picreation/kernel/shared/image'
-import { roleHue } from '@picreation/kernel/shared/roles'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import * as icon from '../icons'
@@ -13,11 +11,10 @@ import { moveInMenu } from '../popover'
 import { useKeymap, useWhenContext } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Chip, Stat } from '../ui/labels'
-import { addRows, chipsOf, rolesAsked, SECTIONS, shownRows, type AddFrom, type AddRow, type Category } from './addRows'
+import { addRows, chipsOf, SECTIONS, shownRows, type AddFrom, type AddRow, type Category } from './addRows'
 import type { Point, Rect } from './camera'
 import { MenuBadge } from './controls'
 import { intersects } from './geometry'
-import { portName } from './wires'
 
 /** The panel's width and its greatest height. */
 export const PANEL = { w: 340, h: 460 }
@@ -123,7 +120,7 @@ function useDismiss(ref: { current: HTMLElement | null }, close: () => void) {
 
 /**
  * The add panel opened `from` somewhere, at `at` on the canvas's screen, kept in `room` there, the part the inspector
- * leaves. `pick` does what a row does, with the role chosen in the row of roles a wire let go on empty canvas asks for.
+ * leaves. On a drop from a picture, each model row carries its own input role.
  */
 export function AddPanel({
   store,
@@ -151,7 +148,7 @@ export function AddPanel({
   /** Whether picture `id` can be edited now. */
   canEdit(id: string): boolean
   close(): void
-  pick(row: AddRow, role: Role): void
+  pick(row: AddRow): void
   /** Why 粘贴 cannot read the clipboard on this page; undefined when it can. */
   pasteBlocked?: string
 }) {
@@ -164,15 +161,13 @@ export function AddPanel({
   const context = useWhenContext(store)
   const keymap = useKeymap(store)
   const [query, setQuery] = useState('')
-  const [category, setCategory] = useState<Category | 'all'>('all')
-  const asked = rolesAsked(doc, from)
-  const [role, setRole] = useState<Role>(from.from === 'input' ? from.role : 'reference')
+  const [category, setCategory] = useState<Category | 'all'>(() => (from.from === 'output' ? (from.category ?? 'all') : 'all'))
   const [active, setActive] = useState(0)
   const [now] = useState(() => Date.now())
   const model = useStore(store, (s) => newPictureRecipe(s.settings, s.backend).model)
   const rows = useMemo(
-    () => addRows({ from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, role, model, now, pasteBlocked }),
-    [from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, role, model, now, pasteBlocked],
+    () => addRows({ from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, model, now, pasteBlocked }),
+    [from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, model, now, pasteBlocked],
   )
   const shown = shownRows(rows, category, query, recent)
   const current = shown[Math.min(active, shown.length - 1)]?.row
@@ -185,7 +180,7 @@ export function AddPanel({
     activeRow.current?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
-  const choose = (row: AddRow | undefined) => row && !row.disabled && pick(row, role)
+  const choose = (row: AddRow | undefined) => row && !row.disabled && pick(row)
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
@@ -230,7 +225,7 @@ export function AddPanel({
       style={{ left: box.x, top: box.y } as CSSProperties}
       role="dialog"
       aria-label="添加"
-      // The keys are the search field's: a press on a chip, a role or a row leaves the focus there, where a browser
+      // The keys are the search field's: a press on a chip or a row leaves the focus there, where a browser
       // would move it to the button pressed, or to the page.
       onMouseDown={(e) => e.target !== field.current && e.preventDefault()}
     >
@@ -244,23 +239,6 @@ export function AddPanel({
         onChange={(e) => narrow(() => setQuery(e.target.value))}
         onKeyDown={keys}
       />
-      {asked.length > 0 && (
-        <div className="add-roles" role="radiogroup" aria-label="接为">
-          {asked.map((r) => (
-            <button
-              key={r}
-              role="radio"
-              aria-checked={r === role}
-              className={r === role ? 'on' : ''}
-              style={{ '--hue': roleHue[r] } as CSSProperties}
-              onClick={() => narrow(() => setRole(r))}
-            >
-              <span className="role-dot" />
-              {portName[r]}
-            </button>
-          ))}
-        </div>
-      )}
       <div className="add-chips">
         {chipsOf(rows).map(([c, name]) => (
           <Chip key={c} selected={c === category} onClick={() => narrow(() => setCategory(c))}>
@@ -275,6 +253,8 @@ export function AddPanel({
           section = s
           const Tile = TILES[row.tile]
           const where = row.runsOn && RUNS_ON[row.runsOn]
+          const input = row.action.do === 'picture' && row.action.role
+          const location = [where?.name, row.about.place].filter((n, i, all) => n && all.indexOf(n) === i).join(' · ')
           return (
             <div key={`${s} ${row.key}`} className="add-group">
               {label && <h4>{label}</h4>}
@@ -284,6 +264,7 @@ export function AddPanel({
                 aria-selected={row === current}
                 aria-disabled={!!row.disabled}
                 aria-label={row.disabled || row.unable ? `${row.name}：${row.disabled ?? row.unable}` : row.name}
+                aria-description={input ? `${location}，${row.about.cost}` : undefined}
                 data-tip={row.unable ?? (row.needs && row.disabled)}
                 className={`add-item tile-${row.tile}${row === current ? ' on' : ''}${row.unable ? ' unable' : ''}`}
                 onPointerMove={() => i !== active && setActive(i)}
@@ -292,11 +273,16 @@ export function AddPanel({
                 <span className="add-tile">
                   <Tile />
                 </span>
-                <span className="add-name">{row.name}</span>
+                <span className="add-name">
+                  {row.name}
+                  {input && <small className="add-location">{location}</small>}
+                </span>
                 {row.needs ? (
                   <NeedsBadge needs={row.needs} />
                 ) : row.disabled ? (
                   <small className="add-why">{row.disabled}</small>
+                ) : input ? (
+                  <small className="add-price">{row.about.cost}</small>
                 ) : where ? (
                   <span className="add-where" data-tip={`运行于${where.name}`}>
                     <where.Icon />

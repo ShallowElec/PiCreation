@@ -11,7 +11,9 @@ import {
   currentResult,
   freshness,
   inputEdges,
+  inputSlot,
   isStale,
+  modelInputs,
   readImage,
   remakesSame,
   roleName,
@@ -332,6 +334,7 @@ export const FocusScene = memo(function FocusScene({
   const { id, rect, groups, layout, choice, choose, zoom } = focus
   const scene = useRef<HTMLDivElement>(null)
   const run = useStore(store, (s) => s.runs.get(id))
+  const backend = useStore(store, (s) => s.backend)
   // The clip the person paused, by its file: it plays in the view until paused, and another clip shown plays again.
   const [paused, setPaused] = useState<string | null>(null)
   // Hidden, the scene's pictures are fetched but decoded only as they first show, in the opening frames; decoding them
@@ -380,13 +383,21 @@ export const FocusScene = memo(function FocusScene({
         const source = readImage(doc.nodes[card.from])
         const r = source && shownResult(source)
         const s = r && stillOf(r)
-        const strength = card.role === 'init' ? p.recipe?.strength : card.role === 'control' ? p.recipe?.control.strength : undefined
+        const inputSpec = p.recipe ? modelInputs(backend, p.recipe.model, p.recipe.output) : undefined
+        const input = inputSpec && p.recipe ? inputSlot(backend, p.recipe.model, inputSpec, card.role) : undefined
+        const name = input?.name ?? roleName[card.role]
+        const strength =
+          card.role === 'init' && inputSpec?.strength
+            ? p.recipe?.strength
+            : card.role === 'control'
+              ? p.recipe?.control.strength
+              : undefined
         return {
-          label: `${roleName[card.role]}：${source?.name ?? '未命名'}`,
+          label: `${name}：${source?.name ?? '未命名'}`,
           body: s && <img src={thumb(s, at.w)} alt="" draggable={false} />,
           tab: (
             <>
-              {roleName[card.role]}
+              {name}
               {strength !== undefined && <span className="focus-value">{strength.toFixed(2)}</span>}
             </>
           ),

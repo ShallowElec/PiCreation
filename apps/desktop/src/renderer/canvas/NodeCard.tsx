@@ -3,14 +3,17 @@
  * its own node and run from the store, so a change to one node draws that card again and no other; how much of it is
  * drawn, its `tier`, comes from NodesLayer, which changes it only once a zoom settles.
  */
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import {
   currentResult,
   fitChange,
+  inputSlot,
+  modelInputs,
   money,
   offersFor,
+  placeOf,
   PROMPT,
   readImage,
   runnableModels,
@@ -22,17 +25,19 @@ import {
   type Freshness,
   type ImageParams,
   type Offering,
+  type Role,
 } from '@picreation/kernel/shared/image'
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { staleSteps, type Link } from '@picreation/kernel/shared/steps'
-import { NOTE, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
+import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import {
   CancelButton,
+  ChevronDown,
   Close,
   Film,
   Generate,
@@ -47,15 +52,20 @@ import {
 import { hueOf } from '../chrome/TopClusters'
 import { RenameField } from '../chrome/ViewMenu'
 import { StartProgress } from '../firstRun/start'
+import { modelTitle, tierName } from '../labels'
 import { jump } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { useEditSteps } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { BLOCKED, Unavailable } from '../ui/labels'
+import { toast } from '../toast'
+import { BLOCKED, Stat, Unavailable } from '../ui/labels'
 import type { Rect } from './camera'
 import type { Draft, ModelPick } from '../actions'
 import {
   BusyRun,
+  CardInputs,
+  cardInputIssue,
+  chooseModel,
   ControlRow,
   DraftGo,
   draftBlocker,
@@ -81,14 +91,14 @@ import {
   useStopped,
   type CardActions,
   type LeftOut,
+  type LinkedInput,
 } from './CardControls'
 import { Chip, Text } from './controls'
-import { RoleTag } from './EdgeChip'
 import { useStepChecks } from './EditLayer'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
-import { runBlocker, type PlaceBlocker } from './ModelPicker'
+import { placeName, runBlocker, type PlaceBlocker } from './ModelPicker'
 import {
   CompareMenu,
   DurationItems,
@@ -119,7 +129,7 @@ import { blockerWords, type RunStep } from './stepState'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT, ownWordsShown } from './hooks/useDraft'
 import type { Pulse } from './view'
-import { readInputs } from './wires'
+import { portName, readInputs } from './wires'
 
 /**
  * World px above a card's media that its title row takes at `full`, the row, 20, and the gap under it, 8; and under it
@@ -527,8 +537,41 @@ function PictureCardView(props: CardProps) {
   }, [backend, plugins, envs, principal, p])
   const lacks = held?.engine ? 0 : lacked
   // A text that feeds its prompt shows by its own, before or after it, or in its place.
-  const from = readInputs(wired).get(PROMPT)?.[0]
+  const wiredInputs = useMemo(() => readInputs(wired), [wired])
+  const from = wiredInputs.get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
+  const mediaEdges = useMemo(
+    () => [...wiredInputs.entries()].flatMap(([role, edges]) => (role === PROMPT ? [] : edges.map((edge) => ({ edge, role })))),
+    [wiredInputs],
+  )
+  // Read only the source pictures feeding this card so unrelated edits elsewhere on the canvas never redraw it.
+  const linkedKey = useStore(store, (s) => {
+    if (!mediaEdges.length) return ''
+    return mediaEdges
+      .map(({ edge, role }) => {
+        const sourceId = s.doc.edges[edge]?.from.node
+        const source = sourceId ? readImage(s.doc.nodes[sourceId]) : null
+        const media = source && shownResult(source)
+        const thumbAsset = media ? (stillOf(media) ?? '') : ''
+        return `${edge}\0${role}\0${sourceId ?? ''}\0${source?.name ?? '?'}\0${thumbAsset}\0${media ? '1' : '0'}`
+      })
+      .join('\n')
+  })
+  const linkedInputs: LinkedInput[] = useMemo(() => {
+    if (!linkedKey) return []
+    return linkedKey.split('\n').map((line) => {
+      const [edge, role, sourceId, name, thumbAsset, hasShown] = line.split('\0') as [string, Role, string, string, string, string]
+      return {
+        key: edge,
+        role,
+        from: sourceId,
+        name,
+        still: thumbAsset || undefined,
+        empty: hasShown !== '1',
+        ...(mayEdit ? { remove: () => void act.disconnect(store, edge) } : {}),
+      }
+    })
+  }, [linkedKey, mayEdit, store])
   const [justMade, seen] = useJustMade(p, run, selected)
   // The start it waits on, carried over from the new picture a press away made it from (`awaitingStart`).
   const awaited = useStore(store, (s) => s.awaitingStart?.picture === id)
@@ -542,8 +585,8 @@ function PictureCardView(props: CardProps) {
   const video = (p.recipe?.output ?? result?.kind) === 'video'
   const className =
     `node card2d${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}${agent ? ' by-agent' : ''}` +
-    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}`
-  const dropHue = drop && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
+    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}${takes ? ' taking' : ''}`
+  const dropHue = drop && !drop.choose && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
   const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
   const media = { height: rect.h }
 
@@ -693,6 +736,18 @@ function PictureCardView(props: CardProps) {
           </div>
           {tier === 'full' && (
             <div className="card2d-body">
+              {recipe && (
+                <CardInputs
+                  store={store}
+                  model={recipe.model}
+                  output={recipe.output}
+                  linked={linkedInputs}
+                  hasPromptLink={!!fromText}
+                  expanded={solo}
+                  mayEdit={mayEdit}
+                  onFixModel={() => chooseModel(store, id)}
+                />
+              )}
               <div className="card2d-line">
                 {from && fromText && recipe ? (
                   <PromptWith
@@ -701,13 +756,27 @@ function PictureCardView(props: CardProps) {
                     mode={storedTextMode(node)}
                     prompt={recipe.prompt}
                     own={own}
+                    invalid={!prompted(backend, p) ? '当前工作流不接收提示词' : undefined}
                     {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})}
                   />
                 ) : !prompted(backend, p) ? (
                   // The line keeps its room, which the card's size counts (CARD_CHROME).
                   <span />
                 ) : (
-                  own
+                  <>
+                    {own}
+                    {solo && mayEdit && recipe && (
+                      <button
+                        type="button"
+                        className="card2d-snippet-add"
+                        data-port-in={PROMPT}
+                        aria-label="引入提示词片段"
+                        data-tip="引入提示词片段"
+                      >
+                        <TextGlyph />
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
               {controls && recipe && (
@@ -876,10 +945,10 @@ function StaleSteps({ store, id, p, stale, compact }: { store: Store; id: string
 }
 
 /**
- * Whether the card of picture `p` shows a prompt: none for a model that takes none, as a workflow that marks none, as the
- * inspector shows none (`wordsTaken`); a text wired in shows all the same, which the card asks first.
+ * Whether the card of picture `p` accepts a prompt: driven by `modelInputs`, matching what the model and workflow
+ * actually take.
  */
-const prompted = (backend: Offering, p: ImageParams): boolean => !p.recipe || takes(backend, p.recipe).prompt
+const prompted = (backend: Offering, p: ImageParams): boolean => !p.recipe || modelInputs(backend, p.recipe.model, p.recipe.output).prompt
 
 /**
  * The prompt, one line; an imported picture, which has none, says its size instead. One a text feeds says nothing of a
@@ -907,6 +976,8 @@ export function DraftCard({
   store,
   draft,
   rect,
+  takes: dragTakes = null,
+  drop = null,
   change,
   create,
   cancel,
@@ -917,6 +988,10 @@ export function DraftCard({
   draft: Draft
   /** Where its picture will be, in the world. */
   rect: Rect
+  /** While a wire is drawn on the canvas: the ports it may land on here, space-separated; null otherwise. */
+  takes?: string | null | undefined
+  /** A wire or file dragged onto the draft card. */
+  drop?: DropZones | null | undefined
   change(update: (draft: Draft) => Draft): void
   /** Makes it, with `start` running it with its own model and each of `others`. */
   create(start: boolean, others: ModelPick[]): void
@@ -948,10 +1023,34 @@ export function DraftCard({
   const fromText = draft.inputs.find((i) => i.role === PROMPT)?.from
   const pictures = draft.inputs.flatMap(({ from, role }) => (role === PROMPT ? [] : [{ from, role }]))
   const roles = pictures.map((i) => i.role)
-  const edit: act.RecipeEdit = { set: (patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } })), roles: () => roles }
+  const edit: act.RecipeEdit = {
+    set: (patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } })),
+    roles: () => roles,
+    inputs: () => draft.inputs.map((i) => i.role),
+  }
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
   const blocked = draftBlocker(backend, recipe, envs)
+  const inputProblem = cardInputIssue(
+    backend,
+    recipe,
+    draft.inputs.map((i) => i.role),
+  )
+  const spec = modelInputs(backend, recipe.model, recipe.output)
+  const takesPrompt = spec.prompt
+  const linkedInputs: LinkedInput[] = pictures.map((input, index) => {
+    const source = readImage(doc.nodes[input.from])
+    const shown = source && shownResult(source)
+    return {
+      key: `draft-${input.from}-${input.role}-${index}`,
+      role: input.role,
+      from: input.from,
+      name: source?.name ?? '?',
+      still: shown ? stillOf(shown) : undefined,
+      empty: !shown,
+      remove: () => change((d) => ({ ...d, inputs: d.inputs.filter((x) => !(x.from === input.from && x.role === input.role)) })),
+    }
+  })
   const starts = startsFrom(backend, blocked)
   const awaited = useStore(store, (s) => s.awaitingStart !== null && s.awaitingStart.picture === undefined)
   // Its run button's menu: the way out of a workflow its server's owner declined, where nothing changes the recipe until
@@ -962,8 +1061,13 @@ export function DraftCard({
     if (shut) setMenu(false)
   }, [shut])
   const go = () => {
-    if (!blocked) create(true, others)
-    else if (blocked.fix === 'choose') choosing[1](true)
+    if (!blocked) {
+      if (inputProblem) {
+        toast(inputProblem)
+        return
+      }
+      create(true, others)
+    } else if (blocked.fix === 'choose') choosing[1](true)
     else if (blocked.fix === 'swap' || starts) setMenu(true)
     // A workflow that waits for its server's owner has nothing for the person to do.
     else if (blocked.fix !== 'wait') jump(store, engineWay(blocked))
@@ -1073,7 +1177,10 @@ export function DraftCard({
                     <span className="input-name" data-tip={name} aria-description={name}>
                       {name}
                     </span>
-                    <RoleTag role={input.role} />
+                    <span className="role-tag" style={{ '--hue': roleHue[input.role] } as CSSProperties}>
+                      <span className="role-dot" />
+                      {inputSlot(backend, recipe.model, spec, input.role)?.name ?? portName[input.role]}
+                    </span>
                     <CancelButton
                       small
                       label={`断开「${name}」`}
@@ -1102,6 +1209,43 @@ export function DraftCard({
               }
             />
           </MenuGroup>
+          <DraftSubmitPreview
+            prompt={
+              takesPrompt
+                ? fromText
+                  ? composePrompt(recipe.prompt, readText(doc.nodes[fromText])?.text ?? '', act.draftTextMode(draft))
+                  : recipe.prompt
+                : null
+            }
+            negative={taken.negative && recipe.negative.trim() ? recipe.negative.trim() : null}
+            modelName={modelTitle(backend, library, recipe)}
+            place={
+              placeOf(backend, recipe.model) === undefined ? '未选择运行位置' : placeName(backend, placeOf(backend, recipe.model)!).name
+            }
+            inputs={pictures.map((input) => ({
+              key: `${input.from}-${input.role}`,
+              role: input.role,
+              label: inputSlot(backend, recipe.model, spec, input.role)?.name ?? portName[input.role],
+              name: readImage(doc.nodes[input.from])?.name ?? '?',
+            }))}
+            params={[
+              { label: '数量', value: `${recipe.count} ${video ? '段' : '张'}`, mono: true },
+              ...(taken.size ? [{ label: '尺寸', value: `${recipe.width} × ${recipe.height}`, mono: true }] : []),
+              ...(video && taken.duration
+                ? [
+                    { label: '时长', value: `${recipe.duration} 秒`, mono: true },
+                    { label: '帧率', value: `${recipe.fps} fps`, mono: true },
+                  ]
+                : []),
+              ...(model && model.tiers.length > 1 ? [{ label: '质量', value: tierName(recipe.tier, model) }] : []),
+              ...(spec.strength && pictures.some((i) => i.role === 'init')
+                ? [{ label: '重绘幅度', value: recipe.strength.toFixed(2), mono: true }]
+                : []),
+              ...(taken.seed
+                ? [{ label: '种子', value: recipe.seed === null || recipe.seed < 0 ? '随机' : String(recipe.seed), mono: true }]
+                : []),
+            ]}
+          />
         </>
       )}
     </Chip>
@@ -1119,6 +1263,15 @@ export function DraftCard({
             {awaited && starts ? <StartProgress store={store} /> : <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>}
           </div>
           <div className="card2d-body">
+            <CardInputs
+              store={store}
+              model={recipe.model}
+              output={recipe.output}
+              linked={linkedInputs}
+              hasPromptLink={!!fromText}
+              expanded
+              mayEdit
+            />
             <div className="card2d-line">
               {fromText ? (
                 <PromptWith
@@ -1127,13 +1280,27 @@ export function DraftCard({
                   mode={act.draftTextMode(draft)}
                   prompt={recipe.prompt}
                   own={field}
+                  invalid={!takesPrompt ? '当前工作流不接收提示词' : undefined}
                   unlink={() => change(({ textMode: _kept, ...d }) => ({ ...d, inputs: d.inputs.filter((i) => i.role !== PROMPT) }))}
                 />
               ) : (
-                taken.prompt && field
+                takesPrompt && (
+                  <>
+                    {field}
+                    <button
+                      type="button"
+                      className="card2d-snippet-add"
+                      data-port-in={PROMPT}
+                      aria-label="引入提示词片段"
+                      data-tip="引入提示词片段"
+                    >
+                      <TextGlyph />
+                    </button>
+                  </>
+                )
               )}
             </div>
-            {(fromText !== undefined || taken.prompt) && ownWordsShown(store, draft) && (
+            {takesPrompt && ownWordsShown(store, draft) && (
               <Triggers
                 words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
                 prompt={recipe.prompt}
@@ -1152,12 +1319,13 @@ export function DraftCard({
                     store={store}
                     recipe={recipe}
                     blocked={blocked}
+                    issue={inputProblem}
                     go={go}
                     menu={[menuOpen, setMenu]}
                     put={(model) => edit.set(fitChange(recipe, { model }, backend))}
                   />
                 }
-                runText={draftText(backend, doc, recipe, blocked)}
+                runText={draftText(backend, doc, recipe, blocked, inputProblem)}
                 choosing={choosing}
                 settings={settings}
                 settingsText={comparing}
@@ -1171,8 +1339,8 @@ export function DraftCard({
             output={recipe.output}
             h={rect.h}
             wired={draft.inputs.map((i) => `${i.role}:draft-${i.from}`).join(' ')}
-            takes={null}
-            drop={null}
+            takes={dragTakes}
+            drop={drop}
           />
         </div>
       </div>
@@ -1186,6 +1354,99 @@ function MenuGroup({ name, children }: { name: string; children: ReactNode }) {
     <div className="menu-group">
       <div className="menu-head">{name}</div>
       {children}
+    </div>
+  )
+}
+
+/**
+ * Collapsible preview of what a draft would submit, kept inside the draft's 更多设置 menu so the card face stays clean
+ * and un-sent drafts never claim anything was already sent.
+ */
+function DraftSubmitPreview({
+  prompt,
+  negative,
+  modelName,
+  place,
+  inputs,
+  params,
+}: {
+  prompt: string | null
+  negative: string | null
+  modelName: string
+  place: string
+  inputs: readonly { key: string; role: Role; label: string; name: string }[]
+  params: readonly { label: string; value: string; mono?: boolean }[]
+}) {
+  const [open, setOpen] = useState(false)
+  const groupRef = useRef<HTMLDivElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    const reveal = () => {
+      const body = bodyRef.current
+      if (!body) return
+      const menu = body.closest?.('.menu') as HTMLElement | null | undefined
+      if (!menu || !menu.clientHeight) {
+        body.scrollIntoView?.({ block: 'nearest' })
+        return
+      }
+      const menuRect = menu.getBoundingClientRect()
+      const bodyRect = body.getBoundingClientRect()
+      const groupRect = groupRef.current?.getBoundingClientRect() ?? bodyRect
+      if (bodyRect.bottom > menuRect.bottom) {
+        const needed = bodyRect.bottom - menuRect.bottom + 8
+        const maxUp = Math.max(0, groupRect.top - menuRect.top)
+        menu.scrollTop += Math.min(needed, maxUp)
+      }
+    }
+    reveal()
+    // Re-check after Popover's own rAF placement pass in case menu maxHeight adjusted on expansion.
+    const frame = requestAnimationFrame(reveal)
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+  return (
+    <div ref={groupRef} className="menu-group draft-submit-preview">
+      <button type="button" className="draft-submit-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span>提交内容</span>
+        <ChevronDown />
+      </button>
+      {open && (
+        <div ref={bodyRef} className="draft-submit-body" role="region" aria-label="提交内容">
+          <Stat label="提示词">
+            <span className="draft-submit-prompt">{prompt === null ? '当前工作流不接收提示词' : prompt.trim() || '无'}</span>
+          </Stat>
+          {negative && (
+            <Stat label="反向提示词">
+              <span className="draft-submit-prompt">{negative}</span>
+            </Stat>
+          )}
+          <div className="draft-submit-grid">
+            <Stat label="模型">{modelName}</Stat>
+            <Stat label="运行位置">{place}</Stat>
+          </div>
+          <Stat label="输入图片">
+            {inputs.length ? (
+              <span className="draft-submit-inputs">
+                {inputs.map((item) => (
+                  <span key={item.key} className="draft-submit-input" style={{ '--hue': roleHue[item.role] } as CSSProperties}>
+                    <span className="role-dot" />
+                    <span>{`${item.label}：${item.name}`}</span>
+                  </span>
+                ))}
+              </span>
+            ) : (
+              '无'
+            )}
+          </Stat>
+          <div className="draft-submit-grid">
+            {params.map((item) => (
+              <Stat key={item.label} label={item.label} {...(item.mono ? { mono: true } : {})}>
+                {item.value}
+              </Stat>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

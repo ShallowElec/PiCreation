@@ -471,11 +471,17 @@ it('a picture reshaped by a step chosen as the editor opens is framed in the mid
  * Picture `p`, made first from 雪山 with picture `q` as its reference and then from 灯塔, with no input now, on the
  * canvas, showing its first result; what a new picture started from it with `start` starts with: its prompt and inputs.
  */
-function startedFrom(start: (modes: ReturnType<typeof useEditMode>) => void) {
+function startedFrom(
+  start: (modes: ReturnType<typeof useEditMode>) => void,
+  backendInfo?: object,
+  settingsModel = 'm',
+  shownKind?: 'video',
+) {
   const offers = { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] }
   const recipe = (prompt: string) => defaultRecipe({ model: 'm', tier: '', width: 512, height: 384, count: 1 }, offers, prompt)
   const result = (prompt: string, i: number, inputs: { role: 'reference'; node: string; asset: string }[]) => ({
     asset: `${String(i).repeat(64)}.png`,
+    ...(shownKind ? { kind: shownKind } : {}),
     width: 4,
     height: 3,
     made: { recipe: recipe(prompt), inputs, seed: i },
@@ -493,8 +499,8 @@ function startedFrom(start: (modes: ReturnType<typeof useEditMode>) => void) {
       preferences: {},
       document: { nodes: { p: node, q }, edges: {} },
       rev: 0,
-      backend: { models: [], backends: [], runsOn: {} },
-      settings: { model: 'm', tier: '', width: 512, height: 384, count: 1 },
+      backend: backendInfo ?? { models: [], backends: [], runsOn: {} },
+      settings: { model: settingsModel, tier: '', width: 512, height: 384, count: 1 },
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -525,8 +531,12 @@ function startedFrom(start: (modes: ReturnType<typeof useEditMode>) => void) {
   }
   mount(<Probe />)
   if (edit.current) start(edit.current)
-  const [, inputs, made] = (startDraft.mock.calls[0] ?? []) as [unknown, unknown, { prompt: string } | undefined]
-  return { prompt: made?.prompt, inputs }
+  const [, inputs, made] = (startDraft.mock.calls[0] ?? []) as [
+    unknown,
+    unknown,
+    { prompt: string; model: string; output: string } | undefined,
+  ]
+  return backendInfo ? { prompt: made?.prompt, inputs, model: made?.model, output: made?.output } : { prompt: made?.prompt, inputs }
 }
 
 it.each([
@@ -537,14 +547,102 @@ it.each([
     [{ from: 'q', role: 'reference' }],
   ],
   ['做同款 of another of its results starts one with that result’s', (m: ReturnType<typeof useEditMode>) => m.sameAs('p', 1), '灯塔', []],
-  [
-    '用作参考 starts one with a new picture’s settings and the picture as its reference',
-    (m: ReturnType<typeof useEditMode>) => m.drawFrom('p'),
-    '',
-    [{ from: 'p', role: 'reference' }],
-  ],
 ])('%s', (_, start, prompt, inputs) => {
   expect(startedFrom(start)).toEqual({ prompt, inputs })
+})
+
+const imageReferenceBackend = {
+  models: [{ id: 'm', name: 'M', backend: 'local', tiers: ['high'], capabilities: ['text-to-image', 'references'] }],
+  backends: [
+    {
+      id: 'local',
+      name: '本机',
+      plugin: 'test',
+      ready: true,
+      offers: { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] },
+    },
+  ],
+  runsOn: {},
+}
+
+it('用作参考 starts an image draft with the selected picture as its reference', () => {
+  expect(startedFrom((modes) => modes.drawFrom('p'), imageReferenceBackend)).toEqual({
+    prompt: '',
+    inputs: [{ from: 'p', role: 'reference' }],
+    model: 'm',
+    output: 'image',
+  })
+})
+
+it('用作参考 does not silently switch to another compatible image model', () => {
+  expect(startedFrom((modes) => modes.drawFrom('p'), imageReferenceBackend, 'other')).toEqual({
+    prompt: undefined,
+    inputs: undefined,
+    model: undefined,
+    output: undefined,
+  })
+})
+
+it('用作参考 does not draft from a video because a video cannot be a reference input', () => {
+  expect(startedFrom((modes) => modes.drawFrom('p'), imageReferenceBackend, 'm', 'video')).toEqual({
+    prompt: undefined,
+    inputs: undefined,
+    model: undefined,
+    output: undefined,
+  })
+})
+
+it('图生视频 creates a video draft with the selected picture as its first frame without running it', () => {
+  const backend = {
+    models: [{ id: 'clip', name: 'Clip', backend: 'local', tiers: ['high'], capabilities: ['image-to-video'] }],
+    backends: [
+      {
+        id: 'local',
+        name: '本机',
+        plugin: 'test',
+        ready: true,
+        offers: { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] },
+      },
+    ],
+    runsOn: {},
+  }
+  expect(startedFrom((modes) => modes.imageToVideo('p'), backend, 'clip')).toEqual({
+    prompt: '',
+    inputs: [{ from: 'p', role: 'first' }],
+    model: 'clip',
+    output: 'video',
+  })
+})
+
+it('图生视频 does not silently switch to a compatible video model', () => {
+  const backend = {
+    models: [{ id: 'clip', name: 'Clip', backend: 'local', tiers: ['high'], capabilities: ['image-to-video'] }],
+    backends: [
+      {
+        id: 'local',
+        name: '本机',
+        plugin: 'test',
+        ready: true,
+        offers: { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] },
+      },
+    ],
+    runsOn: {},
+  }
+  expect(startedFrom((modes) => modes.imageToVideo('p'), backend)).toEqual({
+    prompt: undefined,
+    inputs: undefined,
+    model: undefined,
+    output: undefined,
+  })
+})
+
+it('图生视频 does not treat an image-only model as a first-frame video model', () => {
+  expect(startedFrom((modes) => modes.imageToVideo('p'), imageReferenceBackend)).toEqual({
+    prompt: undefined,
+    inputs: undefined,
+    model: undefined,
+    output: undefined,
+  })
 })
 
 /** What a copy is fed and runs with: the text's line into its prompt, how the line joins, and the prompt it runs with. */

@@ -4,7 +4,7 @@
  * element stands for a wire and a pan or a drag renders nothing.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { PROMPT, roleName, sockets, type Socket } from '@picreation/kernel/shared/image'
+import { inputSlot, modelInputs, PROMPT, readImage, roleName, sockets, type Offering, type Socket } from '@picreation/kernel/shared/image'
 import type { Draft } from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import type { TextMode } from '@picreation/kernel/shared/text'
@@ -65,6 +65,37 @@ export function lines(
         })
       : []),
   ]
+}
+
+/** Keep invalid lines on the canvas. Count pictures in document order, just as the request does. */
+export function invalidWires(doc: ProjectDocument, backend: Offering): ReadonlySet<string> {
+  const invalid = new Set<string>()
+  const known = new Set(backend.models.map((m) => m.id))
+  for (const [id, edges] of Object.entries(Object.groupBy(Object.values(doc.edges), (edge) => edge.to.node))) {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    if (!recipe || !known.has(recipe.model)) continue
+    const spec = modelInputs(backend, recipe.model, recipe.output)
+    const counts = new Map<Socket, number>()
+    let total = 0
+    for (const edge of edges ?? []) {
+      const role = sockets.find((r) => r === edge.to.port)
+      if (!role) continue
+      if (role === PROMPT) {
+        if (!spec.prompt) invalid.add(edge.id)
+        continue
+      }
+      total++
+      const slot = inputSlot(backend, recipe.model, spec, role)
+      if (!slot) {
+        invalid.add(edge.id)
+        continue
+      }
+      const count = (counts.get(slot.role) ?? 0) + 1
+      counts.set(slot.role, count)
+      if ((slot.max !== undefined && count > slot.max) || (spec.maxImages !== undefined && total > spec.maxImages)) invalid.add(edge.id)
+    }
+  }
+  return invalid
 }
 
 /** The pictures in each open frame, by frame. */
@@ -590,6 +621,7 @@ export function readInputs(wired: string): Map<Socket, string[]> {
 
 /** A wire being dragged out of the output port of `from`: to world point `at`, or snapped to a port of `target`. */
 interface Drawing {
+  choose?: boolean
   from: string
   at: Point
   target: string | null
@@ -599,6 +631,7 @@ interface Drawing {
 
 /** What the wires are drawn from; the canvas hands over its own on every render. */
 export interface WireState {
+  invalid?: ReadonlySet<string>
   lines: readonly Line[]
   /** Where each node is drawn now, a dragged one included. */
   rectOf(id: string): Rect | null
@@ -640,6 +673,7 @@ export interface WireTokens {
   rest: string
   /** A wire being dragged that has not snapped to a port yet. */
   free: string
+  warning: string
 }
 
 /**
@@ -710,7 +744,10 @@ export class Wires {
     const near = (id: string) => id === this.card || selected.has(id)
     // One of them hovered keeps them showing as the pointer leaves the card for that wire, to pick it.
     const closed = bundles(lines, this.state.grids, rectOf).filter(
-      (b) => !b.lines.some((l) => near(l.from) || near(l.ends[0]) || near(l.to) || l.id === wire || l.id === this.hovered),
+      (b) =>
+        !b.lines.some(
+          (l) => this.state.invalid?.has(l.id) || near(l.from) || near(l.ends[0]) || near(l.to) || l.id === wire || l.id === this.hovered,
+        ),
     )
     const hidden = new Set(closed.flatMap((b) => b.lines.map((l) => l.id)))
     // Each wire between its ends as drawn now, and where it arrives: a port, or for a grid's one wire the frame's edge.
@@ -799,12 +836,16 @@ export class Wires {
     for (const { line, curve, cells = [line.to] } of drawn) {
       if (line.id === drawing?.rewire || !intersects(curveBox(curve), seen)) continue
       const lit = this.lit(line)
+      if (this.state.invalid?.has(line.id)) {
+        stroke(curve, tokens.warning, lit ? 2.5 : 1.5, [6, 5])
+        continue
+      }
       stroke(curve, `oklch(${lit ? tokens.lit : tokens.rest} ${roleHue[line.role]})`, lit ? 2.5 : 1.5, line.real ? [] : [6, 5])
       if (line.real && cells.some((id) => this.state.flowing.has(id)))
         stroke(curve, `oklch(${tokens.lit} ${roleHue[line.role]})`, 3, [0, FLOW], flow)
     }
     const from = drawing && this.state.rectOf(drawing.from)
-    const target = drawing?.target && this.state.rectOf(drawing.target)
+    const target = !drawing?.choose && drawing?.target && this.state.rectOf(drawing.target)
     this.springing = false
     if (!drawing || !from) {
       this.snap = null

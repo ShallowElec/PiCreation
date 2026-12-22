@@ -5,6 +5,7 @@ import {
   fitChange,
   IMAGE,
   inputEdges,
+  inputIssue,
   OUT,
   PROMPT,
   promptSource,
@@ -333,6 +334,16 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
           ? d.recipe.prompt
           : ''
       const hidden = !prompted && d.recipe.prompt.trim() ? d.recipe.prompt : ''
+      if (start) {
+        const inputs = d.inputs.map((input) => input.role)
+        const issue = [d.recipe, ...others.map((other) => fitChange(d.recipe, other, store.state.backend))]
+          .map((recipe) => inputIssue(store.state.backend, recipe.model, recipe.output, inputs))
+          .find((reason): reason is string => reason !== null)
+        if (issue) {
+          toast(issue)
+          return
+        }
+      }
       if (!words.trim()) {
         if (start && prompted) {
           // Words a text puts in place of the draft's own are written in that text, which flashes, as for a picture.

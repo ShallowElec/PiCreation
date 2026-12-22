@@ -30,6 +30,15 @@ const ark = async (routes: Routes) => {
 afterEach(() => fake?.close())
 
 describe('Volcengine Ark', () => {
+  it('reports that Seedream takes references without redraw strength', async () => {
+    const backend = await ark({})
+    expect(backend.catalog().models.find((m) => m.id === 'doubao-seedream-5-0-flash-260915')?.imageInputs).toEqual({
+      mode: 'references',
+      maxImages: 10,
+      strength: false,
+    })
+  })
+
   it('makes a Seedream picture from references sent as data URLs, at its price', async () => {
     const backend = await ark({ [images]: { json: image } })
     const [a, b] = [await inputPicture(), await inputPicture()]

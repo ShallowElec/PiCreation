@@ -8,7 +8,18 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { PipelineInfo } from '@picreation/kernel/shared/api'
-import { currentInputs, olderMade, outputName, readImage, runRecipe, takes } from '@picreation/kernel/shared/image'
+import {
+  currentInputs,
+  inputSlot,
+  modelInputs,
+  olderMade,
+  outputName,
+  readImage,
+  roleName,
+  runRecipe,
+  takes,
+  type Role,
+} from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { modelTitle, tierName } from '../labels'
@@ -17,7 +28,7 @@ import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Chip, Stat } from '../ui/labels'
 import { DiffChips } from './DiffChips'
-import { RoleTag } from './EdgeChip'
+import { hueOf } from './EdgeChip'
 import type { StepKinds } from './EditLayer'
 import { placesKey } from './hooks/useCheck'
 
@@ -58,12 +69,16 @@ function Stages({
   steps,
   title,
   taken,
+  inputName,
+  showsStrength,
 }: {
   info: PipelineInfo
   doc: ProjectDocument
   steps: StepKinds
   title: string
   taken: ReturnType<typeof takes>
+  inputName(role: Role): string
+  showsStrength: boolean
 }) {
   const r = info.request
   const model = (kind: Model['kind'], id: string) => info.models.find((m) => m.kind === kind && m.id === id)
@@ -78,10 +93,13 @@ function Stages({
         {info.inputs.map((input) => (
           <span key={`${input.role} ${input.node}`} className="flow-input">
             <span className="flow-row">
-              <RoleTag role={input.role} />
+              <span className="role-tag" style={hueOf(input.role)}>
+                <span className="role-dot" />
+                {inputName(input.role)}
+              </span>
               <span>{readImage(doc.nodes[input.node])?.name || '未命名'}</span>
             </span>
-            {input.role === 'init' && r.init && (
+            {input.role === 'init' && showsStrength && r.init && (
               <span className="flow-stats">
                 <Stat label="重绘幅度" mono>
                   {fixed(r.init.strength)}
@@ -228,21 +246,26 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   }, [key, id, result])
 
   // An imported picture was not made here: there is nothing for the kernel to work a pipeline out from.
-  if (!recipe) return <p className="quiet">导入的图片没有生成参数，也就没有流程。</p>
-  if (!shown) return <p className="quiet">正在读取流程…</p>
-  if ('error' in shown) return <p className="flow-problem">无法读取流程：{shown.error}</p>
+  if (!recipe) return <p className="quiet">导入的图片没有生成参数，也就没有提交内容。</p>
+  if (!shown) return <p className="quiet">正在读取提交内容…</p>
+  if ('error' in shown) return <p className="flow-problem">无法读取提交内容：{shown.error}</p>
   const { info } = shown
   // A backend's own form of the request is what a user can take elsewhere, such as a workflow to load in ComfyUI.
-  const data = info.description ? { title: info.description.title, body: info.description.body } : { title: '请求', body: info.request }
+  const data = info.description ? { title: info.description.title, body: info.description.body } : { title: '原始请求', body: info.request }
   const json = JSON.stringify(data.body, null, 2)
   const copy = () => void navigator.clipboard.writeText(json).then(() => toast(`已复制${data.title}`), act.failed)
   const shownRecipe = older?.recipe ?? recipe
+  const inputSpec = modelInputs(backend, shownRecipe.model, shownRecipe.output)
+  const inputName = (role: Role) => {
+    const input = inputSlot(backend, shownRecipe.model, inputSpec, role)
+    return input?.name ?? roleName[role]
+  }
   return (
     <>
       {info.blocker && <p className="flow-problem">无法生成：{info.blocker}</p>}
       {older && p.results[p.current] && (
         <p className="flow-older">
-          <span className="quiet-inline">这张结果的流程</span>
+          <span className="quiet-inline">这张结果的提交内容</span>
           <DiffChips store={store} doc={doc} then={p.results[p.current]} of={{ id, recipe }} />
         </p>
       )}
@@ -253,10 +276,12 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
         title={modelTitle(backend, library, { model: info.request.model, refs: shownRecipe.refs })}
         // The request is in the backend's own ids, which the catalog's are not; the recipe is in the catalog's.
         taken={takes(backend, shownRecipe)}
+        inputName={inputName}
+        showsStrength={inputSpec.strength}
       />
       <div className="flow-raw">
         <button className="show-all" role="switch" aria-checked={raw} onClick={() => setRaw(!raw)}>
-          原始数据
+          原始请求
         </button>
         <button className="show-all" aria-description={`复制${data.title}的 JSON`} data-tip={`复制${data.title}的 JSON`} onClick={copy}>
           复制

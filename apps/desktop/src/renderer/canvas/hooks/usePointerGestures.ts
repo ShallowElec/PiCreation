@@ -1,5 +1,5 @@
 import type { ProjectDocument } from '@picreation/core'
-import { PROMPT, readImage, sockets, type Socket } from '@picreation/kernel/shared/image'
+import { PROMPT, readImage, sockets, takes, type Socket } from '@picreation/kernel/shared/image'
 import { readText, readWords } from '@picreation/kernel/shared/text'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
@@ -24,7 +24,7 @@ type Gesture =
   | { kind: 'resize'; id: string; start: Point; from: { w: number; h: number }; size: { w: number; h: number } }
   | { kind: 'marquee'; start: Point; now: Point; base: ReadonlySet<string> }
   /** A line being drawn from picture or text `from`; with `rewire`, an existing line whose end was picked up. */
-  | { kind: 'link'; from: string; start: Point; at: Point; target: string | null; zone: Socket; rewire?: string }
+  | { kind: 'link'; from: string; start: Point; at: Point; target: string | null; zone: Socket; rewire?: string; choose?: boolean }
   /** Two fingers zooming and moving the canvas; where they are is in the fingers being tracked. */
   | { kind: 'pinch' }
 
@@ -128,7 +128,7 @@ interface Gestures {
   setEdgeSelected(id: string | null): void
   landing: Sockets['landing']
   /** Connects a line from picture or text `from` into port `role` of `to`, the picture being written included. */
-  connect(from: string, to: string, role: Socket): void
+  connect(from: string, to: string, role: Socket, moving?: string, choose?: boolean): void
   /** The wire under screen point `at`, which no element stands for; null when none is. */
   wireAt(at: Point): string | null
   dragOut: Pick<BringIn, 'armDragOut' | 'releaseDragSource'>
@@ -391,7 +391,7 @@ export function usePointerGestures(input: Gestures) {
       const next = { ...g, at: toWorld(view.camera, at), ...landing(g.from, at, e.clientX, e.clientY, g.rewire) }
       // The ground draws the wire itself from the press as it is; the canvas renders only for what lights the ports, the
       // card it lands on and the port.
-      if (next.target === g.target && next.zone === g.zone) follow(next)
+      if (next.target === g.target && next.zone === g.zone && !!g.choose === next.choose) follow(next)
       else track(next)
     }
   }
@@ -426,7 +426,11 @@ export function usePointerGestures(input: Gestures) {
 
   const endGesture = (e: React.PointerEvent) => {
     dragOut.releaseDragSource()
-    const g = gestureRef.current
+    const last = gestureRef.current
+    const g =
+      last?.kind === 'link' && Math.hypot(local(e).x - last.start.x, local(e).y - last.start.y) > CLICK_SLOP
+        ? { ...last, ...landing(last.from, local(e), e.clientX, e.clientY, last.rewire) }
+        : last
     track(null)
     if (!g) return
     // Let go between frames: the box selects what it holds as it was let go.
@@ -463,20 +467,24 @@ export function usePointerGestures(input: Gestures) {
         return
       }
       // Let go on a picture: the line now arrives there. Pulled off into empty canvas: the line is taken away.
-      if (g.target && edge && (g.target !== edge.to.node || g.zone !== edge.to.port)) void act.rewire(store, g.rewire, g.target, g.zone)
+      if (g.target && edge && (g.choose || g.target !== edge.to.node || g.zone !== edge.to.port))
+        input.connect(g.from, g.target, g.zone, g.rewire, g.choose)
       else if (!g.target) void act.disconnect(store, g.rewire)
     } else if (g.kind === 'link') {
       const at = local(e)
       const land = () => {
-        if (g.target) input.connect(g.from, g.target, g.zone)
+        if (g.target) input.connect(g.from, g.target, g.zone, undefined, g.choose)
         else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
           // Let go on empty canvas: a new picture there, its ports where the line ends, fed by this one.
           const world = toWorld(view.camera, at)
           const middle = { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }
           // A text feeds pictures only, so its line makes a new picture's card at once, its words going after the card's
           // own; a picture's asks in the add panel what to make.
-          if (readText(doc.nodes[g.from])) startDraft(middle, [{ from: g.from, role: PROMPT }])
-          else input.wireDropped(at, g.from, middle)
+          if (readText(doc.nodes[g.from])) {
+            const recipe = act.newRecipe(store)
+            if (!takes(store.state.backend, recipe).prompt) return toast('当前工作流不接收提示词')
+            startDraft(middle, [{ from: g.from, role: PROMPT }], recipe)
+          } else input.wireDropped(at, g.from, middle)
         }
       }
       // The picture being written stayed only for a line that might end on it. One that ends elsewhere leaves it as any

@@ -40,7 +40,7 @@ export interface Picture {
 /** What is being dragged over the canvas: where it will land, and the picture it would feed, if any. */
 export interface Dropping {
   rects: Rect[]
-  into: { node: string; zone: Role } | null
+  into: { node: string; zone: Role; choose?: boolean } | null
   /** A model stays under the pointer and is refused where its whole card would cover another. */
   invalid?: '已有卡片'
   model?: boolean
@@ -62,6 +62,26 @@ const BoundedImage = memo(function BoundedImage({ store, ...props }: ComponentPr
     </NodeBoundary>
   )
 })
+
+type DraggedWire = { from: string; target: string | null; zone: Socket; rewire?: string; choose?: boolean }
+
+export function dropZones(
+  doc: ProjectDocument,
+  backend: BackendInfo,
+  link: DraggedWire | null,
+  dropping: Dropping | null,
+): DropZones | null {
+  const target = link?.target ?? dropping?.into?.node
+  const zone = link?.zone ?? dropping?.into?.zone
+  if (!target || !zone) return null
+  return {
+    zone,
+    choose: !!(link?.choose || dropping?.into?.choose),
+    blockers: Object.fromEntries(
+      sockets.map((r) => [r, connectBlocker(doc, link?.from ?? null, target, r, backend, link?.rewire)]),
+    ) as Record<Socket, string | null>,
+  }
+}
 
 /**
  * The cards of the pictures in reach of the view and of nodes drawn as neither a picture nor a frame, the picture being
@@ -121,7 +141,7 @@ export function NodesLayer({
   actions: CardActions
   /** The picture being edited on its own. */
   editing: string | null
-  link: { from: string; target: string | null; zone: Socket; rewire?: string } | null
+  link: DraggedWire | null
   /** A port of `node` picking, on the canvas, the picture or text to feed it: one of `sources` (`sourcesFor`). */
   picking: { node: string; sources: ReadonlySet<string> } | null
   dropping: Dropping | null
@@ -134,22 +154,7 @@ export function NodesLayer({
   picks: Readonly<Record<string, ModelPick[]>>
 }) {
   const openNode = open?.node.id
-  const zones: DropZones | null =
-    link?.target != null
-      ? {
-          zone: link.zone,
-          blockers: Object.fromEntries(
-            sockets.map((r) => [r, connectBlocker(doc, link.from, link.target ?? '', r, backend, link.rewire)]),
-          ) as Record<Socket, string | null>,
-        }
-      : dropping?.into
-        ? {
-            zone: dropping.into.zone,
-            blockers: Object.fromEntries(
-              sockets.map((r) => [r, connectBlocker(doc, null, dropping.into?.node ?? '', r, backend)]),
-            ) as Record<Socket, string | null>,
-          }
-        : null
+  const zones = dropZones(doc, backend, link, dropping)
   const zonesOn = link?.target ?? dropping?.into?.node ?? null
   const entries = useStore(store, (s) => s.contributions.entries)
   const declared = useMemo(() => entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes'), [entries])

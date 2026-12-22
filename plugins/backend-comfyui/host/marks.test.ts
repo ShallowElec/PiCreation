@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { toApi, type Editor, type ObjectInfo } from './editor.ts'
-import { marksOf, picturesLacking } from './marks.ts'
+import { imageInputsOf, marksOf, picturesLacking } from './marks.ts'
 import { capabilitiesOf, fill, type Asked, type Graph } from './workflows.ts'
 
 const fixture = <T>(name: string) => JSON.parse(readFileSync(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8')) as T
@@ -29,7 +29,8 @@ describe('the inputs a workflow’s author marked', () => {
       [219, 'value'],
       [219, 'lora_name'],
     ])
-    const marks = marksOf(editor, converted(editor, info), info)!
+    const graph = converted(editor, info)
+    const marks = marksOf(editor, graph, info)!
     expect(marks.fields.map(({ field }) => field)).toEqual([
       { id: '219:145.shift', title: 'shift', field: { type: 'number', title: 'shift', min: 0, max: 100, step: 0.01, default: 3.1 } },
       { id: '219.value', title: 'enable_turbo_mode', field: { type: 'boolean', title: 'enable_turbo_mode', default: true } },
@@ -47,6 +48,7 @@ describe('the inputs a workflow’s author marked', () => {
       },
     ])
     expect(marks.pictures).toEqual([{ node: '1', picture: 'reference' }])
+    expect(imageInputsOf(marks, graph)).toEqual({ references: 1 })
     expect(marks.skipped).toEqual(['3.camera_preview is not in the workflow that runs'])
   })
 
@@ -57,7 +59,8 @@ describe('the inputs a workflow’s author marked', () => {
       'umt5.safetensors': ['CLIPLoader', 'clip_name'],
     })
     const editor = fixture<Editor>('editor/video_wan2_2_14B_i2v')
-    const marks = marksOf(editor, converted(editor, info), info)!
+    const graph = converted(editor, info)
+    const marks = marksOf(editor, graph, info)!
     expect(marks.bound.map(({ to, places }) => [to, places])).toEqual([
       ['prompt', [{ node: '129:93', input: 'text' }]],
       ['width', [{ node: '129:98', input: 'width' }]],
@@ -66,6 +69,7 @@ describe('the inputs a workflow’s author marked', () => {
       ['seed', [{ node: '129:86', input: 'noise_seed' }]],
     ])
     expect(marks.pictures).toEqual([{ node: '97', picture: 'first' }])
+    expect(imageInputsOf(marks, graph)).toEqual({ required: ['first'] })
     expect(marks.fields.map(({ field }) => [field.id, field.title, field.field.type])).toEqual([
       ['129.unet_name', 'high_noise_model', 'choice'],
       ['129.lora_name', 'high_noise_lightning_lora', 'choice'],
@@ -198,11 +202,18 @@ describe('a marked picture to redraw', () => {
       const graph = redraw(encoder)
       const marks = marksOf(app(1), graph, info)!
       expect(marks.pictures).toEqual([{ node: '1', picture: 'init', samplers: ['6'] }])
+      expect(imageInputsOf(marks, graph)).toEqual({ required: ['init'], strength: true })
       expect(fill(graph, { ...asked, init: { path: 'in.png', strength: 0.4 } }, { image: 'in.png' }, marks)['6']!.inputs['denoise']).toBe(
         0.4,
       )
     },
   )
+
+  it('does not offer strength when the redraw sampler has no denoise input', () => {
+    const graph = redraw('VAEEncodeTiled')
+    delete graph['6']!.inputs['denoise']
+    expect(imageInputsOf(marksOf(app(1), graph, info)!, graph)).toEqual({ required: ['init'] })
+  })
 
   it.each([
     ['the LoadImage’s mask output', ['1', 1], [1]],

@@ -36,6 +36,7 @@
       "seconds": 15,
       "price": [{ "amount": 0.04 }],
       "params": { "endpoint": "fal-ai/flux-pro/kontext", "ratio": true },
+      "imageInputs": { "mode": "source", "maxImages": 1, "strength": false },
       "uses": { "image-to-image": { "operation": "image" }, "references": { "operation": "image" } }
     },
     {

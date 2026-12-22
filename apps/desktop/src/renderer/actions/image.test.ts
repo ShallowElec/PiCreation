@@ -1,12 +1,12 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { pictureFootprint } from '@picreation/kernel/shared/layout'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
 import { Store } from '../store'
-import { createPicture, createSweep, createVariant, runWithModels } from './image'
+import { createPicture, createSweep, createVariant, pictureEdit, runWithModels } from './image'
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -21,6 +21,24 @@ const backend = {
   runsOn: {},
   backends: [{ id: 'local', name: '本地', plugin: 'p', ready: true, offers }],
 } as unknown as BackendInfo
+
+it('a picture edit includes its shared prompt among the model input sockets', () => {
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
+  const session = {
+    document: {
+      nodes: {
+        p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '灯塔', recipe, results: [], current: 0, size: 256 } },
+        t: { id: 't', type: TEXT, position: { x: -400, y: 0 }, params: { name: '片段', text: '雾中' } },
+      },
+      edges: { e: { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'p', port: 'prompt' } } },
+    },
+    rev: 0,
+    runs: [],
+    backend,
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  expect(pictureEdit(store, 'p').inputs?.(store.state.doc)).toEqual([PROMPT])
+})
 
 it('compared with several models, each picture’s recipe refers only to its own model', async () => {
   // Imported with model `a`, which the recipe names by the file the other tool used.

@@ -1,4 +1,5 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
@@ -36,13 +37,15 @@ const page = (recentAdds: string[] = []) =>
   )
 
 /** Mounts the canvas's adding on `store`, handing over what each pictures bring in. */
-function adding(store: Store, bringIn = vi.fn()) {
+function adding(store: Store, bringIn = vi.fn(), startDraft = vi.fn()) {
   const got: { now?: ReturnType<typeof useAdding> } = {}
   function Probe() {
-    got.now = useAdding({ store, scene: { selected: new Set() }, bring: { bringIn } } as unknown as Parameters<typeof useAdding>[0])
+    got.now = useAdding({ store, scene: { selected: new Set() }, bring: { bringIn }, startDraft } as unknown as Parameters<
+      typeof useAdding
+    >[0])
     return null
   }
-  return { got, ...mount(<Probe />) }
+  return { got, startDraft, ...mount(<Probe />) }
 }
 
 const read = () => Promise.resolve([])
@@ -82,7 +85,7 @@ it.each([
   }
   vi.spyOn(document, 'createElement').mockReturnValue(picker as unknown as HTMLElement)
   const world = { x: 10, y: 20 }
-  await act(async () => got.now?.pick({ kind: 'add', at: { x: 0, y: 0 }, world, from }, importRow, 'reference'))
+  await act(async () => got.now?.pick({ kind: 'add', at: { x: 0, y: 0 }, world, from }, importRow))
   expect(bringIn).toHaveBeenCalledWith(expect.objectContaining({ kind: 'pictures' }), world, into)
 })
 
@@ -91,9 +94,112 @@ it('what the add panel adds goes first under 最近, kept in the preferences onc
   // A command that does nothing here: going to a picture the project does not hold.
   const row = { key: 'go:gone', section: 'commands', name: '前往', tile: 'image', action: { do: 'go', node: 'gone' }, about: {} } as AddRow
   const { got } = adding(page(['a', 'go:gone', 'b', 'c', 'd', 'e']))
-  await act(async () =>
-    got.now?.pick({ kind: 'add', at: { x: 0, y: 0 }, world: { x: 0, y: 0 }, from: { from: 'canvas' } }, row, 'reference'),
-  )
+  await act(async () => got.now?.pick({ kind: 'add', at: { x: 0, y: 0 }, world: { x: 0, y: 0 }, from: { from: 'canvas' } }, row))
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ recentAdds: ['go:gone', 'a', 'b', 'c', 'd'] }))
   save.mockRestore()
+})
+
+it('a model row from an output starts a draft with its named input rather than translating it to a first frame', async () => {
+  const { got, startDraft } = adding(page())
+  const row = {
+    key: 'model:painter:image:init',
+    section: 'models',
+    name: 'Painter · 底图',
+    tile: 'image',
+    category: 'image',
+    action: { do: 'picture', output: 'image', model: 'painter', role: 'init' },
+    about: {},
+  } as AddRow
+  const world = { x: 10, y: 20 }
+  await act(async () => got.now?.pick({ kind: 'add', at: { x: 0, y: 0 }, world, from: { from: 'output', node: 'source' } }, row))
+  expect(startDraft).toHaveBeenCalledWith(
+    world,
+    [{ from: 'source', role: 'init' }],
+    expect.objectContaining({ model: 'painter' }),
+    undefined,
+  )
+})
+
+it('a wire menu names the model inputs and does not replace an occupied single input', () => {
+  const backend = {
+    models: [{ id: 'frames', name: 'Frames', backend: 'b', tiers: [''], capabilities: ['text-to-video', 'image-to-video', 'last-frame'] }],
+    backends: [
+      { id: 'b', name: '本机', plugin: 'p', ready: true, offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] } },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const recipe = { ...defaultRecipe({ model: 'frames', tier: '', width: 512, height: 512, count: 1 }, backend), output: 'video' as const }
+  const picture = (id: string, params: object) => ({ id, type: IMAGE, position: { x: 0, y: 0 }, params })
+  const store = new Store(
+    {
+      document: {
+        nodes: {
+          source: picture('source', { name: 'source', recipe: null, results: [], current: 0, size: 320 }),
+          target: picture('target', { name: 'target', recipe, results: [], current: 0, size: 320 }),
+        },
+        edges: {
+          first: { id: 'first', from: { node: 'source', port: 'image' }, to: { node: 'target', port: 'first' } },
+          last: { id: 'last', from: { node: 'source', port: 'image' }, to: { node: 'target', port: 'last' } },
+        },
+      },
+      runs: [],
+      backend,
+      contributions: { entries: [] },
+      downloads: { downloads: [] },
+      preferences: {},
+      principal: { scopes: ['view', 'edit'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const { got } = adding(store)
+  const entries = got.now?.wireEntries('last').filter((entry): entry is MenuEntry => entry !== 'line') ?? []
+  const first = entries.find((entry) => entry.label === '首帧')
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  first?.run()
+  expect({ disabled: first?.disabled, calls: execute.mock.calls }).toEqual({ disabled: '首帧已连接', calls: [] })
+})
+
+it('a wire menu leaves a selected legacy alias unchanged', () => {
+  const backend = {
+    models: [
+      {
+        id: 'reference-only',
+        name: 'Reference only',
+        backend: 'b',
+        tiers: [''],
+        capabilities: ['text-to-image', 'image-to-image', 'references'],
+        imageInputs: { mode: 'references', strength: false },
+      },
+    ],
+    backends: [
+      { id: 'b', name: '本机', plugin: 'p', ready: true, offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] } },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const recipe = defaultRecipe({ model: 'reference-only', tier: '', width: 512, height: 512, count: 1 }, backend)
+  const picture = (id: string, params: object) => ({ id, type: IMAGE, position: { x: 0, y: 0 }, params })
+  const store = new Store(
+    {
+      document: {
+        nodes: {
+          source: picture('source', { name: 'source', recipe: null, results: [], current: 0, size: 320 }),
+          target: picture('target', { name: 'target', recipe, results: [], current: 0, size: 320 }),
+        },
+        edges: { edge: { id: 'edge', from: { node: 'source', port: 'image' }, to: { node: 'target', port: 'init' } } },
+      },
+      runs: [],
+      backend,
+      contributions: { entries: [] },
+      downloads: { downloads: [] },
+      preferences: {},
+      principal: { scopes: ['view', 'edit'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const { got } = adding(store)
+  const entries = got.now?.wireEntries('edge').filter((entry): entry is MenuEntry => entry !== 'line') ?? []
+  const reference = entries.find((entry) => entry.label === '参考图')
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  reference?.run()
+  expect({ picked: reference?.picked, calls: execute.mock.calls }).toEqual({ picked: true, calls: [] })
 })

@@ -283,7 +283,21 @@ export async function makePicture(window: Page, at: [number, number], prompt: st
   await expect(window.locator('.inspector')).toBeVisible()
 }
 
-export const node = (window: Page, name: string) => window.locator('.node', { has: window.locator(`img[alt="${name}"]`) })
+export const node = (window: Page, name: string) => window.locator('.node', { has: window.locator(`.card2d-media img[alt="${name}"]`) })
+
+/** The canvas captures a line's pointer. Enter the card first, then aim at the named area it reveals. */
+export async function aimInput(window: Page, card: Locator, role: 'reference' | 'init' | 'control' | 'first' | 'last' | 'prompt') {
+  const move = async (el: Locator) => {
+    const box = await el.boundingBox()
+    if (!box) throw new Error('missing input target: ' + role)
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 })
+  }
+  await move(card.locator('.card2d-media'))
+  const zone = card.locator(`.drop-zone[data-port-in="${role}"]`)
+  await expect(zone).toBeVisible()
+  await move(zone)
+  await expect(zone).toHaveClass(/\btarget\b/)
+}
 
 /**
  * Puts the pointer on the middle of the line from card `from` into card `to`, where its tag shows. The canvas looks for

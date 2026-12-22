@@ -2,7 +2,7 @@
  * Bringing pictures in from files, the clipboard or the web, each with the recipe its file carries, and workflow files,
  * each a card with the recipe it carries and nothing made yet.
  */
-import { IMAGE, nameFromPrompt, readImage, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import { IMAGE, nameFromPrompt, readImage, replacedLine, type ImageParams, type Role } from '@picreation/kernel/shared/image'
 import type { PictureInfo } from '@picreation/kernel/shared/api'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE } from '@picreation/kernel/shared/calls/assets'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
@@ -76,7 +76,7 @@ async function workflow(file: File): Promise<{ name: string; info: PictureInfo }
 }
 
 /** Where pictures brought in go: around a point, or beside picture `into`, feeding it in `role`. */
-export type Landing = { at: { x: number; y: number } } | { into: string; role: Role }
+export type Landing = { at: { x: number; y: number } } | { into: string; role: Role; draft?: Rect }
 
 /** The top-left corners pictures of `sizes` brought in take: around the point, or to the left of the picture they feed. */
 export function placeIncoming(store: Store, sizes: { w: number; h: number }[], landing: Landing, view?: Rect): { x: number; y: number }[] {
@@ -84,11 +84,13 @@ export function placeIncoming(store: Store, sizes: { w: number; h: number }[], l
   if ('into' in landing) {
     const node = store.state.doc.nodes[landing.into]
     const p = readImage(node)
-    const r = node && p ? nodeRect(node, p) : null
+    const r = landing.draft ?? (node && p ? nodeRect(node, p) : null)
     // Far enough left that the new picture's bar, wider than the picture, leaves the target's own words clear.
     at = r && { x: r.x - 160 - NODE_SIZE / 2, y: r.y + r.h / 2 }
   }
-  return at ? placeAround(sizes, at, allRects(store), view) : []
+  const taken = allRects(store)
+  if ('into' in landing && landing.draft) taken.push(landing.draft)
+  return at ? placeAround(sizes, at, taken, view) : []
 }
 
 /**
@@ -98,6 +100,8 @@ export function placeIncoming(store: Store, sizes: { w: number; h: number }[], l
  * the new cards' ids.
  */
 export async function importPictures(store: Store, sources: Source[], landing: Landing, view?: Rect): Promise<string[]> {
+  const { documentId, doc } = store.state
+  const before = 'into' in landing && !landing.draft ? replacedLine(doc, landing.into, landing.role)?.id : undefined
   const brought: { asset?: string; name: string; info: PictureInfo }[] = []
   for (const source of sources) {
     try {
@@ -112,7 +116,7 @@ export async function importPictures(store: Store, sources: Source[], landing: L
       failed(error)
     }
   }
-  if (!brought.length) return []
+  if (!brought.length || store.state.documentId !== documentId) return []
   const sizes = brought.map(({ info }) => ({ w: NODE_SIZE, h: (NODE_SIZE * info.height) / info.width }))
   const places = placeIncoming(store, sizes, landing, view)
   if (!places.length) return []
@@ -140,7 +144,15 @@ export async function importPictures(store: Store, sources: Source[], landing: L
   const outcome = await send('canvas.paste', { nodes, edges: [] })
   if (!outcome.ok) return []
   const ids = (outcome.result as { ids: string[] }).ids
-  if ('into' in landing) for (const id of ids) await connect(store, id, landing.into, landing.role)
+  // A pasted card may not have reached the renderer by the time the command returns. Never feed a different project
+  // or replace a line someone else connected while a file was being read.
+  if ('into' in landing) {
+    if (!(await store.received(documentId, outcome.rev))) return []
+    if (!landing.draft) {
+      if (replacedLine(store.state.doc, landing.into, landing.role)?.id !== before) toast('输入已更改，图片已导入')
+      else for (const id of ids) await connect(store, id, landing.into, landing.role)
+    }
+  }
   const read = brought.flatMap((b) => (b.info.recipe ? [b.info.recipe] : []))
   const from = [...new Set(brought.flatMap((b) => (b.info.importer ? [b.info.importer] : [])))].join('、')
   const models = new Set(store.state.backend.models.map((m) => m.id))

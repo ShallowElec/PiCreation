@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { draftAt, hoverWire, launch, makePicture, newHome, node, test, unfoldPlaces } from './app'
+import { aimInput, draftAt, hoverWire, launch, makePicture, newHome, node, test, unfoldPlaces } from './app'
 
 /** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too, among its settings. */
 const MORE = '更多设置'
@@ -21,9 +21,12 @@ test('makes a short video from a picture connected as its first frame, plays and
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1440)
     // Left of the inspector, which the one selected opens along the right edge.
-    await makePicture(window, [0.18, 0.45], '海边的灯塔')
+    await makePicture(window, [0.18, 0.25], '海边的灯塔')
     const picture = node(window, '海边的灯塔')
     await expect(picture).toBeVisible()
+    await makePicture(window, [0.18, 0.75], '日落')
+    const alternate = node(window, '日落')
+    await expect(alternate).toBeVisible()
 
     // A new picture that makes a video, from its description alone.
     await draftAt(window, [0.6, 0.45])
@@ -39,17 +42,30 @@ test('makes a short video from a picture connected as its first frame, plays and
     const inspector = window.getByRole('complementary', { name: '参数面板' })
     await expect(inspector.locator('.run-estimate')).toHaveText(/¥1\.00/)
 
-    // The picture as its first frame: a line dropped level with the middle of the video lands on that socket.
+    // The picture as its first frame: a dragged line exposes the named frame target instead of an idle socket.
+    await expect(clip.locator('.port2d:not(.connected)')).toHaveCount(0)
     await picture.hover()
     await picture.locator('.card2d-out').hover()
     await window.mouse.down()
-    await clip.hover()
-    await expect(clip.locator('.port2d.target .port2d-tag')).toHaveText('首帧作为第一帧')
+    await aimInput(window, clip, 'first')
+    await expect(clip.locator('.drop-zone.target .drop-zone-name')).toHaveText('作为首帧')
     await window.mouse.up()
     // The line is made, as the first frame, before the status is read, so a failure tells a lost drop from a status that
     // did not follow.
     await hoverWire(window, picture, clip)
     await expect(window.locator('.edge-chip')).toHaveText('首帧')
+    // A second first frame never overwrites the existing one on drop: it names the replacement and waits for an answer.
+    await alternate.hover()
+    await alternate.locator('.card2d-out').hover()
+    await window.mouse.down()
+    await aimInput(window, clip, 'first')
+    await expect(clip.locator('.drop-zone.target .drop-zone-name')).toHaveText('替换首帧')
+    await window.mouse.up()
+    const replace = window.locator('.menu[role="menu"]')
+    await expect(replace.getByRole('menuitem', { name: '替换首帧' })).toBeVisible()
+    await expect(replace.getByRole('menuitem', { name: '取消' })).toBeVisible()
+    await replace.getByRole('menuitem', { name: '取消' }).click()
+    await expect(clip.locator('.card2d-input-thumb')).toHaveAttribute('alt', '海边的灯塔')
     // Out of date: the card says it was changed, and the run key makes it again.
     await expect(clip.locator('.card2d-tag.warn')).toHaveText('已改动')
     await window.keyboard.press('Control+Enter')

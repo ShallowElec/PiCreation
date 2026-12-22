@@ -181,6 +181,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       tiers: m.tiers,
       ...(m.levels ? { levels: m.levels } : {}),
       capabilities: Object.keys(m.uses) as Capability[],
+      ...(m.imageInputs ? { imageInputs: m.imageInputs } : {}),
       ...(m.limits ? { limits: m.limits } : {}),
       ...(m.seconds ? { seconds: m.seconds } : {}),
       ...(m.price
@@ -206,6 +207,9 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   function route(r: GenerateRequest): { model: ProviderModel; operation: string; params: Record<string, Json> } | string {
     const model = def.models.find((m) => m.id === r.model)
     if (!model) return `没有这个模型：${r.model}`
+    const count = Number(r.init !== undefined) + (r.references?.length ?? 0)
+    if (model.imageInputs?.maxImages !== undefined && count > model.imageInputs.maxImages)
+      return `「${model.name}」最多接收 ${model.imageInputs.maxImages} 张图片`
     const capability = needs(r)
     const use = model.uses[capability]
     if (!use) return `「${model.name}」不能${capabilityVerb(capability)}`
