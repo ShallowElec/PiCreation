@@ -1,4 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -25,7 +26,10 @@ const leaving = vi.hoisted(() => {
 const MINUTE = 60_000
 const NOW = 10 * 60 * MINUTE
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 /** 机房 at ¥3 an hour, connected, in a session of an hour told 10 minutes ago, idle since then, shutting down in 5. */
 const MACHINE: MachineInfo = {
@@ -68,10 +72,13 @@ it.each<[string, Partial<MachineInfo>, IdleLook | null]>([
   expect(idleLook({ ...MACHINE, ...more }, NOW)).toEqual(look)
 })
 
-/** The pills of a page that knows `machines`, with remote machines on. */
-function pills(machines: MachineInfo[], scopes = ['view', 'own', 'admin']) {
+const COLAB: ColabStatus = { available: true, added: true, name: 'Google Colab', cli: 'unknown', pending: [], held: [], busy: false }
+
+/** The pills of a page that knows `machines`, with remote machines on, and is told `colab` of Google Colab. */
+function pills(machines: MachineInfo[], colab: Partial<ColabStatus> = {}, remoteMachines = true) {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
-  const session = { runs: [], preferences: { remoteMachines: true }, principal: { scopes } }
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...COLAB, ...colab })
+  const session = { runs: [], preferences: { remoteMachines }, principal: { scopes: ['view', 'own', 'admin'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ machines: { keyProtection: 'keychain', machines } })
   return { store, shown: mount(<BillingPills store={store} />) }
@@ -126,13 +133,50 @@ it('shows two pills at most, then how many more', () => {
   expect(shown.said()).toContain('另有 2 台机器在计费')
 })
 
-it.each<[string, Partial<MachineInfo>, boolean]>([
-  ['a machine that would go on billing', { idleShutdown: false }, true],
-  ['one whose worker shuts it down when idle', {}, false],
-])('asks before the browser leaves the page with %s', (_, more, asks) => {
+it.each<[string, Partial<ColabStatus>, string[]]>([
+  ['the GPU a task holds, and for how long', { held: [{ id: 'job-1', since: NOW - 5 * MINUTE }] }, ['占用中', '5 分']],
+  ['one being given back', { held: [{ id: 'job-1', since: NOW - 5 * MINUTE, releasing: true }] }, ['释放中', '5 分']],
+  ['one not seen to be given back', { pending: ['job-1'] }, ['GPU 未释放']],
+])('shows Google Colab before the machines: %s', async (_, colab, said) => {
+  const { shown } = pills([MACHINE, { ...MACHINE, id: 'm-bbbbbbbbbb' }], colab)
+  await shown.settle()
+  for (const words of ['Google Colab', ...said]) expect(shown.said()[0]).toContain(words)
+  expect(shown.said()).toContain('另有 1 台机器在计费')
+})
+
+it('shows a GPU of Google Colab that was not given back also while remote machines are off', async () => {
+  const { shown } = pills([], { pending: ['job-1'] }, false)
+  await shown.settle()
+  expect(shown.text()).toContain('GPU 未释放')
+})
+
+it('gives back each GPU of Google Colab that was not, at one press, and goes by what the kernel then tells', async () => {
+  let tell: () => void = () => undefined
+  vi.spyOn(api, 'on').mockImplementation(((channel: string, listener: () => void) => {
+    if (channel === 'colab') tell = listener
+    return () => undefined
+  }) as typeof api.on)
+  const release = vi.spyOn(api, 'colabRelease').mockResolvedValue(COLAB)
+  const { shown } = pills([], { pending: ['job-1', 'job-2'] })
+  await shown.settle()
+  await shown.click('释放')
+  expect(release.mock.calls).toEqual([['job-1'], ['job-2']])
+
+  vi.spyOn(api, 'colabStatus').mockResolvedValue(COLAB)
+  await shown.settle(tell)
+  expect(shown.text()).toBe('')
+})
+
+it.each<[string, Partial<MachineInfo>, Partial<ColabStatus>, boolean]>([
+  ['a machine that would go on billing', { idleShutdown: false }, {}, true],
+  ['one whose worker shuts it down when idle', {}, {}, false],
+  ['a GPU of Google Colab that was not given back', {}, { pending: ['job-1'] }, true],
+  ['one that is given back as its task ends', {}, { held: [{ id: 'job-1', since: NOW }] }, false],
+])('asks before the browser leaves the page with %s', async (_, more, colab, asks) => {
   // The pills of earlier tests stay mounted with what they listen for.
   leaving.splice(0)
-  pills([{ ...MACHINE, ...more }])
+  const { shown } = pills([{ ...MACHINE, ...more }], colab)
+  await shown.settle()
   const prevent = vi.fn()
   for (const listener of leaving) listener({ preventDefault: prevent })
   expect(prevent).toHaveBeenCalledTimes(asks ? 1 : 0)
@@ -140,9 +184,10 @@ it.each<[string, Partial<MachineInfo>, boolean]>([
 
 it('asks for no machines on a page that may not administer them', () => {
   const list = vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [] })
+  const colab = vi.spyOn(api, 'colabStatus').mockResolvedValue(COLAB)
   const store = new Store({ runs: [], preferences: { remoteMachines: true }, principal: { scopes: ['view'] } } as unknown as Session, {
     state: 'idle',
   })
   mount(<BillingPills store={store} />)
-  expect(list).not.toHaveBeenCalled()
+  expect([list, colab].map((asked) => asked.mock.calls.length)).toEqual([0, 0])
 })

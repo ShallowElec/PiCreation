@@ -956,6 +956,11 @@ export const EVENTS = {
   downloads: machine<DownloadsState>('admin'),
   /** The remote machines, as `machinesList` answers, after any of them changed; none while `remoteMachines` is off. */
   machines: machine<MachinesState>('admin'),
+  /**
+   * Google Colab was added or removed, or a task there took, gives back or gave back its GPU. A page that shows it asks
+   * again (`colabStatus`), as that answers only the owner's own pages on this computer.
+   */
+  colab: machine<null>('admin'),
   /** Each step of installing the worker on a machine being added, as it begins, ends or fails (`machineInstall`). */
   machineInstall: machine<MachineInstallStep>('admin'),
   /** Each step of opening a machine to several people or updating its server, as it begins, ends or fails. */

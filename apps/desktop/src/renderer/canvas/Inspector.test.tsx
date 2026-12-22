@@ -110,6 +110,7 @@ it('shows the Colab confirmation before it sends the selected project image', as
     name: 'Google Colab',
     cli: 'unknown',
     pending: [],
+    held: [],
     busy: false,
   })
   const preview = vi
@@ -133,14 +134,14 @@ it.each<[string, { blocked?: true }, number]>([
 ])('waits with a Colab task for %s', async (_, blocked, asked) => {
   const store = storeWith([picture('n1')])
   store.set({ principal: { ...store.state.principal, kind: 'owner', scopes: ['view', 'edit', 'run', 'own', 'admin'] } })
-  const status = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: ['job-1'], busy: false }
+  const status = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: ['job-1'], held: [], busy: false }
   vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...status, ...blocked })
   const preview = vi.spyOn(api, 'colabPreview').mockRejectedValue(new Error('没有发送'))
   preview.mockClear()
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   await page.click('用 Google Colab 生成')
-  expect(page.text()).toContain('GPU 释放未确认')
+  expect(page.text()).toContain('GPU 未释放')
   expect(preview).toHaveBeenCalledTimes(asked)
 })
 
@@ -164,6 +165,7 @@ it('does not present another machine’s run as a Colab run', async () => {
     name: 'Google Colab',
     cli: 'unknown',
     pending: [],
+    held: [],
     busy: false,
   })
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))

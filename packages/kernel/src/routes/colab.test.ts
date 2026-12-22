@@ -2,25 +2,46 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ColabCli } from '../colab/cli'
+import type * as Colab from '../colab/cli'
+import { ColabCli, type ColabCliOptions } from '../colab/cli'
+import { Commands } from '../colab/testing'
 import { createKernel, type Kernel } from '../kernel'
 import { loadSharp } from '../loadSharp'
 import { freshness, IMAGE, readImage, remakesSame } from '../shared/image'
+import type { ColabStatus } from '../shared/calls/colab'
 import { shownSettings } from '../shared/recipe'
 import { defaultSettings } from '../shared/prefs'
 import { newPictureRecipe } from '../shared/standing'
+
+// The kernel's tasks run on the stand-in of the CLI, whatever is installed.
+const cli = vi.hoisted(() => ({}) as { commands: Commands })
+vi.mock('../colab/cli', async (importOriginal) => {
+  const actual = await importOriginal<typeof Colab>()
+  return {
+    ...actual,
+    ColabCli: class extends actual.ColabCli {
+      constructor(options: ColabCliOptions) {
+        super({ ...options, runner: { run: (command, args) => cli.commands.run(command, args) } })
+      }
+    },
+  }
+})
 
 let folder: string
 let kernel: Kernel
 let node: string
 let asset: string
+/** What a task comes to, unless `onCli` has it run on `cli.commands`. */
 const execute = vi.fn<ColabCli['execute']>()
+let onCli: () => void
 
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), 'picreation-colab-'))
   vi.spyOn(ColabCli.prototype, 'add').mockResolvedValue({ available: true, version: '0.8.1', authorization: 'unknown' })
   execute.mockReset()
-  vi.spyOn(ColabCli.prototype, 'execute').mockImplementation(execute)
+  const spied = vi.spyOn(ColabCli.prototype, 'execute').mockImplementation(execute)
+  onCli = () => spied.mockRestore()
+  cli.commands = new Commands()
   kernel = await createKernel({ dataDir: join(folder, 'data'), projectsDir: join(folder, 'projects'), version: '1.0', fakeBackend: true })
   const sharp = await loadSharp()
   const file = await sharp({ create: { width: 16, height: 32, channels: 4, background: '#115599' } })
@@ -75,6 +96,19 @@ function ended() {
     })
   })
 }
+
+/** What `colabStatus` answers once `is` holds of it, asked again only when the kernel says that it changed. */
+const colabOnce = (is: (status: ColabStatus) => boolean) =>
+  new Promise<ColabStatus>((resolve, reject) => {
+    const ask = () =>
+      kernel.colabStatus(false).then((status) => {
+        if (!is(status)) return
+        off()
+        resolve(status)
+      }, reject)
+    const off = kernel.on('colab', () => void ask())
+    void ask()
+  })
 
 it('sends only the confirmed text, seed and normalized base image, and writes the result to the original card once', async () => {
   await kernel.colabConfigure('个人 GPU')
@@ -198,4 +232,28 @@ it('lists a damaged record and generates all the same', async () => {
   await kernel.colabGenerate(preview.id)
   await done
   expect(readImage((await kernel.session()).document.nodes[node])?.results).toHaveLength(1)
+})
+
+it('keeps the picture of a task whose GPU was not given back, and tells of the GPU until it is', async () => {
+  onCli()
+  cli.commands.stop = false
+  await kernel.colabConfigure('GPU')
+  const preview = await kernel.colabPreview(node, asset)
+  const left = colabOnce(({ pending }) => pending.length > 0)
+  const done = ended()
+  await kernel.colabGenerate(preview.id)
+  await done
+  expect(await left).toMatchObject({ pending: [preview.id], held: [], blocked: true })
+  const { document, runs } = await kernel.session()
+  expect([readImage(document.nodes[node])?.results.length, runs]).toEqual([1, []])
+
+  cli.commands.stop = true
+  expect(await kernel.colabRelease(preview.id)).toMatchObject({ pending: [], held: [] })
+})
+
+it('tells of a GPU left held also with Colab not added and remote machines off, but no page on another device', async () => {
+  await recorded('left', '')
+  await kernel.savePreferences({ ...(await kernel.session()).preferences, remoteMachines: false })
+  expect(await kernel.colabStatus(false)).toMatchObject({ available: false, added: false, pending: ['left'] })
+  expect(await kernel.dispatch('colabStatus', [false], { remote: true })).toMatchObject({ pending: [] })
 })

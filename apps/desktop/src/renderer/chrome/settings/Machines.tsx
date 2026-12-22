@@ -162,6 +162,32 @@ export function useMachines(store: Store, wanted = true) {
   return { machines, error, again: () => setAsked(asked + 1) }
 }
 
+/**
+ * Google Colab as the kernel answers its owner's own page (`colabStatus`), with the CLI checked when `probe`d: asked for
+ * as a part of the page shows it, after each change the kernel tells of, and once a lost connection is back. What it said
+ * last stays until it answers again, so a GPU that is held never drops out of sight.
+ */
+export function useColab(store: Store, probe = false) {
+  const wanted = useStore(store, (s) => s.online && s.serverState === undefined && holds(s, 'own') && holds(s, 'admin'))
+  const [colab, setColab] = useState<ColabStatus | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [asked, setAsked] = useState(0)
+  useEffect(() => api.on('colab', () => setAsked((n) => n + 1)), [])
+  useEffect(() => {
+    if (!wanted) return
+    let late = false
+    setError(null)
+    api.colabStatus(probe).then(
+      (next) => !late && setColab(next),
+      (reason: unknown) => !late && setError(act.reason(reason)),
+    )
+    return () => {
+      late = true
+    }
+  }, [asked, probe, wanted])
+  return { colab, setColab, error, again: () => setAsked((n) => n + 1) }
+}
+
 /** The remote machines' part of 引擎与平台, which 添加机器 opened by a link goes back to (`Where.setting`). */
 export const REMOTE_MACHINES = 'machines'
 
@@ -216,7 +242,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
           {list.map((m) => (
             <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} store={store} />
           ))}
-          {remoteMachines && mayAdmin && own && <ColabCard />}
+          {mayAdmin && own && <ColabCard store={store} offered={remoteMachines} />}
           <button className="machine-add" onClick={onAdd}>
             <Plus />
             <span>添加机器</span>
@@ -229,25 +255,22 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
   )
 }
 
-/** The personal Colab CLI is local-only: it is deliberately absent from shared servers and members' settings. */
-function ColabCard() {
-  const [status, setStatus] = useState<ColabStatus | null>(null)
+/**
+ * The personal Colab CLI is local-only: it is deliberately absent from shared servers and members' settings. While remote
+ * machines are not `offered`, it shows only a GPU that is still held.
+ */
+function ColabCard({ store, offered }: { store: Store; offered: boolean }) {
+  const { colab: status, setColab: setStatus, error: unread, again } = useColab(store, true)
   const [name, setName] = useState('Google Colab')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [failed, setError] = useState<string | null>(null)
+  const error = failed ?? unread
+  const holding = !!status && status.held.length + status.pending.length > 0
+  if (!offered && !holding) return null
   const refresh = () => {
     setError(null)
-    return api.colabStatus(true).then(
-      (next) => {
-        setStatus(next)
-        setName(next.name)
-      },
-      (reason: unknown) => setError(act.reason(reason)),
-    )
+    again()
   }
-  useEffect(() => {
-    void refresh()
-  }, [])
   const change = (next: string | null) => {
     setBusy(true)
     setError(null)
@@ -287,7 +310,7 @@ function ColabCard() {
         <Chip tone="info">T4</Chip>
         <Chip>按任务</Chip>
         {status?.busy && <Chip tone="info">生成中</Chip>}
-        {status?.pending.length ? <Chip tone="warn">释放未确认</Chip> : null}
+        {status?.pending.length ? <Chip tone="warn">GPU 未释放</Chip> : null}
       </span>
       {cli === 'missing' || cli === 'unsupported' ? (
         <p className="engine-problem bad">
@@ -304,9 +327,9 @@ function ColabCard() {
       {error && <p className="engine-problem bad">{error}</p>}
       {status?.pending.map((id) => (
         <div className="machine-remove" key={id}>
-          <p>上次任务的 GPU 释放未确认。</p>
+          <p>上次任务的 GPU 未释放。</p>
           <button className="link" disabled={busy} onClick={() => release(id)}>
-            释放 GPU
+            释放
           </button>
         </div>
       ))}
@@ -322,16 +345,16 @@ function ColabCard() {
           <button className="link" disabled={!ready || busy || !name.trim()} onClick={() => change(name.trim())}>
             添加 Colab
           </button>
-          <button className="link" disabled={busy} onClick={() => void refresh()}>
+          <button className="link" disabled={busy} onClick={refresh}>
             检查
           </button>
         </div>
       ) : (
         <div className="machine-remove">
-          <button className="link" disabled={busy || status.pending.length > 0} onClick={() => change(null)}>
+          <button className="link" disabled={busy || holding} onClick={() => change(null)}>
             移除
           </button>
-          <button className="link" disabled={busy} onClick={() => void refresh()}>
+          <button className="link" disabled={busy} onClick={refresh}>
             检查
           </button>
         </div>

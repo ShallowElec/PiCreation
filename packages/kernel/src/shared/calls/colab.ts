@@ -3,6 +3,16 @@ import { z } from 'zod'
 import { ASSET_ID } from '../image'
 import { call, nodeId, type CallTable } from '../rpc'
 
+/** A GPU a task holds, whether or not it got as far as generating. */
+export interface ColabHeld {
+  /** The task, as `ColabStatus.pending` names it. */
+  id: string
+  /** When the task asked for it, in epoch milliseconds; not told of one an earlier run of the app left held. */
+  since?: number
+  /** It is being given back. */
+  releasing?: true
+}
+
 export interface ColabStatus {
   available: boolean
   added: boolean
@@ -14,6 +24,7 @@ export interface ColabStatus {
   pending: string[]
   /** The next task waits for one of `pending`; one whose record is damaged holds up none. */
   blocked?: true
+  held: ColabHeld[]
   busy: boolean
 }
 

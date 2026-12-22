@@ -2,22 +2,24 @@
  * While a remote machine paid for by the time is billing (`billingNow`), a pill beside ✦ for it, so what it costs is
  * never out of sight: a dot that pulses while the machine is connected, its name under how its connection stands, the
  * countdown to the next try of a lost one, this session's cost, and the idle countdown, 生成中 while a job holds it,
- * with 保持开机 +15 分钟 beside it. Two pills at most, then how many more. A pill takes the page to its machine's card
- * in 引擎与平台. In a browser, leaving the page while a machine would go on billing with nothing to shut it down asks
- * first; the desktop app asks natively as it quits (main/quitGuard.ts).
+ * with 保持开机 +15 分钟 beside it. Google Colab has one too, first in line, while a task holds its GPU or an ended task's
+ * was not seen to be given back. Two pills at most, then how many more. A pill takes the page to its machine's card in
+ * 引擎与平台. In a browser, leaving the page while a machine would go on billing with nothing to shut it down asks first;
+ * the desktop app asks natively as it quits (main/quitGuard.ts).
  */
 import { useEffect } from 'react'
+import type { ColabHeld, ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { billingNow, staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { Clock, IconButton } from '../icons'
+import { Clock, IconButton, Power } from '../icons'
 import { jump, placeAt } from '../places/places'
 import { shell } from '../shell'
 import { isReloading, useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, StatusDot } from '../ui/labels'
 import { idleLook, IdleCountdown, machineCard, sessionNow } from './settings/MachineBilling'
-import { machineLook, NextTry, useMachines, useNow } from './settings/Machines'
+import { machineLook, NextTry, REMOTE_MACHINES, useColab, useMachines, useNow } from './settings/Machines'
 import { timeLeft } from './settings/primitives'
 
 /** Pills shown side by side; the rest are counted. */
@@ -29,16 +31,20 @@ const KEEP_MINUTES = 15
 export function BillingPills({ store }: { store: Store }) {
   const on = useStore(store, (s) => s.preferences.remoteMachines)
   const { machines } = useMachines(store, on)
+  const { colab } = useColab(store)
   const billing = on ? (machines?.machines.filter(billingNow) ?? []) : []
-  const now = useNow(billing.length > 0)
-  useLeaveWarning(billing.some(staysBilling))
-  if (!billing.length) return null
-  const more = billing.length - SHOWN
+  const now = useNow(billing.length > 0 || !!colab?.held.length)
+  useLeaveWarning(billing.some(staysBilling) || !!colab?.pending.length)
+  const pills = [
+    ...(colab?.pending.length ? [<ColabPill key="unreleased" colab={colab} now={now} store={store} />] : []),
+    ...(colab?.held.map((gpu) => <ColabPill key={gpu.id} colab={colab} gpu={gpu} now={now} store={store} />) ?? []),
+    ...billing.map((m) => <Pill key={m.id} m={m} now={now} store={store} />),
+  ]
+  if (!pills.length) return null
+  const more = pills.length - SHOWN
   return (
     <div className="billing-pills">
-      {billing.slice(0, SHOWN).map((m) => (
-        <Pill key={m.id} m={m} now={now} store={store} />
-      ))}
+      {pills.slice(0, SHOWN)}
       {more > 0 && (
         <button
           className="billing-more"
@@ -91,6 +97,33 @@ function Pill({ m, now, store }: { m: MachineInfo; now: number; store: Store }) 
         <IconButton label={`保持开机 +${KEEP_MINUTES} 分钟`} onClick={() => void api.machineKeep(m.id, KEEP_MINUTES).catch(act.failed)}>
           <Clock />
           <span className="ui-mono">+{KEEP_MINUTES}</span>
+        </IconButton>
+      )}
+    </div>
+  )
+}
+
+/** Google Colab's pill: for the GPU a task holds, `gpu`, or else for those not seen to be given back, which it gives back. */
+function ColabPill({ colab, gpu, now, store }: { colab: ColabStatus; gpu?: ColabHeld; now: number; store: Store }) {
+  const label = !gpu ? 'GPU 未释放' : gpu.releasing ? '释放中' : '占用中'
+  return (
+    <div className="billing-pill" role="group" aria-label={`${colab.name} ${label}`}>
+      <button
+        className="billing-pill-main"
+        data-tip="在「引擎与平台」查看"
+        onClick={() => jump(store, { ...placeAt('engine'), setting: REMOTE_MACHINES })}
+      >
+        <StatusDot tone={gpu ? 'ok' : 'warn'} />
+        <Stat label={label}>{colab.name}</Stat>
+        {gpu?.since !== undefined && (
+          <Stat label="已运行" mono>
+            {timeLeft((now - gpu.since) / 1000)}
+          </Stat>
+        )}
+      </button>
+      {!gpu && (
+        <IconButton label="释放" name="释放" onClick={() => colab.pending.forEach((id) => void api.colabRelease(id).catch(act.failed))}>
+          <Power />
         </IconButton>
       )}
     </div>

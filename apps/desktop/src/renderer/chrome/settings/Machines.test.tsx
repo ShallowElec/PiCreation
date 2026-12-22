@@ -82,6 +82,7 @@ function place(remoteMachines = true, scroll?: PlaceScroll, scopes = ['view', 'e
     name: 'Google Colab',
     cli: 'unknown',
     pending: [],
+    held: [],
     busy: false,
   })
   const engines = <Engines store={store} />
@@ -115,6 +116,7 @@ it('adds personal Google Colab only for the local owner and asks the CLI before 
     name: '我的 Colab',
     cli: 'unknown',
     pending: [],
+    held: [],
     busy: false,
   })
   const { shown } = place()
@@ -137,6 +139,7 @@ it('keeps removal unavailable until each pending Colab GPU is released', async (
     name: 'Google Colab',
     cli: 'unknown',
     pending: [],
+    held: [],
     busy: false,
   })
   const { shown } = place()
@@ -146,12 +149,13 @@ it('keeps removal unavailable until each pending Colab GPU is released', async (
     name: 'Google Colab',
     cli: 'unknown',
     pending: ['job-1'],
+    held: [],
     busy: false,
   })
   await shown.settle()
   expect(status).toHaveBeenCalled()
-  expect(shown.text()).toContain('释放未确认')
-  await shown.click('释放 GPU')
+  expect(shown.text()).toContain('GPU 未释放')
+  await shown.click('释放')
   expect(release).toHaveBeenCalledWith('job-1')
 })
 

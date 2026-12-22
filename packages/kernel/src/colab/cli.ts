@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { RunProgress } from '../backend'
+import type { ColabHeld } from '../shared/calls/colab'
 import { colabSd15Recipe, colabSd15Task } from './recipe'
 
 const VERSION = '0.8.1'
@@ -97,6 +98,8 @@ export interface ColabCliOptions {
   id?: () => string
   /** Told what failed and ends no job, such as a file left behind. */
   log?: (message: string) => void
+  /** Called after what `held` or `pending` answers changed. */
+  changed?: () => void
 }
 
 const text = (value: string) =>
@@ -125,6 +128,9 @@ export class ColabCli {
   readonly #now: () => Date
   readonly #id: () => string
   readonly #log: (message: string) => void
+  readonly #changed: () => void
+  /** The GPUs jobs of this process hold, by job. */
+  readonly #held = new Map<string, ColabHeld>()
   /** Jobs whose GPU was given back, for a record that could not be removed. */
   readonly #released = new Set<string>()
 
@@ -135,6 +141,7 @@ export class ColabCli {
     now = () => new Date(),
     id = randomUUID,
     log = (message) => console.warn(message),
+    changed = () => undefined,
   }: ColabCliOptions) {
     this.#dir = dataDir
     this.#command = command
@@ -142,6 +149,7 @@ export class ColabCli {
     this.#now = now
     this.#id = id
     this.#log = log
+    this.#changed = changed
   }
 
   /** Checks only the binary version. Authentication stays unknown until a confirmed job uses the user's existing CLI login. */
@@ -177,17 +185,24 @@ export class ColabCli {
     }
   }
 
+  /** The GPUs jobs of this process hold now, those being given back among them. */
+  held(): ColabHeld[] {
+    return [...this.#held.values()]
+  }
+
   /**
-   * The jobs whose GPU was not seen to be given back, which must be checked after a restart. The name of a record's file
-   * says enough, so a damaged one is listed like the others.
+   * The jobs that ended without their GPU being seen to be given back, those of an earlier process among them. The name
+   * of a record's file says enough, so a damaged one is listed like the others.
    */
   async pending(): Promise<string[]> {
-    await this.#prepare()
-    const files = await readdir(join(this.#dir, 'records'))
+    const files = await readdir(join(this.#dir, 'records')).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
     return files
       .filter((file) => file.endsWith('.json'))
       .map((file) => file.slice(0, -'.json'.length))
-      .filter((id) => validId(id) && !this.#released.has(id))
+      .filter((id) => validId(id) && !this.#held.has(id) && !this.#released.has(id))
       .sort()
   }
 
@@ -221,7 +236,7 @@ export class ColabCli {
     if (await this.status(id)) throw new Error('这个任务已有 Google Colab 记录')
 
     await this.#prepare()
-    const now = this.#now().toISOString()
+    const now = this.#now()
     const record: ColabRecord = {
       version: 1,
       id,
@@ -229,8 +244,8 @@ export class ColabCli {
         .replaceAll(/[^A-Za-z0-9]/g, '')
         .slice(0, 12)}`,
       phase: 'allocating',
-      createdAt: now,
-      updatedAt: now,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
     }
     const job = this.#jobDir(id)
     const localScript = join(job, colabSd15Recipe.script)
@@ -245,8 +260,11 @@ export class ColabCli {
       await this.#private(localTask, Buffer.from(checkedTask.task))
       await this.#private(localRequirements, Buffer.from(checkedTask.requirements))
       signal?.throwIfAborted()
+      // Before the record, which alone would tell of a GPU an earlier process left.
+      this.#hold({ id, since: now.getTime() })
       await this.#save(record)
     } catch (error) {
+      this.#letGo(id)
       await rm(job, { recursive: true, force: true })
       throw error
     }
@@ -301,12 +319,23 @@ export class ColabCli {
     }
   }
 
+  #hold(gpu: ColabHeld): void {
+    this.#held.set(gpu.id, gpu)
+    this.#changed()
+  }
+
+  #letGo(id: string): void {
+    if (this.#held.delete(id)) this.#changed()
+  }
+
   /** Gives the GPU of job `id` back; `record` is undefined when it is damaged, and is then left as it is. */
   async #release(id: string, record: ColabRecord | undefined): Promise<ColabRelease> {
+    this.#hold({ id, ...this.#held.get(id), releasing: true })
     const releaseError = await this.#stop(id, record?.session ?? (await this.#listed(id)))
-    if (releaseError === null) return { phase: 'released' }
-    if (record) await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError })))
-    return { phase: 'release-unconfirmed', releaseError }
+    if (releaseError !== null && record)
+      await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError })))
+    this.#letGo(id)
+    return releaseError === null ? { phase: 'released' } : { phase: 'release-unconfirmed', releaseError }
   }
 
   /**

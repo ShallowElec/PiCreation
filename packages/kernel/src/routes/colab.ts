@@ -16,10 +16,11 @@ interface PendingPreview {
 const lane = { id: 'machine:colab', slots: 1 }
 
 export function colabRoutes(
-  { current, prefs, dataDir, logs, machinePreferences, version }: KernelParts,
+  { current, emit, prefs, dataDir, logs, machinePreferences, version }: KernelParts,
   desktop: boolean,
 ): Handlers<typeof colabCalls> {
-  const cli = new ColabCli({ dataDir: join(dataDir, 'colab'), log: (message) => logs.add('kernel', 'warn', message) })
+  const changed = () => emit('colab', null)
+  const cli = new ColabCli({ dataDir: join(dataDir, 'colab'), log: (message) => logs.add('kernel', 'warn', message), changed })
   const previews = new Map<string, PendingPreview>()
   let active: string | undefined
   let changing = false
@@ -41,22 +42,19 @@ export function colabRoutes(
     return records.some((record) => record !== null)
   }
   async function status(ctx: CallContext, probe = true): Promise<ColabStatus> {
-    const unconfigured: ColabStatus = { available: false, added: false, name: 'Google Colab', cli: 'unknown', pending: [], busy: false }
-    if (!local(ctx)) return unconfigured
-    const name = prefs.value.colab?.name
-    const available = machinePreferences().remoteMachines
-    if (!probe && !name) return { ...unconfigured, available }
-    const [check, ids] = await Promise.all([probe ? cli.add() : undefined, cli.pending()])
-    const pending = ids.filter((id) => id !== active)
+    const name = 'Google Colab'
+    if (!local(ctx)) return { available: false, added: false, name, cli: 'unknown', pending: [], held: [], busy: false }
+    const [check, pending] = await Promise.all([probe ? cli.add() : undefined, cli.pending()])
     return {
-      available,
-      added: name !== undefined,
-      name: name ?? unconfigured.name,
+      available: machinePreferences().remoteMachines,
+      added: !!prefs.value.colab,
+      name: prefs.value.colab?.name ?? name,
       cli: !check ? 'unknown' : check.available ? check.authorization : check.version ? 'unsupported' : 'missing',
       ...(check?.version ? { version: check.version } : {}),
       ...(check?.reason ? { message: check.reason } : {}),
       pending,
       ...((await blocked(pending)) ? { blocked: true } : {}),
+      held: cli.held(),
       busy: active !== undefined,
     }
   }
@@ -69,11 +67,12 @@ export function colabRoutes(
       changing = true
       try {
         const checked = await status(ctx)
-        if (!name && checked.pending.length) throw new KernelError('conflict', '请先确认 GPU 已释放')
+        if (!name && (checked.pending.length || checked.held.length)) throw new KernelError('conflict', '请先确认 GPU 已释放')
         if (name && (!checked.available || checked.cli === 'missing' || checked.cli === 'unsupported'))
           throw new KernelError('unavailable', checked.message ?? '请检查 Google Colab CLI')
         previews.clear()
         await prefs.update({ colab: name ? { name } : null })
+        changed()
         return { ...checked, added: !!name, name: name ?? 'Google Colab' }
       } finally {
         changing = false
@@ -123,6 +122,7 @@ export function colabRoutes(
             session.finishGeneration({ job, results: [made] }, signal)
           } finally {
             active = undefined
+            changed()
           }
         },
         lane,
