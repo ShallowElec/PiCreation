@@ -270,11 +270,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     steps,
   })
   const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom, imageToVideo, sameAs } = edit
-  /** Escape on the draft: it is left, kept or not (`leaveDraft`), and the camera goes back to where it came to it from. */
-  const escapeDraft = () => {
-    const back = edit.beforeDraft()
-    void leaveDraft().then(() => back && view.glide(back, 240))
-  }
+  // Escape leaves the draft, kept or not (`leaveDraft`), and its × drops it; the camera goes back from either.
+  const escapeDraft = () => void edit.backFromDraft(leaveDraft)
+  const dropDraft = () => void edit.backFromDraft(cancelDraft)
   // A card's run button runs as ⌘↵ does, with the models picked in its bar too, its strip reviews, its ⚙ selects it and
   // its failed steps' 编辑 opens the editor; these change with every render, the cards' actions must not, or every card
   // would draw again.
@@ -993,7 +991,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 }
                 changeDraft={changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
-                cancelDraft={cancelDraft}
+                cancelDraft={dropDraft}
                 leaveDraft={escapeDraft}
                 draftRun={draftRun}
                 editing={look}

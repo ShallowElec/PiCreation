@@ -20,7 +20,7 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import type { AddRow } from '../addRows'
-import { toScreen, type Rect } from '../camera'
+import { toScreen, type Camera, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
 import { focusState } from '../focus'
@@ -73,6 +73,9 @@ const picture = {
   params: { name: '灯塔', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
 }
 
+/** Where the canvas's camera starts. */
+const START = { x: -100, y: 50, z: 0.7 }
+
 /** Picture `p` (or with `text`, a card that is no picture, as a text), with edit steps `edits`, on the canvas, and picture `q` out of sight right of it, with the canvas's camera somewhere of its own; what its edit mode does. */
 function canvas(
   steps: StepKinds = new Map(),
@@ -104,7 +107,7 @@ function canvas(
   if (writing) store.set({ writeText: 'p' })
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
-  view.setCamera({ x: -100, y: 50, z: 0.7 })
+  view.setCamera(START)
   const edit: { current: ReturnType<typeof useEditMode> | null } = { current: null }
   const state: { current: ReturnType<typeof useEditing> | null } = { current: null }
   function Probe() {
@@ -136,8 +139,9 @@ function canvas(
   }
   /** The focus view the canvas holds now, with `p` selected on its own. */
   const held = () => focusState(view.open?.node ?? null, state.current?.editing ?? null, 'p')
-  /** The picture shown `h` high, as the result of a step that changes its shape is. */
+  /** The picture shown `h` high, as the result of a step that changes its shape is, and a new one being written too. */
   const reshape = (h: number) => {
+    if (ghost) ghost = { ...ghost, h }
     const frame = { asset: `${'b'.repeat(64)}.png`, width: 400, height: Math.round((400 * h) / item.rect.w) }
     items = new Map([['p', { ...item, rect: { ...item.rect, h }, frame }]])
     page.show(<Probe />)
@@ -369,21 +373,54 @@ it.each([
   expect(view.camera.z).toBeCloseTo(zoom)
 })
 
-it.each([
-  ['left as it was goes back to where it came from', false, { x: -100, y: 50, z: 0.7 }],
-  ['zoomed by the person since stays theirs', true, null],
-])('the camera a new picture’s card brought in to write %s', (_, zoomed, back) => {
+/** Moves the camera as the person does, and tells where to. */
+const moved = (view: View, to: Partial<Camera>) => {
+  view.setCamera({ ...view.camera, ...to })
+  return view.camera
+}
+it.each<[string, (view: View, grow: () => void) => Camera, number]>([
+  ['goes back to where it was', () => START, 21],
+  [
+    'with motion reduced is back on the next frame',
+    () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }))
+      return START
+    },
+    1,
+  ],
+  ['stays where the person has panned it since', (view) => moved(view, { x: 900 }), 21],
+  ['stays as the person has zoomed it since', (view) => moved(view, { z: 1.4 }), 21],
+  [
+    'goes back to where the person had panned it before the card, grown past the window’s foot, brought it on',
+    (view, grow) => {
+      const panned = moved(view, { x: 900 })
+      grow()
+      return panned
+    },
+    21,
+  ],
+])('the camera that came to a new picture’s card to write it, once the card is left, %s', async (_, meanwhile, n) => {
   vi.stubGlobal('CSS', { escape: (s: string) => s })
-  const card = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 600, right: 824, top: 300, bottom: 468 }) }] }
+  let bottom = 468
+  const card = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 600, right: 824, top: 300, bottom }) }] }
   const root = {
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
     querySelector: (selector: string) => (selector === '.draft-card' ? card : null),
   } as unknown as HTMLDivElement
-  const { view, modes } = canvas(new Map(), { root }, [], false, { x: 0, y: 0, w: 320, h: 240 })
+  const { view, modes, reshape } = canvas(new Map(), { root }, [], false, { x: 0, y: 0, w: 320, h: 240 })
   frames(21)
   expect(view.camera.z).toBeCloseTo(1)
-  if (zoomed) view.setCamera({ ...view.camera, z: 1.4 })
-  expect(modes().beforeDraft()).toEqual(back)
+  const back = meanwhile(view, () => {
+    const { y } = view.camera
+    bottom = 1000
+    reshape(480)
+    frames(21)
+    expect(view.camera.y).toBeLessThan(y)
+  })
+  await act(() => modes().backFromDraft(() => undefined))
+  frames(n)
+  const at = ({ x, y, z }: Camera) => [x, y, z].map((v) => v.toFixed(3))
+  expect(at(view.camera)).toEqual(at(back))
 })
 
 it.each([
