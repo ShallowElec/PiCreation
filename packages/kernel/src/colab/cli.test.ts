@@ -429,6 +429,23 @@ it('ends a cancelled job at once, and gives back the GPU that `new` still takes 
   await expect(colab.pending()).resolves.toEqual([])
 })
 
+it('ends at once when it is cancelled while the CLI is still being checked', async () => {
+  const commands = new Commands()
+  const checking = Promise.withResolvers<void>()
+  commands.on.version = () => {
+    checking.resolve()
+    return new Promise(() => undefined)
+  }
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+  const cancelled = new AbortController()
+  const job = colab.execute('node_27', png(), { prompt: '海', seed: 0 }, cancelled.signal)
+  await checking.promise
+
+  cancelled.abort(new Error('cancelled'))
+
+  await expect(job).rejects.toThrow('cancelled')
+})
+
 it('ends the picture under way when its task is cancelled, and gives the GPU back', async () => {
   const commands = new Commands()
   const making = Promise.withResolvers<void>()

@@ -170,11 +170,12 @@ export class ColabCli {
   }
 
   /** Checks only the binary version. Authentication stays unknown until a confirmed job uses the user's existing CLI login. */
-  async add(): Promise<ColabAvailability> {
+  async add(signal?: AbortSignal): Promise<ColabAvailability> {
     let checked: ColabCommandResult
     try {
-      checked = await this.#run(['version'], 15_000)
+      checked = await this.#run(['version'], 15_000, signal)
     } catch (error) {
+      signal?.throwIfAborted()
       return { available: false, authorization: 'unknown', reason: (error as Error).message }
     }
     const version = /^Version:\s*(\S+)$/m.exec(checked.stdout)?.[1]
@@ -253,7 +254,7 @@ export class ColabCli {
     this.#assertId(id)
     if (!isRecipePng(input, colabSd15Recipe.inputLimit)) throw new Error('底图必须是小于 10 MiB 的 512×512 PNG')
     const checkedTask = colabSd15Task(task)
-    const availability = await this.add()
+    const availability = await this.add(signal)
     if (!availability.available) throw new Error(availability.reason ?? 'Google Colab CLI 不可用')
     if (await this.status(id)) throw new Error('这个任务已有 Google Colab 记录')
 
