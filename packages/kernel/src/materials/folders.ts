@@ -279,8 +279,9 @@ export class LinkedFolders {
         this.#conclude(look, began)
         looks.push(look)
       }
-      // Only now is anything taken for gone: it may have been moved, and is known where it is now.
-      for (const look of looks) await this.#leave(look)
+      // Only now is anything taken for gone: it may have been moved, and is known where it is now. In a folder that itself
+      // went meanwhile, as when its drive is taken out, nothing was seen, and nothing is gone.
+      for (const look of looks) if (await this.#there(look.folder.key)) await this.#leave(look)
     } catch (error) {
       if (!this.#closed) this.#o.warn(`stopped looking through linked folders: ${messageOf(error)}`)
     }

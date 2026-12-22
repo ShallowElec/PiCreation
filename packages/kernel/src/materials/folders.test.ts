@@ -1,3 +1,4 @@
+import { existsSync, renameSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readdir, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -136,6 +137,22 @@ it('shows what is in a folder while it is away, and knows it again where it is n
   await settle()
   expect(folders()).toEqual([{ id, path: moved, count: 1 }])
   expect([(await materials.file(hash))?.path, hashed]).toEqual([join(moved, '海.png'), []])
+})
+
+it('shows what was in a folder that goes away while it is looked through', async () => {
+  await put('旅行/海.png')
+  const id = await link()
+  await materials.close()
+  // Once the new file was seen, and before the folder beside it is looked into.
+  const changed = () => {
+    if (existsSync(root) && materials.state().left > 0) renameSync(root, join(dir, '搬走'))
+  }
+  materials = await openLibrary(join(dir, 'library'), { changed })
+  await settle()
+  await put('灯塔.png')
+  await settle()
+  expect(folders()).toEqual([{ id, path: root, count: 1, missing: true, reason: '找不到这个文件夹' }])
+  expect(tiles()).toMatchObject([{ name: '海', away: true }])
 })
 
 it('takes an empty folder on another drive than before for the place where its own was mounted', async () => {
