@@ -61,7 +61,7 @@ export interface RenderedFilm {
 
 interface Probe {
   duration: number
-  /** Where its picture ends, in seconds; its sound may go on. */
+  /** Where its picture ends, in seconds; its sound may go on. 0 when the file does not say, as WebM never does for certain. */
   pictureEnd: number
   width: number
   height: number
@@ -349,14 +349,13 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
   }
   const video = value.streams?.find((stream) => stream.codec_type === 'video')
   const audio = value.streams?.find((stream) => stream.codec_type === 'audio')
-  const length = video?.duration ?? video?.tags?.DURATION
   const duration = Number(value.format?.duration ?? video?.duration)
   if (!(duration > 0)) return
   const frames = Number(video?.nb_read_frames)
   const [rateNumerator, rateDenominator] = (video?.avg_frame_rate ?? '').split('/').map(Number)
   return {
     duration,
-    pictureEnd: length ? secondsOf(length) : duration,
+    pictureEnd: Number(video?.duration ?? 0),
     width: video?.width ?? 0,
     height: video?.height ?? 0,
     frames: Number.isFinite(frames) ? frames : 0,
@@ -385,19 +384,36 @@ export function atempo(speed: number): string[] {
   return filters
 }
 
-/** What FFmpeg reads for a clip's pictures. */
+/** The whole second of its file that a clip is read from. */
+const seekOf = (clip: FilmClip, cut: Cut): number => Math.floor(seconds(clip.inFrame, cut.fps))
+
+/** What FFmpeg reads for a clip's pictures: of a video no more than from the last key picture before the clip on. */
 const inputOf = ({ clip, path }: ClipInput, cut: Cut): string[] =>
-  clip.source!.kind === 'image' ? ['-framerate', String(cut.fps), '-i', path] : ['-threads', '1', '-i', path]
+  clip.source!.kind === 'image'
+    ? ['-framerate', String(cut.fps), '-i', path]
+    : ['-threads', '1', '-noaccurate_seek', '-ss', String(seekOf(clip, cut)), '-i', path]
+
+/**
+ * A video's pictures at the film's frames, each the last whose time has come, as a player shows them. A recording may give
+ * none for as long as nothing moves, so what stands at the in-point is often from before it.
+ */
+function videoFrames({ clip, hold }: ClipInput, cut: Cut): string[] {
+  // A millisecond early: WebM rounds its times to one, and a picture just too late for its frame would be left out for good.
+  const start = seconds(clip.inFrame, cut.fps) - seekOf(clip, cut) + 0.001
+  return [
+    'settb=AVTB',
+    `tpad=stop_mode=clone:stop_duration=${number(seconds(hold * clip.speed, cut.fps))}`,
+    `setpts=(PTS-${number(start)}/TB)/${number(clip.speed)}`,
+    `fps=${cut.fps}:start_time=0:round=up`,
+    `trim=end_frame=${clip.frames}`,
+  ]
+}
 
 /** A clip's pictures as the film shows them, `clip.frames` of them exactly. */
-function clipPictures({ clip, hold, hd }: ClipInput, cut: Cut): string[] {
-  const filters =
-    clip.source!.kind === 'image'
-      ? []
-      : [
-          `trim=start=${number(seconds(clip.inFrame, cut.fps))}:duration=${number(seconds(clip.frames * clip.speed, cut.fps))}`,
-          `setpts=(PTS-STARTPTS)/${number(clip.speed)}`,
-        ]
+function clipPictures(input: ClipInput, cut: Cut): string[] {
+  const { clip, hd } = input
+  const image = clip.source!.kind === 'image'
+  const filters = image ? [] : videoFrames(input, cut)
   const size = `scale=${cut.width}:${cut.height}`
   // To BT.709, limited range, from whatever the source is in. The scaler's fast arithmetic makes a JPEG or a WebP darker.
   const exact = 'flags=bicubic+accurate_rnd+full_chroma_int'
@@ -422,8 +438,9 @@ function clipPictures({ clip, hold, hd }: ClipInput, cut: Cut): string[] {
       `crop=${cut.width}:${cut.height}:(iw-ow)*${x}:(ih-oh)*${y}`,
     )
   }
-  filters.push(`fps=${cut.fps}`, 'setsar=1', 'setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709')
-  filters.push(`tpad=stop_mode=clone:stop=${hold}`, `trim=end_frame=${clip.frames}`)
+  filters.push('setsar=1', 'setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709')
+  // Scaled once, however long it stands.
+  if (image) filters.push(`fps=${cut.fps}`, `tpad=stop_mode=clone:stop=${input.hold}`, `trim=end_frame=${clip.frames}`)
   return filters
 }
 

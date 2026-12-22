@@ -193,7 +193,7 @@ describe('film render', () => {
       const line = args.join(' ')
       const videos = line.split(`-i ${path}`).length - 1
       expect(videos).toBeLessThanOrEqual(9)
-      expect(line.split(`-threads 1 -i ${path}`).length - 1).toBe(videos)
+      expect(line.split(`-threads 1 -noaccurate_seek -ss 0 -i ${path}`).length - 1).toBe(videos)
     }
     // As much as a command may hold on Windows.
     expect(Math.max(...runs.map((args) => args.join(' ').length))).toBeLessThan(32_767)
@@ -304,13 +304,13 @@ describe('real FFmpeg export', () => {
   const b = video(media('mp4', 'f'))
   const voice = sound(media('wav', '0'))
   const paths = new Map<string, string>()
+  const make = async (args: string[]) => {
+    const result = await processes!.run({ name: 'fixture', command: 'ffmpeg', args, onLine: () => {} })
+    expect(result.code).toBe(0)
+  }
   beforeAll(async () => {
     directory = await mkdtemp(join(tmpdir(), 'picreation-film-'))
     processes = localProcesses(() => {})
-    const make = async (args: string[]) => {
-      const result = await processes!.run({ name: 'fixture', command: 'ffmpeg', args, onLine: () => {} })
-      expect(result.code).toBe(0)
-    }
     const red = join(directory, 'red.mp4')
     const blue = join(directory, 'blue.mp4')
     const wav = join(directory, 'voice.wav')
@@ -494,6 +494,36 @@ describe('real FFmpeg export', () => {
       captions: 'none',
     })
     expect(result.inspection.frames).toBe(72)
+  })
+
+  it.each([
+    // The film's first, middle and last frame fall on the source's pictures 36.25, 42.5 and 47.5.
+    {
+      what: 'of another rate, from past its first second',
+      file: 'faster.mp4',
+      rate: 30,
+      moves: 60,
+      from: 29,
+      frames: 10,
+      seen: [36, 42, 47],
+    },
+    { what: 'whose times are rounded, as WebM does', file: 'rounded.webm', rate: 24, moves: 48, from: 0, frames: 3, seen: [0, 1, 2] },
+    { what: 'that stands still in the clip', file: 'still.mp4', rate: 24, moves: 6, from: 30, frames: 10, seen: [5, 5, 5] },
+  ])('shows what a player does of a video $what', async ({ file, rate, moves, from, frames, seen }) => {
+    const path = join(directory, file)
+    // Each picture is lighter than the one before it, over and over.
+    const drawn = `color=s=64x36:r=${rate}:d=2,format=yuv420p,geq=lum='16+8*mod(N,27)':cb=128:cr=128,select='lt(n,${moves})'`
+    const codec = file.endsWith('mp4') ? ['-c:v', 'mpeg4', '-q:v', '1'] : ['-c:v', 'libvpx-vp9', '-lossless', '1']
+    const inputs = ['-f', 'lavfi', '-i', drawn, '-f', 'lavfi', '-i', 'sine=duration=2']
+    await make(['-loglevel', 'error', '-y', ...inputs, '-fps_mode', 'vfr', ...codec, path])
+    const timeline = cut({ ...a, duration: 2 }, b, voice)
+    Object.assign(timeline, { clips: [{ ...timeline.clips[0]!, inFrame: from, frames }], sounds: [], captions: [] })
+    const dir = join(directory, `${file} film`)
+    const { inspection } = await renderCut({ cut: timeline, runtime: runtime(), resolve: () => path, dir, format: 'mp4', captions: 'none' })
+    expect(inspection.frames).toBe(frames)
+    const sharp = await loadSharp()
+    const lights = Object.values(inspection.framesAt).map(async (still) => (await sharp(still).raw().toBuffer())[0]!)
+    expect((await Promise.all(lights)).map((light) => Math.round((light * 219) / 255 / 8))).toEqual(seen.map((n) => n % 27))
   })
 
   it('dissolves between two clips that are encoded apart', async () => {
