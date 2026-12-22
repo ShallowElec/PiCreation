@@ -169,6 +169,8 @@ interface EditMode {
   card: string | null
   /** Where the new picture being written will be, while one is. */
   ghost: Rect | null
+  /** That picture, for handlers that run before React renders again. */
+  draftRef: DraftState['draftRef']
   /** No press is going on. */
   still: boolean
   setSelection(ids: ReadonlySet<string>): void
@@ -192,6 +194,7 @@ export function useEditMode(m: EditMode) {
     frame: soloFrame,
     card,
     ghost,
+    draftRef,
     still,
     setSelection,
     startDraft,
@@ -549,11 +552,14 @@ export function useEditMode(m: EditMode) {
     frame = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(frame)
   }, [one, soloFrame, drafting, shape, unfolded, byId, still, view, rootRef, store])
-  /** Leaves the draft with `leave`, and takes the camera back to where it came to the draft from, if it stands there still. */
+  /**
+   * Leaves the draft with `leave`, and takes the camera back to where it came to the draft from, if it stands there still
+   * and no other draft was begun while the kernel kept that one.
+   */
   const backFromDraft = async (leave: () => unknown): Promise<void> => {
     const came = draftMove.current
     await leave()
-    if (came && standsAt(view.heading, came.to)) view.glide(came.back, 240)
+    if (came && !draftRef.current && standsAt(view.heading, came.to)) view.glide(came.back, 240)
   }
 
   // What a turn of the agent made, which its prompt line asks to see as the turn ends: all of it, titles, prompts, control

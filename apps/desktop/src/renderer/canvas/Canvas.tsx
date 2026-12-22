@@ -264,6 +264,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     frame: soloFrame,
     card: selected.size === 1 ? ([...selected].find((id) => cardById.has(id)) ?? null) : null,
     ghost,
+    draftRef,
     still: gesture === null,
     setSelection,
     startDraft,
