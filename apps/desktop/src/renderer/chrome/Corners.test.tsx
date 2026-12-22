@@ -291,6 +291,7 @@ const here: RunState = { node: 'n1', state: 'running', kind: 'generate', progres
 it.each<[string, RunState, boolean, string]>([
   ['on this computer’s GPU', here, false, '这台电脑的显卡'],
   ['on the server’s GPU, on a server’s page, not the member’s computer', here, true, '服务器的显卡'],
+  ['on Google Colab', { node: 'n1', state: 'queued', kind: 'generate', lane: COLAB_LANE }, false, 'Google Colab'],
   [
     'at a platform, by its name',
     { node: 'n1', state: 'queued', kind: 'generate', lane: { id: 'cloud:g', slots: 2 } },
