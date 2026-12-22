@@ -48,6 +48,7 @@ import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
 import { BUNDLE_LIMIT } from '../bundle'
 import { refusal } from '../auth'
+import { DISK_FULL } from '../diskFloor'
 import {
   attemptLimit,
   body,
@@ -194,7 +195,6 @@ const PAUSED = '这个项目已暂停：重新打开页面'
 const WRONG_PAIR_CODE = '配对码不对或已失效：在已经登录的设备上重新生成。'
 const DESKTOP_PAIR = '配对码在桌面应用的「加入同事的服务器」或本服务器的「我已有账号」页面输入'
 const NO_EXTENSION = '需要重新配对'
-const DISK_FULL = '服务器磁盘空间不足'
 const UPDATING = '服务器正在更新，请稍后重试'
 /** As the worker answers a run once its queue is closed. */
 const CLOSING = '服务器即将关闭，不再接受新任务'
@@ -348,6 +348,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       args: [
         '--server-name',
         name,
+        '--disk-floor',
+        String(RESERVE),
         ...(options.web ? ['--web', options.web] : []),
         ...(options.sampleBoard ? ['--sample-board', options.sampleBoard] : []),
         ...plugins,

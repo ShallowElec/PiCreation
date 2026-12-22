@@ -58,6 +58,8 @@ export interface KernelParts {
    * `picreation-…` in it as it starts.
    */
   temp: string
+  /** `KernelOptions.diskFloor`; 0 for none. */
+  diskFloor: number
   emit<C extends Channel>(channel: C, payload: Events[C]): void
   prefs: PrefsStore
   /** Each person's own part of the preferences file (`person.ts`). */

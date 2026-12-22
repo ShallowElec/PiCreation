@@ -392,7 +392,9 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       setChecking(false)
     }
   }
-  const blocked = checking || busy || !editable || !preflight || Boolean(preflight.errors.length)
+  // The server's disk may have room again once 导出 is pressed, which checks anew.
+  const wrong = preflight?.errors.some(({ code }) => code !== 'room')
+  const blocked = checking || busy || !editable || !preflight || wrong
 
   return (
     <Frame size={`${cut.width} × ${cut.height} · ${cut.fps} fps`} onClose={onClose}>

@@ -116,6 +116,20 @@ it('blocks export on kernel preflight errors and closes only to locate the real 
   expect(onSelect).toHaveBeenCalledWith('shot')
 })
 
+it('checks a server’s full disk again as 导出 is pressed, which stays offered', async () => {
+  const checked = { durationFrames: 48, errors: [], warnings: [] }
+  vi.spyOn(api, 'checkFilm')
+    .mockResolvedValue(checked)
+    .mockResolvedValueOnce({ ...checked, errors: [{ code: 'room', message: '服务器磁盘空间不足' }] })
+  const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+
+  expect(page.text()).toContain('服务器磁盘空间不足')
+  await page.click('导出')
+  expect(exportFilm).toHaveBeenCalledOnce()
+})
+
 it('fills the preflight side with current cut media and output details before a file exists', async () => {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
   const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)

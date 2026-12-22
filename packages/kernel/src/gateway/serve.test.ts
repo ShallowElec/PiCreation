@@ -1345,12 +1345,16 @@ async function workerSays(type: string, data: unknown): Promise<void> {
 }
 
 describe("the server's worker", () => {
-  it('runs its worker never to shut the machine down without gateway.json, and to keep the disk above its floor', async () => {
+  it('runs its worker never to shut the machine down without gateway.json', async () => {
     await start()
-    const args = await workerArgs()
-    expect(args).toContain('--no-halt')
-    // The disk's floor, 2 GiB.
-    expect(args[args.indexOf('--disk-floor') + 1]).toBe(String(2 * 2 ** 30))
+    expect(await workerArgs()).toContain('--no-halt')
+  })
+
+  it("has its worker and each project's kernel keep 2 GiB of the disk free", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const { heard } = await opened(url, ids[0]!, cookie)
+    for (const args of [await workerArgs(), (heard as unknown as { args: string[] }).args])
+      expect(args[args.indexOf('--disk-floor') + 1]).toBe(String(2 * 2 ** 30))
   })
 
   it("runs its worker and each project's kernel on the plugin catalog it is given", async () => {

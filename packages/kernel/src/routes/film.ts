@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { namedAccount, requireScope } from '../auth'
+import { belowFloor, DISK_FULL } from '../diskFloor'
 import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
 import { atempo, clipNamed, diskFull, preflightCut, probe, renderCut, soundFrom, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
@@ -93,7 +94,7 @@ const seconds = (frames: number, fps: number) => frames / fps
 const CHECK_MEDIA = '请检查媒体文件和 FFmpeg'
 
 export function filmRoutes(
-  { current, ffmpeg, library, logs, dataDir, temp, accountNeeded, gateway }: KernelParts,
+  { current, ffmpeg, library, logs, dataDir, temp, diskFloor, accountNeeded, gateway }: KernelParts,
   processes: ProcessSupervisor,
 ): Handlers<typeof filmCalls> {
   // On a server a film gives way to everyone's pictures and pages, and names no one's folders in the log its owner reads.
@@ -102,6 +103,8 @@ export function filmRoutes(
     ...(accountNeeded ? { nice: 10, words: pathCutter([homedir(), dataDir]) } : {}),
   }
   const warn = (message: string) => logs.add('kernel', 'warn', owner.words?.(message) ?? message)
+  /** Whether a server's disk has too little room left to export a film. */
+  const full = () => belowFloor(dataDir, diskFloor)
   /** The FFmpeg in use. It may have to be downloaded first, which a job that is stopped does not wait for. */
   const runtime = async (signal?: AbortSignal): Promise<FilmRuntime> => {
     const found = await untilStopped(ffmpeg, signal)
@@ -146,6 +149,7 @@ export function filmRoutes(
       const resolve = resolveAsset(session)
       return explained(CHECK_MEDIA, async () => {
         const media = await preflightCut(output.cut, resolve, { captions: output.captions })
+        if (await full()) media.errors.push({ code: 'room', message: DISK_FULL })
         if (media.errors.length) return media
         return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, runtime: await runtime() })
       })
@@ -244,6 +248,7 @@ export function filmRoutes(
     },
     async exportFilm(output, ctx) {
       requireScope(ctx.principal, 'edit')
+      if (await full()) throw new KernelError('refused', DISK_FULL)
       const s = current()
       savedCut(s, output)
       const { episodeId, cut, format, captions } = output
@@ -296,7 +301,7 @@ export function filmRoutes(
       if (!gateway) return start(s, about, CHECK_MEDIA, make).job
       const filmMs = (pictureLength(cut) / cut.fps) * 1000
       const turn = () => gateway.ask('filmTurn', {})
-      return start(s, about, CHECK_MEDIA, (at) => watched(at, filmMs, make), turn).job
+      return start(s, about, CHECK_MEDIA, (at) => watched(at, filmMs, full, make), turn).job
     },
   }
 }

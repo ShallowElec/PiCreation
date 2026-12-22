@@ -1,4 +1,5 @@
 /** A project's film on a server, whose kernel works it with the FFmpeg of the server's worker. No FFmpeg runs here. */
+import type * as FsPromises from 'node:fs/promises'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { getPriority, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -16,6 +17,13 @@ import { filmUnderWay, type FilmJob } from '../shared/filmExport'
 import { emptyCut, type Cut } from '../shared/timeline'
 import { WorkerClients } from '../workerClients'
 import { fakeFfmpeg } from './fakeFfmpeg'
+
+/** The free bytes of the server's disk, whose floor is one. */
+let free = 1
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof FsPromises>()
+  return { ...fs, statfs: (async (path: string) => ({ ...(await fs.statfs(path)), bavail: free, bsize: 1 })) as typeof fs.statfs }
+})
 
 const ENCODERS = ['libvpx-vp9', 'libopus']
 /** The folder the worker's FFmpeg is in. */
@@ -92,6 +100,7 @@ beforeAll(async () => {
     projectsDir: join(dir, 'projects'),
     version: '1.0',
     principalHeader: true,
+    diskFloor: 1,
     clientOf: { url: `http://127.0.0.1:${server.port}`, token },
     gateway,
     busyChanged: ({ films }) => told.push(films ? 'a film job' : 'none'),
@@ -136,6 +145,7 @@ beforeEach(async () => {
   await worker.dispatch('filmTools', [], {})
   turn = Promise.resolve()
   told = []
+  free = 1
   commands = []
   const { runtime } = fakeFfmpeg(cut, ENCODERS)
   vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(async (_owner, _handle, { name, command, args, cwd }, onLine) => {
@@ -156,6 +166,14 @@ afterAll(async () => {
 it('exports with the FFmpeg of the server’s worker', async () => {
   expect(await exported()).toMatchObject({ state: 'done' })
   expect([...new Set(commands.map((command) => dirname(command)))]).toEqual([BIN])
+})
+
+it('names a disk below its floor among the check’s problems, and exports nothing', async () => {
+  free = 0
+  const args = [await output()]
+  const errors = [{ code: 'room', message: '服务器磁盘空间不足' }]
+  expect(await kernel.dispatch('checkFilm', args, { principal: ALICE })).toMatchObject({ errors })
+  await expect(kernel.dispatch('exportFilm', args, { principal: ALICE })).rejects.toThrow('服务器磁盘空间不足')
 })
 
 describe('an export on a server, where another project may be exporting', () => {
@@ -203,6 +221,15 @@ describe('an export on a server, where another project may be exporting', () => 
         }
       })
       expect(await exported()).toMatchObject(end)
+    })
+
+    it('is stopped once the disk falls below its floor', async () => {
+      takesTime(async () => {
+        free = 0
+        await vi.advanceTimersByTimeAsync(5_000)
+        await new Promise(() => undefined)
+      })
+      expect(await exported()).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足' })
     })
 
     it('is heard of no more once it was given up on', async () => {

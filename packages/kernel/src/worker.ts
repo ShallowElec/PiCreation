@@ -18,6 +18,7 @@ import { requireScope } from './auth'
 import type { Backends } from './backend'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
+import { belowFloor, DISK_FULL } from './diskFloor'
 import { requestSchema, within, type Downloads } from './downloads'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
@@ -113,7 +114,6 @@ const SERVED: ReadonlySet<string> = new Set([
 /** Whether a worker answers call `name` of the kernel's calls (`CALLS`). */
 export const servedByWorker = (name: string): boolean => SERVED.has(name)
 
-const DISK_FULL = '服务器磁盘空间不足'
 /** How long `filmTools` waits for a download in one request: `fetch`, which its client asks by, gives up after 5 minutes. */
 const FETCHED_MS = 60_000
 
@@ -636,9 +636,7 @@ export function workerRoutes({
   })
   /** Refused below the floor: the disk is where everyone's projects and pictures are saved too. */
   const roomLeft = async () => {
-    if (!floor) return
-    const { bavail, bsize } = await statfs(dataDir)
-    if (bavail * bsize < floor) throw new KernelError('refused', DISK_FULL)
+    if (await belowFloor(dataDir, floor)) throw new KernelError('refused', DISK_FULL)
   }
   const held = (sha256: string | undefined) => sha256 !== undefined && library.list().some((m) => m.sha256 === sha256)
   /** Why a kernel client may not run model `model` of backend `backend`, one someone brought that the admin has not let run. */

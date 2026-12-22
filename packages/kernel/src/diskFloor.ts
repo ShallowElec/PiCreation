@@ -1,0 +1,15 @@
+/**
+ * The free space a server keeps on its disk, where everyone's projects are saved: below it the gateway, the worker and
+ * the projects' kernels take on nothing large.
+ */
+import { statfs } from 'node:fs/promises'
+
+/** What whoever asks for something large hears then. */
+export const DISK_FULL = '服务器磁盘空间不足'
+
+/** Whether the disk `dir` is on has fewer than `floor` bytes free; never without a floor (0). */
+export async function belowFloor(dir: string, floor: number): Promise<boolean> {
+  if (!floor) return false
+  const { bavail, bsize } = await statfs(dir)
+  return bavail * bsize < floor
+}

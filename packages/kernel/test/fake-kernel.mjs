@@ -120,6 +120,7 @@ function fakeKernel() {
       'person-store': { type: 'string' },
       'vault-key': { type: 'string' },
       'server-name': { type: 'string' },
+      'disk-floor': { type: 'string' },
       host: { type: 'string' },
       port: { type: 'string' },
       'next-free-port': { type: 'boolean' },
