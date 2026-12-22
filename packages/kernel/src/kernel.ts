@@ -8,7 +8,7 @@
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { DownloadRequest, LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
@@ -228,10 +228,10 @@ interface CommonOptions {
    */
   project?: string
   /**
-   * Hears how many runs, queued or running, and agent turns are under way whenever either number changes, so a server
-   * keeps the kernel up while they are.
+   * Hears how many runs, agent turns and film jobs are under way whenever one of the numbers changes, so a server keeps
+   * the kernel up while they are.
    */
-  busyChanged?(busy: { runs: number; turns: number }): void
+  busyChanged?(busy: Busy): void
   /** With `project`, hears the ids of its share links once it is open and whenever they change, as a server routes them. */
   sharesChanged?(ids: string[]): void
   /** The name of the server whose gateway started the kernel, which its pages show (`Session.server`). */
@@ -271,6 +271,9 @@ interface CommonOptions {
    */
   mcpLaunch?: () => McpLaunch
 }
+
+/** What goes on in a kernel with no one acting: its runs, queued or running, its agent turns and its film jobs. */
+export type Busy = Record<'runs' | 'turns' | 'films', number>
 
 export type KernelOptions = CommonOptions &
   (
@@ -451,6 +454,7 @@ function peopleOf(people: string | undefined): (account: string) => Vault | null
  */
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { dataDir, version, base = '/' } = options
+  const temp = join(dataDir, 'temp')
   const clientOf = options.worker ? undefined : options.clientOf
   // A worker opens no project, so it never makes this folder.
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
@@ -1234,6 +1238,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
       if (session === closing) session = null
       opened = await start()
+      if (closing) opened.films.follow(closing.films.job)
     } catch (error) {
       await unlock?.()
       throw error
@@ -1293,6 +1298,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     version,
     base,
     dataDir,
+    temp,
     emit,
     prefs,
     persons,
@@ -1526,6 +1532,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       async () => ({
         runs: (session?.runs.states() ?? []).map(({ state }) => ({ state })),
         turns: (await agent.state(OWNER)).running.length,
+        film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
         downloads: downloads().downloads.map(({ state }) => ({ state })),
       }),
       options.mcpLaunch,
@@ -1670,20 +1677,29 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { busyChanged } = options
   if (busyChanged) {
     // Heard before the project opens, as the runs it picks up again count too.
-    const busy = { runs: 0, turns: 0 }
-    const tell = (runs: number, turns: number) => {
-      if (runs === busy.runs && turns === busy.turns) return
-      Object.assign(busy, { runs, turns })
-      busyChanged({ runs, turns })
+    let busy: Busy = { runs: 0, turns: 0, films: 0 }
+    const tell = (change: Partial<Busy>) => {
+      const now = { ...busy, ...change }
+      if (now.runs === busy.runs && now.turns === busy.turns && now.films === busy.films) return
+      busy = now
+      busyChanged(now)
     }
     // Only the runs that go on with no one acting: one held from before a restart waits for its person to let it go,
     // and would keep an idle kernel running, and its place among the server's, for ever.
     const going = (r: { state: string; paused?: true }) => r.state === 'running' || (r.state === 'queued' && !r.paused)
-    kernel.on('runs', (runs) => tell(runs.filter(going).length, busy.turns))
-    kernel.on('agent', (agent) => tell(busy.runs, agent.running.length))
+    kernel.on('runs', (runs) => tell({ runs: runs.filter(going).length }))
+    kernel.on('agent', (agent) => tell({ turns: agent.running.length }))
+    kernel.on('filmJob', (job) => tell({ films: job.state === 'running' ? 1 : 0 }))
   }
 
   await mkdir(dataDir, { recursive: true })
+  await mkdir(temp, { recursive: true, mode: 0o700 })
+  // What a kernel that was killed left there, and nothing else: the person may have had a folder of that name. An FFmpeg it
+  // left running may still hold a file, on Windows from being deleted, which is no reason not to start.
+  for (const name of (await readdir(temp)).filter((name) => name.startsWith('picreation-')))
+    await rm(join(temp, name), { recursive: true, force: true }).catch((error: unknown) =>
+      logs.add('kernel', 'warn', `could not remove ${join(temp, name)}: ${String(error)}`),
+    )
   await principals.load()
   await prefs.load()
   await shares.load()

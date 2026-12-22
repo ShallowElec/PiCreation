@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest'
 import {
   busyDialog,
   colabDialog,
+  exportDialog,
   mayMove,
   mayQuit,
   quitDialog,
@@ -33,9 +34,10 @@ const SERVER: MachineInfo = {
 
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
- * (`load`); what was asked, shut down and said. With `gpu`, the answer about them, one task of Google Colab holds a GPU
- * and another left one held; `release` gives one back, which the person waits for unless `confirmed` is given, and
- * `unread` is why none can be told of. `may` asks: `mayMove` before the window goes to a server instead.
+ * (`load`), or first about the cut `exporting`; what was asked, shut down and said. With `gpu`, the answer about them, one
+ * task of Google Colab holds a GPU and another left one held; `release` gives one back, which the person waits for unless
+ * `confirmed` is given, and `unread` is why none can be told of. `may` asks: `mayMove` before the window goes to a server
+ * instead.
  */
 async function quit(
   machines: MachineInfo[] | Error,
@@ -44,6 +46,7 @@ async function quit(
   {
     load = { online: [], running: 0, queued: 0 },
     confirmed,
+    exporting = null,
     gpu,
     release = async () => {},
     unread,
@@ -51,6 +54,7 @@ async function quit(
   }: {
     load?: ServerLoad | Error
     confirmed?: boolean
+    exporting?: string | null | Error
     gpu?: QuitAnswer
     release?: () => Promise<void>
     unread?: string
@@ -63,6 +67,10 @@ async function quit(
   const freed: string[] = []
   const failed: string[] = []
   const quits = await may({
+    exporting: async () => {
+      if (exporting instanceof Error) throw exporting
+      return exporting
+    },
     machines: async () => {
       if (machines instanceof Error) throw machines
       return machines
@@ -106,6 +114,16 @@ it.each<[string, MachineInfo[] | Error]>([
   ['a kernel that could not list the machines', new Error('fetch failed')],
 ])('quits without asking with %s', async (_, machines) => {
   expect(await quit(machines)).toMatchObject({ quits: true, asked: [] })
+})
+
+const EXPORTING = '正在导出「终剪」，退出后会中断'
+it.each<[string, string | Error, boolean, { quits: boolean; confirms: string[]; asked: number }]>([
+  ['stays for an export, asking of nothing else', '终剪', false, { quits: false, confirms: [EXPORTING], asked: 0 }],
+  ['quits during an export when the person says so', '终剪', true, { quits: true, confirms: [EXPORTING], asked: 2 }],
+  ['quits when the kernel cannot say whether it exports', new Error('fetch failed'), false, { quits: true, confirms: [], asked: 2 }],
+])('%s', async (_, exporting, confirmed, done) => {
+  const { quits, confirms, asked } = await quit([BILLING], 'quit', undefined, { exporting, confirmed, gpu: 'quit' })
+  expect({ quits, confirms, asked: asked.length }).toEqual(done)
 })
 
 it('asks once about every machine that would go on billing, naming them', async () => {
@@ -218,6 +236,15 @@ it.each([
   ['GPUs being given back', releasingDialog('退出'), '仍然退出'],
 ])('asks about %s with 取消 first, which Escape and Enter pick', (_, dialog, other) => {
   expect(dialog).toMatchObject({ buttons: ['取消', other], defaultId: 0, cancelId: 0 })
+})
+
+it('asks about an export with 继续导出 first, which Escape and Enter pick', () => {
+  expect(exportDialog('终剪')).toMatchObject({
+    message: EXPORTING,
+    buttons: ['继续导出', '退出'],
+    defaultId: 0,
+    cancelId: 0,
+  })
 })
 
 it('asks in a dialog titled 仍有机器在计费, with the question under the title and its three answers', () => {

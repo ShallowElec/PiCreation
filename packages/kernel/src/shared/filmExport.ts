@@ -1,6 +1,9 @@
 /** Shared export contract. Routes expose these findings without importing the FFmpeg implementation. */
+import type { Account } from './calls/worker'
+
 export type ExportFormat = 'mp4' | 'webm'
 export type CaptionExport = 'none' | 'srt' | 'embedded' | 'burn'
+export type FilmCodec = 'H.264' | 'AV1' | 'VP9'
 
 export interface FilmIssue {
   code:
@@ -21,6 +24,27 @@ export interface FilmIssue {
 
 export interface FilmPreflight {
   durationFrames: number
+  /** What the picture will be encoded as on this computer. */
+  codec?: FilmCodec
   errors: FilmIssue[]
   warnings: FilmIssue[]
+}
+
+/** What a project does with FFmpeg for its film, one at a time; how it ended is kept until the next one starts. */
+export interface FilmJob {
+  /** An export's is its record's too, once it is done. */
+  id: string
+  kind: 'export' | 'transcribe' | 'detach'
+  /** The name the cut had as the job started. */
+  cut: string
+  /** Who started it, and alone may stop it. */
+  by: Account
+  /** `interrupted` once its project closed; the project opened then goes on telling of it. */
+  state: 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
+  /** In whole percent. */
+  progress: number
+  /** Why it failed. */
+  error?: string
+  /** Of which cut an export is, and as what. */
+  output?: { episodeId: string; cutId: string; format: ExportFormat; captions: CaptionExport }
 }

@@ -26,6 +26,7 @@ import {
 } from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
+import type { Work } from '@picreation/kernel/shared/admin'
 import type { Calls, Install } from '@picreation/kernel/shared/api'
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
@@ -108,11 +109,12 @@ const sites = siteBrowser({
   reproduceExample: (...args) => rpc('reproduceExample', ...args),
 })
 
-/** Calls the admin channel; the launch token does not open it, but the secret the kernel wrote at this start does. */
+/** What opens the admin channel, which the launch token does not: the secret the kernel wrote at this start. */
+const adminSecret = async () => `Admin ${await readFile(join(app.getPath('userData'), 'admin.secret'), 'utf8')}`
+
+/** Calls the admin channel. */
 function admin<N extends keyof AdminCalls>(name: N, ...args: Parameters<AdminCalls[N]>): ReturnType<AdminCalls[N]> {
-  return readFile(join(app.getPath('userData'), 'admin.secret'), 'utf8').then((secret) =>
-    callKernel(`admin/${name}`, `Admin ${secret}`, args),
-  ) as ReturnType<AdminCalls[N]>
+  return adminSecret().then((secret) => callKernel(`admin/${name}`, secret, args)) as ReturnType<AdminCalls[N]>
 }
 
 const rollbackKernel: RollbackKernel = {
@@ -707,10 +709,17 @@ const askMove = () =>
     log: (message) => console.error(`[window] ${message}`),
   })
 
-/** Asks, before the kernel stops, about each remote machine and Colab GPU that would go on billing once the app is gone. */
+/**
+ * Asks, before the kernel stops, about a film being exported, then about each remote machine and Colab GPU that would go
+ * on billing without it.
+ */
 const askQuit = () =>
   mayQuit({
     ...colabAsks,
+    exporting: async () => {
+      const { film } = await callKernel<Work>('admin/work', await adminSecret(), [], AbortSignal.timeout(ANSWER_MS))
+      return film?.kind === 'export' ? film.cut : null
+    },
     machines: listMachines,
     serverLoad: async (m) => {
       const entry = m.transport.kind === 'ssh' ? servers.list.onMachine(m.id, m.transport.server?.address) : undefined
