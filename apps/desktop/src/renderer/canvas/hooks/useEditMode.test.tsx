@@ -472,6 +472,8 @@ it('the camera stays for a new picture begun while the kernel keeps the one just
   const { view, modes, write } = atDraft()
   const { camera } = view
   await act(() => modes().backFromDraft(() => [null, { ...DRAFT_AT, h: 200 }].forEach(write)))
+  // Sent back, it would come to the new one and stand here again by the time it rests.
+  expect(rounded(view.heading)).toEqual(rounded(camera))
   frames(21)
   expect(rounded(view.camera)).toEqual(rounded(camera))
 })

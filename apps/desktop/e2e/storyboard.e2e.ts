@@ -75,7 +75,9 @@ test("a video made with 图生视频 from a shot's picture is among that shot's 
     await window.keyboard.press('Enter')
     await expect(window.locator('.node video[aria-label="镜头 1"]')).toBeVisible()
 
+    // 分镜 opens at the shot of the video just made, the card selected.
     await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()
+    await expect(window.getByRole('complementary', { name: '镜头详情' })).toBeVisible()
     await window.getByRole('button', { name: '选片', exact: true }).click()
     const panel = window.getByRole('complementary', { name: '镜头版本' })
     const versions = panel.getByRole('region', { name: '镜头 1', exact: true }).getByRole('article')

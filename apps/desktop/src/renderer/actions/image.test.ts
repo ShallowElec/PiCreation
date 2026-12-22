@@ -6,7 +6,10 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
 import { Store } from '../store'
+import { toast } from '../toast'
 import { createPicture, createSweep, createVariant, pictureEdit, runWithModels, type Draft } from './image'
+
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -165,6 +168,13 @@ function addedTo(): Store {
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
+
+it('a picture made without a line drawn to its draft, as its model takes no such input, says why', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['n'] }, rev: 1 })
+  vi.mocked(toast).mockClear()
+  await drafting({ inputs: [{ from: 'p', role: 'reference' }] })(addedTo())
+  expect(vi.mocked(toast).mock.calls).toEqual([['当前模型不支持参考图']])
+})
 
 it('does not start the first comparison when another model cannot take its shared prompt', async () => {
   const store = addedTo()
