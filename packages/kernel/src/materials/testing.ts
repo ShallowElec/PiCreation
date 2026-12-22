@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { sha256Of } from '../download'
+import { isWhole } from '../materials-indexer/whole'
 import { MATERIAL_FORMATS, type MaterialDetail } from '../shared/materials'
 import { Materials, type FileFacts, type MaterialsIndexer } from './materials'
 
@@ -57,6 +58,7 @@ export async function openLibrary(folder: string, options: Partial<ConstructorPa
       hashed.push(basename(path))
       return sha256Of(path)
     },
+    whole: isWhole,
     projects: () => Promise.resolve([]),
     made: (path) => Promise.resolve(made.get(nameOf(path)) ?? null),
     changed: () => {},

@@ -7,7 +7,10 @@ import type { z } from 'zod'
 import { defaultRecipe } from '../shared/image'
 import { collectionSchema, materialEntrySchema, materialQuerySchema, type AddedMaterial } from '../shared/materials'
 import { KernelError } from '../shared/rpc'
+import { sha256Of } from '../download'
+import { isWhole } from '../materials-indexer/whole'
 import { oklabOf } from './colour'
+import { MaterialsIndex, VERSIONS } from './indexFile'
 import type { FileFacts, Materials } from './materials'
 import { bytesOf, facts, made, openLibrary, reads } from './testing'
 
@@ -344,6 +347,21 @@ describe('deleting', () => {
     expect([found(), found({ in: 'bin' }), (await blobs()).length]).toEqual([['留'], ['二'], 2])
   })
 
+  it('leaves what is taken back while the 回收站 is emptied, and says of the rest that it is too late', async () => {
+    // It is emptied 500 at a time.
+    const entries = await Promise.all(Array.from({ length: 501 }, (_, n) => entry(`${n}.png`)))
+    const ids = (await materials.add(entries)).map((one) => ('id' in one ? one.id : one.reason))
+    const [first, last] = [ids[0]!, ids[500]!]
+    materials.delete(ids)
+    const emptied = materials.empty()
+    await vi.waitFor(async () => expect((await blobs()).length).toBeLessThan(501), { interval: 1 })
+    expect(() => materials.restore([first])).toThrow('已彻底删除，无法恢复')
+    expect(() => materials.restore([first, last])).toThrow('1 个素材已彻底删除，无法恢复')
+    await emptied
+    expect([found(), (await blobs()).length, found({ in: 'bin' })]).toEqual([['500'], 1, []])
+    expect(() => materials.restore([first])).toThrow('已彻底删除，无法恢复')
+  })
+
   it('deletes for good what has been in the 回收站 for 30 days', async () => {
     materials.delete([await keep('旧.png')])
     vi.setSystemTime(Date.now() + 29 * 24 * 3_600_000)
@@ -490,9 +508,27 @@ describe('what a material was made with', () => {
 })
 
 describe('the index', () => {
-  const index = () => join(dir, 'library', 'index.sqlite')
+  const index = (folder = 'library') => join(dir, folder, 'index.sqlite')
   /** When the copy of it was made. */
   const copied = () => vi.waitFor(async () => (await stat(join(dir, 'library', 'index.backup.sqlite'))).mtimeMs)
+  /** A copy of the folder of the library as it is while open, which is how a power cut leaves it. */
+  const cutOff = async () => {
+    await cp(join(dir, 'library'), join(dir, 'cut'), { recursive: true, preserveTimestamps: true })
+    await materials.close()
+    return join(dir, 'cut')
+  }
+  /** Writes over a page of `table` in the index of the library in `folder`, which nobody has open. */
+  const damage = async (table: string, folder?: string) => {
+    const db = new DatabaseSync(index(folder))
+    const { page, size } = db.prepare('SELECT max(pageno) AS page, pgsize AS size FROM dbstat WHERE name = ?').get(table) as {
+      page: number
+      size: number
+    }
+    db.close()
+    const handle = await open(index(folder), 'r+')
+    await handle.write(Buffer.alloc(size, 0xff), 0, size, (page - 1) * size)
+    await handle.close()
+  }
   /** The library opened again after its index was written over. */
   const broken = async () => {
     await materials.close()
@@ -545,22 +581,106 @@ describe('the index', () => {
     expect(materials.state()).toMatchObject({ counts: { all: 0, bin: 0 }, restored: { found: 0 } })
   })
 
-  it('is looked through after an end that did not close it, and replaced when it is damaged', async () => {
-    for (let n = 0; n < 40; n++) await keep(`${n}.png`, { note: '一段说明'.repeat(50) })
-    await copied()
-    // As a power cut leaves it: the folder of a library that is open, then some of its pages written over.
-    const cut = join(dir, 'cut')
-    await cp(join(dir, 'library'), cut, { recursive: true })
-    const left = new DatabaseSync(join(cut, 'index.sqlite'))
-    left.exec('PRAGMA wal_checkpoint(TRUNCATE)')
-    left.close()
-    const handle = await open(join(cut, 'index.sqlite'), 'r+')
-    const { size } = await handle.stat()
-    await handle.write(Buffer.alloc(16_384, 0xff), 0, 16_384, Math.floor(size / 2 / 4096) * 4096)
-    await handle.close()
-    await materials.close()
+  it('answers at once after an end that did not close it, and gives way to its copy if it turns out to be damaged', async () => {
+    const id = await keep('海.png', { note: '反光' })
+    const from = await copied()
+    const cut = await cutOff()
+    await damage('item_text_content', 'cut')
     materials = await opened(cut)
-    expect(materials.state()).toMatchObject({ counts: { all: 40 }, restored: { found: expect.any(Number) } })
+    expect([materials.state().restored, found()]).toEqual([undefined, ['海']])
+    await vi.waitFor(() => expect(materials.state().restored).toEqual({ from, found: 0 }))
+    expect(materials.details([id])).toMatchObject([{ note: '反光' }])
+  })
+
+  it('never takes the place of its good copy when it is damaged, not at this start nor at the next', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    const id = await keep('海.png', { note: '反光' })
+    await vi.advanceTimersByTimeAsync(1)
+    const from = await copied()
+    await materials.close()
+    await damage('item_text_content')
+    materials = await opened()
+    save({ name: '之后整理的' })
+    await vi.advanceTimersByTimeAsync(3_700_000)
+    await vi.waitFor(() => expect(materials.state().restored).toEqual({ from, found: 0 }))
+    expect(await copied()).toBe(from)
+    for (let start = 0; start < 2; start++) {
+      await materials.close()
+      materials = await opened()
+      expect(materials.details([id])).toMatchObject([{ note: '反光' }])
+    }
+  })
+
+  it('gives way to its copy as soon as something cannot be done because it is damaged', async () => {
+    const id = await keep('海.png', { note: '反光' })
+    await copied()
+    await materials.close()
+    await damage('item_text_content')
+    materials = await opened()
+    expect(() => materials.change([id], { note: '改了' })).toThrow('malformed')
+    await vi.waitFor(() => expect(materials.state().restored).toMatchObject({ found: 0 }))
+    materials.change([id], { note: '又改了' })
+    expect(found({ text: '又改了' })).toEqual(['海'])
+  })
+
+  it('is copied in an hour when it could not be this time, though nothing was sorted since', async () => {
+    await materials.close()
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    let isFull = true
+    const whole = async (path: string, to?: string) => {
+      if (to && isFull) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+      return isWhole(path, to)
+    }
+    materials = await openLibrary(join(dir, 'library'), { whole })
+    save({ name: '整理过' })
+    await vi.advanceTimersByTimeAsync(1)
+    isFull = false
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    await copied()
+    materials = await broken()
+    expect(collections()).toMatchObject([{ name: '整理过' }])
+  })
+
+  it('after an end that did not close it, takes in a file it lacks and ends a deletion, but keeps what was said of a lost file', async () => {
+    const [lost, thrown] = [await keep('丢.png', { note: '说明' }), await keep('删.png')]
+    materials.delete([thrown])
+    const cut = await cutOff()
+    for (const name of await readdir(join(cut, 'blobs'))) await rm(join(cut, 'blobs', name))
+    const late = await file('晚.png')
+    await cp(late, join(cut, 'blobs', `${await sha256Of(late)}.png`))
+    materials = await opened(cut)
+    await vi.waitFor(() => expect(materials.state().restored).toEqual({ found: 1 }))
+    expect([found().toSorted(), found({ in: 'bin' })]).toEqual([['丢', '找回的素材'].toSorted(), []])
+    expect(materials.details([lost])).toMatchObject([{ note: '说明' }])
+  })
+
+  describe('of an earlier version', () => {
+    /** Makes `item` anew, as SQLite can add no constraint to a table that is there. */
+    const REMADE = `CREATE TABLE remade AS SELECT * FROM item; DROP TABLE item;
+      CREATE TABLE item (key INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, file INTEGER, name TEXT NOT NULL CHECK (name <> 'no'));
+      INSERT INTO item SELECT key, id, file, name FROM remade; DROP TABLE remade;`
+    const count = (table: string) => `(SELECT count(*) FROM ${table}) AS ${table}`
+    /** The index of a library with something in it, taken through one more step. */
+    const upgraded = async (step: string) => {
+      await keep('海.png', { how: 'web' }, save({ name: '夜色' }))
+      await materials.close()
+      return MaterialsIndex.open(join(dir, 'library'), { whole: isWhole, damaged: () => {}, versions: [...VERSIONS, step] })
+    }
+
+    it('keeps what points into a table that is made anew, and is there as it was', async () => {
+      const { index: now, was } = await upgraded(REMADE)
+      expect(now.get(`SELECT ${['item', 'member', 'source'].map(count).join()}`)).toEqual({ item: 1, member: 1, source: 1 })
+      now.close()
+      const before = new DatabaseSync(join(dir, 'library', 'index.before.sqlite'), { readOnly: true })
+      expect([was, before.prepare('PRAGMA user_version').get()]).toEqual(['kept', { user_version: VERSIONS.length }])
+      before.close()
+    })
+
+    it('stays as it is when the step would leave something that points to nothing', async () => {
+      await expect(upgraded(`${REMADE} DELETE FROM item;`)).rejects.toThrow('point to nothing')
+      materials = await opened()
+      expect([found(), collections()]).toEqual([['海'], [{ name: '夜色', parent: null, count: 1 }]])
+    })
   })
 
   it('of a newer app is left as it is, and every call says so', async () => {

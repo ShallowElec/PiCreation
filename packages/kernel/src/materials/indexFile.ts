@@ -1,23 +1,27 @@
 /**
  * The index of a 素材库: one SQLite file beside the files it lists, which the process that opens it alone writes. What a
- * person sorted is in it and nowhere else, so a copy is kept beside it, and takes its place when it cannot be read.
+ * person sorted is in it and nowhere else, so a copy is kept beside it, and takes its place when it is damaged.
  */
-import { copyFile, rename, rm, stat } from 'node:fs/promises'
+import { existsSync, renameSync, rmSync } from 'node:fs'
+import { copyFile, rename, rm, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { backup, DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementSync } from 'node:sqlite'
+import { isBroken } from '../materials-indexer/whole'
 import { KernelError } from '../shared/rpc'
 
 const INDEX = 'index.sqlite'
 const COPY = 'index.backup.sqlite'
-/** An index that could not be read, kept until the next one for whoever may still get something out of it. */
+/** A damaged index, kept until the next one for whoever may still get something out of it. */
 const BROKEN = 'index.broken.sqlite'
+/** The index as it was before the app last upgraded it. */
+const BEFORE = 'index.before.sqlite'
 /** SQLite keeps the last writes and a lock beside the file. */
 const PARTS = ['', '-wal', '-shm']
 /** How many statements are kept ready: searches differ in their words and filters, so there is no end to theirs. */
 const PREPARED = 200
 
 /** What makes the tables, a step per version: an index of version n still needs the steps from n on. */
-const VERSIONS = [
+export const VERSIONS: readonly string[] = [
   `
   -- What the bytes of a file say, whoever points to it. A row nothing points to goes, with the small pictures made of it.
   CREATE TABLE file (
@@ -217,9 +221,6 @@ const statOf = (path: string) =>
     throw error
   })
 
-/** SQLITE_CORRUPT and SQLITE_NOTADB: the file is no index, however often it is read. */
-const isBroken = (error: unknown) => [11, 26].includes(((error as { errcode?: number }).errcode ?? 0) & 0xff)
-
 /** A look as the index holds it. */
 export interface Look {
   high: number
@@ -237,18 +238,49 @@ function hamming(high: number, low: number, otherHigh: number, otherLow: number)
   return distance
 }
 
-/** What `MaterialsIndex.open` opened: the index left there, a new one, or one in the place of an index it could not read. */
+/** Takes `db` from `version` to the last of `versions`: through every step, or none. */
+function upgrade(db: DatabaseSync, version: number, versions: readonly string[]): void {
+  if (version === versions.length) return
+  // A step that makes a table anew drops the old one, which would take along all that points into it. That can be turned
+  // off only outside a transaction.
+  db.exec('PRAGMA foreign_keys = OFF; BEGIN')
+  try {
+    for (const step of versions.slice(version)) db.exec(step)
+    const torn = db.prepare('PRAGMA foreign_key_check').get()
+    if (torn) throw new Error(`the upgrade would leave rows of ${String(torn['table'])} that point to nothing`)
+    db.exec(`PRAGMA user_version = ${versions.length}; COMMIT`)
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK')
+    throw error
+  }
+  db.exec('PRAGMA foreign_keys = ON')
+}
+
+/** What `MaterialsIndex.open` opened: the index left there, a new one, or one in the place of an index that is damaged. */
 export type Opened = { index: MaterialsIndex; was: 'kept' | 'new' | 'lost' } | { index: MaterialsIndex; was: 'copied'; from: number }
+
+interface IndexOptions {
+  /** Whether the index at `path` is whole, or a copy of it that is made at `to` first; worked out outside this process. */
+  whole(path: string, to?: string): Promise<boolean>
+  /** Hears that a statement failed because the index is damaged. */
+  damaged(): void
+  /** The steps to go through, for a test of one that is not among `VERSIONS`. */
+  versions?: readonly string[]
+}
 
 export class MaterialsIndex {
   readonly #dir: string
   readonly #db: DatabaseSync
+  readonly #o: IndexOptions
   readonly #prepared = new Map<string, StatementSync>()
-  #broken = false
+  /** Whether it may be damaged, as nobody closed it when the kernel last ended, or surely is, as a statement failed for that. */
+  #doubt: 'unsure' | 'failed' | null
 
-  private constructor(dir: string, db: DatabaseSync) {
+  private constructor(dir: string, db: DatabaseSync, options: IndexOptions) {
     this.#dir = dir
     this.#db = db
+    this.#o = options
+    this.#doubt = this.meta('open') === null ? null : 'unsure'
     this.setMeta('open', 1)
   }
 
@@ -256,54 +288,78 @@ export class MaterialsIndex {
    * Opens the index in `dir`, or makes it. One that cannot be read is set aside, and the copy of it, made at `from`, takes
    * its place, else a new, empty one. Refuses, touching nothing, one a newer app has written.
    */
-  static async open(dir: string): Promise<Opened> {
-    const path = join(dir, INDEX)
-    const kept = await MaterialsIndex.#load(dir)
-    if (kept) return { index: kept, was: 'kept' }
-    const lost = await statOf(path)
-    for (const part of PARTS) {
-      await rm(join(dir, BROKEN) + part, { force: true })
-      if (await statOf(path + part)) await rename(path + part, join(dir, BROKEN) + part)
-    }
-    const copy = await statOf(join(dir, COPY))
-    if (copy) {
-      await copyFile(join(dir, COPY), path)
-      const copied = await MaterialsIndex.#load(dir)
-      if (copied) return { index: copied, was: 'copied', from: copy.mtimeMs }
-      await rm(path, { force: true })
-    }
-    return { index: new MaterialsIndex(dir, MaterialsIndex.#upgraded(new DatabaseSync(path))), was: lost || copy ? 'lost' : 'new' }
+  static async open(dir: string, options: IndexOptions): Promise<Opened> {
+    const kept = (await statOf(join(dir, INDEX)))?.size ? await MaterialsIndex.#load(dir, options) : null
+    return kept ? { index: kept, was: 'kept' } : MaterialsIndex.#replace(dir, options)
   }
 
-  /** The index in `dir`; null when there is none, or none that can be read. */
-  static async #load(dir: string): Promise<MaterialsIndex | null> {
-    const path = join(dir, INDEX)
-    if (!(await statOf(path))?.size) return null
-    const db = new DatabaseSync(path)
+  /** The index in `dir`, made or upgraded to what this app writes; null when what is there cannot be read. */
+  static async #load(dir: string, options: IndexOptions): Promise<MaterialsIndex | null> {
+    const { versions = VERSIONS } = options
+    const db = new DatabaseSync(join(dir, INDEX))
     try {
-      MaterialsIndex.#upgraded(db)
-      // Reading all of it takes a while in a large library, so only when the kernel ended without closing it.
-      const open = db.prepare("SELECT value FROM meta WHERE name = 'open'").get()
-      const whole = !open || db.prepare('PRAGMA quick_check(1)').get()?.['quick_check'] === 'ok'
-      if (whole) return new MaterialsIndex(dir, db)
-    } catch (error) {
-      if (!isBroken(error)) {
-        db.close()
-        throw error
+      const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
+      if (version > versions.length) throw new KernelError('unavailable', '素材库由更新版本的 PiCreation 写入：更新 PiCreation 后再打开')
+      if (version > 0 && version < versions.length) {
+        await rm(join(dir, BEFORE), { force: true })
+        await backup(db, join(dir, BEFORE))
       }
+      // A write waits for the disk only when the log is folded in: a power cut may lose the last seconds, never the index.
+      db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL')
+      upgrade(db, version, versions)
+      db.function('hamming', { deterministic: true }, hamming as (...halves: SQLOutputValue[]) => number)
+      return new MaterialsIndex(dir, db, options)
+    } catch (error) {
+      db.close()
+      if (isBroken(error)) return null
+      throw error
     }
-    db.close()
-    return null
   }
 
-  static #upgraded(db: DatabaseSync): DatabaseSync {
-    const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
-    if (version > VERSIONS.length) throw new KernelError('unavailable', '素材库由更新版本的 PiCreation 写入：更新 PiCreation 后再打开')
-    // A write waits for the disk only when the log is folded in: a power cut may lose the last seconds, never the index.
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL')
-    for (const [step, sql] of VERSIONS.entries()) if (step >= version) db.exec(`BEGIN; ${sql}; PRAGMA user_version = ${step + 1}; COMMIT`)
-    db.function('hamming', { deterministic: true }, hamming as (...halves: SQLOutputValue[]) => number)
-    return db
+  /** Sets aside the index in `dir`, if there is one, and opens its copy in its place, else a new one. */
+  static async #replace(dir: string, options: IndexOptions, inUse?: MaterialsIndex): Promise<Opened> {
+    const [path, copy, next] = [join(dir, INDEX), join(dir, COPY), join(dir, `${INDEX}.tmp`)]
+    const made = await statOf(copy)
+    // It was whole when it was made, which has to do when nobody can tell now.
+    const whole = made && (await options.whole(copy).catch(() => null))
+    const isGood = made !== null && whole !== false
+    if (isGood) await copyFile(copy, next)
+    // Without a pause from here on: whoever asks finds the damaged one, or the one in its place.
+    if (inUse) inUse.#db.close()
+    const lost = existsSync(path)
+    for (const part of PARTS) {
+      rmSync(join(dir, BROKEN) + part, { force: true })
+      if (existsSync(path + part)) renameSync(path + part, join(dir, BROKEN) + part)
+    }
+    if (isGood) {
+      renameSync(next, path)
+      const index = await MaterialsIndex.#load(dir, options)
+      if (index) {
+        // It says nobody closed it, as it was copied while it was open.
+        if (whole) index.#doubt = null
+        return { index, was: 'copied', from: made.mtimeMs }
+      }
+      rmSync(path, { force: true })
+    }
+    return { index: (await MaterialsIndex.#load(dir, options))!, was: lost || made ? 'lost' : 'new' }
+  }
+
+  /** Closes this index, which is damaged, and opens what takes its place. */
+  replace(): Promise<Opened> {
+    return MaterialsIndex.#replace(this.#dir, this.#o, this)
+  }
+
+  /** Whether it may be damaged. */
+  get isDoubted(): boolean {
+    return this.#doubt !== null
+  }
+
+  /** Whether it is whole, looked through from end to end while it stays in use. */
+  async verify(): Promise<boolean> {
+    const whole = await this.#o.whole(join(this.#dir, INDEX))
+    // A statement that failed all the same knows better: it is looked through again when it is next opened.
+    if (whole && this.#doubt === 'unsure') this.#doubt = null
+    return whole
   }
 
   #statement(sql: string): StatementSync {
@@ -315,12 +371,14 @@ export class MaterialsIndex {
     return statement
   }
 
-  /** Has an index found broken while in use looked through, and replaced, when it is next opened. */
   #watched<T>(work: () => T): T {
     try {
       return work()
     } catch (error) {
-      this.#broken ||= isBroken(error)
+      if (isBroken(error) && this.#doubt !== 'failed') {
+        this.#doubt = 'failed'
+        this.#o.damaged()
+      }
       throw error
     }
   }
@@ -362,22 +420,37 @@ export class MaterialsIndex {
     else this.run('INSERT INTO meta VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value', name, value)
   }
 
-  /** When the copy was last made; null for none. */
+  /** What was in it when is in the copy; null for none. */
   async copied(): Promise<number | null> {
     return (await statOf(join(this.#dir, COPY)))?.mtimeMs ?? null
   }
 
-  /** Makes the copy anew, while the index stays in use; the one before stands until the new one is whole. */
-  async copy(): Promise<void> {
-    const temp = join(this.#dir, `${COPY}.tmp`)
-    await rm(temp, { force: true })
-    await backup(this.#db, temp)
-    await rename(temp, join(this.#dir, COPY))
+  /**
+   * Makes the copy anew, while the index stays in use, and answers whether it did: the one before stands until the new one
+   * is known to be whole, which it is not when the index may be damaged.
+   */
+  async copy(): Promise<boolean> {
+    if (this.isDoubted) return false
+    const next = join(this.#dir, `${COPY}.tmp`)
+    const began = new Date()
+    try {
+      await rm(next, { force: true })
+      if (!(await this.#o.whole(join(this.#dir, INDEX), next))) {
+        this.#doubt ??= 'unsure'
+        return false
+      }
+      // What was changed while it was made may not be in it.
+      await utimes(next, began, began)
+      await rename(next, join(this.#dir, COPY))
+      return true
+    } finally {
+      await rm(next, { force: true })
+    }
   }
 
   close(): void {
     try {
-      if (!this.#broken) this.setMeta('open', null)
+      if (!this.isDoubted) this.setMeta('open', null)
     } finally {
       this.#db.close()
     }

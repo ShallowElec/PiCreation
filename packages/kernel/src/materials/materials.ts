@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { constants, copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import type { SQLInputValue } from 'node:sqlite'
 import type { MediaKind } from '@picreation/plugin-api'
 import { receiveUpload, uploadPath } from '../bundle'
 import { sha256Of } from '../download'
@@ -28,10 +29,11 @@ import {
 import { KernelError } from '../shared/rpc'
 import { THUMB_WIDTHS, type ThumbWidth } from '../shared/thumbs'
 import { thumbnails } from '../thumbs'
+import { isBroken } from '../materials-indexer/whole'
 import type { Oklab } from './colour'
 import { describe, dropUnused, enterFile, nameAfter, relate, type FileBytes } from './entries'
 import { LinkedFolders } from './folders'
-import { halvesOf, MaterialsIndex } from './indexFile'
+import { halvesOf, MaterialsIndex, type Opened } from './indexFile'
 import { details, problems, READABLE, search, stateOf } from './queries'
 import { ProjectResults, type ListedProject } from './results'
 import { formatAt } from './sniff'
@@ -40,7 +42,7 @@ import { formatAt } from './sniff'
 const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000
 /** How many are deleted for good before the kernel sees to anything else. */
 const DELETED_AT_ONCE = 500
-/** How long after the last copy of the index the next is made, when something was done by hand since. */
+/** How long after the last copy of the index was tried the next is, when something was done by hand since. */
 const COPY_EVERY_MS = 60 * 60 * 1000
 /** How long one who asks to see a file that is not read yet waits for it. */
 const SEEN_WITHIN_MS = 10_000
@@ -93,6 +95,8 @@ interface MaterialsOptions {
   indexers: readonly MaterialsIndexer[]
   /** Works out, outside this process, the SHA-256 of a file in a linked folder (`IndexerProcess.hash`). */
   hash(path: string, bytes: number): Promise<string>
+  /** Whether the index at `path` is whole, or a copy of it that is made at `to` first; outside this process, too. */
+  whole(path: string, to?: string): Promise<boolean>
   /** The projects the person sees (`Projects.list`), of which their own are looked through for what they made. */
   projects(): Promise<ListedProject[]>
   /** What the picture at `path`, of media type `type`, was made with, as its file says; null when it does not. */
@@ -138,9 +142,13 @@ export class Materials {
   readonly #queues: Queue[]
   /** What answers each who waits to see a file, with its hash, the longest waiting first. */
   readonly #asking = new Map<() => void, string>()
-  /** When the index was last copied, and the wait for the next copy. */
+  /** What was in the index when is in its copy, when the next may be made, the wait for that, and the one being made. */
   #copied = 0
+  #copyAfter = 0
   #copyTimer: NodeJS.Timeout | undefined
+  #copying: Promise<void> = Promise.resolve()
+  /** The keys of the materials that are being deleted for good, whose files may be gone already. */
+  #forgetting = new Set<number>()
 
   constructor(options: MaterialsOptions) {
     this.#o = options
@@ -172,34 +180,87 @@ export class Materials {
 
   /** Opens the library, or makes it. One that does not open keeps nothing else from working: its calls say why. */
   async open(): Promise<void> {
-    try {
+    await this.#takeUp(async () => {
       // What was still being brought in when the kernel ended, its page sends again.
       await rm(this.#incoming, { recursive: true, force: true })
       for (const folder of [this.#blobs, this.#incoming]) await mkdir(folder, { recursive: true })
-      const opened = await MaterialsIndex.open(this.#o.dir)
+      await this.folders.open()
+      return MaterialsIndex.open(this.#o.dir, { whole: this.#o.whole, damaged: () => void this.#verify() })
+    })
+    if (this.#opened?.isDoubted) void this.#verify()
+    else await this.#begin()
+  }
+
+  /** Goes on with the index that `open` opens. One in the place of another is told which files there are. */
+  async #takeUp(open: () => Promise<Opened>): Promise<void> {
+    try {
+      const opened = await open()
       this.#opened = opened.index
       this.#copied = (await opened.index.copied()) ?? 0
-      if (opened.was !== 'kept') {
-        const found = await this.#reconcile()
-        if (opened.was !== 'new' || found > 0) this.#restored = { from: opened.was === 'copied' ? opened.from : null, found }
-      }
-      await this.#expire()
-      // What files waited for may be there now.
-      opened.index.run("UPDATE file SET reason = NULL WHERE state = 'waiting'")
-      this.#planCopy()
+      this.#copyAfter = this.#copied + COPY_EVERY_MS
       this.results.open()
-      this.read()
-      await this.folders.open()
+      if (opened.was === 'kept') return
+      const found = await this.#reconcile(true)
+      if (opened.was !== 'new' || found > 0) this.#restored = { from: opened.was === 'copied' ? opened.from : null, found }
     } catch (error) {
+      // One that turned out to be damaged is being replaced by now.
+      if (isBroken(error) && this.#opened) return
       this.#o.warn(`could not open the library in ${this.#o.dir}: ${messageOf(error)}`)
       this.#why = error instanceof KernelError ? error : new KernelError('unavailable', `素材库打不开：${messageOf(error)}`)
       this.#shut()
     }
   }
 
-  /** Waits for what adds or deletes files, then closes the index. */
-  close(): Promise<void> {
-    return this.#serially(async () => this.#shut())
+  /** Catches up with what happened while the index was not open. What cannot be done now keeps nothing else from working. */
+  async #begin(): Promise<void> {
+    if (!this.#opened) return
+    try {
+      // What files waited for may be there now.
+      this.#index.run("UPDATE file SET reason = NULL WHERE state = 'waiting'")
+      // Whoever never opened 素材库 has no project read for it.
+      if (this.#index.get('SELECT 1 FROM project')) void this.results.look()
+      this.#planCopy()
+      this.read()
+      this.folders.lookAnew()
+      await this.#expire()
+    } catch (error) {
+      if (this.#opened) this.#o.warn(`could not catch up with what changed while the library was closed: ${messageOf(error)}`)
+    }
+  }
+
+  /**
+   * Looks through an index that may be damaged, while it answers what it can. A damaged one gives way to its copy; one that
+   * is whole, but was not closed, may lack the files that were brought in last.
+   */
+  async #verify(): Promise<void> {
+    const index = this.#opened
+    if (!index) return
+    try {
+      // When the process for it does not start, nobody can tell: the next time the library is opened tries again.
+      const whole = await index.verify().catch((error: unknown) => {
+        if (this.#opened === index) this.#o.warn(`could not look through the index of the library: ${messageOf(error)}`)
+      })
+      await this.#serially(async () => {
+        if (this.#opened !== index) return
+        if (whole === false) {
+          // Windows moves no file that is open.
+          await this.#copying
+          return this.#takeUp(() => index.replace())
+        }
+        const found = await this.#reconcile(false)
+        if (found > 0) this.#restored = { found }
+      })
+    } catch (error) {
+      if (this.#opened) this.#o.warn(`could not look for files that the library does not list: ${messageOf(error)}`)
+    }
+    await this.#begin()
+    if (this.#opened) this.#changed(false)
+  }
+
+  /** Waits for what adds or deletes files and closes the index, then waits for the copy that is being made of it. */
+  async close(): Promise<void> {
+    await this.#serially(async () => this.#shut())
+    await this.#copying
   }
 
   #shut(): void {
@@ -238,16 +299,21 @@ export class Materials {
   }
 
   #planCopy(): void {
-    if (this.#copyTimer || (this.#index.meta('touched') ?? 0) <= this.#copied) return
-    this.#copyTimer = setTimeout(() => void this.#copy(), Math.max(0, this.#copied + COPY_EVERY_MS - Date.now())).unref()
+    // One that may be damaged is copied once it is known to be whole.
+    if (this.#copyTimer || this.#index.isDoubted || (this.#index.meta('touched') ?? 0) <= this.#copied) return
+    this.#copyTimer = setTimeout(() => (this.#copying = this.#copy()), Math.max(0, this.#copyAfter - Date.now())).unref()
   }
 
   async #copy(): Promise<void> {
-    // What is done while it is made may miss it, so counts as done since. One that fails is tried again in an hour.
-    this.#copied = Date.now()
-    await this.#serially(async () => this.#opened?.copy()).catch((error: unknown) =>
-      this.#o.warn(`could not copy the index of the library: ${messageOf(error)}`),
-    )
+    const began = Date.now()
+    this.#copyAfter = began + COPY_EVERY_MS
+    try {
+      // What is done while it is made may miss it, so counts as done since.
+      if (await this.#index.copy()) this.#copied = began
+      else void this.#verify()
+    } catch (error) {
+      if (this.#opened) this.#o.warn(`could not copy the index of the library: ${messageOf(error)}`)
+    }
     this.#copyTimer = undefined
     if (this.#opened) this.#planCopy()
   }
@@ -575,22 +641,26 @@ export class Materials {
     this.#changed(true)
   }
 
-  /** Takes materials back out of the 回收站. */
+  /** Takes materials back out of the 回收站. Of those that were deleted for good it says so, once the others are back. */
   restore(ids: string[]): void {
-    this.#index.run('UPDATE item SET deleted = NULL WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids))
-    this.#changed(true)
+    const back = this.#index.all(
+      `UPDATE item SET deleted = NULL WHERE id IN (SELECT value FROM json_each(?)) AND key NOT IN (SELECT value FROM json_each(?))
+        RETURNING key`,
+      JSON.stringify(ids),
+      JSON.stringify([...this.#forgetting]),
+    )
+    if (back.length > 0) this.#changed(true)
+    const gone = new Set(ids).size - back.length
+    if (gone > 0) throw new KernelError('not-found', `${back.length > 0 ? `${gone} 个素材` : ''}已彻底删除，无法恢复`)
   }
 
-  /** Deletes for good what is in the 回收站, or those of `ids` that are. */
+  /** Deletes for good what is in the 回收站, or those of `ids` that are. What is put there from now on stays there. */
   async empty(ids?: string[]): Promise<void> {
-    const named = ids === undefined ? '' : 'AND id IN (SELECT value FROM json_each(?))'
+    const { last } = this.#index.get<{ last: number | null }>('SELECT max(deleted) AS last FROM item')!
     await this.#serially(() =>
-      this.#forget(
-        this.#index.all<{ key: number }>(
-          `SELECT key FROM item WHERE deleted IS NOT NULL ${named}`,
-          ...(ids === undefined ? [] : [JSON.stringify(ids)]),
-        ),
-      ),
+      ids === undefined
+        ? this.#forget('item.deleted <= $last', { last })
+        : this.#forget('item.deleted <= $last AND item.id IN (SELECT value FROM json_each($ids))', { last, ids: JSON.stringify(ids) }),
     )
     this.#changed(true)
   }
@@ -603,36 +673,44 @@ export class Materials {
     return this.#serially(async () => {
       const before = Date.now() - DELETED_KEPT_MS
       this.#index.run('DELETE FROM collection WHERE deleted < ?', before)
-      const items = this.#index.all<{ key: number }>('SELECT key FROM item WHERE deleted < $before OR gone < $before', { before })
-      if (items.length === 0) return
-      await this.#forget(items)
-      this.#changed(false)
+      const thrown = await this.#forget('item.deleted < $before', { before })
+      const lost = await this.#forget('item.gone < $before', { before })
+      if (thrown + lost > 0) this.#changed(false)
     })
   }
 
   /**
-   * Deletes `items` for good, with the files the library keeps of them; those of linked folders stay, and stay out. The
-   * files go first: cut off in between, it leaves a material in the 回收站 that can be deleted again, and no file that
-   * nothing lists.
+   * Deletes for good the materials of which the condition `which` is true, with the files the library keeps of them, and
+   * answers how many; the files in linked folders stay, and stay out. The files go first: cut off in between, it leaves a
+   * material in the 回收站 that can be deleted again, and no file that nothing lists.
    */
-  async #forget(items: { key: number }[]): Promise<void> {
+  async #forget(which: string, params: Record<string, SQLInputValue>): Promise<number> {
     const index = this.#index
-    for (let from = 0; from < items.length; from += DELETED_AT_ONCE) {
-      const keys = JSON.stringify(items.slice(from, from + DELETED_AT_ONCE).map((item) => item.key))
-      const files = index.all<{ key: number; hash: string; format: string; kept: number }>(
-        'SELECT file.key, hash, format, kept FROM item JOIN file ON file.key = item.file WHERE item.key IN (SELECT value FROM json_each(?))',
-        keys,
+    for (let all = 0; ;) {
+      // Asked again for each few, as some may have been taken back meanwhile.
+      const some = index.all<{ item: number; file: number; hash: string; format: string; kept: number }>(
+        `SELECT item.key AS item, file.key AS file, hash, format, kept FROM item JOIN file ON file.key = item.file
+          WHERE ${which} LIMIT ${DELETED_AT_ONCE}`,
+        params,
       )
-      for (const { hash, format, kept } of files) if (kept) await rm(this.#blob(hash, format), { force: true })
-      const unused = index.transaction(() => {
-        const all = files.map((file) => file.key)
-        this.folders.forget(all)
-        index.run('DELETE FROM item_text WHERE rowid IN (SELECT value FROM json_each(?))', keys)
-        index.run('DELETE FROM item WHERE key IN (SELECT value FROM json_each(?))', keys)
-        for (const file of all) relate(index, file)
-        return dropUnused(index, all)
-      })
-      await this.#dropSmall(unused)
+      if (some.length === 0) return all
+      all += some.length
+      const items = some.map((row) => row.item)
+      this.#forgetting = new Set(items)
+      try {
+        for (const { hash, format, kept } of some) if (kept) await rm(this.#blob(hash, format), { force: true })
+        const unused = index.transaction(() => {
+          const files = some.map((row) => row.file)
+          this.folders.forget(files)
+          index.run('DELETE FROM item_text WHERE rowid IN (SELECT value FROM json_each(?))', JSON.stringify(items))
+          index.run('DELETE FROM item WHERE key IN (SELECT value FROM json_each(?))', JSON.stringify(items))
+          for (const file of files) relate(index, file)
+          return dropUnused(index, files)
+        })
+        await this.#dropSmall(unused)
+      } finally {
+        this.#forgetting.clear()
+      }
     }
   }
 
@@ -642,20 +720,22 @@ export class Materials {
   }
 
   /**
-   * After another index took the place of a lost one: takes in the files it does not list, answering how many, and drops
-   * the materials whose files were deleted for good after it was copied.
+   * Takes in the files that the index does not list, and answers how many: a copy may be older than they are, and an end
+   * that did not close the index may have come before they were entered. Drops the materials in the 回收站 whose files are
+   * gone, whose deletion was cut off, and in a `copied` index all of them, as they were deleted for good since.
    */
-  async #reconcile(): Promise<number> {
+  async #reconcile(copied: boolean): Promise<number> {
     const index = this.#index
     const formats = new Map<string, string>()
     for (const name of await readdir(this.#blobs)) {
       const [, hash, format] = /^([0-9a-f]{64})\.([a-z0-9]+)$/.exec(name) ?? []
       if (hash && format && Object.hasOwn(MATERIAL_FORMATS, format)) formats.set(hash, format)
     }
-    const listed = index.all<{ key: number; hash: string }>(
-      'SELECT item.key, hash FROM item JOIN file ON file.key = item.file WHERE kept = 1',
+    const listed = index.all<{ key: number; hash: string; deleted: number | null }>(
+      'SELECT item.key, hash, deleted FROM item JOIN file ON file.key = item.file WHERE kept = 1',
     )
-    await this.#forget(listed.filter(({ hash }) => !formats.delete(hash)))
+    const gone = listed.filter(({ hash, deleted }) => !formats.delete(hash) && (copied || deleted !== null))
+    await this.#forget('item.key IN (SELECT value FROM json_each($gone))', { gone: JSON.stringify(gone.map((item) => item.key)) })
     for (const [hash, format] of formats) {
       const { size, mtimeMs } = await stat(this.#blob(hash, format))
       index.transaction(() => this.#enter({ hash, format, bytes: size }, { name: FOUND_AGAIN }, [], Math.round(mtimeMs)))

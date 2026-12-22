@@ -8,6 +8,7 @@ import type { IndexerAnswer, IndexerNews, IndexerRequest, IndexerWork } from '..
 import { saidIn } from './container.ts'
 import { readPicture } from './picture.ts'
 import { rightsOf } from './rights.ts'
+import { isWhole } from './whole.ts'
 
 const sharp = await loadSharp()
 // One core at most, of what others leave.
@@ -37,18 +38,21 @@ async function read({ path, small, width, of, squashed }: IndexerRequest): Promi
 
 async function hash(path: string): Promise<IndexerAnswer> {
   const sha256 = createHash('sha256')
+  await pipeline(createReadStream(path, { highWaterMark: 1024 * 1024 }), sha256)
+  return { hash: sha256.digest('hex') }
+}
+
+async function work(asked: IndexerWork): Promise<IndexerAnswer> {
+  if ('read' in asked) return read(asked.read)
   try {
-    await pipeline(createReadStream(path, { highWaterMark: 1024 * 1024 }), sha256)
-    return { hash: sha256.digest('hex') }
+    return 'hash' in asked ? await hash(asked.hash) : { whole: await isWhole(...asked.whole) }
   } catch (error) {
     const { code = 'UNKNOWN', message } = error as NodeJS.ErrnoException
     return { code, detail: message }
   }
 }
 
-process.on('message', ({ id, ...work }: IndexerWork) => {
-  void ('hash' in work ? hash(work.hash) : read(work.read)).then((answer) => send({ id, answer }))
-})
+process.on('message', (asked: IndexerWork) => void work(asked).then((answer) => send({ id: asked.id, answer })))
 // The kernel is gone. Leaving in order would wait for the picture being decoded.
 process.on('disconnect', () => process.kill(process.pid, 'SIGKILL'))
 send('ready')

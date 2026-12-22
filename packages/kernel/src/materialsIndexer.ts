@@ -1,10 +1,11 @@
 /**
  * Has files of 素材库 read in a process of its own at the lowest priority (`materials-indexer/`), so that a large or a
  * broken one holds up neither the kernel nor what the person is doing: pictures one at a time, and beside them the files
- * of linked folders, to work out their SHA-256. The process runs while there is something to read, and never outlives the
- * kernel.
+ * of linked folders, to work out their SHA-256, and the index, to tell whether it is whole. The process runs while there
+ * is something to read, and never outlives the kernel.
  */
 import { fork, type ChildProcess } from 'node:child_process'
+import { stat } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { FileFacts, MaterialsIndexer } from './materials/materials'
@@ -22,14 +23,18 @@ export interface IndexerRequest {
   /** Whether FFmpeg made it another shape than it has in that file. */
   squashed?: boolean | undefined
 }
-type Work = { read: IndexerRequest } | { hash: string }
-/** What the process is asked, under a number that its answer bears: a picture to read, or the path of a file to hash. */
+type Work = { read: IndexerRequest } | { hash: string } | { whole: [index: string, copyTo: string | undefined] }
+/**
+ * What the process is asked, under a number that its answer bears: a picture to read, the path of a file to hash, or that
+ * of an index to look through (`isWhole`).
+ */
 export type IndexerWork = { id: number } & Work
 /**
- * What a picture says, the hash of a file, or why it could not be read: in words for the person and in those of what read
- * it, or by the code the system gave.
+ * What a picture says, the hash of a file, whether an index is whole, or why it could not be read: in words for the person
+ * and in those of what read it, or by the code the system gave.
  */
-export type IndexerAnswer = { facts: FileFacts } | { hash: string } | { reason: string; detail: string } | { code: string; detail: string }
+export type IndexerAnswer =
+  { facts: FileFacts } | { hash: string } | { whole: boolean } | { reason: string; detail: string } | { code: string; detail: string }
 /** `ready` once the process can work, then its answers. */
 export type IndexerNews = 'ready' | { id: number; answer: IndexerAnswer }
 
@@ -49,9 +54,9 @@ interface Running {
 const ENTRY = fileURLToPath(new URL(`./materials-indexer/index${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
 /** How long one file may take: on a busy computer little time is left for this process. */
 const LIMIT_MINUTES = 5
-/** What is hashed in a minute at least: a megabyte a second, which a drive far away still gives. */
+/** What is gone through in a minute at least: a megabyte a second, which a drive far away still gives. */
 const BYTES_A_MINUTE = 60e6
-/** How often a file is hashed anew because the process ended at a picture it was reading meanwhile. */
+/** How often a file is gone through anew because the process ended at a picture it was reading meanwhile. */
 const TRIES = 3
 /** How long the process stays with nothing to read, as starting it takes longer than reading a picture. */
 const IDLE_MS = 30_000
@@ -96,10 +101,20 @@ export class IndexerProcess implements MaterialsIndexer {
 
   /** The SHA-256 of the file at `path`, of `bytes` bytes. */
   async hash(path: string, bytes: number): Promise<string> {
+    return (await this.#beside<{ hash: string }>({ hash: path }, bytes)).hash
+  }
+
+  /** Whether the index of a library at `path` is whole, or a copy of it that is made at `to` first. */
+  async whole(path: string, to?: string): Promise<boolean> {
+    return (await this.#beside<{ whole: boolean }>({ whole: [path, to] }, (await stat(path)).size)).whole
+  }
+
+  /** What the process answers to `work`, which goes through a file of `bytes` bytes beside the pictures. */
+  async #beside<T extends IndexerAnswer>(work: Work, bytes: number): Promise<T> {
     const minutes = LIMIT_MINUTES + Math.ceil(bytes / BYTES_A_MINUTE)
     for (let tries = 1; ; tries++) {
-      const answer = await this.#answer({ hash: path }, minutes)
-      if (typeof answer === 'object' && 'hash' in answer) return answer.hash
+      const answer = await this.#answer(work, minutes)
+      if (typeof answer === 'object' && !('detail' in answer)) return answer as T
       if (answer !== 'ended' || this.#closed || tries === TRIES) throw this.#error(answer, minutes)
     }
   }

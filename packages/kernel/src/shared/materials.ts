@@ -256,10 +256,10 @@ export interface MaterialsState {
   /** Of those not read yet, how many wait for more than their turn, by what they wait for. */
   held: { reason: string; count: number }[]
   /**
-   * The index could not be read at start: when the copy that took its place was made, null when there was none, and how
-   * many files it did not list were taken in again.
+   * The index was damaged, or the app ended before it was closed: how many files that it did not list were taken in again.
+   * In the place of a damaged one is its copy, which has all that was sorted until `from`, or a new one, if that is null.
    */
-  restored?: { from: number | null; found: number }
+  restored?: { from?: number | null; found: number }
 }
 
 /** A file 素材库 could not read. */

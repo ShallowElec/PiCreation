@@ -87,11 +87,9 @@ export class ProjectResults {
     this.#o = options
   }
 
+  /** Goes on with an index that was just opened: where its projects are now, only looking through them tells. */
   open(): void {
-    const index = this.#o.index()
-    index.run('UPDATE project SET there = 0')
-    // Whoever never opened 素材库 has no project read for it.
-    if (index.get('SELECT 1 FROM project')) void this.look()
+    this.#o.index().run('UPDATE project SET there = 0')
   }
 
   close(): void {

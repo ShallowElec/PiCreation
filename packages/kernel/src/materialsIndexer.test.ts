@@ -1,6 +1,7 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { Readable } from 'node:stream'
 import sharp from 'sharp'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -114,6 +115,31 @@ describe('reading a picture', { timeout: 20_000 }, () => {
     const [{ width }, hash] = await Promise.all([indexer.read(picture), indexer.hash(film, 12)])
     expect([width, hash]).toEqual([640, await sha256Of(film)])
     await expect(indexer.hash(join(dir, 'gone.mp4'), 12)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
+
+describe('looking through an index', { timeout: 20_000 }, () => {
+  let indexer: IndexerProcess
+  beforeAll(() => {
+    indexer = new IndexerProcess(() => {})
+  })
+  afterAll(() => indexer.close())
+
+  it('copies one that is in use as it is at one moment, and tells of a damaged one, copied or not', async () => {
+    const [path, copy] = [join(dir, 'index.sqlite'), join(dir, 'copy.sqlite')]
+    const index = new DatabaseSync(path)
+    index.exec('PRAGMA journal_mode = WAL; CREATE TABLE meta (name, value); CREATE TABLE item (name)')
+    const add = index.prepare('INSERT INTO item VALUES (?)')
+    for (let n = 0; n < 2000; n++) add.run('x'.repeat(1000))
+    const copying = indexer.whole(path, copy)
+    const writing = setInterval(() => add.run('later'), 1)
+    expect(await copying.finally(() => clearInterval(writing))).toBe(true)
+    index.close()
+    expect([await indexer.whole(copy), await readdir(dir)]).toEqual([true, ['copy.sqlite', 'index.sqlite']])
+    const bytes = await readFile(copy)
+    await writeFile(copy, bytes.fill(0xff, 400_000, 420_000))
+    expect([await indexer.whole(copy), await indexer.whole(copy, join(dir, 'again.sqlite'))]).toEqual([false, false])
+    await expect(indexer.whole(join(dir, 'none.sqlite'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 

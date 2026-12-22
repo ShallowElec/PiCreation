@@ -782,6 +782,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     own: dataDir,
     indexers: [indexer, ...ffmpegIndexers(ffmpeg)],
     hash: (path, bytes) => indexer.hash(path, bytes),
+    whole: (path, to) => indexer.whole(path, to),
     projects: () => projects.list(OWNER),
     made: async (file, type) => {
       // The plugins that read it may still be starting.

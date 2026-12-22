@@ -141,13 +141,21 @@ export class LinkedFolders {
 
   async open(): Promise<void> {
     this.#own = await realpath(this.#o.own)
-    this.look()
   }
 
   close(): void {
     this.#closed = true
     clearTimeout(this.#timer)
-    for (const key of [...this.#watchers.keys()]) this.#unwatch(key)
+    this.#unwatchAll()
+  }
+
+  /**
+   * Looks through every folder of an index that was just opened, also of those that are being looked through: it may be
+   * another than when that began.
+   */
+  lookAnew(): void {
+    this.#unwatchAll()
+    for (const { key } of this.#o.index().all<{ key: number }>('SELECT key FROM folder')) this.look(key)
   }
 
   /** Whether the folder `key` is being looked through, or about to be. */
@@ -169,8 +177,8 @@ export class LinkedFolders {
 
   /** Links the folder at `path`, and answers its id; one that is linked stays as it is. */
   async link(path: string): Promise<string> {
-    const index = this.#o.index()
     const at = await this.#folderAt(path)
+    const index = this.#o.index()
     const there = index.get<{ id: string }>('SELECT id FROM folder WHERE path = ?', at)
     if (there) return there.id
     const id = randomUUID()
@@ -181,8 +189,8 @@ export class LinkedFolders {
 
   /** Points the folder `id` at where it is now. What is there as it was is known without being read again. */
   async relocate(id: string, path: string): Promise<void> {
-    const index = this.#o.index()
     const at = await this.#folderAt(path)
+    const index = this.#o.index()
     const key = this.#keyOf(id)
     if (index.get('SELECT 1 FROM folder WHERE path = ? AND key <> ?', at, key)) throw new KernelError('refused', '这个文件夹已经链接了')
     index.run('UPDATE folder SET path = ?, device = NULL, missing = 0, reason = NULL WHERE key = ?', at, key)
@@ -565,6 +573,10 @@ export class LinkedFolders {
     }
   }
 
+  #unwatchAll(): void {
+    for (const key of [...this.#watchers.keys()]) this.#unwatch(key)
+  }
+
   #unwatch(key: number): void {
     for (const watcher of this.#watchers.get(key)?.values() ?? []) watcher.close()
     this.#watchers.delete(key)
@@ -605,10 +617,9 @@ export class LinkedFolders {
       else this.#unsettled(place)
     } catch (error) {
       if (this.#closed) return
-      const index = this.#o.index()
       if (error instanceof KernelError && error.code === 'unavailable') {
         // Nothing is wrong with the files: they wait, and tell for what.
-        index.run("UPDATE place SET reason = ? WHERE state = 'waiting'", error.message)
+        this.#o.index().run("UPDATE place SET reason = ? WHERE state = 'waiting'", error.message)
         this.#o.changed(false)
         throw error
       }
@@ -616,7 +627,8 @@ export class LinkedFolders {
       if (!(await this.#there(place.folder))) return
       const now = await sightingOf(place.root, place.path).catch(() => null)
       if (!isAsBefore(now, place) || codeOf(error) === 'EBUSY') return this.#unsettled(place)
-      index.run("UPDATE place SET state = 'failed', reason = ? WHERE key = ?", this.#o.reasonOf(error, at), place.key)
+      const reason = this.#o.reasonOf(error, at)
+      this.#o.index().run("UPDATE place SET state = 'failed', reason = ? WHERE folder = ? AND path = ?", reason, place.folder, place.path)
       this.#o.changed(false)
     }
   }
