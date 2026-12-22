@@ -95,10 +95,12 @@ export function filmRoutes(
   { current, ffmpeg, library, logs, dataDir, temp, accountNeeded }: KernelParts,
   processes: ProcessSupervisor,
 ): Handlers<typeof filmCalls> {
-  // On a server its owner reads the log of everyone's project, and learns from it where no one's files are.
-  const words = accountNeeded ? pathCutter([homedir(), dataDir]) : (text: string) => text
-  const warn = (message: string) => logs.add('kernel', 'warn', words(message))
-  const owner: ProcessOwner = { id: 'picreation.film', words }
+  // On a server a film gives way to everyone's pictures and pages, and names no one's folders in the log its owner reads.
+  const owner: ProcessOwner = {
+    id: 'picreation.film',
+    ...(accountNeeded ? { nice: 10, words: pathCutter([homedir(), dataDir]) } : {}),
+  }
+  const warn = (message: string) => logs.add('kernel', 'warn', owner.words?.(message) ?? message)
   /** The FFmpeg in use. It may have to be downloaded first, which a job that is stopped does not wait for. */
   const runtime = async (signal?: AbortSignal): Promise<FilmRuntime> => {
     const found = await untilStopped(ffmpeg, signal)

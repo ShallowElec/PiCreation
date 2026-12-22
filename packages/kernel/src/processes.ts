@@ -6,6 +6,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
+import { getPriority, setPriority } from 'node:os'
 import { basename, dirname, isAbsolute } from 'node:path'
 import type { Readable } from 'node:stream'
 import { z } from 'zod'
@@ -205,6 +206,8 @@ export const runSpecSchema = z.strictObject({ ...baseSpec, timeoutMs })
 export interface ProcessOwner {
   /** The plugin's id, which its programs' log lines go under. */
   id: string
+  /** How much its programs give way to others, as `nice` counts it, up to 19; as much as the kernel when not given. */
+  nice?: number
   /** What the log is to say for a line of theirs; the line itself when not given. */
   words?(line: string): string
 }
@@ -309,6 +312,16 @@ class Launcher {
     this.#deps.log(this.#owner.id, level, this.#owner.words?.(message) ?? message)
   }
 
+  /** Before the program has threads of its own: on Linux each has a priority, the one of the thread that made it. */
+  #giveWay(pid: number, nice: number): void {
+    try {
+      // A kernel that gives way itself may not have its programs give way less.
+      setPriority(pid, Math.max(nice, getPriority()))
+    } catch (error) {
+      this.log('warn', `process ${pid} runs at the usual priority: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   /** Base environment, then the Net service's, then the libraries' folders, then the spec's own. */
   async environment(spec: z.infer<typeof runSpecSchema>): Promise<Env> {
     let env: Env = { ...pluginEnvironment(), ...(await this.#deps.net.env(spec.net ?? [])) }
@@ -336,6 +349,7 @@ class Launcher {
       if (!exitHooked) process.on('exit', killLive)
       exitHooked = true
       live.add(child)
+      if (this.#owner.nice !== undefined) this.#giveWay(child.pid, this.#owner.nice)
     }
     void ended.then(() => live.delete(child))
     // A write to a program that is going away fails (EPIPE) before its exit is seen; the next write says so.

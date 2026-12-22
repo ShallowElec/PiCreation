@@ -1,8 +1,8 @@
 /** A project's film on a server, whose kernel works it with the FFmpeg of the server's worker. No FFmpeg runs here. */
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { getPriority, tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Components } from '../components'
 import { serve, type Server } from '../http'
 import { createKernel, type Kernel } from '../kernel'
@@ -166,12 +166,24 @@ it('says in the page’s words why a film cannot be checked, and logs no folder 
   expect(entries.map((entry) => entry.message)).toContain("a film's work failed: spawn ffmpeg EACCES")
 })
 
-it('logs what FFmpeg says without the folders it names', async () => {
-  vi.mocked(ProcessSupervisor.prototype.run).mockRestore()
-  // Node is no FFmpeg: it stops at the first option, naming itself by its path.
-  vi.mocked(Components.prototype.found).mockResolvedValue({ path: process.execPath, encoders: ENCODERS })
-  await kernel.dispatch('checkFilm', [await output()], { principal: ALICE })
-  const { entries } = await kernel.logs()
-  const said = entries.filter((entry) => entry.source === 'picreation.film').map((entry) => entry.message)
-  expect(said).toContain(`FFmpeg: ${basename(process.execPath)}: bad option: -hide_banner`)
+describe('the programs it runs', () => {
+  /** What the log says of a check whose FFmpeg is the shell script `script`. */
+  async function logged(script: string): Promise<string[]> {
+    const ffmpeg = join(dir, 'ffmpeg')
+    await writeFile(ffmpeg, `#!/bin/sh\n${script}\nexit 1\n`, { mode: 0o755 })
+    vi.mocked(ProcessSupervisor.prototype.run).mockRestore()
+    vi.mocked(Components.prototype.found).mockResolvedValue({ path: ffmpeg, version: `9.0.${version}`, encoders: ENCODERS })
+    await kernel.dispatch('checkFilm', [await output()], { principal: ALICE })
+    const { entries } = await kernel.logs()
+    return entries.filter((entry) => entry.source === 'picreation.film').map((entry) => entry.message)
+  }
+
+  it('are logged without the folders they name', async () => {
+    expect(await logged('echo "$0: no such option" >&2')).toContain('FFmpeg: ffmpeg: no such option')
+  })
+
+  it('give way to the server’s other work', async () => {
+    // These tests may give way themselves.
+    expect(await logged('echo "at $(nice)" >&2')).toContain(`FFmpeg: at ${Math.max(10, getPriority())}`)
+  })
 })
