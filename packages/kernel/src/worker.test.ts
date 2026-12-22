@@ -19,6 +19,7 @@ import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { WorkerClient } from './machines/client'
 import { extract } from './extract'
+import { FORMAT } from './formats'
 import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import {
@@ -1869,6 +1870,7 @@ it('tells the pages of a kernel on the server when its gateway says the machine 
   )
   const project = join(other, 'projects', '海边')
   await mkdir(project, { recursive: true })
+  await writeFile(join(project, 'project.json'), JSON.stringify({ version: FORMAT, name: '海边', document: { nodes: {}, edges: {} } }))
   const kernel = await createKernel({
     dataDir: join(other, 'data'),
     projectsDir: join(other, 'projects'),

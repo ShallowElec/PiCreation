@@ -22,7 +22,7 @@ export function projectRoutes({
     async newProject(ctx) {
       // On a server the new project gets a page of its own, which the gateway makes.
       if (gateway) return gateway.ask('create', { account: accountOf(ctx.principal) })
-      const dir = await projects.make(accountOf(ctx.principal))
+      const dir = await projects.make(accountOf(ctx.principal), version)
       return openProject(dir, basename(dir), ctx)
     },
     async openProject(given, missing, ctx) {

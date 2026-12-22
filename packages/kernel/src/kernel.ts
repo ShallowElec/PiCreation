@@ -64,7 +64,7 @@ import { personalCredentials, PluginManager } from './pluginManager'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
 import { folderThere, PROJECT_FILE, refuseMissing } from './project'
-import { hasProject, Projects } from './projects'
+import { hasProject, holdsProject, Projects } from './projects'
 import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
 import { LAN_SHARE, Remote, type Listener } from './remote'
@@ -1225,7 +1225,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     if (options.project !== undefined && at !== resolve(options.project))
       throw new KernelError('refused', '在服务器上，每个项目在自己的页面里打开')
     projects.refuseMoving(at)
-    await refuseMissing(at)
+    // A folder the person points at may become a new project. One on their list is opened for the project in it: with
+    // its project.json gone, taken by a sync say, an empty one would be saved in its place. A server's kernel is given
+    // one its gateway made.
+    if (options.project !== undefined || projects.isListed(at, account)) await holdsProject(at)
+    else await refuseMissing(at)
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
     const unlock = locked?.dir === at ? null : await lockProject(at)
@@ -1742,7 +1746,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         logs.add('kernel', 'warn', `could not open the default project ${first}: ${messageOf(error)}`)
       }
       try {
-        const made = await projects.make(OWNER)
+        const made = await projects.make(OWNER, version)
         return await openProject(made, basename(made), OWNER)
       } catch (error) {
         if (workspace.projects === own) throw error

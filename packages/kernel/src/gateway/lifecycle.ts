@@ -15,7 +15,7 @@ import { jailedTo } from '../jail'
 import { lockProject } from '../lock'
 import { Project, refuseMissing } from '../project'
 import { Offers } from '../sites/registry'
-import { deleteEmpty, ONLY_IN_FOLDER, openedLast } from '../projects'
+import { deleteEmpty, hasProject, holdsProject, ONLY_IN_FOLDER, openedLast } from '../projects'
 import { NEW_PROJECT, TRASH_BATCH, UNTITLED } from '../shared/calls/project'
 import { KernelError } from '../shared/rpc'
 import { newBatch } from '../trash'
@@ -27,7 +27,7 @@ import { holds, roleIn, type ProjectEntry, type ProjectIndex } from './projects'
 
 export interface LifecycleOptions {
   root: string
-  /** The app's version, which a project the gateway renames is saved with. */
+  /** The app's version, which a project the gateway makes or renames is saved with. */
   version: string
   accounts: Accounts
   projects: ProjectIndex
@@ -130,15 +130,21 @@ export class Lifecycle {
 
   /**
    * The project `account` goes on with: the one they opened last, while it is still theirs to open, else the newest they
-   * own. One whose folder is gone opens for no one, so it is passed over.
+   * own. One whose folder is gone or holds no project opens for no one, so it is passed over, as is one whose folder
+   * does not answer, which would keep them from the others.
    */
   async last(account: string): Promise<ProjectEntry | undefined> {
-    const { root, people, projects } = this.#o
+    const { root, people, projects, log } = this.#o
     const { lastProject } = await people.get(account)
     const last = lastProject === undefined ? undefined : projects.at(relative(root, lastProject))
     const own = projects.ownedBy(account).reverse()
+    const there = (project: ProjectEntry) =>
+      hasProject(join(root, project.folder)).catch((error: unknown) => {
+        log(`could not look into the folder of project ${project.id}: ${String(error)}`)
+        return false
+      })
     for (const project of last && last.trashed === undefined && mayOpen(last, account) ? [last, ...own] : own)
-      if (await exists(join(root, project.folder))) return project
+      if (await there(project)) return project
     return undefined
   }
 
@@ -202,6 +208,8 @@ export class Lifecycle {
         },
       )
       if (!made) continue
+      // Whole at once, so `last` finds it before its kernel has started, and a project without its file is one that lost it.
+      await Project.open(join(folder, name), name, this.#o.version, this.#o.log)
       const project = await this.#o.projects.add(name, account, await this.#folder(join(folder, name)))
       this.#o.log(`made the project ${project.id} of ${account}`)
       return project
@@ -213,7 +221,7 @@ export class Lifecycle {
     // Theirs to open, though not in their folder: the kernel let only such a folder of another's through (`jailed`).
     const shared = this.#o.projects.at(await this.#folder(dir))
     if (shared?.trashed === undefined && shared?.members.some((member) => member.account === account)) {
-      await refuseMissing(join(this.#o.root, shared.folder))
+      await holdsProject(join(this.#o.root, shared.folder))
       return shared
     }
     const home = await jailedTo(this.#home(account), this.#home(account))
@@ -228,7 +236,7 @@ export class Lifecycle {
     if (known?.trashed !== undefined) throw new KernelError('refused', '这个项目在回收站里：先恢复')
     if (known) {
       if (!mayOpen(known, account)) throw new KernelError('not-found', NO_PROJECT)
-      await refuseMissing(at)
+      await holdsProject(at)
       return known
     }
     const under = this.#adding.get(folder)
@@ -236,6 +244,7 @@ export class Lifecycle {
     this.#mayBeProject(folder, own, projects)
     const adding = (async () => {
       await refuseMissing(at)
+      if (!(await hasProject(at))) await Project.open(at, basename(at), this.#o.version, this.#o.log)
       const project = await this.#o.projects.add(basename(at), account, folder)
       this.#o.log(`registered the project ${project.id} of ${account}`)
       return project
@@ -294,7 +303,7 @@ export class Lifecycle {
     if (!(await kernels.rename(project.id, name)))
       await kernels.alone(project.id, async () => {
         const at = join(this.#o.root, project.folder)
-        await refuseMissing(at)
+        await holdsProject(at)
         const unlock = await lockProject(at)
         try {
           const opened = await Project.open(at, basename(at), version, log)

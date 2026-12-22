@@ -12,7 +12,7 @@ import { migrate, type RawProject } from './formats'
 import { LOCK, lockProject, refuseInUse } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
-import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, writeAtomic } from './project'
+import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, refuseMissing, writeAtomic } from './project'
 import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
 import type { ChoiceKind, CurrentIds } from './shared/models'
 import { NEW_PROJECT, TRASH_BATCH } from './shared/calls/project'
@@ -171,8 +171,9 @@ export const hasProject = (dir: string): Promise<boolean> =>
     },
   )
 
-/** Refuses a folder without a project, which opening one would make there. */
+/** Refuses a folder that is not there or holds no project, which opening one would make there. */
 export async function holdsProject(dir: string): Promise<void> {
+  await refuseMissing(dir)
   if (!(await hasProject(dir))) throw new KernelError('not-found', '这个文件夹里没有项目')
 }
 
@@ -452,11 +453,17 @@ export class Projects {
     }
   }
 
-  /** Makes the folder of a new project of the person's in the projects folder, and answers it. */
-  async make(account: string): Promise<string> {
-    const dir = join(this.#projects, await this.freeName(NEW_PROJECT, this.#projects, account))
-    await mkdir(dir, { recursive: true })
+  /** Makes a new project of the person's in the projects folder, saved by app `version`, and answers its folder. */
+  async make(account: string, version: string): Promise<string> {
+    const name = await this.freeName(NEW_PROJECT, this.#projects, account)
+    const dir = join(this.#projects, name)
+    await Project.open(dir, name, version, (message) => this.#o.warn(message))
     return dir
+  }
+
+  /** Whether the person's list has the project at `at`, resolved: one of those opened last, or one it last showed. */
+  isListed(at: string, account: string): boolean {
+    return this.#recent(account).includes(at) || [...this.#listed.values()].includes(at)
   }
 
   /** Takes a project off the person's list, its folder left as it is: off their recent ones, or on a server off the gateway's index. */

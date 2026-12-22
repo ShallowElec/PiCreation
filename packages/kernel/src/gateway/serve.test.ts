@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import { request, ServerResponse } from 'node:http'
 import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { FORMAT } from '../formats'
@@ -229,7 +229,10 @@ async function serverWith(count: number, maxProjects = 8, also: string[] = []): 
     return { id, name: `项目${id}`, owner, folder, members: [] }
   })
   await writeFile(join(root, 'projects.json'), JSON.stringify({ projects }))
-  await Promise.all(projects.map(({ folder }) => mkdir(join(root, folder), { recursive: true })))
+  for (const { folder, name } of projects) {
+    await mkdir(join(root, folder), { recursive: true })
+    await writeFile(join(root, folder, 'project.json'), JSON.stringify({ version: FORMAT, name, document: { nodes: {}, edges: {} } }))
+  }
   return { url: (await start({ maxProjects })).url, cookie, ids }
 }
 
@@ -262,7 +265,7 @@ describe("the gateway's projects", () => {
     const { projects } = JSON.parse(await readFile(join(root, 'projects.json'), 'utf8')) as { projects: { id: string; folder: string }[] }
     expect(projects).toHaveLength(1)
     expect(homes).toEqual([`/p/${projects[0]!.id}/`, `/p/${projects[0]!.id}/`])
-    expect(existsSync(join(root, projects[0]!.folder))).toBe(true)
+    expect(existsSync(join(root, projects[0]!.folder, 'project.json'))).toBe(true)
   })
 
   it('runs a kernel for each project, which the tabs of that project reach', async () => {
@@ -519,14 +522,15 @@ describe("a server's people and their projects", () => {
   })
 
   it.each([
-    ['the one opened last is gone', [0], 2],
-    ['so is the newest', [0, 2], 1],
-  ])('sends the person on to the newest of their projects whose folder is there when %s', async (_, gone, to) => {
+    ['the one opened last is gone', [0], '', 2],
+    ['so is the newest', [0, 2], '', 1],
+    ['the folder of the one opened last holds no project', [0], 'project.json', 2],
+  ])('sends the person on to the newest of their projects that is there when %s', async (_, gone, what, to) => {
     const { url, cookie, ids } = await serverWith(3)
     await opened(url, ids[0]!, cookie)
     const home = join(root, 'people', await ownerId())
     await vi.waitFor(async () => expect(await readFile(join(home, 'prefs.json'), 'utf8')).toContain(`项目${ids[0]}`))
-    for (const i of gone) await rm(join(home, 'projects', `项目${ids[i]}`), { recursive: true })
+    for (const i of gone) await rm(join(home, 'projects', `项目${ids[i]}`, what), { recursive: true })
     expect((await get(url, '/', cookie)).headers.get('location')).toBe(`/p/${ids[to]}/`)
   })
 
@@ -539,17 +543,19 @@ describe("a server's people and their projects", () => {
   })
 
   it.each([
-    ['open a folder that is not there', { op: 'open' }, '没有'],
-    ['open their project whose folder is gone', { op: 'open' }, 'projects/作品'],
-    ['rename their project whose folder is gone', { op: 'rename', name: '海报' }, 'projects/作品'],
-  ])('refuses to %s, and makes nothing there', async (_, asked, folder) => {
+    ['open a folder that is not there', { op: 'open' }, '没有', '', '找不到文件夹「没有」'],
+    ['open their project whose folder is gone', { op: 'open' }, 'projects/作品', '', '找不到文件夹「作品」'],
+    ['rename their project whose folder is gone', { op: 'rename', name: '海报' }, 'projects/作品', '', '找不到文件夹「作品」'],
+    ['open their project whose file is gone', { op: 'open' }, 'projects/作品', 'project.json', '这个文件夹里没有项目'],
+    ['rename their project whose file is gone', { op: 'rename', name: '海报' }, 'projects/作品', 'project.json', '这个文件夹里没有项目'],
+  ])('refuses to %s, and makes nothing there', async (_, asked, folder, what, message) => {
     const { url, cookie, ids } = await serverWith(1, 8, ['projects/作品'])
     await opened(url, ids[0]!, cookie)
     const owner = await ownerId()
     const dir = join(root, 'people', owner, folder)
-    await rm(dir, { recursive: true, force: true })
+    await rm(join(dir, what), { recursive: true, force: true })
     const { error } = await ask(url, ids[0]!, cookie, { ...asked, account: owner, dir })
-    expect([error, existsSync(dir)]).toEqual([{ code: 'not-found', message: `找不到文件夹「${basename(dir)}」` }, false])
+    expect([error, existsSync(join(dir, 'project.json'))]).toEqual([{ code: 'not-found', message }, false])
   })
 
   it('makes a new project for a kernel, whose page opens a kernel of its own on it', async () => {
@@ -695,6 +701,7 @@ describe("a server's people and their projects", () => {
       { dir: join(home, '作品', '未命名项目') },
       { dir: join(home, '别处'), elsewhere: true },
     ])
+    expect(existsSync(join(home, '别处', 'project.json'))).toBe(true)
   })
 })
 
