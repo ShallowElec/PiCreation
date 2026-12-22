@@ -385,6 +385,27 @@ export function readImage(node: NodeRecord | undefined): ImageParams | null {
   return parsed.success ? parsed.data : null
 }
 
+/**
+ * What a new card that shows the same shot as card `p` takes of it: its name, and its shot when it has one. A variant, a
+ * copy on another model, a grid's cell and a video made of it (`videoOf`) show it; one made with it as a reference or
+ * with its settings (做同款) shows something else. The storyboard, the cut and the export find a shot's pictures by
+ * `shotId` alone, so a card that may show something else goes without.
+ */
+export const sameShot = (p: ImageParams): Pick<ImageParams, 'name' | 'shotId'> => ({
+  name: p.name,
+  ...(p.shotId !== undefined && { shotId: p.shotId }),
+})
+
+/** What a new card making `output` takes of picture `source`, which it sets in motion (`sameShot`); nothing when it makes a still. */
+export function videoOf(
+  doc: ProjectDocument,
+  output: MediaKind,
+  source: string | undefined,
+): Partial<Pick<ImageParams, 'name' | 'shotId'>> {
+  const p = output === 'video' && source !== undefined ? readImage(doc.nodes[source]) : null
+  return p ? sameShot(p) : {}
+}
+
 export const currentResult = (p: ImageParams): Result | undefined => p.results[p.current]
 
 /** What a result or an edit step's output is: a picture unless it says otherwise. */

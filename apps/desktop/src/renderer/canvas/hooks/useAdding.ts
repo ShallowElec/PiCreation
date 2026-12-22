@@ -159,7 +159,11 @@ export function useAdding(a: Adding) {
         ? fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, store.state.backend)
         : undefined
       // Rows reached from an output name their exact input. Never turn a chosen image role into a video's first frame.
-      const inputs = from.from === 'output' && action.role ? [{ from: from.node, role: action.role }] : []
+      // The panel 图生视频 opens sets its picture in motion whichever input is picked; a wire let go says no such thing.
+      const inputs =
+        from.from === 'output' && action.role
+          ? [{ from: from.node, role: action.role, ...(from.category === 'video' && { moves: true }) }]
+          : []
       startDraft(world, inputs, recipe, from.from === 'input' ? { node: from.node, role: from.role } : undefined)
     } else if (action.do === 'frame') {
       // As big as a picture, with room round it, for pictures to be put in: clear of the cards, which it would take in.

@@ -17,6 +17,8 @@ import {
   promptSource,
   readImage,
   runnableModels,
+  sameShot,
+  videoOf,
   type ImageParams,
   type Recipe,
   type Role,
@@ -97,8 +99,11 @@ export const pictureEdit = (store: Store, id: string): RecipeEdit => ({
 export interface Draft {
   at: { x: number; y: number }
   recipe: Recipe
-  /** What feeds it once made: pictures in their roles, and a text adding its words to its prompt. */
-  inputs: { from: string; role: Socket }[]
+  /**
+   * What feeds it once made: pictures in their roles, and a text adding its words to its prompt. `moves` marks the picture
+   * 图生视频 was asked of, which the video made of it shows the same shot as (`videoOf`).
+   */
+  inputs: { from: string; role: Socket; moves?: boolean }[]
   /** The picture it will feed, and in what role: one started from an empty input port. */
   feeds?: { node: string; role: Role }
   /** Other models to make it with too, each into a picture of its own. */
@@ -117,6 +122,9 @@ export const draftTextMode = (d: Draft): TextMode | undefined => (d.textMode ===
 export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
   const { recipe, at } = draft
   const h = (NODE_SIZE * recipe.height) / recipe.width
+  // Given another picture to start on since it was asked for, the video may show another shot.
+  const elsewhere = draft.inputs.some((i) => i.role === 'first' && !i.moves)
+  const moved = elsewhere ? undefined : draft.inputs.find((i) => i.moves)?.from
   const params: ImageParams = {
     name: nameFromPrompt(recipe.prompt),
     recipe,
@@ -126,6 +134,7 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
     steps: [],
     outputs: {},
     ...(draft.textMode && { textMode: draft.textMode }),
+    ...videoOf(store.state.doc, recipe.output, moved),
   }
   const id = createdId(await send('node.create', { type: IMAGE, position: { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }, params }))
   if (!id) return null
@@ -155,7 +164,7 @@ export async function createVariant(store: Store, id: string): Promise<string | 
   const at = besides(source, { w: source.w, h: source.h }, allRects(store))
   const recipe = { ...p.recipe, seed: null }
   const params: ImageParams = {
-    name: p.name,
+    ...sameShot(p),
     recipe,
     results: [],
     current: 0,
@@ -305,7 +314,7 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
     const position = besides(source, size, taken)
     taken.push({ ...position, ...size })
     const params: ImageParams = {
-      name: p.name,
+      ...sameShot(p),
       recipe: fitted,
       results: [],
       current: 0,
@@ -364,6 +373,8 @@ export async function createSweep(
   const footprint = pictureFootprint({ x: 0, y: 0, w: p.size, h: cellH })
   const placed = cells.map((c, i) => {
     const params: ImageParams = {
+      ...sameShot(p),
+      // A cell is told from the others by its values.
       name: c.name,
       recipe: keeps(c) ? { ...c.recipe, prompt: own } : c.recipe,
       results: [],

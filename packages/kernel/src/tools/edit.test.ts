@@ -65,6 +65,7 @@ const catalog: Offering = {
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'local' },
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'fake@m-aaaaaaaaaa' },
     { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
+    { id: 'clip', name: 'Clip', tiers: ['high'], capabilities: ['text-to-video', 'image-to-video', 'last-frame'] },
     // A workflow of plugin acme.flow, whose author marked its length as an input.
     {
       id: 'flow',
@@ -697,6 +698,22 @@ describe('edit tools', () => {
     expect(Object.values(doc().edges)).toEqual([
       expect.objectContaining({ from: { node: second, port: OUT }, to: { node: third, port: 'init' } }),
     ])
+  })
+
+  const clip = { model: 'clip', output: 'video' }
+  it.each([
+    ['a video that starts on it shows that shot, under its name', clip, 'first', { name: '镜头 3', shotId: 's3' }],
+    ['a video given a name shows that shot under the name', { ...clip, name: '夜航' }, 'first', { name: '夜航', shotId: 's3' }],
+    ['a video that only ends on it is of no shot', clip, 'last', { name: '夜' }],
+    ['a picture with it as reference is of no shot', {}, 'reference', { name: '夜' }],
+  ])('of what create_pictures feeds a shot’s picture, %s', async (_, fields, role, made) => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    user('node.setParams', { id: pictureIds()[0], params: { name: '镜头 3', shotId: 's3' } })
+    await call('inspect_item', { item: 'p1' })
+    await call('create_pictures', { pictures: [{ prompt: '夜', ...fields, inputs: [{ from: 'p1', role }] }] })
+    const { name, shotId } = picture(pictureIds()[1]!)!
+    expect({ name, shotId }).toEqual(made)
   })
 
   it('rewires a line to a new role and takes a line away', async () => {

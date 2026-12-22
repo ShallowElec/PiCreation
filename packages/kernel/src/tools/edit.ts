@@ -29,6 +29,7 @@ import {
   sockets,
   storedTextMode,
   textModeOf,
+  videoOf,
   type ImageParams,
   type Offering,
   type Recipe,
@@ -192,7 +193,7 @@ const createInput = z.object({
     .array(
       z.object({
         prompt: z.string().min(1).describe('What the picture shows.'),
-        name: z.string().optional().describe('Left out, named after the prompt.'),
+        name: z.string().optional().describe('Left out, a video is named after the picture it starts on, all else after the prompt.'),
         ...recipeFields,
         runsOn: runsOnField,
         inputs: z
@@ -472,13 +473,15 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const made = wanted.map(({ prompt, name, inputs }, i) => {
         const recipe = carrying(recipes[i]!, kept.get(recipes[i]!.model))
         const params: ImageParams = {
-          name: name ?? nameFromPrompt(prompt),
+          name: nameFromPrompt(prompt),
           recipe,
           results: [],
           current: 0,
           size: NODE_SIZE,
           steps: [],
           outputs: {},
+          ...videoOf(doc, recipe.output, inputs?.findLast(({ role }) => role === 'first')?.from),
+          ...(name !== undefined && { name }),
         }
         return { params, size: { w: NODE_SIZE, h: (NODE_SIZE * recipe.height) / recipe.width }, inputs: inputs ?? [] }
       })
