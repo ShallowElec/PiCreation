@@ -17,6 +17,7 @@ import {
   type Outcome,
   type ProjectDocument,
 } from '@picreation/core'
+import { aiLabel, APP } from './shared/aiLabel'
 import type { History, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { ObjectPoint } from './shared/calls/document'
@@ -56,6 +57,8 @@ import { stepsProblem, type EditSteps, type StepInput, type StepJob } from './ed
 import { FilmJobs } from './film/jobs'
 import { authorizer, type Grants } from './permissions'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
+import { fileSays } from './label/file'
+import { madeIn } from './label/made'
 import { appCommands } from './commands'
 import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
@@ -943,7 +946,7 @@ export class Session {
    * Stores the files one request made as results, with what they were made from, when, in how many ms and by what; a
    * cost is shared among them. A picture gets its recipe written into its file first, so a copy dragged out of the app
    * carries it, and its asset is the file with the recipe. That copy goes to others, so its recipe names no path
-   * (`exportedMade`); the result keeps the project's ids.
+   * (`exportedMade`); the result keeps the project's ids. Every file, a video's poster too, gets its AI label.
    */
   async #store(asked: Job, made: Made, at: number, ms: number): Promise<Result[]> {
     // The picture's recipe follows its models' ids while the run is under way (`renameModels`), so what it made does too.
@@ -958,12 +961,13 @@ export class Session {
       ...(modelName ? { modelName } : {}),
       edits: [],
     }
+    const label = this.#newLabel(provenance?.backend)
     const results: Result[] = []
     for (const output of made.outputs) {
       if (output.kind === 'image') await this.#backends.embed(output.file, output.mime, meta)
-      const asset = await this.project.putFile(output.file)
+      const asset = await this.project.putFile(output.file, label)
       if ((output.kind === 'image') !== isPictureAsset(asset)) throw new Error('引擎返回的文件类型不对')
-      const poster = output.kind === 'video' && output.poster ? await this.project.putFile(output.poster) : undefined
+      const poster = output.kind === 'video' && output.poster ? await this.project.putFile(output.poster, label) : undefined
       if (poster && !isPictureAsset(poster)) throw new Error('引擎返回的视频封面不是图片')
       const size = output.kind === 'audio' ? SOUND_STRIP : { width: output.width, height: output.height }
       results.push({
@@ -988,6 +992,34 @@ export class Session {
     }
     this.#backends.used(job)
     return results
+  }
+
+  /** What makes the AI label of a file `backend` made: by its plugin when that is a cloud platform's, else by the app. */
+  #newLabel(backend: Provenance['backend'] | undefined): (id: string) => string {
+    const offering = this.#backends.offering(undefined)
+    const cloud = 'backends' in offering && offering.backends.some((b) => b.id === backend?.id && b.cloud)
+    return (id) => aiLabel((cloud && backend?.plugin) || APP, id)
+  }
+
+  /**
+   * The AI label of the first of `assets` a model made; undefined when none was, as with pictures brought in that do not
+   * say so. The file says it itself, or the document does for one that cannot (`madeIn`).
+   */
+  async labelOf(assets: Iterable<string>): Promise<string | undefined> {
+    for (const asset of assets) {
+      const path = this.project.assetPath(asset)
+      const said =
+        path &&
+        (await fileSays(path).catch((error: NodeJS.ErrnoException) => {
+          // Deleted by hand, say: what was made with it is there all the same, and is kept.
+          if (error.code === 'ENOENT') return null
+          throw error
+        }))
+      if (said && said.label !== undefined) return said.label
+      const made = madeIn(this.bus.document, asset)
+      if (made) return this.#newLabel(made.backend)(asset.slice(0, 32))
+    }
+    return undefined
   }
 
   /**
@@ -1064,12 +1096,12 @@ export class Session {
           // Only a single-user session runs steps nobody named, as the kernel's own calls do; those are the owner's.
           origin: origin ?? { actor: 'user' },
           weighed,
-          store: async (step, made, from, spent) => {
+          store: async (step, made, from, spent, producer) => {
             // A step the engine made spent its cost, even one whose output comes too late to be kept.
             this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)
             const kept = saved.get(step.id)
             if (!kept) throw new Error(`没有要运行的这一步：${step.id}`)
-            const output = await this.#storeOutput(made, {
+            const about = {
               input: from,
               // As the picture names its models now, which may have changed while it ran (`renameModels`).
               step: {
@@ -1078,7 +1110,8 @@ export class Session {
               },
               ...(spent[0] ? { cost: spent[0] } : {}),
               at: Date.now(),
-            })
+            }
+            const output = await this.#storeOutput(made, about, producer)
             const now = readImage(this.bus.document.nodes[node])
             if (signal.aborted || this.#closed || !now) throw new Error('这次编辑已取消')
             this.#system(node, { outputs: { ...now.outputs, [step.id]: output } })
@@ -1101,14 +1134,17 @@ export class Session {
 
   /**
    * Puts the files a step made into the project: its first variant as the output, with `made`, and all of them as its
-   * variants when it made more than one.
+   * variants when it made more than one. Their AI label is that of the files the step read, which an edit does not take
+   * away; else a new one, when `producer` made something new in them.
    */
-  async #storeOutput(made: StepMade, about: Omit<Output['made'], 'seed'>): Promise<Output> {
+  async #storeOutput(made: StepMade, about: Omit<Output['made'], 'seed'>, producer: string | undefined): Promise<Output> {
+    const read = await this.labelOf([about.input, ...referencedAssets([about.step.settings])])
+    const label = read ?? (producer === undefined ? undefined : (id: string) => aiLabel(producer, id))
     const variants = await Promise.all(
       made.outputs.map(async (o) => {
-        const asset = await this.project.putFile(o.path)
+        const asset = await this.project.putFile(o.path, label)
         if ((o.kind === 'image') !== isPictureAsset(asset)) throw new Error('插件给出的文件与它说的类型不符')
-        const poster = o.kind === 'video' && o.poster ? await this.project.putFile(o.poster) : undefined
+        const poster = o.kind === 'video' && o.poster ? await this.project.putFile(o.poster, label) : undefined
         if (poster && !isPictureAsset(poster)) throw new Error('插件给出的视频封面不是图片')
         return {
           asset,

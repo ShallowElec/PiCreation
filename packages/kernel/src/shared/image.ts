@@ -68,8 +68,8 @@ export type Offering = (Pick<BackendCatalog, 'capabilities'> & Offers & { models
 /** Every backend's models, each with the backend it is listed for and what it can do, and what each backend offers. */
 type AllOffered = {
   models: (ModelChoice & { backend: string; capabilities: Capability[] })[]
-  /** A backend of a remote machine says which, by id. */
-  backends: { id: string; offers: Offers; machine?: string }[]
+  /** A backend of a remote machine says which, by id, and a cloud platform's that it is one. */
+  backends: { id: string; offers: Offers; machine?: string; cloud?: boolean }[]
 }
 
 /** What tells what a model can do: one backend's catalog, or every backend's models with their capabilities. */

@@ -11,6 +11,7 @@ import { copyFile, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { ExportMeta } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
+import { fileSays, labelFile } from './label/file'
 import type { RequestFolders } from './requestFolders'
 import type { Contribution } from './shared/api'
 import type { Account, ServerImporter } from './shared/calls/worker'
@@ -245,7 +246,8 @@ export class ImageFormats {
 
   /**
    * Runs `exporter` in a folder of its plugin's calls, as its plugin may read and write no other: `put` writes the
-   * picture there, and `take` takes what the exporter wrote before the folder goes.
+   * picture there, and `take` takes what the exporter wrote before the folder goes. An AI label the exporter lost is put
+   * back first, as any plugin may bring an exporter.
    */
   async #through<T>(
     exporter: Contribution<'exporters'>,
@@ -260,7 +262,11 @@ export class ImageFormats {
       const written = join(dir, 'embedded')
       await put(picture)
       await this.#d.invoke(exporter.plugin, `exporter:${exporter.id}`, 'embed', [picture, written, mime, meta])
-      return await take(written)
+      const { label } = await fileSays(picture)
+      if (label === undefined || (await fileSays(written)).label !== undefined) return await take(written)
+      const labelled = join(dir, 'labelled')
+      await labelFile(written, labelled, label)
+      return await take(labelled)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

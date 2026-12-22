@@ -10,6 +10,7 @@ import { Health } from '../net/health'
 import { compile } from '../net/mirrors'
 import { Net } from '../net/service'
 import { Project } from '../project'
+import { pictureLabel } from '../shared/aiLabel'
 import type { AskAnswer, AskRequest, AskValues } from '../shared/ask'
 import { DEFAULT_NET } from '../shared/prefs'
 import { Grants } from '../permissions'
@@ -276,12 +277,14 @@ describe('trial_provider', () => {
     expect(sent).toEqual([])
   })
 
-  it('keeps the result in the project and gives it back with what it cost', async () => {
+  it('keeps the result in the project, labelled as the platform’s, and gives it back with what it cost', async () => {
     const { trial, project } = await setup()
     const result = await trial()
     const asset = result.images?.[0]?.asset ?? ''
     expect(result.text).toContain('The trial worked')
-    expect(await readFile(project.assetPath(asset) ?? '')).toEqual(PICTURE)
+    const kept = await readFile(project.assetPath(asset) ?? '')
+    expect(await sharp(kept).raw().toBuffer()).toEqual(await sharp(PICTURE).raw().toBuffer())
+    expect(await pictureLabel(kept)).toContain('"ContentProducer":"agent.pix"')
     expect(result.spent).toEqual({ cost: [{ amount: 0.04, currency: 'USD' }], estimated: true })
   })
 
