@@ -286,6 +286,22 @@
   flex-direction: column;
 }
 
+.home-card:not(.missing) {
+  cursor: pointer;
+}
+
+/*
+ * A press that closes a menu, ends a rename or slides off a button does no more than that: until it has, the cards leave
+ * the pointer to the page behind them, all but their controls.
+ */
+.projects-home:has(:is([aria-expanded='true'], input.rename, button:active)) .home-card {
+  pointer-events: none;
+}
+
+.home-card :is(button, input) {
+  pointer-events: auto;
+}
+
 .home-card-open,
 .home-start-cover {
   position: relative;
@@ -558,7 +574,10 @@
   gap: 0;
 }
 
-/* It starts and ends where the head does; its ground, there while it is pointed at or has the keys, a little further out. */
+/*
+ * It starts and ends where the head does; its ground, there while a click would open it or it has the keys, a little
+ * further out.
+ */
 .home-grid.list > .home-card {
   grid-column: 1 / -1;
   display: grid;
@@ -571,7 +590,7 @@
   --cover: 16 / 9;
 }
 
-.home-grid.list > .home-card:is(:hover, :focus-within) {
+.home-grid.list > .home-card:is(:hover:not(.missing), :focus-within) {
   background: var(--sr-s1);
 }
 

@@ -15,7 +15,7 @@ import { useToasts, type Toast } from '../toast'
 import { OnServer } from '../ui/labels'
 import { ProjectsHome } from './ProjectsHome'
 
-const { storages, heard } = vi.hoisted(() => {
+const { storages } = vi.hoisted(() => {
   const storage = () => {
     const items = new Map<string, string>()
     return {
@@ -26,18 +26,12 @@ const { storages, heard } = vi.hoisted(() => {
     }
   }
   const [session, local] = [storage(), storage()]
-  /** What listens on the window, by the type of event. */
-  const heard: Record<string, Set<() => void>> = {}
-  vi.stubGlobal('window', {
-    HTMLIFrameElement: class {},
-    addEventListener: (type: string, listener: () => void) => void (heard[type] ??= new Set()).add(listener),
-    removeEventListener: (type: string, listener: () => void) => void heard[type]?.delete(listener),
-  })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1', pathname: '/' })
   vi.stubGlobal('sessionStorage', session)
   vi.stubGlobal('localStorage', local)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  return { storages: [session, local], heard }
+  return { storages: [session, local] }
 })
 
 vi.mock(import('../collaboration/Collaboration'), async (original) => ({ ...(await original()), useHosting: vi.fn(() => false) }))
@@ -143,6 +137,51 @@ it('opens another project, creates a new project, opens a folder and imports a b
   await fresh.settle()
   await fresh.click('新建项目')
   expect(create).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['its picture', 'home-card-open'],
+  ['its name', 'home-card-name'],
+  ['what it holds', 'home-fact'],
+  ['the room around them', 'home-card'],
+])('goes into a project by a click on %s', async (_, part) => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+
+  await page.fire('click', part)
+  expect(store.state.home).toBe(false)
+})
+
+it('does not go into a project by a click on its star, in its menu or in its name being changed', async () => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const store = homeStore()
+  const page = mount(<ProjectsHome store={store} />)
+  await page.settle()
+
+  await page.click('收藏「海边灯塔」')
+  await page.click('更多操作：海边灯塔')
+  await page.fire('click', 'home-menu-facts')
+  await page.click('重命名')
+  await page.fire('click', 'rename')
+  expect(store.state.home).toBe(true)
+})
+
+it.each([
+  ['keeps the second click of a double-click from the canvas there by then', ['click 2', 'dblclick 2', 'click 1'], ['click 1']],
+  ['leaves the canvas a double-click of its own', ['click 1', 'click 2', 'dblclick 2'], ['click 1', 'click 2', 'dblclick 2']],
+])('going into the open project %s', async (_, clicks, reaching) => {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([item({ open: true })])
+  const page = mount(<ProjectsHome store={homeStore()} />)
+  await page.settle()
+
+  await page.fire('click', 'home-card')
+  const reached = clicks.filter((click) => {
+    const [type = '', count] = click.split(' ')
+    return window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { detail: Number(count) }))
+  })
+  expect(reached).toEqual(reaching)
 })
 
 it('filters projects by search query and lets the user clear an empty search', async () => {
@@ -342,7 +381,7 @@ const gone = { ...harbor, missing: true as const }
 it.each<[string, ProjectSummary, ProjectSummary, (page: ReturnType<typeof mount>) => Promise<void>]>([
   ['a project does not open', harbor, gone, (page) => page.click('打开「雾港」')],
   ['one whose folder is gone does not open from the folder picked', gone, harbor, (page) => page.click('重新定位')],
-  ['the person comes back to the window', harbor, gone, (page) => page.settle(() => heard['focus']?.forEach((listener) => listener()))],
+  ['the person comes back to the window', harbor, gone, (page) => page.settle(() => window.dispatchEvent(new Event('focus')))],
 ])('lists the projects again when %s', async (_, before, after, happen) => {
   const list = vi.spyOn(api, 'listProjects').mockResolvedValue([before])
   vi.spyOn(shell, 'pickPath').mockResolvedValue('/found/harbor')
@@ -454,7 +493,7 @@ it('keeps its list when that cannot be read again, and reads it as the connectio
   await page.settle()
 
   list.mockRejectedValue(new Error('Failed to fetch'))
-  await page.settle(() => heard['focus']?.forEach((listener) => listener()))
+  await page.settle(() => window.dispatchEvent(new Event('focus')))
   await page.settle(() => store.set({ online: false }))
   expect(page.headings()).toEqual(['项目', '海边灯塔', '雾港'])
 

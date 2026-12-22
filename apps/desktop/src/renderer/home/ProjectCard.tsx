@@ -1,6 +1,6 @@
 /**
- * One project on the project page: its picture, which opens it, its name, what it holds and when it was last changed,
- * and its menu.
+ * One project on the project page: its picture, its name, what it holds and when it was last changed, and its menu. A
+ * click anywhere on it but on a control of its own opens it.
  */
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -296,19 +296,14 @@ export function ProjectCard({
     if (name && name !== p.name) void act.projects.rename(store, p, name).then(card.refresh, act.failed)
   }
   return (
-    <article className="home-card" ref={root}>
-      <button
-        ref={opener}
-        type="button"
-        className="home-card-open"
-        aria-label={`打开「${p.name}」`}
-        disabled={busy || Boolean(p.missing)}
-        onClick={card.open}
-      >
+    <article className={p.missing ? 'home-card missing' : 'home-card'} ref={root} onClick={renaming ? undefined : card.open}>
+      {/* What the keys open it by. A click on it is the card's, as one beside it is. */}
+      <button ref={opener} type="button" className="home-card-open" aria-label={`打开「${p.name}」`} disabled={busy || Boolean(p.missing)}>
         <Cover project={p} />
       </button>
       {!p.missing && (
-        <div className="home-card-tools">
+        // A click on one of these is not the card's, nor is one in the menu, which React hears here too.
+        <div className="home-card-tools" onClick={(e) => e.stopPropagation()}>
           <MenuButton
             look="home-round"
             label={`更多操作：${p.name}`}

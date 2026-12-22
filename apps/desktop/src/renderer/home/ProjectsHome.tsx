@@ -279,12 +279,28 @@ export function ProjectsHome({ store }: { store: Store }) {
   const none = summaries !== null && !query.trim() && visible.length === 0
   const sample = useSample(mayOwn && none)
 
+  /**
+   * Shows the canvas, which is under the pointer by the second click of a double-click. That one is meant for nothing
+   * there, where it could start a picture or press a button, so it ends here.
+   */
+  const enter = () => {
+    store.set({ home: false, library: false })
+    const next = { capture: true, once: true }
+    const end = (e: MouseEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    const second = (e: MouseEvent) => {
+      if (e.detail < 2) return
+      end(e)
+      window.addEventListener('dblclick', end, next)
+    }
+    window.addEventListener('click', second, next)
+  }
+
   const openCard = (p: ProjectSummary) => {
     if (p.missing || busy) return
-    if (p.open) {
-      store.set({ home: false, library: false })
-      return
-    }
+    if (p.open) return enter()
     setBusy(true)
     void act.projects.open(p.dir).catch((err: unknown) => {
       setBusy(false)
@@ -294,10 +310,7 @@ export function ProjectsHome({ store }: { store: Store }) {
 
   const createProject = () => {
     if (busy) return
-    if (blank !== undefined) {
-      store.set({ home: false, library: false })
-      return
-    }
+    if (blank !== undefined) return enter()
     setBusy(true)
     void act.projects.create().catch((err: unknown) => {
       setBusy(false)

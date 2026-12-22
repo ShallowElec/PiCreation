@@ -211,6 +211,61 @@ test('the list of projects has rows of one height as wide as the head, with what
   }
 })
 
+test('a click anywhere in a row of the list opens its project, but not one that closes a menu, ends a rename or slides off a button', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '新建项目', exact: true }).click()
+    await expect(page.locator('.project-name')).toHaveText('未命名项目 2')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '排序', exact: true }).click()
+    await page.getByRole('menuitemradio', { name: '列表', exact: true }).click()
+    // The one project listed; where its row says when it was changed, a click is on nothing but the row.
+    const changed = (await home.locator('.home-card time').boundingBox())!
+    const beside = [changed.x + changed.width / 2, changed.y + changed.height / 2] as const
+    // Not to be pressed from the moment a project is being opened.
+    const opener = home.getByRole('button', { name: /^打开「/ })
+    const menu = home.getByRole('button', { name: /^更多操作：/ })
+    const rename = page.getByRole('button', { name: '重命名', exact: true })
+
+    await menu.click()
+    await expect(rename).toBeVisible()
+    await page.mouse.click(...beside)
+    await expect(rename).toHaveCount(0)
+    await expect(opener).toBeEnabled()
+
+    await menu.click()
+    await rename.click()
+    await home.getByRole('textbox', { name: '项目名称', exact: true }).fill('海边')
+    await page.mouse.click(...beside)
+    await expect(home.getByRole('heading', { name: '海边', exact: true })).toBeVisible()
+    await expect(opener).toBeEnabled()
+
+    const star = home.getByRole('button', { name: '收藏「海边」', exact: true })
+    await star.hover()
+    await page.mouse.down()
+    await page.mouse.move(...beside)
+    await page.mouse.up()
+    await expect(star).toHaveAttribute('aria-pressed', 'false')
+    await expect(opener).toBeEnabled()
+
+    await page.mouse.click(...beside)
+    await expect(page.locator('.project-name')).toHaveText('海边')
+
+    // The open one's canvas is there by the second click of a double-click, which starts no picture on it.
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await expect(home.getByRole('article').first()).toContainText('海边')
+    await page.mouse.dblclick(...beside)
+    await expect(page.locator('.canvas')).toBeVisible()
+    await expect(page.locator('.draft-card')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('the head of the project page stays where it is as a search leaves nothing to scroll', async () => {
   const app = await launchAtStart(fullHome())
   try {
