@@ -1,3 +1,4 @@
+import type { ColabHeld } from '@picreation/kernel/shared/calls/colab'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, it, vi } from 'vitest'
 import {
@@ -36,9 +37,9 @@ const SERVER: MachineInfo = {
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
  * (`load`), or first about the cut `exporting`; what was asked, shut down and said. With `gpu`, the answer about them, one
- * task of Google Colab holds a GPU and another left one held, `late` only once the person was asked something; `release`
- * gives one back, which the person waits for unless `confirmed` is given, and `unread` is why none can be told of. `may`
- * asks: `mayMove` before the window goes to a server instead.
+ * task of Google Colab holds the GPU `held` and another left one held, `late` only once the person was asked something;
+ * `release` gives one back, which the person waits for unless `confirmed` is given, and `unread` is why none can be told
+ * of. `may` asks: `mayMove` before the window goes to a server instead.
  */
 async function quit(
   machines: MachineInfo[] | Error,
@@ -49,6 +50,7 @@ async function quit(
     confirmed,
     exporting = null,
     gpu,
+    held = { id: 'job-1', releasing: true },
     late = false,
     release = async () => {},
     unread,
@@ -58,6 +60,7 @@ async function quit(
     confirmed?: boolean
     exporting?: string | null | Error
     gpu?: QuitAnswer
+    held?: ColabHeld
     late?: boolean
     release?: () => Promise<void>
     unread?: string
@@ -81,7 +84,7 @@ async function quit(
     colab: async () => {
       if (machines instanceof Error) throw machines
       const there = gpu && (!late || asked.length > 0)
-      return there ? { held: [{ id: 'job-1' }], pending: [{ id: 'job-2' }] } : { held: [], pending: [], unread }
+      return there ? { held: [held], pending: [{ id: 'job-2' }] } : { held: [], pending: [], unread }
     },
     ask: async ({ message, detail = message }) => {
       asked.push(detail)
@@ -215,13 +218,21 @@ it.each<[string, MachineInfo[] | Error, { gpu?: QuitAnswer; unread?: string }, b
   expect(await quit(machines, 'cancel', undefined, { ...left, may: asksToMove })).toMatchObject({ quits: here, asked: [], confirms: [] })
 })
 
+it.each<[string, string, ColabHeld, typeof mayQuit]>([
+  ['quitting ends', '正在生成的任务会中断', { id: 'job-1' }, mayQuit],
+  ['giving its GPU back ends before a move', '释放后，正在生成的任务会中断', { id: 'job-1' }, mayMove],
+  ['no longer runs', 'Google Colab 的 GPU 仍在占用', { id: 'job-1', releasing: true }, mayQuit],
+])('of a task that %s, the question about the GPUs says 「%s」', async (_, said, held, may) => {
+  expect((await quit([], 'cancel', undefined, { gpu: 'cancel', held, may })).asked).toEqual([said])
+})
+
 it('lets the window go to a server without asking while no task of Google Colab holds a GPU', async () => {
   expect(await quit([], 'cancel', undefined, { may: mayMove })).toMatchObject({ quits: true, asked: [], confirms: [] })
 })
 
 it.each([
-  [['释放并退出', '仍然退出', '取消'], colabDialog('退出')],
-  [['释放并继续', '仍然继续', '取消'], colabDialog('继续')],
+  [['释放并退出', '仍然退出', '取消'], colabDialog('退出', false)],
+  [['释放并继续', '仍然继续', '取消'], colabDialog('继续', false)],
 ])('asks about a GPU of Google Colab with %j, of which Enter picks the first and Escape the last', (buttons, dialog) => {
   expect(dialog).toMatchObject({ buttons, defaultId: 0, cancelId: 2 })
 })

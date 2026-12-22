@@ -44,12 +44,14 @@ const COLAB_TITLE = 'Google Colab 的 GPU 仍在占用'
 
 /**
  * The question about a GPU of Google Colab, its buttons in the order of `QUIT_CHOICES`. Enter gives the GPU back, as
- * nothing but this app's own task uses it.
+ * nothing but this app's own task uses it. One still `running` is said to end: on quitting with the kernel, whatever is
+ * chosen, but on a move, which the kernel outlives, only with its GPU.
  */
-export const colabDialog = (then: Then): Electron.MessageBoxOptions => ({
+export const colabDialog = (then: Then, running: boolean): Electron.MessageBoxOptions => ({
   type: 'warning',
   title: COLAB_TITLE,
   message: COLAB_TITLE,
+  ...(running && { detail: then === '退出' ? '正在生成的任务会中断' : '释放后，正在生成的任务会中断' }),
   buttons: [`释放并${then}`, `仍然${then}`, '取消'],
   defaultId: 0,
   cancelId: QUIT_CHOICES.length - 1,
@@ -207,7 +209,8 @@ async function askMachines(d: QuitDeps, staying: MachineInfo[]): Promise<QuitAns
 
 /** What to do about the GPUs of Google Colab, asked only while there is one, or may be. */
 async function askColab(d: ColabDeps, { held, pending, unread }: ColabLeft, then: Then): Promise<QuitAnswer> {
-  if (held.length + pending.length > 0) return d.ask(colabDialog(then))
+  const running = held.some((gpu) => !gpu.releasing)
+  if (held.length + pending.length > 0) return d.ask(colabDialog(then, running))
   return unread === undefined || (await d.confirm(unreadDialog(unread, then))) ? 'quit' : 'cancel'
 }
 
