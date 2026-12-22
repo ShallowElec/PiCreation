@@ -514,6 +514,22 @@ it('a draft run with no words of its own and an empty text says to write a promp
   })
 })
 
+it.each<[string, Outcome, string | undefined]>([
+  ['goes once a picture is made', { ok: true, rev: 1, result: { id: 'a' } }, undefined],
+  ['stays when the kernel refuses the picture', { ok: false, code: 'failed', message: '画布已满', rev: 1 }, '雾中灯塔'],
+])('what was written on the empty canvas %s', async (_, outcome, left) => {
+  vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
+  vi.spyOn(api, 'execute').mockResolvedValue(outcome)
+  const store = storeOf({})
+  const recipe = act.newRecipe(store, '雾中灯塔')
+  store.set({ start: { recipe } })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe))
+  await react(() => seen.drafting.finishDraft(false))
+  expect(store.state.start.recipe?.prompt).toBe(left)
+})
+
 it.each<[string, TextMode | null]>([
   ['an old line', null],
   ['a line whose words take their place', 'replace'],

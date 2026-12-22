@@ -379,8 +379,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       setMaking(true)
       const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, start && !several)
       void store.caughtUp().then(() => setMaking(false))
+      // What was written on the empty canvas is used: emptied again, it begins anew.
+      if (id) store.set({ start: {} })
       // Refused, its words come back in the next draft, as a closed draft's do.
-      if (!id && ownWordsShown(store, d)) kept.current = d.recipe.prompt
+      else if (ownWordsShown(store, d)) kept.current = d.recipe.prompt
       const now = store.state.awaitingStart
       if (carried && now?.ask === carried.ask) store.set({ awaitingStart: id ? { ...now, picture: id } : null })
       if (firstPicture && id) store.set({ inspectorFolded: true })
