@@ -44,7 +44,12 @@ export const filmRecords = {
       anchor: z.strictObject({ start: z.int().nonnegative(), end: z.int().nonnegative() }),
     })
     .refine((request) => request.anchor.end - request.anchor.start === request.source.length, '选区长度不符'),
-  shot: z.strictObject({ references: z.array(reference), selected: id.optional() }),
+  shot: z.strictObject({
+    references: z.array(reference),
+    selected: id.optional(),
+    /** The card chosen to show the shot (`shots.ts` `shotShows`). */
+    card: id.optional(),
+  }),
   cut: cutRecordSchema,
   take: z.strictObject({
     shotId: id,
@@ -442,11 +447,12 @@ function recordsOf(film: Film): Map<string, Params> {
 
 /**
  * What the film `nodes` hold shows by itself in the place of a record whenever they do not hold it, as that record would
- * hold it: an episode has a script and, until a cut of it is stored, a first cut, and a film without a stored episode has
- * a first one.
+ * hold it: an episode has a script and, until a cut of it is stored, a first cut, a film without a stored episode has a
+ * first one, and a shot is bound to nothing.
  */
 export function shownRecord({ id, params }: { id: string; params: Params }, nodes: Nodes): Params | undefined {
   const place = filmPlace(id)
+  if (place?.type === 'shot') return { references: [] }
   const first = id === filmId('episode', FIRST_EPISODE)
   if (!place || !(first || place.type === 'story' || place.type === 'cut')) return undefined
   const { [id]: _, ...others } = nodes

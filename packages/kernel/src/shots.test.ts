@@ -1,0 +1,170 @@
+/** A shot of a film, its cards on the canvas and its clips, on the real bus with the app's commands. */
+import { builtinCommands, CommandBus, type EdgeRecord, type NodeRecord } from '@picreation/core'
+import { describe, expect, it } from 'vitest'
+import { APP_NODE_TYPES } from './appManifest'
+import { appCommands } from './commands'
+import { NodeTypes } from './nodeTypes'
+import { filmEdit, filmId, readFilm, replaceEpisode, type Episode } from './shared/film'
+import { defaultRecipe, IMAGE, OUT, type Result } from './shared/image'
+import { shotShows, shotVersions } from './shared/shots'
+import type { StoryShot } from './shared/story'
+
+const types = new NodeTypes(APP_NODE_TYPES)
+const recipe = defaultRecipe(
+  { model: 'moss', tier: 'high', width: 1024, height: 1024, count: 1 },
+  { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+)
+
+const file = (digit: string, ext = 'png') => `${digit.repeat(64)}.${ext}`
+/** What a run made, by the kind of its file. */
+function result(asset: string): Result {
+  if (asset.endsWith('.png')) return { asset, width: 1920, height: 1080 }
+  if (asset.endsWith('.wav')) return { kind: 'audio', asset, width: 512, height: 128, duration: 2 }
+  return { kind: 'video', asset, width: 1280, height: 720, duration: 5, poster: file('f') }
+}
+/** A card of shot `shotId` that shows the last of `files`. */
+const card = (id: string, files: string[] = [], shotId = 's1'): NodeRecord => ({
+  id,
+  type: IMAGE,
+  position: { x: 0, y: 0 },
+  params: { name: id, shotId, recipe, results: files.map(result), current: Math.max(0, files.length - 1), size: 256 },
+})
+const starts = (from: string, to: string): EdgeRecord => ({
+  id: `${from}-${to}`,
+  from: { node: from, port: OUT },
+  to: { node: to, port: 'first' },
+})
+const shot = (id: string, words: Partial<StoryShot> = {}): StoryShot => {
+  const empty = { number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '' }
+  return { id, action: '', ...empty, imageIds: [], ...words }
+}
+
+const revision = { id: 'v1', created: 1, notes: '', avoid: '', references: [], variant: '' }
+const lin: NodeRecord = {
+  id: filmId('entity', 'lin'),
+  type: 'entity',
+  position: { x: 0, y: 0 },
+  params: { name: '林晚', kind: 'character', current: 'v1', revisions: [revision], created: 1 },
+}
+
+/** A film of `shots` with `nodes` on its canvas, open to people who each have an account. */
+function setup(nodes: NodeRecord[], { edges = [], shots = [shot('s1'), shot('s2')] }: { edges?: EdgeRecord[]; shots?: StoryShot[] } = {}) {
+  const story: NodeRecord = {
+    id: filmId('story', 'episode-1'),
+    type: 'story',
+    position: { x: 0, y: 0 },
+    params: { title: '', script: '', shots },
+  }
+  const table = <T extends { id: string }>(items: T[]) => Object.fromEntries(items.map((item) => [item.id, item]))
+  const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+    newId: () => 'unused',
+    document: { nodes: table([story, ...nodes]), edges: table(edges) },
+    onListenerError: (error) => {
+      throw error
+    },
+    check: (changes, document) => types.check(changes, document),
+    basis: (node) => types.basis(node),
+    restate: (node) => types.restate(node),
+    shown: (node, document) => types.shown(node, document),
+  })
+  const run = (command: string, args: unknown, account = 'a') => bus.execute({ command, args, actor: `user:${account}`, account })
+  /** The first episode, each record of the document being one its type accepts. */
+  const episode = () => {
+    expect(Object.values(bus.document.nodes).flatMap((node) => types.validate(node) ?? [])).toEqual([])
+    return readFilm(bus.document.nodes).film.episodes[0]!
+  }
+  const edit = (change: Partial<Episode>, account = 'a') => {
+    const { film } = readFilm(bus.document.nodes)
+    return run('film.save', filmEdit(film, replaceEpisode(film, { ...episode(), ...change }), bus.document.nodes, 1), account)
+  }
+  const undo = (account = 'a') => bus.undoByAccount(account, { actor: `user:${account}` })
+  const shows = (id = 's1') => shotShows(bus.document, id)
+  return { bus, run, edit, undo, episode, shows }
+}
+
+describe('what a shot shows', () => {
+  const picture = card('picture', [file('1')])
+  const video = card('video', [file('2', 'mp4')])
+  const waiting = card('waiting')
+
+  it.each<[string, { cards: NodeRecord[]; edges?: EdgeRecord[]; named?: string }, string | undefined]>([
+    ['nothing while no card has anything to show', { cards: [waiting] }, undefined],
+    ['its first video, whatever stands before it', { cards: [picture, video, card('later', [file('3', 'mp4')])] }, 'video'],
+    ['its first picture while no video is there', { cards: [waiting, picture, card('later', [file('3')])] }, 'picture'],
+    ['the card chosen, though it has a video', { cards: [picture, video], named: 'picture' }, 'picture'],
+    [
+      'the picture that the video chosen starts from, until the video is there',
+      { cards: [card('before', [file('3')]), picture, waiting], edges: [starts('picture', 'waiting')], named: 'waiting' },
+      'picture',
+    ],
+    [
+      'as if none were chosen while a video chosen starts from a picture of something else',
+      { cards: [card('other', [file('3')], 's2'), picture, waiting], edges: [starts('other', 'waiting')], named: 'waiting' },
+      'picture',
+    ],
+    ['as if none were chosen once the card chosen is gone', { cards: [picture, video], named: 'gone' }, 'video'],
+    [
+      'as if none were chosen when the card shows another shot',
+      { cards: [picture, card('other', [file('3')], 's2')], named: 'other' },
+      'picture',
+    ],
+    ['no voice made for it', { cards: [card('voice', [file('4', 'wav')]), picture] }, 'picture'],
+  ])('is %s', (_, { cards, edges = [], named }, shown) => {
+    const { edit, shows } = setup(cards, { edges })
+    if (named) edit({ shots: [{ id: 's1', references: [], card: named }] })
+    expect(shows()?.card).toBe(shown)
+  })
+
+  it('is what a film plays: the file, how long it runs and the card to find it on', () => {
+    const { shows } = setup([video])
+    const source = { asset: file('2', 'mp4'), kind: 'video', name: 'video', nodeId: 'video', width: 1280, height: 720 }
+    expect(shows()?.source).toEqual({ ...source, duration: 5, poster: file('f') })
+  })
+})
+
+describe('using a version of a shot', () => {
+  const cards = [card('one', [file('1'), file('2')]), card('two', [file('3'), file('4')]), card('other', [file('5')], 's2')]
+  const inUse = ({ bus }: ReturnType<typeof setup>) =>
+    shotVersions(bus.document, 's1').map(({ card, result, current, inUse }) => [card, result.asset, current, inUse])
+
+  it('shows it wherever the shot is shown, and one undo takes that back', () => {
+    const film = setup(cards)
+    const before = film.bus.document
+    expect(inUse(film)).toEqual([
+      ['one', file('1'), false, false],
+      ['one', file('2'), true, true],
+      ['two', file('3'), false, false],
+      ['two', file('4'), true, false],
+    ])
+    expect(film.run('shot.use', { shot: 's1', card: 'two', asset: file('3') })).toMatchObject({ ok: true })
+    expect(film.shows()?.source.asset).toBe(file('3'))
+    expect(inUse(film)).toEqual([
+      ['one', file('1'), false, false],
+      ['one', file('2'), true, false],
+      ['two', file('3'), true, true],
+      ['two', file('4'), false, false],
+    ])
+    film.undo()
+    expect(film.bus.document).toEqual(before)
+  })
+
+  it('leaves what someone else bound to the shot since when it is undone', () => {
+    const film = setup([...cards, lin])
+    film.run('shot.use', { shot: 's1', card: 'two', asset: file('3') })
+    const references = [{ entityId: 'lin', revisionId: 'v1' }]
+    film.edit({ shots: [{ id: 's1', references, card: 'two' }] }, 'b')
+    film.undo()
+    expect(film.episode().shots).toEqual([{ id: 's1', references }])
+  })
+
+  it.each([
+    ['a file its card does not have', { shot: 's1', card: 'one', asset: file('3') }],
+    ['a card of another shot', { shot: 's1', card: 'other', asset: file('5') }],
+    ['a shot that is in no storyboard', { shot: 's9', card: 'one', asset: file('1') }],
+  ])('refuses %s', (_, args) => {
+    const film = setup(cards)
+    const before = film.bus.document
+    expect(film.run('shot.use', args)).toMatchObject({ ok: false, code: 'failed' })
+    expect(film.bus.document).toBe(before)
+  })
+})

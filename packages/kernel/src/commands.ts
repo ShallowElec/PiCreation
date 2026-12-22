@@ -1,11 +1,12 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
 import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, type Transaction } from '@picreation/core'
 import { z } from 'zod'
-import { filmName, filmPlace, filmTypeNames, readFilm, type FilmEdit } from './shared/film'
+import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
 import { PROMPT, readImage, storedTextMode } from './shared/image'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
+import { shotCommands, storeFilm } from './shotCommands'
 
 /**
  * Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given.
@@ -346,16 +347,7 @@ const saveFilm = defineCommand({
     put: z.array(z.strictObject({ id: filmRecord, params: z.record(z.string(), z.json()) })),
     remove: z.array(filmRecord),
   }),
-  run(tx, { put, remove }) {
-    const { nodes } = tx.document
-    const { unreadable } = readFilm(nodes)
-    for (const { id, params } of put) {
-      // Whoever sent this was shown none of what is stored there, and would lose it without knowing.
-      if (unreadable.includes(id)) throw new CommandError(`无法读取${filmName(nodes, id)}`)
-      tx.put('nodes', { ...(nodes[id] ?? { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }), params })
-    }
-    for (const id of remove) tx.remove('nodes', id)
-  },
+  run: storeFilm,
 })
 
 /** The app's commands, each step field's type read through `fieldType` to name step changes in the undo history. */
@@ -372,4 +364,5 @@ export const appCommands = (fieldType: StepFieldType) => [
   rewire,
   like,
   arrange,
+  ...shotCommands,
 ]
