@@ -105,7 +105,7 @@ export function filmRoutes(
   }
   /** Has `work` done in a folder of its own, which goes after; one that cannot go does as the kernel starts next. */
   const inFolder = async <T>(name: string, work: (dir: string) => Promise<T>): Promise<T> => {
-    const dir = await mkdtemp(join(temp, name))
+    const dir = await mkdtemp(join(temp, `picreation-${name}`))
     try {
       return await work(dir)
     } finally {

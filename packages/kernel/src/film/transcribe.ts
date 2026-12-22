@@ -42,7 +42,7 @@ export async function transcribe({ source, sound, fps, language, models, temp, s
     )
   )
     throw new KernelError('unavailable', '当前 FFmpeg 不支持 Whisper 转写')
-  const dir = await mkdtemp(join(temp, 'speech-'))
+  const dir = await mkdtemp(join(temp, 'picreation-speech-'))
   try {
     // Fixed relative names keep the user's paths out of filter syntax and keep subtitle text out of process logs.
     await copyFile(model, join(dir, 'model.bin'), constants.COPYFILE_FICLONE)

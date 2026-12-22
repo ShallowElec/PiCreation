@@ -34,6 +34,6 @@ it('holds an upload in the folder for large files, and only until it is kept', a
   }
 
   expect(await upload(chunks())).toBe('kept.mp4')
-  expect(putFile.mock.lastCall?.[0].startsWith(join(temp, 'media-'))).toBe(true)
+  expect(putFile.mock.lastCall?.[0].startsWith(join(temp, 'picreation-media-'))).toBe(true)
   expect(await readdir(temp)).toEqual([])
 })
