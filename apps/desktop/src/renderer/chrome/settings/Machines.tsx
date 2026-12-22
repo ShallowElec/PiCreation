@@ -242,7 +242,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
           {list.map((m) => (
             <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} store={store} />
           ))}
-          {mayAdmin && own && <ColabCard store={store} offered={remoteMachines} />}
+          {remoteMachines && mayAdmin && own && <ColabCard store={store} />}
           <button className="machine-add" onClick={onAdd}>
             <Plus />
             <span>添加机器</span>
@@ -255,18 +255,13 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
   )
 }
 
-/**
- * The personal Colab CLI is local-only: it is deliberately absent from shared servers and members' settings. While remote
- * machines are not `offered`, it shows only a GPU that is still held.
- */
-function ColabCard({ store, offered }: { store: Store; offered: boolean }) {
+/** The personal Colab CLI is local-only: it is deliberately absent from shared servers and members' settings. */
+function ColabCard({ store }: { store: Store }) {
   const { colab: status, setColab: setStatus, error: unread, again } = useColab(store, true)
   const [name, setName] = useState('Google Colab')
   const [busy, setBusy] = useState(false)
   const [failed, setError] = useState<string | null>(null)
   const error = failed ?? unread
-  const holding = !!status && status.held.length + status.pending.length > 0
-  if (!offered && !holding) return null
   const refresh = () => {
     setError(null)
     again()
@@ -309,7 +304,7 @@ function ColabCard({ store, offered }: { store: Store; offered: boolean }) {
       <span className="engine-chips">
         <Chip tone="info">T4</Chip>
         <Chip>按任务</Chip>
-        {status?.busy && <Chip tone="info">生成中</Chip>}
+        {status?.busy && <Chip tone="info">{status.held.some((gpu) => gpu.releasing) ? '释放中' : '生成中'}</Chip>}
         {status?.pending.length ? <Chip tone="warn">GPU 未释放</Chip> : null}
       </span>
       {cli === 'missing' || cli === 'unsupported' ? (
@@ -351,7 +346,7 @@ function ColabCard({ store, offered }: { store: Store; offered: boolean }) {
         </div>
       ) : (
         <div className="machine-remove">
-          <button className="link" disabled={busy || holding} onClick={() => change(null)}>
+          <button className="link" disabled={busy || status.held.length + status.pending.length > 0} onClick={() => change(null)}>
             移除
           </button>
           <button className="link" disabled={busy} onClick={refresh}>

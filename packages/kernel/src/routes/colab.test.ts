@@ -251,6 +251,23 @@ it('keeps the picture of a task whose GPU was not given back, and tells of the G
   expect(await kernel.colabRelease(preview.id)).toMatchObject({ pending: [], held: [] })
 })
 
+it('ends the task under way when its GPU is to be released, and answers once it was given back', async () => {
+  onCli()
+  await kernel.colabConfigure('GPU')
+  const preview = await kernel.colabPreview(node, asset)
+  const uploading = new Promise<void>((resolve) => {
+    cli.commands.after = (action) => action === 'upload' && resolve()
+  })
+  await kernel.colabGenerate(preview.id)
+  await uploading
+
+  expect(await kernel.colabRelease(preview.id)).toMatchObject({ pending: [], held: [], busy: false })
+
+  expect([...cli.commands.held]).toEqual([])
+  const { document, runs } = await kernel.session()
+  expect([readImage(document.nodes[node])?.results, runs]).toEqual([[], []])
+})
+
 it('tells of a GPU left held also with Colab not added and remote machines off, but no page on another device', async () => {
   await recorded('left', '')
   await kernel.savePreferences({ ...(await kernel.session()).preferences, remoteMachines: false })

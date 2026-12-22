@@ -1,6 +1,6 @@
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, it } from 'vitest'
-import { busyDialog, mayQuit, quitDialog, QuitQuestion, type QuitAnswer, type ServerLoad } from './quitGuard'
+import { busyDialog, COLAB_DIALOG, mayQuit, quitDialog, QuitQuestion, type QuitAnswer, type ServerLoad } from './quitGuard'
 
 const BILLING: MachineInfo = {
   id: 'm-aaaaaaaaaa',
@@ -22,26 +22,37 @@ const SERVER: MachineInfo = {
 
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
- * (`load`); what was asked, shut down and said.
+ * (`load`); what was asked, shut down and said. With `gpu`, the answer about them, one task of Google Colab holds a GPU
+ * and another left one held; `release` is why they cannot be given back.
  */
 async function quit(
   machines: MachineInfo[] | Error,
   answer: QuitAnswer = 'cancel',
   shutdown?: Error,
-  { load = { online: [], running: 0, queued: 0 }, confirmed = false }: { load?: ServerLoad | Error; confirmed?: boolean } = {},
+  {
+    load = { online: [], running: 0, queued: 0 },
+    confirmed = false,
+    gpu,
+    release,
+  }: { load?: ServerLoad | Error; confirmed?: boolean; gpu?: QuitAnswer; release?: Error } = {},
 ) {
   const asked: string[] = []
   const confirms: string[] = []
   const shut: string[] = []
+  const freed: string[] = []
   const failed: string[] = []
   const quits = await mayQuit({
     machines: async () => {
       if (machines instanceof Error) throw machines
       return machines
     },
-    ask: async (message) => {
-      asked.push(message)
-      return answer
+    colab: async () => {
+      if (machines instanceof Error) throw machines
+      return gpu ? { held: [{ id: 'job-1' }], pending: ['job-2'] } : { held: [], pending: [] }
+    },
+    ask: async ({ message, detail = message }) => {
+      asked.push(detail)
+      return message === COLAB_DIALOG.message ? gpu! : answer
     },
     serverLoad: async () => {
       if (load instanceof Error) throw load
@@ -55,10 +66,14 @@ async function quit(
       if (shutdown) throw shutdown
       shut.push(id)
     },
+    release: async (id) => {
+      if (release) throw release
+      freed.push(id)
+    },
     failed: (message) => failed.push(message),
     log: () => undefined,
   })
-  return { quits, asked, confirms, shut, failed }
+  return { quits, asked, confirms, shut, freed, failed }
 }
 
 it.each<[string, MachineInfo[] | Error]>([
@@ -89,6 +104,28 @@ it('stays open, saying why, when a machine could not be told to shut down', asyn
   const { quits, failed } = await quit([BILLING], 'shutdown', new Error('连接中断'))
   expect(quits).toBe(false)
   expect(failed).toEqual(['远程机器关机失败：连接中断'])
+})
+
+it.each<[QuitAnswer, boolean, string[]]>([
+  ['shutdown', true, ['job-1', 'job-2']],
+  ['quit', true, []],
+  ['cancel', false, []],
+])('asks once about the GPUs of Google Colab, and on 「%s」 quits %s, giving back %j', async (gpu, quits, freed) => {
+  expect(await quit([], 'cancel', undefined, { gpu })).toMatchObject({ quits, asked: ['Google Colab 的 GPU 仍在占用'], freed })
+})
+
+it('shuts no machine down when the person stays at the question about Google Colab after it', async () => {
+  const { quits, asked, shut } = await quit([BILLING], 'shutdown', undefined, { gpu: 'cancel' })
+  expect({ quits, asked: asked.length, shut }).toEqual({ quits: false, asked: 2, shut: [] })
+})
+
+it('stays open, saying why, when a GPU could not be given back, with the machines shut down as asked', async () => {
+  const { quits, shut, failed } = await quit([BILLING], 'shutdown', undefined, { gpu: 'shutdown', release: new Error('连接中断') })
+  expect({ quits, shut, failed }).toEqual({ quits: false, shut: [BILLING.id], failed: ['GPU 释放失败：连接中断'] })
+})
+
+it('asks about a GPU of Google Colab with 释放并退出 first, which Enter picks, and 取消 last, which Escape does', () => {
+  expect(COLAB_DIALOG).toMatchObject({ buttons: ['释放并退出', '仍然退出', '取消'], defaultId: 0, cancelId: 2 })
 })
 
 it.each<[string, ServerLoad | Error, string]>([

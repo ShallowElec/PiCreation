@@ -282,6 +282,18 @@ it.each<[string, (commands: Commands, cancel: () => void) => void]>([
   await expect(new ColabCli({ dataDir: dir, runner: commands }).pending()).resolves.toEqual(['node_12'])
 })
 
+it('gives a GPU back once, whoever asks for it at the same time or again later', async () => {
+  const commands = new Commands()
+  commands.stop = false
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+  await colab.execute('node_13', png(), { prompt: '海', seed: 0 })
+  commands.stop = true
+
+  const released = await Promise.all([colab.release('node_13'), colab.release('node_13')])
+
+  expect([...released, await colab.release('node_13')]).toEqual(Array(3).fill({ phase: 'released' }))
+})
+
 it('rejects an invalid input before allocating a session', async () => {
   const commands = new Commands()
   const colab = new ColabCli({ dataDir: dir, runner: commands })

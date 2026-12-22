@@ -159,6 +159,22 @@ it('keeps removal unavailable until each pending Colab GPU is released', async (
   expect(release).toHaveBeenCalledWith('job-1')
 })
 
+it('says on the Colab card that a GPU is being given back, not that it generates', async () => {
+  const { shown } = place()
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: [],
+    held: [{ id: 'job-1', releasing: true }],
+    busy: true,
+  })
+  await shown.settle()
+  expect(shown.text()).toContain('释放中')
+  expect(shown.text()).not.toContain('生成中')
+})
+
 it('warns on each card when the keys are not in the system keychain', async () => {
   const state: MachinesState = { keyProtection: 'vault', machines: [MACHINE] }
   vi.spyOn(api, 'machinesList').mockResolvedValue(state)

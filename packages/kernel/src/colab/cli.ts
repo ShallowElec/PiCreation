@@ -129,8 +129,8 @@ export class ColabCli {
   readonly #id: () => string
   readonly #log: (message: string) => void
   readonly #changed: () => void
-  /** The GPUs jobs of this process hold, by job. */
-  readonly #held = new Map<string, ColabHeld>()
+  /** The GPUs jobs of this process hold, by job, and what came of giving each back once that is known. */
+  readonly #held = new Map<string, { gpu: ColabHeld; released: PromiseWithResolvers<ColabRelease> }>()
   /** Jobs whose GPU was given back, for a record that could not be removed. */
   readonly #released = new Set<string>()
 
@@ -187,7 +187,7 @@ export class ColabCli {
 
   /** The GPUs jobs of this process hold now, those being given back among them. */
   held(): ColabHeld[] {
-    return [...this.#held.values()]
+    return [...this.#held.values()].map(({ gpu }) => gpu)
   }
 
   /**
@@ -208,13 +208,17 @@ export class ColabCli {
 
   /**
    * Stops exactly the session of job `id`: the one its record names, or the one the CLI lists under the job's id when
-   * the record is damaged. It never calls `stop --all` or a session inferred by the CLI.
+   * the record is damaged. It never calls `stop --all` or a session inferred by the CLI. A job under way gives its GPU
+   * back as it ends, which this waits for.
    */
   async release(id: string): Promise<ColabRelease> {
     this.#assertId(id)
     const record = await this.status(id).catch(() => undefined)
-    if (record === null) throw new Error('找不到 Google Colab 任务')
-    return this.#release(id, record)
+    // Looked up after the read, so that of two calls at once the second joins the first.
+    const held = this.#held.get(id)
+    if (held) return held.released.promise
+    // A record is there from before `new` until the GPU was given back, so a job without one holds none.
+    return record === null ? { phase: 'released' } : this.#release(id, record)
   }
 
   /**
@@ -264,7 +268,7 @@ export class ColabCli {
       this.#hold({ id, since: now.getTime() })
       await this.#save(record)
     } catch (error) {
-      this.#letGo(id)
+      this.#letGo(id, { phase: 'released' })
       await rm(job, { recursive: true, force: true })
       throw error
     }
@@ -320,22 +324,29 @@ export class ColabCli {
   }
 
   #hold(gpu: ColabHeld): void {
-    this.#held.set(gpu.id, gpu)
+    const { released } = this.#held.get(gpu.id) ?? { released: Promise.withResolvers<ColabRelease>() }
+    this.#held.set(gpu.id, { gpu, released })
     this.#changed()
   }
 
-  #letGo(id: string): void {
-    if (this.#held.delete(id)) this.#changed()
+  /** Job `id` no longer holds its GPU, or it is not known to be given back: `how` says which. */
+  #letGo(id: string, how: ColabRelease): void {
+    const held = this.#held.get(id)
+    if (!held) return
+    this.#held.delete(id)
+    held.released.resolve(how)
+    this.#changed()
   }
 
   /** Gives the GPU of job `id` back; `record` is undefined when it is damaged, and is then left as it is. */
   async #release(id: string, record: ColabRecord | undefined): Promise<ColabRelease> {
-    this.#hold({ id, ...this.#held.get(id), releasing: true })
+    this.#hold({ id, ...this.#held.get(id)?.gpu, releasing: true })
     const releaseError = await this.#stop(id, record?.session ?? (await this.#listed(id)))
     if (releaseError !== null && record)
       await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError })))
-    this.#letGo(id)
-    return releaseError === null ? { phase: 'released' } : { phase: 'release-unconfirmed', releaseError }
+    const how: ColabRelease = releaseError === null ? { phase: 'released' } : { phase: 'release-unconfirmed', releaseError }
+    this.#letGo(id, how)
+    return how
   }
 
   /**

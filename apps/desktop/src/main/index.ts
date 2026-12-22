@@ -27,6 +27,7 @@ import {
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
 import type { Calls, Install } from '@picreation/kernel/shared/api'
+import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
@@ -38,7 +39,7 @@ import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
-import { busyDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
+import { busyDialog, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { installAgent, type AgentInstallPlan } from './agentInstall'
@@ -307,7 +308,7 @@ function stopKernel(): Promise<void> {
   return exited
 }
 
-/** How long quitting, or a window moved to a server, waits for the kernel to list the machines. */
+/** How long quitting, or a window moved to a server, waits for the kernel to list the machines, and Colab's GPUs. */
 const MACHINES_MS = 5000
 
 /**
@@ -323,6 +324,9 @@ const listMachines = () =>
     },
   )
 
+/** What the kernel knows of the GPUs of Google Colab its tasks hold or left held, waited for as the machines are. */
+const colabStatus = () => callKernel<ColabStatus>('rpc/colabStatus', `Bearer ${token}`, [false], AbortSignal.timeout(MACHINES_MS))
+
 const localKernel = new LocalKernel({
   start: async () => {
     // Where it listened before: the address anything outside the app was given this launch.
@@ -334,8 +338,14 @@ const localKernel = new LocalKernel({
   onServer: () => theWindow.shown.page === 'server' && !servers.list.current?.ssh,
   // Settled within `listMachines`' timeout, which fails them all: a kernel that does not answer is kept running.
   reliance: async () => {
-    const [tokens, remote, machines, work] = await Promise.all([admin('tokens.list'), admin('remote.get'), listMachines(), admin('work')])
-    return { tokens, remote: remote.enabled, machines, ...work }
+    const [tokens, remote, machines, colab, work] = await Promise.all([
+      admin('tokens.list'),
+      admin('remote.get'),
+      listMachines(),
+      colabStatus(),
+      admin('work'),
+    ])
+    return { tokens, remote: remote.enabled, machines, colab, ...work }
   },
   log: (message) => console.error(`[kernel] ${message}`),
 })
@@ -670,30 +680,28 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
 })
 
-/** Asks, before the kernel stops, about each remote machine that would go on billing once the app is gone. */
+/** Asks with `options`, and answers which button was picked. */
+async function askWith(options: Electron.MessageBoxOptions): Promise<number> {
+  // On macOS the app goes on with its window closed, so the question may have no window to sit on.
+  const parent = theWindow.window
+  return (await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))).response
+}
+
+/** Asks, before the kernel stops, about each remote machine and Colab GPU that would go on billing once the app is gone. */
 const askQuit = () =>
   mayQuit({
     machines: listMachines,
-    ask: async (message) => {
-      const options = quitDialog(message)
-      // On macOS the app goes on with its window closed, so the question may have no window to sit on.
-      const parent = theWindow.window
-      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
-      return QUIT_CHOICES[response]?.answer ?? 'cancel'
-    },
+    colab: colabStatus,
+    ask: async (question) => QUIT_CHOICES[await askWith(question)]?.answer ?? 'cancel',
     serverLoad: async (m) => {
       const entry = m.transport.kind === 'ssh' ? servers.list.onMachine(m.id, m.transport.server?.address) : undefined
       if (!entry) throw new Error('这台电脑没有以所有者身份登录这台服务器')
       const [jobs, online] = await Promise.all([rpc('machineJobs', m.id), servers.online(entry)])
       return { ...jobs, online }
     },
-    confirm: async (message) => {
-      const parent = theWindow.window
-      const options = busyDialog(message)
-      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
-      return response === 1
-    },
+    confirm: async (message) => (await askWith(busyDialog(message))) === 1,
     shutdown: async (id) => void (await rpc('machineShutdown', id)),
+    release: async (id) => void (await rpc('colabRelease', id)),
     failed: (message) => dialog.showErrorBox('PiCreation 没有退出', message),
     log: (message) => console.error(`[quit] ${message}`),
   })
@@ -708,7 +716,7 @@ const quitQuestion = new QuitQuestion({
   log: (message) => console.error(`[quit] ${message}`),
 })
 
-// Quitting waits for the kernel, which stops after its last save, and first asks about machines left billing.
+// Quitting waits for the kernel, which stops after its last save, and first asks about what would go on billing.
 app.on('before-quit', (event) => {
   if (!kernel) return
   event.preventDefault()

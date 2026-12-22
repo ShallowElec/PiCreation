@@ -1,12 +1,13 @@
 /**
  * This machine's kernel while the window moves between it and servers. A window on a server needs nothing of it but
  * the tunnel to one reached over SSH, so on any other it stops unless something else relies on it: the browser extension
- * or an external agent paired to it, a device reaching it over remote access, a remote machine that would go on billing
- * with no kernel to turn it off (what quitting asks about, `quitGuard.ts`), or work under way that stopping would cut
- * short: a run, an agent turn or a download. It starts again before the window comes back to 本机.
+ * or an external agent paired to it, a device reaching it over remote access, a remote machine or a GPU of Google Colab
+ * that would go on billing with no kernel to turn it off (what quitting asks about, `quitGuard.ts`), or work under way
+ * that stopping would cut short: a run, an agent turn or a download. It starts again before the window comes back to 本机.
  */
 import type { Work } from '@picreation/kernel/shared/admin'
 import type { Principal } from '@picreation/kernel/shared/auth'
+import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 
 /** What could rely on the kernel besides the window: who reaches it, and the work under way on it. */
@@ -16,10 +17,11 @@ export interface Reliance extends Work {
   /** Whether remote access is on, which lets other devices reach it. */
   remote: boolean
   machines: MachineInfo[]
+  colab: Pick<ColabStatus, 'held' | 'pending'>
 }
 
 /** Whether something besides the window relies on the kernel at `now`, so it must keep running. */
-function reliedOn({ tokens, remote, machines, runs, turns, downloads }: Reliance, now: number): boolean {
+function reliedOn({ tokens, remote, machines, colab, runs, turns, downloads }: Reliance, now: number): boolean {
   const paired = tokens.some(
     (t) => (t.expiresAt === null || t.expiresAt > now) && (t.kind === 'agent' || (t.kind === 'device' && t.scopes.includes('sites'))),
   )
@@ -28,7 +30,7 @@ function reliedOn({ tokens, remote, machines, runs, turns, downloads }: Reliance
     runs.some((r) => r.state !== 'failed') ||
     turns > 0 ||
     downloads.some((d) => d.state === 'queued' || d.state === 'running' || d.state === 'verifying')
-  return paired || remote || machines.some(staysBilling) || working
+  return paired || remote || machines.some(staysBilling) || colab.held.length + colab.pending.length > 0 || working
 }
 
 export interface KernelDeps {

@@ -24,7 +24,15 @@ const BILLING: MachineInfo = {
   models: 0,
 }
 
-const NOTHING: Reliance = { tokens: [], remote: false, machines: [], runs: [], turns: 0, downloads: [] }
+const NOTHING: Reliance = {
+  tokens: [],
+  remote: false,
+  machines: [],
+  colab: { held: [], pending: [] },
+  runs: [],
+  turns: 0,
+  downloads: [],
+}
 
 /** The kernel with the window on a server, or on 本机 once `back` is called; what it was told to do. */
 function kernel(reliance: Reliance | Error) {
@@ -55,6 +63,7 @@ it.each<[string, Reliance | Error, boolean]>([
   ['keeps running when an external agent is', { ...NOTHING, tokens: [token('agent', ['view', 'edit', 'run'])] }, false],
   ['keeps running while remote access is on', { ...NOTHING, remote: true }, false],
   ['keeps running while a machine would go on billing without it', { ...NOTHING, machines: [BILLING] }, false],
+  ['keeps running while a GPU of Google Colab was not given back', { ...NOTHING, colab: { held: [], pending: ['job-1'] } }, false],
   ['keeps running while a generation is queued', { ...NOTHING, runs: [{ state: 'queued' }] }, false],
   ['keeps running while a generation runs', { ...NOTHING, runs: [{ state: 'running' }] }, false],
   ['stops when the only generation failed', { ...NOTHING, runs: [{ state: 'failed' }] }, true],
