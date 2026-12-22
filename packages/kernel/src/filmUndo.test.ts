@@ -1,5 +1,5 @@
 /** People and an agent in one film, on the real bus with the app's commands: what one takes back leaves the others' work. */
-import { builtinCommands, CommandBus, type Invocation } from '@picreation/core'
+import { builtinCommands, CommandBus, equal, type Invocation } from '@picreation/core'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,7 @@ import { appCommands } from './commands'
 import { NodeTypes } from './nodeTypes'
 import { Project } from './project'
 import type { AskRequest } from './shared/ask'
+import { editCut, planClipRanges, type EditAction } from './shared/editCut'
 import { emptyEpisode, filmEdit, readFilm, replaceEpisode, type Entity, type Episode, type Film } from './shared/film'
 import type { StoryDraft } from './shared/story'
 import { emptyCut, type Cut, type FilmClip } from './shared/timeline'
@@ -100,6 +101,12 @@ const entity = (id: string, name: string): Entity => ({
 })
 const sound = { id: 'w1', start: 0, frames: 24, track: 'dialogue' as const, source, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }
 const caption = { id: 't1', start: 0, frames: 24, text: '起雾了' }
+/** Where each sound and caption of `cut` stands: how many frames after the first of which clip. */
+const standing = (cut: Cut) => {
+  const clips = planClipRanges(cut)
+  const on = ({ start }: { start: number }) => clips.find((clip) => start < clip.end) ?? clips.at(-1)!
+  return new Map([...cut.sounds, ...cut.captions].map((item) => [item.id, { clip: on(item).id, after: item.start - on(item).start }]))
+}
 
 const words = (film: Film) => film.episodes.map((episode) => [episode.name, episode.story.script, episode.cuts[0]!.name])
 
@@ -231,19 +238,101 @@ describe('taking back an edit of a film others work in', () => {
     expect(frames()).toEqual([30, 99])
   })
 
-  it('leaves a cut at the rate one gave it once someone has put a caption on it there, and says so', async () => {
+  it.each<[string, EditAction, object]>([
+    ['put a caption on the next', { type: 'addCaption', caption: { ...caption, id: 't2', start: 24 } }, { w1: 72, t1: 72, t2: 48 }],
+    ['trimmed the one before it', { type: 'rippleTrim', clip: 'c0', frames: 14 }, { w1: 62, t1: 62 }],
+  ])('brings a deleted clip back with every sound and caption still on its own, after someone has %s', async (_, since, starts) => {
+    const { edit, film, undo } = setup()
+    const clips = ['c0', 'c1', 'c2', 'c3'].map(clip)
+    edit(
+      'c',
+      inCut(() => ({ clips, sounds: [{ ...sound, start: 72 }], captions: [{ ...caption, start: 72 }] })),
+    )
+    edit(
+      'a',
+      inCut((cut) => editCut(cut, { type: 'rippleDelete', clip: 'c1' })),
+    )
+    edit(
+      'b',
+      inCut((cut) => editCut(cut, since)),
+    )
+    expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 0 } })
+    const { sounds, captions } = film().episodes[0]!.cuts[0]!
+    expect(Object.fromEntries([...sounds, ...captions].map((item) => [item.id, item.start]))).toEqual(starts)
+  })
+
+  it('leaves each sound and caption the step did not move on its clip, after any mix of edits, and redoes the step', async () => {
+    let checked = 0
+    for (let seed = 1; seed <= 30; seed++) {
+      let state = seed
+      const int = (below: number) => (state = (state * 48271) % 2147483647) % below
+      const pick = <T>(items: readonly T[]) => items[int(items.length)]!
+      const { edit, film, undo, redo } = setup()
+      const cut = () => film().episodes[0]!.cuts[0]!
+      const clips = Array.from({ length: 12 }, (_, i) => clip(`c${i}`))
+      const sounds = [1, 5, 9].map((i) => ({ ...sound, id: `w${i}`, start: i * 24 }))
+      const captions = [2, 6, 10].map((i) => ({ ...caption, id: `t${i}`, start: i * 24 + 6 }))
+      edit(
+        'x',
+        inCut(() => ({ clips, sounds, captions })),
+      )
+      const moved = { a: new Set<string>(), b: new Set<string>(), c: new Set<string>() }
+      const anyone = () => pick(['a', 'b', 'c'] as const)
+      for (let i = 12; i < 24; i++) {
+        const [who, was, start] = [anyone(), cut(), int(300)]
+        const { id, frames } = pick(was.clips.filter((item) => !item.excluded && item.frames > 1))
+        const half = Math.ceil(frames / 2)
+        const action = pick<EditAction>([
+          { type: 'rippleDelete', clip: id },
+          { type: 'rippleTrim', clip: id, frames: half },
+          { type: 'exclude', clip: id },
+          { type: 'split', clip: id, at: half, nextId: `c${i}` },
+          { type: 'moveClip', clip: id, to: int(was.clips.length) },
+          { type: 'addCaption', caption: { ...caption, id: `t${i}`, start } },
+          { type: 'moveCaption', caption: pick(was.captions).id, start },
+          { type: 'moveSound', sound: pick(was.sounds).id, start },
+        ])
+        const now = editCut(was, action)
+        edit(
+          who,
+          inCut(() => now),
+        )
+        expect(cut()).toEqual(now)
+        const before = standing(was)
+        for (const [item, place] of standing(now)) if (!equal(place, before.get(item))) moved[who].add(item)
+      }
+      const [who, was] = [anyone(), cut()]
+      await undo(who)
+      const starts = new Map(planClipRanges(cut()).map((item) => [item.id, item.start]))
+      const left = new Map([...cut().sounds, ...cut().captions].map((item) => [item.id, item.start]))
+      for (const [item, place] of standing(was)) {
+        if (moved[who].has(item)) continue
+        expect(left.get(item)).toBe(starts.get(place.clip)! + place.after)
+        checked++
+      }
+      redo(who)
+      expect(cut()).toEqual(was)
+    }
+    expect(checked).toBeGreaterThan(100)
+  })
+
+  it.each<[string, Edit, number]>([
+    [
+      'at the rate one gave it',
+      inCut(({ clips }) => ({ fps: 48, clips: clips.map((item) => ({ ...item, frames: item.frames * 2 })) })),
+      96,
+    ],
+    ['with the clip one added', inCut(({ clips }) => ({ clips: [...clips, clip('c3')] })), 48],
+  ])('leaves a cut %s once someone has put a caption there, and says so', async (_, a, start) => {
     const { edit, film, undo } = setup()
     edit(
       'c',
       inCut(() => ({ clips: [clip('c1'), clip('c2')] })),
     )
-    edit(
-      'a',
-      inCut(({ clips }) => ({ fps: 48, clips: clips.map((item) => ({ ...item, frames: item.frames * 2 })) })),
-    )
+    edit('a', a)
     edit(
       'b',
-      inCut(() => ({ captions: [{ ...caption, start: 96 }] })),
+      inCut(() => ({ captions: [{ ...caption, start }] })),
     )
     const before = film()
     expect(await undo('a')).toMatchObject({ ok: false, code: 'conflict', label: '编辑剪辑' })
@@ -333,8 +422,8 @@ describe('taking back an edit of a film others work in', () => {
     ],
     [
       'a deleted clip, under another trimmed since',
-      inCut(({ clips }) => ({ clips: without(clips, 'c1') })),
-      inCut(({ clips }) => ({ clips: changed(clips, 'c2', { frames: 12 }) })),
+      inCut((cut) => editCut(cut, { type: 'rippleDelete', clip: 'c1' })),
+      inCut((cut) => editCut(cut, { type: 'rippleTrim', clip: 'c2', frames: 12 })),
       (_, { cuts }) => cuts[0]!.clips.map((c) => [c.id, c.frames]),
       [
         ['c1', 24],

@@ -1,7 +1,8 @@
 import type { NodeRecord } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
+import { editCut } from './editCut'
 import { emptyEpisode, filmEdit, filmName, filmPlace, openFilm, readFilm, replaceEpisode, type Film, type Take } from './film'
-import { emptyCut } from './timeline'
+import { emptyCut, type Cut, type FilmClip } from './timeline'
 
 const source = { asset: `${'a'.repeat(64)}.png`, kind: 'image' as const, name: '海面' }
 const take = (id: string, created = 1): Take => ({ id, shotId: 's1', source, created, references: [], notes: '', by: '' })
@@ -109,6 +110,43 @@ describe('taking an edit of a film apart', () => {
   it('stores a new episode without a script or a cut, which whoever first writes in it does', () => {
     const { put } = filmEdit(from, { ...from, episodes: [...from.episodes, emptyEpisode('three', '归港')] }, nodes, 9)
     expect(put).toEqual([{ id: 'episode/three', params: { name: '归港', created: 9 } }])
+  })
+
+  describe('in a cut', () => {
+    const clip = (id: string, frames = 24): FilmClip => {
+      return { id, name: id, inFrame: 0, frames, speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0, volume: 1 }
+    }
+    const captions = (starts: unknown[]) => starts.map((start, i) => ({ id: `t${i}`, start, frames: 5, text: '起雾了' }))
+    const cut: Cut = { ...emptyCut('cut-1'), clips: [clip('c1'), clip('c2')], captions: captions([6, 20, 30]) as Cut['captions'] }
+    const nodes = (cut: Cut) => stored(replaceEpisode(film, { ...first!, cuts: [cut] }))
+    const params = (cut: Cut) => nodes(cut)['cut/episode-1/cut-1']!.params
+
+    it.each<[string, Partial<Cut>, unknown[]]>([
+      [
+        'the clip it starts on, or the last past the end of the picture',
+        { clips: [clip('c1')] },
+        [
+          ['c1', 6],
+          ['c1', 20],
+          ['c1', 30],
+        ],
+      ],
+      ['the beginning while there is no clip', { clips: [] }, [6, 20, 30]],
+      ['the beginning while its track is not in sync', { sync: [] }, [6, 20, 30]],
+    ])('counts a caption’s start from %s', (_, over, starts) => {
+      expect(params({ ...cut, ...over })['captions']).toEqual(captions(starts))
+      expect(readFilm(nodes({ ...cut, ...over })).film.episodes[0]!.cuts).toEqual([{ ...cut, ...over }])
+    })
+
+    it('writes of a ripple the clip it trims and the captions that come to stand on another', () => {
+      const trimmed = params(editCut(cut, { type: 'rippleTrim', clip: 'c1', frames: 12 }))
+      const starts = [
+        ['c1', 6],
+        ['c2', 8],
+        ['c2', 6],
+      ]
+      expect(trimmed).toEqual({ ...params(cut), clips: [clip('c1', 12), clip('c2')], captions: captions(starts) })
+    })
   })
 
   it.each([

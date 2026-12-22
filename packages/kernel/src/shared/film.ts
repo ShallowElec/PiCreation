@@ -5,10 +5,11 @@
  */
 import { equal } from '@picreation/core'
 import { z } from 'zod'
+import { planClipRanges } from './editCut'
 import { isFilmType, type FilmType } from './nodeTypes'
 import { storySchema, type StoryDraft } from './story'
 import { suggestionSchema, type StorySuggestion } from './storySuggestions'
-import { cutRecordSchema, emptyCut, sourceSchema, type Cut } from './timeline'
+import { cutRecordSchema, emptyCut, sourceSchema, type Caption, type Cut, type CutRecord, type SoundClip, type Track } from './timeline'
 
 const id = z.string().min(1).max(256)
 const title = z.string().trim().min(1).max(128)
@@ -221,23 +222,50 @@ function valueOf({ type, item }: FilmPlace, params: Params): unknown {
   if (item === undefined) return params
   if (type !== 'cut' && type !== 'entity') return { id: item, ...params }
   const { created: _, ...own } = params
-  return type === 'cut' ? withLinks({ id: item, ...own } as Cut) : { id: item, ...own }
+  return type === 'cut' ? cutOf(item, own as Omit<CutRecord, 'created'>) : { id: item, ...own }
 }
 
-/** `cut` without its links to a clip or a sound that is gone, which undoing one step among others can leave. */
-function withLinks(cut: Cut): Cut {
-  const clips = new Set(cut.clips.map((clip) => clip.id))
+/**
+ * The cut a record holds, with every start as a frame of the cut, and without the links to a clip or a sound that is
+ * gone, which undoing one step among others can leave.
+ */
+function cutOf(id: string, cut: Omit<CutRecord, 'created'>): Cut {
+  const clips = new Map(planClipRanges(cut).map((clip) => [clip.id, clip.start]))
   const sounds = new Set(cut.sounds.map((sound) => sound.id))
+  const placed = <T extends CutRecord['sounds' | 'captions'][number]>(item: T) => {
+    const { start } = item
+    return { ...item, start: typeof start === 'number' ? start : clips.get(start[0])! + start[1] }
+  }
   return {
+    id,
     ...cut,
-    sounds: cut.sounds.map((sound) => {
+    sounds: cut.sounds.map((stored) => {
+      const sound = placed(stored)
       const { linkedClip, ...alone } = sound
       return linkedClip === undefined || clips.has(linkedClip) ? sound : alone
     }),
-    captions: cut.captions.map((caption) => {
+    captions: cut.captions.map((stored) => {
+      const caption = placed(stored)
       const { soundId, ...alone } = caption
       return soundId === undefined || sounds.has(soundId) ? caption : alone
     }),
+  }
+}
+
+/**
+ * `cut` as its record holds it: a sound or a caption on a track in `sync` starts at a frame of the clip under its start,
+ * or of the last clip when that is past the end of the picture.
+ */
+function byClip(cut: Cut) {
+  const clips = planClipRanges(cut)
+  const placed = (track: Track, item: SoundClip | Caption) => {
+    const clip = cut.sync.includes(track) ? (clips.find(({ end }) => item.start < end) ?? clips.at(-1)) : undefined
+    return clip ? { ...item, start: [clip.id, item.start - clip.start] } : item
+  }
+  return {
+    ...cut,
+    sounds: cut.sounds.map((sound) => placed(sound.track, sound)),
+    captions: cut.captions.map((caption) => placed('captions', caption)),
   }
 }
 
@@ -362,7 +390,7 @@ function recordsOf(film: Film): Map<string, Params> {
     add('story-version', [episode.id], episode.history)
     add('suggestion', [episode.id], episode.suggestions ?? [])
     add('shot', [episode.id], episode.shots)
-    add('cut', [episode.id], episode.cuts)
+    add('cut', [episode.id], episode.cuts.map(byClip))
     add('take', [episode.id], episode.takes)
     add('review', [episode.id], episode.reviews)
     add('export', [episode.id], episode.exports)

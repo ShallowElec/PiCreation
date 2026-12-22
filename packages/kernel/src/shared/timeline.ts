@@ -88,8 +88,26 @@ const distinct = (cut: Record<'clips' | 'sounds' | 'captions', { id: string }[]>
 }
 const REPEATED = '时间线片段重复'
 export const cutSchema = z.strictObject({ id, ...cutFields }).refine(distinct, REPEATED)
+/**
+ * Where a cut's record has a sound or a caption start: on a track in `sync` at a frame of a clip, elsewhere at a frame of
+ * the cut. It then stays on its clip when an undo changes the picture before it, whoever put it there. The clip and the
+ * frame are one value, as an undo of either alone would join it with somebody else's other.
+ */
+const start = z.union([frame, z.tuple([id, frame])])
 /** What a cut's record holds: its id is the record's own, and `created` keeps its place among the episode's cuts. */
-export const cutRecordSchema = z.strictObject({ ...cutFields, created: z.int().nonnegative() }).refine(distinct, REPEATED)
+export const cutRecordSchema = z
+  .strictObject({
+    ...cutFields,
+    sounds: z.array(soundSchema.extend({ start })),
+    captions: z.array(captionSchema.extend({ start })),
+    created: z.int().nonnegative(),
+  })
+  .refine(distinct, REPEATED)
+  .refine(({ clips, sounds, captions }) => {
+    const ids = new Set(clips.map((clip) => clip.id))
+    return [...sounds, ...captions].every((item) => typeof item.start === 'number' || ids.has(item.start[0]))
+  }, '找不到画面片段')
+export type CutRecord = z.infer<typeof cutRecordSchema>
 export type Cut = z.infer<typeof cutSchema>
 
 export function emptyCut(id: string, name = '剪辑 1'): Cut {
