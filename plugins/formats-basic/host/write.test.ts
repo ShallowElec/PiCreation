@@ -145,4 +145,22 @@ describe('writing the recipe into a picture', () => {
     expect((await readBack(twice)).own['name']).toBe('新灯塔')
     expect(twice.includes(Buffer.from('旧灯塔'))).toBe(false)
   })
+
+  it.each([
+    ['JPEG', (xmp: string) => picture().jpeg().withXmp(xmp).toBuffer(), jpegXmp],
+    ['WebP', (xmp: string) => picture().webp().withXmp(xmp).toBuffer(), webpXmp],
+  ])('a %s keeps what its platform says in XMP, but for its title and description', async (_, make, write) => {
+    const platform = [
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
+      '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"',
+      ' xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" Iptc4xmpExt:DigitalSourceType="trainedAlgorithmicMedia">',
+      '<dc:description><rdf:Alt><rdf:li xml:lang="x-default">a lighthouse</rdf:li></rdf:Alt></dc:description>',
+      '</rdf:Description></rdf:RDF></x:xmpmeta>',
+    ].join('')
+    const written = write(await make(platform), meta())
+    const xmp = (await sharp(written).metadata()).xmp?.toString() ?? ''
+    expect(xmp).toContain('Iptc4xmpExt:DigitalSourceType="trainedAlgorithmicMedia"')
+    expect(xmp.match(/<dc:description>/g)).toHaveLength(1)
+    expect((await readBack(written)).description).toMatch(/^雾中灯塔\n/)
+  })
 })
