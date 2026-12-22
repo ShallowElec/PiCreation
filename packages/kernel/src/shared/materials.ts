@@ -1,0 +1,255 @@
+/**
+ * 素材库 as pages see it: the pictures, videos and sounds a person keeps for all their projects. A material is what they
+ * keep of one file, and the file is known by the SHA-256 of its bytes: the same bytes are never kept twice.
+ */
+import type { MediaKind } from '@picreation/plugin-api'
+import { z } from 'zod'
+import { recipeSchema, type Recipe } from './image'
+import { absolutePath } from './rpc'
+
+/** The files 素材库 takes, by the extension it keeps them under, with what each is and the media type it is served as. */
+export const MATERIAL_FORMATS: Record<string, { kind: MediaKind; type: string }> = {
+  png: { kind: 'image', type: 'image/png' },
+  jpg: { kind: 'image', type: 'image/jpeg' },
+  webp: { kind: 'image', type: 'image/webp' },
+  gif: { kind: 'image', type: 'image/gif' },
+  avif: { kind: 'image', type: 'image/avif' },
+  heic: { kind: 'image', type: 'image/heic' },
+  tif: { kind: 'image', type: 'image/tiff' },
+  bmp: { kind: 'image', type: 'image/bmp' },
+  svg: { kind: 'image', type: 'image/svg+xml' },
+  psd: { kind: 'image', type: 'image/vnd.adobe.photoshop' },
+  jxl: { kind: 'image', type: 'image/jxl' },
+  mp4: { kind: 'video', type: 'video/mp4' },
+  mov: { kind: 'video', type: 'video/quicktime' },
+  webm: { kind: 'video', type: 'video/webm' },
+  mkv: { kind: 'video', type: 'video/matroska' },
+  avi: { kind: 'video', type: 'video/x-msvideo' },
+  wav: { kind: 'audio', type: 'audio/wav' },
+  mp3: { kind: 'audio', type: 'audio/mpeg' },
+  m4a: { kind: 'audio', type: 'audio/mp4' },
+  aac: { kind: 'audio', type: 'audio/aac' },
+  flac: { kind: 'audio', type: 'audio/flac' },
+  ogg: { kind: 'audio', type: 'audio/ogg' },
+  aiff: { kind: 'audio', type: 'audio/aiff' },
+}
+
+/** What to take from a material, its 参考内容: the marks, by the word pages show, prompts use and a search finds them by. */
+export const ASPECTS = {
+  composition: '构图',
+  light: '光影',
+  colour: '配色',
+  clothing: '服装',
+  texture: '质感',
+  style: '风格',
+} as const
+export type Aspect = keyof typeof ASPECTS
+const aspects = z.array(z.enum(Object.keys(ASPECTS) as [Aspect, ...Aspect[]]))
+
+/**
+ * What 素材库 filters by. `shape`: `wide` from 2:1 on, `square` within a tenth, else `landscape` or `portrait`. `size`, by
+ * the longer side in pixels: `small` under 1000, `medium` under 2000, `large` under 4000, else `huge`. `length`, of videos
+ * and sounds: up to 5, 15 or 60 seconds, else `longer`. The others count under what they are.
+ */
+export const MATERIAL_FACETS = ['kind', 'shape', 'size', 'format', 'licence', 'length'] as const
+export type MaterialFacet = (typeof MATERIAL_FACETS)[number]
+
+/**
+ * A search of 素材库. A material passes a facet when it has any of the values asked for it, and every facet asked. `text`
+ * matches when each word is somewhere in its name, note, marks, prompt, source, author, file name or 合集.
+ */
+const search = {
+  /**
+   * The list searched: everything kept, what is in no 合集 yet, the 回收站, one 合集 with those inside it, or one linked
+   * folder. What only a linked folder holds is not waiting to be sorted, so 未分类 leaves it out.
+   */
+  in: z
+    .union([z.enum(['all', 'unsorted', 'bin']), z.strictObject({ collection: z.uuid() }), z.strictObject({ folder: z.uuid() })])
+    .default('all'),
+  text: z.string().max(1000).default(''),
+  facets: z.partialRecord(z.enum(MATERIAL_FACETS), z.array(z.string())).default({}),
+  /** A colour to be near, as `#rrggbb`. */
+  colour: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .optional(),
+  /** What to look like: another material. */
+  like: z.strictObject({ id: z.uuid() }).optional(),
+  /** Added from this moment on, and before this one, in ms since the epoch. */
+  since: z.number().optional(),
+  until: z.number().optional(),
+  /** `closest` when a colour or a likeness is asked, else `newest`; `bytes` has the largest file first. */
+  order: z.enum(['newest', 'oldest', 'name', 'bytes', 'closest']).optional(),
+}
+const savedSearchSchema = z.strictObject(search)
+export const materialQuerySchema = z.strictObject({
+  ...search,
+  offset: z.int().min(0).default(0),
+  limit: z.int().min(1).max(1000).default(200),
+})
+/** A search with its defaults filled in, and one kept among the 合集. */
+export type MaterialSearch = z.output<typeof materialQuerySchema>
+export type SavedSearch = z.output<typeof savedSearchSchema>
+
+/** Whether a file has been read for its size, colours and the rest; a failed one has a `reason`. */
+export type FileState = 'waiting' | 'ready' | 'failed'
+
+/** What a grid shows of a material. */
+export interface MaterialTile {
+  id: string
+  kind: MediaKind
+  name: string
+  /** Its file, by which that and its small pictures are served (`materialUrl`, `materialThumbUrl`). */
+  hash: string
+  width?: number
+  height?: number
+  /** Seconds, of a video or sound. */
+  duration?: number
+  /** Of a sound: about 200 peaks over its length, 0 to 255. */
+  wave?: number[]
+  /** How many others look like it. */
+  similar: number
+  state: FileState
+  reason?: string
+  /** Its file is in linked folders alone: deleting it leaves the file there. */
+  linked?: true
+}
+
+/** One time a material was brought in: how, and what was said of it then. */
+export interface MaterialSource {
+  how: 'dropped' | 'pasted' | 'chosen' | 'web' | 'frame'
+  at: number
+  /** The file's name. */
+  name?: string
+  page?: string
+  title?: string
+  author?: string
+  licence?: string
+  /** The material a frame of it was taken from. */
+  from?: string
+}
+
+/** Everything a page shows of one material. */
+export interface MaterialDetail extends MaterialTile {
+  format: string
+  bytes: number
+  added: number
+  /** When it went into the 回收站. */
+  deleted?: number
+  note: string
+  aspects: Aspect[]
+  /** Up to five, as `#rrggbb`, with the share of the picture each has, the largest first. */
+  colours: { hex: string; share: number }[]
+  /** What it was made with, as its file or its card said, and the importer that read it in the file, by name. */
+  prompt?: { text: string; from?: string }
+  /** The whole recipe it was kept with. */
+  recipe?: Recipe
+  /** As a person or the page it came from said, else as its file does. */
+  author?: string
+  licence?: string
+  /** The newest first. */
+  sources: MaterialSource[]
+  /** The 合集 it is in, by id. */
+  collections: string[]
+  /** Those that look like it, the closest first. */
+  alike: MaterialTile[]
+}
+
+export interface MaterialsPage {
+  tiles: MaterialTile[]
+  /** How many match in all. */
+  total: number
+  /** By facet and value, how many would match with that value asked in place of the facet's others. */
+  facets: Record<MaterialFacet, Record<string, number>>
+}
+
+/** A 合集, or a search kept among them. */
+export interface MaterialCollection {
+  id: string
+  name: string
+  /** The 合集 it stands in. */
+  parent: string | null
+  /** The file its cover shows: the one chosen, else its newest that has a picture. */
+  cover: string | null
+  /** Those in it and in the 合集 inside it, each once. */
+  count: number
+  /** Of a kept search, what it searches. */
+  query?: SavedSearch
+}
+
+/** How the library stands, as the `materials` channel tells it. */
+export interface MaterialsState {
+  /** Raised by every change, so that a page knows when to search again. */
+  revision: number
+  /** How many each list holds. */
+  counts: Record<'all' | 'unsorted' | 'bin', number>
+  /** In the order they were made. */
+  collections: MaterialCollection[]
+  /** Files not read yet, and files that could not be. */
+  left: number
+  failed: number
+  /**
+   * The index could not be read at start: when the copy that took its place was made, null when there was none, and how
+   * many files it did not list were taken in again.
+   */
+  restored?: { from: number | null; found: number }
+}
+
+/** Something 素材库 could not read. */
+export interface MaterialProblem {
+  /** The material whose file it is. */
+  id: string
+  name: string
+  reason: string
+}
+
+const line = (max: number) => z.string().trim().min(1).max(max)
+const note = z.string().max(10_000)
+
+/** What may be said of a file when it is brought in. */
+const said = {
+  /** The file's name. */
+  name: line(300).optional(),
+  how: z.enum(['dropped', 'pasted', 'chosen', 'web']).default('dropped'),
+  page: z
+    .url({ protocol: /^https?$/ })
+    .max(4000)
+    .optional(),
+  title: line(500).optional(),
+  author: line(300).optional(),
+  licence: line(300).optional(),
+  note: note.optional(),
+  /** What it was made with, when its file does not say. */
+  recipe: recipeSchema.optional(),
+  /** The video it is a frame of. */
+  from: z.uuid().optional(),
+}
+/** A file to keep: one sent to `POST /materials`, by the id that answered, or one on the kernel's machine. */
+export const materialEntrySchema = z.union([
+  z.strictObject({ upload: z.uuid(), ...said }),
+  z.strictObject({ path: absolutePath('素材文件'), ...said }),
+])
+export type MaterialEntry = z.output<typeof materialEntrySchema>
+
+/**
+ * What became of a file to keep: a new material, one that was there already, one brought back from the 回收站, or the
+ * reason it was not taken.
+ */
+export type AddedMaterial = { id: string; was: 'new' | 'there' | 'bin' } | { reason: string }
+
+const changes = <T extends z.ZodType>(list: T) => z.strictObject({ add: list, remove: list }).partial()
+/** What to change on materials, on every one of them alike. */
+export const materialChangeSchema = z
+  .strictObject({ name: line(300), note, aspects: changes(aspects), collections: changes(z.array(z.uuid())) })
+  .partial()
+export type MaterialChange = z.output<typeof materialChangeSchema>
+
+/** A 合集 to make, or with its `id` to change: what is left out stays, and null empties. One with a `query` is a kept search. */
+export const collectionSchema = z.strictObject({
+  id: z.uuid().optional(),
+  name: line(100).optional(),
+  parent: z.uuid().nullable().optional(),
+  cover: z.uuid().nullable().optional(),
+  query: savedSearchSchema.optional(),
+})
+export type CollectionChange = z.output<typeof collectionSchema>

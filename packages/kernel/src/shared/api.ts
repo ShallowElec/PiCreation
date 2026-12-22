@@ -34,6 +34,7 @@ import { downloadsCalls } from './calls/downloads'
 import { filesCalls } from './calls/files'
 import { firstRunCalls } from './calls/firstRun'
 import { logsCalls } from './calls/logs'
+import { materialsCalls } from './calls/materials'
 import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
@@ -46,6 +47,7 @@ import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
 import type { ProjectRole } from './gateway'
 import type { Input, Provenance, Recipe } from './image'
+import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
 import type { FailedStep, Step } from './steps'
@@ -865,6 +867,7 @@ export const CALLS = {
   ...backendsCalls,
   ...pluginsCalls,
   ...modelsCalls,
+  ...materialsCalls,
   ...downloadsCalls,
   ...componentsCalls,
   ...filesCalls,
@@ -952,6 +955,8 @@ export const EVENTS = {
   /** New log lines, a few times a second at most. */
   log: machine<LogBatch>('admin'),
   models: machine<ModelsState>('view'),
+  /** How 素材库 stands, once a second at most while its files are read. */
+  materials: person<MaterialsState>('own'),
   /** The queue, a few times a second at most while something downloads. */
   downloads: machine<DownloadsState>('admin'),
   /** The remote machines, as `machinesList` answers, after any of them changed; none while `remoteMachines` is off. */
@@ -1023,6 +1028,10 @@ export const assetUrl = (asset: string): string => `assets/${asset}`
 export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}`
 /** `thumbUrl` of a picture in another project of the last `listProjects`, which names that project by its `key`. */
 export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/thumbs/${width}/${asset}`
+/** The file `hash` of 素材库 (`MaterialTile.hash`), served as `assetUrl` serves an asset. */
+export const materialUrl = (hash: string): string => `materials/${hash}/file`
+/** A WebP of a picture of 素材库, as `thumbUrl` of an asset. */
+export const materialThumbUrl = (hash: string, width: ThumbWidth): string => `materials/${hash}/thumbs/${width}`
 /** An icon file of plugin `plugin` that its manifest or a site of it names, by its path in the plugin folder. */
 export const pluginIconUrl = (plugin: string, path: string): string =>
   `plugins/${encodeURIComponent(plugin)}/icons/${path.split('/').map(encodeURIComponent).join('/')}`

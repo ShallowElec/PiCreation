@@ -20,6 +20,8 @@ import type { AskRequest, PendingAsk } from './shared/ask'
 import { ROLES, type Presence, type Principal, type Scope } from './shared/auth'
 import {
   CALLS,
+  materialThumbUrl,
+  materialUrl,
   PROTOCOL,
   type BackendInfo,
   type ContributionsState,
@@ -32,6 +34,7 @@ import {
   type Update,
 } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+import type { MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
@@ -472,6 +475,43 @@ describe('the HTTP layer', () => {
     expect((await thumb(listed!.key, 'project.json')).status).toBe(404)
   })
 
+  it('takes a file for 素材库, tells its pages, and serves it by its hash whole, in ranges and small', async () => {
+    const wide = await sharp({ create: { width: 600, height: 300, channels: 3, background: '#a06030' } })
+      .png()
+      .toBuffer()
+    const { upload } = (await (await fetch(`${base}/materials`, { method: 'POST', headers: auth, body: wide })).json()) as {
+      upload: string
+    }
+    const hash = createHash('sha256').update(wide).digest('hex')
+    await nextEvent<MaterialsState>(
+      'materials',
+      (state) => state.counts.all > 0,
+      async () =>
+        expect((await call('addMaterials', [{ upload, name: '沙丘.png' }])).body).toEqual([{ id: expect.any(String), was: 'new' }]),
+    )
+    expect((await call('queryMaterials', { text: '沙丘' })).body).toMatchObject({ tiles: [{ name: '沙丘', hash }], total: 1 })
+    const at = (path: string, headers = {}) => fetch(`${base}/${path}`, { headers: { ...auth, ...headers } })
+    const whole = await at(materialUrl(hash))
+    expect([whole.headers.get('content-type'), Buffer.from(await whole.arrayBuffer())]).toEqual(['image/png', wide])
+    const part = await at(materialUrl(hash), { range: 'bytes=10-19' })
+    expect([part.status, Buffer.from(await part.arrayBuffer())]).toEqual([206, wide.subarray(10, 20)])
+    const small = await at(materialThumbUrl(hash, 256))
+    expect((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width).toBe(256)
+    for (const none of [materialUrl('0'.repeat(64)), materialThumbUrl('0'.repeat(64), 256), 'materials/index.sqlite'])
+      expect((await at(none)).status).toBe(404)
+  })
+
+  it('serves an SVG of 素材库 so that no script in it runs when it is opened by itself', async () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+    const { upload } = (await (await fetch(`${base}/materials`, { method: 'POST', headers: auth, body: svg })).json()) as { upload: string }
+    await call('addMaterials', [{ upload }])
+    const { headers } = await fetch(`${base}/${materialUrl(createHash('sha256').update(svg).digest('hex'))}`, { headers: auth })
+    expect([headers.get('content-type'), headers.get('content-security-policy')]).toEqual([
+      'image/svg+xml',
+      expect.stringMatching(/^default-src 'none';.*\bsandbox$/),
+    ])
+  })
+
   it('serves the skills MCP offers as files with the token, and no other file', async () => {
     const skill = await fetch(`${base}/skills/picreation/SKILL.md`, { headers: auth })
     expect([skill.status, skill.headers.get('content-type'), await skill.text()]).toEqual([
@@ -840,6 +880,13 @@ describe('tokens and their scopes', () => {
     await (await openStream(undefined, token)).close()
   })
 
+  it('keeps 素材库 from someone the project is only shared with', async () => {
+    const { token } = await makeToken([...ROLES.editor])
+    const headers = { authorization: `Bearer ${token}` }
+    expect((await fetch(`${base}/materials`, { method: 'POST', headers, body: PNG })).status).toBe(403)
+    expect((await fetch(`${base}/${materialUrl('0'.repeat(64))}`, { headers })).status).toBe(403)
+  })
+
   it.each([
     [['view', 'edit'], 'node.create', 200],
     [['view', 'run'], 'node.create', 403],
@@ -1131,6 +1178,7 @@ describe('a gateway naming the person a request is for', () => {
   const outside = join(tmpdir(), 'elsewhere')
   /** Every call that takes a path on the kernel's machine, with that path outside the person's folder. */
   const PATH_CALLS: [string, keyof typeof CALLS, unknown[]][] = [
+    ['addMaterials', 'addMaterials', [[{ upload: '00000000-0000-4000-8000-000000000000' }, { path: join(outside, 'x.png') }]]],
     [
       'exportPictures',
       'exportPictures',

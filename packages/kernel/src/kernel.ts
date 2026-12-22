@@ -44,6 +44,7 @@ import { SshHome } from './machines/ssh'
 import { freePort } from './machines/sshTransport'
 import { MachineServing } from './machines/serving'
 import { ServerTunnels } from './machines/tunnels'
+import { Materials } from './materials/materials'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
 import { ModelLibrary } from './modelLibrary'
@@ -90,6 +91,7 @@ import { firstRunRoutes } from './routes/firstRun'
 import { logsRoutes } from './routes/logs'
 import { collaborationRoutes } from './routes/collaboration'
 import { machinesRoutes } from './routes/machines'
+import { materialsRoutes } from './routes/materials'
 import { modelsRoutes } from './routes/models'
 import { pluginsRoutes } from './routes/plugins'
 import { projectRoutes } from './routes/project'
@@ -130,6 +132,7 @@ import {
 } from './shared/api'
 import { isPictureAsset, runnableModels } from './shared/image'
 import { statusProblem } from './shared/http'
+import { materialsCalls } from './shared/calls/materials'
 import type { DownloadsState, NetSettings } from './shared/models'
 import type { FirstRunInfo } from './shared/firstRun'
 import { onHosts } from './shared/sites'
@@ -366,6 +369,12 @@ export interface Kernel extends Api {
   thumbnailAt(asset: string, path: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** A WebP of a picture of the project `key` names in the last `listProjects`, as `thumbnail` makes; null for any other. */
   libraryThumbnail(key: string, asset: string, width: ThumbWidth): Promise<Uint8Array | null>
+  /** Keeps a file, the body of `POST /materials`, for `addMaterials`; returns its upload id. */
+  uploadMaterial(body: AsyncIterable<Uint8Array>): Promise<string>
+  /** The file `hash` of 素材库 and the media type it is served as; null when no material has it. */
+  materialFile(hash: string): { path: string; type: string } | null
+  /** A WebP of a picture of 素材库, as `thumbnail` makes; null when there is none to show. */
+  materialThumbnail(hash: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** Who holds `token`, the launch token or one made since; null for an unknown, revoked or expired one. */
   authenticate(token: string): Principal | null
   /** Redeems a pairing code for a device's token; null for a code that is wrong, used, void or expired. */
@@ -400,13 +409,16 @@ const SWEEP_MS = 60 * 60 * 1000
 const FAKE_PLUGIN = 'picreation.fake-backend'
 /** How often, in ms, a worker tells its clients what its people see of it, at most. */
 const SERVER_EVERY_MS = 1000
+/** How often, in ms, pages are told how 素材库 stands, at most: adding a folder of pictures changes it for each. */
+const MATERIALS_EVERY_MS = 1000
 /** How long a person's download waits for the server's worker to answer before they hear it cannot be reached. */
 const SERVER_REACH_MS = 60_000
 const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
+const NO_MATERIALS = '不支持：服务器上还不能使用素材库'
 /**
- * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, and its one
- * machine is the server, which only its owner sets up.
+ * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, its one machine
+ * is the server, which only its owner sets up, and a library of one person's is not the project's to open.
  */
 const SERVER_OWNED = {
   componentInstall: RUNTIMES_OWNED,
@@ -433,6 +445,7 @@ const SERVER_OWNED = {
   machineServe: MACHINES_OWNED,
   machineOwnerInvite: MACHINES_OWNED,
   machineServerUpdate: MACHINES_OWNED,
+  ...Object.fromEntries(Object.keys(materialsCalls).map((name) => [name, NO_MATERIALS])),
 } satisfies Partial<Record<keyof typeof CALLS, string>>
 
 /**
@@ -749,6 +762,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       error: (message) => logs.add('kernel', 'error', message),
     },
     network,
+  )
+  const materials = new Materials({
+    dir: join(dataDir, 'materials'),
+    changed: () => materialsNews.changed(),
+    warn: (message) => logs.add('kernel', 'warn', message),
+  })
+  const materialsNews = atMostEvery(
+    MATERIALS_EVERY_MS,
+    async () => emit('materials', materials.state()),
+    (error) =>
+      logs.add('kernel', 'warn', `could not tell how the library stands: ${error instanceof Error ? error.message : String(error)}`),
   )
   // Checks and runs edit steps in their plugins' processes, and answers the redraws and engine calls those runs make.
   const steps = new EditSteps({
@@ -1318,6 +1342,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     tunnels,
     downloads,
     library,
+    materials,
     queue,
     shares,
     plugins,
@@ -1388,6 +1413,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),
+    ...materialsRoutes(parts),
     ...downloadsRoutes(parts),
     ...componentsRoutes(parts),
     ...filesRoutes(parts),
@@ -1582,6 +1608,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const path = projects.pictureOf(key, asset)
       return path ? thumbnailAt(asset, path, width) : null
     },
+    uploadMaterial: (body) => materials.upload(body),
+    materialFile: (hash) => materials.file(hash),
+    materialThumbnail: (hash, width) => materials.thumbnail(hash, width),
     download: (id) => prepared.get(id),
     share: (id, key) => shares.open(id, key),
     // A worker's clients other than the owner's computer hold tokens of their own (`workerClients.ts`).
@@ -1623,6 +1652,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await queue.close()
       await updates.close()
       await library.close()
+      materialsNews.stop()
+      await materials.close()
       await closing
       await locked?.unlock()
       await envs.close()
@@ -1744,6 +1775,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await updates.load()
   // The server's models are its worker's, which its machine lists; this machine's folders are not looked through.
   if (!clientOf) await library.load()
+  if (!gateway && !clientOf && !options.worker) await materials.open()
   updates.start()
   void projects
     .sweep()
