@@ -2,7 +2,20 @@ import type { ProjectDocument } from '@picreation/core'
 import { activeCut, type Episode } from '@picreation/kernel/shared/film'
 import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
-import { cutSchema, laidOut, type Cut, type CutPlace, type FilmSource, type FilmClip } from '@picreation/kernel/shared/timeline'
+import {
+  cutSchema,
+  fitsSource,
+  framesLeft,
+  laidOut,
+  pictureLength,
+  type Caption,
+  type Cut,
+  type CutPlace,
+  type FilmClip,
+  type FilmSource,
+  type PlayedClip,
+  type SoundClip,
+} from '@picreation/kernel/shared/timeline'
 import { randomId } from '../bridge'
 
 /** References are guidance for a shot, never its approved image. Only a take or an actual canvas result can supply picture. */
@@ -57,41 +70,81 @@ export function fromBoard(episode: Episode, story: StoryDraft, doc: ProjectDocum
   return { ...cut, clips: [...cut.clips, ...more] }
 }
 
+/**
+ * `cut` at another frame rate. Everything begins and ends at the frame nearest to where it did, so that a long cut doesn't
+ * drift, and plays there what it played at that time, so that the two halves of a split clip still meet. A clip that goes on
+ * to the end of its file can lose its last frame, and then what is at its end stays there.
+ */
 export function changeRate(cut: Cut, fps: number): Cut {
   if (cut.fps === fps) return cut
   if (cut.locked.length) throw new Error('请先解锁轨道')
-  const frames = (n: number) => Math.round((n * fps) / cut.fps)
+  const exact = (n: number) => (n * fps) / cut.fps
+  const frames = (n: number) => Math.round(exact(n))
+  /** The in-point of what began at the frame `was` and begins at `now`. A half goes down, since it goes up in `frames`. */
+  const inPoint = ({ inFrame, speed = 1 }: { inFrame: number; speed?: number }, was: number, now: number) =>
+    Math.ceil(exact(inFrame - was * speed) + now * speed - 0.5)
+
   const { clips, sounds, captions } = laidOut(cut)
-  // Round absolute boundaries, not lengths, so that a long sequence doesn't accumulate rounding drift and what begins or
-  // ends with a clip goes on doing so.
-  const window = ({ start, frames: length }: { start: number; frames: number }) => Math.max(1, frames(start + length) - frames(start))
-  const place = ({ item, start }: { item: { start: CutPlace }; start: number }): CutPlace => {
-    if (typeof item.start === 'number') return frames(start)
-    const [id] = item.start
-    return [id, frames(start) - frames((clips.get(id) ?? sounds.get(id))!.start)]
+  const changed = new Map<string, PlayedClip>()
+  let end = 0
+  for (const clip of clips.values()) {
+    const next = {
+      ...clip,
+      start: end,
+      inFrame: Math.max(0, inPoint(clip, clip.start, frames(clip.start))),
+      frames: Math.max(1, frames(clip.start + clip.frames) - frames(clip.start)),
+      transitionFrames: frames(clip.transitionFrames),
+    }
+    while (next.inFrame > 0 && !fitsSource(next, fps)) next.inFrame--
+    next.frames = Math.max(1, Math.min(next.frames, framesLeft(next, fps)))
+    changed.set(clip.id, next)
+    if (!clip.excluded) end += next.frames
+  }
+
+  /** Where the frame `n` of a clip is in it now. */
+  const within = (clip: PlayedClip, n: number) => Math.min(frames(clip.start + n) - frames(clip.start), changed.get(clip.id)!.frames)
+  /** Where the frame `n` of the cut is now. */
+  const to = (n: number): number => {
+    const clip = [...clips.values()].find((c) => !c.excluded && n >= c.start && n < c.start + c.frames)
+    if (clip) return changed.get(clip.id)!.start + within(clip, n - clip.start)
+    return n < 0 ? frames(n) : end + frames(n) - frames(pictureLength(cut))
+  }
+  /** Where `n` frames after `place` is now, counted from what that counts from. */
+  const at = (place: CutPlace, n = 0): number => {
+    if (typeof place === 'number') return to(place + n)
+    const sound = sounds.get(place[0])
+    if (sound) return at(sound.item.start, place[1] + n) - at(sound.item.start)
+    const [clip, next, after] = [clips.get(place[0])!, changed.get(place[0])!, place[1] + n]
+    // The frames of a clip that is left out are none of the cut's.
+    if (!clip.excluded || after < 0) return to(clip.start + after) - next.start
+    return after < clip.frames ? within(clip, after) : next.frames + to(clip.start + after - clip.frames) - next.start
+  }
+  const moved = <T extends SoundClip | Caption>({ item, start, played }: { item: T; start: number; played: unknown }): T => {
+    const now = at(item.start)
+    const length = played ? to(start + item.frames) - to(start) : at(item.start, item.frames) - now
+    const place: CutPlace = typeof item.start === 'number' ? now : [item.start[0], now]
+    return { ...item, start: place, frames: Math.max(1, length) }
+  }
+  /** What a sound plays, in step with the picture of the clip it is linked to, whose in-point is a whole frame too. */
+  const heard = ({ start, inFrame, speed, linked }: SoundClip) => {
+    if (inFrame === undefined) return {}
+    const [id, after] = typeof start === 'number' ? [undefined, start] : start
+    const clip = linked && id !== undefined ? clips.get(id) : undefined
+    const later = clip?.source?.kind === 'video' ? (changed.get(clip.id)!.inFrame - exact(clip.inFrame)) / clip.speed : 0
+    const next = inPoint({ inFrame, speed }, after, at(start) + later)
+    return { inFrame: linked || inFrame < 0 ? next : Math.max(0, next) }
   }
   return cutSchema.parse({
     ...cut,
     fps,
-    clips: [...clips.values()].map(({ start, ...c }) => ({
-      ...c,
-      frames: window({ start, frames: c.frames }),
-      inFrame: frames(c.inFrame),
-      transitionFrames: frames(c.transitionFrames),
+    clips: [...changed.values()].map(({ start: _start, ...clip }) => clip),
+    sounds: [...sounds.values()].map((sound) => ({
+      ...moved(sound),
+      ...heard(sound.item),
+      fadeIn: frames(sound.item.fadeIn),
+      fadeOut: frames(sound.item.fadeOut),
     })),
-    sounds: [...sounds.values()].map((s) => ({
-      ...s.item,
-      start: place(s),
-      frames: window({ start: s.start, frames: s.item.frames }),
-      ...(s.item.inFrame === undefined ? {} : { inFrame: frames(s.item.inFrame) }),
-      fadeIn: frames(s.item.fadeIn),
-      fadeOut: frames(s.item.fadeOut),
-    })),
-    captions: [...captions.values()].map((c) => ({
-      ...c.item,
-      start: place(c),
-      frames: window({ start: c.start, frames: c.item.frames }),
-    })),
+    captions: [...captions.values()].map(moved),
   })
 }
 
