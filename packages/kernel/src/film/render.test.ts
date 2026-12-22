@@ -175,18 +175,33 @@ describe('film render', () => {
     expect(tried()).toEqual(['h264_nvenc', 'libsvtav1', 'h264_nvenc'])
   })
 
-  it('exports with the next encoder after one that passed its trial failed on the film', async () => {
+  it('starts the film over with the next encoder when one that passed its trial gives up in the middle, and tells of AV1', async () => {
+    const source = video(media('mp4', 'c'))
+    const short = cut(source, source, sound(media('wav', 'd')))
+    const value = { ...short, clips: Array.from({ length: 17 }, (_, i) => ({ ...short.clips[i % 2]!, id: `clip ${i}` })) }
+    let parts = 0
+    const { runtime, encoded } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'], (name, _, trial) => {
+      return name === 'h264_nvenc' && !trial && ++parts > 1
+    })
+    const film = { cut: value, resolve: () => '/approved/media', dir: join(folder, 'over'), format: 'mp4', captions: 'none' } as const
+    const { inspection } = await renderCut({ ...film, runtime })
+    expect(encoded().map((args) => `${args[args.indexOf('-c:v') + 1]} ${args.at(-1)}`)).toEqual([
+      ...['h264_nvenc part-0.mp4', 'h264_nvenc part-1.mp4'],
+      ...['libsvtav1 part-0.mp4', 'libsvtav1 part-1.mp4', 'libsvtav1 part-2.mp4'],
+    ])
+    expect(inspection.warnings).toEqual([{ code: 'encoder', message: '视频使用 AV1 编码，旧设备可能无法播放' }])
+  })
+
+  it('says that no encoder got through the film, and starts with the first again next time', async () => {
     const source = video(media('mp4', 'c'))
     const value = cut(source, source, sound(media('wav', 'd')))
-    let full = false
-    const { runtime, encoded } = fakeFfmpeg(value, ['h264_nvenc', 'libx264', 'aac'], (name) => name === 'h264_nvenc' && full)
-    const save = () =>
-      renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, 'full'), format: 'mp4', captions: 'none' })
-    await preflightCut(value, async () => '/approved/media', { runtime })
-    full = true
-    await expect(save()).rejects.toThrow('Error while opening encoder')
-    await save()
-    expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual(['h264_nvenc', 'libx264'])
+    let full = true
+    const { runtime, encoded } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'], (_name, _width, trial) => full && !trial)
+    const film = { cut: value, resolve: () => '/approved/media', dir: join(folder, 'none'), format: 'mp4', captions: 'none' } as const
+    await expect(renderCut({ ...film, runtime })).rejects.toThrow('视频编码失败，请关闭占用显存或内存的程序后重试')
+    full = false
+    await renderCut({ ...film, runtime })
+    expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual(['h264_nvenc', 'libsvtav1', 'h264_nvenc'])
   })
 
   it('shares a WebM out among the cores, which libvpx leaves to be asked for', async () => {
@@ -443,7 +458,8 @@ describe('real FFmpeg export', () => {
       format: 'mp4',
       captions: 'none',
     })
-    expect(inspection.warnings).toEqual([expect.objectContaining({ code: 'silence', start: 0, end: expect.closeTo(2, 1) as number })])
+    const silent = inspection.warnings.filter(({ code }) => code === 'silence')
+    expect(silent).toEqual([expect.objectContaining({ start: 0, end: expect.closeTo(2, 1) as number })])
     expect(inspection.soundEnd).toBeCloseTo(2.5, 1)
   })
 

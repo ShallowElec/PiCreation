@@ -149,7 +149,7 @@ Agent 的令牌在「外部 Agent」分区（`src/renderer/chrome/settings/Exter
 
 剪辑采用非破坏性编辑，支持裁切、变速、构图、转场、音量、淡化和字幕。分离原声时，按画面裁点和速度提取 WAV，原片段静音并关联新音轨。字幕默认跟随关联声音的移动和修剪，可关闭同步。
 
-导出时（`packages/kernel/src/film/render.ts`）FFmpeg 先写临时 MP4 或 WebM，再实际解码核对时长和帧数，并检查首、中、尾帧、黑场区间和声音；项目保存已验证的成片、静帧、字幕导出和警告作为导出记录。MP4 用 H.264：按 NVENC、QSV、VA-API、AMF、Media Foundation、VideoToolbox、libx264 的顺序，取当前 FFmpeg 列出、并且能在本机按剪辑尺寸编码几帧的第一个；都不行时用 libsvtav1 编码 AV1，导出前的预检会给出警告。WebM 用 VP9。两种格式都是 BT.709 有限范围，并写明在文件里。FFmpeg 每读一个片段都要占一份内存，所以画面按几个片段一段分段编码，再直接拼接，不重新编码。
+导出时（`packages/kernel/src/film/render.ts`）FFmpeg 先写临时 MP4 或 WebM，再实际解码核对时长和帧数，并检查首、中、尾帧、黑场区间和声音；项目保存已验证的成片、静帧、字幕导出和警告作为导出记录。MP4 用 H.264：按 NVENC、QSV、VA-API、AMF、Media Foundation、VideoToolbox、libx264 的顺序，取当前 FFmpeg 列出、并且能在本机按剪辑尺寸编码几帧的第一个；都不行时用 libsvtav1 编码 AV1，导出前的预检会给出警告。编码器中途失败时，由下一个从头重新编码。WebM 用 VP9。两种格式都是 BT.709 有限范围，并写明在文件里。FFmpeg 每读一个片段都要占一份内存，所以画面按几个片段一段分段编码，再直接拼接，不重新编码。
 
 导出、转写和分离原声都是项目的影片任务，一次一个（`film/jobs.ts`），在 `<data>/temp` 下的文件夹里进行。导出的是开始时保存的剪辑，期间的修改不影响它。`filmJob`（频道，`session()` 里也有）告诉每个页面任务的种类、剪辑、发起人、进度和结果；只有发起人能取消（`cancelFilm`），在他的任何页面都可以；项目关闭时任务随之结束。剪辑页的「导出」按钮显示导出进度，结束时用提示说明结果，导出对话框开着时除外（`apps/desktop/src/renderer/film/exports.ts`）。
 
