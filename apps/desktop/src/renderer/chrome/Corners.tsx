@@ -31,6 +31,7 @@ import { madeCount, phaseOf, useQueuePlace, waiting } from '../canvas/RecipeBar'
 import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
+import { useHover } from '../hover'
 import { stayed } from '../modal'
 import { CANVAS, jump, openPlace, PLACE_NAMES, placeAt, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
@@ -760,17 +761,7 @@ function useSteadyRows(list: readonly RunState[], nameOf: (id: string) => string
         return run ? [{ run, ended: !now.has(node), name: seen?.name }] : []
       })
     : list.map((run) => ({ run, ended: false, name: nameOf(run.node) }))
-  // The element's own `pointerleave` ends it: React tells of a leave by the `pointerout` before it, and none comes from
-  // what is gone from under the pointer, as a row's 取消 is once pressed, so the rows would stay held.
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const letGo = () => setHeld(null)
-    el.addEventListener('pointerleave', letGo)
-    return () => el.removeEventListener('pointerleave', letGo)
-  }, [])
-  const hold = { ref, onPointerEnter: () => setHeld(list.map((r) => r.node)) }
+  const hold = useHover((on) => setHeld(on ? list.map((r) => r.node) : null))
   return { rows, held: held !== null, hold }
 }
 

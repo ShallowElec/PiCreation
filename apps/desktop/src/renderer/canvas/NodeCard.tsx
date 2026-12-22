@@ -51,6 +51,7 @@ import {
 import { hueOf } from '../chrome/TopClusters'
 import { RenameField } from '../chrome/ViewMenu'
 import { StartProgress } from '../firstRun/start'
+import { useHover } from '../hover'
 import { modelTitle, tierName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useEditSteps } from '../registry'
@@ -507,6 +508,7 @@ function PictureCardView(props: CardProps) {
   // A dot shows no picture, so it loads none.
   const shown = useDecodedSrc(still, still && tier !== 'dot' ? src(still) : undefined)
   const [hovered, setHovered] = useState(false)
+  const hover = useHover(setHovered)
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const choosing = useState(false)
   // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
@@ -660,12 +662,7 @@ function PictureCardView(props: CardProps) {
           compact={tier === 'compact'}
         />
       </TitleRow>
-      <div
-        className={`card2d-stack${dropHue ? ' drop' : ''}`}
-        style={dropHue}
-        onPointerEnter={() => setHovered(true)}
-        onPointerLeave={() => setHovered(false)}
-      >
+      <div className={`card2d-stack${dropHue ? ' drop' : ''}`} style={dropHue} {...hover}>
         {older > 0 && <span className="card2d-peek far" />}
         {older > 0 && <span className="card2d-peek" />}
         <div className="card2d-box">
