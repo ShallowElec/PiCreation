@@ -1,12 +1,11 @@
 import { useState } from 'react'
-import { activeEpisode, replaceEpisode, type Film } from '@picreation/kernel/shared/film'
+import { activeEpisode, replaceEpisode, type Episode, type OpenFilm } from '@picreation/kernel/shared/film'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import type { StorySuggestion } from '@picreation/kernel/shared/storySuggestions'
 import { newShot } from '../storyboard/draft'
 import { readShots } from '../storyboard/plan'
 import './storyHistory.css'
 
-type EpisodeWithSuggestions = ReturnType<typeof activeEpisode>
 type Confirm =
   | { kind: 'restore'; id: string }
   | { kind: 'replace'; id: string; shots: StoryShot[] }
@@ -38,8 +37,7 @@ const cloneShots = (story: StoryDraft, suggestion: StorySuggestion, shots: reado
   })
 }
 const backup = (story: StoryDraft, name = `自动备份 ${stamp()}`) => ({ id: id(), name, created: Date.now(), story })
-const withEpisode = (film: Film, change: (episode: EpisodeWithSuggestions) => EpisodeWithSuggestions) =>
-  replaceEpisode(film, change(activeEpisode(film)))
+const withEpisode = (film: OpenFilm, change: (episode: Episode) => Episode) => replaceEpisode(film, change(activeEpisode(film)))
 const paragraphs = (value: string) =>
   value
     .split(/\n\s*\n/u)
@@ -62,10 +60,10 @@ export function StoryHistory({
   onClose,
   onLocate,
 }: {
-  film: Film
+  film: OpenFilm
   story: StoryDraft
   readOnly: boolean
-  onChange(film: Film, story?: StoryDraft): Promise<boolean>
+  onChange(film: OpenFilm): Promise<boolean>
   onClose(): void
   onLocate(start: number, end: number): void
 }) {
@@ -97,8 +95,8 @@ export function StoryHistory({
   }
   const restore = async (snapshot: (typeof history)[number]) => {
     if (readOnly) return
-    const next = withEpisode(film, (current) => ({ ...current, history: [...current.history, backup(story)] }))
-    if (await onChange(next, snapshot.story)) setConfirm(null)
+    const next = withEpisode(film, (current) => ({ ...current, story: snapshot.story, history: [...current.history, backup(story)] }))
+    if (await onChange(next)) setConfirm(null)
   }
   const saveCandidate = async () => {
     if (!draft) return
@@ -113,16 +111,16 @@ export function StoryHistory({
     if (readOnly || !shots.length) return setError('请至少选择一个镜头')
     const remaining = keepRemaining(candidate, shots)
     const accepted = cloneShots(story, candidate, shots)
-    const nextStory = { ...story, shots: replace ? accepted : [...story.shots, ...accepted] }
     const nextSuggestions = remaining.length
       ? suggestions.map((item) => (item.id === candidate.id ? { ...candidate, shots: remaining } : item))
       : suggestions.filter((item) => item.id !== candidate.id)
-    const nextFilm = withEpisode(film, (current) => ({
+    const next = withEpisode(film, (current) => ({
       ...current,
+      story: { ...story, shots: replace ? accepted : [...story.shots, ...accepted] },
       history: [...current.history, backup(story)],
       suggestions: nextSuggestions,
     }))
-    if (await onChange(nextFilm, nextStory)) {
+    if (await onChange(next)) {
       setActive(remaining.length ? candidate.id : (nextSuggestions[0]?.id ?? null))
       setDraft(remaining.length ? { ...candidate, shots: remaining } : null)
       setPicked(new Set(remaining.map((shot) => shot.id)))
@@ -150,7 +148,8 @@ export function StoryHistory({
         .filter(Boolean)
       const next = chunks.map((source, index): StorySuggestion => ({
         id: id(),
-        created: Date.now(),
+        // They list in the order they were made, which is the order of the text.
+        created: Date.now() + index,
         by: '导入',
         title: `导入草稿 ${index + 1}`,
         source,

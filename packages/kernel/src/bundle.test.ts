@@ -18,8 +18,8 @@ import { ROLES, type Principal } from './shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, readImage, type ImageParams, type Recipe } from './shared/image'
 import { intersects, pictureFootprint } from './shared/layout'
 import { readiness } from './shared/readiness'
-import { STORY, type StoryDraft } from './shared/story'
-import { emptyFilm, filmSchema } from './shared/film'
+import type { StoryDraft } from './shared/story'
+import { emptyEpisode, filmEdit, readFilm } from './shared/film'
 import { ZipWriter } from './zip'
 
 const TOKEN = 'test-token'
@@ -182,35 +182,37 @@ describe('a project bundle', () => {
   it('keeps a hidden story node, shot order and picture links through export and import', async () => {
     const pictureId = await picture({ results: [] })
     const draft = { ...story, shots: story.shots.map((shot) => ({ ...shot, imageIds: shot.imageIds.map(() => pictureId) })) }
-    const outcome = await kernel.execute({ command: 'story.save', args: draft })
+    const args = { put: [{ id: 'story/episode-1', params: draft }], remove: [] }
+    const outcome = await kernel.execute({ command: 'film.save', args })
     if (!outcome.ok) throw new Error(outcome.message)
     const original = await openDir()
 
     const report = await kernel.importProject({ path: await exported() })
-    const imported = ((await savedDocument(report.dir)) as { nodes: Record<string, { type: string; params: typeof story }> }).nodes
-    const restored = imported[STORY]?.params
-    expect(restored).toEqual(draft)
+    const { nodes } = (await savedDocument(report.dir)) as { nodes: Record<string, { params: unknown }> }
+    expect(nodes['story/episode-1']?.params).toEqual(draft)
     expect(await savedDocument(report.dir)).toEqual(await savedDocument(original))
   })
 
   it('keeps a series and media used only by its library when carrying a project to another folder', async () => {
     const asset = await kernel.importImage(png(1))
-    const film = emptyFilm()
-    film.materials.push({
+    const jetty = {
       id: 'jetty',
-      source: { asset: asset!, kind: 'image', name: '堤岸' },
+      source: { asset: asset!, kind: 'image' as const, name: '堤岸' },
       tags: ['港口'],
       origin: '',
       collection: '',
       created: 1,
-    })
-    expect(await kernel.execute({ command: 'film.save', args: { film, story } })).toMatchObject({ ok: true })
-    expect(await kernel.execute({ command: 'film.switch', args: { id: 'e2', name: '夜航' } })).toMatchObject({ ok: true })
+    }
+    const { film } = readFilm({})
+    const episodes = [
+      { ...film.episodes[0]!, story },
+      { ...emptyEpisode('e2', '夜航'), story: { ...story, title: '夜航' } },
+    ]
+    const args = filmEdit(film, { ...film, episodes, materials: [jetty] }, {}, 1)
+    expect(await kernel.execute({ command: 'film.save', args })).toMatchObject({ ok: true })
     const report = await kernel.importProject({ path: await exported() })
-    const doc = (await savedDocument(report.dir)) as { nodes: Record<string, { params: unknown }> }
-    const restored = filmSchema.parse(doc.nodes['film']?.params)
-    expect(restored.materials).toEqual(film.materials)
-    expect(restored.episodes[0]?.story).toEqual(story)
+    const { nodes } = (await savedDocument(report.dir)) as { nodes: Record<string, unknown> }
+    expect(readFilm(nodes)).toEqual({ film: { entities: [], materials: [jetty], episodes }, unreadable: [] })
     expect(await readFile(join(report.dir, 'assets', asset!))).toEqual(Buffer.from(png(1)))
   })
 

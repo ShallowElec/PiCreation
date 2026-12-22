@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Components } from '../components'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
-import { activeEpisode, emptyFilm, type Film, type FilmExport } from '../shared/film'
+import { activeEpisode, emptyEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type FilmExport, type OpenFilm } from '../shared/film'
 import type { FilmJob } from '../shared/filmExport'
 import type { Principal } from '../shared/auth'
 import type { Cut, FilmSource } from '../shared/timeline'
@@ -15,7 +15,7 @@ import { Project } from '../project'
 
 let root: string
 let kernel: Kernel
-let film: Film
+let film: OpenFilm
 let cut: Cut
 let sources: FilmSource[]
 const busy = vi.fn()
@@ -73,7 +73,8 @@ async function media(bytes: Uint8Array) {
 }
 
 async function save(value = film) {
-  const result = await kernel.execute({ command: 'film.save', args: { film: value } })
+  const { nodes } = (await kernel.session()).document
+  const result = await kernel.execute({ command: 'film.save', args: filmEdit(readFilm(nodes).film, value, nodes, 1) })
   if (!result.ok) throw new Error(result.message)
 }
 
@@ -98,7 +99,8 @@ const ended = () =>
     void kernel.session().then(({ filmJob }) => told(filmJob))
   })
 
-const saved = async () => activeEpisode((await kernel.session()).document.nodes['film']!.params as Film)
+/** The first episode, as the project has it. */
+const saved = async () => readFilm((await kernel.session()).document.nodes).film.episodes[0]!
 
 /** Exports to the end, for the record. */
 async function exported(request: object): Promise<FilmExport> {
@@ -177,9 +179,8 @@ beforeEach(async () => {
     solo: [],
     sync: [],
   }
-  film = emptyFilm()
-  activeEpisode(film).cuts = [cut]
-  activeEpisode(film).activeCut = cut.id
+  film = openFilm(readFilm({}).film, { cuts: {} })
+  film = replaceEpisode(film, { ...activeEpisode(film), cuts: [cut] })
   await save()
 })
 
@@ -215,6 +216,16 @@ it('rejects stale cut values, absent picture media and callers without the requi
     errors: [expect.objectContaining({ code: 'missing-media' })],
   })
   await expect(kernel.dispatch('checkFilm', [await output()], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
+})
+
+it('works on the cut it is sent, whichever episode and cut anyone has open', async () => {
+  const other = { ...cut, id: 'cut-2', name: '预告片', clips: cut.clips.slice(1) }
+  await save({ ...film, episodes: [...film.episodes, { ...emptyEpisode('two', '第 2 集'), cuts: [cut, other], activeCut: 'cut-2' }] })
+  const request = { ...(await output()), episodeId: 'two', cut: other }
+  await expect(kernel.dispatch('checkFilm', [request], { principal: owner })).resolves.toMatchObject({ errors: [] })
+  await expect(kernel.dispatch('checkFilm', [{ ...request, episodeId: film.activeEpisode }], { principal: owner })).rejects.toMatchObject({
+    code: 'conflict',
+  })
 })
 
 it('transcribes only saved sounds and requires explicit generation access and a local model', async () => {
@@ -274,12 +285,15 @@ it('exports saved image sources, writes decoded inspection stills and keeps the 
   const request = await output()
   const checked = await kernel.dispatch('checkFilm', [request], { principal: owner })
   expect(checked).toMatchObject({ errors: [] })
+  const { history } = await kernel.session()
   const record = await exported(request)
   expect(record).toMatchObject({ frames: 36, audio: false, stills: [{ name: '首帧' }, { name: '中间帧' }, { name: '尾帧' }] })
   expect(await stat(kernel.assetPath(record.video.asset)!)).toMatchObject({ size: expect.any(Number) })
   await Promise.all(
     record.stills.map((still) => expect(stat(kernel.assetPath(still.asset)!)).resolves.toMatchObject({ size: expect.any(Number) })),
   )
+  // Undo takes back edits, never a finished export.
+  expect((await kernel.session()).history).toEqual(history)
   await kernel.close()
   kernel = await start()
   const reopened = await saved()
@@ -426,6 +440,17 @@ it('exports the cut as it was when started, and keeps what was edited meanwhile'
   const { cuts, exports } = await saved()
   expect(cuts).toEqual([shorter])
   expect(exports).toMatchObject([{ id: job.id, cutId: cut.id, name: '验片', frames: 36 }])
+})
+
+it('does not bring back an episode that was deleted while a cut of it was exported', async () => {
+  const other = emptyEpisode('two', '第 2 集')
+  await save({ ...film, episodes: [...film.episodes, other] })
+  const { finish } = await exporting()
+  await save({ ...film, episodes: [other] })
+  finish()
+  expect(await ended()).toMatchObject({ state: 'failed', error: '剧集已删除' })
+  const { nodes } = (await kernel.session()).document
+  expect(readFilm(nodes).film.episodes.map(({ id }) => id)).toEqual(['two'])
 })
 
 it('shows an export to every page, and lets only the person who started it cancel it, from any page of theirs', async () => {
