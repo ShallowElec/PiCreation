@@ -26,10 +26,15 @@
   align-items: center;
   gap: 4px;
 }
-.film-timeline-actions {
+/* As tall as ✦ reaches up from the window's corner, so no track's name lies under it; its controls start right of ✦. */
+.film-timeline-foot {
+  flex: none;
   display: flex;
-  margin-left: auto;
+  align-items: center;
+  justify-content: flex-end;
   gap: 2px;
+  height: 56px;
+  padding: 0 14px 0 64px;
 }
 .film-timeline :where(button) {
   font: inherit;
@@ -37,7 +42,7 @@
   border: 0;
   background: transparent;
 }
-.film-timeline-actions button,
+.film-timeline-foot button,
 .film-track-controls button {
   height: 22px;
   min-width: 24px;
@@ -79,7 +84,7 @@
 .film-solo-icon::after {
   right: -3px;
 }
-.film-timeline-actions button:hover,
+.film-timeline-foot button:hover,
 .film-track-controls button:hover:not(:disabled),
 .film-track-controls button[aria-pressed='true'] {
   background: var(--sr-s3, #302925);

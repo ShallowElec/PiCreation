@@ -464,7 +464,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   return (
     <>
-      <div ref={setCorner} className={workspace === 'edit' && !away && !home ? 'corner film-corner' : 'corner'}>
+      <div ref={setCorner} className="corner">
         <button
           className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active > paused || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
           aria-expanded={unfolded}

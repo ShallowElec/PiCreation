@@ -89,7 +89,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
   const [playing, setPlaying] = useState(false)
   const [reverse, setReverse] = useState(false)
-  const [height, setHeight] = useState(32)
+  const [height, setHeight] = useState(38)
   const [markers, setMarkers] = useState<{ start?: number; end?: number }>({})
   const length = pictureLength(cut)
   const ranges = useMemo(() => visualSlices(cut), [cut])
@@ -706,19 +706,19 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         tabIndex={0}
         aria-label="调整时间线高度"
         aria-orientation="horizontal"
-        aria-valuemin={25}
+        aria-valuemin={30}
         aria-valuemax={60}
         aria-valuenow={height}
         className="film-size"
         onPointerDown={resize}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))
-            setHeight(Math.min(60, Math.max(25, 100 - (e.clientY / window.innerHeight) * 100)))
+            setHeight(Math.min(60, Math.max(30, 100 - (e.clientY / window.innerHeight) * 100)))
         }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault()
-            setHeight(Math.min(60, Math.max(25, height + (e.key === 'ArrowUp' ? 1 : -1))))
+            setHeight(Math.min(60, Math.max(30, height + (e.key === 'ArrowUp' ? 1 : -1))))
           }
         }}
       />

@@ -9,31 +9,6 @@
   font-size: 13px;
   min-width: 0;
 }
-.corner.film-corner {
-  top: 0;
-  left: 10px;
-  bottom: auto;
-  height: 48px;
-}
-.corner.film-corner .star {
-  width: 32px;
-  height: 32px;
-  box-shadow: none;
-  background: transparent;
-  border: 0;
-}
-.corner.film-corner .unfold {
-  position: absolute;
-  top: 46px;
-  margin: 0;
-  left: 0;
-  max-width: calc(100vw - 22px);
-  width: max-content;
-  flex-wrap: wrap;
-}
-.film-workspace > .story-topbar {
-  padding-left: 49px;
-}
 .film-workspace :where(button, input, select, textarea):focus-visible {
   outline: 2px solid var(--sr-star);
   outline-offset: 2px;

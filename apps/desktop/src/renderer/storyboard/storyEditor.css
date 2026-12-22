@@ -268,7 +268,8 @@
   box-sizing: border-box;
   width: min(1760px, 100%);
   margin: 0 auto;
-  padding: clamp(20px, 2.8vh, 42px) clamp(24px, 4vw, 72px) 84px;
+  /* It starts right of ✦, so nothing scrolls under it. */
+  padding: clamp(20px, 2.8vh, 42px) clamp(24px, 4vw, 72px) 84px clamp(64px, 4vw, 72px);
 }
 
 .script-container.single {
@@ -637,7 +638,7 @@
 .board-shell {
   box-sizing: border-box;
   width: 100%;
-  padding: clamp(16px, 2vw, 28px) clamp(24px, 3.8vw, 68px) 72px;
+  padding: clamp(16px, 2vw, 28px) clamp(24px, 3.8vw, 68px) 72px clamp(64px, 3.8vw, 68px);
 }
 
 .board-top {
@@ -1396,6 +1397,11 @@
 }
 
 @media (max-width: 720px) {
+  .script-container,
+  .board-shell {
+    padding-left: 24px;
+  }
+
   .story-topbar {
     grid-template-columns: auto 1fr auto;
   }

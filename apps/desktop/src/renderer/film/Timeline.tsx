@@ -407,17 +407,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
       <header className="film-timeline-bar">
         <strong>时间线</strong>
         {tools && <span className="film-timeline-tools">{tools}</span>}
-        <span className="film-timeline-actions">
-          <button type="button" onClick={() => setScale((value) => Math.max(1, value - 1))} aria-label="缩小时间线">
-            −
-          </button>
-          <button type="button" onClick={fit} aria-label="适配时间线">
-            适配
-          </button>
-          <button type="button" onClick={() => setScale((value) => Math.min(16, value + 1))} aria-label="放大时间线">
-            ＋
-          </button>
-        </span>
+        <span className="film-spacer" />
         {(['ambience', 'effects', 'music'] as const).some((track) => !cut.sounds.some((s) => s.track === track)) && (
           <button type="button" className="film-show-empty" aria-pressed={showEmpty} onClick={() => setShowEmpty(!showEmpty)}>
             {showEmpty ? '隐藏空音轨' : '显示其他音轨'}
@@ -596,6 +586,17 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
             })}
         </div>
       </div>
+      <footer className="film-timeline-foot">
+        <button type="button" onClick={() => setScale((value) => Math.max(1, value - 1))} aria-label="缩小时间线">
+          −
+        </button>
+        <button type="button" onClick={fit} aria-label="适配时间线">
+          适配
+        </button>
+        <button type="button" onClick={() => setScale((value) => Math.min(16, value + 1))} aria-label="放大时间线">
+          ＋
+        </button>
+      </footer>
     </section>
   )
 }
