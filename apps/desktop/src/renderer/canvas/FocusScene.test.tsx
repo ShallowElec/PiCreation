@@ -384,7 +384,7 @@ it('原图 let go of in a focus view before the picture as it is now is decoded 
   const now = large(page)
   let decoded: () => void = () => undefined
   const decoding = new Promise<void>((done) => (decoded = done))
-  const decode = vi.spyOn(Image.prototype, 'decode').mockImplementation(function (this: HTMLImageElement) {
+  const decode = vi.spyOn(Image.prototype as HTMLImageElement, 'decode').mockImplementation(function () {
     return this.src.includes(asset(2)) ? decoding : Promise.resolve()
   })
   onTestFinished(() => decode.mockRestore())
