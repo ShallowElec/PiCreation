@@ -26,6 +26,7 @@ import { envProxy } from './download'
 import { Downloads } from './downloads'
 import { FileStore } from './fileStore'
 import { EditSteps } from './editSteps'
+import { ownFfmpeg, workerFfmpeg } from './film/ffmpeg'
 import { FORMAT } from './formats'
 import { GpuArbiter } from './gpu/arbiter'
 import { GpuMonitor } from './gpu/monitor'
@@ -1313,6 +1314,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     logs,
     components,
+    ffmpeg: clientOf ? workerFfmpeg((signal) => machines.machine(SERVER_MACHINE).reach(signal), logs) : ownFfmpeg(components, logs),
     envs,
     gpuArbiter,
     gpuMonitor,
@@ -1465,6 +1467,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               version,
               dataDir,
               gpu,
+              components,
               files,
               jobs,
               backends,

@@ -89,12 +89,12 @@ function rendering(processes: ProcessSupervisor): FilmRuntime['process'] {
 const seconds = (frames: number, fps: number) => frames / fps
 
 export function filmRoutes(
-  { current, components, library, logs, temp }: KernelParts,
+  { current, ffmpeg, library, logs, temp }: KernelParts,
   processes: ProcessSupervisor,
 ): Handlers<typeof filmCalls> {
   /** The FFmpeg in use. It may have to be downloaded first, which a job that is stopped does not wait for. */
   const runtime = async (signal?: AbortSignal): Promise<FilmRuntime> => {
-    const found = await untilStopped(() => components.found('ffmpeg'), signal)
+    const found = await untilStopped(ffmpeg, signal)
     return {
       ffmpeg: found.path,
       ffprobe: join(dirname(found.path), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'),
