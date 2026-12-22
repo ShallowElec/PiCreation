@@ -422,10 +422,14 @@ export class ColabCli {
    */
   async #giveBack(id: string, record: ColabRecord | undefined, later: boolean): Promise<string | null> {
     for (let coming = this.#coming(record, later); ; coming -= ASK_AGAIN_MS) {
+      const asked = performance.now()
       const how = await this.#stop(id, record, later).catch((error: unknown) => ({ error }))
       if (how === 'stopped') return null
       if (how === 'seen') return unclear()
+      // By the time left as Colab was asked, not now: a GPU can have come since.
       if (coming <= 0) return how === 'none' ? null : unclear(how.error)
+      // Without an answer, each command takes a minute and a half.
+      coming -= performance.now() - asked
       this.#hold({ id, ...this.#held.get(id)?.gpu, confirming: true })
       // Not something for a process to stay open for: the record tells the next one.
       await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN_MS).unref())

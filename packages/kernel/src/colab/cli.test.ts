@@ -573,7 +573,7 @@ it('ends a cancelled job at once, and gives back the GPU that `new` still takes 
 
 describe('a `new` that did not end well', () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   })
 
   it.each<[string, (commands: Commands) => void]>([
@@ -608,6 +608,23 @@ describe('a `new` that did not end well', () => {
     await vi.advanceTimersByTimeAsync(30_000)
 
     await expect(released).resolves.toEqual({ phase: 'released' })
+  })
+
+  it('is no longer looked for after the two minutes, also when asking takes most of them', async () => {
+    const commands = new Commands()
+    commands.on.new = () => failed(SAID.timedOut)
+    // As on a network that swallows requests, until the CLI is killed.
+    commands.on.sessions = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 90_000))
+      return failed('')
+    }
+    const colab = new ColabCli({ dataDir: dir, runner: commands })
+    await Promise.allSettled([colab.execute('node_38', png(), { prompt: '海', seed: 0 })])
+
+    const released = colab.release('node_38')
+    await vi.advanceTimersByTimeAsync(90_000 + 30_000 + 90_000)
+
+    await expect(released).resolves.toEqual({ phase: 'release-unconfirmed', releaseError: UNCLEAR })
   })
 
   it.each([
