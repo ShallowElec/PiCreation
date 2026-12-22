@@ -267,35 +267,59 @@ it('a wire let go near the room’s right edge opens the preview off the wire en
   expect({ shown: !Number.isNaN(preview.x), onEnd: intersects(preview, { ...at, w: 1, h: 1 }) }).toEqual({ shown: true, onEnd: false })
 })
 
-// Each card as drawn with its controls, and the button of its toolbar, or the point right-clicked, that asked.
-it.each([
-  ['under its button, of a toolbar below the card', [400, 70, 372, 330], [560, 416, 96, 28], [560, 452]],
-  ['over its button, of a toolbar above the card', [400, 520, 372, 330], [560, 476, 96, 28], [560, 168]],
-  ['beside the card, with too little room over its button', [400, 368, 372, 330], [560, 324, 96, 28], [780, 360]],
-  ['beside the card, on the side nearer the right-click', [480, 300, 372, 330], [520, 450, 0, 0], [132, 458]],
-  ['under its button, on a card with no room beside it', [100, 60, 1100, 820], [600, 64, 96, 28], [600, 100]],
-  ['over its button by the window’s foot, on a card with no room beside it', [100, -300, 1100, 1000], [600, 716, 96, 28], [600, 408]],
-] as const)('the add panel 图生视频 asks with opens %s', (_, [x, y, w, h], [byX, byY, byW, byH], at) => {
+type Box = readonly [x: number, y: number, w: number, h: number]
+const rectOf = ([x, y, w, h]: Box) => ({ x, y, w, h })
+const ROOM: Box = [64, 56, 1180, 836]
+
+/**
+ * The add panel 图生视频 asks with, from box `by`, for the card drawn at `source`, as a browser lays it out, `tall` px tall
+ * until it is told to be another height.
+ */
+function asked(source: Box, by: Box, room = ROOM, tall = 300) {
   const shown = mount(null)
-  // As a browser lays the panel out, 300 px tall; the fake DOM's elements have no size.
+  let height = tall
+  // The fake DOM's elements have no size.
   const element = Object.getPrototypeOf(document.body) as object
-  Object.defineProperty(element, 'offsetHeight', { configurable: true, value: 300 })
+  Object.defineProperty(element, 'offsetHeight', { configurable: true, get: () => height })
   onTestFinished(() => void Reflect.deleteProperty(element, 'offsetHeight'))
   shown.show(
     <AddPanel
       store={page()}
       from={{ from: 'output', node: 'p', category: 'video' }}
-      at={{ x: x + w, y: y + h / 2 }}
-      by={{ x: byX, y: byY, w: byW, h: byH }}
-      room={{ x: 64, y: 56, w: 1180, h: 836 }}
-      source={{ x, y, w, h }}
+      at={{ x: source[0] + source[2], y: source[1] }}
+      by={rectOf(by)}
+      room={rectOf(room)}
+      source={rectOf(source)}
       solo={null}
       canEdit={() => true}
       close={() => undefined}
       pick={() => undefined}
     />,
   )
-  expect(['left', 'top'].map((side) => parseFloat(String(shown.styleOf('add-panel')?.[side])))).toEqual(at)
+  const at = () => ['left', 'top'].map((side) => parseFloat(String(shown.styleOf('add-panel')?.[side])))
+  return { ...shown, at, grow: (to: number) => (height = to) }
+}
+
+// Each card as drawn with its controls, and the button of its toolbar, or the point right-clicked, that asked.
+it.each<[string, [number, number], ...Parameters<typeof asked>]>([
+  ['under its button, of a toolbar below the card', [560, 452], [400, 70, 372, 330], [560, 416, 96, 28]],
+  ['over its button, of a toolbar above the card', [560, 168], [400, 520, 372, 330], [560, 476, 96, 28]],
+  ['beside the card, with too little room over its button', [780, 360], [400, 368, 372, 330], [560, 324, 96, 28]],
+  ['beside the card, on the side nearer the right-click', [132, 458], [480, 300, 372, 330], [520, 450, 0, 0]],
+  ['beside its button, of a toolbar wider than the card', [468, 424], [836, 471, 186, 194], [816, 427, 87, 28], [64, 56, 1032, 836], 460],
+  ['under its button, on a card with no room beside it', [600, 100], [100, 60, 1100, 820], [600, 64, 96, 28]],
+  ['over its button by the window’s foot, on a card with no room beside it', [600, 408], [100, -300, 1100, 1000], [600, 716, 96, 28]],
+  ['at a phone’s right edge, whose room is narrower than it', [42, 448], [80, 200, 240, 200], [100, 412, 96, 28], [64, 56, 326, 700]],
+])('the add panel 图生视频 asks with opens %s', (_, at, ...from) => {
+  expect(asked(...from).at()).toEqual(at)
+})
+
+it('the add panel stands still as a search shortens its list', async () => {
+  const shown = asked([400, 520, 372, 330], [560, 476, 96, 28])
+  const before = shown.at()
+  shown.grow(120)
+  await shown.type('搜索模型', '没有这个')
+  expect(shown.at()).toEqual(before)
 })
 
 it('a right-click menu does what its entry says once, and closes', async () => {

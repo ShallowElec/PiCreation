@@ -48,14 +48,15 @@ const RUNS_ON: Record<NonNullable<AddRow['runsOn']>, { name: string; Icon: () =>
 
 /**
  * `at` (on the canvas's screen) moved in as far as a box of `size` needs to stay `GAP` inside `room`, which starts at
- * the screen's corner unless it says where.
+ * the screen's corner unless it says where. A box too wide for the room, as in a phone's window, reaches out of it on
+ * the left, over the toolbar's edge, rather than past the window's right one.
  */
 export const inside = (
   at: Point,
   size: { w: number; h: number },
   { x = 0, y = 0, w, h }: { x?: number; y?: number; w: number; h: number },
 ): Point => ({
-  x: Math.max(x + GAP, Math.min(at.x, x + w - size.w - GAP)),
+  x: Math.min(Math.max(at.x, x + GAP), x + w - size.w - GAP),
   y: Math.max(y + GAP, Math.min(at.y, y + h - size.h - GAP)),
 })
 
@@ -114,15 +115,18 @@ export function panelSpot(at: Point, room: Rect, source: Rect | null | undefined
 
 /**
  * Where the panel, `h` tall, goes when a control asked for it (its top-left corner): `by` is that control's box on
- * screen, or the empty one where a right-click menu stood. Under it, else over it, else at its level beside `source`,
- * the card it is asked for, on the nearer side: the first of these in `room` that leaves both in sight, or, where the
- * card leaves no room for that, the control.
+ * screen, or the empty one where a right-click menu stood. Under it, else over it, else at its level beside both it and
+ * `source`, the card it is asked for, on the nearer side: the first of these in `room` that leaves both in sight, or,
+ * where the card leaves no room for that, the control.
  */
 function panelBy(by: Rect, h: number, room: Rect, source: Rect | null | undefined): Point {
   const size = { w: PANEL.w, h }
   const y = by.y + by.h + GAP
   const far = (x: number) => Math.abs(x + (PANEL.w - by.w) / 2 - by.x)
-  const sides = source ? [source.x + source.w + GAP, source.x - GAP - PANEL.w].sort((a, b) => far(a) - far(b)) : []
+  // Zoomed out, a card is narrower than the toolbar over it.
+  const sides = source
+    ? [Math.max(source.x + source.w, by.x + by.w) + GAP, Math.min(source.x, by.x) - GAP - PANEL.w].sort((a, b) => far(a) - far(b))
+    : []
   const spots = [{ x: by.x, y }, { x: by.x, y: by.y - GAP - h }, ...sides.map((x) => ({ x, y }))].map((p) => inside(p, size, room))
   const leaves = (r: Rect) => (p: Point) => !intersects({ ...p, ...size }, r)
   const seen = spots.filter(leaves(by))
