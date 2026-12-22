@@ -136,7 +136,7 @@ it('shows two pills at most, then how many more', () => {
 it.each<[string, Partial<ColabStatus>, string[]]>([
   ['the GPU a task holds, and for how long', { held: [{ id: 'job-1', since: NOW - 5 * MINUTE }] }, ['占用中', '5 分']],
   ['one being given back', { held: [{ id: 'job-1', since: NOW - 5 * MINUTE, releasing: true }] }, ['释放中', '5 分']],
-  ['one not seen to be given back', { pending: ['job-1'] }, ['GPU 未释放']],
+  ['one not seen to be given back', { pending: [{ id: 'job-1' }] }, ['GPU 未释放']],
 ])('shows Google Colab before the machines: %s', async (_, colab, said) => {
   const { shown } = pills([MACHINE, { ...MACHINE, id: 'm-bbbbbbbbbb' }], colab)
   await shown.settle()
@@ -145,7 +145,7 @@ it.each<[string, Partial<ColabStatus>, string[]]>([
 })
 
 it('shows a GPU of Google Colab that was not given back also while remote machines are off', async () => {
-  const { shown } = pills([], { pending: ['job-1'] }, false)
+  const { shown } = pills([], { pending: [{ id: 'job-1' }] }, false)
   await shown.settle()
   expect(shown.text()).toContain('GPU 未释放')
 })
@@ -157,7 +157,7 @@ it('gives back each GPU of Google Colab that was not, at one press, and goes by 
     return () => undefined
   }) as typeof api.on)
   const release = vi.spyOn(api, 'colabRelease').mockResolvedValue(COLAB)
-  const { shown } = pills([], { pending: ['job-1', 'job-2'] })
+  const { shown } = pills([], { pending: [{ id: 'job-1' }, { id: 'job-2' }] })
   await shown.settle()
   await shown.click('释放')
   expect(release.mock.calls).toEqual([['job-1'], ['job-2']])
@@ -170,7 +170,7 @@ it('gives back each GPU of Google Colab that was not, at one press, and goes by 
 it.each<[string, Partial<MachineInfo>, Partial<ColabStatus>, boolean]>([
   ['a machine that would go on billing', { idleShutdown: false }, {}, true],
   ['one whose worker shuts it down when idle', {}, {}, false],
-  ['a GPU of Google Colab that was not given back', {}, { pending: ['job-1'] }, true],
+  ['a GPU of Google Colab that was not given back', {}, { pending: [{ id: 'job-1' }] }, true],
   ['one that is given back as its task ends', {}, { held: [{ id: 'job-1', since: NOW }] }, false],
 ])('asks before the browser leaves the page with %s', async (_, more, colab, asks) => {
   // The pills of earlier tests stay mounted with what they listen for.

@@ -9,7 +9,7 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import type { GpuState, ServerInfo } from '@picreation/kernel/shared/api'
-import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
+import type { ColabPending, ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { KeyProtection, MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
@@ -280,14 +280,6 @@ function ColabCard({ store }: { store: Store }) {
       )
       .finally(() => setBusy(false))
   }
-  const release = (id: string) => {
-    setBusy(true)
-    setError(null)
-    void api
-      .colabRelease(id)
-      .then(setStatus, (reason: unknown) => setError(act.reason(reason)))
-      .finally(() => setBusy(false))
-  }
   const cli = status?.cli
   const ready = cli === 'ready' || cli === 'unknown'
   return (
@@ -320,13 +312,8 @@ function ColabCard({ store }: { store: Store }) {
         </p>
       )}
       {error && <p className="engine-problem bad">{error}</p>}
-      {status?.pending.map((id) => (
-        <div className="machine-remove" key={id}>
-          <p>上次任务的 GPU 未释放。</p>
-          <button className="link" disabled={busy} onClick={() => release(id)}>
-            释放
-          </button>
-        </div>
+      {status?.pending.map((gpu) => (
+        <ColabLeft key={gpu.id} gpu={gpu} onStatus={setStatus} />
       ))}
       {!status?.added ? (
         <div className="machine-remove">
@@ -355,6 +342,38 @@ function ColabCard({ store }: { store: Store }) {
         </div>
       )}
     </Card>
+  )
+}
+
+/**
+ * A GPU that an ended task of Google Colab left: giving it back, and once a try could not tell what came of it, ending it
+ * in Colab by hand and saying so.
+ */
+export function ColabLeft({ gpu, onStatus }: { gpu: ColabPending; onStatus(status: ColabStatus): void }) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  const call = (answer: Promise<ColabStatus>) => {
+    setBusy(true)
+    setFailed(null)
+    void answer.then(onStatus, (reason: unknown) => setFailed(act.reason(reason))).finally(() => setBusy(false))
+  }
+  return (
+    <div className="machine-remove">
+      <p>{failed ?? gpu.error ?? '上次任务的 GPU 未释放。'}</p>
+      <button className="link" disabled={busy} onClick={() => call(api.colabRelease(gpu.id))}>
+        释放
+      </button>
+      {gpu.error && (
+        <>
+          <a className="link" href="https://colab.research.google.com/" target="_blank" rel="noreferrer">
+            打开 Colab
+          </a>
+          <button className="link" disabled={busy} onClick={() => call(api.colabEnded(gpu.id))}>
+            已终止
+          </button>
+        </>
+      )}
+    </div>
   )
 }
 

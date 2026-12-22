@@ -7,7 +7,7 @@ import type { KernelParts } from '../parts'
 import { within } from '../processes'
 import { COLAB_LANE, type Run } from '../runs'
 import type { Session } from '../session'
-import type { ColabPreview, ColabStatus, colabCalls } from '../shared/calls/colab'
+import type { ColabPending, ColabPreview, ColabStatus, colabCalls } from '../shared/calls/colab'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 
 interface PendingPreview {
@@ -45,8 +45,8 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
     if (changing || busy()) throw new KernelError('conflict', '请等待 Colab 任务结束')
   }
   /** Whether an earlier task may still hold its GPU, which the next one waits for; a damaged record cannot tell. */
-  async function blocked(pending: string[]) {
-    const records = await Promise.all(pending.map((id) => cli.status(id).catch(() => null)))
+  async function blocked(pending: ColabPending[]) {
+    const records = await Promise.all(pending.map(({ id }) => cli.status(id).catch(() => null)))
     return records.some((record) => record !== null)
   }
   async function status(ctx: CallContext, probe = true): Promise<ColabStatus> {
@@ -157,6 +157,12 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
       if (active?.id === id) active.session.runs.cancel(active.node)
       const released = await cli.release(id)
       if (released.phase !== 'released') throw new KernelError('unavailable', released.releaseError)
+      return status(ctx, false)
+    },
+    async colabEnded(id, ctx) {
+      requireLocal(ctx)
+      if (cli.held().some((gpu) => gpu.id === id)) throw new KernelError('conflict', '请等待 Colab 任务结束')
+      await cli.ended(id)
       return status(ctx, false)
     },
   }

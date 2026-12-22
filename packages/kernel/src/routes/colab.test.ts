@@ -84,6 +84,9 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true })
 })
 
+/** The record of a task whose kernel ended in the middle of it. */
+const RECORD = { version: 1, id: 'unconfirmed', session: 'picreation-unconfirmed-abc', phase: 'running', createdAt: '', updatedAt: '' }
+
 /** Leaves `text` as the record of task `id`, as a kernel that ended in the middle of it does. */
 async function recorded(id: string, text: string) {
   const records = join(folder, 'data', 'colab', 'records')
@@ -237,6 +240,7 @@ it('does not let another tab or an off-device request use a personal confirmatio
 it.each([
   ['colabConfigure', 'GPU'],
   ['colabRelease', 'left'],
+  ['colabEnded', 'left'],
 ])('lets neither another device nor an agent call %s', async (call, arg) => {
   await recorded('left', '')
   const agent = { id: 'a', name: 'a', kind: 'agent' as const, scopes: ['admin' as const], createdAt: 1, expiresAt: null }
@@ -253,10 +257,9 @@ it('refuses an asset that is not visible in the current project', async () => {
 it('holds an unconfirmed release across a restart and does not spend again', async () => {
   await kernel.colabConfigure('GPU')
   await kernel.close()
-  const record = { version: 1, id: 'unconfirmed', session: 'picreation-unconfirmed-abc', phase: 'running', createdAt: '', updatedAt: '' }
-  await recorded('unconfirmed', JSON.stringify(record))
+  await recorded('unconfirmed', JSON.stringify(RECORD))
   kernel = await createKernel({ dataDir: join(folder, 'data'), projectsDir: join(folder, 'projects'), version: '1.0', fakeBackend: true })
-  expect(await kernel.colabStatus(false)).toMatchObject({ name: 'GPU', added: true, pending: ['unconfirmed'], blocked: true })
+  expect(await kernel.colabStatus(false)).toMatchObject({ name: 'GPU', added: true, pending: [{ id: 'unconfirmed' }], blocked: true })
   await expect(kernel.colabConfigure(null)).rejects.toMatchObject({ code: 'conflict' })
   const preview = await kernel.colabPreview(node, asset)
   const done = ended()
@@ -270,7 +273,7 @@ it('lists a damaged record and generates all the same', async () => {
   await kernel.colabConfigure('GPU')
   await recorded('broken', '')
   const status = await kernel.colabStatus(false)
-  expect([status.pending, status.blocked]).toEqual([['broken'], undefined])
+  expect([status.pending, status.blocked]).toEqual([[{ id: 'broken' }], undefined])
   execute.mockImplementation(async (_id, input) => input)
   const preview = await kernel.colabPreview(node, asset)
   const done = ended()
@@ -288,12 +291,29 @@ it('keeps the picture of a task whose GPU was not given back, and tells of the G
   const done = ended()
   await kernel.colabGenerate(preview.id)
   await done
-  expect(await left).toMatchObject({ pending: [preview.id], held: [], blocked: true })
+  expect(await left).toMatchObject({ pending: [{ id: preview.id }], held: [], blocked: true })
   const { document, runs } = await kernel.session()
   expect([readImage(document.nodes[node])?.results.length, runs]).toEqual([1, []])
 
   delete cli.commands.on.stop
   expect(await kernel.colabRelease(preview.id)).toMatchObject({ pending: [], held: [] })
+})
+
+it('takes the person’s word for a GPU nobody can tell of, and lets the next task in', async () => {
+  await kernel.colabConfigure('GPU')
+  await recorded('left', JSON.stringify({ ...RECORD, id: 'left', session: 'picreation-left-abc' }))
+  expect(await kernel.colabStatus(false)).toMatchObject({ pending: [{ id: 'left' }], blocked: true })
+
+  const status = await kernel.colabEnded('left')
+
+  expect([status.pending, status.blocked]).toEqual([[], undefined])
+  expect(await kernel.colabConfigure(null)).toMatchObject({ added: false })
+})
+
+it('takes nobody’s word for a GPU while it is held or being given back', async () => {
+  const id = await uploading()
+
+  await expect(kernel.colabEnded(id)).rejects.toMatchObject({ code: 'conflict' })
 })
 
 it('ends the task under way when its GPU is to be released, and answers once it was given back', async () => {
@@ -409,6 +429,6 @@ it('gives a GPU being given back ten seconds as the kernel closes, and no more',
 it('tells of a GPU left held also with Colab not added and remote machines off, but no page on another device', async () => {
   await recorded('left', '')
   await kernel.savePreferences({ ...(await kernel.session()).preferences, remoteMachines: false })
-  expect(await kernel.colabStatus(false)).toMatchObject({ available: false, added: false, pending: ['left'] })
+  expect(await kernel.colabStatus(false)).toMatchObject({ available: false, added: false, pending: [{ id: 'left' }] })
   expect(await kernel.dispatch('colabStatus', [false], { remote: true })).toMatchObject({ pending: [] })
 })

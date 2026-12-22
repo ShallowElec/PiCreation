@@ -38,6 +38,12 @@ async function run(colab: ColabCli, id: string, signal?: AbortSignal) {
   await colab.settled()
 }
 
+/** The jobs that left a GPU, as far as `colab` knows. */
+const left = async (colab: ColabCli) => (await colab.pending()).map(({ id }) => id)
+
+/** What is said of a GPU that may still be there. */
+const UNCLEAR = '无法确认是否已释放，请在 Colab 的「管理会话」中查看'
+
 /** A runtime of the person's own beside the task's, which the CLI has no name for. */
 const notebook = (variant: 'GPU' | 'DEFAULT') => ({ endpoint: 'm-s-abc', account: 'someone@example.com', variant })
 /** What `stop` answers for a session the CLI does not know. */
@@ -77,7 +83,7 @@ it('retains a task for recovery until its exact session stop succeeds', async ()
   const colab = new ColabCli({ dataDir: dir, runner: commands, id: () => 'worker-2' })
 
   await run(colab, 'node_2')
-  await expect(colab.pending()).resolves.toEqual(['node_2'])
+  await expect(colab.pending()).resolves.toEqual([{ id: 'node_2', error: UNCLEAR }])
   await expect(colab.status('node_2')).resolves.toMatchObject({ phase: 'release-unconfirmed', session: 'picreation-node_2-worker2' })
   await expect(readFile(commands.configs[0]!)).resolves.toEqual(Buffer.from('session token'))
   await expect(readFile(join(dir, 'jobs', 'node_2', 'input.png'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -112,7 +118,20 @@ it.each<[string, (commands: Commands) => void, string[]]>([
 
   await run(colab, 'node_10')
 
-  await expect(colab.pending()).resolves.toEqual(pending)
+  await expect(left(colab)).resolves.toEqual(pending)
+})
+
+it('counts a GPU as given back once Colab lists it no more, whatever `stop` failed for', async () => {
+  const commands = new Commands()
+  commands.on.stop = async (go) => {
+    await go()
+    return failed(SAID.reset)
+  }
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await run(colab, 'node_30')
+
+  await expect(left(colab)).resolves.toEqual([])
 })
 
 /** Writes `text` as the record of job `id`. */
@@ -135,12 +154,12 @@ it.each(DAMAGED)('lists %s beside a whole one, whose GPU can still be given back
   const colab = new ColabCli({ dataDir: dir, runner: commands })
   await recorded('broken', text)
   await run(colab, 'node_11')
-  await expect(colab.pending()).resolves.toEqual(['broken', 'node_11'])
+  await expect(left(colab)).resolves.toEqual(['broken', 'node_11'])
 
   delete commands.on.stop
   await expect(colab.release('node_11')).resolves.toMatchObject({ phase: 'released' })
 
-  await expect(colab.pending()).resolves.toEqual(['broken'])
+  await expect(left(colab)).resolves.toEqual(['broken'])
 })
 
 it.each(DAMAGED)('gives back the GPU of %s by the one session listed under its job, and no other', async (_, text) => {
@@ -169,10 +188,10 @@ it.each([
   const colab = new ColabCli({ dataDir: dir, runner: commands })
   await recorded('broken', '')
 
-  await expect(colab.release('broken')).resolves.toMatchObject({ phase: 'release-unconfirmed' })
+  await expect(colab.release('broken')).resolves.toEqual({ phase: 'release-unconfirmed', releaseError: UNCLEAR })
 
-  expect(commands.calls.flat()).not.toContain('picreation-broken-abc')
-  await expect(colab.pending()).resolves.toEqual(['broken'])
+  expect(commands.actions).not.toContain('stop')
+  await expect(colab.pending()).resolves.toEqual([{ id: 'broken', error: UNCLEAR }])
 })
 
 it('stops no session of another job whose id starts like that of a damaged record', async () => {
@@ -183,7 +202,24 @@ it('stops no session of another job whose id starts like that of a damaged recor
 
   await colab.release('broken')
 
-  expect(commands.calls.flat()).not.toContain('picreation-broken_2-abc')
+  expect(commands.actions).not.toContain('stop')
+})
+
+it.each([
+  ['whole', undefined],
+  ['damaged', ''],
+])('tells no more of a GPU with a %s record once the person says they ended it', async (_, text) => {
+  const commands = new Commands()
+  commands.on.stop = () => failed(SAID.unavailable)
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+  await run(colab, 'node_29')
+  if (text !== undefined) await recorded('node_29', text)
+  await expect(left(colab)).resolves.toEqual(['node_29'])
+
+  await colab.ended('node_29')
+
+  await expect(colab.pending()).resolves.toEqual([])
+  await expect(new ColabCli({ dataDir: dir, runner: commands }).pending()).resolves.toEqual([])
 })
 
 it('gives back the GPU of a `new` that failed after it got one', async () => {
@@ -256,14 +292,14 @@ it.each(['new', 'upload', 'exec', 'download', 'stop'] as const)(
 )
 
 it.each([
-  ['the CLI asks for a sign-in', SAID.signIn, '请在终端运行 colab sessions 登录'],
-  ['Colab refuses the sign-in', SAID.unauthorized, '请在终端运行 colab sessions 登录'],
-  ['Colab does not serve the account', SAID.forbidden, '请在终端运行 colab sessions 登录'],
-  ['there is no connection', SAID.offline, '无法连接 Google Colab，请检查网络'],
-  ['the connection breaks', SAID.reset, '无法连接 Google Colab，请检查网络'],
-  ['Colab is down', SAID.unavailable, '释放 Google Colab GPU 失败，请稍后检查'],
-  ['the CLI fails in words of no known kind', 'internal token=do-not-show', '释放 Google Colab GPU 失败，请稍后检查'],
-])('keeps with the record why the GPU was not given back when %s', async (_, stderr, releaseError) => {
+  ['the CLI asks for a sign-in', SAID.signIn, `请在终端运行 colab sessions 登录。${UNCLEAR}`],
+  ['Colab refuses the sign-in', SAID.unauthorized, `请在终端运行 colab sessions 登录。${UNCLEAR}`],
+  ['Colab does not serve the account', SAID.forbidden, `请在终端运行 colab sessions 登录。${UNCLEAR}`],
+  ['there is no connection', SAID.offline, `无法连接 Google Colab，请检查网络。${UNCLEAR}`],
+  ['the connection breaks', SAID.reset, `无法连接 Google Colab，请检查网络。${UNCLEAR}`],
+  ['Colab is down', SAID.unavailable, UNCLEAR],
+  ['the CLI fails in words of no known kind', 'internal token=do-not-show', UNCLEAR],
+])('keeps with the record why it cannot tell whether the GPU was given back when %s', async (_, stderr, releaseError) => {
   const commands = new Commands()
   commands.on.stop = commands.on.sessions = () => failed(stderr)
   const colab = new ColabCli({ dataDir: dir, runner: commands })
@@ -291,7 +327,10 @@ it('says that the CLI is gone when it keeps a GPU from being released', async ()
 
   vi.spyOn(commands, 'run').mockRejectedValue(Object.assign(new Error('spawn colab ENOENT'), { code: 'ENOENT' }))
 
-  await expect(colab.release('node_18')).resolves.toEqual({ phase: 'release-unconfirmed', releaseError: '未找到 Google Colab CLI' })
+  await expect(colab.release('node_18')).resolves.toEqual({
+    phase: 'release-unconfirmed',
+    releaseError: `未找到 Google Colab CLI。${UNCLEAR}`,
+  })
 })
 
 it('asks for no GPU while the disk is full, as nothing on it could tell of one left held', async () => {
@@ -359,7 +398,7 @@ it('holds the GPU from before it asks for one until it is given back, and says s
   for (const action of ['version', 'new', 'upload', 'exec', 'download', 'stop'] as const)
     commands.on[action] = async (go) => {
       const did = await go()
-      pending.push(colab.pending())
+      pending.push(left(colab))
       return did
     }
 
@@ -390,8 +429,8 @@ it.each<[string, (commands: Commands, cancel: () => void) => void]>([
 
   await run(colab, 'node_12', cancelled.signal)
 
-  await expect(colab.pending()).resolves.toEqual(['node_12'])
-  await expect(new ColabCli({ dataDir: dir, runner: commands }).pending()).resolves.toEqual(['node_12'])
+  await expect(colab.pending()).resolves.toEqual([{ id: 'node_12', error: UNCLEAR }])
+  await expect(new ColabCli({ dataDir: dir, runner: commands }).pending()).resolves.toEqual([{ id: 'node_12', error: UNCLEAR }])
 })
 
 it('gives a GPU back once, whoever asks for it at the same time or again later', async () => {
@@ -502,15 +541,15 @@ it.each(['the CLI is checked', 'its files are written'])('takes no GPU for a tas
 
 it('leaves a record of the GPU while it still asks for it, for the kernel after one that ends then', async () => {
   const commands = new Commands()
-  let left: string[] = []
+  let known: string[] = []
   commands.on.new = async (go) => {
-    left = await new ColabCli({ dataDir: dir, runner: commands }).pending()
+    known = await left(new ColabCli({ dataDir: dir, runner: commands }))
     return go()
   }
 
   await run(new ColabCli({ dataDir: dir, runner: commands }), 'node_22')
 
-  expect(left).toEqual(['node_22'])
+  expect(known).toEqual(['node_22'])
 })
 
 it('waits four minutes for a GPU and nineteen for a picture, as either can take', async () => {

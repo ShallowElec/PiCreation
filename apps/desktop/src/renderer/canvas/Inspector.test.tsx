@@ -134,7 +134,15 @@ it.each<[string, { blocked?: true }, number]>([
 ])('waits with a Colab task for %s', async (_, blocked, asked) => {
   const store = storeWith([picture('n1')])
   store.set({ principal: { ...store.state.principal, kind: 'owner', scopes: ['view', 'edit', 'run', 'own', 'admin'] } })
-  const status = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: ['job-1'], held: [], busy: false }
+  const status = {
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown' as const,
+    pending: [{ id: 'job-1' }],
+    held: [],
+    busy: false,
+  }
   vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...status, ...blocked })
   const preview = vi.spyOn(api, 'colabPreview').mockRejectedValue(new Error('没有发送'))
   preview.mockClear()

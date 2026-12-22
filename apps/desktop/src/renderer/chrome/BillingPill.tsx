@@ -122,7 +122,7 @@ function ColabPill({ colab, gpu, now, store }: { colab: ColabStatus; gpu?: Colab
         )}
       </button>
       {!gpu && (
-        <IconButton label="释放" name="释放" onClick={() => colab.pending.forEach((id) => void api.colabRelease(id).catch(act.failed))}>
+        <IconButton label="释放" name="释放" onClick={() => colab.pending.forEach(({ id }) => void api.colabRelease(id).catch(act.failed))}>
           <Power />
         </IconButton>
       )}

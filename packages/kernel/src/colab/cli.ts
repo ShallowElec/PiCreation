@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { RunProgress } from '../backend'
-import type { ColabHeld } from '../shared/calls/colab'
+import type { ColabHeld, ColabPending } from '../shared/calls/colab'
 import { colabSd15Recipe, colabSd15Task } from './recipe'
 
 const VERSION = '0.8.1'
@@ -54,9 +54,9 @@ export interface ColabTask {
   seed: number
 }
 
-/** What a failed command's output says; `missing`, that the CLI has no session of the name given. */
-export type ColabFailure = 'login' | 'offline' | 'busy' | 'quota' | 'missing' | 'failed'
-export type ColabFailureStage = 'check' | 'create' | 'upload' | 'run' | 'download' | 'release'
+/** What a failed command's output says. */
+export type ColabFailure = 'login' | 'offline' | 'busy' | 'quota' | 'failed'
+export type ColabFailureStage = 'check' | 'create' | 'upload' | 'run' | 'download'
 
 /** A command that failed. What it wrote can carry traces of the sign-in, so it is not in here: an error may be logged whole. */
 export class ColabCommandError extends Error {
@@ -70,14 +70,12 @@ export class ColabCommandError extends Error {
       upload: '上传任务文件失败，请重试',
       run: 'Google Colab 运行失败，请重试',
       download: '下载生成结果失败，请重试',
-      release: '释放 Google Colab GPU 失败，请稍后检查',
     }[stage]
     const message = {
       login: '请在终端运行 colab sessions 登录',
       offline: '无法连接 Google Colab，请检查网络',
       busy: '请先关闭 Colab 中的其他会话',
       quota: 'Google Colab 当前额度不足',
-      missing: failed,
       failed,
     }[failure]
     super(message)
@@ -99,6 +97,11 @@ const WORDS: [ColabFailure, RegExp][] = [
 ]
 /** A `new` that fails so took no GPU: the CLI asked Colab for none yet, or Colab refused to give one. */
 const REFUSED = new Set<ColabFailure>(['login', 'busy', 'quota'])
+/** What to say of a GPU that may still be there: what kept that from being told, if the person can change it, and where to look. */
+const unclear = (error?: unknown) => {
+  const known = error instanceof Error && !(error instanceof ColabCommandError && error.failure === 'failed')
+  return `${known ? `${error.message}。` : ''}无法确认是否已释放，请在 Colab 的「管理会话」中查看`
+}
 
 export interface ColabCliOptions {
   /** Private local storage. It holds the CLI's per-job session token while release is still pending. */
@@ -113,14 +116,6 @@ export interface ColabCliOptions {
   changed?: () => void
 }
 
-const text = (value: string) =>
-  Array.from(value, (character) => {
-    const code = character.codePointAt(0)!
-    return code < 32 || code === 127 ? ' ' : character
-  })
-    .join('')
-    .trim()
-    .slice(0, 500)
 /** What `work` comes to, or why `signal` aborted once it does; `work` goes on all the same. */
 const orAborted = <T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -150,6 +145,8 @@ export class ColabCli {
   readonly #held = new Map<string, { gpu: ColabHeld; released: PromiseWithResolvers<ColabRelease> }>()
   /** Jobs whose GPU was given back, for a record that could not be removed. */
   readonly #released = new Set<string>()
+  /** Why it is not known of these jobs whether their GPU was given back, for a record that cannot say it. */
+  readonly #unclear = new Map<string, string>()
 
   constructor({
     dataDir,
@@ -211,22 +208,32 @@ export class ColabCli {
    * The jobs that ended without their GPU being seen to be given back, those of an earlier process among them. The name
    * of a record's file says enough, so a damaged one is listed like the others.
    */
-  async pending(): Promise<string[]> {
+  async pending(): Promise<ColabPending[]> {
     const files = await readdir(join(this.#dir, 'records')).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return []
       throw error
     })
-    return files
+    const ids = files
       .filter((file) => file.endsWith('.json'))
       .map((file) => file.slice(0, -'.json'.length))
-      .filter((id) => validId(id) && !this.#held.has(id) && !this.#released.has(id))
+      .filter(validId)
       .sort()
+    const jobs = await Promise.all(
+      ids.map(async (id) => ({ id, error: this.#unclear.get(id) ?? (await this.status(id).catch(() => null))?.releaseError })),
+    )
+    return jobs.filter(({ id }) => !this.#held.has(id) && !this.#released.has(id))
+  }
+
+  /** Drops the record of job `id` on the person's word that they ended its GPU in Colab themselves. */
+  async ended(id: string): Promise<void> {
+    this.#assertId(id)
+    await this.#forget(id)
+    this.#changed()
   }
 
   /**
-   * Stops exactly the session of job `id`: the one its record names, or the one the CLI lists under the job's id when
-   * the record is damaged. It never calls `stop --all` or a session inferred by the CLI. A job under way gives its GPU
-   * back as it ends, which this waits for.
+   * Gives back the GPU of job `id`, unless it is no longer there. A job under way gives its GPU back as it ends, which
+   * this waits for.
    */
   async release(id: string): Promise<ColabRelease> {
     this.#assertId(id)
@@ -366,35 +373,44 @@ export class ColabCli {
     const [asked] = await Promise.allSettled([allocated])
     // Not looked for on Colab: a GPU the person's own notebook has there would pass for one left by this job.
     const none = asked.status === 'rejected' && asked.reason instanceof ColabCommandError && REFUSED.has(asked.reason.failure)
-    const releaseError = none ? await this.#forget(id) : await this.#stop(id, record?.session ?? (await this.#listed(id)))
-    if (releaseError !== null && record)
-      await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError })))
-    const how: ColabRelease = releaseError === null ? { phase: 'released' } : { phase: 'release-unconfirmed', releaseError }
+    // Whatever can still be written about it: the record from before `new` already counts the GPU as held, and a full
+    // disk must not keep it so.
+    const left = none ? null : await this.#stop(id, record?.session).then((gone) => (gone ? null : unclear()), unclear)
+    if (left === null) await this.#forget(id)
+    else {
+      this.#unclear.set(id, left)
+      await this.#files(id, () => this.#removeArtifacts(id))
+      if (record) await this.#files(id, () => this.#save(Object.assign(record, { phase: 'release-unconfirmed', releaseError: left })))
+    }
+    const how: ColabRelease = left === null ? { phase: 'released' } : { phase: 'release-unconfirmed', releaseError: left }
     this.#letGo(id, how)
     return how
   }
 
   /**
-   * Stops `session` of job `id` whatever can still be written about it: its record from before `new` already counts the
-   * GPU as held, and a full disk must not keep it so. Null once the GPU is given back, else why that is not known.
+   * Stops `session`, that of job `id`, or with a damaged record the one session the CLI lists under the job; never
+   * `--all`, nor one the CLI picks. Answers whether the job's GPU is gone, and throws while that cannot be told.
    */
-  async #stop(id: string, session: string): Promise<string | null> {
-    try {
-      await this.#call({ id }, ['stop', '--session', session])
-    } catch (error) {
-      if (!(error instanceof ColabCommandError && error.failure === 'missing') || !(await this.#gone(id))) {
-        await this.#files(id, () => this.#removeArtifacts(id))
-        return text(error instanceof Error ? error.message : String(error))
-      }
+  async #stop(id: string, session?: string): Promise<boolean> {
+    if (session !== undefined) {
+      const stopped = await this.#call({ id }, ['stop', '--session', session]).then(
+        () => true,
+        () => false,
+      )
+      if (stopped) return true
     }
-    return this.#forget(id)
+    // However `stop` failed, the GPU may be gone: given back by one that lost its answer, or ended by Colab or the person.
+    const sessions = await this.#sessions(id)
+    const own = sessions.filter(({ name }) => name.startsWith(sessionPrefix(id)))
+    if (session === undefined && own.length === 1) return this.#stop(id, own[0]!.name)
+    // One without a name can be the job's, as a `new` that was cut off leaves it.
+    return own.length === 0 && !sessions.some(({ name, gpu }) => name === '?' && gpu)
   }
 
-  /** Job `id` holds no GPU, which `#stop` answers null for: its files go, and it counts as released even while they cannot. */
-  async #forget(id: string): Promise<null> {
+  /** Job `id` holds no GPU: its files go, and it counts as released even while they cannot. */
+  async #forget(id: string): Promise<void> {
     this.#released.add(id)
     await this.#files(id, () => this.#remove(id))
-    return null
   }
 
   /**
@@ -412,37 +428,20 @@ export class ColabCli {
   }
 
   /**
-   * The one session the CLI lists under job `id`. Without one it is the start of its name, which no session has: `stop`
-   * then answers whether the CLI is signed in, which `#gone` needs.
-   */
-  async #listed(id: string): Promise<string> {
-    const prefix = sessionPrefix(id)
-    const own = (await this.#sessions(id))?.filter(({ name }) => name.startsWith(prefix)) ?? []
-    return own.length === 1 ? own[0]!.name : prefix
-  }
-
-  /**
-   * Whether the server runs no GPU that can be job `id`'s: none under its name, nor one without a name, as a `new` that
-   * was cut off leaves. This runs only after `stop` authenticated and reported the exact session missing.
-   */
-  async #gone(id: string): Promise<boolean> {
-    const sessions = await this.#sessions(id)
-    return sessions !== null && !sessions.some(({ name, gpu }) => name.startsWith(sessionPrefix(id)) || (name === '?' && gpu))
-  }
-
-  /**
    * The sessions the server runs, as the CLI lists them for job `id`: its store of its own names that job's alone, and
-   * the person's others are `?`. Null without a clear answer. A notice of a newer CLI may stand before the list.
+   * the person's others are `?`. A notice of a newer CLI may stand before the list. Throws without a clear answer, as
+   * when the CLI finds nobody signed in, prints that, and lists none.
    */
-  async #sessions(id: string): Promise<{ name: string; gpu: boolean }[] | null> {
-    const result = await this.#call({ id }, ['sessions']).catch(() => null)
-    if (!result || result.stderr.trim()) return null
-    const lines = result.stdout.split(/\r?\n/)
+  async #sessions(id: string): Promise<{ name: string; gpu: boolean }[]> {
+    const { stdout, stderr } = await this.#call({ id }, ['sessions'])
+    const lines = stdout.split(/\r?\n/)
     const sessions = lines.flatMap((line) => {
       const [, name, variant] = /^\[([^\]]+)\] \S+ \| .*Variant: (\w+)/.exec(line) ?? []
       return name === undefined ? [] : [{ name, gpu: variant === 'GPU' }]
     })
-    return sessions.length > 0 || lines.includes('[colab] No active sessions found on server.') ? sessions : null
+    const listed = sessions.length > 0 || lines.includes('[colab] No active sessions found on server.')
+    if (!listed || stderr.trim()) throw new ColabCommandError('failed', 'check')
+    return sessions
   }
 
   async #remove(id: string): Promise<void> {
@@ -502,11 +501,7 @@ export class ColabCli {
             ? 'run'
             : action === 'download'
               ? 'download'
-              : action === 'stop'
-                ? 'release'
-                : 'check'
-    if (output.trim() === `[colab] Session '${command[command.indexOf('--session') + 1]}' not found.`)
-      return new ColabCommandError('missing', stage)
+              : 'check'
     // What `exec` writes is mostly the notebook's, which can fail to reach other places in the same words.
     const known = action === 'exec' ? undefined : WORDS.find(([, words]) => words.test(output))
     return new ColabCommandError(known?.[0] ?? 'failed', stage)

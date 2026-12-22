@@ -148,15 +148,32 @@ it('keeps removal unavailable until each pending Colab GPU is released', async (
     added: true,
     name: 'Google Colab',
     cli: 'unknown',
-    pending: ['job-1'],
+    pending: [{ id: 'job-1' }],
     held: [],
     busy: false,
   })
   await shown.settle()
   expect(status).toHaveBeenCalled()
   expect(shown.text()).toContain('GPU 未释放')
+  expect(shown.said()).not.toContain('已终止')
   await shown.click('释放')
   expect(release).toHaveBeenCalledWith('job-1')
+})
+
+it('leaves a Colab GPU nobody can tell of for the person to end there, and takes their word for it', async () => {
+  const colab = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: [], held: [], busy: false }
+  const error = '无法确认是否已释放，请在 Colab 的「管理会话」中查看'
+  const { shown } = place()
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...colab, pending: [{ id: 'job-1', error }] })
+  const ended = vi.spyOn(api, 'colabEnded').mockResolvedValue(colab)
+  await shown.settle()
+  expect(shown.text()).toContain(error)
+  expect(shown.links()).toContainEqual({ name: '打开 Colab', href: 'https://colab.research.google.com/' })
+
+  await shown.click('已终止')
+
+  expect(ended).toHaveBeenCalledExactlyOnceWith('job-1')
+  expect(shown.text()).not.toContain(error)
 })
 
 it('says on the Colab card that a GPU is being given back, not that it generates', async () => {

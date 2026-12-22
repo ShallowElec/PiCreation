@@ -101,7 +101,7 @@ export async function mayQuit(d: QuitDeps): Promise<boolean> {
   }
   const [staying, gpus] = await Promise.all([
     d.machines().then((machines) => machines.filter(staysBilling), cannotSay('the machines')),
-    d.colab().then(({ held, pending }) => [...held.map((gpu) => gpu.id), ...pending], cannotSay('Google Colab’s GPUs')),
+    d.colab().then(({ held, pending }) => [...held, ...pending].map((gpu) => gpu.id), cannotSay('Google Colab’s GPUs')),
   ])
   // Nothing is done before both are answered, as 取消 to the second is to leave everything as it was.
   const machines = staying.length ? await askMachines(d, staying) : 'quit'

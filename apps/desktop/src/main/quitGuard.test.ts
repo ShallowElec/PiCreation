@@ -48,7 +48,7 @@ async function quit(
     },
     colab: async () => {
       if (machines instanceof Error) throw machines
-      return gpu ? { held: [{ id: 'job-1' }], pending: ['job-2'] } : { held: [], pending: [] }
+      return gpu ? { held: [{ id: 'job-1' }], pending: [{ id: 'job-2' }] } : { held: [], pending: [] }
     },
     ask: async ({ message, detail = message }) => {
       asked.push(detail)

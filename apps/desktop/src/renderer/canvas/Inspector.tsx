@@ -45,7 +45,7 @@ import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
 import type { ModelPick } from '../actions'
-import { useColab } from '../chrome/settings/Machines'
+import { ColabLeft, useColab } from '../chrome/settings/Machines'
 import { ChevronDown, Clock, Close, Copy, Film, Frame, Models, Pencil, Pick, Picture, Plugin, Text as TextGlyph, Unlink } from '../icons'
 import { modelTitle, tierName, vaeName } from '../labels'
 import { jump, placeAt } from '../places/places'
@@ -486,14 +486,6 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
       )
       .finally(() => setSending(false))
   }
-  const release = (pending: string) => {
-    setSending(true)
-    setError(null)
-    void api
-      .colabRelease(pending)
-      .then(setColab, (reason: unknown) => setError(act.reason(reason)))
-      .finally(() => setSending(false))
-  }
   const available = colab?.available && colab.added && !colab.busy && !colab.blocked
   if (!active && !preview && !colab?.added && !colab?.pending.length) return null
   return (
@@ -547,13 +539,8 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
           ) : null}
           {!asset && <p className="quiet">先在项目中选择一张图片。</p>}
           {error && <p className="engine-problem bad">{error}</p>}
-          {colab?.pending.map((pending) => (
-            <div className="machine-remove" key={pending}>
-              <p>上次任务的 GPU 未释放。</p>
-              <button className="link" disabled={sending} onClick={() => release(pending)}>
-                释放
-              </button>
-            </div>
+          {colab?.pending.map((gpu) => (
+            <ColabLeft key={gpu.id} gpu={gpu} onStatus={setColab} />
           ))}
           <button className="link" disabled={!asset || !available || sending} onClick={request}>
             {error ? '重试' : '用 Google Colab 生成'}

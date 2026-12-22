@@ -13,6 +13,14 @@ export interface ColabHeld {
   releasing?: true
 }
 
+/** A GPU an ended task was not seen to give back. */
+export interface ColabPending {
+  /** The local task's own id, never a Google credential. */
+  id: string
+  /** Why the last try could not tell whether it was given back: whether it still runs is then for the person to see. */
+  error?: string
+}
+
 export interface ColabStatus {
   available: boolean
   added: boolean
@@ -20,8 +28,7 @@ export interface ColabStatus {
   cli: 'ready' | 'missing' | 'unsupported' | 'login' | 'unknown'
   version?: string
   message?: string
-  /** Unconfirmed releases, identified by local task IDs, never Google credentials. */
-  pending: string[]
+  pending: ColabPending[]
   /** The next task waits for one of `pending`; one whose record is damaged holds up none. */
   blocked?: true
   held: ColabHeld[]
@@ -42,4 +49,6 @@ export const colabCalls = {
   colabPreview: call('admin', nodeId, z.string().regex(ASSET_ID)).returns<ColabPreview>(),
   colabGenerate: call('admin', z.uuid()).returns(),
   colabRelease: call('admin', z.string().min(1).max(128)).returns<ColabStatus>(),
+  /** Takes the person's word that they ended the GPU of a `pending` task in Colab, and tells of it no more. */
+  colabEnded: call('admin', z.string().min(1).max(128)).returns<ColabStatus>(),
 } satisfies CallTable
