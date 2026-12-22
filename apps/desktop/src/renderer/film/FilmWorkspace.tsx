@@ -2,13 +2,13 @@ import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
 import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
-import { useCallback, useEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
 import { redo, undo } from '../actions'
 import { api, randomId } from '../bridge'
 import { BillingPills } from '../chrome/BillingPill'
 import { WorkspaceTabs } from '../chrome/TopClusters'
 import * as icon from '../icons'
-import { holds, useStore, type Store, type Workspace } from '../store'
+import { chooseShot, holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
 import { Ring } from '../ui/meters'
 import { changeRate, fromBoard, makePicture, timecode } from './assemble'
@@ -18,7 +18,7 @@ import { Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
-import { elapsedFrames, shotToShow, visualSlices } from './playback'
+import { elapsedFrames, visualSlices } from './playback'
 import { useFilm, type FilmEditor } from './project'
 import { Episodes, SaveProblem } from './ProjectTools'
 import { Timeline } from './Timeline'
@@ -81,7 +81,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayTranscribe = useStore(store, (s) => !s.server && holds(s, 'own') && holds(s, 'run') && holds(s, 'edit'))
   const readOnly = !mayEdit || editor.closed.has(filmId('cut', episode.id, cut.id))
-  const [selected, setSelected] = useState<string>()
   const [panel, setPanel] = useState<Panel>()
   const [library, setLibrary] = useState(false)
   const [dropTarget, setDropTarget] = useState<string>()
@@ -94,15 +93,20 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const length = pictureLength(cut)
   const ranges = useMemo(() => visualSlices(cut), [cut])
   const key = store.state.documentId + '-' + episode.id
-  const [opened] = useState(() => {
-    const shot = store.state.focusShot
-    const start = ranges.find((s) => s.clip.shotId && s.clip.shotId === shot)?.start
-    return { shot, frame: start ?? positions.get(store)?.get(key) ?? 0 }
-  })
-  const [frame, setFrame] = useState(opened.frame)
-  // The shot is asked for once: an episode opened again has its playhead where it was left.
-  useEffect(() => store.set({ focusShot: undefined }), [store])
+  const [frame, setFrame] = useState(() => positions.get(store)?.get(key) ?? 0)
   const range = ranges.find((s) => s.start <= frame && frame < s.end)
+  const [begun] = useState(range?.clip.id)
+  const focusShot = useStore(store, (s) => s.focusShot)
+  const focusClip = useStore(store, (s) => s.focusClip)
+  const ofShot = focusShot ? ranges.find((s) => s.clip.shotId === focusShot) : undefined
+  // The clip, sound or caption chosen here, else the selected shot's clip, though it be left out of the film. Until
+  // something is chosen, the page begins with the clip that was under its playhead.
+  const selected = (
+    [...cut.clips, ...cut.sounds, ...cut.captions].find((item) => item.id === focusClip) ??
+    ofShot?.clip ??
+    cut.clips.find((c) => (focusShot === undefined ? c.id === begun : c.shotId === focusShot))
+  )?.id
+  const select = (id: string | undefined, shot = cut.clips.find((c) => c.id === id)?.shotId) => chooseShot(store, shot ?? null, id)
   const pause = useCallback(() => {
     setPlaying(false)
     setReverse(false)
@@ -114,6 +118,13 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     },
     [length, pause],
   )
+  // A shot chosen away from the timeline comes without its clip, which is chosen here then, with the playhead at it.
+  useLayoutEffect(() => {
+    if (!ofShot || focusClip !== undefined) return
+    select(ofShot.clip.id)
+    if (ofShot !== range) seek(ofShot.start)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as another is chosen, not as the cut or the playhead changes
+  }, [focusShot, focusClip])
   useEffect(() => {
     const saved = positions.get(store) ?? new Map<string, number>()
     saved.set(key, frame)
@@ -150,7 +161,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     pause()
     if (next.activeCut !== episode.activeCut) {
       const to = activeCut(next)
-      setSelected(undefined)
       setFrame(Math.min(pictureLength(to), Math.round((frame * to.fps) / cut.fps)))
     }
     return editor.change(replaceEpisode(film, next))
@@ -164,7 +174,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     try {
       update(editCut(cut, action))
       if (action.type === 'addSound') {
-        setSelected(action.sound.id)
+        select(action.sound.id)
         seek(action.sound.start)
       }
       return true
@@ -174,7 +184,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     }
   }
   const jump = (id: string | undefined) => {
-    setSelected(id)
+    select(id)
     setPanel(id ? 'inspector' : undefined)
     if (!id) return
     const match = ranges.find((s) => s.clip.id === id) ?? [...cut.sounds, ...cut.captions].find((s) => s.id === id)
@@ -236,7 +246,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       } else {
         const clip = makePicture(cut.fps, source)
         update({ ...cut, clips: [...cut.clips, clip] })
-        setSelected(clip.id)
+        select(clip.id)
         setFrame(length)
       }
     }
@@ -281,7 +291,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更，请重试')
     const nextId = randomId()
     update(editCut(cut, { type: 'detachAudio', clip: clip.id, source, nextId }))
-    setSelected(nextId)
+    select(nextId)
   }
   const transcribe = async (sound: SoundClip, language: 'auto' | 'zh' | 'en', signal: AbortSignal) => {
     if (!mayTranscribe || readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
@@ -312,7 +322,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     // A blank field stays in the inspector until the author types. It cannot be exported as an empty subtitle.
     const caption = { id: randomId(), text: '', start, frames: end - start, review: true }
     update({ ...cut, captions: [...cut.captions, caption] })
-    setSelected(caption.id)
+    select(caption.id)
     setPanel('inspector')
   }
   const split = () => {
@@ -322,11 +332,16 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     }
     const nextId = randomId()
     edit({ type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
-    setSelected(nextId)
+    select(nextId, range.clip.shotId)
   }
-  const go = async (next: Workspace, shot?: string | null, home = false) => {
+  const go = async (next: Workspace, home = false) => {
     pause()
-    if (await editor.flush()) store.set({ workspace: next, storyAt: null, focusShot: shot ?? null, home, exportDialog: null })
+    if (await editor.flush()) store.set({ workspace: next, storyAt: null, home, exportDialog: null })
+  }
+  /** 分镜 at the shot of clip `id`. */
+  const showShot = (id: string) => {
+    select(id)
+    void go('board')
   }
   const travel = async (direction: 'undo' | 'redo') => {
     pause()
@@ -385,7 +400,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           try {
             const halves = editCut(cut, { type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
             update(editCut(halves, { type: 'rippleDelete', clip: range.clip.id }))
-            setSelected(nextId)
+            select(nextId, range.clip.shotId)
             seek(range.start)
           } catch (error) {
             message(error)
@@ -402,7 +417,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     event.currentTarget.setPointerCapture(event.pointerId)
   }
   const chosen = cut.clips.find((c) => c.id === selected)
-  const shot = shotToShow(opened, frame, chosen, range?.clip)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
   const loose = story.shots.filter((s) => !cut.clips.some((c) => c.shotId === s.id)).length
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
@@ -411,7 +425,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       <header className="story-topbar">
         <div className="story-topbar-left">
           {own && (
-            <button type="button" className="project-home" onClick={() => void go('canvas', shot, true)}>
+            <button type="button" className="project-home" onClick={() => void go('canvas', true)}>
               <icon.Back />
               项目
             </button>
@@ -425,7 +439,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         <WorkspaceTabs
           active="edit"
           onSelect={(next) => {
-            if (next !== 'edit') void go(next, shot)
+            if (next !== 'edit') void go(next)
           }}
         />
         <div className="story-topbar-right">
@@ -456,14 +470,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               <icon.Folder />
               素材
             </button>
-            <select
-              aria-label="剪辑版本"
-              value={cut.id}
-              onChange={(e) => {
-                void changeEpisode({ ...episode, activeCut: e.target.value })
-                setSelected(undefined)
-              }}
-            >
+            <select aria-label="剪辑版本" value={cut.id} onChange={(e) => void changeEpisode({ ...episode, activeCut: e.target.value })}>
               {episode.cuts.map((c) => (
                 <option value={c.id} key={c.id}>
                   {c.name}
@@ -525,7 +532,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                   选择画面
                 </button>
                 {range.clip.shotId && (
-                  <button type="button" className="film-tool" onClick={() => void go('board', range.clip.shotId)}>
+                  <button type="button" className="film-tool" onClick={() => showShot(range.clip.id)}>
                     查看分镜
                   </button>
                 )}
@@ -594,7 +601,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               onChange={update}
               onEdit={edit}
               readOnly={readOnly}
-              onShot={(id) => void go('board', id)}
+              onShot={() => showShot(selected)}
               onClose={() => setPanel(undefined)}
               takes={episode.takes}
               soundSources={film.materials.map((material) => material.source)}

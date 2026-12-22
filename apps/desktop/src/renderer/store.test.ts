@@ -4,7 +4,7 @@ import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { api, client, start } from './bridge'
-import { connect, keepStart, onPluginEvent, Store, type StartDraft } from './store'
+import { chooseShot, connect, keepShot, keepStart, onPluginEvent, Store, type StartDraft } from './store'
 import { toast } from './toast'
 
 vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -115,6 +115,26 @@ it.each<[string, StartDraft, [dir: string, account: string], StartDraft]>([
   }
   load('/a', 'ann').set({ start })
   expect(load(dir, account).state.start).toEqual(shown)
+})
+
+it.each<[string, string | null | undefined, string, string | null | undefined]>([
+  ['the shot selected', 's3', '/a', 's3'],
+  ['none after the person let go of it', null, '/a', null],
+  ['none chosen where none was', undefined, '/a', undefined],
+  ['none chosen in another project', 's3', '/b', undefined],
+])('a project opened again in this window has %s', (_, shot, dir, shown) => {
+  const kept = new Map<string, string>()
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+  /** The page as it loads with the project in `dir`. */
+  const load = (dir: string) => {
+    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '潮汐来信', dir } }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    keepShot(store, storage)
+    return store
+  }
+  const left = load('/a')
+  if (shot !== undefined) chooseShot(left, shot)
+  expect(load(dir).state.focusShot).toBe(shown)
 })
 
 it('a page someone else signs in to shows nothing of what was written on its empty canvas', async () => {

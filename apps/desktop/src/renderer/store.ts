@@ -161,10 +161,12 @@ export interface State {
   /** The active project workspace. */
   workspace: Workspace
   /**
-   * The shot the page shown last was at, which the next opens at: the selected card's, the one open in 分镜 or 剪辑's.
-   * Null when it was at none, unset once 剪辑 has opened at it.
+   * The shot selected, on every page: its card on the canvas, its row in 分镜 and its clip in 剪辑 (`chooseShot`). Null once
+   * the person let go of it or chose something of no shot, unset until they choose on this visit to the project (`keepShot`).
    */
   focusShot?: string | null
+  /** What was chosen in 剪辑, unless something was chosen on another page since: a clip, a sound or a caption. */
+  focusClip?: string
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
   exportDialog: { record?: FilmExport } | null
   /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
@@ -624,10 +626,37 @@ export const keepFolds = (store: Store, storage: DeviceStorage): void =>
     Array.isArray(kept) && kept.every((name) => typeof name === 'string') ? kept : undefined,
   )
 
-/** Keeps the episode and cuts open on this device for each project: by its folder, or by its name at a page not told that. */
+/** What a page's own copy of something is kept by for each project: its folder, or its name at a page not told that. */
+const projectKey = ({ dir, owner, name }: State['project']): string => dir || JSON.stringify([owner, name])
+
+/** Keeps the episode and cuts open on this device for each project. */
 export function keepOpened(store: Store, storage: DeviceStorage): void {
-  const { dir, owner, name } = store.state.project
-  keep(store, storage, `picreation.opened:${dir || JSON.stringify([owner, name])}`, 'opened', (kept) => openedSchema.safeParse(kept).data)
+  keep(store, storage, `picreation.opened:${projectKey(store.state.project)}`, 'opened', (kept) => openedSchema.safeParse(kept).data)
+}
+
+/** Keeps the shot selected for this visit to each project, as the page loads anew with every project it opens. */
+export function keepShot(store: Store, storage: DeviceStorage): void {
+  const key = `picreation.shot.${projectKey(store.state.project)}`
+  // Empty once the person let go of it, which is not the same as never having chosen one.
+  const kept = storage.getItem(key)
+  if (kept !== null) store.set({ focusShot: kept || null })
+  let last = store.state.focusShot
+  store.subscribe(() => {
+    const { focusShot } = store.state
+    if (focusShot === last) return
+    last = focusShot
+    storage.setItem(key, focusShot ?? '')
+  })
+}
+
+/**
+ * Selects `shot` on every page, or with null nothing; 剪辑 names the clip, sound or caption chosen there. The cards
+ * selected on the canvas, and the clip, stay so only while the shot does.
+ */
+export function chooseShot(store: Store, shot: string | null, clip?: string): void {
+  const { focusShot, focusClip, selected } = store.state
+  const same = shot !== null && shot === focusShot
+  store.set({ focusShot: shot, focusClip: clip ?? (same ? focusClip : undefined), selected: same ? selected : NONE })
 }
 
 /** Where a window keeps what was written on the empty canvas of the project in `dir`. */
@@ -754,6 +783,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   keepFolds(ready, localStorage)
   keepOpened(ready, localStorage)
   keepStart(ready, sessionStorage)
+  keepShot(ready, sessionStorage)
   void restoreBackground(ready).catch((error: unknown) => console.warn('[background] could not restore device background:', error))
   for (const update of early) ready.update(update)
   ready.set(earlySlices)

@@ -113,6 +113,7 @@ export function ScriptWorkspace({
   const importId = useId()
   const shellRef = useRef<HTMLElement>(null)
   const editorRef = useRef<HTMLTextAreaElement>(null)
+  const litRef = useRef<HTMLButtonElement>(null)
   const savedScrollRef = useRef<number | null>(null)
   const [selection, setSelection] = useState<SelectionSpan>(EMPTY_SELECTION)
   const [requestSelection, setRequestSelection] = useState<SelectionSpan | null>(null)
@@ -139,6 +140,11 @@ export function ScriptWorkspace({
       savedScrollRef.current = null
     }
   }, [plan.script, plan.shots.length])
+
+  // Only as the page opens: a shot pressed later shows its passage, which this would scroll away from.
+  useEffect(() => {
+    litRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
 
   const readSelection = () => {
     const editor = editorRef.current
@@ -459,6 +465,7 @@ export function ScriptWorkspace({
                 return (
                   <button
                     key={shot.id}
+                    ref={litShotId === shot.id ? litRef : undefined}
                     type="button"
                     className={litShotId === shot.id ? 'script-shot-item lit' : 'script-shot-item'}
                     data-tip="定位原文"

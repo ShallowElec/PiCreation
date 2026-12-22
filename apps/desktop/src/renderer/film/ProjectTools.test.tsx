@@ -35,7 +35,7 @@ function atShot() {
   return store
 }
 
-it('使用 has the canvas show the card it adds, once the page holds it, and not the shot the page was at', async () => {
+it('使用 has the canvas show the card it adds, once the page holds it', async () => {
   const store = atShot()
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'added' } })
   const page = mount(<ProjectTools store={store} />)
@@ -44,13 +44,13 @@ it('使用 has the canvas show the card it adds, once the page holds it, and not
   const waits = store.state.showNode
   await page.settle(() => store.set({ rev: 1 }))
   expect(waits).toBeNull()
-  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'added', focusShot: null })
+  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'added' })
 })
 
-it('选片 has the canvas show the card asked for, and not the shot the page was at', async () => {
+it('选片 has the canvas show the card asked for', async () => {
   const store = atShot()
   const page = mount(<ProjectTools store={store} story={{ title: '潮汐来信', script: '', shots: [] }} />)
   await page.click('选片')
   await page.click('查看画布图')
-  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'held', focusShot: null })
+  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'held' })
 })

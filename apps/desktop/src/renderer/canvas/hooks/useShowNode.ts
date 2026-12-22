@@ -7,7 +7,7 @@ import { NOTHING } from './useScene'
 
 /**
  * The canvas's selection. Other pages take the canvas's place, so it starts as what was selected when the canvas was
- * left, of which `useScene` leaves out what is gone since. What such a page was at wins: a shot has its first card
+ * left, of which `useScene` leaves out what is gone since. A shot chosen on such a page wins: its first card is
  * selected, as 分镜's 定位 finds it, unless one of its cards still is, and a shot with no card leaves nothing selected. So
  * does a node such a page asks for, which is selected once the camera is there: a card selected before would turn the
  * camera back to itself on the way.
@@ -24,8 +24,8 @@ export const useSelection = (store: Store) =>
 
 /**
  * Keeps what is selected for what opens away from the canvas and for the canvas's next opening, and the one shot it is
- * of, which the other pages open at. The shot such a page was at stays until something is selected here, since it may
- * have no card yet.
+ * of, which is the one selected on the other pages. The shot chosen on such a page stays until something is selected
+ * here, since it may have no card yet.
  */
 export function useKeepSelection(
   store: Store,
@@ -37,7 +37,10 @@ export function useKeepSelection(
   const shot = shots.size === 1 ? [...shots][0] : undefined
   useLayoutEffect(() => {
     if (selected.size > 0) asked.current = null
-    store.set({ selected, focusShot: shot ?? asked.current ?? null })
+    const focusShot = shot ?? asked.current
+    // A clip chosen in 剪辑 stays so with a card of its own shot, and while nothing is selected here.
+    const same = focusShot === store.state.focusShot && (shot !== undefined || selected.size === 0)
+    store.set({ selected, focusShot, focusClip: same ? store.state.focusClip : undefined })
   }, [store, selected, shot])
 }
 

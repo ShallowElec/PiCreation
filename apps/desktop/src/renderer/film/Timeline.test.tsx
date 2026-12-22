@@ -168,6 +168,17 @@ it('reserves 待选片 for a missing source and falls back from an unreadable vi
   expect(render({ cut: missing }).page.text()).toContain('待选片')
 })
 
+it('brings into sight what is chosen elsewhere, and leaves what was pressed in it where it is', async () => {
+  const { props, page } = render()
+  const scrolled = []
+  await page.fire('pointerdown', 'film-video', { clientX: 100, pointerId: 1 })
+  for (const selected of ['shot-1', 'voice']) {
+    page.show(<Timeline {...props} selected={selected} />)
+    scrolled.push(page.scrolled().map(({ attrs }) => attrs.class))
+  }
+  expect(scrolled).toEqual([[], ['film-item film-sound selected overflow']])
+})
+
 it('does not select an audio clip again after a real drag', async () => {
   const { props, page } = render()
   await page.fire('pointerdown', 'film-sound', { clientX: 100, pointerId: 1 })

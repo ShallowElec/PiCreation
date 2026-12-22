@@ -21,7 +21,7 @@ import { ProjectTools } from '../film/ProjectTools'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotMedia'
 import * as icon from '../icons'
-import { holds, useStore, type Store, type Workspace } from '../store'
+import { chooseShot, holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
 import { Chip, Status } from '../ui/labels'
 import { referenceChoices } from './apply'
@@ -177,10 +177,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [hideStills, setHideStills] = useState(false)
   const [hideNotes, setHideNotes] = useState(false)
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
-  // The shot the person is at, one for both pages: lit in the script, open on the board, handed on to the canvas and the
-  // cut. A card may name a shot of another episode, or one since deleted, and nothing may be saved under those here.
-  const [shotAt, setShotAt] = useState<string | null>(() => store.state.focusShot ?? null)
-  const shotId = plan.shots.some((shot) => shot.id === shotAt) ? shotAt : null
+  // The shot selected on every page, which the board begins with its first of until one is chosen. It may be one of
+  // another episode, or one since deleted, and nothing may be saved under those here.
+  const chosen = useStore(store, (s) => s.focusShot)
+  const shotAt = chosen === undefined && mode === 'board' ? plan.shots[0]?.id : chosen
+  const shotId = plan.shots.find((shot) => shot.id === shotAt)?.id ?? null
   const [rulerOpen, setRulerOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [importedText, setImportedText] = useState('')
@@ -246,7 +247,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setPendingConfirm(null)
     setLocalError('')
     if (next === 'canvas' || next === 'edit') {
-      void leave(() => store.set({ workspace: next, storyAt: null, focusShot: shotId }))
+      void leave(() => store.set({ workspace: next, storyAt: null }))
       return
     }
     store.set({ workspace: next })
@@ -255,12 +256,12 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const goHome = () => {
     setPendingConfirm(null)
     setLocalError('')
-    void leave(() => store.set({ home: true, workspace: 'canvas', storyAt: null, focusShot: shotId }))
+    void leave(() => store.set({ home: true, workspace: 'canvas', storyAt: null }))
   }
 
   const locateOnCanvas = (nodeId: string) => {
     setPendingConfirm(null)
-    void leave(() => store.set({ workspace: 'canvas', storyAt: null, focusShot: null, showNode: nodeId }))
+    void leave(() => store.set({ workspace: 'canvas', storyAt: null, showNode: nodeId }))
   }
 
   const locateAllOnCanvas = () => {
@@ -507,7 +508,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     const fresh: StoryShot = { ...newShot({ action: text, source: text }), anchor: { start, end } }
     const nextOrder = plan.shots.length + 1
     change((prev) => ({ ...prev, shots: [...prev.shots, fresh] }))
-    setShotAt(fresh.id)
+    chooseShot(store, fresh.id)
     setLocalError('')
     toast(`已添加镜头 ${nextOrder}`)
     if (openBoard) store.set({ workspace: 'board' })
@@ -613,7 +614,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   }
 
   const locateShotInScript = (id: string) => {
-    setShotAt(id)
+    chooseShot(store, id)
     setLocateShotId(id)
     store.set({ workspace: 'script' })
   }
@@ -775,7 +776,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onCancelRequest={() => void cancelStoryRequest()}
             onManageAgents={openAgentSettings}
             onExtract={extractSelection}
-            onLitShot={setShotAt}
+            onLitShot={(id) => chooseShot(store, id)}
             onLocated={() => setLocateShotId(null)}
             onMissingSource={setLocalError}
             onOpenBoard={() => !busy && store.set({ workspace: 'board' })}
@@ -804,7 +805,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onToggleHideStills={() => setHideStills((v) => !v)}
             onToggleHideNotes={() => setHideNotes((v) => !v)}
             onChangeFilter={setBoardFilter}
-            onSelectDetail={setShotAt}
+            onSelectDetail={(id) => chooseShot(store, id)}
             onToggleRuler={() => setRulerOpen((v) => !v)}
             onToggleImport={() => setImportOpen((v) => !v)}
             onChangeImported={setImportedText}

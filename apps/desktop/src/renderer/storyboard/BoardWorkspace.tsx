@@ -5,7 +5,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { useCallback, useId, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
@@ -128,6 +128,10 @@ export function BoardWorkspace({
   const [caretByShot, setCaretByShot] = useState<Record<string, number>>({})
   const [draggedShotId, setDraggedShotId] = useState<string | null>(null)
   const [dropShotId, setDropShotId] = useState<string | null>(null)
+  const selectedRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [detailShotId])
   const closeViewMenu = useCallback(() => setViewMenuOpen(false), [])
   const closeShotMenu = useCallback(() => setMenuShotId(null), [])
 
@@ -361,7 +365,15 @@ export function BoardWorkspace({
     )
   }
 
-  const dragProps = (shot: StoryShot, index: number) => ({
+  const toggleDetail = (event: MouseEvent, shot: StoryShot) => {
+    // The row it is in would select the shot again.
+    event.stopPropagation()
+    onSelectDetail(shot.id === detailShotId ? null : shot.id)
+  }
+
+  const shotProps = (shot: StoryShot, index: number) => ({
+    ref: shot.id === detailShotId ? selectedRef : undefined,
+    onClick: () => onSelectDetail(shot.id),
     draggable: canReorder,
     onDragStart: (event: DragEvent<HTMLElement>) => {
       if ((event.target as Element).closest?.('textarea, input, select, button')) {
@@ -409,7 +421,7 @@ export function BoardWorkspace({
       <article
         key={shot.id}
         className={`story-shot board-row${hideStills ? ' no-still' : ''}${selected ? ' selected' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
-        {...dragProps(shot, index)}
+        {...shotProps(shot, index)}
       >
         <div className="board-row-main">
           <div className="board-num-col">
@@ -466,7 +478,7 @@ export function BoardWorkspace({
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
               aria-pressed={selected}
-              onClick={() => onSelectDetail(selected ? null : shot.id)}
+              onClick={(event) => toggleDetail(event, shot)}
             >
               详情
             </button>
@@ -484,7 +496,7 @@ export function BoardWorkspace({
       <article
         key={shot.id}
         className={`story-shot board-grid-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
-        {...dragProps(shot, index)}
+        {...shotProps(shot, index)}
       >
         <header>
           <span className="board-num mono">{num}</span>
@@ -494,7 +506,7 @@ export function BoardWorkspace({
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
               aria-pressed={selected}
-              onClick={() => onSelectDetail(selected ? null : shot.id)}
+              onClick={(event) => toggleDetail(event, shot)}
             >
               详情
             </button>
@@ -533,7 +545,7 @@ export function BoardWorkspace({
       <article
         key={shot.id}
         className={`story-shot board-strip-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
-        {...dragProps(shot, index)}
+        {...shotProps(shot, index)}
       >
         <header>
           <span className="board-num mono">{num}</span>
@@ -543,7 +555,7 @@ export function BoardWorkspace({
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
               aria-pressed={selected}
-              onClick={() => onSelectDetail(selected ? null : shot.id)}
+              onClick={(event) => toggleDetail(event, shot)}
             >
               详情
             </button>

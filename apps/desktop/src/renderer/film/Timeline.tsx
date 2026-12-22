@@ -9,6 +9,7 @@ export interface TimelineProps {
   cut: Cut
   frame: number
   selected?: string
+  /** Chooses an item, or none, as a press on an empty part of a track does. */
   onSelect(id: string | undefined): void
   onSeek(frame: number): void
   onEdit(action: EditAction): void
@@ -254,6 +255,8 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
   const [showEmpty, setShowEmpty] = useState(false)
   const [drag, setDrag] = useState<Drag>(null)
   const trackRef = useRef<HTMLDivElement>(null)
+  const selectedRef = useRef<HTMLButtonElement>(null)
+  const pressed = useRef<string | undefined>(undefined)
   const suppressClick = useRef<string | undefined>(undefined)
   const end = Math.max(
     pictureEnd(cut),
@@ -307,12 +310,23 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
     observer.observe(element)
     return () => observer.disconnect()
   }, [end])
+  // What was pressed here is in sight, and moved from under the pointer it would have the click land on another. The scale
+  // counts too, as the first one holds only until the timeline has its width.
+  useEffect(() => {
+    const own = pressed.current === selected
+    pressed.current = undefined
+    if (!own) selectedRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [selected, scale])
+  const press = (id: string) => {
+    pressed.current = id
+    onSelect(id)
+  }
   const editable = !readOnly
   const begin = (event: PointerEvent<HTMLElement>, next: NonNullable<Drag>, track: Track) => {
     if (!editable || cut.locked.includes(track)) return
     event.currentTarget.setPointerCapture(event.pointerId)
     setDrag({ ...next, startX: event.clientX })
-    onSelect(next.id)
+    press(next.id)
   }
   const endDrag = (event: PointerEvent<HTMLElement>) => {
     if (!drag) return
@@ -342,9 +356,16 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
   const hide = (track: Track) =>
     setHidden((current) => (current.includes(track) ? current.filter((item) => item !== track) : [...current, track]))
   const problemFor = (id: string) => problems.find((item) => item.id === id)
+  const lane = {
+    className: 'film-lane',
+    onPointerDown: (event: PointerEvent<HTMLElement>) => {
+      if (event.target === event.currentTarget) onSelect(undefined)
+    },
+  }
   const clip = (item: FilmClip, index: number) => (
     <button
       key={item.id}
+      ref={selected === item.id ? selectedRef : undefined}
       type="button"
       className={`film-item film-video${selected === item.id ? ' selected' : ''}${item.excluded ? ' excluded' : ''}`}
       data-film-clip={item.id}
@@ -355,7 +376,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
           suppressClick.current = undefined
           return
         }
-        onSelect(item.id)
+        press(item.id)
       }}
       onPointerDown={(event) =>
         begin(event, { kind: 'clip', id: item.id, start: pictureStarts[index]!, frames: item.frames, startX: 0 }, 'picture')
@@ -465,7 +486,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
               <b>{labels.picture}</b>
               <TrackControls cut={cut} track="picture" onChange={onChange} readOnly={readOnly} />
             </div>
-            {!hidden.includes('picture') && <div className="film-lane">{cut.clips.map(clip)}</div>}
+            {!hidden.includes('picture') && <div {...lane}>{cut.clips.map(clip)}</div>}
           </div>
           <div className="film-track film-captions">
             <div className="film-track-head">
@@ -476,14 +497,15 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
               <TrackControls cut={cut} track="captions" onChange={onChange} readOnly={readOnly} />
             </div>
             {!hidden.includes('captions') && (
-              <div className="film-lane">
+              <div {...lane}>
                 {cut.captions.map((item) => (
                   <button
                     key={item.id}
+                    ref={selected === item.id ? selectedRef : undefined}
                     type="button"
                     className={`film-item film-caption${selected === item.id ? ' selected' : ''}`}
                     style={{ left: x(item.start), width: Math.max(34, item.frames * scale) }}
-                    onClick={() => onSelect(item.id)}
+                    onClick={() => press(item.id)}
                     onPointerDown={(event) =>
                       begin(event, { kind: 'caption', id: item.id, start: item.start, frames: item.frames, startX: 0 }, 'captions')
                     }
@@ -510,7 +532,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                     <TrackControls cut={cut} track={track} onChange={onChange} readOnly={readOnly} />
                   </div>
                   {!collapsed && (
-                    <div className="film-lane">
+                    <div {...lane}>
                       {sounds.length === 0
                         ? null
                         : sounds.map((item) => {
@@ -518,6 +540,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                             return (
                               <button
                                 key={item.id}
+                                ref={selected === item.id ? selectedRef : undefined}
                                 type="button"
                                 className={`film-item film-sound${selected === item.id ? ' selected' : ''}${issue ? ' overflow' : ''}`}
                                 style={{ left: x(item.start), width: Math.max(34, item.frames * scale) }}
@@ -526,7 +549,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                                     suppressClick.current = undefined
                                     return
                                   }
-                                  onSelect(item.id)
+                                  press(item.id)
                                 }}
                                 onPointerDown={(event) =>
                                   begin(event, { kind: 'sound', id: item.id, start: item.start, frames: item.frames, startX: 0 }, track)

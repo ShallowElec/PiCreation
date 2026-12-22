@@ -475,12 +475,22 @@ it.each<[string, { x: number; y: number } | null, string | undefined]>([
   expect(shown.focused()).toBe(focused)
 })
 
+it('selects the shot whose row is pressed, and lets go of it when its 详情 is pressed in', async () => {
+  draftHarness.initial = { title: '', script: '', shots: ['s1', 's2'].map((id) => ({ ...makeShot({ action: id }), id })) }
+  const store = storyStore()
+  store.set({ workspace: 'board', focusShot: 's2' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.fire('click', 'board-row')
+  const pressed = store.state.focusShot
+  await shown.click('详情')
+  expect([pressed, store.state.focusShot]).toEqual(['s1', null])
+})
+
 it('accepts custom framing and camera notes without requiring a preset or a value', async () => {
   draftHarness.initial = { title: '', script: '', shots: [makeShot({ action: '渡轮靠岸' })] }
   const store = storyStore()
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
-  await shown.click('详情')
   await shown.type('景别', '中远景，留出左侧船灯')
   await shown.type('运镜', '贴水面横移，再跟焦')
   expect(draftHarness.latest?.shots[0]).toMatchObject({ size: '中远景，留出左侧船灯', camera: '贴水面横移，再跟焦' })
@@ -529,7 +539,7 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   }
   draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : undefined))
   const store = storyStore({ document: { nodes: { 'node-1': pictureNode('node-1', '镜头 1', linkedFile) }, edges: {} } })
-  store.set({ workspace: 'board' })
+  store.set({ workspace: 'board', focusShot: null })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
   expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${linkedFile}`])
@@ -602,7 +612,7 @@ it('shows only one missing-ref hint per shot, keeps an independent button when s
     ],
   }
   const store = storyStore({ document: { nodes: { 'ref-ok': pictureNode('ref-ok', '阿遥', validAsset) }, edges: {} } })
-  store.set({ workspace: 'board' })
+  store.set({ workspace: 'board', focusShot: null })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
   // With empty thumbnails visible, each shot shows its hint once (in the thumbnail), never duplicated below prose.
@@ -825,7 +835,6 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
   expect(shown.text()).toContain('参考图')
   expect(shown.text()).toContain('画布待生成')
-  await shown.click('详情')
   // Only the row's reference preview renders an <img>; the detail 「画布图卡」 box stays 「画布待生成」.
   expect(shown.tagged('img').map((img) => img.src)).toEqual([`thumbs/512/${refFile}`])
   expect(shown.text()).toContain('画布图卡')
@@ -841,7 +850,7 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   shown.show(<StoryEditor store={store} mode="board" />)
   store.set(leftAt)
   await shown.click('定位镜头 1 到画布')
-  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'pending-1', focusShot: null })
+  expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'pending-1', focusShot: 's1' })
 })
 
 it.each(['剪辑', '画布', '项目'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {

@@ -108,6 +108,7 @@ function selecting() {
 it.each<[string, string[], Partial<State>, string[], string[]]>([
   ['what was selected still is, less a card deleted meanwhile', ['a', 'b'], {}, ['a'], ['a']],
   ['a card another page asks for is selected once the camera is there, and none before', ['a'], { showNode: 'c' }, [], ['c']],
+  ['nor is one of the shot that page was at', ['a'], { showNode: 'a', focusShot: 's5' }, [], ['a']],
   ['the first card of the shot another page was at is selected instead', ['a'], { focusShot: 's5' }, ['c'], ['c']],
   ['another card of that shot still is', ['d'], { focusShot: 's5' }, ['d'], ['d']],
   ['nothing is where that shot has no card', ['a'], { focusShot: 's6' }, [], []],

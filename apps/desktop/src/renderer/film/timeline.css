@@ -108,6 +108,8 @@
 .film-timeline-scroll {
   flex: 1;
   overflow: auto;
+  /* What is brought into sight stays clear of the track names, which lie over the tracks. */
+  scroll-padding-left: 188px;
   min-height: 0;
   position: relative;
 }
