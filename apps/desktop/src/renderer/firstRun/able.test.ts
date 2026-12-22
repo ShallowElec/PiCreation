@@ -9,7 +9,7 @@ const running = (backend: object): BackendInfo =>
     backends: [{ id: 'b', name: '云', plugin: 'b', ready: true, ...backend }],
   }) as unknown as BackendInfo
 const nothing = { models: [], backends: [] } as unknown as BackendInfo
-const starting = { ...nothing, starting: true }
+const starting: BackendInfo = { ...nothing, starting: true }
 
 it.each<[string, KeyCheck | undefined, boolean]>([
   ['the platform took', { state: 'valid' }, true],
