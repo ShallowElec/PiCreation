@@ -308,15 +308,15 @@ function stopKernel(): Promise<void> {
   return exited
 }
 
-/** How long quitting, or a window moved to a server, waits for the kernel to list the machines, and Colab's GPUs. */
-const MACHINES_MS = 5000
+/** How long quitting, or a window moved to a server, waits for the kernel to say what goes on. */
+const ANSWER_MS = 5000
 
 /**
  * The kernel's remote machines. A kernel that does not answer soon fails, so it cannot keep the app from quitting;
  * one with remote machines off refuses, and has none.
  */
 const listMachines = () =>
-  callKernel<MachinesState>('rpc/machinesList', `Bearer ${token}`, [], AbortSignal.timeout(MACHINES_MS)).then(
+  callKernel<MachinesState>('rpc/machinesList', `Bearer ${token}`, [], AbortSignal.timeout(ANSWER_MS)).then(
     (state) => state.machines,
     (error: unknown) => {
       if ((error as { code?: string }).code === 'refused') return []
@@ -325,7 +325,7 @@ const listMachines = () =>
   )
 
 /** What the kernel knows of the GPUs of Google Colab its tasks hold or left held, waited for as the machines are. */
-const colabStatus = () => callKernel<ColabStatus>('rpc/colabStatus', `Bearer ${token}`, [false], AbortSignal.timeout(MACHINES_MS))
+const colabStatus = () => callKernel<ColabStatus>('rpc/colabStatus', `Bearer ${token}`, [false], AbortSignal.timeout(ANSWER_MS))
 
 const localKernel = new LocalKernel({
   start: async () => {
@@ -681,21 +681,21 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
 })
 
-/** Asks with `options`, and answers which button was picked. */
-async function askWith(options: Electron.MessageBoxOptions): Promise<number> {
-  // On macOS the app goes on with its window closed, so the question may have no window to sit on. One that a signal is
-  // to close needs one there, and gets the window back.
+/** Asks natively, on the window if there is one: on macOS the app goes on with it closed. Answers which button was chosen. */
+async function choice(options: Electron.MessageBoxOptions): Promise<number> {
+  // There a signal closes no question without a window, so one that has a signal gets the window back.
   if (options.signal && !theWindow.window && started)
     await openWindow(servers.list.current ?? null).catch((error: unknown) => console.error('[window] could not open the window:', error))
   const parent = theWindow.window
-  return (await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))).response
+  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
+  return response
 }
 
 /** What asks about the GPUs of Google Colab, and gives them back. */
 const colabAsks = {
   colab: colabStatus,
-  ask: async (question: Electron.MessageBoxOptions) => QUIT_CHOICES[await askWith(question)]?.answer ?? 'cancel',
-  confirm: async (question: Electron.MessageBoxOptions) => (await askWith(question)) === 1,
+  ask: async (question: Electron.MessageBoxOptions) => QUIT_CHOICES[await choice(question)]?.answer ?? 'cancel',
+  confirm: async (question: Electron.MessageBoxOptions) => (await choice(question)) === 1,
   release: async (id: string) => void (await rpc('colabRelease', id)),
 }
 
@@ -733,7 +733,7 @@ const quitQuestion = new QuitQuestion({
   log: (message) => console.error(`[quit] ${message}`),
 })
 
-// Quitting waits for the kernel, which stops after its last save, and first asks about what would go on billing.
+// Quitting waits for the kernel, which stops after its last save, and first asks about what that would end or leave billing.
 app.on('before-quit', (event) => {
   if (!kernel) return
   event.preventDefault()
