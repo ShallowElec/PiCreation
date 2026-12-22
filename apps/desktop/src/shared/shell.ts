@@ -68,18 +68,21 @@ export type AgentSkill = (typeof AGENT_SKILLS)[number]
 export type AgentInstallRequest = { client: AgentClient } & Pick<AgentTokenRequest, 'scopes' | 'limits'>
 
 /**
- * Why an install stopped at a file or folder: `taken`, another server has PiCreation's name there; `inline`, its servers
- * are in one inline table, to be added to by hand; `unreadable`, it is not what the agent reads; `link`, it leads nowhere;
- * `busy`, it kept changing; `denied`, the app may not write it.
+ * Why an install stopped at a file or folder: `taken`, another server has PiCreation's name there; `manual`, its servers
+ * are written so that only the person can add one; `occupied`, something else has a skill's name there; `unreadable`, it
+ * is not what the agent reads; `link`, it leads nowhere; `busy`, it kept changing; `denied`, the app cannot write it.
  */
-export type AgentConflict = 'taken' | 'inline' | 'unreadable' | 'link' | 'busy' | 'denied'
+export type AgentConflict = 'taken' | 'manual' | 'occupied' | 'unreadable' | 'link' | 'busy' | 'denied'
 
 /**
- * How an install ended, of a skill alone too: in place, `kept` naming the skills the person changed, which stay as they
- * are; or with nothing changed, `path` being what stopped it, from the home folder's `~` on when it is in there.
+ * How an install ended, of a skill alone too: in place, `kept` naming the skills that are not as the app put them, which
+ * stay as they are, and `unrevoked` when the token it had before still works; or with nothing changed, `path` being what
+ * stopped it, from the home folder's `~` on when it is in there.
  */
 export type AgentInstallResult =
-  { state: 'installed'; kept: string[] } | { state: 'cancelled' } | { state: 'conflict'; kind: AgentConflict; path: string }
+  | { state: 'installed'; kept: string[]; unrevoked?: true }
+  | { state: 'cancelled' }
+  | { state: 'conflict'; kind: AgentConflict; path: string }
 
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
 export const SHELL_VERSION = 4

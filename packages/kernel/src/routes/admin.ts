@@ -20,7 +20,7 @@ export function adminRoutes(
     },
     'tokens.list': () => principals.list(),
     'tokens.revoke': ({ id }) => principals.revoke(id),
-    'tokens.installed': ({ id }) => principals.installed(id),
+    'tokens.installed': ({ id, replaced }) => principals.installed(id, replaced),
     'pair.start': (request) => ({
       ...principals.startPairing({ scopes: 'role' in request ? [...ROLES[request.role]] : request.scopes, ttlMs: request.ttlMs }),
       urls: remote.get().urls,

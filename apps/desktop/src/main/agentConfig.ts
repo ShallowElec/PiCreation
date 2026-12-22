@@ -17,6 +17,12 @@ export interface Connection {
   token: string
 }
 
+/** A configuration's text with a connection in it, and `replaced`, the token of the one it held before, if it did. */
+export interface Edited {
+  text: string
+  replaced?: string
+}
+
 /** Why the person's file or folder at `path` keeps an install out. */
 export class Conflict extends Error {
   readonly kind: AgentConflict
@@ -46,14 +52,14 @@ const set = (object: Fields, [key = '', ...rest]: readonly string[], value: unkn
 
 /**
  * Whether MCP server `entry` is PiCreation on this computer, at whatever port it had. Not one whose token Codex takes from
- * the environment: it would go on sending that one.
+ * the environment, or whose headers a program gives Claude Code: the agent would send that, whatever token the entry holds.
  */
 function isOurs(entry: unknown): boolean {
   const server = fields(entry)
   const url = server?.['url']
   const at = typeof url === 'string' ? URL.parse(url) : null
   const here = at?.protocol === 'http:' && LOOPBACK_HOSTS.includes(at.hostname) && at.pathname === '/mcp'
-  return here && server?.['bearer_token_env_var'] === undefined
+  return here && server?.['bearer_token_env_var'] === undefined && server?.['headersHelper'] === undefined
 }
 
 /** How an agent writes its configuration. */
@@ -63,7 +69,7 @@ interface Format {
   /** Its names for its MCP servers, and for the headers one is sent. */
   servers: string
   headers: string
-  /** What else it says of a server reached over HTTP. */
+  /** What else a server reached over HTTP has to say for the agent to use it. */
   kind: Fields
 }
 
@@ -80,6 +86,7 @@ const CLAUDE: Format = {
   read: readBy((text) => JSON.parse(text.trim() || '{}')),
   servers: 'mcpServers',
   headers: 'headers',
+  // Claude Code skips a server with an address and no type, which is how the configs of other agents have it.
   kind: { type: 'http' },
 }
 
@@ -96,7 +103,7 @@ type Change = readonly [path: readonly string[], value: unknown]
 
 /**
  * What configuration `file`, `current`, says, its `entry` of PiCreation's name, and what is to change: that entry whole
- * where there is none, or the address and token alone in one of ours.
+ * where there is none, or in one of ours only what it takes to work, the token it held being `replaced`.
  */
 function planFor({ read, servers, headers, kind }: Format, file: string, current: string, { url, token }: Connection) {
   const root = read(current)
@@ -107,16 +114,19 @@ function planFor({ read, servers, headers, kind }: Format, file: string, current
 
   const at = [servers, NAME]
   const bearer = `Bearer ${token}`
+  const sent = fields(fields(entry)?.[headers]) ?? {}
   // A header's name is the same in any case, and two of one name would send two tokens.
-  const header = Object.keys(fields(fields(entry)?.[headers]) ?? {}).find((name) => name.toLowerCase() === 'authorization')
+  const header = Object.keys(sent).find((name) => name.toLowerCase() === 'authorization') ?? 'Authorization'
   const changes: Change[] =
     entry === undefined
       ? [[at, { ...kind, url, [headers]: { Authorization: bearer } }]]
       : [
+          ...Object.entries(kind).map(([key, value]): Change => [[...at, key], value]),
           [[...at, 'url'], url],
-          [[...at, headers, header ?? 'Authorization'], bearer],
+          [[...at, headers, header], bearer],
         ]
-  return { root, entry, changes }
+  const held = sent[header]
+  return { root, entry, changes, replaced: typeof held === 'string' ? /^Bearer (\S+)$/i.exec(held)?.[1] : undefined }
 }
 
 /**
@@ -138,8 +148,8 @@ function withTable(text: string, path: readonly string[], value: unknown): strin
 }
 
 /** Codex's `config.toml`, `current`, blank when there is none yet. */
-export function codexConfig(file: string, current: string, connection: Connection): string {
-  const { root, entry, changes } = planFor(CODEX, file, current, connection)
+export function codexConfig(file: string, current: string, connection: Connection): Edited {
+  const { root, entry, changes, replaced } = planFor(CODEX, file, current, connection)
   let text = current
   let wanted = root
   for (const [path, value] of changes) {
@@ -147,9 +157,9 @@ export function codexConfig(file: string, current: string, connection: Connectio
     wanted = set(wanted, path, value)
     text = typeof before === 'string' && typeof value === 'string' ? withString(text, path, before, value) : withTable(text, path, value)
     // An inline table takes nothing from outside it: the one of all servers, or an entry of ours that has no token.
-    if (!isDeepStrictEqual(CODEX.read(text), wanted)) throw new Conflict(entry === undefined ? 'inline' : 'taken', file)
+    if (!isDeepStrictEqual(CODEX.read(text), wanted)) throw new Conflict(entry === undefined ? 'manual' : 'taken', file)
   }
-  return text
+  return { text, replaced }
 }
 
 /** A member of an object in JSON source: the white space before it, its key, and where its value starts and ends. */
@@ -203,13 +213,13 @@ function put(source: string, [key = '', ...rest]: readonly string[], value: unkn
 }
 
 /** Claude Code's `.claude.json`, `current`, blank when there is none yet. */
-export function claudeConfig(file: string, current: string, connection: Connection): string {
-  const { root, changes } = planFor(CLAUDE, file, current, connection)
+export function claudeConfig(file: string, current: string, connection: Connection): Edited {
+  const { root, changes, replaced } = planFor(CLAUDE, file, current, connection)
   const wanted = changes.reduce((all, [path, value]) => set(all, path, value), root)
   const text =
     Object.keys(root).length === 0
       ? `${JSON.stringify(wanted, null, 2)}\n`
       : changes.reduce((edited, [path, value]) => put(edited, path, value), current)
   if (!isDeepStrictEqual(CLAUDE.read(text), wanted)) throw new Error('Claude Code 的配置编辑后与预期不符，未写入')
-  return text
+  return { text, replaced }
 }

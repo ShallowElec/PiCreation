@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dialog } from 'electron'
@@ -8,6 +9,9 @@ import type { Shell } from '../shared/shell'
 import { ownAppImage, security } from './remote'
 
 vi.mock('electron', () => ({ dialog: { showMessageBox: vi.fn() } }))
+/** The person's own home folder, as the system has it. */
+const person = vi.hoisted(() => ({ home: '/nowhere' }))
+vi.mock(import('node:os'), async (original) => ({ ...(await original()), homedir: () => person.home }))
 
 const ask = vi.mocked(dialog.showMessageBox)
 const OFF: RemoteState = { enabled: false, host: '0.0.0.0', port: 47600, tls: null, urls: [], networks: {} }
@@ -37,16 +41,17 @@ const SKILLS = join(import.meta.dirname, '../../../../packages/agent/skills')
 
 /**
  * The calls with an admin channel whose remote access starts as `served`, and share links on the network as `lan`, for
- * a person whose home folder is `home`, and every admin call they made but the reads. `remote.set` merges its settings
- * in, as the kernel does.
+ * a person whose home folder is `home`, and every admin call they made but the reads, of which `heard` is told as it comes.
+ * `remote.set` merges its settings in, as the kernel does.
  */
-function calls(served: RemoteState, appImage?: string, lan = LAN_OFF, home = '/nowhere') {
+function calls(served: RemoteState, appImage?: string, lan = LAN_OFF, home = '/nowhere', heard?: (name: string) => void) {
   let state = served
   const made: unknown[][] = []
   const admin = vi.fn((name: string, ...args: unknown[]) => {
     if (name === 'remote.get') return Promise.resolve(state)
     if (name === 'lanShare.get') return Promise.resolve(lan)
     made.push([name, ...args])
+    heard?.(name)
     if (name === 'remote.set') state = { ...state, ...(args[0] as Partial<RemoteState>) }
     return Promise.resolve(
       name === 'tokens.create' ? { principal: { id: 'made' }, token: 'pc_a_b', mcp: LAUNCH } : { code: '123456', expiresAt: 1, urls: [] },
@@ -58,6 +63,7 @@ function calls(served: RemoteState, appImage?: string, lan = LAN_OFF, home = '/n
 // In braces, as Vitest calls a function that a hook returns once the test is over, and this one would be the mock.
 beforeEach(() => {
   ask.mockReset()
+  person.home = '/nowhere'
 })
 
 const widening: [string, RemoteState, (s: Shell['security']) => Promise<unknown>, string][] = [
@@ -139,6 +145,15 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
   ['a token name too long to read', (s) => s.createToken({ name: 'a'.repeat(65), kind: 'agent', scopes: ['view'], ttlDays: 1 })],
   ['a token lasting longer than ms can count', (s) => s.createToken({ name: 'a', kind: 'agent', scopes: ['view'], ttlDays: 1e15 })],
   ['an agent it does not install into', (s) => s.installAgent({ client: 'vim' as 'codex', scopes: ['view'] })],
+  [
+    'an allowance whose currency is words of the page’s own',
+    (s) =>
+      s.installAgent({
+        client: 'codex',
+        scopes: ['view', 'run'],
+        limits: { allowance: { amount: 5, currency: 'CNY。\n\n不会产生费用' } },
+      }),
+  ],
 ])('refuses %s before asking', async (_, act) => {
   const { access, made } = calls(OFF)
   await expect(act(access)).rejects.toThrow()
@@ -147,7 +162,7 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
 })
 
 it.each([
-  ['its allowance', { allowance: { amount: 5, currency: 'USD' } }, '花费上限为 5 USD'],
+  ['its allowance, which counts in each project', { allowance: { amount: 5, currency: 'USD' } }, '每个项目花费上限为 5 USD'],
   ['that it asks before every spend when it has none', undefined, '每次花钱都会先问你'],
 ])('asking for an agent token that may run says %s', async (_, limits, words) => {
   ask.mockResolvedValue(CANCEL)
@@ -179,37 +194,71 @@ it('asking to install into an agent names the files it writes and all the agent 
   expect(said.filter((words) => !shown().includes(words))).toEqual([])
 })
 
-/** Installs into Codex in a home folder of its own while the person, asked, leaves `config` in its configuration and agrees. */
-async function installed(config: string) {
-  const home = await realpath(await mkdtemp(join(tmpdir(), 'picreation-remote-')))
-  const file = join(home, '.codex', 'config.toml')
-  ask.mockImplementation(async () => {
-    await mkdir(join(home, '.codex'))
-    await writeFile(file, config)
-    return ALLOW
-  })
+it('names the files of an install in full when they are not in the person’s own home, as with PICREATION_HOME', async () => {
+  ask.mockResolvedValue(CANCEL)
+  person.home = '/home/a'
+  await calls(OFF).access.installAgent({ client: 'codex', scopes: ['view'] })
+  expect(['新建 /nowhere/.codex/config.toml', '到 /nowhere/.codex/skills'].filter((words) => !shown().includes(words))).toEqual([])
+})
+
+/** A home folder of the test's own, which is the person's from then on. */
+async function homeFolder(): Promise<string> {
+  person.home = await realpath(await mkdtemp(join(tmpdir(), 'picreation-remote-')))
+  return person.home
+}
+
+it('asking to install into an agent says that it found no configuration of its, and only then', async () => {
+  ask.mockResolvedValue(CANCEL)
+  const home = await homeFolder()
+  const { access } = calls(OFF, undefined, LAN_OFF, home)
   try {
-    const { access, made } = calls(OFF, undefined, LAN_OFF, home)
-    const result = await access.installAgent({ client: 'codex', scopes: ['view', 'edit'] })
-    return { result, made, file, text: await readFile(file, 'utf8') }
+    await access.installAgent({ client: 'codex', scopes: ['view'] })
+    await mkdir(join(home, '.codex'))
+    await writeFile(join(home, '.codex', 'config.toml'), '')
+    await access.installAgent({ client: 'codex', scopes: ['view'] })
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+  const said = [shown(0), shown(1)].map((words) => words.includes('没有找到 Codex 的配置，将新建 ~/.codex/config.toml'))
+  expect(said).toEqual([true, false])
+})
+
+/**
+ * Installs into Claude Code in a home folder of its own while the person, asked, leaves `config` in its configuration and
+ * agrees; `told` is what that holds as the kernel is told that the connection is in it.
+ */
+async function installed(config: string) {
+  const home = await homeFolder()
+  const file = join(home, '.claude.json')
+  ask.mockImplementation(() => writeFile(file, config).then(() => ALLOW))
+  let told = ''
+  const heard = (name: string) => {
+    if (name === 'tokens.installed') told = readFileSync(file, 'utf8')
+  }
+  try {
+    const { access, made } = calls(OFF, undefined, LAN_OFF, home, heard)
+    const result = await access.installAgent({ client: 'claude-code', scopes: ['view', 'edit'] })
+    return { result, made, file, told }
   } finally {
     await rm(home, { recursive: true, force: true })
   }
 }
 
-it('gives an agent it installs into a token of its own, and tells the kernel once its configuration holds that', async () => {
-  const { result, made, file, text } = await installed('model = "gpt-5"\n')
+it('gives an agent it installs into a token of its own, and tells the kernel which it replaced once its configuration holds that', async () => {
+  const server = (url: string, token: string) =>
+    JSON.stringify({ mcpServers: { picreation: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } })
+  const { result, made, file, told } = await installed(server('http://127.0.0.1:47621/mcp', 'pc_before'))
   expect(result).toEqual({ state: 'installed', kept: [] })
   expect(made).toEqual([
-    ['tokens.create', { name: 'Codex', kind: 'agent', scopes: ['view', 'edit'], ttlMs: null }, file],
-    ['tokens.installed', { id: 'made' }],
+    ['tokens.create', { name: 'Claude Code', kind: 'agent', scopes: ['view', 'edit'], ttlMs: null }, file],
+    ['tokens.installed', { id: 'made', replaced: 'pc_before' }],
   ])
-  expect([LAUNCH.url, 'Bearer pc_a_b'].filter((written) => !text.includes(written))).toEqual([])
+  expect(told).toBe(server(LAUNCH.url, 'pc_a_b'))
 })
 
 it('revokes the token of an install that could not be finished, and says which file stopped it', async () => {
-  const { result, made } = await installed('[mcp_servers.picreation]\n')
-  expect(result).toEqual({ state: 'conflict', kind: 'taken', path: '~/.codex/config.toml' })
+  const { result, made } = await installed('{"mcpServers":{"picreation":{}}}')
+  expect(result).toEqual({ state: 'conflict', kind: 'taken', path: '~/.claude.json' })
   expect(made.slice(1)).toEqual([['tokens.revoke', { id: 'made' }]])
 })
 

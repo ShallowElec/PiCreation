@@ -85,7 +85,7 @@ function Grant({ token: { scopes, limits } }: { token: Pick<ListedToken, 'scopes
   return (
     <>
       <Chip>{agentAccessLabel(scopes)}</Chip>
-      {limits?.allowance && <Chip>额度 {money(limits.allowance)}</Chip>}
+      {limits?.allowance && <Chip>每个项目额度 {money(limits.allowance)}</Chip>}
       {limits?.elicit && <Chip>客户端确认</Chip>}
     </>
   )
@@ -159,8 +159,8 @@ function Skills() {
   const save = async (skill: AgentSkill) => {
     if (!shell) return download(`skills/${skill}.zip`, `${skill}.zip`)
     const result = await shell.saveSkill(skill)
-    if (result.state === 'conflict') toast(STOPPED[result.kind](result.path, 'Agent'))
-    if (result.state === 'installed') toast(result.kept.length > 0 ? keptSkills(result.kept) : '已保存 Skill')
+    if (result.state === 'conflict') toast(STOPPED[result.kind](result.path))
+    if (result.state === 'installed') toast(result.kept.length > 0 ? keptSkills(result.kept, '保存') : '已保存 Skill')
   }
   const [into, action] = shell ? ['放进', '保存'] : ['解压到', '下载']
   return (
@@ -266,8 +266,9 @@ function FromTheCommandLine() {
         <code>
           picreation-kernel tokens create --data &lt;数据文件夹&gt; --name &lt;名字&gt; --kind agent --scopes view,edit --expires never
         </code>
-        。仅查看用 <code>--scopes view</code>；可生成用 <code>--scopes view,edit,run</code>，可加 <code>--allowance 5CNY</code>
-        。客户端在那台电脑上用 HTTP 连接 PiCreation 的 <code>/mcp</code>，请求头带 <code>Authorization: Bearer &lt;令牌&gt;</code>
+        。仅查看用 <code>--scopes view</code>；可生成用 <code>--scopes view,edit,run</code>，可加 <code>--allowance 5CNY</code>{' '}
+        设每个项目的额度。客户端在那台电脑上用 HTTP 连接 PiCreation 的 <code>/mcp</code>，请求头带{' '}
+        <code>Authorization: Bearer &lt;令牌&gt;</code>
         ；只能启动程序的客户端运行 <code>picreation-kernel mcp --data &lt;数据文件夹&gt;</code>，令牌放在环境变量{' '}
         <code>PICREATION_MCP_TOKEN</code> 中。
       </p>
@@ -349,7 +350,7 @@ function NewToken({
       </Row>
       {tier.value === 'run' && (
         <Row
-          label="额度"
+          label="每个项目额度"
           note={inPage ? '额度内的花费直接执行，超出先询问；在浏览器里创建时必填。' : '额度内的花费直接执行，超出先询问；留空则每次询问。'}
         >
           <input
@@ -357,7 +358,7 @@ function NewToken({
             value={amount}
             inputMode="decimal"
             placeholder="无"
-            aria-label="额度"
+            aria-label="每个项目额度"
             aria-invalid={unfunded ? true : undefined}
             onChange={(e) => setAmount(e.currentTarget.value)}
           />
@@ -404,17 +405,21 @@ function NewToken({
 /** What a token may do, as the form gives it. */
 type Grants = Omit<AgentInstallRequest, 'client'>
 
-/** What stopped an install, with nothing changed, and the one thing that helps. */
-const STOPPED: Record<AgentConflict, (path: string, agent: string) => string> = {
+/** What stopped an install into `agent`, or a skill being saved by hand, with nothing changed, and the one thing that helps. */
+const STOPPED: Record<AgentConflict, (path: string, agent?: string) => string> = {
   taken: (path) => `${path} 里已有名为 picreation 的连接，未改动。删除它后重试`,
-  inline: (path) => `${path} 的 mcp_servers 是内联表，未改动。新建访问令牌后手动添加`,
+  manual: (path) => `无法在 ${path} 里自动添加连接，未改动。新建访问令牌后手动添加`,
+  // By hand it may be anything of the person's, such as the folder of their projects, which is not to be moved.
+  occupied: (path, agent) => `${path} 已存在，但不是 Skill，未改动。${agent ? '移走它后重试' : '换个位置保存'}`,
   unreadable: (path) => `无法解析 ${path}，未改动。修正格式后重试`,
   link: (path) => `${path} 是失效的链接，未改动。修复链接后重试`,
-  busy: (path, agent) => `${path} 一直在变化，未改动。退出 ${agent} 后重试`,
-  denied: (path) => `无法写入 ${path}，未改动。检查权限后重试`,
+  busy: (path, agent = 'Agent') => `${path} 一直在变化，未改动。退出 ${agent} 后重试`,
+  denied: (path) => `无法写入 ${path}，未改动。检查路径和权限后重试`,
 }
 
-const keptSkills = (kept: string[]) => `已保留你改过的 Skill：${kept.join('、')}`
+/** Not that the person changed them: they may have put an older version there by hand. */
+const keptSkills = (kept: string[], action: '安装' | '保存') =>
+  `Skill「${kept.join('」「')}」与应用版本不同，已保留。删除后重新${action}可更新`
 
 /** Installs into a coding agent on this computer with what the form grants, and says how it went and what comes next. */
 function Install({ install, granted, made }: { install: Shell['security']['installAgent']; granted(): Grants | undefined; made(): void }) {
@@ -432,8 +437,9 @@ function Install({ install, granted, made }: { install: Shell['security']['insta
       const agent = AGENT_CLIENTS[client]
       if (result.state === 'conflict') setSaid({ text: STOPPED[result.kind](result.path, agent), bad: true })
       if (result.state !== 'installed') return
-      const kept = result.kept.length > 0 ? `。${keptSkills(result.kept)}` : ''
-      setSaid({ text: `已安装，重启 ${agent} 后生效${kept}` })
+      const kept = result.kept.length > 0 ? `。${keptSkills(result.kept, '安装')}` : ''
+      const old = result.unrevoked ? '。旧访问令牌撤销失败，请在「已发出的令牌」中撤销' : ''
+      setSaid({ text: `已安装，重启 ${agent} 后生效${kept}${old}`, bad: result.unrevoked })
       made()
     } finally {
       setInstalling(false)
@@ -663,16 +669,20 @@ function ServerConfig({ mcp, token }: { mcp: AgentMcp; token: string }) {
 }
 
 /**
- * Shown under an HTTP config, and where one is installed, while the kernel listens elsewhere than it asked: the config
- * carries this launch's port, which stops working once the app is back on the port set, unless that port was just set
- * to this one.
+ * Shown under an HTTP config, and where one is installed, while it carries a port of this launch alone: the next free one,
+ * as the port set was taken, or the one before the person set another, which the next launch moves to.
  */
 export function ConfigPort({ local }: { local: LocalPort | null }) {
-  if (!local || local.listening === local.asked || local.listening === local.port) return null
+  if (!local || local.listening === local.port) return null
+  const { port, asked, listening } = local
   return (
     <Row
       label="端口"
-      note={`配置里是临时端口 ${local.listening}，应用恢复 ${local.port} 后需重新安装或改回。`}
+      note={
+        port === asked
+          ? `配置里是临时端口 ${listening}，应用恢复 ${port} 后需重新安装或改回。`
+          : `配置里是当前端口 ${listening}。重新打开应用后改用 ${port}，需重新安装或改成新端口。`
+      }
       detail={<PortTaken local={local} />}
     />
   )

@@ -95,8 +95,14 @@ it('in a browser, gives each skill as a zip of its whole folder', async () => {
 
 it.each<[string, AgentInstallResult, string[]]>([
   ['is saved', { state: 'installed', kept: [] }, ['已保存 Skill']],
-  ['stays as the person changed it', { state: 'installed', kept: ['picreation'] }, ['已保留你改过的 Skill：picreation']],
-  ['cannot be written', { state: 'conflict', kind: 'denied', path: '/usr' }, ['无法写入 /usr，未改动。检查权限后重试']],
+  [
+    'stays, as it is not the app’s',
+    { state: 'installed', kept: ['picreation'] },
+    ['Skill「picreation」与应用版本不同，已保留。删除后重新保存可更新'],
+  ],
+  ['cannot be written', { state: 'conflict', kind: 'denied', path: '/usr' }, ['无法写入 /usr，未改动。检查路径和权限后重试']],
+  // Never to move it away: it may be the folder of their projects.
+  ['has its name taken', { state: 'conflict', kind: 'occupied', path: '/a' }, ['/a 已存在，但不是 Skill，未改动。换个位置保存']],
   ['goes nowhere, as they cancelled', { state: 'cancelled' }, []],
 ])('in the desktop app, saves a skill where the person picks, and says so when it %s', async (_, result, words) => {
   saveSkill.mockResolvedValue(result)
@@ -152,7 +158,16 @@ it('installs into a coding agent with what the form grants, asks for no name, an
 })
 
 it.each<[string, AgentInstallResult, string]>([
-  ['which skills it kept', { state: 'installed', kept: ['picreation', 'mine'] }, '已保留你改过的 Skill：picreation、mine'],
+  [
+    'which skills it kept',
+    { state: 'installed', kept: ['picreation', 'mine'] },
+    'Skill「picreation」「mine」与应用版本不同，已保留。删除后重新安装可更新',
+  ],
+  [
+    'that the token before still works',
+    { state: 'installed', kept: [], unrevoked: true },
+    '旧访问令牌撤销失败，请在「已发出的令牌」中撤销',
+  ],
   [
     'what stopped it and what helps',
     { state: 'conflict', kind: 'taken', path: '~/.claude.json' },
@@ -165,15 +180,22 @@ it.each<[string, AgentInstallResult, string]>([
   expect(shown.text()).toContain(words)
 })
 
-it.each<[string, LocalPort | null, boolean]>([
-  ['in a browser, nothing', null, false],
-  ['on the port asked for, nothing', { port: 47620, asked: 47620, listening: 47620 }, false],
-  ['on the next free port, that its port is this launch’s only', { port: 47620, asked: 47620, listening: 47621 }, true],
-  ['on the next free port the user just set as the port, nothing', { port: 47621, asked: 47620, listening: 47621 }, false],
-])('says of an HTTP config’s port, %s', (_, local, warned) => {
-  const html = renderToStaticMarkup(<ConfigPort local={local} />)
-  expect(html.includes('端口 47620 被占用')).toBe(warned)
-  expect(html.includes('临时端口 47621，应用恢复 47620 后需重新安装或改回')).toBe(warned)
+it.each<[string, LocalPort | null, string]>([
+  ['in a browser, nothing', null, ''],
+  ['on the port asked for, nothing', { port: 47620, asked: 47620, listening: 47620 }, ''],
+  [
+    'on the next free port, that its port is this launch’s only',
+    { port: 47620, asked: 47620, listening: 47621 },
+    '端口配置里是临时端口 47621，应用恢复 47620 后需重新安装或改回。端口 47620 被占用',
+  ],
+  ['on the next free port the user just set as the port, nothing', { port: 47621, asked: 47620, listening: 47621 }, ''],
+  [
+    'once the user set another port, that the next launch moves there',
+    { port: 47700, asked: 47620, listening: 47620 },
+    '端口配置里是当前端口 47620。重新打开应用后改用 47700，需重新安装或改成新端口。',
+  ],
+])('says of an HTTP config’s port, %s', (_, local, words) => {
+  expect(renderToStaticMarkup(<ConfigPort local={local} />).replaceAll(/<[^>]*>/g, '')).toBe(words)
 })
 
 /** 外部 Agent of a member's page on a server, whose gateway keeps `tokens`. */
@@ -263,17 +285,17 @@ it.each([
   const shown = await memberSection()
   await shown.type('令牌名称', 'Claude Code')
   await shown.click('可生成')
-  await shown.type('额度', typed)
+  await shown.type('每个项目额度', typed)
   // Read as they are now: the page changes the same attributes in place.
   const state = () => ({
     tipped: shown.tagged('button').flatMap((b) => (b['data-tip'] === tip ? [b['aria-disabled']] : [])),
-    invalid: shown.tagged('input').find((i) => i['aria-label'] === '额度')?.['aria-invalid'],
+    invalid: shown.tagged('input').find((i) => i['aria-label'] === '每个项目额度')?.['aria-invalid'],
   })
   const before = state()
   toasted.mockClear()
   await shown.click('创建访问令牌')
   const pressed = [...toasted.mock.calls]
-  await shown.type('额度', '5')
+  await shown.type('每个项目额度', '5')
   expect([before, pressed, state()]).toEqual([{ tipped: ['true'], invalid: true }, [], { tipped: [], invalid: undefined }])
 })
 
