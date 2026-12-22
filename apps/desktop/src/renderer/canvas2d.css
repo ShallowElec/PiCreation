@@ -3493,11 +3493,12 @@ body,
 }
 
 /*
- * The further back in 3D an older result stands, the more the page's background covers it (--faded, FocusScene.tsx), so
- * the picture in front stands out of the stack; the one pointed at or chosen shows as it is. A cover rather than a
- * filter, which would draw each card apart from the 3D scene first, on every frame the camera flies.
+ * The further back in 3D an older result, or the card for the rest of them, stands, the more the page's background covers
+ * it (--faded, FocusScene.tsx), so the picture in front stands out of the stack; the one pointed at or chosen shows as
+ * it is. A cover rather than a filter, which would draw each card apart from the 3D scene first, on every frame the
+ * camera flies.
  */
-.focus-card.result:not(:hover, .chosen)::after {
+.focus-card:is(.result, .more):not(:hover, .chosen)::after {
   content: '';
   position: absolute;
   inset: 0;

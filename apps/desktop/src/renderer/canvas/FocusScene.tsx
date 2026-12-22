@@ -130,6 +130,10 @@ export function useFocusView({
   const placed = rect !== null
   const [x, y, w, h] = rect ? [rect.x, rect.y, rect.w, rect.h] : [0, 0, 0, 0]
   const choice = useMemo(() => (chosen.id === id ? findCard(groups, chosen.key) : null), [chosen, id, groups])
+  // 原图 or a step shows in the picture's place, so it is let go of as soon as the view starts to close: the picture that
+  // flies home is then the one the canvas shows there.
+  const closing = useView(view, (v) => choice?.group === STEPS_GROUP && !!v.open?.closing)
+  if (closing) setChosen({ id: '', key: null })
   // Only an older result chosen takes room beside the picture, so the camera makes way for it as it is picked and goes
   // back once it is put down.
   const olderChosen = choice?.group === HISTORY
@@ -372,6 +376,8 @@ export const FocusScene = memo(function FocusScene({
   const behind = isStale(freshness(doc, id))
   const failed = failedStep(links, run)
   const ring = (key: string) => still && <span key={key} className="focus-ring" aria-hidden="true" />
+  /** How much of the card `i` places back in the fan, from 0, the page's background covers: more the further back. */
+  const faded = (i: number) => (deep ? ({ '--faded': 0.35 * (1 - 0.8 ** (i + 1)) } as CSSProperties) : undefined)
   /** Edit step `id`: its link, its name, and what its badge in the editor says, null for a current one. */
   const stepOf = (id: string) => {
     const link = links.find((l) => l.step.id === id)
@@ -552,7 +558,12 @@ export const FocusScene = memo(function FocusScene({
         {!choice && open && ring('main')}
       </div>
       {layout.more && (
-        <button type="button" className="focus-card more" style={placeStyle(layout.more, 0)} onClick={more}>
+        <button
+          type="button"
+          className="focus-card more"
+          style={placeStyle(layout.more, 0, faded(groups[HISTORY]?.cards.length ?? 0))}
+          onClick={more}
+        >
           还有 {(groups[1]?.count ?? 0) - (groups[1]?.cards.length ?? 0)} 张
         </button>
       )}
@@ -576,8 +587,7 @@ export const FocusScene = memo(function FocusScene({
               className={`focus-card ${card.kind}${picked ? ' chosen' : ''}`}
               style={placeStyle(out ? { ...out, w: at.w, h: at.h } : at, lift, {
                 ...(hue !== undefined && { '--hue': hue }),
-                // How much of it the page's background covers: more the further back it stands behind the picture.
-                ...(deep && card.kind === 'result' && { '--faded': 0.35 * (1 - 0.8 ** (i + 1)) }),
+                ...(card.kind === 'result' && faded(i)),
               } as CSSProperties)}
               aria-label={label}
               aria-pressed={picked}

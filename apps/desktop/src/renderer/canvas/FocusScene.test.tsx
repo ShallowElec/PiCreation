@@ -7,6 +7,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import * as toasts from '../toast'
 import { ASK_TO_EDIT } from '../ui/labels'
+import type { Camera } from './camera'
 import type { FocusChoice } from './focus'
 import type { CardActions } from './CardControls'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView, type FocusView } from './FocusScene'
@@ -151,7 +152,7 @@ it('a card chosen in a focus view gives way to the picture as a run asks for the
   expect({ chosen, now: shown().choice }).toEqual({ chosen: { group: 1, card: 0 }, now: null })
 })
 
-/** Picture `p` of `doc` drawn in its focus view, on a page whose session also has `session`, its cards doing `actions`. */
+/** Picture `p` of `doc` drawn in its focus view, on a page whose session also has `session`, its cards doing `actions`; and the view. */
 function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {} as CardActions) {
   const store = new Store(
     {
@@ -186,7 +187,7 @@ function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {
       />
     )
   }
-  return mount(<Scene />)
+  return { ...mount(<Scene />), view }
 }
 
 it.each([
@@ -197,18 +198,20 @@ it.each([
 })
 
 it.each([
-  ['in 3D, where the page’s background covers a little of the nearest older result', true, 0.07],
-  ['flat, where it covers none of the row of them', false, 0],
-])('a picture in its focus view, %s', (_, depthView, covered) => {
-  const page = scene(docOf(4, 3), { preferences: { depthView } as Session['preferences'] })
-  expect(Number(page.styleOf('result')?.['--faded'] ?? 0)).toBeCloseTo(covered)
+  ['in 3D, where the page’s background covers a little of the nearest older result', 'result', true, 0.07],
+  ['in 3D, where it covers more of the card for the rest, behind the eight drawn', 'more', true, 0.3],
+  ['flat, where it covers none of the row of them', 'result', false, 0],
+  ['flat, where it does not cover the card for the rest', 'more', false, 0],
+])('a picture in its focus view, %s', (_, card, depthView, covered) => {
+  const page = scene(docOf(10, 9), { preferences: { depthView } as Session['preferences'] })
+  expect(Number(page.styleOf(card)?.['--faded'] ?? 0)).toBeCloseTo(covered)
 })
 
 const NO_BACKEND = { models: [], backends: [], runsOn: {} } as unknown as Session['backend']
 
 /**
- * Picture `p` with a reference in its focus view, on a page whose session also has `session`: made square with seed 7,
- * cropped to the 4:3 it is on the canvas, then upscaled; its third step, 抠图's, has not run.
+ * Picture `p` with a reference and an older result in its focus view, on a page whose session also has `session`: made
+ * square with seed 7, cropped to the 4:3 it is on the canvas, then upscaled; its third step, 抠图's, has not run.
  */
 function reshaped(session: Partial<Session> = {}) {
   vi.spyOn(api, 'checkSteps').mockResolvedValue([])
@@ -223,15 +226,31 @@ function reshaped(session: Partial<Session> = {}) {
     height: 3,
     made: { input: asset(from), step: call(name) },
   })
-  const doc = docOf(1, 0)
+  const doc = docOf(2, 1)
   Object.assign(doc.nodes.p!.params, {
-    results: [{ asset: asset(0), width: 4, height: 4, made: { recipe, inputs: [], seed: 7 } }],
+    results: [
+      { asset: asset(3), width: 4, height: 3 },
+      { asset: asset(0), width: 4, height: 4, made: { recipe, inputs: [], seed: 7 } },
+    ],
     steps: ['crop', 'upscale', 'cutout'].map((name) => ({ id: name, on: true, ...call(name) })),
     outputs: { crop: output(1, 0, 'crop'), upscale: output(2, 1, 'upscale') },
   })
   Object.assign(doc.nodes, { ref: { ...docOf(1, 0).nodes.p, id: 'ref' } })
   Object.assign(doc.edges, { e: { id: 'e', from: { node: 'ref', port: 'out' }, to: { node: 'p', port: 'reference' } } })
   return scene(doc, { backend: NO_BACKEND, ...session })
+}
+
+/** What the big picture of `page` shows: its file, its tab and its box, and where the reference's wire into it ends. */
+function large(page: ReturnType<typeof scene>) {
+  const { transform, width, height } = page.styleOf('main')!
+  const [x, y] = String(transform).match(/-?[\d.]+(?=px)/g)!
+  return {
+    file: page.tagged('img')[0]?.src?.replace('assets/', ''),
+    // Its own words come first on the page, before the reference's.
+    tab: page.text().split('参考')[0],
+    box: [x, y, parseFloat(String(width)), parseFloat(String(height))].map((n) => Math.round(Number(n))),
+    wire: Math.round(Number(page.tagged('path')[0]?.d?.split(' ').at(-2))),
+  }
 }
 
 it.each<[string, string[], { file: string; tab: unknown; box: number[] }, Partial<Session>?]>([
@@ -260,16 +279,29 @@ it.each<[string, string[], { file: string; tab: unknown; box: number[] }, Partia
 ])('in a focus view, %s', async (_, clicks, shown, session) => {
   const page = reshaped(session)
   for (const card of clicks) await page.fire('click', card)
-  const { transform, width, height } = page.styleOf('main')!
-  const [x, y] = String(transform).match(/-?[\d.]+(?=px)/g)!
-  expect({
-    file: page.tagged('img')[0]?.src?.replace('assets/', ''),
-    // Its own words come first on the page, before the reference's.
-    tab: page.text().split('参考')[0],
-    box: [x, y, parseFloat(String(width)), parseFloat(String(height))].map((n) => Math.round(Number(n))),
-    // Where the reference's wire ends: at the picture's left edge, whatever its shape.
-    wire: Math.round(Number(page.tagged('path')[0]?.d?.split(' ').at(-2))),
-  }).toEqual({ ...shown, wire: shown.box[0] })
+  // The wire ends at the picture's left edge, whatever its shape.
+  expect(large(page)).toEqual({ ...shown, wire: shown.box[0] })
+})
+
+it.each<[string, string, { file: string; chosen: string }, Camera?]>([
+  ['原图 chosen gives way to the picture as it is now', '原图', { file: asset(2), chosen: '当前：灯塔' }],
+  ['a step chosen gives way to the picture as it is now', 'test.edit:crop', { file: asset(2), chosen: '当前：灯塔' }],
+  ['an older result chosen stays beside the picture', '第 1 张', { file: asset(2), chosen: '第 1 张' }],
+  [
+    'a step chosen stays in the picture’s place on the way into the editor',
+    'test.edit:crop',
+    { file: asset(1), chosen: 'test.edit:crop' },
+    { x: 0, y: 0, z: 1 },
+  ],
+])('as a focus view starts to close, before the camera moves, %s', async (_, card, after, editor) => {
+  const page = reshaped()
+  await page.settle(() => page.view.setOpen({ node: 'p', depth: 1 }))
+  await page.fire('click', card)
+  // The page runs no frame here, so this is what it shows before the camera's first.
+  await page.settle(() => page.view.closeDepth(600, editor))
+  const { file, box } = large(page)
+  const chosen = page.tagged('div').find((d) => String(d['aria-pressed']) === 'true')?.['aria-label']
+  expect({ file, box, chosen }).toEqual({ ...after, box: [0, 0, 420, 315] })
 })
 
 it('a clip in its focus view plays on as one of its edit steps is chosen, and stands still as an older result is', async () => {

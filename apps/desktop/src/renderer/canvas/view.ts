@@ -15,6 +15,8 @@ export interface Open {
    * it unseen, and closing before then takes the camera back to it.
    */
   back?: Camera
+  /** It is on its way back to the canvas, rather than into the editor. */
+  closing?: boolean
 }
 
 /** A picture or frame flashing once to say "here": `n` tells one flash of the same thing from the next. */
@@ -249,14 +251,17 @@ export class View {
   }
 
   /**
-   * Flies the camera back out of the open picture's focus view in `ms`, onto the camera `onto` if given, else onto the
-   * canvas's camera behind it (`Open.back`), else staying where it is.
+   * Flies the camera back out of the open picture's focus view in `ms`, onto the camera `onto` if given, the editor's,
+   * else onto the canvas's camera behind it (`Open.back`), else staying where it is. The focus view hears that it is
+   * left for the canvas (`Open.closing`) before the camera starts to move, as the canvas hears that a picture opens.
    */
   closeDepth(ms = FOCUS_MS, onto?: Camera): void {
     if (!this.open) return
     const { depth: start } = this.open
     const from = this.camera
     const to = onto ?? this.open.back
+    this.open = { ...this.open, closing: !onto }
+    this.#emit()
     this.#tween(
       ms * start,
       true,
