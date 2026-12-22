@@ -174,13 +174,15 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const [scriptFocus, setScriptFocus] = useState(false)
   const [showAnchors, setShowAnchors] = useState(false)
-  const [litShotId, setLitShotId] = useState<string | null>(null)
   const [locateShotId, setLocateShotId] = useState<string | null>(null)
   const [boardLayout, setBoardLayout] = useState<BoardLayout>('read')
   const [hideStills, setHideStills] = useState(false)
   const [hideNotes, setHideNotes] = useState(false)
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
-  const [detailShotId, setDetailShotId] = useState<string | null>(() => store.state.focusShot ?? null)
+  // The shot the person is at, one for both pages: lit in the script, open on the board, handed on to the canvas and the
+  // cut. A card may name a shot of another episode, or one since deleted, and nothing may be saved under those here.
+  const [shotAt, setShotAt] = useState<string | null>(() => store.state.focusShot ?? null)
+  const shotId = plan.shots.some((shot) => shot.id === shotAt) ? shotAt : null
   const [rulerOpen, setRulerOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [importedText, setImportedText] = useState('')
@@ -240,7 +242,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setPendingConfirm(null)
     setLocalError('')
     if (next === 'canvas' || next === 'edit') {
-      void leave(() => store.set({ workspace: next, storyAt: null, focusShot: detailShotId ?? litShotId }))
+      void leave(() => store.set({ workspace: next, storyAt: null, focusShot: shotId }))
       return
     }
     store.set({ workspace: next })
@@ -483,7 +485,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     const commit = () => {
       const created = parsed.map((shot) => newShot(shot))
       change((prev) => ({ ...prev, shots: created }))
-      setDetailShotId(null)
       setLocalError('')
       if (sourceKind === 'import') {
         setImportOpen(false)
@@ -508,13 +509,10 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     const fresh: StoryShot = { ...newShot({ action: text, source: text }), anchor: { start, end } }
     const nextOrder = plan.shots.length + 1
     change((prev) => ({ ...prev, shots: [...prev.shots, fresh] }))
-    setLitShotId(fresh.id)
+    setShotAt(fresh.id)
     setLocalError('')
     toast(`已添加镜头 ${nextOrder}`)
-    if (openBoard) {
-      setDetailShotId(fresh.id)
-      store.set({ workspace: 'board' })
-    }
+    if (openBoard) store.set({ workspace: 'board' })
   }
 
   const addBlankShot = (afterIndex?: number) => {
@@ -603,11 +601,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const removeShot = (shot: StoryShot, index: number) => {
     if (!mayEdit || busy) return
-    const doRemove = () => {
-      change((prev) => ({ ...prev, shots: prev.shots.filter((item) => item.id !== shot.id) }))
-      setDetailShotId((current) => (current === shot.id ? null : current))
-      setLitShotId((current) => (current === shot.id ? null : current))
-    }
+    const doRemove = () => change((prev) => ({ ...prev, shots: prev.shots.filter((item) => item.id !== shot.id) }))
     if (hasShotData(shot, linked(shot.id))) {
       setPendingConfirm({
         text: `删除镜头 ${shotDisplayNumber(shot, index)}？`,
@@ -620,9 +614,9 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     doRemove()
   }
 
-  const locateShotInScript = (shotId: string) => {
-    setLitShotId(shotId)
-    setLocateShotId(shotId)
+  const locateShotInScript = (id: string) => {
+    setShotAt(id)
+    setLocateShotId(id)
     store.set({ workspace: 'script' })
   }
 
@@ -672,7 +666,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             store={store}
             before={flush}
             story={plan}
-            {...(detailShotId || litShotId ? { shotId: (detailShotId ?? litShotId)! } : {})}
+            {...(shotId ? { shotId } : {})}
             onLocate={(start, end) => {
               const textarea = document.querySelector<HTMLTextAreaElement>('.script-shell textarea[aria-label="剧本"]')
               textarea?.focus()
@@ -753,7 +747,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             locked={busy}
             focus={scriptFocus}
             showAnchors={showAnchors}
-            litShotId={litShotId}
+            litShotId={shotId}
             locateShotId={locateShotId}
             importOpen={importOpen}
             importedText={importedText}
@@ -780,7 +774,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onCancelRequest={() => void cancelStoryRequest()}
             onManageAgents={openAgentSettings}
             onExtract={extractSelection}
-            onLitShot={setLitShotId}
+            onLitShot={setShotAt}
             onLocated={() => setLocateShotId(null)}
             onMissingSource={setLocalError}
             onOpenBoard={() => !busy && store.set({ workspace: 'board' })}
@@ -799,7 +793,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             hideStills={hideStills}
             hideNotes={hideNotes}
             filter={boardFilter}
-            detailShotId={detailShotId}
+            detailShotId={shotId}
             rulerOpen={rulerOpen}
             importOpen={importOpen}
             importedText={importedText}
@@ -808,7 +802,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onToggleHideStills={() => setHideStills((v) => !v)}
             onToggleHideNotes={() => setHideNotes((v) => !v)}
             onChangeFilter={setBoardFilter}
-            onSelectDetail={setDetailShotId}
+            onSelectDetail={setShotAt}
             onToggleRuler={() => setRulerOpen((v) => !v)}
             onToggleImport={() => setImportOpen((v) => !v)}
             onChangeImported={setImportedText}

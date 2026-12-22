@@ -823,3 +823,37 @@ it('prefers generated canvas output over reference preview, keeps reference prev
   expect(store.state.workspace).toBe('canvas')
   expect(store.state.showNode).toBe('pending-1')
 })
+
+it.each(['剪辑', '画布'])('hands the shot pressed in the script on to %s, not the one the page was opened at', async (tab) => {
+  draftHarness.initial = {
+    title: '潮声',
+    script: '',
+    shots: [
+      { ...makeShot({ action: '防波堤' }), id: 's3' },
+      { ...makeShot({ action: '灯塔' }), id: 's7' },
+    ],
+  }
+  const store = storyStore()
+  store.set({ focusShot: 's3' })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.click(shown.said().find((name) => name.includes('灯塔'))!)
+  await shown.click(tab)
+  expect(store.state.focusShot).toBe('s7')
+})
+
+it.each([
+  ['opens the shot of the card chosen on the canvas and offers settings for it', 's1', true],
+  ['opens no shot the episode lacks, such as one of another, and offers settings for none', 's9', false],
+])('%s', async (_, focusShot, has) => {
+  const revision = { id: 'r1', created: 1, notes: '', avoid: '', references: [], variant: '' }
+  const film = { ...emptyFilm(), entities: [{ id: 'lin', name: '林遥', kind: 'character', current: 'r1', revisions: [revision] }] }
+  draftHarness.initial = { title: '潮声', script: '', shots: [{ ...makeShot({ action: '码头' }), id: 's1' }] }
+  vi.spyOn(api, 'listProjects').mockResolvedValue([])
+  const store = storyStore({ document: { nodes: { [FILM]: { type: FILM, params: film } }, edges: {} } })
+  store.set({ workspace: 'board', focusShot })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  const open = shown.tagged('aside').some((aside) => aside['aria-label'] === '镜头详情')
+  await shown.click('设定与素材')
+  await shown.click('设定')
+  expect([open, shown.said().includes('用于此镜')]).toEqual([has, has])
+})
