@@ -148,7 +148,7 @@ export const SETTINGS = {
   depthView: {
     section: 'canvas',
     label: '3D 视图',
-    note: '开启时，聚焦图片后镜头转为 3D，输入、历史结果和编辑步骤排在周围。',
+    note: '历史结果在图片后方层叠排开；关闭后在图片上方排成一行。',
     synonyms: ['三维', '细节层', '聚焦', '卡片'],
     ...preference('depthView'),
   },

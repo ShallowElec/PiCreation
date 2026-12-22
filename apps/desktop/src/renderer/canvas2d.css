@@ -886,6 +886,12 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* Makes its line as tall as that of the larger word beside it, so that, both centred, they share a baseline. */
+.card2d-estimate::before {
+  content: '\200b' / '';
+  font-size: 13px;
+}
+
 .card2d-warn {
   min-width: 0;
   overflow: hidden;
@@ -3409,7 +3415,7 @@ body,
 
 /*
  * The focus view (canvas/FocusScene.tsx): the picture looked into and its groups, in the world, so the camera's one
- * transform tilts them all. Built while its picture is selected and shown once it opens; the cards around it leave the
+ * transform moves them all. Built while its picture is selected and shown once it opens; the cards around it leave the
  * scene meanwhile, so none stands in front of the older results, and a click beside the view goes back to the canvas.
  */
 .focus-scene {
@@ -3438,7 +3444,7 @@ body,
 }
 
 /*
- * Flattening into the editor, the groups slide out past the window's edges as the camera untilts: the inputs and their
+ * Flattening into the editor, the groups slide out past the window's edges as the camera goes there: the inputs and their
  * wires to the left, the older results to the right and back, the plugins' cards down. The steps stay: the editor's
  * timeline takes their place along the bottom. Esc slides them back in.
  */
@@ -3492,6 +3498,21 @@ body,
   font-size: 13px;
 }
 
+/*
+ * The further back in 3D an older result, or the card for the rest of them, stands, the more the page's background covers
+ * it (--faded, FocusScene.tsx), so the picture in front stands out of the stack; the one pointed at or chosen shows as
+ * it is. A cover rather than a filter, which would draw each card apart from the 3D scene first, on every frame the
+ * camera flies. It comes before what the card holds, so the number of the rest (.focus-rest) lies over it.
+ */
+.focus-card:is(.result, .more):not(:hover, .chosen)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 11px;
+  background: var(--sr-canvas);
+  opacity: var(--faded, 0);
+}
+
 /* The picture's media, with its run's state over it as on its card, and a clip's scrubber showing. */
 .focus-card.main > .card2d-media {
   height: 100%;
@@ -3517,7 +3538,7 @@ body,
  * as a second line here would push the button onto the step cards: these controls keep their size on screen, so the
  * smaller the view, the more room a line takes in the world. The row's 10 px offset and 30 px height are focus.ts
  * RUN_ROW, which the step cards stand clear of. It is no wider than the room under the picture (--run-room, focus.ts
- * runRoom), so it stays clear of the inputs at its left, however low the lowest reaches.
+ * RUN_SIDE), so it stays clear of the inputs at its left, however low the lowest reaches.
  */
 .focus-run {
   position: absolute;
@@ -3611,7 +3632,7 @@ body,
   outline-offset: 3px;
 }
 
-/* A tab on the card's top edge: an input's role in its colour, the picture's 当前, the chosen older result's number. */
+/* A tab on a card's top edge: an input's role in its colour, the state the picture shows, a chosen older result's number. */
 .focus-tab {
   position: absolute;
   left: 10px;
@@ -3712,6 +3733,17 @@ body,
   justify-content: center;
   color: var(--sr-t3);
   font-size: 14px;
+}
+
+/* In 3D the stack hides the card but for a strip along its top and right, so the number of the rest is in that corner. */
+.focus-rest {
+  position: absolute;
+  top: 3px;
+  right: 7px;
+  color: var(--sr-t2);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 14px;
 }
 
 .focus-plugin {

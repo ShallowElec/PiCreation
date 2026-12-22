@@ -183,6 +183,17 @@ it('a focus view flattened into the editor stays built with its groups out, so E
   })
 })
 
+it('a focus view takes 420 ms to flatten into the editor, and 420 ms to come back from it', () => {
+  const { view, modes } = canvas()
+  act(() => modes().openDepth('p'))
+  frames(20)
+  act(() => void modes().enterEdit('p'))
+  const into = view.flight
+  frames(20)
+  act(() => modes().exitEdit())
+  expect([into, view.flight]).toEqual([420, 420])
+})
+
 it('the tool rail’s 裁剪, on a picture with no step that crops, adds the one kind of step that does, chooses it and takes its tool up', () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const crop = {

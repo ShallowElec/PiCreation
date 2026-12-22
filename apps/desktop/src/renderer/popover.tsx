@@ -1,8 +1,8 @@
 /**
  * The window's top layer: the menus the chips open and the tips of the controls the pointer rests on. They are drawn
- * here, over every panel, rather than where they open: there the camera would scale them with the canvas and tilt them
- * with a focused picture, a card or the cluster beside them would draw over them, and a panel that scrolls, such as the
- * inspector, would cut off the part past its edges and scroll sideways to their hidden tips.
+ * here, over every panel, rather than where they open: there the camera would scale them with the canvas, a card or the
+ * cluster beside them would draw over them, and a panel that scrolls, such as the inspector, would cut off the part past
+ * its edges and scroll sideways to their hidden tips.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
