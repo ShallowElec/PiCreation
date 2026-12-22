@@ -64,7 +64,9 @@ const llmCall = (amount: number): LedgerEntry => ({
   cost: [usd(amount)],
   estimated: true,
 })
-const picture = () => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, Math.random() * 255, Math.random() * 255)
+let pictures = 0
+/** A different file each time: the session counts two equal ones as one result. */
+const picture = () => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, ++pictures, pictures >> 8)
 
 /** Edit step kinds: one that costs ¥0.5 a run, as on a cloud model, one that cannot run, and one that is free. */
 const PAID = 'test.steps:upscale'
@@ -119,7 +121,7 @@ const backends: SessionBackends = {
       if (width * height > 4e6) throw new Error('显存不足')
       for (let i = hooks.from?.index ?? 0; i < count; i++) {
         const file = join(dir, `made-${i}.png`)
-        await writeFile(file, Uint8Array.of(0x89, 0x50, 0x4e, 0x47, i, Math.random() * 255))
+        await writeFile(file, picture())
         await hooks.made(i, {
           outputs: [{ kind: 'image', file, mime: 'image/png', width, height }],
           seed: (seed ?? 0) + i,
