@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { toWorld, type Camera } from './camera'
-import { FOCUS_SWING, flying, focusTransform, swingAt, zoomPath } from './flight'
+import { toScreen, toWorld, type Camera } from './camera'
+import { focusTransform, zoomPath } from './flight'
 
 const viewport = { w: 1600, h: 1000 }
 const middle = (c: Camera) => toWorld(c, { x: viewport.w / 2, y: viewport.h / 2 })
@@ -51,40 +51,42 @@ describe('zoomPath', () => {
   })
 })
 
-describe('swingAt', () => {
-  const total = FOCUS_SWING.fly + FOCUS_SWING.tilt
-  // The camera flies first and turns into 3D only once it has landed: a tilt during the flight blurs both moves.
-  it.each([
-    ['at rest on the canvas', 0, { fly: 0, tilt: 0, flying: false }],
-    ['halfway through the flight', 300 / total, { fly: 0.5, tilt: 0, flying: true }],
-    ['as the flight lands', 600 / total, { fly: 1, tilt: 0, flying: false }],
-    ['halfway through the tilt', 780 / total, { fly: 1, tilt: 0.5, flying: false }],
-    ['open', 1, { fly: 1, tilt: 1, flying: false }],
-  ])('%s', (_, depth, at) => {
-    expect({ ...swingAt(FOCUS_SWING, depth), flying: flying(FOCUS_SWING, depth) }).toEqual(at)
-  })
-
-  it('without a tilt, flies for all of its time and never tilts', () => {
-    const flat = { fly: 600, tilt: 0 }
-    expect([0.5, 1].map((d) => swingAt(flat, d))).toEqual([
-      { fly: 0.5, tilt: 0 },
-      { fly: 1, tilt: 0 },
-    ])
-  })
-})
-
 describe('focusTransform', () => {
-  const from = { x: 0, y: 0, z: 1 }
-  const to = { x: -200, y: -100, z: 2 }
-  const turned = (swing: { fly: number; tilt: number }, depth: number, tilted: boolean) =>
-    /rotateX\((-?[\d.]+)deg\)/.exec(focusTransform(from, to, { x: 500, y: 400 }, depth, viewport, swing, tilted))?.[1]
-  // The 3D view turned off or on while a focus view is open changes its layout at once, so the world turns with it.
+  const from = { x: 40, y: -20, z: 0.6 }
+  const to = { x: -700, y: -500, z: 2 }
+  /** Where `css` puts world point (x, y), its functions applied from the right as a browser does: [x, y, z] in px. */
+  const put = (css: string, x: number, y: number) =>
+    [...css.matchAll(/(\w+)\(([^)]*)\)/g)].reverse().reduce(
+      ([x, y, z], [call, name, args = '']) => {
+        const [a = 0, b = 0, c = 0] = args.split(',').map(parseFloat)
+        const [sin, cos] = [Math.sin((a * Math.PI) / 180), Math.cos((a * Math.PI) / 180)]
+        if (name === 'translate') return [x + a, y + b, z] as const
+        if (name === 'scale3d') return [x * a, y * b, z * c] as const
+        if (name === 'rotateX') return [x, y * cos - z * sin, y * sin + z * cos] as const
+        if (name === 'rotateZ') return [x * cos - y * sin, x * sin + y * cos, z] as const
+        throw new Error(`cannot follow ${call}`)
+      },
+      [x, y, 0] as readonly [number, number, number],
+    )
+
+  // Turned or leaning at any moment of the flight, the picture would not face the camera, which it does all the way in.
+  it.each([0, 0.2, 0.5, 0.8, 1])('keeps the picture an upright rectangle facing the camera at depth %d', (depth) => {
+    const css = focusTransform(from, to, depth, viewport)
+    const [left, top, right, bottom] = [500, 400, 920, 715]
+    const [tl, tr, bl, br] = [put(css, left, top), put(css, right, top), put(css, left, bottom), put(css, right, bottom)]
+    const near = (a: number, b: number) => Math.abs(a - b) < 1e-6
+    expect({
+      upright: near(tl[1], tr[1]) && near(bl[1], br[1]) && near(tl[0], bl[0]) && near(tr[0], br[0]),
+      facing: [tl, tr, bl, br].every(([, , z]) => near(z, 0)),
+      shape: (bl[1] - tl[1]) / (tr[0] - tl[0]),
+    }).toEqual({ upright: true, facing: true, shape: expect.closeTo(315 / 420) as number })
+  })
+
   it.each([
-    ['opened tilted and still tilted, turns all the way', FOCUS_SWING, 1, true, '28'],
-    ['opened tilted and then turned flat, is flat', FOCUS_SWING, 1, false, '0'],
-    ['opened flat and then turned tilted, turns all the way', { fly: 600, tilt: 0 }, 1, true, '28'],
-    ['opened flat and then turned tilted, turns as it flies out', { fly: 600, tilt: 0 }, 0.5, true, '14'],
-  ] as const)('a focus view %s', (_, swing, depth, tilted, deg) => {
-    expect(turned(swing, depth, tilted)).toBe(deg)
+    ['starts where the canvas’s own camera has it', 0, from],
+    ['lands where the focus view’s has it', 1, to],
+  ])('%s', (_, depth, camera) => {
+    const at = toScreen(camera, { x: 500, y: 400 })
+    expect(put(focusTransform(from, to, depth, viewport), 500, 400)).toEqual([at.x, at.y, 0])
   })
 })

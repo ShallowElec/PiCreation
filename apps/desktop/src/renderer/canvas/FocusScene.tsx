@@ -1,8 +1,8 @@
 /**
  * The focus view, drawn: the picture looked into and the cards of its groups (focus.ts) in the world, where
- * the camera's one transform tilts them with it, and the bar along the bottom that says which group is chosen. The
+ * the camera's one transform moves them with it, and the bar along the bottom that says which group is chosen. The
  * scene is built, laid out and decoded while its picture is selected on its own and only shown once it opens, so opening
- * it renders nothing new and the camera starts to turn in the next frame.
+ * it renders nothing new and the camera starts to fly in the next frame.
  */
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
@@ -50,7 +50,6 @@ import {
   focusGroups,
   HISTORY,
   LIFT,
-  runRoom,
   type FocusCard,
   type FocusChoice,
   type FocusGroup,
@@ -74,8 +73,8 @@ export interface FocusView {
   choose(choice: FocusChoice | null): void
   /** The camera's zoom once the view is open, which the cards' thumbnails are loaded for. */
   zoom: number
-  /** World px wide the run row under the picture may be then (`runRoom`). */
-  runRoom: number
+  /** Whether it is laid out in 3D, the older results fanned back behind the picture, or flat, in rows. */
+  deep: boolean
 }
 
 /**
@@ -111,8 +110,8 @@ export function useFocusView({
       ),
     [entries, context],
   )
-  // Reduced motion keeps the view flat, as the 3D view turned off does: a cut into a tilted scene is the harder to follow.
-  const tilted = useStore(store, (s) => s.preferences.depthView) && !motionOff()
+  // Reduced motion keeps the view flat, as the 3D view turned off does: a cut into a scene in depth is the harder to follow.
+  const deep = useStore(store, (s) => s.preferences.depthView) && !motionOff()
   const viewport = useView(view, (v) => v.viewport)
   // The card chosen is kept as what it stands for, so a result made current or a step added moves no choice onto
   // another card; one no longer in the view is no choice.
@@ -130,25 +129,17 @@ export function useFocusView({
   const placed = rect !== null
   const [x, y, w, h] = rect ? [rect.x, rect.y, rect.w, rect.h] : [0, 0, 0, 0]
   const choice = useMemo(() => (chosen.id === id ? findCard(groups, chosen.key) : null), [chosen, id, groups])
-  // Only an older result chosen takes room beside the picture, so the camera moves over to it as it is picked and back
-  // once it is put down, and the view with none chosen stays centred on the picture and its stack.
+  // Only an older result chosen takes room beside the picture, so the camera makes way for it as it is picked and goes
+  // back once it is put down.
   const olderChosen = choice?.group === HISTORY
   // Laid out for the window, as the run row under the picture keeps its size on screen whatever the view's zoom.
   const layout = useMemo(
-    () => focusFit({ x, y, w, h }, groups, tilted, olderChosen, viewport, inspector),
-    [x, y, w, h, groups, tilted, olderChosen, viewport, inspector],
+    () => focusFit({ x, y, w, h }, groups, deep, olderChosen, viewport, inspector),
+    [x, y, w, h, groups, deep, olderChosen, viewport, inspector],
   )
   const frame = useMemo<FocusFrame | null>(
-    () =>
-      id
-        ? {
-            node: id,
-            centre: { x: x + w / 2, y: y + h / 2 },
-            to: (vp) => focusCamera(layout, { x: x + w / 2, y: y + h / 2 }, vp, inspector, tilted),
-            tilted,
-          }
-        : null,
-    [id, x, y, w, h, layout, inspector, tilted],
+    () => (id ? { node: id, to: (vp) => focusCamera(layout, { x: x + w / 2, y: y + h / 2 }, vp, inspector) } : null),
+    [id, x, y, w, h, layout, inspector],
   )
   // One object while nothing it holds changes, so the scene, which is memoised, draws again only then.
   return useMemo(
@@ -166,10 +157,10 @@ export function useFocusView({
               setChosen({ id, key: card ? cardKey(card) : null })
             },
             zoom: frame.to(viewport).z,
-            runRoom: runRoom(layout, frame.to(viewport), frame.centre, viewport, tilted),
+            deep,
           }
         : null,
-    [id, placed, x, y, w, h, groups, layout, frame, choice, viewport, tilted],
+    [id, placed, x, y, w, h, groups, layout, frame, choice, viewport, deep],
   )
 }
 
@@ -320,8 +311,8 @@ export const FocusScene = memo(function FocusScene({
   focus: FocusView
   open: boolean
   /**
-   * Its picture is in the editor: the groups around the picture slide out of the window as the camera untilts, and stay
-   * out, hidden, until Esc opens the view again and they slide back.
+   * Its picture is in the editor: the groups around the picture slide out of the window as the camera goes there, and
+   * stay out, hidden, until Esc opens the view again and they slide back.
    */
   leaving: boolean
   kinds: StepKinds
@@ -331,7 +322,7 @@ export const FocusScene = memo(function FocusScene({
   /** The other models the picture's 对比 picked, which its run makes it with too. */
   also: ModelPick[] | undefined
 }) {
-  const { id, rect, groups, layout, choice, choose, zoom } = focus
+  const { id, rect, groups, layout, choice, choose, zoom, deep } = focus
   const scene = useRef<HTMLDivElement>(null)
   const run = useStore(store, (s) => s.runs.get(id))
   const backend = useStore(store, (s) => s.backend)
@@ -481,13 +472,13 @@ export const FocusScene = memo(function FocusScene({
       className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
       // Its tabs and names keep at least the size they have at 100 %: at the view's own zoom, a small window shrank their
       // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control), in a row no
-      // wider than the room under the picture shows (--run-room, runRoom).
+      // wider than the room under the picture shows (--run-room).
       style={
         {
           '--away': `${3 * rect.w}px`,
           '--ui': Math.max(1, 1 / zoom),
           '--control': 1 / zoom,
-          '--run-room': `${focus.runRoom * zoom}px`,
+          '--run-room': `${layout.under.room * zoom}px`,
         } as CSSProperties
       }
       aria-hidden={!open}
@@ -568,9 +559,9 @@ export const FocusScene = memo(function FocusScene({
           if (!card) return null
           const picked = choice?.group === g && choice.card === i
           const { label, body, tab, hue, name, tip } = face(card, at)
-          // Tilted, the chosen card stands forward; an older result comes out of the stack to its place in front of the picture.
+          // In 3D, the chosen card stands forward; an older result comes out of the stack to its place in front of the picture.
           const out = picked && card.kind === 'result' && layout.lifted
-          const lift = !picked || !focus.frame.tilted || out ? 0 : LIFT * u
+          const lift = !picked || !deep || out ? 0 : LIFT * u
           // An older result's tab is its number, and the chips for what differs stand beside it, on the chosen one only,
           // so the stacked tabs and chips never overlap.
           const tabbed = tab ?? (picked && card.kind === 'result' ? label : null)
@@ -580,11 +571,11 @@ export const FocusScene = memo(function FocusScene({
               role="button"
               tabIndex={-1}
               className={`focus-card ${card.kind}${picked ? ' chosen' : ''}`}
-              style={placeStyle(
-                out ? { ...out, w: at.w, h: at.h } : at,
-                lift,
-                hue === undefined ? undefined : ({ '--hue': hue } as CSSProperties),
-              )}
+              style={placeStyle(out ? { ...out, w: at.w, h: at.h } : at, lift, {
+                ...(hue !== undefined && { '--hue': hue }),
+                // How much of it the page's background covers: more the further back it stands behind the picture.
+                ...(deep && card.kind === 'result' && { '--faded': 0.35 * (1 - 0.8 ** (i + 1)) }),
+              } as CSSProperties)}
               aria-label={label}
               aria-pressed={picked}
               onClick={() => choose({ group: g, card: i })}

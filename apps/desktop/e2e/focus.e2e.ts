@@ -47,6 +47,36 @@ async function focused(window: Page, results: number) {
   await atRest(window)
 }
 
+for (const [how, open] of [
+  ['Enter', (window: Page) => window.keyboard.press('Enter')],
+  ['a double-click on it', (window: Page) => node(window, '海边').locator('.card2d-media').dblclick()],
+] as const) {
+  test(`a picture opened by ${how} stands upright in its focus view, facing the camera`, async () => {
+    const app = await launch()
+    try {
+      const window = await app.firstWindow()
+      await makePicture(window, [0.4, 0.3], '海边')
+      await node(window, '海边').click()
+      await open(window)
+      await atRest(window)
+      // Turned or leaning, it would not fill the box around it: just inside that box's corners there would be no picture.
+      const corners = await mainOf(window).evaluate((main) => {
+        const { left, top, right, bottom } = main.getBoundingClientRect()
+        const [x1, y1, x2, y2] = [left + 8, top + 8, right - 8, bottom - 8]
+        return [
+          document.elementFromPoint(x1, y1),
+          document.elementFromPoint(x2, y1),
+          document.elementFromPoint(x1, y2),
+          document.elementFromPoint(x2, y2),
+        ].map((at) => main.contains(at))
+      })
+      expect(corners).toEqual([true, true, true, true])
+    } finally {
+      await app.close()
+    }
+  })
+}
+
 test('the focus view says how to leave it: 回到画布 in the top left takes the canvas back', async () => {
   const app = await launch()
   try {
@@ -469,7 +499,7 @@ test('in a 1024×640 window a failed 抠图’s reason in focus lies over the pi
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
-    // Flat, so each box measured is the one drawn, not the bounds of a tilted one.
+    // With motion reduced the camera cuts to the view, laid out flat, so each box is measured where the layout puts it.
     await window.emulateMedia({ reducedMotion: 'reduce' })
     await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
     await window.locator('.import-notice').getByRole('button', { name: '关闭' }).click()
@@ -538,7 +568,7 @@ test('a failed 补帧’s reason in focus lies above the clip’s play button, l
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
-    // Flat, so each box measured is the one drawn, not the bounds of a tilted one.
+    // With motion reduced the camera cuts to the view, laid out flat, so each box is measured where the layout puts it.
     await window.emulateMedia({ reducedMotion: 'reduce' })
     await draftAt(window, [0.4, 0.3])
     const draft = window.locator('.draft-card')

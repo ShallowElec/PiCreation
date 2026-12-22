@@ -201,7 +201,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const { rectOf, restOf } = placed
 
   const projects = useLibrary(store, view, doc, () => {
-    // The depth view has its own camera swing; the library waits for it to close.
+    // The focus view has a camera flight of its own; the library waits for it to close.
     if (view.open) return false
     if (draftRef.current) void finishDraft(false)
     setEditing(null)

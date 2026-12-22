@@ -1,7 +1,6 @@
 import type { Preferences } from '@picreation/kernel/shared/api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setMotion } from '../motion'
-import { FOCUS_SWING } from './flight'
 import { View, ZOOM_REST } from './view'
 
 beforeEach(() => {
@@ -68,19 +67,40 @@ describe('flight', () => {
 
   it.each<[string, (view: View) => void, number]>([
     ['a plain glide, however long, is a nudge', (view) => view.glide({ x: 100, y: 0, z: 1 }, 420), 0],
+    ['into a picture is one flight of 600 ms', (view) => view.openFocus('a'), 600],
+    ['back into a picture from the editor is a flight as long as asked', (view) => view.openFocus('a', 420), 420],
     [
-      'swinging into a picture is a flight while it flies',
+      'out of a picture is one flight of 600 ms',
       (view) => {
-        view.openFocus('a', FOCUS_SWING)
-        vi.advanceTimersByTime(32)
+        view.openFocus('a')
+        vi.advanceTimersByTime(700)
+        view.closeDepth()
       },
-      FOCUS_SWING.fly,
+      600,
     ],
   ])('%s', (_, move, flight) => {
     setMotion({ motion: 'normal', still: [] })
     const view = new View()
     move(view)
+    vi.advanceTimersByTime(32)
     expect(view.flight).toBe(flight)
+  })
+
+  it('eases into a picture and out of it as it does any other flight', () => {
+    setMotion({ motion: 'normal', still: [] })
+    const [view, other] = [new View(), new View()]
+    const reached = () => {
+      vi.advanceTimersByTime(160)
+      return other.camera.x
+    }
+    view.openFocus('a')
+    void other.fly({ x: 1, y: 0, z: 1 }, 600)
+    const into = [reached(), view.open?.depth]
+    vi.advanceTimersByTime(600)
+    view.closeDepth()
+    void other.fly({ x: 0, y: 0, z: 1 }, 600)
+    const out = [reached(), view.open?.depth]
+    expect([into[1], out[1]]).toEqual([into[0], out[0]])
   })
 })
 

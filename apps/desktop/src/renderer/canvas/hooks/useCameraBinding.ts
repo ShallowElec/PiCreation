@@ -19,12 +19,10 @@ interface Binding {
   focus: FocusFrame | null
 }
 
-/** Where the camera goes to look into a picture: about its middle, to a flat camera, tilting or not. */
+/** Where the camera goes to look into a picture. */
 export interface FocusFrame {
   node: string
-  centre: Point
   to(viewport: Viewport): Camera
-  tilted: boolean
 }
 
 export interface CameraBinding {
@@ -54,7 +52,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
   const settle = useRef<ReturnType<typeof setTimeout>>(undefined)
   // The --inv last written: 1 / the zoom it was written for.
   const inv = useRef(0)
-  // The flat camera the open picture's focus view was last drawn from.
+  // The camera the open picture's focus view was last drawn from.
   const shownFocus = useRef<{ node: string; camera: Camera } | null>(null)
   useEffect(() => () => clearTimeout(settle.current), [])
 
@@ -92,10 +90,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
       const open = view.open
       const target = open && focus?.node === open.node ? targetOf(focus) : null
       shownFocus.current = target && focus ? { node: focus.node, camera: target } : null
-      world.style.transform =
-        open && focus && target
-          ? focusTransform(view.camera, target, focus.centre, open.depth, view.viewport, open.swing, focus.tilted)
-          : worldTransform(view.camera)
+      world.style.transform = open && target ? focusTransform(view.camera, target, open.depth, view.viewport) : worldTransform(view.camera)
       world.style.setProperty('--depth', String(open?.depth ?? 0))
       const root = rootRef.current
       root?.classList.toggle('in-depth', !!open)

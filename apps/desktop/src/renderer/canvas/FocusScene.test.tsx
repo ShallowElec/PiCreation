@@ -195,6 +195,14 @@ it.each([
   expect(scene(docOf(results, 0)).text().includes('当前')).toBe(current)
 })
 
+it.each([
+  ['in 3D, where the page’s background covers a little of the nearest older result', true, 0.07],
+  ['flat, where it covers none of the row of them', false, 0],
+])('a picture in its focus view, %s', (_, depthView, covered) => {
+  const page = scene(docOf(4, 3), { preferences: { depthView } as Session['preferences'] })
+  expect(Number(page.styleOf('result')?.['--faded'] ?? 0)).toBeCloseTo(covered)
+})
+
 /** Picture `p` in its focus view, whose run of its edit step `s1`, 裁剪, failed on a blocker its check still has. */
 async function failedOnCrop(actions?: CardActions) {
   vi.useFakeTimers()
