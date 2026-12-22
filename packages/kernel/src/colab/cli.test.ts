@@ -258,6 +258,17 @@ it('keeps the release record with a safe release-stage message', async () => {
   })
 })
 
+it('says that the CLI is gone when it keeps a GPU from being released', async () => {
+  const commands = new Commands()
+  const gone = Object.assign(new Error('spawn colab ENOENT'), { code: 'ENOENT' })
+  commands.before = (action) => (action === 'stop' ? Promise.reject(gone) : undefined)
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await run(colab, 'node_18')
+
+  await expect(colab.release('node_18')).resolves.toEqual({ phase: 'release-unconfirmed', releaseError: '未找到 Google Colab CLI' })
+})
+
 it.each(['new', 'upload', 'exec', 'download'])('gives the GPU back when the disk fills up during %s', async (action) => {
   const commands = new Commands()
   commands.after = (done) => {

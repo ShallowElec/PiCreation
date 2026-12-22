@@ -165,12 +165,7 @@ export class ColabCli {
     try {
       checked = await this.#run(['version'], 15_000)
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      return {
-        available: false,
-        authorization: 'unknown',
-        reason: code === 'ENOENT' ? '未找到 Google Colab CLI' : '无法检查 Google Colab CLI',
-      }
+      return { available: false, authorization: 'unknown', reason: (error as Error).message }
     }
     const version = /^Version:\s*(\S+)$/m.exec(checked.stdout)?.[1]
     if (!version) return { available: false, authorization: 'unknown', reason: '无法读取 Google Colab CLI 版本' }
@@ -467,7 +462,10 @@ export class ColabCli {
     options: readonly string[] = [],
   ): Promise<ColabCommandResult> {
     signal?.throwIfAborted()
-    const result = await this.#runner.run(this.#command, [...options, ...command], { signal, timeoutMs })
+    const result = await this.#runner.run(this.#command, [...options, ...command], { signal, timeoutMs }).catch((error: unknown) => {
+      const missing = (error as NodeJS.ErrnoException).code === 'ENOENT'
+      throw new Error(missing ? '未找到 Google Colab CLI' : '无法检查 Google Colab CLI', { cause: error })
+    })
     signal?.throwIfAborted()
     if (result.code === 0) return result
     this.#log(`Google Colab: colab ${command[0]} exited with code ${result.code}`)
