@@ -13,7 +13,7 @@ import { migrate, type RawProject } from './formats'
 import { LOCK, lockProject, refuseInUse } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
-import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, refuseMissing, writeAtomic } from './project'
+import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, refuseFolderGone, refuseMissing, writeAtomic } from './project'
 import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
 import type { ChoiceKind, CurrentIds } from './shared/models'
 import { NEW_PROJECT, TRASH_BATCH } from './shared/calls/project'
@@ -466,6 +466,7 @@ export class Projects {
 
   /** Makes a new project of the person's in the projects folder, saved by app `version`, and answers its folder. */
   async make(account: string, version: string): Promise<string> {
+    await refuseFolderGone(this.#projects, this.#o.workspace.own)
     const name = await this.freeName(NEW_PROJECT, this.#projects, account)
     const dir = join(this.#projects, name)
     await Project.open(dir, name, version, (message) => this.#o.warn(message))
@@ -644,6 +645,7 @@ export class Projects {
         const unlock = await claim(from)
         if (!unlock) continue
         try {
+          await refuseFolderGone(folder, this.#o.workspace.own)
           await mkdir(folder, { recursive: true })
           to = join(folder, await this.freeName(basename(from), folder, account))
           this.#moving.add(to)
@@ -898,6 +900,7 @@ export class Projects {
       await this.#o.gateway.ask('restore', { account, batch })
       return
     }
+    await refuseFolderGone(this.#projects, this.#o.workspace.own)
     const name = TRASH_BATCH.exec(batch)?.[1]
     const from = join(this.#projects, TRASH, batch)
     const there =

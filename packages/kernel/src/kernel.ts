@@ -63,7 +63,7 @@ import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { personalCredentials, PluginManager } from './pluginManager'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
-import { folderThere, PROJECT_FILE, refuseMissing } from './project'
+import { folderGone, folderThere, PROJECT_FILE, refuseMissing } from './project'
 import { hasProject, holdsProject, Projects } from './projects'
 import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
@@ -1702,12 +1702,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     save: (account, runsOn) => persons.patch(account, { runsOn }),
     ...(options.principalHeader ? { pathFree: true } : {}),
   })
-  const own = workspace.projects
+  const { own } = workspace
   /** Has new projects go to this kernel's own folder until the next start rather than to `folder`, which `why` keeps from it. */
   const leaveFolder = (folder: string, why: string) => {
     workspace.projects = own
     logs.add('kernel', 'warn', `new projects go to ${own}, not the projects folder ${folder}: ${why}`)
-    notices.push(`找不到项目文件夹「${basename(folder)}」，新项目先放在默认文件夹`)
+    notices.push(`${folderGone(folder)}，新项目先放在默认文件夹`)
   }
   if (chosen) {
     try {

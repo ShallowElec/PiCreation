@@ -29,7 +29,10 @@ export const projectCalls = {
   openProject: call('own', absolutePath('项目文件夹'), absolutePath('项目文件夹').optional()).returns<Navigation | null>(),
   /** Renames the project in `dir`, the open one without it. */
   renameProject: call('own', z.string().trim().min(1, 'a project needs a name'), absolutePath('项目文件夹').optional()).returns(),
-  /** Makes new projects in `dir` from now on; returns it. */
+  /**
+   * Makes new projects in `dir` from now on; returns it. Whatever would put a project in it while it is gone is refused
+   * with `folder-gone`: only the app's own projects folder is made.
+   */
   moveProjects: call('own', absolutePath('项目位置')).returns<string>(),
   /**
    * Moves the projects in `dirs` into `folder`, each under its own folder name or one free there, and answers where each

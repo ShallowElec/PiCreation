@@ -779,7 +779,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     async function home(res: ServerResponse, account: Account, joined: boolean) {
       let project = await lifecycle.last(account.id)
       if (!project) {
-        const made = making.get(account.id) ?? lifecycle.create(account.id).finally(() => making.delete(account.id))
+        const made = making.get(account.id) ?? lifecycle.create(account.id, true).finally(() => making.delete(account.id))
         making.set(account.id, made)
         project = await made
       }

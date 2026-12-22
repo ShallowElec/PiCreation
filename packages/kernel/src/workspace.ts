@@ -81,11 +81,14 @@ export function recordInstall(installs: Install[], install: Install): Install[] 
 export class Workspace {
   /** Holds the projects made from the app. */
   projects: string
+  /** The app's own projects folder, where they go until the person chooses another; the only one the app makes. */
+  readonly own: string
   readonly #prefsFile: string
   #saving: Promise<void> = Promise.resolve()
 
   constructor(projects: string, prefsFile: string) {
     this.projects = projects
+    this.own = projects
     this.#prefsFile = prefsFile
   }
 
@@ -129,7 +132,12 @@ export class Workspace {
    * make projects in.
    */
   projectsOf(person: Pick<Person, 'projects'>, root: string | undefined): string {
-    return root === undefined ? this.projects : (person.projects ?? join(root, 'projects'))
+    return root === undefined ? this.projects : (person.projects ?? this.ownOf(root))
+  }
+
+  /** The app's own projects folder for that person, which their projects go into until they choose another. */
+  ownOf(root: string | undefined): string {
+    return root === undefined ? this.own : join(root, 'projects')
   }
 
   dirOf(name: string): string {

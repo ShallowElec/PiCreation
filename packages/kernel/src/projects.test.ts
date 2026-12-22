@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -82,6 +83,8 @@ function newLibrary(moveJournal?: string): Projects {
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'picreation-projects-'))
   folder = join(root, 'projects')
+  // Where the tests move projects to, as a folder a person chose, which the library does not make.
+  for (const name of ['bigger', 'other disk']) await mkdir(join(root, name))
   open = null
   heard = []
   disk.other = undefined
@@ -156,6 +159,21 @@ it('lists the folders holding a project in a folder, and none in one that is gon
   await mkdir(join(before, 'not a project'))
   await project(join(before, '.moving-abcdef'))
   expect([await library.projectsIn(before), await library.projectsIn(join(root, 'gone'))]).toEqual([[a], []])
+})
+
+it.each<[string, (gone: string) => Promise<unknown>]>([
+  ['makes no new project', () => library.make(OWNER, '1.2.3')],
+  ['brings none back from the trash', () => library.restore('A-20261222120000', OWNER)],
+  ['moves none there', async (gone) => library.relocate([await project(join(folder, 'A'))], gone, OWNER)],
+])('%s while the projects folder the person chose is gone, saying so, and does not make it', async (_, asked) => {
+  const gone = join(root, '作品')
+  workspace.projects = gone
+  await expect(asked(gone)).rejects.toMatchObject({ code: 'folder-gone', message: '找不到项目文件夹「作品」' })
+  expect(existsSync(gone)).toBe(false)
+})
+
+it('makes the app’s own projects folder when it is not there', async () => {
+  expect([await library.make(OWNER, '1.2.3'), await readdir(folder)]).toEqual([join(folder, '未命名项目'), ['未命名项目']])
 })
 
 it('marks a recent whose folder is gone as missing', async () => {

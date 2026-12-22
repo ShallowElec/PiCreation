@@ -1052,7 +1052,13 @@ it('renames a project that is not open in its own file, and leaves the open one 
 })
 
 it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string | undefined>]>([
-  ['the app moves it', async (kernel, before, dir) => (await kernel.relocateProjects([before], join(dir, 'bigger')))[0]?.to],
+  [
+    'the app moves it',
+    async (kernel, before, dir) => {
+      await mkdir(join(dir, 'bigger'))
+      return (await kernel.relocateProjects([before], join(dir, 'bigger')))[0]?.to
+    },
+  ],
   [
     'the person moved it',
     async (kernel, before, dir) => {
@@ -1117,6 +1123,7 @@ it('recovers a same-disk rename interrupted before its shares and kept runs foll
     })
     await kept.fail([{ node, kind: 'generate', message: '显存不足' }])
     await kernel.newProject()
+    await mkdir(join(dir, 'bigger'))
     const stopped = vi.spyOn(Shares.prototype, 'move').mockRejectedValueOnce(new Error('stopped'))
     await expect(kernel.relocateProjects([before], join(dir, 'bigger'))).rejects.toThrow('stopped')
     stopped.mockRestore()

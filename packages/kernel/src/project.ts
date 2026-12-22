@@ -6,7 +6,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, renameSync } from 'node:fs'
 import { copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { referencedAssets, type AssetFile } from './assetUsage'
@@ -142,6 +142,18 @@ export const folderThere = (dir: string): Promise<boolean> =>
 /** Refuses the project folder `dir` when it is gone, before anything makes a new project in its place. */
 export async function refuseMissing(dir: string): Promise<void> {
   if (!(await folderThere(dir))) throw new KernelError('not-found', `找不到文件夹「${basename(dir)}」`)
+}
+
+/** That the projects folder `folder` is gone. A drive's root has no name of its own. */
+export const folderGone = (folder: string): string => `找不到项目文件夹「${basename(folder) || folder}」`
+
+/**
+ * Refuses the projects folder `folder` when it is gone, before a project is put in it. One a person chose went with its
+ * disk: made again in its place, it and all in it would be hidden once the disk is back. Only `own`, the app's, is made.
+ */
+export async function refuseFolderGone(folder: string, own: string): Promise<void> {
+  if (resolve(folder) === resolve(own) || (await folderThere(folder))) return
+  throw new KernelError('folder-gone', folderGone(folder))
 }
 
 /** The names in a folder; none when it is not there. */

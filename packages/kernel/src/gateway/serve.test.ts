@@ -570,6 +570,32 @@ describe("a server's people and their projects", () => {
     expect(there.project).toBe(join(root, 'people', await ownerId(), 'projects', '未命名项目'))
   })
 
+  it.each([
+    ['make a new project', () => ({ op: 'create' })],
+    ['bring back a trashed one', (batch: string) => ({ op: 'restore', batch })],
+  ])('refuses to %s while the projects folder the person chose is gone, and does not make it', async (_, asked) => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    const account = await ownerId()
+    const home = join(root, 'people', account)
+    const { value } = await ask(url, a, cookie, { op: 'trash', account, dir: join(home, 'projects', `项目${b}`) })
+    await ask(url, a, cookie, { op: 'patch', account, patch: { projects: join(home, '作品') } })
+    const { error } = await ask(url, a, cookie, { ...asked((value as { batch: string }).batch), account })
+    expect([error, existsSync(join(home, '作品'))]).toEqual([{ code: 'folder-gone', message: '找不到项目文件夹「作品」' }, false])
+  })
+
+  it('sends a person whose projects folder is gone with all their projects to a new one in the app’s own folder', async () => {
+    const { url, cookie, ids } = await serverWith(0, 8, ['作品/海报'])
+    await opened(url, ids[0]!, cookie)
+    const account = await ownerId()
+    const home = join(root, 'people', account)
+    await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { projects: join(home, '作品') } })
+    await rm(join(home, '作品'), { recursive: true })
+    expect((await get(url, '/', cookie)).headers.get('location')).toMatch(/^\/p\/[0-9a-f]{16}\/$/)
+    expect([await readdir(join(home, 'projects')), existsSync(join(home, '作品'))]).toEqual([['未命名项目'], false])
+  })
+
   it("refuses to open a folder outside the person's own", async () => {
     const { url, cookie, ids } = await serverWith(1)
     await opened(url, ids[0]!, cookie)
@@ -740,6 +766,7 @@ describe("a server's people and their projects", () => {
     await opened(url, ids[0]!, cookie)
     const owner = await ownerId()
     const home = join(root, 'people', owner)
+    await mkdir(join(home, '作品'))
     await ask(url, ids[0]!, cookie, { op: 'patch', account: owner, patch: { projects: join(home, '作品') } })
     await ask(url, ids[0]!, cookie, { op: 'create', account: owner })
     await mkdir(join(home, '别处'))

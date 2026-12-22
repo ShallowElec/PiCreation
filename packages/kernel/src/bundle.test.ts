@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -355,6 +356,28 @@ describe('a project bundle', () => {
       await server.close()
     }
   })
+})
+
+it.each<[string, (app: Kernel) => Promise<unknown>]>([
+  ['the sample', (app) => app.openSampleBoard()],
+  ['a project file', async (app) => app.importProject({ path: await bundleOf(entries()) })],
+])('%s is refused while the projects folder the person chose is gone, which is not made', async (_, bring) => {
+  const app = await createKernel({
+    dataDir: join(dir, 'app'),
+    projectsDir: appProjects(),
+    version: '1.2.3',
+    fakeBackend: true,
+    sampleBoard: await bundleOf(entries()),
+  })
+  try {
+    const before = (await app.session()).project.dir
+    const gone = join(dir, '作品')
+    await app.moveProjects(gone)
+    await expect(bring(app)).rejects.toMatchObject({ code: 'folder-gone', message: '找不到项目文件夹「作品」' })
+    expect([(await app.session()).project.dir, existsSync(gone)]).toEqual([before, false])
+  } finally {
+    await app.close()
+  }
 })
 
 describe('the sample board', () => {

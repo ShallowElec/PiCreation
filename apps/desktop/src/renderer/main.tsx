@@ -77,7 +77,8 @@ const store = await connect({ imported: imported !== null }).catch((error: unkno
 })
 // The sample board opens to be looked at: what its pictures lack waits until one of them is run.
 store.set({ quietSample: imported?.sample === true })
-// The page's own lines go to the log only from a page that may write it, which its store tells.
+// The page's own lines go to the log only from a page that may write it, which its store tells, and what a failure
+// leads to opens on it.
 logFrom(store)
 let updating = ''
 // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The

@@ -14,7 +14,7 @@ import type { GatewayAnswer, GatewayAsk, GatewayAsks, WorkerAsk } from '../gatew
 import { jailedTo } from '../jail'
 import { KeptRuns } from '../keptRuns'
 import { lockProject } from '../lock'
-import { Project, refuseMissing } from '../project'
+import { folderThere, Project, refuseFolderGone, refuseMissing } from '../project'
 import { Offers } from '../sites/registry'
 import { deleteEmpty, hasProject, holdsProject, ONLY_IN_FOLDER, openedLast } from '../projects'
 import { NEW_PROJECT, TRASH_BATCH, UNTITLED } from '../shared/calls/project'
@@ -174,8 +174,13 @@ export class Lifecycle {
 
   /** `account`'s projects folder, resolved: where their new projects go, and the only one theirs are trashed from. */
   async #projectsFolder(account: string): Promise<string> {
-    const { projects = join(this.#home(account), 'projects') } = await this.#o.people.get(account)
-    return jailedTo(this.#home(account), projects)
+    const { projects } = await this.#o.people.get(account)
+    return projects === undefined ? this.#ownFolder(account) : jailedTo(this.#home(account), projects)
+  }
+
+  /** The app's own projects folder for `account`, resolved: theirs until they choose another, and the only one made. */
+  #ownFolder(account: string): Promise<string> {
+    return jailedTo(this.#home(account), join(this.#home(account), 'projects'))
   }
 
   /**
@@ -195,9 +200,16 @@ export class Lifecycle {
     return done
   }
 
-  /** A new project in `account`'s projects folder, under a name no folder there has. */
-  async create(account: string): Promise<ProjectEntry> {
-    const folder = await this.#projectsFolder(account)
+  /**
+   * A new project in `account`'s projects folder, under a name no folder there has. While the one they chose is gone it
+   * goes into the app's own for a person `entering` with no project to go to, as a kernel's start does: refused, they
+   * would have no page to choose another on.
+   */
+  async create(account: string, entering = false): Promise<ProjectEntry> {
+    const own = await this.#ownFolder(account)
+    const chosen = await this.#projectsFolder(account)
+    const folder = entering && !(await folderThere(chosen)) ? own : chosen
+    await refuseFolderGone(folder, own)
     await mkdir(folder, { recursive: true })
     for (let n = 1; ; n++) {
       const name = n === 1 ? NEW_PROJECT : `${NEW_PROJECT} ${n}`
@@ -418,6 +430,8 @@ export class Lifecycle {
     const project = projects.trashedOf(account).find((p) => p.trashed === batch)
     if (!project) throw new KernelError('not-found', NOT_IN_TRASH)
     await this.#inTurn(project, async () => {
+      const folder = await this.#projectsFolder(account)
+      await refuseFolderGone(folder, await this.#ownFolder(account))
       const name = TRASH_BATCH.exec(batch)?.[1]
       const trash = dirname(project.folder)
       const into = dirname(trash)
@@ -425,7 +439,7 @@ export class Lifecycle {
         project.trashed !== batch ||
         name === undefined ||
         basename(trash) !== TRASH ||
-        into !== (await this.#folder(await this.#projectsFolder(account))) ||
+        into !== (await this.#folder(folder)) ||
         !(await exists(join(root, project.folder)))
       )
         throw new KernelError('not-found', NOT_IN_TRASH)
