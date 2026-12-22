@@ -197,8 +197,9 @@ export class CommandBus {
   /** The entries of turns still running, which their next command joins wherever they are in history. */
   readonly #open = new Set<HistoryEntry>()
   /**
-   * The entries an undo or redo was made of. Whoever asked was told that something of them stays, so one that cannot go
-   * back is passed over from then on. It stays in history, for its work is still there for others' undos to ask about.
+   * The entries an undo or redo was made of, and those its refusal answered for. Whoever asked was told that something of
+   * them stays, so one that cannot go back is passed over from then on. It stays in history, for its work is still there
+   * for others' undos to ask about.
    */
   readonly #tried = new WeakSet<HistoryEntry>()
   /** The revision each record was last written at, by `table:id`; a record untouched since the document was loaded is absent. */
@@ -386,9 +387,17 @@ export class CommandBus {
     if (step !== undefined && last !== step) return this.#fail('other_step', `the step to ${command} last wrote at ${last}, not ${step}`)
     this.#steps.clear()
     this.#tried.add(entry)
-    const was = this.#doc
-    const { outcome, applied, conflicts, taken, doc } = revert(was, entry.changes, this.#writes(), this.#rules)
+    const [was, writes] = [this.#doc, this.#writes()]
+    const { outcome, applied, conflicts, taken, doc } = revert(was, entry.changes, writes, this.#rules)
     if (outcome === 'conflict') {
+      const met = new Set(conflicts.map(({ table, id }) => `${table}:${id}`))
+      // It answers for the steps before that meet no more than it did, as one's five trims before someone's change of rate do.
+      for (const older of from.slice(0, from.indexOf(entry)).reverse()) {
+        if (!matches(older, target)) continue
+        const same = revert(was, older.changes, writes, this.#rules)
+        if (same.outcome === 'done' || same.conflicts.some(({ table, id }) => !met.has(`${table}:${id}`))) break
+        if (same.outcome === 'conflict') this.#tried.add(older)
+      }
       this.#commit(was, actor, command, [])
       return { ...this.#fail('conflict', `${command} of ${entry.label} does not go with later writes`), label: entry.label }
     }

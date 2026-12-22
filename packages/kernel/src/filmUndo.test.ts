@@ -439,6 +439,24 @@ describe('taking back an edit of a film others work in', () => {
     expect(film()).toEqual(before)
   })
 
+  it('says once that no edit of a cut goes back at the rate someone has given it, and takes all back once that is undone', async () => {
+    const { edit, film, undo } = setup()
+    const [start, rate] = [inCut(() => ({ clips: [clip('c1')] })), inCut(() => ({ fps: 48 }))]
+    edit('c', start)
+    edit('a', named)
+    for (const frames of [20, 16, 12]) edit('a', act({ type: 'rippleTrim', clip: 'c1', frames }))
+    edit('b', rate)
+    expect(await undo('a')).toMatchObject(refused)
+    expect(await undo('a')).toMatchObject(done)
+    const [now] = film().episodes
+    expect([now!.name, now!.cuts[0]!.clips[0]!.frames]).toEqual(['第 1 集', 12])
+    await undo('b')
+    for (const frames of [16, 20, 24]) {
+      await undo('a')
+      expect(film().episodes[0]!.cuts[0]!.clips).toEqual([{ ...clip('c1'), frames }])
+    }
+  })
+
   it('leaves each sound and caption the step did not move on its clip, after any mix of edits, and redoes the step', async () => {
     let checked = 0
     for (let seed = 1; seed <= 30; seed++) {
