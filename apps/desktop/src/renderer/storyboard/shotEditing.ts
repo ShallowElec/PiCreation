@@ -1,4 +1,5 @@
 import type { StoryShot } from './draft'
+import { namesOf } from './plan'
 
 export type SplitShot = { before: StoryShot; after: StoryShot }
 
@@ -54,8 +55,8 @@ export function mergeShots(first: StoryShot, next: StoryShot): StoryShot {
   return {
     ...first,
     action: join(first.action, next.action),
-    people: join(first.people, next.people),
-    scene: join(first.scene, next.scene),
+    people: [...new Set([...namesOf(first.people), ...namesOf(next.people)])].join('、'),
+    scene: first.scene.trim() === next.scene.trim() ? first.scene : join(first.scene, next.scene),
     sound: join(first.sound, next.sound),
     duration: choose(first.duration, next.duration),
     source: choose(first.source, next.source),

@@ -70,10 +70,10 @@ const spokenLine = /^([^：:]{1,24})\s*[:：]\s*(.+)$/u
 /** Whether a cell says anything: 无 and a dash stand for nothing. */
 const says = (cell: string): boolean => cell !== '' && !/^(?:无|none|n\/a|[-–—/]+)$/iu.test(cell)
 
-/** The people a shot names. Tables also write 糖糖 阿朗 and 海燕+糖糖. */
+/** The people a shot names, with notes such as 墨灵（便服）. Tables also write 糖糖 阿朗 and 海燕+糖糖, but 林 晚 is one. */
 export const namesOf = (people: string): string[] =>
   people
-    .split(/[、，,；;／/+＋&\n]|(?<=\p{Script=Han})\s+(?=\p{Script=Han})/u)
+    .split(/(?:[、，,；;／/+＋&\n]|(?<=\p{Script=Han}{2})\s+(?=\p{Script=Han}{2}))(?![^（(]*[）)])/u)
     .map((name) => name.trim())
     .filter(says)
 

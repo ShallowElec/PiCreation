@@ -86,7 +86,7 @@ it('merges compatible shots without losing references or text', () => {
     expect.objectContaining({
       id: 'one',
       action: '阿遥转身，看向渡轮。\n渡轮靠岸。',
-      people: '阿遥\n父亲',
+      people: '阿遥、父亲',
       scene: '防波堤\n码头',
       sound: '按键声',
       duration: '2s',
@@ -95,6 +95,17 @@ it('merges compatible shots without losing references or text', () => {
       imageIds: ['ref-1', 'ref-2'],
     }),
   )
+})
+
+it.each([
+  ['林晚', '林晚', '林晚'],
+  ['林晚（红大衣，撑伞）\n父亲', '父亲,林 晚', '林晚（红大衣，撑伞）、父亲、林 晚'],
+  ['Mary Ann, 父亲', '父亲，John', 'Mary Ann、父亲、John'],
+])('joins the people %j and %j of one place as %s', (first, next, people) => {
+  expect(mergeShots(shot({ people: first, scene: '码头' }), shot({ people: next, scene: '码头 ' }))).toMatchObject({
+    people,
+    scene: '码头',
+  })
 })
 
 it('moves a shot to a requested position without mutating the original list', () => {
