@@ -311,19 +311,24 @@ describe('importing a picture ComfyUI made', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
-  // Before the tests below, which import the same workflow with a picture, after which ComfyUI's plugin lists it.
-  it('kept in 素材库 instead, it tells what it was made with, and no engine gets its workflow', async () => {
-    const [prompt, workflow] = [ascii(await fixture('image_z_image_turbo.api')), ascii(await fixture('image_z_image_turbo'))]
-    const path = join(dir, '海边.png')
-    await writeFile(path, await pngWith({ prompt, workflow }))
+  it('kept in 素材库 instead, it tells what it was made with, and no engine gets its workflow before it is on the canvas', async () => {
+    const [prompt, workflow] = [ascii(await fixture('video_wan2_2_14B_i2v.api')), ascii(await fixture('video_wan2_2_14B_i2v'))]
+    const workflows = async () => {
+      const { backend, models } = await kernel.session()
+      return new Set(JSON.stringify([backend, models]).match(/workflow:[^"]+/g))
+    }
+    const before = await workflows()
+    const [png, path] = [await pngWith({ prompt, workflow }), join(dir, '海边.png')]
+    await writeFile(path, png)
     const [added] = await kernel.addMaterials([{ path }])
     const id = added && 'id' in added ? added.id : ''
     await vi.waitFor(async () => expect((await kernel.openMaterials()).left).toBe(0), { timeout: 15_000 })
     expect(await kernel.readMaterials([id])).toMatchObject([
-      { state: 'ready', made: { prompt: expect.stringMatching(/^Latina female with thick wavy hair/), from: 'ComfyUI 工作流' } },
+      { state: 'ready', made: { prompt: expect.stringMatching(/^The white dragon warrior/), from: 'ComfyUI 工作流' } },
     ])
-    const { backend, models } = await kernel.session()
-    expect(JSON.stringify([backend, models])).not.toContain('workflow:')
+    expect(await workflows()).toEqual(before)
+    await kernel.pictureInfo(await kernel.importImage(new Uint8Array(png)))
+    await vi.waitFor(async () => expect((await workflows()).size).toBe(before.size + 1))
   }, 20_000)
 
   it.each([

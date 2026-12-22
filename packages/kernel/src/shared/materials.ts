@@ -105,6 +105,9 @@ export type SavedSearch = z.output<typeof savedSearchSchema>
  */
 export type FileState = 'waiting' | 'ready' | 'failed'
 
+/** How far `MaterialTile.similar` counts: one with so many may have more, which 找相似 finds. */
+export const MOST_SIMILAR = 100
+
 /** What a grid shows of a material or a result. */
 export interface MaterialTile {
   id: string
@@ -118,7 +121,7 @@ export interface MaterialTile {
   duration?: number
   /** Of a sound: up to 200 peaks over its length, 0 to 255 for the loudest. */
   wave?: number[]
-  /** How many others look like it. */
+  /** How many others look like it, up to `MOST_SIMILAR`. */
   similar: number
   state: FileState
   reason?: string

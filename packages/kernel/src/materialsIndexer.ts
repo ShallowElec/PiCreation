@@ -65,7 +65,7 @@ export class IndexerProcess implements MaterialsIndexer {
   /** Those sharp has a decoder for. */
   readonly formats = ['png', 'jpg', 'webp', 'gif', 'avif', 'tif', 'svg']
   readonly atOnce = 1
-  readonly width = 512
+  readonly width: ThumbWidth = 512
   readonly #warn: (message: string) => void
   readonly #entry: string
   #running: Running | null = null
@@ -82,8 +82,8 @@ export class IndexerProcess implements MaterialsIndexer {
     this.#entry = entry
   }
 
-  read(path: string, small?: string): Promise<FileFacts> {
-    return this.ask({ path, small, width: this.width })
+  read(path: string, small?: string, width: ThumbWidth = this.width): Promise<FileFacts> {
+    return this.ask({ path, small, width })
   }
 
   /** Reads one picture as `request` says, once those asked before are read. */

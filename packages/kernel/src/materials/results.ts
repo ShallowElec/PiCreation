@@ -15,7 +15,7 @@ import { kindOf, readImage, type Recipe, type Result } from '../shared/image'
 import type { ProjectCard } from '../shared/materials'
 import { dropUnused, enterFile, type FileBytes } from './entries'
 import type { MaterialsIndex } from './indexFile'
-import { folded } from './queries'
+import { folded, keptOf } from './queries'
 import { formatAt } from './sniff'
 
 /** How many cards are read, and results entered or forgotten, before the kernel sees to anything else. */
@@ -249,7 +249,7 @@ export class ProjectResults {
     )
     if (!changed) return
     const models = provenance?.models.map((used) => used.name) ?? [recipe.model]
-    const text = folded([name, recipe.prompt, ...models, String(seed ?? '')].filter(Boolean).join('\n'))
+    const text = folded([name, keptOf(recipe.prompt), ...models, String(seed ?? '')].filter(Boolean).join('\n'))
     index.run('INSERT OR REPLACE INTO result_text (rowid, text) VALUES (?, ?)', changed.key, text)
   }
 

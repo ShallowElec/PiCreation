@@ -41,7 +41,7 @@ const found = (query?: z.input<typeof materialQuerySchema>) => search(query).til
 const save = (change: z.input<typeof collectionSchema>) => materials.saveCollection(collectionSchema.parse(change))
 const collections = () => materials.state().collections.map(({ name, parent, count }) => ({ name, parent, count }))
 const blobs = () => readdir(join(dir, 'library', 'blobs'))
-const allRead = () => vi.waitFor(() => expect(materials.state().left).toBe(0))
+const allRead = () => vi.waitFor(() => expect(materials.state().left).toBe(0), { timeout: 4_000 })
 /** What stands in for the small picture that `thumbnail` answered. */
 const textOf = (small: { bytes: Uint8Array } | null) => small?.bytes && String(Buffer.from(small.bytes))
 
@@ -264,6 +264,18 @@ describe('filters, colours and likeness', () => {
     materials.delete([second])
     expect([alike().similar, alike().alike]).toEqual([0, []])
   })
+
+  it('keeps with each picture the hundred that look most like it, whichever came first', async () => {
+    const [look, other] = [{ look: 'ff00ff00ff00ff00' }, { look: 'ff00ff00ff00ff03' }]
+    const names = ['先.png', ...Array.from({ length: 100 }, (_, n) => `${n}.png`), '后.png']
+    for (const name of names) facts.set(name, name === '先.png' || name === '后.png' ? look : other)
+    await materials.add(await Promise.all(names.map((name) => entry(name))))
+    await allRead()
+    const { tiles } = search({ like: look, limit: 200 })
+    expect([tiles.length, new Set(tiles.map((tile) => tile.similar))]).toEqual([102, new Set([100])])
+    const [first] = materials.details([tiles.find((tile) => tile.name === '先')!.id])
+    expect(first!.alike[0]!.name).toBe('后')
+  })
 })
 
 describe('合集', () => {
@@ -464,6 +476,50 @@ describe('reading files', () => {
     expect(shown.map(textOf)).toEqual(['small 片.mp4', undefined])
   })
 
+  describe('shown wider than it was read', () => {
+    let hash = ''
+    const wide = async () => {
+      const shown = await materials.thumbnail(hash, 1024)
+      return [textOf(shown), shown?.lasting]
+    }
+    beforeEach(async () => {
+      facts.set('图.png', { width: 2000, height: 1000 })
+      await keep('图.png')
+      await allRead()
+      hash = search().tiles[0]!.hash
+    })
+
+    it('is made by its reader, once for all who ask', async () => {
+      expect(await Promise.all([wide(), wide(), wide()])).toEqual(Array.from({ length: 3 }, () => ['wide 图.png', true]))
+      expect([await wide(), reads]).toEqual([
+        ['wide 图.png', true],
+        ['图.png', '图.png'],
+      ])
+    })
+
+    it('is as small as it was read when it cannot be made, which is not tried twice', async () => {
+      facts.set('图.png', new KernelError('refused', '读取时出错'))
+      expect([await wide(), await wide(), reads]).toEqual([
+        ['small 图.png', false],
+        ['small 图.png', false],
+        ['图.png', '图.png'],
+      ])
+      expect(await readdir(join(dir, 'library', 'incoming'))).toEqual([])
+    })
+
+    it('is as small as it was read for who waited ten seconds, and wide once it is made', async () => {
+      const { promise, resolve } = Promise.withResolvers<FileFacts>()
+      facts.set('图.png', promise)
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+      const asked = wide()
+      await vi.waitFor(() => expect(reads).toHaveLength(2))
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await asked).toEqual(['small 图.png', false])
+      resolve({ width: 2000, height: 1000 })
+      expect(await wide()).toEqual(['wide 图.png', true])
+    })
+  })
+
   it('makes small pictures that someone cleared away again', async () => {
     facts.set('图.png', { width: 8, height: 8 })
     await keep('图.png')
@@ -504,6 +560,14 @@ describe('what a material was made with', () => {
     const recipe = defaultRecipe({ model: 'm', tier: 'standard', width: 64, height: 64, count: 1 }, offers, '晨雾')
     await keep('海.png', { recipe })
     expect(materials.details([id])[0]).toMatchObject({ made: { prompt: '晨雾' }, recipe })
+  })
+
+  it('is kept and searched no further than anyone writes, and not to the middle of a character', async () => {
+    made.set('海.png', { prompt: `${'灯塔与海'.padEnd(19_999, '。')}🌊末尾的字` })
+    const id = await keep('海.png')
+    await allRead()
+    expect([found({ text: '灯塔与海' }), found({ text: '末尾的字' })]).toEqual([['海'], []])
+    expect(materials.details([id])[0]?.made?.prompt).toMatch(/^灯塔与海。{19995}$/)
   })
 })
 

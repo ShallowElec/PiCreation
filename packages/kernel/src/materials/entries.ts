@@ -1,7 +1,7 @@
 /** What the index of a 素材库 is told of files and materials, whatever brought them in. */
 import { basename } from 'node:path'
 import type { MediaKind } from '@picreation/plugin-api'
-import { MATERIAL_FORMATS } from '../shared/materials'
+import { MATERIAL_FORMATS, MOST_SIMILAR } from '../shared/materials'
 import type { Look, MaterialsIndex } from './indexFile'
 import { ALIKE, APART, textOf } from './queries'
 
@@ -50,7 +50,10 @@ export function dropUnused(index: MaterialsIndex, files: number[]): string[] {
     .map((row) => row.hash)
 }
 
-/** Finds anew the files of materials that look like `file`, of which there are none while it is no material's. */
+/**
+ * Finds anew the files of materials that look like `file`, of which there are none while it is no material's. Each keeps
+ * only the nearest: the frames of a shot are all alike, and every pair of ten thousand would be gigabytes.
+ */
 export function relate(index: MaterialsIndex, file: number): void {
   index.run('DELETE FROM near WHERE file = $file OR other = $file', { file })
   const look = index.get<Look>(
@@ -59,13 +62,27 @@ export function relate(index: MaterialsIndex, file: number): void {
     file,
   )
   if (!look) return
-  const alike = index.all<{ other: number; distance: number }>(
-    `SELECT file.key AS other, ${APART} AS distance FROM file JOIN item ON item.file = file.key
-      WHERE file.key <> $file AND file.look_high IS NOT NULL AND ${APART} <= ${ALIKE}`,
+  // Of those as near, the ones that came last, so that no few are in the lists of all.
+  index.run(
+    `INSERT INTO near SELECT $file, ${APART} AS distance, file.key FROM file JOIN item ON item.file = file.key
+      WHERE file.key <> $file AND file.look_high IS NOT NULL AND ${APART} <= ${ALIKE}
+      ORDER BY distance, file.key DESC LIMIT ${MOST_SIMILAR}`,
     { file, ...look },
   )
-  for (const { other, distance } of alike)
-    index.run('INSERT INTO near VALUES ($file, $other, $distance), ($other, $file, $distance)', { file, other, distance })
+  // It joins the list of each of them that has room, or one farther away, which then leaves.
+  index.run(
+    `INSERT INTO near SELECT other, distance, file FROM near AS found WHERE file = ? AND (
+      SELECT count(*) FROM near WHERE file = found.other AND distance <= found.distance
+    ) < ${MOST_SIMILAR}`,
+    file,
+  )
+  for (const joined of index.all<{ file: number }>('SELECT file FROM near WHERE other = ?', file))
+    index.run(
+      `DELETE FROM near WHERE file = $file AND (distance, other) = (
+        SELECT distance, other FROM near WHERE file = $file ORDER BY distance, other LIMIT 1 OFFSET ${MOST_SIMILAR}
+      )`,
+      joined,
+    )
 }
 
 /** Has searches find the materials `items`, by key, by what is said of them now. */

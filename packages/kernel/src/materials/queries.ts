@@ -72,6 +72,12 @@ const FACETS: Record<Exclude<MaterialFacet, 'liked'>, string> = {
 /** Text as searches compare it: full-width letters as the plain ones, and all in lower case. */
 export const folded = (text: string): string => text.normalize('NFKC').toLowerCase()
 
+/**
+ * What the index keeps of the prompt a file names, and what a search looks in of any: nobody writes a longer one, but a
+ * file may hold one of many megabytes, which takes seconds to enter.
+ */
+export const keptOf = (prompt: string): string => prompt.slice(0, 20_000).replace(/[\uD800-\uDBFF]$/, '')
+
 /** What a search asks but for its facets: the tables and conditions, their parameters, and how close a match is. */
 interface Asked {
   from: string
@@ -442,6 +448,7 @@ export function textOf(index: MaterialsIndex, key: number): string {
     key,
   )
   if (!item) return ''
+  const made = madeOf(item.recipe, item.embedded)
   const sources = index.all<Record<'name' | 'page' | 'title' | 'author' | 'project_name', string | null>>(
     'SELECT DISTINCT name, page, title, author, project_name FROM source WHERE item = ?',
     key,
@@ -453,7 +460,7 @@ export function textOf(index: MaterialsIndex, key: number): string {
       item.note,
       ...(JSON.parse(item.aspects) as Aspect[]).map((aspect) => ASPECTS[aspect]),
       item.author ?? item.said,
-      madeOf(item.recipe, item.embedded)?.prompt,
+      made && keptOf(made.prompt),
       ...sources.flatMap((source) => [source.name, source.page, source.title, source.author, source.project_name]),
       ...places.map((place) => place.path),
     ]

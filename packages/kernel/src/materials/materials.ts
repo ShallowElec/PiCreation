@@ -5,7 +5,7 @@
  * at it.
  */
 import { randomUUID } from 'node:crypto'
-import { constants, copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
+import { constants, copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
 import type { MediaKind } from '@picreation/plugin-api'
@@ -34,7 +34,7 @@ import type { Oklab } from './colour'
 import { describe, dropUnused, enterFile, nameAfter, relate, type FileBytes } from './entries'
 import { LinkedFolders } from './folders'
 import { halvesOf, MaterialsIndex, type Opened } from './indexFile'
-import { details, problems, READABLE, search, stateOf } from './queries'
+import { details, keptOf, problems, READABLE, search, stateOf } from './queries'
 import { ProjectResults, type ListedProject } from './results'
 import { formatAt } from './sniff'
 
@@ -44,7 +44,7 @@ const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000
 const DELETED_AT_ONCE = 500
 /** How long after the last copy of the index was tried the next is, when something was done by hand since. */
 const COPY_EVERY_MS = 60 * 60 * 1000
-/** How long one who asks to see a file that is not read yet waits for it. */
+/** How long one who asks to see a file waits for it to be read, or for a wider picture of it than was made then. */
 const SEEN_WITHIN_MS = 10_000
 /** How many wait at once: a browser opens six connections to a kernel, and its calls and events need some of them. */
 const ASKING = 3
@@ -77,13 +77,14 @@ export interface MaterialsIndexer {
   formats: readonly string[]
   /** How many files it is given at a time. */
   atOnce: number
-  /** How wide the small picture it makes of a file is at most. Wider ones are made from the file itself. */
+  /** How wide the small picture is at most that it makes of a file when nobody says how wide. */
   width: ThumbWidth
   /**
-   * What the file at `path` says, a small WebP of what can be seen of it written to `small`, if that is named. Rejects as
-   * `unavailable` with why none of its files can be read now, else with why this one cannot be, in words for the person.
+   * What the file at `path` says, a small WebP of what can be seen of it, `width` wide at most, written to `small`, if that
+   * is named. Rejects as `unavailable` with why none of its files can be read now, else with why this one cannot be, in
+   * words for the person.
    */
-  read(path: string, small?: string): Promise<FileFacts>
+  read(path: string, small?: string, width?: ThumbWidth): Promise<FileFacts>
 }
 
 interface MaterialsOptions {
@@ -142,6 +143,8 @@ export class Materials {
   readonly #queues: Queue[]
   /** What answers each who waits to see a file, with its hash, the longest waiting first. */
   readonly #asking = new Map<() => void, string>()
+  /** The wider pictures that are being made, and those that cannot be, by where they go. */
+  readonly #widened = new Map<string, Promise<Uint8Array | null>>()
   /** What was in the index when is in its copy, when the next may be made, the wait for that, and the one being made. */
   #copied = 0
   #copyAfter = 0
@@ -301,7 +304,10 @@ export class Materials {
   #planCopy(): void {
     // One that may be damaged is copied once it is known to be whole.
     if (this.#copyTimer || this.#index.isDoubted || (this.#index.meta('touched') ?? 0) <= this.#copied) return
-    this.#copyTimer = setTimeout(() => (this.#copying = this.#copy()), Math.max(0, this.#copyAfter - Date.now())).unref()
+    const copy = () => {
+      this.#copying = this.#copy()
+    }
+    this.#copyTimer = setTimeout(copy, Math.max(0, this.#copyAfter - Date.now())).unref()
   }
 
   async #copy(): Promise<void> {
@@ -369,7 +375,7 @@ export class Materials {
   /**
    * A WebP of what can be seen of the file `hash`, `width` pixels wide at most. One that is not read yet is read next, and
    * waited for a while; null when that was not enough, for a sound, and for a file that cannot be read. `lasting` is false
-   * for one smaller than it could be, which has to do while the folder of its file is away.
+   * for one smaller than it could be, which has to do while the folder of its file is away or a wider one is being made.
    */
   async thumbnail(hash: string, width: ThumbWidth): Promise<{ bytes: Uint8Array; lasting: boolean } | null> {
     const file = this.#index.get<{ kind: MediaKind; format: string; state: FileState }>(
@@ -381,8 +387,9 @@ export class Materials {
     const small = this.#small(hash, queue.indexer.width)
     const shown = async () => {
       if (width > queue.indexer.width) {
-        // One made before is there even when the file is not.
-        const wide = await this.#thumbnail(hash, (await this.#where(hash, file.format)) ?? this.#blob(hash, file.format), width)
+        const { promise: late, resolve } = Promise.withResolvers<null>()
+        const timer = setTimeout(resolve, SEEN_WITHIN_MS, null)
+        const wide = await Promise.race([this.#widerOf(hash, file.format, width), late]).finally(() => clearTimeout(timer))
         if (wide) return { bytes: wide, lasting: true }
       }
       const bytes = await this.#thumbnail(hash, small, Math.min(width, queue.indexer.width) as ThumbWidth)
@@ -397,6 +404,51 @@ export class Materials {
     if ((await this.#where(hash, file.format)) === null) return null
     await this.#readNext(queue, hash)
     return this.#opened?.get("SELECT 1 FROM file WHERE hash = ? AND state = 'ready'", hash) ? shown() : null
+  }
+
+  /**
+   * A picture of the file `hash` that is wider than the one made when it was read: made from the file by its reader the
+   * first time, once for all who ask meanwhile; null when there is none now. Of a file that it cannot be made from, it is
+   * not tried again until the library is next opened.
+   */
+  #widerOf(hash: string, format: string, width: ThumbWidth): Promise<Uint8Array | null> {
+    const place = this.#small(hash, width)
+    const making = this.#widened.get(place) ?? this.#widen(place, hash, format, width)
+    this.#widened.set(place, making)
+    return making
+  }
+
+  async #widen(place: string, hash: string, format: string, width: ThumbWidth): Promise<Uint8Array | null> {
+    const wide = join(this.#incoming, `${randomUUID()}.webp`)
+    let path: string | null = null
+    let isHopeless = false
+    try {
+      // One made before is there even when the file is not.
+      const kept = await readFile(place).catch(() => null)
+      path = kept ? null : await this.#where(hash, format)
+      if (path === null) return kept
+      await this.#queueOf(format).indexer.read(path, wide, width)
+      return await this.#serially(async () => {
+        // Closed or deleted for good meanwhile.
+        if (!this.#opened?.get('SELECT 1 FROM file WHERE hash = ?', hash)) return null
+        await this.#moveTo(place, wide)
+        return readFile(place)
+      })
+    } catch (error) {
+      if (error instanceof KernelError && error.code === 'unavailable') return null
+      this.#o.warn(`could not make a picture ${width} wide of ${path} for the library: ${messageOf(error)}`)
+      isHopeless = (await this.#where(hash, format)) === path
+      return null
+    } finally {
+      await rm(wide, { force: true })
+      if (!isHopeless) this.#widened.delete(place)
+    }
+  }
+
+  /** Moves a small picture that is whole now to its place in `derived/`. */
+  async #moveTo(place: string, small: string): Promise<void> {
+    await mkdir(dirname(place), { recursive: true })
+    await rename(small, place)
   }
 
   /** Has `hash` read before all others of its queue, and waits until it was: not for long, nor when others came after it. */
@@ -909,11 +961,7 @@ export class Materials {
       await this.#serially(async () => {
         // Closed or deleted for good meanwhile; a library that was closed has the file read again.
         if (!this.#opened?.get('SELECT 1 FROM file WHERE hash = ?', hash)) return
-        if (facts.width !== undefined) {
-          const place = this.#small(hash, indexer.width)
-          await mkdir(dirname(place), { recursive: true })
-          await rename(small, place)
-        }
+        if (facts.width !== undefined) await this.#moveTo(this.#small(hash, indexer.width), small)
         this.#learn(hash, facts, made)
       })
     } catch (error) {
@@ -953,7 +1001,7 @@ export class Materials {
           author: author ?? null,
           licence: licence ?? null,
           rights: rights ? JSON.stringify(rights) : null,
-          recipe: made ? JSON.stringify(made) : null,
+          recipe: made ? JSON.stringify({ ...made, prompt: keptOf(made.prompt) }) : null,
         },
       )!
       index.run('DELETE FROM colour WHERE file = ?', file.key)

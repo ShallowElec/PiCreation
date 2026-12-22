@@ -63,12 +63,12 @@ export const VERSIONS: readonly string[] = [
     PRIMARY KEY (file, rank)
   ) STRICT, WITHOUT ROWID;
 
-  -- Files of materials that look alike, each pair both ways round.
+  -- The files of materials that look most like each.
   CREATE TABLE near (
     file INTEGER NOT NULL REFERENCES file (key) ON DELETE CASCADE,
-    other INTEGER NOT NULL REFERENCES file (key) ON DELETE CASCADE,
     distance INTEGER NOT NULL,
-    PRIMARY KEY (file, other)
+    other INTEGER NOT NULL REFERENCES file (key) ON DELETE CASCADE,
+    PRIMARY KEY (file, distance, other)
   ) STRICT, WITHOUT ROWID;
   CREATE INDEX near_other ON near (other);
 

@@ -38,12 +38,12 @@ const reader = (atOnce: number, ...kinds: string[]): MaterialsIndexer => ({
   formats: Object.keys(MATERIAL_FORMATS).filter((format) => kinds.includes(MATERIAL_FORMATS[format]!.kind)),
   atOnce,
   width: 512,
-  async read(path, small) {
+  async read(path, small, width = 512) {
     const name = nameOf(path)
     reads.push(name)
     const found = (await facts.get(name)) ?? {}
     if (found instanceof Error) throw found
-    if (small) await writeFile(small, `small ${name}`)
+    if (small) await writeFile(small, `${width === 512 ? 'small' : 'wide'} ${name}`)
     return found
   },
 })

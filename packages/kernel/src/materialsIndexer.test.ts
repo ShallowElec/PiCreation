@@ -97,9 +97,18 @@ describe('reading a picture', { timeout: 20_000 }, () => {
     await expect(indexer.ask({ path: squashed, width: 1024, of: other, squashed: true })).rejects.toMatchObject({ code: 'refused' })
   })
 
-  it('reads what there is of one that was cut off on its way', async () => {
-    const whole = await evening().jpeg().toBuffer()
-    expect(await indexer.read(await file('半张.jpg', whole.subarray(0, whole.length / 2)))).toMatchObject({ width: 640, height: 400 })
+  it('shows what there is of one that was cut off on its way, however wide', async () => {
+    const materials = await library(indexer)
+    const whole = await evening(1600).jpeg().toBuffer()
+    await keep(materials, await file('半张.jpg', whole.subarray(0, whole.length * 0.6)))
+    await allRead(materials)
+    const [tile] = materials.search(materialQuerySchema.parse({})).tiles
+    expect(tile).toMatchObject({ state: 'ready', width: 1600, height: 1000 })
+    for (const width of [512, 1024] as const) {
+      const shown = await materials.thumbnail(tile!.hash, width)
+      expect([(await sharp(shown?.bytes).metadata()).width, shown?.lasting]).toEqual([width, true])
+    }
+    await materials.close()
   })
 
   it.each([

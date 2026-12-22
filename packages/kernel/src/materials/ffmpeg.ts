@@ -22,8 +22,9 @@ const HDR = ['smpte2084', 'arib-std-b67']
 
 /** The small picture is all there is to show of these files, so it is as wide as any that is asked for. */
 const WIDTH = 1024
-/** As many pixels as sharp takes. */
-const MAX_PIXELS = 0x3fff ** 2
+/** How wide a frame is made at most, and as many pixels as sharp takes, to which FFmpeg holds only what it decodes. */
+const MAX_WIDTH = 0x3fff
+const MAX_PIXELS = MAX_WIDTH ** 2
 /** How long FFmpeg may take at one file: the wave of a sound of hours is worked out from all of it. */
 const LIMIT_MINUTES = 10
 /** How far in the frame is that shows a video, as many begin black. */
@@ -70,7 +71,8 @@ const BROKEN = '文件已损坏，无法读取'
 /** What FFmpeg says when a file cannot be read for another reason than damage, and what that is to the person. */
 const CAUSES: [says: RegExp, reason: string][] = [
   [/no space left/i, '磁盘空间不足，腾出空间后重试'],
-  [/max pixel count/i, '图片过大，最多支持 2.6 亿像素'],
+  // A little over as many as it takes itself, it calls the size invalid.
+  [/max pixel count|picture size \d{3,}x\d{3,} is invalid/i, '图片过大，最多支持 2.6 亿像素'],
   [/no decoder|not (yet )?(implemented|supported)|unsupported/i, '不支持这种编码'],
 ]
 
@@ -146,8 +148,10 @@ interface Probed {
 
 /** How long a sound is, and its wave: the loudest moment of each of up to 200 parts of it, as a share of the loudest of all. */
 async function soundOf(tool: Tool, { sample_rate: rate }: Stream, said: number): Promise<FileFacts> {
-  // Samples a piece: more pieces than are kept where the file is wrong about its length, or does not say.
-  const piece = Math.min(2 ** 20, Math.max(1, Math.round((Number(rate ?? 48_000) * (said || UNKNOWN_SECONDS)) / PEAKS)))
+  const perSecond = Number(rate) || 48_000
+  // Samples a piece: more pieces than are kept where the file is wrong about its length, or does not say. Each is a line
+  // for the kernel to hear, so there are never more than a hundred a second.
+  const piece = Math.min(2 ** 20, Math.ceil(Math.max(perSecond / 100, (perSecond * (said || UNKNOWN_SECONDS)) / PEAKS)))
   const level = 'lavfi.astats.Overall.Peak_level'
   const measured = [
     `asetnsamples=n=${piece}:p=0`,
@@ -174,8 +178,9 @@ async function videoOf(tool: Tool, { color_transfer: light = '' }: Stream, said:
   // A recording that was never closed, as browsers make them, does not say how long it is.
   const duration = said || (await tool.lengthOf(['-i', tool.path, '-map', '0:V:0', '-c', 'copy']))
   const mapped = HDR.includes(light) && mapsHdr(tool.found) ? ':out_primaries=bt709:out_transfer=iec61966-2-1:intent=perceptual' : ''
-  // As it shows, where its pixels are not square.
-  const shown = `scale=w=trunc(iw*sar):h=ih${mapped},setsar=1`
+  // As it shows, where its pixels are not square; no wider than can be held, whatever it says of their shape.
+  const width = `min(trunc(iw*sar),min(${MAX_WIDTH},${MAX_PIXELS}/ih))`
+  const shown = `scale=w='${width}':h=ih${mapped},setsar=1`
   const frameAt = (seconds: number) => tool.picture(['-ss', String(seconds), '-i', tool.path, '-map', '0:V:0', '-vf', shown], TIFF)
   // One cut off in transfer may have nothing left so far in, or nothing that can be read.
   const seen = (await frameAt(duration * INTO).catch(() => null)) ?? (await frameAt(0))
