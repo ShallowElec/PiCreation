@@ -433,7 +433,22 @@
   gap: 8px;
 }
 
+/* What is wrong may be a system's own long words: they go on in the next line, not past the card. */
+.home-card-row.notes > .ui-status {
+  flex: initial;
+  align-items: flex-start;
+  border-radius: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.home-card-row.notes > .ui-status > .ui-dot {
+  margin-top: 5px;
+}
+
+/* Positioned, so it cuts the hidden words of its tip as it does the name: at the end of a long one they widen the page. */
 .home-card-name {
+  position: relative;
   flex: 1;
   min-width: 0;
   margin: 0;

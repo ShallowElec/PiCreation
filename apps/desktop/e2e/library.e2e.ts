@@ -60,6 +60,25 @@ test('deleting a project by the keyboard moves the focus to the project beside i
   }
 })
 
+test('a long project name is cut short on its card and does not widen the project page', async () => {
+  const app = await launch()
+  try {
+    const page = await app.firstWindow()
+    const home = page.getByRole('main', { name: '项目', exact: true })
+    await makePicture(page, [0.4, 0.3], '雾中灯塔')
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await home.getByRole('button', { name: '更多操作：未命名项目', exact: true }).click()
+    await page.getByRole('button', { name: '重命名', exact: true }).click()
+    const long = '海边灯塔的一天'.repeat(18)
+    await home.getByRole('textbox', { name: '项目名称', exact: true }).fill(long)
+    await page.keyboard.press('Enter')
+    await expect(home.getByRole('heading', { name: long })).toBeVisible()
+    expect(await home.locator('.home-scroll').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0)
+  } finally {
+    await app.close()
+  }
+})
+
 /** The island of the project named `name`, exactly. */
 const island = (window: Page, name: string) =>
   window.locator('.island', { has: window.locator('.island-name').getByText(name, { exact: true }) })
