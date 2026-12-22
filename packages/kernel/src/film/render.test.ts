@@ -216,6 +216,18 @@ describe('film render', () => {
     expect(mix).toMatch(/amix=.*,asetpts=N\/SR\/TB\[mix\]$/)
   })
 
+  it('makes the film stereo whatever starts it, and plays a sound of one channel in both as loud as it is', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    value.sounds[0]!.start = 0
+    const { runtime, runs } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [media('wav', 'd')]: 'in mono' })
+    const dir = join(folder, 'stereo')
+    await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions: 'none' })
+    const film = runs.find((args) => args.at(-1) === 'film.mp4')!
+    const [clip, voice] = film[film.indexOf('-filter_complex') + 1]!.split(';')
+    expect(clip).toContain('aformat=channel_layouts=stereo')
+    expect(voice).toContain('pan=stereo|c0=c0|c1=c0')
+  })
+
   const damaged = (state: NonNullable<Parameters<typeof fakeFfmpeg>[3]>[string]) => {
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
     const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [media('mp4', 'd')]: state })

@@ -21,7 +21,7 @@ export function fakeFfmpeg(
   film: Cut,
   encoders: string[],
   refuses: (encoder: string, width: number) => boolean = () => false,
-  state: Record<string, 'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off' | 'tagged'> = {},
+  state: Record<string, 'warned about' | 'of no known kind' | 'without a picture that decodes' | 'cut off' | 'tagged' | 'in mono'> = {},
 ) {
   const runs: string[][] = []
   const value = (args: string[], option: string) => args[args.indexOf(option) + 1]!
@@ -40,7 +40,10 @@ export function fakeFfmpeg(
         if (states.includes('of no known kind')) return { code: 1, tail: ['Invalid data found when processing input'] }
         if (states.includes('warned about')) onLine?.('stderr', '[h264] co located POCs unavailable')
         const duration = basename(args.at(-1)!).startsWith('film.') ? pictureLength(film) / film.fps : 10
-        const streams = [{ ...picture, ...(states.includes('tagged') ? { color_space: 'smpte170m' } : {}) }, { codec_type: 'audio' }]
+        const streams = [
+          { ...picture, ...(states.includes('tagged') ? { color_space: 'smpte170m' } : {}) },
+          { codec_type: 'audio', channels: states.includes('in mono') ? 1 : 6 },
+        ]
         onLine?.('stdout', JSON.stringify({ format: { duration: `${duration}` }, streams }))
         return { code: 0, tail: [] }
       }

@@ -67,6 +67,8 @@ interface Probe {
   frames: number
   fps: number
   audio: boolean
+  /** Whether its sound has one channel. */
+  mono: boolean
   /** Whether it says by which matrix its colours are coded. */
   tagged: boolean
 }
@@ -74,8 +76,9 @@ interface Probe {
 interface ClipInput {
   clip: FilmClip
   path: string
-  /** Whether the file has a sound. */
+  /** Whether the file has a sound, and whether that has one channel. */
   audio: boolean
+  mono: boolean
   /** For how many frames the film may show the file's last picture. */
   hold: number
   /** A video without a tag that a player takes for BT.709 by its height; FFmpeg takes all of them for BT.601. */
@@ -84,6 +87,7 @@ interface ClipInput {
 interface SoundInput {
   sound: SoundClip
   path: string
+  mono: boolean
 }
 
 const number = (value: number): string => {
@@ -335,11 +339,13 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
       nb_read_frames?: string
       duration?: string
       avg_frame_rate?: string
+      channels?: number
       color_space?: string
       tags?: { DURATION?: string }
     }[]
   }
   const video = value.streams?.find((stream) => stream.codec_type === 'video')
+  const audio = value.streams?.find((stream) => stream.codec_type === 'audio')
   const length = video?.duration ?? video?.tags?.DURATION
   const duration = Number(value.format?.duration ?? video?.duration)
   if (!(duration > 0)) return
@@ -352,7 +358,8 @@ export async function probe(runtime: FilmRuntime, path: string, signal?: CancelS
     height: video?.height ?? 0,
     frames: Number.isFinite(frames) ? frames : 0,
     fps: rateNumerator && rateDenominator ? rateNumerator / rateDenominator : 0,
-    audio: value.streams?.some((stream) => stream.codec_type === 'audio') ?? false,
+    audio: audio !== undefined,
+    mono: audio?.channels === 1,
     tagged: (video?.color_space ?? 'unknown') !== 'unknown',
   }
 }
@@ -534,12 +541,17 @@ interface Layer {
 /** All the film sounds of, in the order it starts. */
 function layersOf(clips: ClipInput[], sounds: SoundInput[], cut: Cut): Layer[] {
   const layers: Layer[] = []
+  const add = (what: string, path: string, mono: boolean, start: number, filters: string[]) => {
+    // A film is in stereo, whichever sound starts it. FFmpeg would share one channel out between two, a player plays it in both.
+    const stereo = mono ? 'pan=stereo|c0=c0|c1=c0' : 'aformat=channel_layouts=stereo'
+    layers.push({ what, path, filters: [...filters, stereo], start })
+  }
   let start = 0
-  for (const { clip, path, audio } of clips) {
-    if (audio && audible(cut, 'dialogue')) layers.push({ what: clipNamed(clip), path, filters: clipSound(clip, cut), start })
+  for (const { clip, path, audio, mono } of clips) {
+    if (audio && audible(cut, 'dialogue')) add(clipNamed(clip), path, mono, start, clipSound(clip, cut))
     start += clip.frames
   }
-  for (const { sound, path } of sounds) layers.push({ what: soundNamed(sound), path, filters: trackSound(sound, cut), start: sound.start })
+  for (const { sound, path, mono } of sounds) add(soundNamed(sound), path, mono, sound.start, trackSound(sound, cut))
   return layers.sort((a, b) => a.start - b.start)
 }
 
@@ -648,7 +660,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const path = await options.resolve(clip.source.asset)
     if (!path) throw new KernelError('not-found', `${clipNamed(clip)}找不到媒体`)
     if (clip.source.kind === 'image') {
-      clips.push({ clip, path, audio: false, hold: clip.frames, hd: false })
+      clips.push({ clip, path, audio: false, mono: false, hold: clip.frames, hd: false })
       continue
     }
     const source = await probe(options.runtime, path, options.signal)
@@ -659,7 +671,8 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const own = Math.floor(((source.pictureEnd - seconds(clip.inFrame, cut.fps)) / clip.speed) * cut.fps)
     // One more, for a rounding. A file that gives less than it says it holds is damaged.
     const hold = Math.max(0, clip.frames - own) + 1
-    clips.push({ clip, path, audio: source.audio, hold, hd: !source.tagged && source.height >= 720 })
+    const { audio, mono } = source
+    clips.push({ clip, path, audio, mono, hold, hd: !source.tagged && source.height >= 720 })
   }
   const sounds: SoundInput[] = []
   for (const sound of cut.sounds.filter((sound) => audible(cut, sound.track))) {
@@ -670,7 +683,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     if (!source.audio) throw new KernelError('invalid', `${soundNamed(sound)}没有音频`)
     if (seconds(sound.inFrame + sound.frames, cut.fps) > source.duration + 1 / cut.fps)
       throw new KernelError('invalid', `${soundNamed(sound)}超过源媒体时长`)
-    sounds.push({ sound, path })
+    sounds.push({ sound, path, mono: source.mono })
   }
   const duration = seconds(check.durationFrames, cut.fps)
   const srt = srtOf(cut)
