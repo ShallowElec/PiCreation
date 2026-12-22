@@ -150,11 +150,12 @@ const reason = (error: unknown) => (error instanceof Error ? error.message : Str
 export async function mayQuit(d: QuitDeps): Promise<boolean> {
   const cut = await d.exporting().catch(cannotSay<string | null>(d, 'the export', null))
   if (cut !== null && !(await d.confirm(exportDialog(cut)))) return false
-  const [billed, left] = await Promise.all([d.machines().catch(cannotSay<MachineInfo[]>(d, 'the machines', [])), colabLeft(d)])
-  const staying = billed.filter(staysBilling)
+  const staying = (await d.machines().catch(cannotSay<MachineInfo[]>(d, 'the machines', []))).filter(staysBilling)
   // Nothing is done before both are answered, as 取消 to the second is to leave everything as it was.
   const machines = staying.length ? await askMachines(d, staying) : 'quit'
   if (machines === 'cancel') return false
+  // Read only now, as a task can begin while the person is asked about the machines.
+  const left = await colabLeft(d)
   const colab = await askColab(d, left, '退出')
   if (colab === 'cancel') return false
   const [off, goes] = await Promise.all([

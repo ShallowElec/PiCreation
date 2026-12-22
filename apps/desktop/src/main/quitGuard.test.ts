@@ -36,9 +36,9 @@ const SERVER: MachineInfo = {
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
  * (`load`), or first about the cut `exporting`; what was asked, shut down and said. With `gpu`, the answer about them, one
- * task of Google Colab holds a GPU and another left one held; `release` gives one back, which the person waits for unless
- * `confirmed` is given, and `unread` is why none can be told of. `may` asks: `mayMove` before the window goes to a server
- * instead.
+ * task of Google Colab holds a GPU and another left one held, `late` only once the person was asked something; `release`
+ * gives one back, which the person waits for unless `confirmed` is given, and `unread` is why none can be told of. `may`
+ * asks: `mayMove` before the window goes to a server instead.
  */
 async function quit(
   machines: MachineInfo[] | Error,
@@ -49,6 +49,7 @@ async function quit(
     confirmed,
     exporting = null,
     gpu,
+    late = false,
     release = async () => {},
     unread,
     may = mayQuit,
@@ -57,6 +58,7 @@ async function quit(
     confirmed?: boolean
     exporting?: string | null | Error
     gpu?: QuitAnswer
+    late?: boolean
     release?: () => Promise<void>
     unread?: string
     may?: typeof mayQuit
@@ -78,7 +80,8 @@ async function quit(
     },
     colab: async () => {
       if (machines instanceof Error) throw machines
-      return gpu ? { held: [{ id: 'job-1' }], pending: [{ id: 'job-2' }] } : { held: [], pending: [], unread }
+      const there = gpu && (!late || asked.length > 0)
+      return there ? { held: [{ id: 'job-1' }], pending: [{ id: 'job-2' }] } : { held: [], pending: [], unread }
     },
     ask: async ({ message, detail = message }) => {
       asked.push(detail)
@@ -158,6 +161,11 @@ it.each<[QuitAnswer, boolean, string[]]>([
 it('shuts no machine down when the person stays at the question about Google Colab after it', async () => {
   const { quits, asked, shut } = await quit([BILLING], 'shutdown', undefined, { gpu: 'cancel' })
   expect({ quits, asked: asked.length, shut }).toEqual({ quits: false, asked: 2, shut: [] })
+})
+
+it('asks about a GPU a task took while the person was asked about the machines', async () => {
+  const { quits, asked } = await quit([BILLING], 'quit', undefined, { gpu: 'cancel', late: true })
+  expect({ quits, asked: asked.length }).toEqual({ quits: false, asked: 2 })
 })
 
 it('stays open, saying why, when a GPU could not be given back, with the machines shut down as asked', async () => {
