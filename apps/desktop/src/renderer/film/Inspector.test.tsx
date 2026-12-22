@@ -75,7 +75,13 @@ const render = (over: Partial<ComponentProps<typeof Inspector>> = {}) => {
     ],
     ...over,
   }
-  return { props, page: mount(<Inspector {...props} />) }
+  const page = mount(<Inspector {...props} />)
+  /** Types into a number's field and leaves it. */
+  const set = async (label: string, value: string) => {
+    await page.type(label, value)
+    await page.fire('change', label)
+  }
+  return { props, page, set }
 }
 
 it('shows only picture controls for a selected clip and links back to its storyboard shot', async () => {
@@ -88,9 +94,34 @@ it('shows only picture controls for a selected clip and links back to its storyb
 })
 
 it('uses a frame-accurate edit action for a clip trim', async () => {
-  const { props, page } = render()
-  await page.type('时长', '24')
+  const { props, set } = render()
+  await set('时长', '24')
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'rippleTrim', clip: 'picture', frames: 24 })
+})
+
+it('counts a typed number once it is entered, not digit by digit', async () => {
+  const { props, page, set } = render()
+  await page.type('时长', '9')
+  expect(page.valueOf('时长')).toBe('9')
+  await set('时长', '96')
+  expect(props.onEdit).toHaveBeenCalledExactlyOnceWith({ type: 'rippleTrim', clip: 'picture', frames: 96 })
+})
+
+it('puts the number back on Escape and for an empty field', async () => {
+  const { props, page, set } = render()
+  await page.type('时长', '9')
+  await page.press('时长', 'Escape')
+  expect(page.valueOf('时长')).toBe('48')
+  await set('时长', '')
+  expect(props.onEdit).not.toHaveBeenCalled()
+})
+
+it('counts what is typed for the clip it was typed for when another item is selected', async () => {
+  const { props, page } = render()
+  await page.type('时长', '96')
+  page.show(<Inspector {...props} selected="voice" />)
+  expect(props.onEdit).toHaveBeenCalledExactlyOnceWith({ type: 'rippleTrim', clip: 'picture', frames: 96 })
+  expect(page.valueOf('时长')).toBe('36')
 })
 
 it('trims a video and changes its speed by the edits that take along what is linked to it, one arrow at a time at any speed', async () => {
@@ -98,14 +129,14 @@ it('trims a video and changes its speed by the edits that take along what is lin
   const at = (speed: number) => render({ cut: { ...cut, clips: [{ ...cut.clips[0]!, source, inFrame: 24, speed }] } })
   const fast = at(3)
   expect(fast.page.valueOf('源出')).toBe('168')
-  await fast.page.type('源出', '169')
+  await fast.set('源出', '169')
   expect(fast.props.onEdit).toHaveBeenLastCalledWith({ type: 'rippleTrim', clip: 'picture', frames: 49 })
-  await fast.page.type('源入', '23')
+  await fast.set('源入', '23')
   expect(fast.props.onEdit).toHaveBeenLastCalledWith({ type: 'trimStart', clip: 'picture', frames: 49 })
-  await fast.page.type('速度', '2')
+  await fast.set('速度', '2')
   expect(fast.props.onEdit).toHaveBeenLastCalledWith({ type: 'setSpeed', clip: 'picture', speed: 2 })
   const slow = at(0.5)
-  await slow.page.type('源入', '30')
+  await slow.set('源入', '30')
   expect(slow.props.onEdit).toHaveBeenLastCalledWith({ type: 'trimStart', clip: 'picture', frames: 36 })
 })
 
@@ -289,13 +320,13 @@ it('requires confirmation before replacing a voice with a project audio source',
 
 it('shows the video a detached sound plays as its source, and where in it the sound ends at its speed', async () => {
   const source = { asset: `${'c'.repeat(64)}.mp4`, kind: 'video' as const, duration: 5, name: '渡轮' }
-  const { props, page } = render({
+  const { props, page, set } = render({
     cut: { ...cut, sounds: [{ ...cut.sounds[0]!, source, inFrame: 24, speed: 1.5 }] },
     selected: 'voice',
   })
   expect(page.tagged('option').map((option) => option.value)).toContain(source.asset)
   expect(page.valueOf('源出')).toBe('78')
-  await page.type('源出', '51')
+  await set('源出', '51')
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'trimSound', sound: 'voice', frames: 18 })
 })
 

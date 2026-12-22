@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { nextTimelineId, type EditAction } from '@picreation/kernel/shared/editCut'
 import type { Take } from '@picreation/kernel/shared/film'
 import {
@@ -58,6 +58,10 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   )
 }
 
+/**
+ * A number. What is typed counts on Enter or on leaving the field, so that 96 over 120 is one edit and not also one to 9;
+ * a step of the arrows counts at once. Escape puts the value back.
+ */
 function NumberField({
   label,
   value,
@@ -77,17 +81,42 @@ function NumberField({
   unit?: string
   onValue(value: number): void
 }) {
+  const [typed, setTyped] = useState<string>()
+  const input = useRef<HTMLInputElement>(null)
+  const latest = useRef<(text: string) => void>(undefined)
+  latest.current = (text) => {
+    setTyped(undefined)
+    if (text.trim() && Number(text) !== value) onValue(Number(text))
+  }
+  // The browser's own `change` comes at just those times; React's `onChange` is its `input`, which comes with every digit.
+  // A field that goes away, as when another clip is selected, is left as well: that is told here before it is taken from the
+  // page, where Chromium would send a `change` too.
+  useLayoutEffect(() => {
+    const field = input.current!
+    const send = () => latest.current?.(field.value)
+    field.addEventListener('change', send)
+    return () => {
+      field.removeEventListener('change', send)
+      send()
+    }
+  }, [])
   return (
     <Field label={label} hint={unit}>
       <input
+        ref={input}
         type="number"
         aria-label={label}
-        value={value}
+        value={typed ?? value}
         min={min}
         max={max}
         step={step}
         disabled={disabled}
-        onChange={(event) => onValue(Number(event.currentTarget.value))}
+        onChange={(event) => setTyped(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || typed === undefined) return
+          event.stopPropagation()
+          setTyped(undefined)
+        }}
       />
     </Field>
   )
@@ -886,7 +915,7 @@ export function Inspector({
           ×
         </button>
       </header>
-      <div className="film-inspector-body">
+      <div className="film-inspector-body" key={selected}>
         {selectedItem?.kind === 'clip' && renderClip(selectedItem.item)}
         {selectedItem?.kind === 'sound' && renderSound(selectedItem.item)}
         {selectedItem?.kind === 'caption' && renderCaption(selectedItem.item)}
