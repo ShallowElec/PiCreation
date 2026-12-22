@@ -13,11 +13,11 @@ export const COLAB_LANE: RunLane = { id: 'machine:colab', slots: 1 }
 /** Whether `run` is such a task. Making its picture again is no retry of it: that runs the recipe, maybe a paid one. */
 export const onColab = (run: { lane?: RunLane }): boolean => run.lane?.id === COLAB_LANE.id
 
-/** A GPU a task holds, whether or not it got as far as generating. */
+/** A GPU a task holds, from its start on, when it only means to ask for one. */
 export interface ColabHeld {
   /** The task, as `ColabStatus.pending` names it. */
   id: string
-  /** When the task asked for it, in epoch milliseconds; not told of one an earlier run of the app left held. */
+  /** When the task began, in epoch milliseconds; not told of one an earlier run of the app left held. */
   since?: number
   /** It is being given back. */
   releasing?: true

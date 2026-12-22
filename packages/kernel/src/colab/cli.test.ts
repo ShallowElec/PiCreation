@@ -294,6 +294,7 @@ it.each([
   await expect(colab.execute('node_33', png(), { prompt: '海', seed: 0 })).rejects.toThrow(message)
 
   expect(commands.actions).not.toContain('new')
+  expect(colab.held()).toEqual([])
   await expect(colab.pending()).resolves.toEqual([])
 })
 
@@ -476,13 +477,15 @@ it('gives the GPU back, and says so, when no file of the job can be changed or r
   expect(logged).toEqual([expect.stringContaining('EROFS')])
 })
 
-it('holds the GPU from before it asks for one until it is given back, and says so each time', async () => {
+it('holds the GPU from the start of its task until it is given back, and says so each time', async () => {
   const commands = new Commands()
   const told: unknown[] = []
   const colab = new ColabCli({ dataDir: dir, runner: commands, now: () => new Date(5000), changed: () => told.push(colab.held()) })
   const pending: Promise<string[]>[] = []
-  for (const action of ['version', 'new', 'upload', 'exec', 'download', 'stop'] as const)
+  const unheld: string[] = []
+  for (const action of ['version', 'whoami', 'new', 'upload', 'exec', 'download', 'stop'] as const)
     commands.on[action] = async (go) => {
+      if (!colab.held().length) unheld.push(action)
       const did = await go()
       pending.push(left(colab))
       return did
@@ -491,6 +494,7 @@ it('holds the GPU from before it asks for one until it is given back, and says s
   await run(colab, 'node_9')
 
   expect(told).toEqual([[{ id: 'node_9', since: 5000 }], [{ id: 'node_9', since: 5000, releasing: true }], []])
+  expect(unheld).toEqual([])
   // Never both held by its task and left by an earlier one.
   expect((await Promise.all(pending)).flat()).toEqual([])
 })
@@ -697,9 +701,12 @@ it.each(['the CLI is checked', 'its files are written'])('takes no GPU for a tas
       cancelled.abort()
       return go()
     }
-  // The task counts as holding a GPU from right before its record is written.
-  const changed = () => cancelled.abort()
-  const colab = new ColabCli({ dataDir: dir, runner: commands, changed })
+  // Its session is named right before its files are written.
+  const id = () => {
+    cancelled.abort()
+    return 'worker-21'
+  }
+  const colab = new ColabCli({ dataDir: dir, runner: commands, id })
 
   await run(colab, 'node_21', cancelled.signal)
 
