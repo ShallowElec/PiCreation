@@ -167,18 +167,24 @@ async function typing() {
     told.push('field left')
     Object.assign(document, { activeElement: document.body })
   }
-  Object.assign(field.current!, { blur })
-  Object.assign(field.current!.parentNode!, { contains: (node: unknown) => node === field.current, querySelectorAll: () => [] })
+  Object.assign(field.current!, { blur, matches: () => false })
+  Object.assign(field.current!.parentNode!, {
+    contains: (node: unknown) => node === field.current,
+    querySelectorAll: () => [field.current],
+  })
   Object.assign(document, { activeElement: field.current })
   await page.settle(() => onWindow.keydown?.forEach((listener) => listener({ key: 'a' })))
   return { page, told }
 }
 
-it('a press outside a menu has its field left first, which keeps what was typed, and leaves the focus to the page', async () => {
+it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, string[]]>([
+  ['a press outside, which leaves the focus to the page', (page) => page.tell('pointerdown', { target: document.body }), []],
+  ['Tab, which goes on from its button', (page) => page.fire('keydown', '名称', { key: 'Tab' }), ['button focused']],
+])('a menu closed by %s, has its field left first, which keeps what was typed', async (_, close, after) => {
   const { page, told } = await typing()
-  await page.tell('pointerdown', { target: document.body })
+  await close(page)
   page.show(null)
-  expect(told).toEqual(['field left', 'closed'])
+  expect(told).toEqual(['field left', 'closed', ...after])
 })
 
 it('a menu that closes as its field lets go of the focus on Enter gives that back to its button, which the key does not press', async () => {

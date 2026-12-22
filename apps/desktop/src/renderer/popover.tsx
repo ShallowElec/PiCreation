@@ -93,6 +93,16 @@ export function moveInMenu(menu: Element, key: string): boolean {
 }
 
 /**
+ * Closes `menu` for a press outside it or Tab past its end. A field in it is left first: it keeps what was typed as it
+ * is left, which it does not hear of when it goes with the menu.
+ */
+function leave(menu: HTMLElement | null, close: () => void): void {
+  const focused = document.activeElement as HTMLElement | null
+  if (focused && menu?.contains(focused)) focused.blur()
+  close()
+}
+
+/**
  * A menu opened from `anchor`, in the top layer at `where` the window has room for it. It follows its anchor as the
  * camera or a panel's scroll moves it, and as it grows. A press outside both, Escape, or Tab past its first or last
  * control calls `close`. While open it holds the keyboard, above what it opened in, so Escape closes only the menu and
@@ -134,10 +144,7 @@ export function Popover({
       byKey.current = false
       const target = e.target as Node
       if (anchor.current?.contains(target) || ref.current?.contains(target)) return
-      // A field keeps what was typed as it is left, which it does not hear of when it goes with the menu.
-      const focused = document.activeElement as HTMLElement | null
-      if (focused && ref.current?.contains(focused)) focused.blur()
-      latest.current.close()
+      leave(ref.current, latest.current.close)
     }
     const key = (e: KeyboardEvent) => {
       byKey.current = true
@@ -180,7 +187,7 @@ export function Popover({
     if (e.key === 'Enter' && document.activeElement !== e.target) e.preventDefault()
     if (e.key !== 'Tab') return
     const all = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)]
-    if (document.activeElement === (e.shiftKey ? all[0] : all.at(-1))) latest.current.close()
+    if (document.activeElement === (e.shiftKey ? all[0] : all.at(-1))) leave(ref.current, latest.current.close)
   }
   // Placed before it is first drawn, then again on each frame its anchor, its own size or the window has changed: the
   // canvas moves a card's chip by a transform, which no event reports.
