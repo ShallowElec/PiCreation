@@ -9,10 +9,12 @@ import {
   fadeFrames,
   fitsSource,
   pictureLength,
+  playedCut,
   sourceEnd,
   type Cut,
-  type FilmClip,
-  type SoundClip,
+  type PlayedClip,
+  type PlayedCut,
+  type PlayedSound,
 } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
@@ -89,7 +91,7 @@ interface Probe {
 }
 /** A clip of the film with its file. */
 interface ClipInput {
-  clip: FilmClip
+  clip: PlayedClip
   path: string
   /** Whether the file has a sound, and whether that has one channel. */
   audio: boolean
@@ -102,7 +104,7 @@ interface ClipInput {
   alpha: boolean
 }
 interface SoundInput {
-  sound: SoundClip
+  sound: PlayedSound
   path: string
   mono: boolean
 }
@@ -112,12 +114,12 @@ const number = (value: number): string => {
   return String(Math.round(value * 1_000_000) / 1_000_000)
 }
 const seconds = (frames: number, fps: number): number => frames / fps
-const clipNamed = (clip: FilmClip): string => `镜头「${clip.name}」`
-const soundNamed = (sound: SoundClip): string => `声音「${sound.source.name}」`
-const dissolveFrames = (clip: FilmClip): number => (clip.transition === 'dissolve' ? Math.min(clip.transitionFrames, clip.frames) : 0)
+const clipNamed = (clip: PlayedClip): string => `镜头「${clip.name}」`
+const soundNamed = (sound: PlayedSound): string => `声音「${sound.source.name}」`
+const dissolveFrames = (clip: PlayedClip): number => (clip.transition === 'dissolve' ? Math.min(clip.transitionFrames, clip.frames) : 0)
 
 /** The cut's picture timing is authoritative: effects never silently shorten a clip. */
-export function renderedFrames(cut: Cut): number {
+export function renderedFrames(cut: Pick<Cut, 'clips'>): number {
   return pictureLength(cut)
 }
 
@@ -174,7 +176,7 @@ const VIDEO_ENCODERS: Record<ExportFormat, VideoEncoder[]> = {
 const TRIAL_MS = 20_000
 
 /** Whether `encoder` works on this computer for a film like `cut`: that FFmpeg lists it says nothing of the card, its driver or its sizes. */
-async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, height, fps }: Cut): Promise<boolean> {
+async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, height, fps }: PlayedCut): Promise<boolean> {
   const picture = `color=s=${width}x${height}:r=${fps},${encoder.upload?.filter ?? 'format=yuv420p'}`
   const ended = await runtime.process.run({
     name: 'FFmpeg',
@@ -203,7 +205,12 @@ interface Choice {
 const choices = new WeakMap<readonly string[], Map<string, Choice>>()
 
 /** The encoder to use for a film like `cut`: the first of `format`'s that works here, after `failed` when that gave up on the film. */
-function videoEncoder(runtime: FilmRuntime, format: ExportFormat, cut: Cut, failed?: VideoEncoder): Promise<VideoEncoder | undefined> {
+function videoEncoder(
+  runtime: FilmRuntime,
+  format: ExportFormat,
+  cut: PlayedCut,
+  failed?: VideoEncoder,
+): Promise<VideoEncoder | undefined> {
   const known = choices.get(runtime.encoders) ?? new Map<string, Choice>()
   choices.set(runtime.encoders, known)
   const kind = [format, cut.width, cut.height, cut.fps].join(' ')
@@ -241,10 +248,10 @@ export async function preflightCut(
   resolve: ResolveFilmAsset,
   options?: { format?: ExportFormat; captions?: CaptionExport; runtime?: FilmRuntime },
 ): Promise<FilmPreflight> {
-  const cut = cutSchema.parse(cutInput)
+  const cut = playedCut(cutSchema.parse(cutInput))
   const errors: FilmIssue[] = []
   const warnings: FilmIssue[] = []
-  const clips = cut.clips.filter((clip) => !clip.excluded)
+  const { clips } = cut
   const sounds = cut.sounds.filter((sound) => audible(cut, sound.track))
   const durationFrames = renderedFrames(cut)
   if (!clips.length || !durationFrames) errors.push({ code: 'empty-picture', message: '没有可导出的画面' })
@@ -290,9 +297,6 @@ export async function preflightCut(
       continue
     }
     if (!(await resolve(sound.source.asset))) errors.push({ code: 'missing-media', message: '找不到声音媒体', item: sound.id })
-    if (!fitsSource(sound, cut.fps)) {
-      errors.push({ code: 'source-range', message: '声音超过源媒体时长', item: sound.id })
-    }
     if (sound.start + sound.frames > durationFrames) {
       errors.push({ code: 'audio-overflow', message: '声音超出画面', item: sound.id })
     }
@@ -304,7 +308,7 @@ export async function preflightCut(
 }
 
 /** Escapes SRT syntax by making each cue a single block; FFmpeg reads this sidecar, never caption text in a filter. */
-export function srtOf(cut: Cut): string {
+export function srtOf(cut: PlayedCut): string {
   return cut.captions
     .filter((caption) => caption.frames > 0 && caption.text.trim())
     .map(
@@ -432,10 +436,10 @@ function atempo(speed: number): string[] {
 }
 
 /** The whole second of its file that a clip is read from. */
-const seekOf = (clip: FilmClip, cut: Cut): number => Math.floor(seconds(clip.inFrame, cut.fps))
+const seekOf = (clip: PlayedClip, cut: PlayedCut): number => Math.floor(seconds(clip.inFrame, cut.fps))
 
 /** What FFmpeg reads for a clip's pictures: of a video no more than from the last key picture before the clip on. */
-const inputOf = ({ clip, path }: ClipInput, cut: Cut): string[] =>
+const inputOf = ({ clip, path }: ClipInput, cut: PlayedCut): string[] =>
   clip.source!.kind === 'image'
     ? ['-framerate', String(cut.fps), '-i', path]
     : ['-threads', '1', '-noaccurate_seek', '-ss', String(seekOf(clip, cut)), '-i', path]
@@ -444,7 +448,7 @@ const inputOf = ({ clip, path }: ClipInput, cut: Cut): string[] =>
  * A video's pictures at the film's frames, each the last whose time has come, as a player shows them. A recording may give
  * none for as long as nothing moves, so what stands at the in-point is often from before it.
  */
-function videoFrames({ clip, hold }: ClipInput, cut: Cut): string[] {
+function videoFrames({ clip, hold }: ClipInput, cut: PlayedCut): string[] {
   // A millisecond early: WebM rounds its times to one, and a picture just too late for its frame would be left out for good.
   const start = seconds(clip.inFrame, cut.fps) - seekOf(clip, cut) + 0.001
   return [
@@ -457,7 +461,7 @@ function videoFrames({ clip, hold }: ClipInput, cut: Cut): string[] {
 }
 
 /** A clip's pictures as the film shows them, `clip.frames` of them exactly. */
-function clipPictures(input: ClipInput, cut: Cut): string[] {
+function clipPictures(input: ClipInput, cut: PlayedCut): string[] {
   const { clip, hd, alpha } = input
   const image = clip.source!.kind === 'image'
   const filters = image ? [] : videoFrames(input, cut)
@@ -493,14 +497,14 @@ function clipPictures(input: ClipInput, cut: Cut): string[] {
   return filters
 }
 
-const clipSound = ({ inFrame, frames, speed = 1, volume }: FilmClip | SoundClip, cut: Cut): string[] => [
+const clipSound = ({ inFrame, frames, speed, volume }: PlayedClip | PlayedSound, cut: PlayedCut): string[] => [
   `atrim=start=${number(seconds(inFrame, cut.fps))}:duration=${number(seconds(frames * speed, cut.fps))}`,
   'asetpts=PTS-STARTPTS',
   ...atempo(speed),
   `volume=${number(volume)}`,
 ]
 
-function trackSound(sound: SoundClip, cut: Cut): string[] {
+function trackSound(sound: PlayedSound, cut: PlayedCut): string[] {
   const filters = clipSound(sound, cut)
   if (sound.fadeIn) filters.push(`afade=t=in:st=0:d=${number(seconds(Math.min(sound.fadeIn, sound.frames), cut.fps))}`)
   if (sound.fadeOut)
@@ -510,7 +514,7 @@ function trackSound(sound: SoundClip, cut: Cut): string[] {
   return filters
 }
 
-function captionStyle(cut: Cut): string {
+function captionStyle(cut: PlayedCut): string {
   // FFmpeg converts SRT to ASS at PlayResY 288. Pixel values here would scale twice on HD exports.
   const height = 288
   const size = number(((cut.captionSize ?? 4.4) * height) / 100)
@@ -547,7 +551,13 @@ function partsOf(clips: ClipInput[]): Part[] {
 }
 
 /** The clips `part` reads, and the filters that make its picture, `[picture]`, of them. */
-function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, encoder: VideoEncoder): { read: ClipInput[]; graph: string } {
+function pictureOf(
+  clips: ClipInput[],
+  part: Part,
+  cut: PlayedCut,
+  burn: boolean,
+  encoder: VideoEncoder,
+): { read: ClipInput[]; graph: string } {
   // A part that opens on a dissolve starts from the last frame of the clip before it, which it reads for that alone.
   const lead = part.from > 0 && dissolveFrames(clips[part.from]!.clip) > 0
   const first = lead ? part.from - 1 : part.from
@@ -606,7 +616,7 @@ interface Layer {
 }
 
 /** All the film sounds of, in the order it starts. */
-function layersOf(clips: ClipInput[], sounds: SoundInput[], cut: Cut): Layer[] {
+function layersOf(clips: ClipInput[], sounds: SoundInput[], cut: PlayedCut): Layer[] {
   const layers: Layer[] = []
   const add = (what: string, path: string, mono: boolean, start: number, frames: number, filters: string[]) => {
     // A film is in stereo, whichever sound starts it. FFmpeg would share one channel out between two, a player plays it in both.
@@ -615,17 +625,14 @@ function layersOf(clips: ClipInput[], sounds: SoundInput[], cut: Cut): Layer[] {
     const whole = `apad=whole_dur=${number(seconds(frames, cut.fps))}`
     layers.push({ what, path, filters: [...filters, stereo, whole], start, end: start + frames })
   }
-  let start = 0
-  for (const { clip, path, audio, mono } of clips) {
-    if (audio && audible(cut, 'dialogue')) add(clipNamed(clip), path, mono, start, clip.frames, clipSound(clip, cut))
-    start += clip.frames
-  }
+  for (const { clip, path, audio, mono } of clips)
+    if (audio && audible(cut, 'dialogue')) add(clipNamed(clip), path, mono, clip.start, clip.frames, clipSound(clip, cut))
   for (const { sound, path, mono } of sounds) add(soundNamed(sound), path, mono, sound.start, sound.frames, trackSound(sound, cut))
   return layers.sort((a, b) => a.start - b.start)
 }
 
 /** The filters that mix `layers`, which FFmpeg reads from its input `first` on, into `[mix]`, the film's sound from frame `start`. */
-function mixOf(layers: Layer[], cut: Cut, first = 0, start = 0): string {
+function mixOf(layers: Layer[], cut: PlayedCut, first = 0, start = 0): string {
   const graph = layers.map((layer, i) => {
     const delay = `aresample=48000,adelay=${Math.round(seconds(layer.start - start, cut.fps) * 48_000)}S:all=1`
     return `[${first + i}:a]${[...layer.filters, delay].join(',')}[a${i}]`
@@ -714,10 +721,10 @@ const PICTURE = 0.9
  * renderer-controlled; source paths only occupy FFmpeg's argv input positions.
  */
 export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
-  const cut = cutSchema.parse(options.cut)
+  const cut = playedCut(cutSchema.parse(options.cut))
   // Either may wait for encoders to be tried, each of which takes as long as TRIAL_MS when its driver hangs.
   const check = await untilStopped(
-    () => preflightCut(cut, options.resolve, { format: options.format, captions: options.captions, runtime: options.runtime }),
+    () => preflightCut(options.cut, options.resolve, { format: options.format, captions: options.captions, runtime: options.runtime }),
     options.signal,
   )
   const choose = (failed?: VideoEncoder) => untilStopped(() => videoEncoder(options.runtime, options.format, cut, failed), options.signal)
@@ -726,7 +733,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   if (!encoder) throw new KernelError('unavailable', '本机没有可用的视频编码器')
   await mkdir(options.dir, { recursive: true })
   const clips: ClipInput[] = []
-  for (const clip of cut.clips.filter((value) => !value.excluded)) {
+  for (const clip of cut.clips) {
     if (!clip.source) continue
     const path = await options.resolve(clip.source.asset)
     if (!path) throw new KernelError('not-found', `${clipNamed(clip)}找不到媒体`)

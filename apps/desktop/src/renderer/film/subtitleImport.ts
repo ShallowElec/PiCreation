@@ -1,6 +1,6 @@
+import { nextTimelineId } from '@picreation/kernel/shared/editCut'
 import type { Caption, Cut } from '@picreation/kernel/shared/timeline'
 import { pictureLength } from '@picreation/kernel/shared/timeline'
-import { nextTimelineId } from './clipProperties'
 
 type SubtitleFormat = 'srt' | 'vtt'
 export type CaptionImportMode = 'append' | 'replace'

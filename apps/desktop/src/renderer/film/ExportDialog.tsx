@@ -5,7 +5,7 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { activeCut, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
 import type { CaptionExport, ExportFormat, FilmJob, FilmPreflight } from '@picreation/kernel/shared/filmExport'
-import { audible, pictureLength, type Cut } from '@picreation/kernel/shared/timeline'
+import { audible, pictureLength, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -123,8 +123,7 @@ function Preflight({
   failure: string | undefined
   onSelectIssue(id: string | undefined): void
 }) {
-  const clips = cut.clips.filter((clip) => !clip.excluded)
-  const sounds = cut.sounds.filter((sound) => audible(cut, sound.track))
+  const { clips, sounds, captions } = playedCut(cut)
   const frames = preflight?.durationFrames ?? pictureLength(cut)
   const warnings = preflight?.warnings ?? []
   const errors = preflight?.errors ?? []
@@ -142,8 +141,8 @@ function Preflight({
       </div>
       <PreviewStrip cut={cut} />
       <p className="film-export-preflight-meta">
-        {duration(frames, cut.fps)} · {clips.length} 个画面 · {sounds.length} 段音频 ·{' '}
-        {captionSummary(output.captions, cut.captions.length)}
+        {duration(frames, cut.fps)} · {clips.length} 个画面 · {sounds.filter((sound) => audible(cut, sound.track)).length} 段音频 ·{' '}
+        {captionSummary(output.captions, captions.length)}
       </p>
       {failure && (
         <p className="film-export-errors" role="alert">

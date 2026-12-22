@@ -1,11 +1,10 @@
-import type { Caption, Cut, SoundClip } from '@picreation/kernel/shared/timeline'
-import { pictureLength } from '@picreation/kernel/shared/timeline'
-import { nextTimelineId } from './clipProperties'
+import { nextTimelineId } from '@picreation/kernel/shared/editCut'
+import { laidOut, pictureLength, type Cut, type DrawnSound, type PlayedCaption } from '@picreation/kernel/shared/timeline'
 import { parseSubtitles, placeCues } from './subtitleImport'
 
 export interface PreparedSoundCaptionImport {
   format: 'srt' | 'vtt'
-  captions: Caption[]
+  captions: PlayedCaption[]
   rounded: number
   skipped: number
   outside: number
@@ -18,14 +17,16 @@ export interface PreparedSoundCaptionImport {
   captionSignature: string
 }
 
-const soundSignature = (sound: SoundClip) => JSON.stringify(sound)
+const soundSignature = (sound: DrawnSound) => JSON.stringify(sound)
 const captionSignature = (cut: Cut) => JSON.stringify(cut.captions)
 
-const sameCaption = (left: Caption, right: Caption) =>
+const captionsOf = (cut: Cut) => [...laidOut(cut).captions.values()].map(({ drawn }) => drawn)
+
+const sameCaption = (left: PlayedCaption, right: PlayedCaption) =>
   left.soundId === right.soundId && left.start === right.start && left.frames === right.frames && left.text === right.text
 
 /** Maps source-relative subtitle clocks through one trimmed audio clip without overwriting its existing captions. */
-export function prepareSoundCaptionImport(cut: Cut, sound: SoundClip, value: string): PreparedSoundCaptionImport {
+export function prepareSoundCaptionImport(cut: Cut, sound: DrawnSound, value: string): PreparedSoundCaptionImport {
   return prepareSoundCaptionImportFromCues(cut, sound, parseSubtitles(value), 0)
 }
 
@@ -33,13 +34,13 @@ export function prepareSoundCaptionImport(cut: Cut, sound: SoundClip, value: str
  * Converts a transcription whose clock starts at the selected sound fragment back to its source clock before mapping
  * it onto the timeline. The recognizer never gets to choose a timeline position.
  */
-export function prepareSoundCaptionTranscription(cut: Cut, sound: SoundClip, value: string): PreparedSoundCaptionImport {
+export function prepareSoundCaptionTranscription(cut: Cut, sound: DrawnSound, value: string): PreparedSoundCaptionImport {
   return prepareSoundCaptionImportFromCues(cut, sound, parseSubtitles(value), sound.inFrame)
 }
 
 function prepareSoundCaptionImportFromCues(
   cut: Cut,
-  sound: SoundClip,
+  sound: DrawnSound,
   parsed: ReturnType<typeof parseSubtitles>,
   sourceStart: number,
 ): PreparedSoundCaptionImport {
@@ -47,18 +48,19 @@ function prepareSoundCaptionImportFromCues(
   const pictureFrames = pictureLength(cut)
   if (!pictureFrames) throw new Error('请先添加画面')
   /** The frame of the sound at which it plays `seconds` of the cues' clock. */
-  const frameAt = (seconds: number) => (sourceStart + seconds * cut.fps - sound.inFrame) / (sound.speed ?? 1)
+  const frameAt = (seconds: number) => (sourceStart + seconds * cut.fps - sound.inFrame) / sound.speed
   const { placed, rounded } = placeCues(parsed.cues, frameAt, Math.min(sound.frames, pictureFrames - sound.start))
-  const captions: Caption[] = []
+  const present = captionsOf(cut)
+  const captions: PlayedCaption[] = []
   for (const cue of placed) {
-    const caption: Caption = {
+    const caption: PlayedCaption = {
       ...cue,
       id: nextTimelineId({ ...cut, captions: [...cut.captions, ...captions] }, `subtitle-${sound.id}`),
       start: sound.start + cue.start,
       soundId: sound.id,
       review: true,
     }
-    if (!cut.captions.some((existing) => sameCaption(existing, caption))) captions.push(caption)
+    if (!present.some((existing) => sameCaption(existing, caption))) captions.push(caption)
   }
   return {
     format: parsed.format,
@@ -76,7 +78,7 @@ function prepareSoundCaptionImportFromCues(
   }
 }
 
-export function isSoundCaptionImportCurrent(cut: Cut, sound: SoundClip, prepared: PreparedSoundCaptionImport): boolean {
+export function isSoundCaptionImportCurrent(cut: Cut, sound: DrawnSound, prepared: PreparedSoundCaptionImport): boolean {
   return (
     !cut.locked.includes('captions') &&
     cut.id === prepared.cutId &&
@@ -89,11 +91,12 @@ export function isSoundCaptionImportCurrent(cut: Cut, sound: SoundClip, prepared
 }
 
 /** Adds only the confirmed source-mapped cues in one cut update. */
-export function applySoundCaptionImport(cut: Cut, sound: SoundClip, prepared: PreparedSoundCaptionImport): Cut {
+export function applySoundCaptionImport(cut: Cut, sound: DrawnSound, prepared: PreparedSoundCaptionImport): Cut {
   if (!isSoundCaptionImportCurrent(cut, sound, prepared)) throw new Error('字幕预览已失效，请重新导入')
-  const captions: Caption[] = []
+  const present = captionsOf(cut)
+  const captions: PlayedCaption[] = []
   for (const caption of prepared.captions) {
-    if (cut.captions.some((existing) => sameCaption(existing, caption))) continue
+    if (present.some((existing) => sameCaption(existing, caption))) continue
     captions.push({ ...caption, id: nextTimelineId({ ...cut, captions: [...cut.captions, ...captions] }, `subtitle-${sound.id}`) })
   }
   return captions.length ? { ...cut, captions: [...cut.captions, ...captions] } : cut

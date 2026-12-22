@@ -1,27 +1,34 @@
-import type { Caption, Cut, FilmClip, SoundClip, Track } from '@picreation/kernel/shared/timeline'
+import { nextTimelineId } from '@picreation/kernel/shared/editCut'
+import {
+  laidOut,
+  placeAfter,
+  type Caption,
+  type Cut,
+  type DrawnSound,
+  type PlayedCaption,
+  type PlayedClip,
+  type Track,
+} from '@picreation/kernel/shared/timeline'
 
 export type SelectedTimelineItem =
-  { kind: 'clip'; item: FilmClip } | { kind: 'sound'; item: SoundClip } | { kind: 'caption'; item: Caption }
+  { kind: 'clip'; item: PlayedClip } | { kind: 'sound'; item: DrawnSound } | { kind: 'caption'; item: PlayedCaption }
 
+/** An item as the timeline shows it. */
 export function selectedTimelineItem(cut: Cut, id: string): SelectedTimelineItem | undefined {
-  const clip = cut.clips.find((item) => item.id === id)
+  const { clips, sounds, captions } = laidOut(cut)
+  const clip = clips.get(id)
   if (clip) return { kind: 'clip', item: clip }
-  const sound = cut.sounds.find((item) => item.id === id)
+  const sound = sounds.get(id)?.drawn
   if (sound) return { kind: 'sound', item: sound }
-  const caption = cut.captions.find((item) => item.id === id)
+  const caption = captions.get(id)?.drawn
   return caption ? { kind: 'caption', item: caption } : undefined
 }
 
+/** What a person calls a sound. A clip's own has no file while the clip shows a still. */
+export const soundName = (sound: DrawnSound) => sound.source?.name ?? '原声'
+
 export function tracksLocked(cut: Cut, tracks: readonly Track[]): boolean {
   return tracks.some((track) => cut.locked.includes(track))
-}
-
-export function nextTimelineId(cut: Cut, prefix: string): string {
-  const ids = new Set([...cut.clips, ...cut.sounds, ...cut.captions].map((item) => item.id))
-  for (let index = 1; ; index++) {
-    const id = `${prefix}-${index}`
-    if (!ids.has(id)) return id
-  }
 }
 
 export function markCaptionsForReview(cut: Cut, soundId: string): Cut {
@@ -31,7 +38,9 @@ export function markCaptionsForReview(cut: Cut, soundId: string): Cut {
   }
 }
 
-export function splitCaption(cut: Cut, caption: Caption, at: number): Cut | undefined {
+export function splitCaption(cut: Cut, id: string, at: number): Cut | undefined {
+  const caption = cut.captions.find((item) => item.id === id)
+  if (!caption) return undefined
   if (!Number.isSafeInteger(at) || at <= 0 || at >= caption.text.length || caption.frames < 2) return undefined
   const before = caption.text.slice(0, at)
   const after = caption.text.slice(at)
@@ -40,7 +49,7 @@ export function splitCaption(cut: Cut, caption: Caption, at: number): Cut | unde
   const next: Caption = {
     ...caption,
     id: nextTimelineId(cut, `caption-${caption.id}`),
-    start: caption.start + leftFrames,
+    start: placeAfter(caption.start, leftFrames),
     frames: caption.frames - leftFrames,
     text: after,
     review: true,
@@ -48,7 +57,7 @@ export function splitCaption(cut: Cut, caption: Caption, at: number): Cut | unde
   return {
     ...cut,
     captions: cut.captions.flatMap((item) =>
-      item.id === caption.id ? [{ ...caption, text: before, frames: leftFrames, review: true }, next] : item,
+      item === caption ? [{ ...caption, text: before, frames: leftFrames, review: true }, next] : item,
     ),
   }
 }

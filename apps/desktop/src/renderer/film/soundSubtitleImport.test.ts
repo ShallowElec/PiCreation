@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { Cut, SoundClip } from '@picreation/kernel/shared/timeline'
+import { laidOut, type Cut, type PlayedSound } from '@picreation/kernel/shared/timeline'
 import {
   applySoundCaptionImport,
   isSoundCaptionImportCurrent,
@@ -7,13 +7,14 @@ import {
   prepareSoundCaptionTranscription,
 } from './soundSubtitleImport'
 
-const sound: SoundClip = {
+const sound: PlayedSound = {
   id: 'voice',
   start: 48,
   frames: 48,
   track: 'dialogue',
   source: { asset: `${'a'.repeat(64)}.wav`, kind: 'audio', duration: 8, name: '父亲录音' },
   inFrame: 72,
+  speed: 1,
   volume: 1,
   fadeIn: 0,
   fadeOut: 0,
@@ -35,6 +36,9 @@ const cut: Cut = {
   solo: [],
   sync: [],
 }
+
+/** The sound as the timeline of `cut` shows it. */
+const shown = (cut: Cut) => laidOut(cut).sounds.get('voice')!.drawn
 
 it('maps source-clocked SRT cues into a trimmed sound without silently clipping out-of-range cues', () => {
   const prepared = prepareSoundCaptionImport(
@@ -76,14 +80,14 @@ it('preserves hand edits and makes a repeated import a no-op', () => {
   const first = prepareSoundCaptionImport(cut, sound, text)
   const applied = applySoundCaptionImport(cut, sound, first)
   expect(applied.captions).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'manual', text: '手改字幕' })]))
-  const repeated = prepareSoundCaptionImport(applied, applied.sounds[0]!, text)
+  const repeated = prepareSoundCaptionImport(applied, shown(applied), text)
   expect(repeated).toMatchObject({ captions: [], duplicates: 1 })
-  expect(applySoundCaptionImport(applied, applied.sounds[0]!, repeated)).toBe(applied)
+  expect(applySoundCaptionImport(applied, shown(applied), repeated)).toBe(applied)
 })
 
 it('refuses to apply a preview after the sound trim or caption list changes', () => {
   const prepared = prepareSoundCaptionImport(cut, sound, '1\n00:00:03,000 --> 00:00:03,500\n新字幕')
   const trimmed = { ...cut, sounds: [{ ...sound, frames: 36 }] }
-  expect(isSoundCaptionImportCurrent(trimmed, trimmed.sounds[0]!, prepared)).toBe(false)
-  expect(() => applySoundCaptionImport(trimmed, trimmed.sounds[0]!, prepared)).toThrow('字幕预览已失效')
+  expect(isSoundCaptionImportCurrent(trimmed, shown(trimmed), prepared)).toBe(false)
+  expect(() => applySoundCaptionImport(trimmed, shown(trimmed), prepared)).toThrow('字幕预览已失效')
 })

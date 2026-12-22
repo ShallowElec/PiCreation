@@ -13,7 +13,7 @@ import type { Session } from '../session'
 import type { filmCalls } from '../shared/calls/film'
 import { filmId, readFilm, type FilmExport } from '../shared/film'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
-import type { FilmSource } from '../shared/timeline'
+import { laidOut, type FilmSource } from '../shared/timeline'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
 
@@ -141,12 +141,13 @@ export function filmRoutes(
       const session = current()
       savedCut(session, request)
       const { cut, soundId, language } = request
-      const sound = cut.sounds.find((sound) => sound.id === soundId)
-      if (!sound) throw new KernelError('not-found', '找不到这段声音')
+      const sound = laidOut(cut).sounds.get(soundId)?.drawn
+      if (!sound?.source) throw new KernelError('not-found', '找不到这段声音')
+      const { asset } = sound.source
       if (cut.locked.includes(sound.track) || cut.locked.includes('captions')) throw new KernelError('refused', '轨道已锁定')
       const about = { id: job, kind: 'transcribe' as const, cut: cut.name, by: namedAccount(ctx.principal) }
       return start(session, about, '转写失败，请检查音频和 Whisper 模型', async ({ signal }) => {
-        const source = await resolveAsset(session)(sound.source.asset)
+        const source = await resolveAsset(session)(asset)
         if (!source) throw new KernelError('not-found', '找不到音频文件')
         const using = () => runtime(signal)
         const text = await transcribe({ source, sound, fps: cut.fps, language, models: library.dir, temp, signal, runtime: using })

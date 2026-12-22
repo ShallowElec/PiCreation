@@ -2,7 +2,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { activeCut, type Episode } from '@picreation/kernel/shared/film'
 import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
-import { cutSchema, type Cut, type FilmSource, type FilmClip } from '@picreation/kernel/shared/timeline'
+import { cutSchema, laidOut, type Cut, type CutPlace, type FilmSource, type FilmClip } from '@picreation/kernel/shared/timeline'
 import { randomId } from '../bridge'
 
 /** References are guidance for a shot, never its approved image. Only a take or an actual canvas result can supply picture. */
@@ -61,29 +61,37 @@ export function changeRate(cut: Cut, fps: number): Cut {
   if (cut.fps === fps) return cut
   if (cut.locked.length) throw new Error('请先解锁轨道')
   const frames = (n: number) => Math.round((n * fps) / cut.fps)
-  const window = (item: { start: number; frames: number }) => ({
-    start: frames(item.start),
-    frames: Math.max(1, frames(item.start + item.frames) - frames(item.start)),
-  })
-  // Round absolute boundaries, not shot lengths, so a long sequence doesn't accumulate rounding drift.
-  let start = 0
-  const clips = cut.clips.map((c) => {
-    const duration = c.excluded ? Math.max(1, frames(c.frames)) : window({ start, frames: c.frames }).frames
-    if (!c.excluded) start += c.frames
-    return { ...c, frames: duration, inFrame: frames(c.inFrame), transitionFrames: frames(c.transitionFrames) }
-  })
+  const { clips, sounds, captions } = laidOut(cut)
+  // Round absolute boundaries, not lengths, so that a long sequence doesn't accumulate rounding drift and what begins or
+  // ends with a clip goes on doing so.
+  const window = ({ start, frames: length }: { start: number; frames: number }) => Math.max(1, frames(start + length) - frames(start))
+  const place = ({ item, start }: { item: { start: CutPlace }; start: number }): CutPlace => {
+    if (typeof item.start === 'number') return frames(start)
+    const [id] = item.start
+    return [id, frames(start) - frames((clips.get(id) ?? sounds.get(id))!.start)]
+  }
   return cutSchema.parse({
     ...cut,
     fps,
-    clips,
-    sounds: cut.sounds.map((s) => ({
-      ...s,
-      ...window(s),
-      inFrame: frames(s.inFrame),
-      fadeIn: frames(s.fadeIn),
-      fadeOut: frames(s.fadeOut),
+    clips: [...clips.values()].map(({ start, ...c }) => ({
+      ...c,
+      frames: window({ start, frames: c.frames }),
+      inFrame: frames(c.inFrame),
+      transitionFrames: frames(c.transitionFrames),
     })),
-    captions: cut.captions.map((s) => ({ ...s, ...window(s) })),
+    sounds: [...sounds.values()].map((s) => ({
+      ...s.item,
+      start: place(s),
+      frames: window({ start: s.start, frames: s.item.frames }),
+      ...(s.item.inFrame === undefined ? {} : { inFrame: frames(s.item.inFrame) }),
+      fadeIn: frames(s.item.fadeIn),
+      fadeOut: frames(s.item.fadeOut),
+    })),
+    captions: [...captions.values()].map((c) => ({
+      ...c.item,
+      start: place(c),
+      frames: window({ start: c.start, frames: c.item.frames }),
+    })),
   })
 }
 

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { localProcesses } from '../testing'
 import { loadSharp } from '../loadSharp'
-import type { Cut, FilmSource } from '../shared/timeline'
+import { playedCut, type Cut, type FilmSource } from '../shared/timeline'
 import { fakeFfmpeg } from './fakeFfmpeg'
 import { preflightCut, renderCut, renderedFrames, srtOf, type FilmRuntime } from './render'
 
@@ -54,7 +54,7 @@ describe('film render', () => {
     const frame = video(media('mp4', 'd'))
     const value = cut(frame, frame, sound(media('wav', 'b')))
     value.captions[0]!.text = '  '
-    value.sounds[0]!.source.duration = 1.5 - 0.00001
+    value.sounds[0]!.source!.duration = 1.5 - 0.00001
     const issues = await preflightCut(value, async () => '/approved/media')
     expect(issues.errors).toEqual([expect.objectContaining({ code: 'empty-caption', item: 'caption' })])
   })
@@ -66,7 +66,7 @@ describe('film render', () => {
     expect(renderedFrames(value)).toBe(48)
     expect(check.durationFrames).toBe(48)
     expect(check.errors).toContainEqual(expect.objectContaining({ code: 'caption-overflow' }))
-    expect(srtOf(cut(source, source, sound(media('wav', 'b'))))).toContain('00:00:00,250 --> 00:00:01,250')
+    expect(srtOf(playedCut(cut(source, source, sound(media('wav', 'b')))))).toContain('00:00:00,250 --> 00:00:01,250')
   })
 
   it('preflights missing assets, encoder availability, source windows and audio overflow', async () => {
@@ -264,26 +264,32 @@ describe('film render', () => {
     expect(mix).toMatch(/amix=.*,asetpts=N\/SR\/TB\[mix\]$/)
   })
 
-  it('plays a detached sound out of the file of its clip, at the speed of the clip', async () => {
+  /** What the last FFmpeg of an export of `value` mixes its sound from. */
+  const mixed = async (value: Cut) => {
+    const { runtime, runs } = fakeFfmpeg(value, ['libx264', 'aac'])
+    await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir: join(folder, 'mixed'), format: 'mp4', captions: 'none' })
+    const film = runs.find((args) => args.at(-1) === 'film.mp4')!
+    return film[film.indexOf('-filter_complex') + 1]!
+  }
+
+  it('plays a detached sound out of the file of its clip, at the speed of the clip, and leaves it out with the clip', async () => {
     const source = video(media('mp4', 'c'))
     const value = cut(source, source, source)
-    value.sounds[0] = { ...value.sounds[0]!, inFrame: 6, speed: 0.5 }
-    const { runtime, runs } = fakeFfmpeg(value, ['libx264', 'aac'])
-    await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir: join(folder, 'detached'), format: 'mp4', captions: 'none' })
-    const film = runs.find((args) => args.at(-1) === 'film.mp4')!
-    expect(film[film.indexOf('-filter_complex') + 1]).toContain(
-      'atrim=start=0.25:duration=0.75,asetpts=PTS-STARTPTS,atempo=0.5,volume=0.4,afade=t=in:st=0:d=0.125,afade=t=out:st=1.375:d=0.125',
-    )
+    Object.assign(value.clips[0]!, { inFrame: 6, speed: 0.5 })
+    const { source: _source, inFrame: _inFrame, ...sound } = value.sounds[0]!
+    value.sounds = [{ ...sound, start: ['a', 0], frames: 24, linked: true }]
+    const heard =
+      'atrim=start=0.25:duration=0.5,asetpts=PTS-STARTPTS,atempo=0.5,volume=0.4,afade=t=in:st=0:d=0.125,afade=t=out:st=0.875:d=0.125'
+    expect(await mixed(value)).toContain(heard)
+    value.clips[0]!.excluded = true
+    expect(await mixed(value)).not.toContain('volume=0.4')
   })
 
-  it.each([
-    [4 / 3, []],
-    [1.5, ['source-range']],
-  ])('counts what a sound at %f times the speed takes of its file', async (speed, problems) => {
+  it.each([4 / 3, 1.5, 3])('plays a sound at %f times the speed no further than its file of two seconds goes', async (speed) => {
     const source = video(media('mp4', 'c'))
     const value = cut(source, source, sound(media('wav', 'd')))
     value.sounds[0]!.speed = speed
-    expect((await preflightCut(value, async () => '/approved/media')).errors.map(({ code }) => code)).toEqual(problems)
+    expect(await mixed(value)).toContain('atrim=start=0:duration=2,')
   })
 
   it('refuses a film whose sound ends before the last one of the cut does', async () => {

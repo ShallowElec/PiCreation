@@ -111,7 +111,7 @@ it('detaches audio only from an editable selected video clip', async () => {
   const video = { ...cut, clips: [{ ...cut.clips[0]!, source: { asset: `${'v'.repeat(64)}.mp4`, kind: 'video' as const, name: '渡轮' } }] }
   const { page } = render({ cut: video, onDetachAudio })
   await page.click('分离音频')
-  expect(onDetachAudio).toHaveBeenCalledWith(video.clips[0])
+  expect(onDetachAudio).toHaveBeenCalledWith(expect.objectContaining(video.clips[0]!))
 
   const locked = render({ cut: { ...video, locked: ['picture'] }, onDetachAudio })
   await locked.page.click('分离音频')
@@ -186,7 +186,7 @@ it('previews fragment-relative local transcription before importing it as subtit
   const { props, page } = render({ cut: trimmed, selected: 'voice', onTranscribe })
   await page.click('本机转写')
   await page.settle()
-  expect(onTranscribe).toHaveBeenCalledWith(trimmed.sounds[0], 'auto', expect.any(AbortSignal))
+  expect(onTranscribe).toHaveBeenCalledWith({ ...trimmed.sounds[0], speed: 1 }, 'auto', expect.any(AbortSignal))
   expect(page.text()).toContain('SRT · 1 条')
   expect(props.onChange).not.toHaveBeenCalled()
   await page.click('导入 1 条')
@@ -294,9 +294,9 @@ it('does not offer a replacement action when a linked caption is locked', () => 
 })
 
 it('copies the selected sound into the first free gap on the same track without its picture link', async () => {
-  const original = { ...cut.sounds[0]!, linkedClip: 'picture', volume: 0.75, fadeOut: 8 }
-  const sounds = [
-    original,
+  const original = { ...cut.sounds[0]!, volume: 0.75, fadeOut: 8 }
+  const sounds: Cut['sounds'] = [
+    { ...original, start: ['picture', 10], linked: true },
     { ...original, id: 'later', start: 121 },
     { ...original, id: 'next', start: 48 },
     { ...original, id: 'other', start: 84, track: 'music' as const },
@@ -307,8 +307,30 @@ it('copies the selected sound into the first free gap on the same track without 
   expect(copy).toMatchObject({ type: 'addSound', sound: { track: 'dialogue', start: 84, volume: 0.75, fadeOut: 8 } })
   if (copy?.type !== 'addSound') throw new Error('missing sound')
   expect(copy.sound.id).not.toEqual(original.id)
-  expect(copy.sound.linkedClip).toBeUndefined()
-  expect(original.linkedClip).toEqual('picture')
+  expect(copy.sound).not.toHaveProperty('linked')
+})
+
+it('ties a sound to a picture, lets go of it and deletes it', async () => {
+  const { props, page } = render({ selected: 'voice' })
+  await page.fire('change', '关联画面', {}, { value: 'picture' })
+  expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'linkSound', sound: 'voice', clip: 'picture' })
+  page.show(
+    <Inspector {...props} selected="voice" cut={{ ...cut, sounds: [{ ...cut.sounds[0]!, start: ['picture', 10], linked: true }] }} />,
+  )
+  await page.fire('change', '关联画面', {}, { value: '' })
+  expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'unlinkSound', sound: 'voice' })
+  await page.click('删除声音')
+  expect(props.onEdit).toHaveBeenLastCalledWith({ type: 'deleteSound', sound: 'voice' })
+})
+
+it('shows a clip’s own sound without a file while the clip is a still, and copies nothing of it', async () => {
+  const own = { id: 'own', track: 'dialogue' as const, frames: 48, volume: 1, fadeIn: 0, fadeOut: 0, linked: true as const }
+  const { props, page } = render({ cut: { ...cut, sounds: [{ ...own, start: ['picture', 0] }] }, selected: 'own' })
+  expect(page.text()).toContain('原声')
+  expect(page.text()).toContain('无素材')
+  await page.click('复制片段')
+  expect(page.text()).toContain('声音缺少素材')
+  expect(props.onEdit).not.toHaveBeenCalled()
 })
 
 it('uses Chinese sound track names and shows seconds beside sound and caption timing', () => {

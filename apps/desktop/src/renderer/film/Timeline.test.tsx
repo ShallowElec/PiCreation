@@ -75,7 +75,7 @@ it('keeps unused sound tracks collapsed while retaining picture, captions, dialo
 })
 
 it('shows populated audio tracks and lets the editor toggle subtitles separately from solo audio', async () => {
-  const sound = { ...cut.sounds[0]!, id: 'music', track: 'music' as const, source: { ...cut.sounds[0]!.source, name: '片尾曲' } }
+  const sound = { ...cut.sounds[0]!, id: 'music', track: 'music' as const, source: { ...cut.sounds[0]!.source!, name: '片尾曲' } }
   const { page, props } = render({ cut: { ...cut, sounds: [sound] } })
   expect(page.text()).toContain('片尾曲')
   expect(page.said()).not.toContain('T1 字幕 独奏')
@@ -108,6 +108,29 @@ it('repairs an overflowing recording by moving it to the prior cut or extending 
   await page.click('延长末镜')
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'moveSound', sound: 'voice', start: 0 })
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'fixOverflow', sound: 'voice', fix: 'extendPicture' })
+})
+
+it('draws what is left out with its clip as it draws the clip', () => {
+  const clips = [
+    { ...cut.clips[0]!, excluded: true },
+    { ...cut.clips[0]!, id: 'shot-2' },
+  ]
+  const sounds: Cut['sounds'] = [
+    { ...cut.sounds[0]!, start: ['shot-1', 20], linked: true },
+    { ...cut.sounds[0]!, id: 'later', start: ['shot-2', 20] },
+  ]
+  const captions: Cut['captions'] = [
+    { ...cut.captions[0]!, start: ['shot-1', 30] },
+    { ...cut.captions[0]!, id: 'over', start: ['shot-1', 100] },
+  ]
+  const { page } = render({ cut: { ...cut, clips, sounds, captions } })
+  const out = (name: string) =>
+    page.tagged('button').flatMap(({ class: names = '' }) => (names.includes(name) ? names.includes('excluded') : []))
+  expect(['film-video', 'film-sound', 'film-caption'].map(out)).toEqual([
+    [true, false],
+    [true, false],
+    [true, false],
+  ])
 })
 
 it('snaps within eight screen pixels to the playhead or a cut and keeps a 5.5s to 3s drag exact', () => {

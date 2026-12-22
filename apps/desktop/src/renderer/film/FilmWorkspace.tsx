@@ -1,7 +1,16 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, filmId, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
-import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
+import {
+  laidOut,
+  pictureLength,
+  playedCut,
+  sourceSchema,
+  type Cut,
+  type DrawnSound,
+  type FilmClip,
+  type FilmSource,
+} from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
 import { redo, undo } from '../actions'
 import { api, randomId } from '../bridge'
@@ -91,7 +100,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const [height, setHeight] = useState(32)
   const [markers, setMarkers] = useState<{ start?: number; end?: number }>({})
   const length = pictureLength(cut)
-  const ranges = useMemo(() => visualSlices(cut), [cut])
+  const played = useMemo(() => playedCut(cut), [cut])
+  const ranges = useMemo(() => visualSlices(played), [played])
   const key = store.state.documentId + '-' + episode.id
   const [frame, setFrame] = useState(
     () => ranges.find((s) => s.clip.shotId && s.clip.shotId === store.state.focusShot)?.start ?? positions.get(store)?.get(key) ?? 0,
@@ -176,7 +186,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     setSelected(id)
     setPanel(id ? 'inspector' : undefined)
     if (!id) return
-    const match = ranges.find((s) => s.clip.id === id) ?? [...cut.sounds, ...cut.captions].find((s) => s.id === id)
+    const { sounds, captions } = laidOut(cut)
+    const match = ranges.find((s) => s.clip.id === id) ?? (sounds.get(id) ?? captions.get(id))?.drawn
     if (match) seek(match.start)
   }
   const toggle = (section: Panel) => {
@@ -205,7 +216,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       const track = (['dialogue', 'ambience', 'effects', 'music'] as const).find(
         (t) =>
           !cut.locked.includes(t) &&
-          !cut.sounds.some((s) => s.track === t && s.start < frame + source.duration! * cut.fps && s.start + s.frames > frame),
+          !played.sounds.some((s) => s.track === t && s.start < frame + source.duration! * cut.fps && s.start + s.frames > frame),
       )
       if (!track) {
         toast('当前时间没有可用音轨')
@@ -281,7 +292,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     update(editCut(cut, { type: 'detachAudio', clip: clip.id, nextId }))
     setSelected(nextId)
   }
-  const transcribe = async (sound: SoundClip, language: 'auto' | 'zh' | 'en', signal: AbortSignal) => {
+  const transcribe = async (sound: DrawnSound, language: 'auto' | 'zh' | 'en', signal: AbortSignal) => {
     if (!mayTranscribe || readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
     signal.throwIfAborted()
     if (!editor.isCurrent(film)) throw new Error('剪辑已更改')
@@ -528,7 +539,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               </div>
             )}
             {length ? (
-              <Monitor cut={cut} frame={Math.min(frame, length - 1)} playing={playing} onSeek={setFrame} onPause={pause} />
+              <Monitor cut={played} frame={Math.min(frame, length - 1)} playing={playing} onSeek={setFrame} onPause={pause} />
             ) : (
               <div className="film-start">
                 <icon.Film />

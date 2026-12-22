@@ -2,13 +2,13 @@
 import { constants } from 'node:fs'
 import { copyFile, lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { SoundClip } from '../shared/timeline'
+import type { SourceWindow } from '../shared/timeline'
 import { KernelError } from '../shared/rpc'
 import type { FilmRuntime } from './render'
 
 interface Transcription {
   source: string
-  sound: SoundClip
+  sound: SourceWindow
   fps: number
   language: 'auto' | 'zh' | 'en'
   models: string

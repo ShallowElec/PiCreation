@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
-import type { Cut } from '@picreation/kernel/shared/timeline'
+import { playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { activeCaptions, activeSounds, activeVisuals, mediaVolume, previewLength, soundSourceTime, visualSourceTime } from './playback'
 
 const asset = (extension: string) => `${'a'.repeat(64)}.${extension}`
-const cut = (): Cut => ({
+const stored = (): Cut => ({
   id: 'cut',
   name: '剪辑',
   fps: 24,
@@ -54,6 +54,7 @@ const cut = (): Cut => ({
   solo: [],
   sync: [],
 })
+const cut = () => playedCut(stored())
 
 it('keeps picture length while dissolving the next clip over the previous clip final frame', () => {
   const timeline = cut()
@@ -87,7 +88,8 @@ it('mixes only audible sounds with fade gain and keeps captions in absolute time
 })
 
 it('keeps cut duration free of excluded clips and clamps browser gain without changing export gain', () => {
-  const timeline = { ...cut(), clips: [...cut().clips, { ...cut().clips[1]!, id: 'excluded', excluded: true, frames: 120 }] }
+  const { clips } = stored()
+  const timeline = playedCut({ ...stored(), clips: [...clips, { ...clips[1]!, id: 'excluded', excluded: true, frames: 120 }] })
   expect(previewLength(timeline)).toBe(84)
   expect(mediaVolume(2.5)).toBe(1)
   expect(mediaVolume(-1)).toBe(0)

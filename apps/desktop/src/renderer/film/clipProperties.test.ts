@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import type { Caption, Cut } from '@picreation/kernel/shared/timeline'
-import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, splitCaption, tracksLocked } from './clipProperties'
+import type { Cut } from '@picreation/kernel/shared/timeline'
+import { markCaptionsForReview, selectedTimelineItem, splitCaption, tracksLocked } from './clipProperties'
 
 const cut: Cut = {
   id: 'cut',
@@ -26,18 +26,14 @@ it('identifies one selected timeline item and exact locked tracks', () => {
   expect(tracksLocked({ ...cut, locked: ['captions'] }, ['captions'])).toBe(true)
 })
 
-it('creates unique ids', () => {
-  expect(nextTimelineId(cut, 'caption-caption')).toBe('caption-caption-1')
-})
-
 it('marks linked captions for review without overwriting revised text', () => {
   const result = markCaptionsForReview(cut, 'voice')
   expect(result.captions).toEqual([expect.objectContaining({ text: '潮水正在退去。', review: true })])
 })
 
 it('splits a caption without dropping text or changing its total time', () => {
-  const caption = cut.captions[0] as Caption
-  const result = splitCaption(cut, caption, 3)
+  const caption = cut.captions[0]!
+  const result = splitCaption(cut, 'caption', 3)
   expect(result?.captions).toEqual([
     expect.objectContaining({ id: 'caption', text: '潮水正', start: 12, review: true }),
     expect.objectContaining({ text: '在退去。', soundId: 'voice', review: true }),
@@ -47,7 +43,6 @@ it('splits a caption without dropping text or changing its total time', () => {
 })
 
 it('rejects a split at a boundary or when a caption cannot have two frames', () => {
-  const caption = cut.captions[0] as Caption
-  expect(splitCaption(cut, caption, 0)).toBeUndefined()
-  expect(splitCaption({ ...cut, captions: [{ ...caption, frames: 1 }] }, { ...caption, frames: 1 }, 3)).toBeUndefined()
+  expect(splitCaption(cut, 'caption', 0)).toBeUndefined()
+  expect(splitCaption({ ...cut, captions: [{ ...cut.captions[0]!, frames: 1 }] }, 'caption', 3)).toBeUndefined()
 })
