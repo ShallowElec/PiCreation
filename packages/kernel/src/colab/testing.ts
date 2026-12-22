@@ -43,6 +43,9 @@ ${traceback('EOFError: EOF when reading a line')}`,
   unavailable: answered('Service \nUnavailable'),
   revoked:
     "[colab] whoami: failed to refresh credentials: ('invalid_grant: Token has been expired or revoked.', {'error': 'invalid_grant', 'error_description': 'Token has been expired or revoked.'})\n",
+  /** Its log's words, on stderr only with `--logtostderr`, before it asks for a sign-in anew. */
+  unrenewed:
+    "2026-12-22 09:12:45,678 - colab_cli.auth - WARNING - Failed to refresh token: HTTPSConnectionPool(host='oauth2.googleapis.com', port=443): Max retries exceeded with url: /token (Caused by NameResolutionError(\"HTTPSConnection(host='oauth2.googleapis.com', port=443): Failed to resolve 'oauth2.googleapis.com' ([Errno -2] Name or service not known)\"))\n",
   unknown: '[colab] whoami: tokeninfo request failed: <urlopen error [Errno -2] Name or service not known>\n',
   offline: traceback(
     "ConnectionError: HTTPSConnectionPool(host='colab.research.google.com', \nport=443): Max retries exceeded with url: /tun/m/assignments?authuser=0",
@@ -90,6 +93,8 @@ export class Commands implements ColabCommand {
   readonly configs: string[] = []
   /** Who is signed in. */
   account = 'someone@example.com'
+  /** There is no network, and the sign-in ran out, which happens within the hour. */
+  offline = false
   /** What Colab runs and bills, whoever asked for it. */
   readonly running: Runtime[] = []
   /** Stands in for an action, which `go` has done. */
@@ -134,6 +139,7 @@ export class Commands implements ColabCommand {
     const config = option('--config')
     const names = this.#stores.get(config) ?? new Map<string, string>()
     this.#stores.set(config, names)
+    if (this.offline && action !== 'version') return failed((args.includes('--logtostderr') ? SAID.unrenewed : '') + SAID.signIn)
     switch (action) {
       case 'version':
         return ok('Version: 0.8.1\n')

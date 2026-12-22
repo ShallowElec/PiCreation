@@ -221,7 +221,7 @@ it('says in its own words that the records cannot be read, and logs the system�
   const logged: string[] = []
   const colab = new ColabCli({ dataDir: dir, runner: new Commands(), log: (message) => logged.push(message) })
 
-  await expect(colab.pending()).rejects.toThrow(/^无法读取任务记录$/)
+  await expect(colab.pending()).rejects.toThrow(/^无法读取任务记录，请检查应用数据文件夹的权限$/)
 
   expect(logged).toEqual([expect.stringContaining('ENOTDIR')])
 })
@@ -298,6 +298,26 @@ it.each([
   await expect(colab.pending()).resolves.toEqual([])
 })
 
+it.each<[string, (commands: Commands) => void]>([
+  ['at its start', (commands) => (commands.offline = true)],
+  [
+    'later',
+    (commands) =>
+      (commands.on.upload = (go) => {
+        commands.offline = true
+        return go()
+      }),
+  ],
+])('says of a task that has no network %s just that, though the CLI asks for a sign-in', async (_, cut) => {
+  const commands = new Commands()
+  cut(commands)
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await expect(colab.execute('node_39', png(), { prompt: '海', seed: 0 })).rejects.toThrow('无法连接 Google Colab，请检查网络')
+
+  await colab.settled()
+})
+
 it('gives back the GPU of a `new` that failed after it got one', async () => {
   const commands = new Commands()
   commands.on.new = async (go) => {
@@ -331,11 +351,26 @@ it.each([
   await expect(colab.pending()).resolves.toEqual([])
 })
 
+it.each<[string, (commands: Commands) => void]>([
+  ['lists no other session', () => undefined],
+  ['cannot say whether there are others', (commands) => (commands.on.sessions = () => failed(SAID.unavailable))],
+])('puts a refusal down to Colab having no GPU while the CLI %s', async (_, sessions) => {
+  const commands = new Commands()
+  commands.on.new = () => failed(SAID.tooMany)
+  sessions(commands)
+  const colab = new ColabCli({ dataDir: dir, runner: commands })
+
+  await expect(colab.execute('node_40', png(), { prompt: '海', seed: 0 })).rejects.toThrow('Colab 暂时没有可用的 GPU，请稍后重试')
+  await colab.settled()
+
+  expect([...colab.held(), ...(await colab.pending())]).toEqual([])
+})
+
 it.each([
-  ['new', '创建 Google Colab 任务失败，请重试'],
-  ['upload', '上传任务文件失败，请重试'],
-  ['exec', 'Google Colab 运行失败，请重试'],
-  ['download', '下载生成结果失败，请重试'],
+  ['new', /^创建 Google Colab 任务失败$/],
+  ['upload', /^上传任务文件失败$/],
+  ['exec', /^Google Colab 运行失败$/],
+  ['download', /^下载生成结果失败$/],
 ] as const)('names the failed CLI stage without exposing its output: %s', async (action, message) => {
   const commands = new Commands()
   commands.on[action] = () => failed('internal token=do-not-show /private/path')
@@ -401,7 +436,7 @@ it('tells a download the notebook could not make from a lost connection to Colab
   commands.on.exec = () => failed("ConnectionError: HTTPSConnectionPool(host='huggingface.co', port=443): Max retries exceeded\n")
   const colab = new ColabCli({ dataDir: dir, runner: commands })
 
-  await expect(colab.execute('node_26', png(), { prompt: '海', seed: 0 })).rejects.toThrow('Google Colab 运行失败，请重试')
+  await expect(colab.execute('node_26', png(), { prompt: '海', seed: 0 })).rejects.toThrow('Google Colab 运行失败')
 
   await colab.settled()
 })
@@ -742,7 +777,7 @@ it('ends a picture that takes more than twenty minutes, and gives the GPU back',
   commands.takes.exec = 21
   const colab = new ColabCli({ dataDir: dir, runner: commands })
 
-  await expect(colab.execute('node_24', png(), { prompt: '海', seed: 0 })).rejects.toThrow('Google Colab 运行失败，请重试')
+  await expect(colab.execute('node_24', png(), { prompt: '海', seed: 0 })).rejects.toThrow('Google Colab 运行失败')
 
   await colab.settled()
   expect(commands.running).toEqual([])

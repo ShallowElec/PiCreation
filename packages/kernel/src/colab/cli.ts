@@ -62,8 +62,8 @@ export interface ColabTask {
   seed: number
 }
 
-/** What a failed command's output says. */
-export type ColabFailure = 'login' | 'offline' | 'busy' | 'quota' | 'terms' | 'failed'
+/** What a failed command's output says. One that is `busy` is `full` where there is no other session to close. */
+export type ColabFailure = 'login' | 'offline' | 'busy' | 'full' | 'quota' | 'terms' | 'failed'
 export type ColabFailureStage = 'check' | 'create' | 'upload' | 'run' | 'download'
 
 /** A command that failed. What it wrote can carry traces of the sign-in, so it is not in here: an error may be logged whole. */
@@ -74,15 +74,16 @@ export class ColabCommandError extends Error {
   constructor(failure: ColabFailure, stage: ColabFailureStage) {
     const failed = {
       check: '无法检查 Google Colab CLI',
-      create: '创建 Google Colab 任务失败，请重试',
-      upload: '上传任务文件失败，请重试',
-      run: 'Google Colab 运行失败，请重试',
-      download: '下载生成结果失败，请重试',
+      create: '创建 Google Colab 任务失败',
+      upload: '上传任务文件失败',
+      run: 'Google Colab 运行失败',
+      download: '下载生成结果失败',
     }[stage]
     const message = {
       login: '请在终端运行 colab sessions 登录',
       offline: '无法连接 Google Colab，请检查网络',
       busy: '请先关闭 Colab 中的其他会话',
+      full: 'Colab 暂时没有可用的 GPU，请稍后重试',
       quota: 'Google Colab 当前额度不足',
       // The CLI cannot tell the two apart, and names both.
       terms: '请先在浏览器中打开 Colab 并接受条款；如已接受，请稍后重试',
@@ -97,11 +98,12 @@ export class ColabCommandError extends Error {
 
 /**
  * How 0.8.1 words the failures the person can do something about. A few words of these would not do: its tracebacks show
- * the code that asked, which is full of `auth` whatever went wrong.
+ * the code that asked, which is full of `auth` whatever went wrong. It asks for a new sign-in also where it could not
+ * reach Google to renew the one there is, so `offline` goes first.
  */
 const WORDS: [ColabFailure, RegExp][] = [
-  ['login', /To authorize colab-cli, visit this URL|^ColabRequestError: [\s\S]*:\s+(?:Unauthorized|Forbidden)\b|\('invalid_grant: /m],
   ['offline', /HTTPSConnectionPool\(|'Connection aborted\.'|^\[colab\] whoami: tokeninfo request failed: /m],
+  ['login', /To authorize colab-cli, visit this URL|^ColabRequestError: [\s\S]*:\s+(?:Unauthorized|Forbidden)\b|\('invalid_grant: /m],
   ['busy', /^\[colab\] Allocation refused \(precondition failed\)/m],
   ['quota', /^\[colab\] Backend rejected accelerator /m],
   ['terms', /^\[colab\] Backend returned HTTP \d+ while allocating .*\bTerms of Service\b/m],
@@ -110,10 +112,11 @@ const WORDS: [ColabFailure, RegExp][] = [
  * A `new` that fails so took no GPU: the CLI asked Colab for none yet, or Colab refused to give one. Not `terms`, as the
  * gateway error it stands for can hide the answer that gave one.
  */
-const REFUSED = new Set<ColabFailure>(['login', 'busy', 'quota'])
+const REFUSED = new Set<ColabFailure>(['login', 'busy', 'full', 'quota'])
+const failedAs = (failure: ColabFailure, error: unknown) => error instanceof ColabCommandError && error.failure === failure
 /** What to say of a GPU that may still be there: what kept that from being told, if the person can change it, and where to look. */
 const unclear = (error?: unknown) => {
-  const known = error instanceof Error && !(error instanceof ColabCommandError && error.failure === 'failed')
+  const known = error instanceof Error && !failedAs('failed', error)
   return `${known ? `${error.message}。` : ''}无法确认是否已释放，请在 Colab 的「管理会话」中查看`
 }
 
@@ -234,7 +237,7 @@ export class ColabCli {
     const files = await readdir(join(this.#dir, 'records')).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return []
       this.#log(`Google Colab: could not list the records of jobs: ${error.message}`)
-      throw new Error('无法读取任务记录', { cause: error })
+      throw new Error('无法读取任务记录，请检查应用数据文件夹的权限', { cause: error })
     })
     const ids = files
       .filter((file) => file.endsWith('.json'))
@@ -327,8 +330,13 @@ export class ColabCli {
     }
 
     // Not with the signal: cut off halfway, it can leave a GPU whose name it never stored, which `stop` cannot find.
-    const allocated = this.#call(record, ['new', '--session', record.session, '--gpu', 'T4'], undefined, ALLOCATE_TIMEOUT_MS).then(() =>
-      this.#update(record, 'allocated'),
+    const allocated = this.#call(record, ['new', '--session', record.session, '--gpu', 'T4'], undefined, ALLOCATE_TIMEOUT_MS).then(
+      () => this.#update(record, 'allocated'),
+      async (error: unknown) => {
+        // The CLI says in the same words that Colab is short of GPUs. Only its list can name other sessions to close.
+        const others = failedAs('busy', error) ? await this.#sessions(id).catch(() => []) : null
+        throw others?.length === 0 ? new ColabCommandError('full', 'create') : error
+      },
     )
     try {
       progress?.({ phase: '申请 T4', fraction: 0.1 })
@@ -544,8 +552,17 @@ export class ColabCli {
     signal?: AbortSignal,
     timeoutMs = 90_000,
   ): Promise<ColabCommandResult> {
-    // The CLI's debug log includes auth traces even on success. Keep it separate from the task's diagnostics.
-    return this.#run(command, timeoutMs, signal, ['--config', this.#configPath(job.id)])
+    const options = ['--config', this.#configPath(job.id)]
+    const identifies = command[0] === 'whoami'
+    // Only the CLI's log says that it asks for a sign-in as it could not reach Google to renew the one there is. The log
+    // includes auth traces even on success. Keep it to this command, whose output is none of the task's diagnostics.
+    if (identifies) options.push('--logtostderr')
+    try {
+      return await this.#run(command, timeoutMs, signal, options)
+    } catch (error) {
+      const why = !identifies && failedAs('login', error) && (await this.#account(job.id, signal).catch((reason: unknown) => reason))
+      throw failedAs('offline', why) ? why : error
+    }
   }
 
   /** Runs `command`, whose first word is what it does, with the CLI's own `options` before it. */
