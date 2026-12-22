@@ -146,7 +146,8 @@ export function filmRoutes(
     turn?: () => Promise<unknown>,
   ) => s.films.start(about, (at) => explained(said, () => work(at), at.signal), turn)
   return {
-    async checkFilm(output) {
+    async checkFilm(output, ctx) {
+      requireScope(ctx.principal, 'edit')
       const session = current()
       savedCut(session, output)
       const resolve = resolveAsset(session)

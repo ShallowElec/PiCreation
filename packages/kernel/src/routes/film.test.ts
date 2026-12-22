@@ -219,6 +219,13 @@ it('rejects stale cut values, absent picture media and callers without the requi
   await expect(kernel.dispatch('checkFilm', [await output()], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
 })
 
+it('runs no FFmpeg for someone who may only look at a project on a server, though it is theirs to open', async () => {
+  const run = vi.spyOn(ProcessSupervisor.prototype, 'run')
+  const guest: Principal = { ...viewer, scopes: ['own', 'view'] }
+  await expect(kernel.dispatch('checkFilm', [await output()], { principal: guest })).rejects.toMatchObject({ code: 'forbidden' })
+  expect(run).not.toHaveBeenCalled()
+})
+
 it('says among the check’s problems that this computer has no FFmpeg', async () => {
   vi.mocked(Components.prototype.found).mockRejectedValue(new Error('下载失败'))
   await expect(kernel.dispatch('checkFilm', [await output()], { principal: owner })).resolves.toMatchObject({

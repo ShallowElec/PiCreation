@@ -198,7 +198,7 @@ function Preflight({
           ))}
         </div>
       ) : (
-        <p className="film-export-ok">预检通过</p>
+        preflight && <p className="film-export-ok">预检通过</p>
       )}
     </section>
   )
@@ -345,13 +345,13 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const job = useStore(store, (s) => s.filmJob)
   const ongoing = filmUnderWay(job) ? job : undefined
   const exporting = useStore(store, exportUnderWay)?.id
+  const editable = holds(store.state, 'edit')
   const [chosen, setChosen] = useState<Output>({ format: 'mp4', captions: 'none' })
   const [preflight, setPreflight] = useState<FilmPreflight | null>(null)
-  const [checking, setChecking] = useState(true)
+  const [checking, setChecking] = useState(editable)
   const [problem, setProblem] = useState<string | null>(null)
   // The export looked at: the one under way, through to its record, or one chosen from 记录.
   const [at, setAt] = useState<string | null>(null)
-  const editable = holds(store.state, 'edit')
   const online = useStore(store, (s) => s.serverState?.online)
   const payload = useMemo(
     () => ({ documentId: store.state.documentId, episodeId: episode.id, cut, ...chosen }),
@@ -379,7 +379,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const busy = ongoing !== undefined
   useEffect(() => {
     // Nothing can start meanwhile, and the check would try the encoder the export is using.
-    if (busy) return
+    if (busy || !editable) return
     let live = true
     setChecking(true)
     setProblem(null)
@@ -400,7 +400,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
       live = false
     }
     // `online`: a server that has the FFmpeg is asked anew once it is back.
-  }, [payload, busy, online])
+  }, [payload, busy, editable, online])
 
   const selectIssue = (id: string | undefined) => {
     if (!id) return
@@ -429,7 +429,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   }
   // The server's disk may have room again once 导出 is pressed, which checks anew.
   const wrong = preflight?.errors.some(({ code }) => code !== 'room')
-  const blocked = checking || busy || !editable || !preflight || wrong
+  const blocked = checking || busy || !preflight || wrong
   const lacking = checking ? undefined : preflight?.errors.find(lacksFfmpeg)
 
   return (
@@ -480,6 +480,10 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
           <button type="button" className="pill" onClick={() => void api.cancelFilm(ongoing.id).catch(act.failed)}>
             取消
           </button>
+        ) : !editable ? (
+          <Unavailable look="pill primary" reason="viewer" why="向所有者申请编辑">
+            导出
+          </Unavailable>
         ) : lacking ? (
           <>
             {lacking.code === 'uninstalled' && <InstallWay store={store} onClose={onClose} />}

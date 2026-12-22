@@ -96,6 +96,20 @@ const exportRecord = (): FilmExport => ({
   warnings: [{ code: 'silence', message: '检测到无声片段', start: 1, end: 1.3 }],
 })
 
+/** The tips of what the dialog greys. */
+const greyed = (page: ReturnType<typeof mount>) =>
+  page.tagged('button').flatMap((button) => (button['aria-disabled'] === 'true' ? [button['data-tip']] : []))
+
+it('checks nothing for someone who may only look, and has them ask the owner', async () => {
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'own'] } })
+  const checkFilm = vi.spyOn(api, 'checkFilm')
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  expect(checkFilm).not.toHaveBeenCalled()
+  expect(page.text()).not.toMatch(/正在检查|预检通过/)
+  expect(greyed(page)).toEqual(['仅查看：向所有者申请编辑'])
+})
+
 it('blocks export on kernel preflight errors and closes only to locate the real offending item', async () => {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({
     durationFrames: 48,
@@ -129,10 +143,6 @@ describe('a check that fails for the machine, not the cut', () => {
     await page.settle()
     return page
   }
-  /** The tips of what the dialog greys. */
-  const greyed = (page: ReturnType<typeof mount>) =>
-    page.tagged('button').flatMap((button) => (button['aria-disabled'] === 'true' ? [button['data-tip']] : []))
-
   it('leaves 导出 on offer for a full disk, which is looked at again as it is pressed', async () => {
     const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
     const page = await finds('room', '服务器磁盘空间不足')
