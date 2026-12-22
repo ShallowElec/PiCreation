@@ -79,8 +79,17 @@ const job = (over: Partial<FilmJob> = {}): FilmJob => ({
   ...over,
 })
 
-/** A page of the owner's on a project whose film is being exported. */
-function page() {
+/** Why an export failed, as the kernel tells it. */
+const failed = job({ state: 'failed', error: '镜头「灯塔」无法读取' })
+
+/** What a device keeps for its pages. */
+const device = () => {
+  const kept = new Map<string, string>()
+  return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+}
+
+/** A page of the owner's, loaded while the project's film job is `filmJob`: under way, unless it ended before. */
+function page(filmJob = job()) {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
   vi.mocked(toast).mockClear()
   const session = {
@@ -96,7 +105,7 @@ function page() {
     preferences: { keys: {}, remoteMachines: false, budget: null },
     llmSpent: [],
     spent: [],
-    filmJob: job(),
+    filmJob,
     saved: { state: 'saved' },
     principal: { name: '小林', kind: 'person', scopes: ['view', 'edit', 'run', 'own'] },
   }
@@ -125,7 +134,7 @@ it.each<[string, (shown: Shown) => Promise<void>]>([
 
 it('says an export is done while its dialog is closed, and shows its record over what the window is at', async () => {
   const store = page()
-  followExports(store)
+  followExports(store, device())
   const shown = mount(<ExportRecord store={store} />)
   await shown.settle(() => store.set({ doc: documentOf(film([record])), filmJob: job({ state: 'done', progress: 100 }) }))
   const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
@@ -136,12 +145,12 @@ it('says an export is done while its dialog is closed, and shows its record over
 })
 
 it.each<[string, FilmJob | null, string]>([
-  ['failed', job({ state: 'failed', error: '镜头「灯塔」无法读取' }), '导出「初剪」失败：镜头「灯塔」无法读取'],
+  ['failed', failed, '导出「初剪」失败：镜头「灯塔」无法读取'],
   ['was cut off as the kernel stopped', null, '导出「初剪」已中断'],
 ])('says that an export %s, and starts it again of the cut as it is by then', async (_, ended, said) => {
   const store = page()
   const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
-  followExports(store)
+  followExports(store, device())
   store.set({ filmJob: ended })
   const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
   expect([text, action?.label]).toEqual([said, '重试'])
@@ -156,12 +165,46 @@ it.each<[string, FilmJob | null, string]>([
 it.each([
   ['it is done and the open dialog shows it', job({ state: 'done' }), 'owner', true],
   ['it was cancelled', job({ state: 'cancelled' }), 'owner', false],
-  ['another person started it', job({ state: 'done' }), 'ann', false],
-])('says nothing of an export when %s', (_, ended, id, open) => {
-  const store = page()
+  ['another person started it', failed, 'ann', false],
+])('says nothing of an export when %s, nor does the next page that loads', (_, ended, id, open) => {
   const by = { id, name: id }
-  store.set({ filmJob: job({ by }), exportDialog: open ? {} : null })
-  followExports(store)
+  const [store, storage] = [page(job({ by })), device()]
+  store.set({ exportDialog: open ? {} : null })
+  followExports(store, storage)
   store.set({ filmJob: { ...ended, by } })
   expect(toast).not.toHaveBeenCalled()
+  followExports(page({ ...ended, by }), storage)
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it('tells of an export that failed while no page was open as the next one loads, once on the device', () => {
+  const storage = device()
+  followExports(page(failed), storage)
+  const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action?.label]).toEqual(['导出「初剪」失败：镜头「灯塔」无法读取', '重试'])
+  followExports(page(failed), storage)
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['a toast', null],
+  ['the open dialog', {}],
+])('does not tell again as a page loads of a failure that %s told', (_, exportDialog) => {
+  const [store, storage] = [page(), device()]
+  store.set({ exportDialog })
+  followExports(store, storage)
+  store.set({ filmJob: failed })
+  followExports(page(failed), storage)
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it('tells of an export that the opening of another project ended once the page has loaded on that project', () => {
+  const ended = job({ state: 'interrupted' })
+  const [store, storage] = [page(), device()]
+  followExports(store, storage)
+  store.set({ filmJob: ended })
+  expect(toast).not.toHaveBeenCalled()
+  followExports(page(ended), storage)
+  const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action]).toEqual(['导出「初剪」已中断', undefined])
 })
