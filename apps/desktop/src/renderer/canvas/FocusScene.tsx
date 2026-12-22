@@ -343,8 +343,6 @@ export const FocusScene = memo(function FocusScene({
   const scene = useRef<HTMLDivElement>(null)
   const run = useStore(store, (s) => s.runs.get(id))
   const backend = useStore(store, (s) => s.backend)
-  // Whether the last press on the picture was on its clip's scrubber.
-  const scrubbed = useRef(false)
   // The clip the person paused, by its file: it plays in the view until paused, and another clip shown plays again.
   const [paused, setPaused] = useState<string | null>(null)
   // Hidden, the scene's pictures are fetched but decoded only as they first show, in the opening frames; decoding them
@@ -376,13 +374,17 @@ export const FocusScene = memo(function FocusScene({
   const [kept, setKept] = useState<{ url: string; image: HTMLImageElement } | null>(null)
   useEffect(() => {
     if (!under) return
+    let wanted = true
     const image = new Image()
     image.src = under
-    image.decode().then(
-      () => setKept({ url: under, image }),
-      () => undefined,
-    )
-    return () => setKept(null)
+    const keep = () => {
+      if (wanted) setKept({ url: under, image })
+    }
+    image.decode().then(keep, () => undefined)
+    return () => {
+      wanted = false
+      setKept(null)
+    }
   }, [under])
   const ready = decoded || url === kept?.url
   if (ready && (drawn.state !== asked || drawn.shown?.asset !== next?.asset)) setDrawn({ state: asked, shown: next })
@@ -573,10 +575,7 @@ export const FocusScene = memo(function FocusScene({
         style={placeStyle({ ...box, z: 0 }, 0)}
         aria-label={`当前：${p.name}`}
         aria-pressed={!choice}
-        onPointerDownCapture={(e) => (scrubbed.current = !!(e.target as Element).closest('.scrub'))}
-        // Firefox and Safari may send the click a drag along the scrubber ends in to the picture it is let go over. A
-        // click no press made, as a screen reader's, has a `detail` of 0.
-        onClick={(e) => (e.detail === 0 || !scrubbed.current) && choose(null)}
+        onClick={() => choose(null)}
       >
         <div className="card2d-media">
           {main}
