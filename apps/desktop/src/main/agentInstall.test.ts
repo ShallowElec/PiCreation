@@ -147,6 +147,13 @@ it.each<[string, AgentClient, () => Promise<unknown>, string, string]>([
     '.claude.json',
   ],
   ['a program of its name', 'claude-code', claude('{"mcpServers":{"picreation":{"command":"picreation"}}}'), 'taken', '.claude.json'],
+  [
+    'its own connection, once a program gives the token',
+    'claude-code',
+    claude(`{"mcpServers":{"picreation":{"type":"http","url":"${URL}","headersHelper":"token.sh"}}}`),
+    'taken',
+    '.claude.json',
+  ],
   ['a configuration that does not parse', 'claude-code', claude('{"theme": "dark",}'), 'unreadable', '.claude.json'],
   ['servers in a list', 'claude-code', claude('{"mcpServers":[]}'), 'unreadable', '.claude.json'],
   [

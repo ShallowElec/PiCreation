@@ -40,11 +40,16 @@ const set = (object: Fields, [key = '', ...rest]: readonly string[], value: unkn
   [key]: rest.length > 0 ? set(fields(object[key]) ?? {}, rest, value) : value,
 })
 
-/** Whether MCP server `entry` is PiCreation on this computer, at whatever port it had. */
-function isHere(entry: unknown): boolean {
-  const url = fields(entry)?.['url']
+/**
+ * Whether MCP server `entry` is PiCreation on this computer, at whatever port it had. Not one with a program that gives its
+ * headers: whatever token the entry holds, Claude Code sends the program's.
+ */
+function isOurs(entry: unknown): boolean {
+  const server = fields(entry)
+  const url = server?.['url']
   const at = typeof url === 'string' ? URL.parse(url) : null
-  return at?.protocol === 'http:' && LOOPBACK_HOSTS.includes(at.hostname) && at.pathname === '/mcp'
+  const here = at?.protocol === 'http:' && LOOPBACK_HOSTS.includes(at.hostname) && at.pathname === '/mcp'
+  return here && server?.['headersHelper'] === undefined
 }
 
 /** JSON string escaping is valid for TOML basic strings too, and keeps a token out of command arguments. */
@@ -128,7 +133,7 @@ export function claudeConfig(file: string, current: string, { url, token }: Conn
   const servers = fields(root?.['mcpServers'] ?? {})
   if (!root || !servers) throw new Conflict('unreadable', file)
   const entry = servers[NAME]
-  if (entry !== undefined && !isHere(entry)) throw new Conflict('taken', file)
+  if (entry !== undefined && !isOurs(entry)) throw new Conflict('taken', file)
 
   const at = ['mcpServers', NAME]
   const bearer = `Bearer ${token}`
