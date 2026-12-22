@@ -386,8 +386,9 @@ function clipPictures({ clip, hold, hd }: ClipInput, cut: Cut): string[] {
           `setpts=(PTS-STARTPTS)/${number(clip.speed)}`,
         ]
   const size = `scale=${cut.width}:${cut.height}`
-  // To BT.709, limited range, from whatever the source is in.
-  const colours = `${hd ? 'in_color_matrix=bt709:' : ''}out_color_matrix=bt709:out_range=tv`
+  // To BT.709, limited range, from whatever the source is in. The scaler's fast arithmetic makes a JPEG or a WebP darker.
+  const exact = 'flags=bicubic+accurate_rnd+full_chroma_int'
+  const colours = `${hd ? 'in_color_matrix=bt709:' : ''}out_color_matrix=bt709:out_range=tv:${exact}`
   if (clip.fit === 'contain')
     filters.push(
       `${size}:force_original_aspect_ratio=decrease:${colours}`,

@@ -225,7 +225,7 @@ describe('film render', () => {
       return args![args!.indexOf('-filter_complex') + 1]!.split(';').slice(0, 3)
     }
     for (const chain of [...(await chains(576)), ...(await chains(720))]) {
-      expect(chain).toContain('out_color_matrix=bt709:out_range=tv')
+      expect(chain).toContain('out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int')
       expect(chain).toContain('setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709')
     }
     const assumed = (chain: string) => chain.includes(':in_color_matrix=bt709')
