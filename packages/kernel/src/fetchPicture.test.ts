@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { lies, photo, UPRIGHT } from './fakePhoto'
 import { fetchPicture } from './fetchPicture'
 import { createKernel, type Kernel } from './kernel'
 
@@ -14,6 +15,7 @@ let server: Server
 let base = ''
 let png: Buffer
 let gif: Buffer
+let tiff: Buffer
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-fetch-'))
@@ -21,12 +23,14 @@ beforeAll(async () => {
   const pixels = sharp({ create: { width: 40, height: 30, channels: 3, background: '#80a040' } })
   png = await pixels.clone().png().toBuffer()
   gif = await pixels.clone().gif().toBuffer()
+  tiff = await photo(6).tiff().toBuffer()
   server = createServer((req, res) => {
     // As a proxy, the server is asked for the whole address.
     if (req.url === '/cat.png' || req.url === 'http://pictures.invalid/cat.png')
       res.writeHead(200, { 'content-type': 'image/png' }).end(png)
     else if (req.url === '/moved') res.writeHead(302, { location: '/cat.png' }).end()
     else if (req.url === '/cat.gif') res.writeHead(200, { 'content-type': 'image/gif' }).end(gif)
+    else if (req.url === '/photo.tiff') res.writeHead(200, { 'content-type': 'image/tiff' }).end(tiff)
     else if (req.url === '/page') res.writeHead(200, { 'content-type': 'text/html' }).end('<html></html>')
     else if (req.url === '/huge') res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(60 * 2 ** 20) }).end()
     else if (req.url === '/stream') {
@@ -59,6 +63,10 @@ describe('importing a picture from an address', () => {
     const asset = await kernel.importUrl(`${base}/cat.gif`)
     expect(asset).toMatch(/\.png$/)
     expect(await kernel.pictureInfo(asset)).toMatchObject({ width: 40, height: 30 })
+  })
+
+  it('turns a TIFF into a PNG as it shows, not as the camera stored it', async () => {
+    expect(await lies(await fetchPicture(`${base}/photo.tiff`))).toEqual(UPRIGHT)
   })
 
   it.each([

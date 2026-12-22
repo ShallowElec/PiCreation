@@ -6,11 +6,12 @@ import { fileURLToPath } from 'node:url'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import sharp, { type Sharp } from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { contactSheet } from './delivery'
 import { extract } from './extract'
 import { lies, photo, UPRIGHT } from './fakePhoto'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, RunState } from './shared/api'
-import { NAMING, type ExportOptions } from './shared/delivery'
+import { NAMING, type ExportOptions, type SheetOptions } from './shared/delivery'
 import { defaultRecipe, fitChange, fitRecipe, IMAGE, inputEdges, PROMPT, readImage, type ImageParams, type Recipe } from './shared/image'
 import { TEXT, TEXT_OUT } from './shared/text'
 import { readiness } from './shared/readiness'
@@ -142,6 +143,17 @@ describe('exporting pictures', () => {
     const meta = await sharp(join(out, file ?? '')).metadata()
     expect(meta).toMatchObject({ format: decoded, width: w, height: h })
     expect(result).toEqual({ files: 1, bytes: (await readFile(join(out, file ?? ''))).length, folder: out })
+  })
+
+  it.each([
+    [{ kind: 'original' }, '40×20'],
+    [{ kind: 'long', px: 20 }, '20×10'],
+    [{ kind: 'scale', factor: 2 }, '80×40'],
+  ] as const)('writes a photo as it shows, not as the camera stored it, at the size asked for (%j)', async (size, shown) => {
+    const id = await picture('照片', null, 40, 20, { x: 0, y: 0 }, photo(6))
+    const out = await folder()
+    await kernel.exportPictures(options([id], { size }), out, 'job')
+    expect(await lies(join(out, (await readdir(out))[0] ?? ''))).toEqual({ ...UPRIGHT, size: shown })
   })
 
   it('embeds the recipe as PNG text, and as XMP in JPEG and WebP, only when asked', async () => {
@@ -338,6 +350,21 @@ describe('contact sheets', () => {
     expect(tall.width).toBeLessThan(400)
     expect(tall.height).toBeGreaterThan(600)
     expect((await sheet(3, 400)).width).toBeGreaterThan(1200)
+  })
+
+  it('shows a photo stored on its side as the same one stored upright', async () => {
+    const pixels = async (orientation: number) => {
+      const path = join(await folder(), 'photo.png')
+      await photo(orientation).png().toFile(path)
+      const shown = { kind: 'image' as const, name: '照片', asset: '', path, width: 40, height: 20, recipe: null, edits: [] }
+      const options: SheetOptions = { pictures: [], title: '海边', columns: 1, tile: 200, background: 'white', format: 'png' }
+      return sharp(await contactSheet([shown], options, new Date(0)))
+        .raw()
+        .toBuffer()
+    }
+    const [turned, upright] = [await pixels(6), await pixels(1)]
+    // Where two colours meet, one enlarged along its other side first comes out a little otherwise.
+    expect(turned.some((value, i) => Math.abs(value - (upright[i] ?? 0)) > 200)).toBe(false)
   })
 
   it('names a model missing from the library as the recipe does, never by its hash', async () => {
