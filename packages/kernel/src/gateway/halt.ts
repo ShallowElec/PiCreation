@@ -75,6 +75,8 @@ export interface HaltDeps {
   settings: GatewayFile
   /** Makes a call of the worker's as its admin. */
   call<T>(name: string, args: unknown[]): Promise<T>
+  /** How many films are being made. */
+  films(): number
   now(): number
   /** The machine shuts down at `at`: every kernel tells its pages, and no other film is exported. */
   closing(at: number): void
@@ -115,6 +117,8 @@ export class HaltRule {
     if (ms === null) return
     const { bootedAt, now } = await this.#d.call<WorkerHello>('workerHello', [])
     this.#capAt = this.#d.now() + ms - (now - bootedAt)
+    // One started again past the cap shuts the machine down as soon as it is told to, and has not heard of the films yet.
+    if (this.#d.films()) await this.#d.call('idleKeep', [FILM_MS / MINUTE])
     this.#tick()
   }
 

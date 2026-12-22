@@ -334,6 +334,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       ? new HaltRule({
           settings: halting,
           call: (call, args) => worker.call(call, args),
+          films: () => kernels.films(),
           now,
           closing: (at) => {
             kernels.closeFilms(CLOSING)

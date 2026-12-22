@@ -14,6 +14,12 @@ const HOUR = 60 * MINUTE
 let calls: { name: string; args: unknown[]; at: number }[]
 let closing: number[]
 let rule: HaltRule | undefined
+/** The worker's idle shutdown, which does as told; without it the worker only answers. */
+let worker: IdleShutdown | undefined
+/** When the machine was turned off. */
+let halted: number[]
+/** How many films are being made. */
+let films: number
 let dir: string
 
 beforeEach(async () => {
@@ -21,27 +27,41 @@ beforeEach(async () => {
   vi.useFakeTimers({ now: 1_000 * HOUR })
   calls = []
   closing = []
+  worker = undefined
+  halted = []
+  films = 0
 })
 afterEach(async () => {
   rule?.close()
+  worker?.close()
   vi.useRealTimers()
   await rm(dir, { recursive: true, force: true })
 })
 
-/**
- * A rule for a machine that booted `upMs` ago, with `settings`; its worker answers every call at once, and does as told
- * with its idle shutdown `idle` when it has one.
- */
-async function started(settings: GatewayFile, upMs = 0, idle?: IdleShutdown): Promise<HaltRule> {
+/** The idle shutdown of a worker that starts now, and has jobs while `busy` says so. */
+const newWorker = (busy = () => false) =>
+  new IdleShutdown({
+    file: join(dir, 'idle.json'),
+    busy,
+    now: Date.now,
+    halt: async () => void halted.push(Date.now()),
+    changed: (state) => rule?.heard(state),
+    log: () => undefined,
+  })
+
+/** A rule for a machine that booted `upMs` ago, with `settings`; its worker answers every call at once. */
+async function started(settings: GatewayFile, upMs = 0): Promise<HaltRule> {
+  const bootedAt = Date.now() - upMs
   rule = new HaltRule({
     settings,
     call: async <T>(name: string, args: unknown[]) => {
       calls.push({ name, args, at: Date.now() })
-      if (name === 'idleSettings') await idle?.set(args[0] as IdleSettings)
-      if (name === 'idleKeep') idle?.keep(args[0] as number)
-      if (name === 'idleShutdown') idle?.soon()
-      return (name === 'workerHello' ? { bootedAt: Date.now() - upMs, now: Date.now() } : null) as T
+      if (name === 'idleSettings') await worker?.set(args[0] as IdleSettings)
+      if (name === 'idleKeep') worker?.keep(args[0] as number)
+      if (name === 'idleShutdown') worker?.soon()
+      return (name === 'workerHello' ? { bootedAt, now: Date.now() } : null) as T
     },
+    films: () => films,
     now: Date.now,
     closing: (at) => closing.push(at),
     log: () => undefined,
@@ -98,24 +118,32 @@ it.each([
   ['whose last job ends after the cap', true, 70 * MINUTE],
 ])('keeps a machine %s on past its cost cap while a film is made, and lets it go soon after', async (_, idleShutdown, jobMs) => {
   const start = Date.now()
-  const halted: number[] = []
-  const idle = new IdleShutdown({
-    file: join(dir, 'idle.json'),
-    busy: () => Date.now() < start + jobMs,
-    now: Date.now,
-    halt: async () => void halted.push(Date.now()),
-    changed: (state) => rule?.heard(state),
-    log: () => undefined,
-  })
-  const film = await started({ haltAllowed: true, cap: { hours: 1 }, idleShutdown }, 0, idle)
+  worker = newWorker(() => Date.now() < start + jobMs)
+  const film = await started({ haltAllowed: true, cap: { hours: 1 }, idleShutdown })
   for (let minute = 0; minute < 80; minute++) {
     film.filming()
     await vi.advanceTimersByTimeAsync(MINUTE)
-    idle.activity()
+    worker.activity()
   }
   expect(halted).toEqual([])
   await vi.advanceTimersByTimeAsync(3 * MINUTE)
-  idle.close()
+  expect(halted).toHaveLength(1)
+})
+
+it('keeps the machine on past its cost cap when the worker starts again while a film is made, and lets it go after', async () => {
+  worker = newWorker()
+  const film = await started({ haltAllowed: true, cap: { hours: 1 } })
+  films = 1
+  for (let minute = 0; minute < 62; minute++) {
+    film.filming()
+    await vi.advanceTimersByTimeAsync(MINUTE)
+  }
+  worker.close()
+  worker = newWorker()
+  await film.start()
+  await vi.advanceTimersByTimeAsync(MINUTE - 1)
+  expect(halted).toEqual([])
+  await vi.advanceTimersByTimeAsync(20 * MINUTE)
   expect(halted).toHaveLength(1)
 })
 
