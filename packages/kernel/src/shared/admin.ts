@@ -101,8 +101,11 @@ export const ADMIN_CALLS = {
   }>(),
   'tokens.list': call('admin').returns<Principal[]>(),
   'tokens.revoke': call('admin', z.strictObject({ id: z.string() })).returns(),
-  /** Token `id` is in the agent configuration it was made for: revokes those made for the same one before. */
-  'tokens.installed': call('admin', z.strictObject({ id: z.string() })).returns(),
+  /**
+   * Token `id` is in the agent configuration it was made for: revokes those made for the same one before, and token
+   * `replaced`, which was in its place, if it was made for a configuration too.
+   */
+  'tokens.installed': call('admin', z.strictObject({ id: z.string(), replaced: z.string().optional() })).returns(),
   /** Makes a one-time code a device redeems at `/pair` for a token of kind `device`; see `Principals.startPairing`. */
   'pair.start': call('admin', pairRequestSchema).returns<{ code: string; expiresAt: number; urls: string[] }>(),
   'remote.get': call('admin').returns<RemoteState>(),

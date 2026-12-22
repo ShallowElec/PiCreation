@@ -292,19 +292,25 @@ export class Principals {
       expiresAt: ttlMs === null ? null : now + ttlMs,
     }
     this.#stored.set(id, { ...principal, hash: sha256(secret).toString('hex'), installedIn })
-    await this.#save()
+    await this.#save().catch((error: unknown) => {
+      // Nobody is given it now, and the next save would keep it listed for good.
+      this.#stored.delete(id)
+      throw error
+    })
     return { principal, token: `pc_${id}_${secret}` }
   }
 
   /**
-   * Token `id` is in the agent configuration it was made for: revokes every other made for that one, whose place it took.
-   * There is more than one when an install before was cut off.
+   * Token `id` is in the agent configuration it was made for: revokes those made for that one before, of which an install
+   * that was cut off may have left several, and `replaced`, the token it took the place of, which was made for another path
+   * when the configuration has moved since. One the person made for no configuration stays.
    */
-  async installed(id: string): Promise<void> {
+  async installed(id: string, replaced = ''): Promise<void> {
     const file = this.#stored.get(id)?.installedIn
     if (file === undefined) return
-    const replaced = [...this.#stored.values()].filter((t) => t.installedIn === file && t.id !== id)
-    for (const token of replaced) await this.revoke(token.id)
+    const [, before] = TOKEN.exec(replaced) ?? []
+    const others = [...this.#stored.values()].filter((t) => t.id !== id && t.installedIn !== undefined)
+    for (const token of others) if (token.installedIn === file || token.id === before) await this.revoke(token.id)
   }
 
   /** Makes a code a device redeems for a token with `scopes` that works `ttlMs` from then (null: for good). */
@@ -336,11 +342,19 @@ export class Principals {
     for (const [code, { expiresAt }] of this.#pairings) if (now >= expiresAt) this.#pairings.delete(code)
   }
 
-  /** Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. */
+  /**
+   * Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. One whose end cannot be saved
+   * stays, listed for the person to revoke again: the next start would bring it back all the same.
+   */
   async revoke(id: string): Promise<void> {
-    if (!this.#stored.delete(id)) throw new KernelError('not-found', '没有这个令牌')
+    const token = this.#stored.get(id)
+    if (!token) throw new KernelError('not-found', '没有这个令牌')
+    this.#stored.delete(id)
     for (const listener of this.#revoked) listener(id)
-    await this.#save()
+    await this.#save().catch((error: unknown) => {
+      this.#stored.set(id, token)
+      throw error
+    })
   }
 
   /** Every token made, newest first, expired ones too: the person sees them and revokes them. */

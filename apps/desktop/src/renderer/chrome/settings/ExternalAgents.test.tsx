@@ -156,6 +156,11 @@ it('installs into a coding agent with what the form grants, asks for no name, an
 it.each<[string, AgentInstallResult, string]>([
   ['which skills it kept', { state: 'installed', kept: ['picreation', 'mine'] }, '已保留你改过的 Skill：picreation、mine'],
   [
+    'that the token before still works',
+    { state: 'installed', kept: [], unrevoked: true },
+    '旧访问令牌撤销失败，请在「已发出的令牌」中撤销',
+  ],
+  [
     'what stopped it and what helps',
     { state: 'conflict', kind: 'taken', path: '~/.claude.json' },
     '~/.claude.json 里已有名为 picreation 的连接，未改动。删除它后重试',

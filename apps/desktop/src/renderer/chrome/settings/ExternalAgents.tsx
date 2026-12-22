@@ -435,7 +435,8 @@ function Install({ install, granted, made }: { install: Shell['security']['insta
       if (result.state === 'conflict') setSaid({ text: STOPPED[result.kind](result.path, agent), bad: true })
       if (result.state !== 'installed') return
       const kept = result.kept.length > 0 ? `。${keptSkills(result.kept)}` : ''
-      setSaid({ text: `已安装，重启 ${agent} 后生效${kept}` })
+      const old = result.unrevoked ? '。旧访问令牌撤销失败，请在「已发出的令牌」中撤销' : ''
+      setSaid({ text: `已安装，重启 ${agent} 后生效${kept}${old}`, bad: result.unrevoked })
       made()
     } finally {
       setInstalling(false)

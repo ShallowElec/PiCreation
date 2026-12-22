@@ -1,12 +1,13 @@
-import { writeFileSync } from 'node:fs'
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { existsSync, readFileSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AGENT_SKILLS, type AgentClient, type AgentInstallResult } from '../shared/shell'
 import { installAgent, saveSkill, type AgentInstallation } from './agentInstall'
 
-// Tells a test of each call to the disk just before it, to have the agent save meanwhile, or the disk refuse.
+// Tells a test of each call to the disk just before it, and of each pause, which takes no time here: to have the agent
+// save meanwhile, or the disk refuse.
 const disk = vi.hoisted(() => ({ before: undefined as ((call: string, path: string, to?: string) => void) | undefined }))
 vi.mock(import('node:fs/promises'), async (original) => {
   const calls: Record<string, unknown> = { ...(await original()) }
@@ -26,6 +27,11 @@ vi.mock(import('node:fs'), async (original) => {
   }
   return { ...actual, renameSync }
 })
+vi.mock(import('node:timers/promises'), async (original) => {
+  const actual = await original()
+  const setTimeout = async (ms?: number) => disk.before?.('pause', String(ms))
+  return { ...actual, setTimeout: setTimeout as typeof actual.setTimeout }
+})
 
 /** The skills as the app ships them. */
 const SKILLS = join(import.meta.dirname, '../../../../packages/agent/skills')
@@ -36,8 +42,12 @@ const CODEX = `[mcp_servers.picreation]\nurl = "${URL}"\nhttp_headers = { "Autho
 let root = ''
 let home = ''
 let shipped = ''
-/** What was done with the token made for an install: taken back, or its forerunners. */
-let token = { undo: vi.fn(() => Promise.resolve()), done: vi.fn(() => Promise.resolve()) }
+/** What an install does with the token made for it: takes it back, or says that it is in place of one before. */
+const made = () => ({ undo: vi.fn(() => Promise.resolve()), done: vi.fn((_replaced?: string) => Promise.resolve()) })
+let token = made()
+
+/** What the app calls all it makes on the way to its place. */
+const OWN = /\/\.picreation-[0-9a-f-]{36}$/
 
 /** Writes `text` at `path`, making its folders. */
 async function put(path: string, text: string): Promise<void> {
@@ -49,7 +59,7 @@ beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'picreation-agent-')))
   home = join(root, 'home')
   shipped = join(root, 'shipped')
-  token = { undo: vi.fn(() => Promise.resolve()), done: vi.fn(() => Promise.resolve()) }
+  token = made()
   await mkdir(home)
   await put(join(shipped, 'picreation', 'references', 'tools.md'), 'tools\n')
   for (const name of AGENT_SKILLS) await put(join(shipped, name, 'SKILL.md'), `# ${name}\n`)
@@ -91,7 +101,18 @@ it('installs every skill whole and the connection into Codex, keeping what its c
   expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
   expect(await readFile(config, 'utf8')).toBe(`${held}\n${CODEX}`)
   expect(await tree(join(home, '.codex', 'skills'))).toMatchObject(await tree(shipped))
-  expect((await lstat(config)).mode & 0o777).toBe(0o600)
+})
+
+it('writes the token for the person alone to read, on its way to the configuration too', async () => {
+  const config = join(home, '.codex', 'config.toml')
+  await put(config, 'a = 1\n')
+  const modes = new Set<number>()
+  disk.before = (_, path) => {
+    const written = OWN.test(path) ? statSync(path, { throwIfNoEntry: false }) : undefined
+    if (written?.isFile()) modes.add(written.mode & 0o777)
+  }
+  await install('codex')
+  expect([...modes, statSync(config).mode & 0o777]).toEqual([0o600, 0o600])
 })
 
 const HEADERS = `"headers": {\n        "Authorization": "Bearer ${TOKEN}"\n      }`
@@ -122,14 +143,16 @@ it.each([
   expect(await readFile(join(home, '.claude.json'), 'utf8')).toBe(after)
 })
 
-it('installing again renews the address and token where they are, says the type Claude Code skips it without, and lets go of the token before', async () => {
+it('installing again renews the address and token where they are, says the type Claude Code skips it without, and only then lets go of the token before', async () => {
   const config = join(home, '.claude.json')
   const mine = (url: string, bearer: string, type = '') =>
     `{"mcpServers": {"picreation": {"timeout": 9, "url": "${url}", "headers": {"X-Mine": "1", "authorization": "Bearer ${bearer}"}${type}}}, "a": 1}`
   await put(config, mine('http://localhost:47621/mcp', 'pc_before'))
+  const letGo: unknown[] = []
+  token.done.mockImplementation(async (replaced) => void letGo.push(replaced, await readFile(config, 'utf8')))
   expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
-  expect(await readFile(config, 'utf8')).toBe(mine(URL, TOKEN, ', "type": "http"'))
-  expect([token.done.mock.calls.length, token.undo.mock.calls.length]).toEqual([1, 0])
+  expect(letGo).toEqual(['pc_before', mine(URL, TOKEN, ', "type": "http"')])
+  expect(token.undo).not.toHaveBeenCalled()
 })
 
 const claude = (config: string) => () => put(join(home, '.claude.json'), config)
@@ -187,17 +210,6 @@ it('changes nothing and makes no token when the person says no', async () => {
   expect(await tree(home)).toEqual({})
 })
 
-/** What the app calls all it makes on the way to its place. */
-const OWN = /\/\.picreation-[0-9a-f-]{36}$/
-
-/** Has the agent save its configuration, `text` first and one more line each time, just as the install writes its own. */
-function savedMeanwhile(config: string, text: string, times: number): void {
-  let saved = 0
-  disk.before = (call, path) => {
-    if (call === 'writeFile' && OWN.test(path) && saved < times) writeFileSync(config, `${text}\nn${++saved} = true\n`)
-  }
-}
-
 it('keeps what the agent saves while the person decides', async () => {
   const config = join(home, '.codex', 'config.toml')
   await put(config, 'a = 1\n')
@@ -206,49 +218,125 @@ it('keeps what the agent saves while the person decides', async () => {
   expect(await readFile(config, 'utf8')).toBe(`a = 1\nb = 2\n\n${CODEX}`)
 })
 
-it('keeps what the agent saves while the connection is being written', async () => {
+/** Has the agent save its configuration at each call that `when` picks, `times` at most, with one more line each time. */
+function saves(config: string, times: number, when: (call: string, path: string) => boolean): void {
+  let saved = 0
+  disk.before = (call, path) => {
+    if (saved < times && when(call, path)) writeFileSync(config, `a = 2\nn${++saved} = true\n`)
+  }
+}
+
+/** When it may: just as the install writes the file, or right after, with what it had read of it before. */
+const SAVES: [string, (call: string, path: string) => boolean][] = [
+  ['while the connection is being written', (call, path) => call === 'writeFile' && OWN.test(path)],
+  ['over the connection', (call) => call === 'pause'],
+]
+
+it.each(SAVES)('keeps what the agent saves %s', async (_, when) => {
   const config = join(home, '.codex', 'config.toml')
   await put(config, 'a = 1\n')
-  savedMeanwhile(config, 'a = 2', 1)
+  saves(config, 1, when)
   expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
   expect(await readFile(config, 'utf8')).toBe(`a = 2\nn1 = true\n\n${CODEX}`)
 })
 
-it('gives up on a configuration that never holds still, leaving it as the agent last saved it', async () => {
+it.each(SAVES)('gives up on an agent that goes on saving %s, leaving its configuration as it last saved that', async (_, when) => {
   const config = join(home, '.codex', 'config.toml')
   await put(config, 'a = 1\n')
-  savedMeanwhile(config, 'a = 2', Infinity)
+  saves(config, Infinity, when)
   expect(await install('codex')).toEqual({ state: 'conflict', kind: 'busy', path: config })
   expect(await tree(home)).toEqual({ '.codex': null, '.codex/config.toml': expect.stringMatching(/^a = 2\nn\d+ = true\n$/) as string })
-  expect(token.undo).toHaveBeenCalledOnce()
+  expect([token.undo.mock.calls.length, token.done.mock.calls.length]).toEqual([1, 0])
+})
+
+/** What Claude Code's configuration holds, once the connection is in it, next to `held`. */
+const connected = (held: object) => ({
+  ...held,
+  mcpServers: { picreation: { type: 'http', url: URL, headers: { Authorization: `Bearer ${TOKEN}` } } },
+})
+
+it('takes turns with Claude Code by its own lock, so that each keeps what the other saved', async () => {
+  const config = join(home, '.claude.json')
+  await put(config, '{}')
+  let saved = 0
+  // It is hard at work, and saves whenever it finds its lock free.
+  disk.before = () => {
+    if (!existsSync(`${config}.lock`))
+      writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), saved: ++saved }))
+  }
+  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
+  disk.before = undefined
+  expect(JSON.parse(await readFile(config, 'utf8'))).toEqual(connected({ saved }))
+  expect(existsSync(`${config}.lock`)).toBe(false)
+})
+
+it.each([
+  ['until Claude Code has saved and let go of it', 3, 60, 2],
+  ['2 s when it was left behind, and leaves it there', Infinity, 2000, 1],
+])('waits for a lock %s', async (_, last, waited, a) => {
+  const config = join(home, '.claude.json')
+  const lock = `${config}.lock`
+  await put(config, '{"a":1}')
+  await mkdir(lock)
+  const pauses: number[] = []
+  disk.before = (call, ms) => {
+    if (call !== 'pause') return
+    if (pauses.push(Number(ms)) !== last) return
+    writeFileSync(config, '{"a":2}')
+    rmdirSync(lock)
+  }
+  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
+  expect(JSON.parse(await readFile(config, 'utf8'))).toEqual(connected({ a }))
+  // The last pause comes after the file is written.
+  expect(pauses.slice(0, -1).reduce((sum, ms) => sum + ms, 0)).toBe(waited)
+  expect(existsSync(lock)).toBe(a === 1)
 })
 
 /** Whether a call puts what the app made on the way in the place of `name`. */
 const places = (name: string) => (call: string, _: string, to?: string) => call === 'rename' && to?.endsWith(`/${name}`) === true
 
-/** Has the disk refuse the first call that `when` picks. */
-const refuse = (when: (call: string, path: string, to?: string) => boolean) => () => {
-  disk.before = (...call) => {
-    if (!when(...call)) return
-    disk.before = undefined
-    throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+it('has all in place or nothing at all, the token too, whichever call fails', async () => {
+  const logged = vi.spyOn(console, 'error').mockReturnValue()
+  const connect = (bearer: string) => async () => {
+    disk.before?.('connect', '')
+    return { url: URL, token: bearer, undo: token.undo, done: async () => disk.before?.('done', '') }
   }
-}
-it.each<[string, () => void, Partial<AgentInstallation>, number]>([
-  ['a skill cannot be written', refuse((call, path) => call === 'writeFile' && path.includes('/new/references/')), {}, 0],
-  ['a skill cannot be put in its place', refuse(places('picreation-shot-list')), {}, 0],
-  ['the token cannot be made', () => undefined, { connect: () => Promise.reject(new Error('no kernel')) }, 0],
-  ['the configuration cannot be written', refuse((call, path) => call === 'writeFile' && OWN.test(path)), {}, 1],
-])('takes everything back, the token too, when %s', async (_, arrange, over, revoked) => {
-  await put(join(home, '.claude.json'), '{ "theme": "dark" }')
-  await install('claude-code')
-  // The app has moved on since, so each skill is replaced before the step that fails.
-  await put(join(shipped, 'picreation', 'SKILL.md'), '# newer\n')
-  const before = await tree(home)
-  arrange()
-  await expect(install('claude-code', over)).rejects.toThrow()
-  expect(await tree(home)).toEqual(before)
-  expect(token.undo).toHaveBeenCalledTimes(revoked)
+  await install('claude-code', { connect: connect('pc_before') })
+  // The app has moved on since, so each skill is replaced.
+  for (const name of AGENT_SKILLS) await put(join(shipped, name, 'SKILL.md'), '# newer\n')
+  const start = join(root, 'start')
+  await cp(home, start, { recursive: true })
+  const calls: string[] = []
+  let placed = 0
+  disk.before = (...call) => {
+    if (places('.claude.json')(...call)) placed = calls.length
+    calls.push(call.join(' ').replaceAll(/\/\.?picreation[^/ ]*/g, '/*'))
+  }
+  await install('claude-code', { connect: connect(TOKEN) })
+  disk.before = undefined
+  const [before, after] = [await tree(start), await tree(home)]
+
+  // Each call that can fail, and of those it makes for each skill the last one's.
+  for (const [call, at] of new Map(calls.map((call, at) => [call, at]))) {
+    if (call.startsWith('pause')) continue
+    await rm(home, { recursive: true })
+    await cp(start, home, { recursive: true })
+    token = made()
+    let count = 0
+    disk.before = () => {
+      if (count++ === at) throw new Error(`refused: ${call}`)
+    }
+    const result = await install('claude-code', { connect: connect(TOKEN) }).catch(() => undefined)
+    disk.before = undefined
+    // What could not be tidied up goes with the next install, and the agent's lock once that is old.
+    const left = Object.fromEntries(Object.entries(await tree(home)).filter(([path]) => !/\.picreation-|\.lock$/.test(path)))
+    const stands = at > placed || result !== undefined
+    const installed = { state: 'installed', kept: [], ...(call === 'done ' && { unrevoked: true }) }
+    expect(result, call).toEqual(stands ? installed : undefined)
+    expect(left, call).toEqual(stands ? after : before)
+    expect(token.undo.mock.calls.length, call).toBe(!stands && at > calls.indexOf('connect ') ? 1 : 0)
+  }
+  logged.mockRestore()
 })
 
 it('takes back even the folders it made when the name is taken after the person agreed', async () => {
@@ -300,7 +388,9 @@ it.each([
   const skills = await readdir(join(home, '.claude', 'skills'))
   expect(skills.filter((name) => !AGENT_SKILLS.some((skill) => skill === name))).toEqual([])
   expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
-  expect(Object.keys(await tree(home)).sort()).toEqual(whole.sort())
+  // But for the agent's lock, which it takes itself once that is old.
+  const left = Object.keys(await tree(home)).filter((path) => path !== '.claude.json.lock')
+  expect(left.sort()).toEqual(whole.sort())
 })
 
 /** Lets nobody, or with `mode` 0o700 the person again, write in skill `folder` and the folder in it. */

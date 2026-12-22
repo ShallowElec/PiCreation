@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -92,6 +92,31 @@ it('revokes the token an agent configuration held before once a new one is in it
   expect(all).toContain(old.principal.id)
   await store.installed(made.principal.id)
   expect(store.list().map((p) => p.id)).toEqual(all.filter((id) => id !== old.principal.id))
+})
+
+it('revokes the token a new one replaced though its configuration has moved since, but none the person made', async () => {
+  const store = await principals()
+  const moved = await store.create(request(null), CODEX)
+  const own = await store.create(request(null))
+  const made = await store.create(request(null), '/home/a/dotfiles/config.toml')
+  for (const { token } of [own, moved]) await store.installed(made.principal.id, token)
+  const left = [own, made].map(({ principal }) => principal.id)
+  expect(new Set(store.list().map((p) => p.id))).toEqual(new Set(left))
+})
+
+it('lists no token it could not save, and still lists one whose end it could not save, to be revoked again', async () => {
+  const store = await principals()
+  const old = await store.create(request(null), CODEX)
+  const made = await store.create(request(null), CODEX)
+  // A folder where the file should be makes each save fail.
+  await rm(file)
+  await mkdir(file)
+  await expect(store.create(request(null))).rejects.toThrow()
+  await expect(store.installed(made.principal.id)).rejects.toThrow()
+  expect(new Set(store.list().map((p) => p.id))).toEqual(new Set([old.principal.id, made.principal.id]))
+  await rm(file, { recursive: true })
+  await store.installed(made.principal.id)
+  expect(store.list().map((p) => p.id)).toEqual([made.principal.id])
 })
 
 it('tells nobody which agent configuration a token was made for', async () => {

@@ -221,7 +221,7 @@ export function security(
               url: mcp!.url,
               token,
               undo: () => admin('tokens.revoke', { id: principal.id }),
-              done: () => admin('tokens.installed', { id: principal.id }),
+              done: (replaced) => admin('tokens.installed', { id: principal.id, replaced }),
             }
           },
         })

@@ -10,8 +10,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { access, constants, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { AGENT_SKILLS, type AgentClient, type AgentInstallResult } from '../shared/shell'
-import { claudeConfig, codexConfig, Conflict, type Connection } from './agentConfig'
+import { claudeConfig, codexConfig, Conflict, type Connection, type Edited } from './agentConfig'
 
 /** The file in an installed skill that says what the others were as the app put them, which tells whether they changed since. */
 const MARK = '.picreation'
@@ -26,6 +27,16 @@ const TEMPORARY = /^\.picreation-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 /** How often a configuration that keeps changing is read again before the install gives up. */
 const TRIES = 5
 
+/** How often the app looks whether an agent has let go of its lock, and how long it waits in between: 2 s at most. */
+const LOCK_TRIES = 100
+const LOCK_PAUSE_MS = 20
+
+/**
+ * How long after writing a configuration the app looks at it again. An agent that had read it before saves over it what it
+ * read: Claude Code takes less than 10 ms from one to the other, and Codex less than 1.
+ */
+const SAVING_MS = 50
+
 /** What the system answers when it does not let the app read, write or replace a file. */
 const DENIED: ReadonlySet<string | undefined> = new Set(['EACCES', 'EPERM', 'EROFS'])
 
@@ -33,6 +44,14 @@ const DENIED: ReadonlySet<string | undefined> = new Set(['EACCES', 'EPERM', 'ERO
 interface Step {
   undo?: () => Promise<unknown>
   done?: () => Promise<unknown>
+}
+
+/** PiCreation's connection as the kernel made it, with a token of its own, for one configuration. */
+interface MadeConnection extends Connection {
+  /** Revokes the token, when an install that could not be finished leaves it unused. */
+  undo(): Promise<unknown>
+  /** Revokes, once the configuration holds the token, those made for it before and `replaced`, the one it held. */
+  done(replaced?: string): Promise<unknown>
 }
 
 /** What an install will write, for the person to agree to. */
@@ -57,12 +76,12 @@ export interface AgentInstallation {
   skillSource: string
   /** Asks the person, once nothing seen so far stops the install and before anything is written. */
   confirm(plan: AgentPlan): Promise<boolean>
-  /** Makes the connection to write into configuration `config`: a step like the others, the last before that file. */
-  connect(config: string): Promise<Connection & Required<Step>>
+  /** Makes the connection to write into configuration `config`: the last step before that file. */
+  connect(config: string): Promise<MadeConnection>
 }
 
-/** Notes what could not be cleaned up, which is no reason to leave the rest, nor to give up what is done. */
-const failed = (error: unknown) => console.error('[agent install] could not clean up:', error)
+/** Notes what failed where that is no reason to leave the rest, nor to give up what is done. */
+const failed = (error: unknown) => console.error('[agent install] went on without:', error)
 
 /**
  * Runs `work`; when it fails, takes back the steps it noted, the last first, and tidies up after them when it does not.
@@ -95,8 +114,16 @@ const permitted = <T>(path: string, work: () => Promise<T>): Promise<T> =>
     throw DENIED.has(codeOf(error)) ? new Conflict('denied', path) : error
   })
 
-/** Where `client` keeps its configuration and skills: in the folder its own variable names, else in the home folder. */
-function placesOf(client: AgentClient, home: string, env: AgentInstallation['env']): { config: string; skills: string } {
+/** Where an agent keeps its things. */
+interface Places {
+  config: string
+  skills: string
+  /** The folder it makes while it reads its configuration and saves it, if it does, and waits for while another has it. */
+  lock?: string
+}
+
+/** Where `client` keeps its things: in the folder its own variable names, else in the home folder. */
+function placesOf(client: AgentClient, home: string, env: AgentInstallation['env']): Places {
   switch (client) {
     case 'codex': {
       const folder = env['CODEX_HOME'] ? resolve(env['CODEX_HOME']) : join(home, '.codex')
@@ -107,7 +134,8 @@ function placesOf(client: AgentClient, home: string, env: AgentInstallation['env
       const folder = named ?? join(home, '.claude')
       // Where an early version kept it: while it is there, Claude Code reads and writes no other.
       const early = join(folder, '.config.json')
-      return { config: existsSync(early) ? early : join(named ?? home, '.claude.json'), skills: join(folder, 'skills') }
+      const config = existsSync(early) ? early : join(named ?? home, '.claude.json')
+      return { config, skills: join(folder, 'skills'), lock: `${config}.lock` }
     }
   }
 }
@@ -249,26 +277,71 @@ async function read(file: string): Promise<Buffer> {
   return bytes
 }
 
-/**
- * Writes configuration `file`, which `link` leads to, as `edit` makes it of what it holds. The agent may save it at any
- * moment, so it is replaced only while it still holds what was edited, and is read and edited again when it does not.
- */
-async function writeConfig(link: string, file: string, edit: (current: string) => string): Promise<void> {
-  const temporary = temporaryIn(dirname(file))
-  try {
-    for (let tries = 0; tries < TRIES; tries++) {
-      // The person agreed to this file: a link put in its place since would be lost, and its own file not agreed to.
-      if ((await real(link)) !== file) break
-      const current = await read(file)
-      // For the person alone to read, as the agents write it: it holds a token.
-      await writeFile(temporary, edit(current.toString()), { mode: 0o600, flush: true })
-      // Synchronous, so that only a save in the instant between the two could be missed.
-      if (current.equals(existsSync(file) ? readFileSync(file) : Buffer.alloc(0))) return renameSync(temporary, file)
-    }
-    throw new Conflict('busy', file)
-  } finally {
-    await rm(temporary, { force: true })
+/** Makes `lock`, once whoever has it lets go of it; false when it stays, as a program that was cut off leaves it, or may not be made. */
+async function take(lock: string): Promise<boolean> {
+  for (let tries = 0; tries < LOCK_TRIES; tries++) {
+    const error: unknown = await mkdir(lock).catch((reason: unknown) => reason)
+    if (error === undefined) return true
+    if (codeOf(error) !== 'EEXIST') return false
+    await delay(LOCK_PAUSE_MS)
   }
+  return false
+}
+
+/** Does `work` holding `lock`, if the agent has one and the app gets it: without, the agent may save in between. */
+async function holding<T>(lock: string | undefined, work: () => Promise<T>): Promise<T> {
+  const held = lock !== undefined && (await take(lock))
+  try {
+    return await work()
+  } finally {
+    if (held) await rmdir(lock).catch(failed)
+  }
+}
+
+/**
+ * Writes configuration `file`, which `link` leads to, as `edit` makes it of what it holds, and answers that; undefined, with
+ * the file left alone, when it was saved meanwhile.
+ */
+async function writeOnce(link: string, file: string, edit: (current: string) => Edited): Promise<Edited | undefined> {
+  // The person agreed to this file: a link put in its place since would be lost, and its own file not agreed to.
+  if ((await real(link)) !== file) throw new Conflict('busy', file)
+  const current = await read(file)
+  const edited = edit(current.toString())
+  const temporary = temporaryIn(dirname(file))
+  let placed = false
+  try {
+    // For the person alone to read, as the agents write it: it holds a token.
+    await writeFile(temporary, edited.text, { mode: 0o600, flush: true })
+    // Synchronous, so that only a save in the instant between the two could be missed.
+    if (!current.equals(existsSync(file) ? readFileSync(file) : Buffer.alloc(0))) return undefined
+    renameSync(temporary, file)
+    placed = true
+    return edited
+  } finally {
+    if (!placed) await rm(temporary, { force: true }).catch(failed)
+  }
+}
+
+/** Whether configuration `file` still holds `token` once an agent that was about to save it has. */
+async function stays(file: string, token: string): Promise<boolean> {
+  await delay(SAVING_MS)
+  // It was written: that it cannot be looked at again is no reason to take it back.
+  const text = await readFile(file, 'utf8').catch(failed)
+  return typeof text !== 'string' || text.includes(token)
+}
+
+/** Writes configuration `file` as `edit` makes it, `token` in it, until that stays; answers the token it replaced. */
+async function writeConfig(
+  { config, lock }: Places,
+  file: string,
+  edit: (current: string) => Edited,
+  token: string,
+): Promise<string | undefined> {
+  for (let tries = 0; tries < TRIES; tries++) {
+    const edited = await holding(lock, () => writeOnce(config, file, edit))
+    if (edited && (await stays(file, token))) return edited.replaced
+  }
+  throw new Conflict('busy', file)
 }
 
 /** Installs PiCreation into `client`, or renews what an install before put there. */
@@ -288,8 +361,16 @@ export async function installAgent(installation: AgentInstallation): Promise<Age
     // Made beside the folder of skills, not in it, where an agent could take what an install cut off left for a skill.
     const kept = await putSkills(skillSource, AGENT_SKILLS, skills, dirname(skills), steps)
     const { undo, done, ...connection } = await installation.connect(config)
-    steps.push({ undo, done })
-    await permitted(config, () => writeConfig(places.config, config, (current) => edit(config, current, connection)))
+    steps.push({ undo })
+    const connected = (current: string) => edit(config, current, connection)
+    const replaced = await permitted(config, () => writeConfig(places, config, connected, connection.token))
+    // All is in place: a token before it that goes on working is no reason to take that back, but one to say so.
+    try {
+      await done(replaced)
+    } catch (error) {
+      failed(error)
+      return { state: 'installed', kept, unrevoked: true }
+    }
     return { state: 'installed', kept }
   })
 }

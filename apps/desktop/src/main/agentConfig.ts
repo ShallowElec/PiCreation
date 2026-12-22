@@ -16,6 +16,12 @@ export interface Connection {
   token: string
 }
 
+/** A configuration's text with a connection in it, and `replaced`, the token of the one it held before, if it did. */
+export interface Edited {
+  text: string
+  replaced?: string
+}
+
 /** Why the person's file or folder at `path` keeps an install out. */
 export class Conflict extends Error {
   readonly kind: AgentConflict
@@ -60,13 +66,13 @@ const tomlEntry = (url: string, token: string) =>
  * Codex's `config.toml`, `current`, with the connection in a table after all it holds. The file is not parsed, so one with
  * a server of PiCreation's name, however that is written, or servers where a table more would break it, is refused.
  */
-export function codexConfig(file: string, current: string, { url, token }: Connection): string {
+export function codexConfig(file: string, current: string, { url, token }: Connection): Edited {
   // Not one that only begins so, as the names of a server's projects do (`projectServer`).
   if (/^\s*\[\[?\s*["']?mcp_servers["']?\s*\.\s*["']?picreation["']?\s*[\].]/m.test(current)) throw new Conflict('taken', file)
   // Servers in one inline table or by dotted keys, or this one by a key in the table of them all.
   if (/^\s*["']?(mcp_servers|picreation)["']?\s*[=.]/m.test(current)) throw new Conflict('manual', file)
   const entry = tomlEntry(url, token)
-  return current.trimEnd() ? `${current.trimEnd()}\n\n${entry}\n` : `${entry}\n`
+  return { text: current.trimEnd() ? `${current.trimEnd()}\n\n${entry}\n` : `${entry}\n` }
 }
 
 /** A member of an object in JSON source: the white space before it, its key, and where its value starts and ends. */
@@ -123,7 +129,7 @@ function put(source: string, [key = '', ...rest]: readonly string[], value: unkn
 const objectOf = (text: string) => fields(JSON.parse(text.trim() || '{}'))
 
 /** Claude Code's `.claude.json`, `current`, blank when there is none yet. */
-export function claudeConfig(file: string, current: string, { url, token }: Connection): string {
+export function claudeConfig(file: string, current: string, { url, token }: Connection): Edited {
   let root: Fields | undefined
   try {
     root = objectOf(current)
@@ -137,8 +143,9 @@ export function claudeConfig(file: string, current: string, { url, token }: Conn
 
   const at = ['mcpServers', NAME]
   const bearer = `Bearer ${token}`
+  const headers = fields(fields(entry)?.['headers']) ?? {}
   // A header's name is the same in any case, and two of one name would send two tokens.
-  const header = Object.keys(fields(fields(entry)?.['headers']) ?? {}).find((name) => name.toLowerCase() === 'authorization')
+  const header = Object.keys(headers).find((name) => name.toLowerCase() === 'authorization') ?? 'Authorization'
   const changes: [path: string[], value: unknown][] =
     entry === undefined
       ? [[at, { type: 'http', url, headers: { Authorization: bearer } }]]
@@ -146,7 +153,7 @@ export function claudeConfig(file: string, current: string, { url, token }: Conn
           // Claude Code skips a server with an address and no type, which is how the configs of other agents have it.
           [[...at, 'type'], 'http'],
           [[...at, 'url'], url],
-          [[...at, 'headers', header ?? 'Authorization'], bearer],
+          [[...at, 'headers', header], bearer],
         ]
 
   const wanted = changes.reduce((all, [path, value]) => set(all, path, value), root)
@@ -155,5 +162,6 @@ export function claudeConfig(file: string, current: string, { url, token }: Conn
       ? `${JSON.stringify(wanted, null, 2)}\n`
       : changes.reduce((edited, [path, value]) => put(edited, path, value), current)
   if (!isDeepStrictEqual(objectOf(text), wanted)) throw new Error('Claude Code 的配置编辑后与预期不符，未写入')
-  return text
+  const held = headers[header]
+  return { text, replaced: typeof held === 'string' ? /^Bearer (\S+)$/i.exec(held)?.[1] : undefined }
 }

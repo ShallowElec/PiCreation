@@ -76,10 +76,13 @@ export type AgentConflict = 'taken' | 'manual' | 'occupied' | 'unreadable' | 'li
 
 /**
  * How an install ended, of a skill alone too: in place, `kept` naming the skills the person changed, which stay as they
- * are; or with nothing changed, `path` being what stopped it, from the home folder's `~` on when it is in there.
+ * are, and `unrevoked` when the token it had before still works; or with nothing changed, `path` being what stopped it,
+ * from the home folder's `~` on when it is in there.
  */
 export type AgentInstallResult =
-  { state: 'installed'; kept: string[] } | { state: 'cancelled' } | { state: 'conflict'; kind: AgentConflict; path: string }
+  | { state: 'installed'; kept: string[]; unrevoked?: true }
+  | { state: 'cancelled' }
+  | { state: 'conflict'; kind: AgentConflict; path: string }
 
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
 export const SHELL_VERSION = 4
