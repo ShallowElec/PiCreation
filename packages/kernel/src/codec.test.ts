@@ -21,6 +21,19 @@ async function file(channels: 1 | 3 | 4, bytes: number[]): Promise<string> {
   return path
 }
 
+/** A photo of red over blue, 20 wide and 40 high, as a camera held upright stores it: on its side, with how to turn it. */
+async function photo(): Promise<string> {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-codec-'))
+  const path = join(dir, 'photo.jpg')
+  const stored = '<path d="M0 0h20v20H0z" fill="#f00"/><path d="M20 0h20v20H20z" fill="#00f"/>'
+  await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">${stored}</svg>`))
+    .withMetadata({ orientation: 6 })
+    .jpeg({ quality: 100, chromaSubsampling: '4:4:4' })
+    .toFile(path)
+  return path
+}
+const near = (...colour: number[]) => colour.map((value) => expect.closeTo(value, -1))
+
 describe('codec', () => {
   it.each([
     ['gray', 1 as const, [10, 200], [10, 10, 10, 255, 200, 200, 200, 255]],
@@ -28,6 +41,11 @@ describe('codec', () => {
     ['RGBA', 4 as const, [1, 2, 3, 4, 5, 6, 7, 8], [1, 2, 3, 4, 5, 6, 7, 8]],
   ])('reads a %s picture as RGBA pixels', async (_, channels, bytes, rgba) => {
     expect(await codec.read(await file(channels, bytes))).toEqual({ width: 2, height: 1, data: Uint8Array.from(rgba) })
+  })
+
+  it('reads a photo as it shows, not as the camera stored it', async () => {
+    const { width, height, data } = await codec.read(await photo())
+    expect([width, height, [...data.subarray(0, 3)], [...data.subarray(-4, -1)]]).toEqual([20, 40, near(255, 0, 0), near(0, 0, 255)])
   })
 
   it('encodes pixels as a PNG that reads back the same', async () => {
@@ -47,6 +65,20 @@ describe('thumbnail', () => {
   it('is a WebP no wider than the picture', async () => {
     const webp = await thumbnail(await file(3, [255, 0, 0, 0, 0, 255]), 64)
     expect(await sharp(webp).metadata()).toMatchObject({ format: 'webp', width: 2 })
+  })
+
+  it('shows a photo as it is meant to be seen, not as the camera stored it', async () => {
+    const { data, info } = await sharp(await thumbnail(await photo(), 64))
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    expect([info.width, info.height, [...data.subarray(0, 3)], [...data.subarray(-3)]]).toEqual([20, 40, near(255, 0, 0), near(0, 0, 255)])
+  })
+
+  it('is narrower than asked for of a picture that would be taller than a WebP can be', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'picreation-codec-'))
+    const path = join(dir, 'long.png')
+    await sharp({ create: { width: 10, height: 20_000, channels: 3, background: '#808080' } }).toFile(path)
+    expect(await sharp(await thumbnail(path, 64)).metadata()).toMatchObject({ width: 8, height: 16_383 })
   })
 
   it('keeps the transparency of a cut-out', async () => {
