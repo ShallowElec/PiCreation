@@ -120,7 +120,18 @@ const VIDEO_ENCODERS: Record<ExportFormat, VideoEncoder[]> = {
     { name: 'libx264', codec: 'H.264', args: ['-crf', '18', '-pix_fmt', 'yuv420p'] },
     { name: 'libsvtav1', codec: 'AV1', args: ['-preset', '8', '-crf', '20', '-pix_fmt', 'yuv420p'] },
   ],
-  webm: [{ name: 'libvpx-vp9', codec: 'VP9', args: ['-crf', '32', '-b:v', '0', '-pix_fmt', 'yuv420p'] }],
+  webm: [
+    {
+      name: 'libvpx-vp9',
+      codec: 'VP9',
+      // Left alone, libvpx codes 1080p at a few frames a second, whatever the processor. Rows and tiles share the work out
+      // among the cores; its realtime mode is four times as fast again, for a larger file, not a worse picture.
+      args: [
+        ...['-crf', '32', '-b:v', '0', '-pix_fmt', 'yuv420p'],
+        ...['-deadline', 'realtime', '-cpu-used', '6', '-row-mt', '1', '-tile-columns', '6'],
+      ],
+    },
+  ],
 }
 
 /** Long enough for a card that is waking up; a driver that hangs answers never. */

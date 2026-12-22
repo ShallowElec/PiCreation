@@ -208,6 +208,14 @@ describe('film render', () => {
     await save()
     expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual(['h264_nvenc', 'libx264'])
   })
+
+  it('shares a WebM out among the cores, which libvpx leaves to be asked for', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    const { runtime, encoded } = fakeFfmpeg(value, ['libvpx-vp9', 'libopus'])
+    await renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, 'webm'), format: 'webm', captions: 'none' })
+    expect(encoded()[0]!.join(' ')).toMatch(/-deadline realtime .*-row-mt 1/)
+  })
 })
 
 describe('real FFmpeg export', () => {
