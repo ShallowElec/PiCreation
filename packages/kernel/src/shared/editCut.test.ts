@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cutProblems, editCut, pictureEnd, planClipRanges } from './editCut'
+import { cutProblems, editCut, pictureEnd, planClipRanges, type EditAction } from './editCut'
 import type { Cut, FilmSource } from './timeline'
 
 const asset = (ext: 'mp4' | 'wav') => 'a'.repeat(64) + '.' + ext
@@ -199,6 +199,23 @@ describe('editCut', () => {
     expect(pictureEnd(slid)).toBe(pictureEnd(initial))
     expect(slid.sounds).toEqual(initial.sounds)
     expect(rolled.captions).toEqual(initial.captions)
+  })
+
+  it.each([0.5, 0.75, 1.16, 1.5, 3])('cuts a clip that plays its file to the end at any place, at %f times the speed', (speed) => {
+    const initial = cut()
+    const fileEnd = 100 + 40 * speed
+    initial.clips[2] = { ...initial.clips[2]!, inFrame: 100, frames: 40, speed, source: { ...video, duration: fileEnd / 10 } }
+    const check = (after: number, action: EditAction) => {
+      const { inFrame, frames } = editCut(initial, action).clips.at(-1)!
+      expect(frames).toBe(40 - after)
+      expect(inFrame + frames * speed).toBeLessThanOrEqual(fileEnd + 1e-9)
+      expect(100 + after * speed - inFrame).toBeLessThan(1 - 1e-9)
+    }
+    for (let at = 1; at < 40; at++) check(at, { type: 'split', clip: 'c', at, nextId: 'c2' })
+    for (let frames = -24; frames < 40; frames++) {
+      check(frames, { type: 'roll', left: 'b', frames })
+      check(frames, { type: 'slide', clip: 'b', frames })
+    }
   })
 
   it('moves sound and captions independently while honouring locks and source bounds', () => {

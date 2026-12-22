@@ -63,6 +63,12 @@ function sourceWindow(cut: Cut, item: SourceWindow) {
   if (!fitsSource(item, cut.fps)) fail('源素材余量不足')
 }
 
+/**
+ * The in-point of what is left after `frames` at the start. Rounded down, so that two halves need no more of the file than
+ * the whole did. A place such as 25 × 1.16 comes out a hair below its frame.
+ */
+const inPointAfter = ({ inFrame, speed = 1 }: SourceWindow, frames: number) => inFrame + Math.floor(frames * speed + 1e-6)
+
 function withPictureDelta(cut: Cut, at: number, delta: number): Pick<Cut, 'sounds' | 'captions'> {
   if (delta === 0) return { sounds: cut.sounds, captions: cut.captions }
   const sounds = cut.sounds.filter((sound) => cut.sync.includes(sound.track) && sound.start >= at)
@@ -171,12 +177,11 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     const right = {
       ...clip,
       id: action.nextId,
-      inFrame: clip.inFrame + Math.ceil(at * clip.speed),
+      inFrame: inPointAfter(clip, at),
       frames: clip.frames - at,
       transition: 'cut' as const,
       transitionFrames: 0,
     }
-    sourceWindow(cut, right)
     const sync = withPictureDelta(cut, start + at, 0)
     return { ...cut, clips: [...cut.clips.slice(0, index), left, right, ...cut.clips.slice(index + 1)], ...sync }
   }
@@ -209,7 +214,7 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     if (!delta) return cut
     if (left.frames + delta < 1 || adjacent.frames - delta < 1) fail('相邻镜头至少保留一帧')
     const longer = { ...left, frames: left.frames + delta }
-    const shorter = { ...adjacent, inFrame: adjacent.inFrame + Math.ceil(delta * adjacent.speed), frames: adjacent.frames - delta }
+    const shorter = { ...adjacent, inFrame: inPointAfter(adjacent, delta), frames: adjacent.frames - delta }
     sourceWindow(cut, longer)
     sourceWindow(cut, shorter)
     return { ...cut, clips: [...cut.clips.slice(0, index), longer, shorter, ...cut.clips.slice(index + 2)] }
@@ -233,7 +238,7 @@ export function editCut(cut: Cut, action: EditAction): Cut {
     const following = right!
     if (previous.frames + delta < 1 || following.frames - delta < 1) fail('相邻镜头至少保留一帧')
     const longer = { ...previous, frames: previous.frames + delta }
-    const shorter = { ...following, inFrame: following.inFrame + Math.ceil(delta * following.speed), frames: following.frames - delta }
+    const shorter = { ...following, inFrame: inPointAfter(following, delta), frames: following.frames - delta }
     sourceWindow(cut, longer)
     sourceWindow(cut, shorter)
     return { ...cut, clips: [...cut.clips.slice(0, index - 1), longer, clip, shorter, ...cut.clips.slice(index + 2)] }
