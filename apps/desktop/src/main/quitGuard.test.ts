@@ -1,6 +1,16 @@
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
-import { expect, it } from 'vitest'
-import { busyDialog, COLAB_DIALOG, mayQuit, quitDialog, QuitQuestion, unreadDialog, type QuitAnswer, type ServerLoad } from './quitGuard'
+import { expect, it, vi } from 'vitest'
+import {
+  busyDialog,
+  COLAB_DIALOG,
+  mayQuit,
+  quitDialog,
+  QuitQuestion,
+  RELEASING_DIALOG,
+  unreadDialog,
+  type QuitAnswer,
+  type ServerLoad,
+} from './quitGuard'
 
 const BILLING: MachineInfo = {
   id: 'm-aaaaaaaaaa',
@@ -23,7 +33,8 @@ const SERVER: MachineInfo = {
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
  * (`load`); what was asked, shut down and said. With `gpu`, the answer about them, one task of Google Colab holds a GPU
- * and another left one held; `release` is why they cannot be given back, and `unread` why none can be told of.
+ * and another left one held; `release` gives one back, which the person waits for unless `confirmed` is given, and
+ * `unread` is why none can be told of.
  */
 async function quit(
   machines: MachineInfo[] | Error,
@@ -31,11 +42,11 @@ async function quit(
   shutdown?: Error,
   {
     load = { online: [], running: 0, queued: 0 },
-    confirmed = false,
+    confirmed,
     gpu,
-    release,
+    release = async () => {},
     unread,
-  }: { load?: ServerLoad | Error; confirmed?: boolean; gpu?: QuitAnswer; release?: Error; unread?: string } = {},
+  }: { load?: ServerLoad | Error; confirmed?: boolean; gpu?: QuitAnswer; release?: () => Promise<void>; unread?: string } = {},
 ) {
   const asked: string[] = []
   const confirms: string[] = []
@@ -59,16 +70,17 @@ async function quit(
       if (load instanceof Error) throw load
       return load
     },
-    confirm: async ({ detail = '' }) => {
+    confirm: async ({ message, detail = message, signal }) => {
       confirms.push(detail)
-      return confirmed
+      if (signal && confirmed === undefined) await new Promise((closed) => signal.addEventListener('abort', closed))
+      return confirmed ?? false
     },
     shutdown: async (id) => {
       if (shutdown) throw shutdown
       shut.push(id)
     },
     release: async (id) => {
-      if (release) throw release
+      await release()
       freed.push(id)
     },
     failed: (message) => failed.push(message),
@@ -121,8 +133,24 @@ it('shuts no machine down when the person stays at the question about Google Col
 })
 
 it('stays open, saying why, when a GPU could not be given back, with the machines shut down as asked', async () => {
-  const { quits, shut, failed } = await quit([BILLING], 'shutdown', undefined, { gpu: 'shutdown', release: new Error('连接中断') })
+  const release = () => Promise.reject(new Error('连接中断'))
+  const { quits, shut, failed } = await quit([BILLING], 'shutdown', undefined, { gpu: 'shutdown', release })
   expect({ quits, shut, failed }).toEqual({ quits: false, shut: [BILLING.id], failed: ['GPU 释放失败：连接中断'] })
+})
+
+it.each([
+  ['quits on 仍然退出', true],
+  ['stays on 取消', false],
+])('says that the GPUs are being given back for as long as that takes, and %s', async (_, confirmed) => {
+  const { quits, confirms } = await quit([], 'cancel', undefined, { gpu: 'shutdown', release: () => new Promise(() => {}), confirmed })
+  expect({ quits, confirms }).toEqual({ quits: confirmed, confirms: ['正在释放 GPU，完成后退出'] })
+})
+
+it('asks again for a GPU that takes longer to give back than a request waits', async () => {
+  const late = new TypeError('fetch failed', { cause: Object.assign(new Error(), { code: 'UND_ERR_HEADERS_TIMEOUT' }) })
+  const release = vi.fn(async () => {}).mockRejectedValueOnce(late)
+  const { quits, freed, failed } = await quit([], 'cancel', undefined, { gpu: 'shutdown', release })
+  expect({ quits, freed, failed }).toEqual({ quits: true, freed: ['job-2', 'job-1'], failed: [] })
 })
 
 it.each([
@@ -162,6 +190,7 @@ it('shuts a server down when the person confirms, and one nobody uses without as
 it.each([
   ['a server in use', busyDialog('小林 在线'), '关闭机器并退出'],
   ['GPUs there is no telling of', unreadDialog('无法读取任务记录'), '仍然退出'],
+  ['GPUs being given back', RELEASING_DIALOG, '仍然退出'],
 ])('asks about %s with 取消 first, which Escape and Enter pick', (_, dialog, other) => {
   expect(dialog).toMatchObject({ buttons: ['取消', other], defaultId: 0, cancelId: 0 })
 })

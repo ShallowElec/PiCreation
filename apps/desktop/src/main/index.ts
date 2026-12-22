@@ -682,7 +682,10 @@ app.on('activate', () => {
 
 /** Asks with `options`, and answers which button was picked. */
 async function askWith(options: Electron.MessageBoxOptions): Promise<number> {
-  // On macOS the app goes on with its window closed, so the question may have no window to sit on.
+  // On macOS the app goes on with its window closed, so the question may have no window to sit on. One that a signal is
+  // to close needs one there, and gets the window back.
+  if (options.signal && !theWindow.window && started)
+    await openWindow(servers.list.current ?? null).catch((error: unknown) => console.error('[window] could not open the window:', error))
   const parent = theWindow.window
   return (await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))).response
 }
