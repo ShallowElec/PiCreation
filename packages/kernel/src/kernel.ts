@@ -228,10 +228,10 @@ interface CommonOptions {
    */
   project?: string
   /**
-   * Hears how many runs, queued or running, and agent turns are under way whenever either number changes, so a server
-   * keeps the kernel up while they are.
+   * Hears how many runs, agent turns and film jobs are under way whenever one of the numbers changes, so a server keeps
+   * the kernel up while they are.
    */
-  busyChanged?(busy: { runs: number; turns: number }): void
+  busyChanged?(busy: Busy): void
   /** With `project`, hears the ids of its share links once it is open and whenever they change, as a server routes them. */
   sharesChanged?(ids: string[]): void
   /** The name of the server whose gateway started the kernel, which its pages show (`Session.server`). */
@@ -270,6 +270,13 @@ interface CommonOptions {
    * the settings can show configs that work as copied; asked for only by a call of the admin channel.
    */
   mcpLaunch?: () => McpLaunch
+}
+
+/** What goes on in a kernel with no one acting: its runs, queued or running, its agent turns and its film jobs. */
+export interface Busy {
+  runs: number
+  turns: number
+  films: number
 }
 
 export type KernelOptions = CommonOptions &
@@ -1527,6 +1534,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       async () => ({
         runs: (session?.runs.states() ?? []).map(({ state }) => ({ state })),
         turns: (await agent.state(OWNER)).running.length,
+        film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
         downloads: downloads().downloads.map(({ state }) => ({ state })),
       }),
       options.mcpLaunch,
@@ -1669,17 +1677,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { busyChanged } = options
   if (busyChanged) {
     // Heard before the project opens, as the runs it picks up again count too.
-    const busy = { runs: 0, turns: 0 }
-    const tell = (runs: number, turns: number) => {
-      if (runs === busy.runs && turns === busy.turns) return
-      Object.assign(busy, { runs, turns })
-      busyChanged({ runs, turns })
+    let busy: Busy = { runs: 0, turns: 0, films: 0 }
+    const tell = (change: Partial<Busy>) => {
+      const now = { ...busy, ...change }
+      if (now.runs === busy.runs && now.turns === busy.turns && now.films === busy.films) return
+      busy = now
+      busyChanged(now)
     }
     // Only the runs that go on with no one acting: one held from before a restart waits for its person to let it go,
     // and would keep an idle kernel running, and its place among the server's, for ever.
     const going = (r: { state: string; paused?: true }) => r.state === 'running' || (r.state === 'queued' && !r.paused)
-    kernel.on('runs', (runs) => tell(runs.filter(going).length, busy.turns))
-    kernel.on('agent', (agent) => tell(busy.runs, agent.running.length))
+    kernel.on('runs', (runs) => tell({ runs: runs.filter(going).length }))
+    kernel.on('agent', (agent) => tell({ turns: agent.running.length }))
+    kernel.on('filmJob', (job) => tell({ films: job.state === 'running' ? 1 : 0 }))
   }
 
   await mkdir(dataDir, { recursive: true })

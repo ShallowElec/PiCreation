@@ -5,10 +5,10 @@
  * runs its pictures on the server's worker, as a client of its own (`KernelsOptions.workerArgs`).
  *
  * A kernel starts when the gateway opens its project, and the server holds at most `max` of them. A kernel is busy
- * while it reports runs or agent turns under way (`KernelReport` `busy`), or while a page made a call that changes
- * something in the last 10 minutes: a page left open with its event stream alone is not. When the server is full, the
- * kernel idle longest stops for the next; when none is idle, the next is refused. A kernel with no such call for
- * `idleMs` and nothing under way stops (`stopIdle`). Stopping tells it `shutdown`, which it does after its last save;
+ * while it reports runs, agent turns or film jobs under way (`KernelReport` `busy`), or while a page made a call that
+ * changes something in the last 10 minutes: a page left open with its event stream alone is not. When the server is
+ * full, the kernel idle longest stops for the next; when none is idle, the next is refused. A kernel with no such call
+ * for `idleMs` and nothing under way stops (`stopIdle`). Stopping tells it `shutdown`, which it does after its last save;
  * one that has not exited a minute later is killed, as a kernel that hangs would hold its slot, and the gateway's close,
  * for good. The kernel that takes its place waits at most 30 s for it, and fails with why after that.
  *
@@ -24,6 +24,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { KernelReport, ShellMessage } from '../cli'
 import type { GatewayAnswer, GatewayAsk } from '../gatewayLink'
+import type { Busy } from '../kernel'
 import { dataFolderHeld } from '../lock'
 import { KernelError } from '../shared/rpc'
 import type { ProjectEntry } from './projects'
@@ -83,8 +84,8 @@ interface Kernel {
   child?: ChildProcess
   /** When a page last made a call that changes something; when it started, before any. */
   lastCall: number
-  runs: number
-  turns: number
+  /** What it last reported under way. */
+  busy: Busy
   /** The last line it printed, which says why when it stops before it is ready. */
   lastLine: string
   exited: Promise<void>
@@ -93,6 +94,8 @@ interface Kernel {
   /** Settles once it is no longer starting: ready, failed, or never started as it was stopped first. */
   started: PromiseWithResolvers<void>
 }
+
+const underWay = ({ busy }: Kernel): boolean => busy.runs > 0 || busy.turns > 0 || busy.films > 0
 
 export class Kernels {
   readonly #o: KernelsOptions
@@ -129,8 +132,7 @@ export class Kernels {
       project,
       state: { phase: 'starting' },
       lastCall: this.#now(),
-      runs: 0,
-      turns: 0,
+      busy: { runs: 0, turns: 0, films: 0 },
       lastLine: '',
       exited: Promise.resolve(),
       waiting: new Map(),
@@ -238,11 +240,16 @@ export class Kernels {
     return done
   }
 
+  /** Whether a kernel exports or transcribes a film, which works this machine without the worker knowing. */
+  filming(): boolean {
+    return [...this.#kernels.values()].some((kernel) => kernel.busy.films > 0)
+  }
+
   /** Stops the kernels idle for `idleMs`; the gateway calls it every minute. */
   async stopIdle(): Promise<void> {
     const now = this.#now()
     const idleMs = this.#o.idleMs()
-    const idle = [...this.#kernels.values()].filter((k) => k.state.phase === 'ready' && !k.runs && !k.turns && now - k.lastCall >= idleMs)
+    const idle = [...this.#kernels.values()].filter((k) => k.state.phase === 'ready' && !underWay(k) && now - k.lastCall >= idleMs)
     for (const kernel of idle) this.#o.log(`stopping the kernel of project ${kernel.project.id}, idle`)
     await Promise.all(idle.map((kernel) => this.#stop(kernel)))
   }
@@ -254,7 +261,7 @@ export class Kernels {
   }
 
   #busy(kernel: Kernel): boolean {
-    return kernel.state.phase === 'starting' || kernel.runs > 0 || kernel.turns > 0 || this.#now() - kernel.lastCall < ACTIVE_MS
+    return kernel.state.phase === 'starting' || underWay(kernel) || this.#now() - kernel.lastCall < ACTIVE_MS
   }
 
   /**
@@ -375,8 +382,7 @@ export class Kernels {
       } else if (report.type === 'shares') {
         this.#o.shared(kernel.project, report.ids)
       } else if (report.type === 'busy') {
-        kernel.runs = report.runs
-        kernel.turns = report.turns
+        kernel.busy = report
       } else if (report.type === 'ask') {
         const { id: asked } = report
         this.#o.asked(kernel.project, report.ask).then(

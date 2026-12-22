@@ -24,7 +24,7 @@ const BILLING: MachineInfo = {
   models: 0,
 }
 
-const NOTHING: Reliance = { tokens: [], remote: false, machines: [], runs: [], turns: 0, downloads: [] }
+const NOTHING: Reliance = { tokens: [], remote: false, machines: [], runs: [], turns: 0, film: null, downloads: [] }
 
 /** The kernel with the window on a server, or on 本机 once `back` is called; what it was told to do. */
 function kernel(reliance: Reliance | Error) {
@@ -59,6 +59,7 @@ it.each<[string, Reliance | Error, boolean]>([
   ['keeps running while a generation runs', { ...NOTHING, runs: [{ state: 'running' }] }, false],
   ['stops when the only generation failed', { ...NOTHING, runs: [{ state: 'failed' }] }, true],
   ['keeps running while the built-in agent takes a turn', { ...NOTHING, turns: 1 }, false],
+  ['keeps running while a film is exported', { ...NOTHING, film: { kind: 'export', cut: '终剪' } }, false],
   ['keeps running while a download is under way', { ...NOTHING, downloads: [{ state: 'running' }] }, false],
   ['keeps running while a download waits in line', { ...NOTHING, downloads: [{ state: 'queued' }] }, false],
   ['stops when the downloads are paused or done', { ...NOTHING, downloads: [{ state: 'paused' }, { state: 'done' }] }, true],

@@ -17,6 +17,7 @@ let kernel: Kernel
 let film: Film
 let cut: Cut
 let sources: FilmSource[]
+const busy = vi.fn()
 
 const owner: Principal = {
   id: 'owner',
@@ -76,7 +77,13 @@ async function save(value = film) {
 }
 
 const start = () =>
-  createKernel({ dataDir: join(root, 'data'), projectsDir: join(root, 'projects'), version: '1.0', fakeBackend: true })
+  createKernel({
+    dataDir: join(root, 'data'),
+    projectsDir: join(root, 'projects'),
+    version: '1.0',
+    fakeBackend: true,
+    busyChanged: busy,
+  })
 
 /** The project's film job, once it has ended. */
 const ended = () =>
@@ -430,14 +437,16 @@ it('shows an export to every page, and lets only the person who started it cance
   expect((await saved()).exports).toEqual([])
 })
 
-it('does one film job at a time', async () => {
+it('does one film job at a time, and counts it as work until it ends', async () => {
   const { finish } = await exporting()
+  expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 1 })
   await expect(kernel.dispatch('exportFilm', [await output()], { principal: owner })).rejects.toMatchObject({
     code: 'conflict',
     message: '请等待导出完成',
   })
   finish()
   await ended()
+  expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 0 })
 })
 
 it('ends an export and removes its files when another project opens', async () => {

@@ -1,9 +1,9 @@
 /**
- * Quitting while a remote machine would go on billing without the app: one paid for by the time, in a session, with
- * idle shutdown off, which nothing turns off once the app is gone. The shell asks once, natively, before the kernel
- * stops; a machine with idle shutdown on is left to its worker, which turns it off by itself. Shutting down a machine
- * opened to several people asks again first, naming who is online there and how many jobs run and wait, as they lose
- * their work with it.
+ * Quitting while a film is being exported, which ends with the kernel, or while a remote machine would go on billing
+ * without the app: one paid for by the time, in a session, with idle shutdown off, which nothing turns off once the app
+ * is gone. The shell asks once about each, natively, before the kernel stops; a machine with idle shutdown on is left to
+ * its worker, which turns it off by itself. Shutting down a machine opened to several people asks again first, naming
+ * who is online there and how many jobs run and wait, as they lose their work with it.
  */
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 
@@ -46,6 +46,17 @@ export const busyDialog = (message: string): Electron.MessageBoxOptions => ({
   noLink: true,
 })
 
+/** The question before the export of `cut` is cut short: going on with it first, which Enter and Escape pick. */
+export const exportDialog = (cut: string): Electron.MessageBoxOptions => ({
+  type: 'warning',
+  title: '正在导出',
+  message: `正在导出「${cut}」，退出后会中断`,
+  buttons: ['继续导出', '退出'],
+  defaultId: 0,
+  cancelId: 0,
+  noLink: true,
+})
+
 /** Who uses a server now: the people online other than the one quitting, and its jobs. */
 export interface ServerLoad {
   online: string[]
@@ -54,6 +65,10 @@ export interface ServerLoad {
 }
 
 export interface QuitDeps {
+  /** The name of the cut being exported; null while none is. */
+  exporting(): Promise<string | null>
+  /** Asks with `exportDialog` whether to quit all the same. */
+  interrupt(cut: string): Promise<boolean>
   /** The machines, none while remote machines are off. */
   machines(): Promise<MachineInfo[]>
   /** Asks the person `message`, with `QUIT_CHOICES`. */
@@ -69,16 +84,18 @@ export interface QuitDeps {
   log(message: string): void
 }
 
-/** Whether the app may quit now, having asked about the machines that would go on billing and done what was chosen. */
+/**
+ * Whether the app may quit now, having asked about an export under way and the machines that would go on billing, and
+ * done what was chosen. A kernel that cannot say quits as it would have before: the question would only hold the app open.
+ */
 export async function mayQuit(d: QuitDeps): Promise<boolean> {
-  const staying = await d.machines().then(
-    (machines) => machines.filter(staysBilling),
-    // A kernel that cannot say quits as it would have before: the question would only hold the app open.
-    (error: unknown) => {
-      d.log(`could not read the machines before quitting: ${error instanceof Error ? error.message : String(error)}`)
-      return []
-    },
-  )
+  const unread = (what: string) => (error: unknown) => {
+    d.log(`could not read ${what} before quitting: ${error instanceof Error ? error.message : String(error)}`)
+    return null
+  }
+  const cut = await d.exporting().catch(unread('the export'))
+  if (cut !== null && !(await d.interrupt(cut))) return false
+  const staying = ((await d.machines().catch(unread('the machines'))) ?? []).filter(staysBilling)
   if (!staying.length) return true
   const answer = await d.ask(`${staying.map((m) => m.name).join('、')} 仍开着并在计费，关闭应用后它不会自己关机`)
   if (answer !== 'shutdown') return answer === 'quit'
@@ -112,7 +129,7 @@ async function inUse(d: QuitDeps, m: MachineInfo): Promise<string | null> {
 }
 
 export interface QuestionDeps {
-  /** Asks about the machines and does what was chosen (`mayQuit`): whether the app may quit. */
+  /** Asks what there is to ask and does what was chosen (`mayQuit`): whether the app may quit. */
   ask(): Promise<boolean>
   /** Quits the app again, now that it may. */
   quit(): void
@@ -150,7 +167,7 @@ export class QuitQuestion {
       },
       // The question could not be shown: quitting goes on as it did before there was one.
       (error: unknown) => {
-        this.#d.log(`could not ask about the remote machines: ${error instanceof Error ? error.message : String(error)}`)
+        this.#d.log(`could not ask before quitting: ${error instanceof Error ? error.message : String(error)}`)
         this.#answer = true
         this.#d.quit()
       },
