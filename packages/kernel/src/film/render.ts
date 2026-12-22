@@ -526,12 +526,12 @@ function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, enco
     const next = `join${i}`
     const dissolve = dissolveFrames(clip)
     if (dissolve) {
-      // concat switches to microseconds. Restore the cut's time base before xfade, which requires identical inputs.
-      graph.push(`[${label}]settb=1/${cut.fps},tpad=stop_mode=clone:stop=${dissolve}[hold${i}]`)
+      graph.push(`[${label}]tpad=stop_mode=clone:stop=${dissolve}[hold${i}]`)
       graph.push(
         `[hold${i}][v${i}]xfade=transition=fade:duration=${number(seconds(dissolve, cut.fps))}:offset=${number(seconds(frames, cut.fps))}[${next}]`,
       )
-    } else graph.push(`[${label}][v${i}]concat=n=2:v=1:a=0[${next}]`)
+      // concat counts in microseconds, which xfade does not take, and starts what follows a single frame at that frame's own time.
+    } else graph.push(`[${label}][v${i}]concat=n=2:v=1:a=0,settb=1/${cut.fps},setpts=N[${next}]`)
     frames += clip.frames
     label = next
   }

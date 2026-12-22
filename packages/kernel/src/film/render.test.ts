@@ -466,19 +466,20 @@ describe('real FFmpeg export', () => {
     expect(exported.inspection.frames).toBe(72)
   })
 
-  it('keeps the exact frame count when a hard cut precedes a dissolve', async () => {
+  it.each([24, 1])('keeps the exact frame count when a clip of %i frames and a hard cut precede a dissolve', async (frames) => {
     const timeline = cut(a, b, voice)
+    timeline.clips[0]!.frames = frames
     timeline.clips[1] = { ...timeline.clips[1]!, transition: 'cut', transitionFrames: 0 }
-    timeline.clips.push({ ...timeline.clips[0]!, id: 'c', transition: 'dissolve', transitionFrames: 8 })
+    timeline.clips.push({ ...timeline.clips[0]!, id: 'c', frames: 24, transition: 'dissolve', transitionFrames: 8 })
     const result = await renderCut({
       cut: timeline,
       runtime: runtime(),
       resolve: (asset) => paths.get(asset),
-      dir: join(directory, 'cut-then-dissolve'),
+      dir: join(directory, `cut-then-dissolve-${frames}`),
       format: 'webm',
       captions: 'none',
     })
-    expect(result.inspection).toMatchObject({ frames: 72, fps: 24, audio: true })
+    expect(result.inspection).toMatchObject({ frames: frames + 48, fps: 24, audio: true })
   })
 
   it('holds the last picture of a video whose sound goes on after it', async () => {
