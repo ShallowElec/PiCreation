@@ -161,6 +161,22 @@ describe('CollaborationClient', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('closes the room without trailing JSON bytes on a persistent connection', async () => {
+    const { client, fetch } = buildClient(() => ({
+      protocolVersion: 1,
+      roomId,
+      ownerToken: 'owner-token',
+      expiresAt: Date.UTC(2027, 0, 2),
+    }))
+    await client.acceptService(packageFor())
+    await client.createRoom(serviceId)
+    await client.close(serviceId, roomId)
+    const [, init] = vi.mocked(fetch).mock.calls[1]!
+    expect(init?.method).toBe('DELETE')
+    expect(init?.body).toBeUndefined()
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer owner-token')
+  })
+
   it('finishes local cleanup when the service already expired the room, without hiding other close errors', async () => {
     const { client, fetch } = buildClient(() => ({
       protocolVersion: 1,

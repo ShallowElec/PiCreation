@@ -724,7 +724,7 @@ export class CollaborationClient {
   async close(serviceId: string, room: string): Promise<void> {
     const service = this.service(serviceId)
     const session = this.#owner(serviceId, room)
-    await this.#request(service, `/rooms/${this.#id(room)}`, { method: 'DELETE', bearer: session.token, body: {} })
+    await this.#request(service, `/rooms/${this.#id(room)}`, { method: 'DELETE', bearer: session.token })
     await this.forgetSession(serviceId, room)
   }
 
@@ -771,13 +771,21 @@ export class CollaborationClient {
     }
   }
 
-  async #request(service: ServiceDescriptor, path: string, init: { method: string; bearer?: string; body: unknown }): Promise<unknown> {
+  async #request(
+    service: ServiceDescriptor,
+    path: string,
+    init: { method: 'POST'; bearer?: string; body: unknown } | { method: 'DELETE'; bearer: string },
+  ): Promise<unknown> {
     const url = new URL(path, service.origin)
     if (url.origin !== service.origin) throw new Error('协作服务地址无效')
     const response = await this.#fetch(url, {
       method: init.method,
-      headers: { 'content-type': 'application/json', ...(init.bearer ? { authorization: `Bearer ${init.bearer}` } : {}) },
-      body: JSON.stringify(init.body),
+      headers: {
+        ...(init.method === 'POST' && { 'content-type': 'application/json' }),
+        ...(init.bearer && { authorization: `Bearer ${init.bearer}` }),
+      },
+      // Node sends no body framing for DELETE. Unframed bytes can be parsed as a new HTTP request.
+      ...(init.method === 'POST' && { body: JSON.stringify(init.body) }),
     })
     if (response.status === 401 && path === '/rooms') throw new KernelError('refused', '建房授权无效或已过期')
     if ((response.status === 401 || response.status === 404 || response.status === 410) && path.endsWith('/join'))
