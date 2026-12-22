@@ -1,5 +1,5 @@
 /** Local, deterministic FFmpeg export. The route resolves every asset before this boundary. */
-import { access, mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
 import { loadSharp } from '../loadSharp'
@@ -28,6 +28,8 @@ export interface RenderFilm {
   signal?: CancelSignal
   /** Hears how far it is, from 0 to 1. */
   progress?: (value: number) => void
+  /** Rejects when the disk has no room for `bytes` more. */
+  room?: (bytes: number) => Promise<void>
 }
 
 interface BlackInterval {
@@ -861,6 +863,9 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     await mix(group, 0, [...files(group), '-filter_complex', mixOf(group, cut, 0, start), '-map', '[mix]', '-c:a', 'pcm_f32le', path])
     layers.push({ what: '声音', path, filters: [], start, end: Math.max(...group.map((layer) => layer.end)) })
   }
+  // The film is written beside its parts, and is as large as they are.
+  const sizes = await Promise.all(parts.map((_, n) => stat(join(options.dir, `part-${n}.mp4`))))
+  await options.room?.(sizes.reduce((sum, { size }) => sum + size, 0))
   const embedded = options.captions === 'embedded' && srt !== ''
   await mix(layers, 1, [
     ...['-f', 'concat', '-i', 'parts.txt', ...files(layers)],

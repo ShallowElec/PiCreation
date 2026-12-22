@@ -104,8 +104,10 @@ export function filmRoutes(
     ...(accountNeeded ? { nice: 10, words: pathCutter([homedir(), dataDir]) } : {}),
   }
   const warn = (message: string) => logs.add('kernel', 'warn', owner.words?.(message) ?? message)
-  /** Whether a server's disk has too little room left to export a film. */
-  const full = () => belowFloor(dataDir, diskFloor)
+  /** Refuses when a server's disk has too little room left to export a film, or would with `bytes` more of it. */
+  const room = async (bytes?: number) => {
+    if (await belowFloor(dataDir, diskFloor, bytes)) throw new KernelError('refused', DISK_FULL)
+  }
   /** The FFmpeg in use. It may have to be downloaded first, which a job that is stopped does not wait for. */
   const runtime = async (signal?: AbortSignal): Promise<FilmRuntime> => {
     const found = await untilStopped(ffmpeg, signal)
@@ -150,7 +152,7 @@ export function filmRoutes(
       const resolve = resolveAsset(session)
       return explained(CHECK_MEDIA, async () => {
         const media = await preflightCut(output.cut, resolve, { captions: output.captions })
-        if (await full()) media.errors.push({ code: 'room', message: DISK_FULL })
+        if (await belowFloor(dataDir, diskFloor)) media.errors.push({ code: 'room', message: DISK_FULL })
         if (media.errors.length) return media
         const tools = await runtime().catch((error: unknown) => {
           if (!(error instanceof NoFfmpeg)) throw error
@@ -253,7 +255,7 @@ export function filmRoutes(
     },
     async exportFilm(output, ctx) {
       requireScope(ctx.principal, 'edit')
-      if (await explained(CHECK_MEDIA, full)) throw new KernelError('refused', DISK_FULL)
+      await explained(CHECK_MEDIA, room)
       const s = current()
       savedCut(s, output)
       const { episodeId, cut, format, captions } = output
@@ -264,7 +266,8 @@ export function filmRoutes(
         const tools = await runtime(signal)
         await inFolder('film-', async (dir) => {
           const used = { ...tools, process: heard(tools.process) }
-          const rendered = await renderCut({ cut, dir, runtime: used, resolve: resolveAsset(s), format, captions, signal, progress })
+          const resolve = resolveAsset(s)
+          const rendered = await renderCut({ cut, dir, runtime: used, resolve, format, captions, signal, progress, room })
           const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
           signal.throwIfAborted()
           const stills = await Promise.all(
@@ -305,7 +308,7 @@ export function filmRoutes(
       if (!gateway) return start(s, about, CHECK_MEDIA, make).job
       const filmMs = (pictureLength(cut) / cut.fps) * 1000
       const turn = () => gateway.ask('filmTurn', {})
-      return start(s, about, CHECK_MEDIA, (at) => watched(at, filmMs, full, make), turn).job
+      return start(s, about, CHECK_MEDIA, (at) => watched(at, filmMs, room, make), turn).job
     },
   }
 }

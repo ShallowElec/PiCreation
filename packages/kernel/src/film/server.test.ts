@@ -20,7 +20,7 @@ import { WorkerClients } from '../workerClients'
 import { fakeFfmpeg } from './fakeFfmpeg'
 
 /** Tells the free bytes of the server's disk, whose floor is one. */
-let free: () => number | Promise<number> = () => 1
+let free: () => number | Promise<number> = () => 100
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>()
   return { ...fs, statfs: (async (path: string) => ({ ...(await fs.statfs(path)), bavail: await free(), bsize: 1 })) as typeof fs.statfs }
@@ -159,7 +159,7 @@ beforeEach(async () => {
   await worker.dispatch('filmTools', [], {})
   turn = Promise.resolve()
   told = []
-  free = () => 1
+  free = () => 100
   commands = []
   const { runtime } = fakeFfmpeg(cut, ENCODERS)
   vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(async (_owner, _handle, { name, command, args, cwd }, onLine) => {
@@ -189,6 +189,14 @@ it('names a disk below its floor among the check’s problems, and exports nothi
   const errors = [{ code: 'room', message: '服务器磁盘空间不足' }]
   expect(await kernel.dispatch('checkFilm', args, { principal: ALICE })).toMatchObject({ errors })
   await expect(kernel.dispatch('exportFilm', args, { principal: ALICE })).rejects.toThrow('服务器磁盘空间不足')
+})
+
+it('does not put a film together that would leave the disk below its floor', async () => {
+  // The part it is made of has eight bytes.
+  free = () => 8
+  expect(await exported()).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足' })
+  const made = vi.mocked(ProcessSupervisor.prototype.run).mock.calls.map(([, , { args }]) => args.at(-1))
+  expect(made.filter((file) => file !== '-')).toEqual(['part-0.mp4'])
 })
 
 it.each([
@@ -302,7 +310,7 @@ describe('an export on a server, where another project may be exporting', () => 
       const folder = await there
       turn = first.ended
       const next = await exporting(other)
-      free = () => (existsSync(folder) ? 0 : 1)
+      free = () => (existsSync(folder) ? 0 : 100)
       await vi.advanceTimersByTimeAsync(5_000)
       expect(await first.ended).toMatchObject({ state: 'failed', error: '服务器磁盘空间不足' })
       expect(await next.ended).toMatchObject({ state: 'done' })
@@ -310,7 +318,7 @@ describe('an export on a server, where another project may be exporting', () => 
 
     it('is refused by a full disk that is slow to say so', async () => {
       const slow = Promise.withResolvers<number>()
-      const looks = [1, slow.promise]
+      const looks = [100, slow.promise]
       free = () => looks.shift() ?? slow.promise
       const { ended } = await exporting()
       await vi.waitFor(() => expect(looks).toEqual([]))
