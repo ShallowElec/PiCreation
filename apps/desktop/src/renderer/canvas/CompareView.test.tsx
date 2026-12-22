@@ -1,6 +1,9 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { CompareView, type Compared } from './CompareView'
@@ -34,8 +37,8 @@ const picture = (id: string, seed: number) => ({
   },
 })
 
-/** The page with these pictures, for a page that may only look. */
-const storeOf = (nodes: Record<string, ReturnType<typeof picture>>) =>
+/** The page with these pictures, for a page that holds `scopes`: one that may only look, unless told otherwise. */
+const storeOf = (nodes: Record<string, ReturnType<typeof picture>>, scopes: Scope[] = ['view']) =>
   new Store(
     {
       document: { nodes, edges: {} },
@@ -45,7 +48,7 @@ const storeOf = (nodes: Record<string, ReturnType<typeof picture>>) =>
       preferences: {},
       contributions: { entries: [] },
       downloads: { downloads: [] },
-      principal: { scopes: ['view'] },
+      principal: { scopes },
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -73,4 +76,35 @@ it('two results of one picture compare side by side, each by its number, the oth
     named: ['第 2 张，当前', '第 1 张'],
     tips: ['种子：1 → 2'],
   })
+})
+
+it('L likes the picture that → brings under the pointer, before the pointer leaves it and comes back', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: undefined, rev: 1 })
+  const listening = vi.spyOn(window, 'addEventListener')
+  const press = (key: string) => {
+    const heard = listening.mock.calls.findLast(([type]) => type === 'keydown')![1] as (e: object) => void
+    heard({ key, preventDefault: () => undefined })
+  }
+  const nodes = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((id, i) => [id, picture(id, i)]))
+  const items = Object.keys(nodes).map((node) => ({ node }))
+  const around = createRef<HTMLDivElement>()
+  const page = mount(
+    <div ref={around}>
+      <CompareView
+        store={storeOf(nodes, ['view', 'edit'])}
+        items={items}
+        from={() => null}
+        viewport={{ w: 1600, h: 1000 }}
+        onClose={() => undefined}
+      />
+    </div>,
+  )
+  await page.fire('pointerover', 'compare-item')
+  await page.settle(() => press('ArrowRight'))
+  // With `a` gone from under it, the browser says only that the pointer came onto `e`, from what held them both.
+  await page.fire('pointerover', 'compare-item', { relatedTarget: around.current })
+  await page.settle(() => press('l'))
+  expect(execute.mock.calls.map(([request]) => request)).toEqual([
+    { command: 'image.like', args: { items: [{ id: 'e', index: 0 }], liked: true } },
+  ])
 })
