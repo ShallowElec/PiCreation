@@ -859,7 +859,8 @@ it('tells a server how many runs are under way each time the number changes', { 
     const ended = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.length === 0 && resolve()))
     await kernel.cancel(id)
     await ended
-    expect(busyChanged.mock.calls).toEqual([[{ runs: 1, turns: 0, films: 0 }], [{ runs: 0, turns: 0, films: 0 }]])
+    const idle = { runs: 0, turns: 0, films: 0, exports: [] }
+    expect(busyChanged.mock.calls).toEqual([[{ ...idle, runs: 1 }], [idle]])
   } finally {
     await kernel.close()
     vi.unstubAllEnvs()

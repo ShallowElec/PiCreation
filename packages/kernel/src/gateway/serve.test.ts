@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { request, ServerResponse } from 'node:http'
 import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -264,7 +264,7 @@ async function reportBusy(url: string, id: string, cookie: string, busy: Partial
   const told = await fetch(new URL(`/p/${id}/busy`, url), {
     method: 'POST',
     headers: { cookie, 'x-picreation-client': 'tab-1' },
-    body: JSON.stringify({ runs: 0, turns: 0, films: 0, ...busy }),
+    body: JSON.stringify({ runs: 0, turns: 0, films: 0, exports: [], ...busy }),
   })
   expect(told.status).toBe(204)
 }
@@ -364,6 +364,7 @@ describe("the gateway's projects", () => {
   it.each([
     ['a run', { runs: 1 }],
     ['a film export', { films: 1 }],
+    ['the export of a project', { exports: ['/srv/海报'] }],
   ])('keeps a kernel up while it has %s under way', async (_, busy) => {
     const { url, cookie, ids } = await serverWith(2, 1)
     const [a, b] = ids as [string, string]
@@ -636,6 +637,22 @@ describe("a server's people and their projects", () => {
     await ask(url, a, cookie, { op: 'restore', account: await ownerId(), batch: (value as { batch: string }).batch })
     expect(existsSync(join(projects, `项目${b}`))).toBe(true)
     await opened(url, b, cookie)
+  })
+
+  it.each([
+    ['trash', 'its own kernel', 1],
+    ['trash', 'the kernel of another', 0],
+    ['forget', 'its own kernel', 1],
+  ])('refuses to %s a project while %s exports it, which stopping that or moving the folder would cut off', async (op, _, by) => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    await opened(url, b, cookie)
+    const account = await ownerId()
+    const dir = await realpath(join(root, 'people', account, 'projects', `项目${b}`))
+    await reportBusy(url, ids[by]!, cookie, { exports: [dir] })
+    const { error } = await ask(url, a, cookie, { op, account, dir })
+    expect([error, existsSync(dir), shutDown(b)]).toEqual([{ code: 'refused', message: '请等待导出完成' }, true, false])
   })
 
   it('trashes a project asked to be trashed twice at once only once, and brings it back', async () => {

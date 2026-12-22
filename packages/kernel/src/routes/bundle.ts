@@ -14,6 +14,9 @@ import { IMAGE } from '../shared/image'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import type { PreparedDownloads } from './delivery'
 
+/** What `exportProject` answers: where on the kernel's machine the file is, or where it is downloaded from. */
+type Exported = { path?: string; download?: string }
+
 /** Where uploads to `POST /projects/import` wait to be imported. */
 const uploadsOf = (dataDir: string): string => join(dataDir, 'uploads')
 
@@ -57,9 +60,9 @@ export async function unpackProject(
 export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof bundleCalls> {
   const { version, dataDir, current, projects, backends, library, contributions, steps } = parts
 
-  /** The project in `dir`, the open one without it, and its document as its file has it: a bundle is read from the file. */
-  async function saved(dir: string | undefined): Promise<{ project: Project; document: ProjectDocument }> {
-    if (dir !== undefined && !projects.isOpen(dir)) {
+  /** The project in `dir`, and its document as its file has it: a bundle is read from the file. */
+  async function saved(dir: string): Promise<{ project: Project; document: ProjectDocument }> {
+    if (!projects.isOpen(dir)) {
       const project = await projects.other(dir, version)
       return { project, document: project.document }
     }
@@ -71,10 +74,11 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
 
   const unpack = (archive: string, by: CallContext) => unpackProject(parts, archive, by)
 
-  return {
-    async exportProject(given, ctx) {
-      const folder = given.folder === undefined ? undefined : await jailed(ctx.principal, given.folder)
-      const { project, document } = await saved(given.dir === undefined ? undefined : await jailed(ctx.principal, given.dir, true))
+  async function pack(given: { folder?: string; dir?: string }, ctx: CallContext): Promise<Exported> {
+    const folder = given.folder === undefined ? undefined : await jailed(ctx.principal, given.folder)
+    const dir = given.dir === undefined ? current().project.dir : await jailed(ctx.principal, given.dir, true)
+    return projects.exporting(dir, async () => {
+      const { project, document } = await saved(dir)
       const info = backends.info(accountOf(ctx.principal))
       const bundle = await bundleOf({
         dir: project.dir,
@@ -95,7 +99,19 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
       }
       const name = `${cleanName(base)}.${BUNDLE_EXTENSION}`
       // Not application/zip: Safari unpacks a zip it downloads, and the user would get a folder instead of the file.
-      return { download: prepared.add({ name, type: 'application/octet-stream', send: (write) => writeBundle(bundle, write) }) }
+      const send = (write: (chunk: Uint8Array) => Promise<void>) => projects.exporting(dir, () => writeBundle(bundle, write))
+      return { download: prepared.add({ name, type: 'application/octet-stream', send }) }
+    })
+  }
+
+  /** What each export with a `job` answers. They stay as long as the kernel runs: each is one a person asked for. */
+  const jobs = new Map<string, Promise<Exported>>()
+
+  return {
+    exportProject({ job = '', ...given }, ctx) {
+      const packed = jobs.get(job) ?? pack(given, ctx)
+      if (job) jobs.set(job, packed)
+      return packed
     },
     async importProject(source, ctx) {
       if ('path' in source) return unpack(await jailed(ctx.principal, source.path), ctx)

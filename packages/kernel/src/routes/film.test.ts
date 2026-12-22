@@ -465,14 +465,14 @@ it('shows an export to every page, and lets only the person who started it cance
 
 it('does one film job at a time, and counts it as work until it ends', async () => {
   const { finish } = await exporting()
-  expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 1 })
+  expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 1, exports: [] })
   await expect(kernel.dispatch('exportFilm', [await output()], { principal: owner })).rejects.toMatchObject({
     code: 'conflict',
     message: '请等待导出完成',
   })
   finish()
   await ended()
-  expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 0 })
+  expect(busy).toHaveBeenLastCalledWith({ runs: 0, turns: 0, films: 0, exports: [] })
 })
 
 it('ends an export and removes its files when another project opens, and tells the pages there', async () => {

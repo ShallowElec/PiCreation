@@ -1,33 +1,50 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { Shell } from '../../shared/shell'
 import { api } from '../bridge'
 import { browse } from '../chrome/FileBrowser'
 import { keepStart, Store } from '../store'
 import { toast } from '../toast'
-import { projects } from './projects'
+import { hearExports, projects } from './projects'
 
 // A desktop window on a server, whose preload set the server's shell before the page's modules read it at import; the
 // page's base is its project's on the server.
-const server = vi.hoisted(() => {
+const { link, local, server } = vi.hoisted(() => {
   const shell = {
     kernel: 'server',
     pickAndUpload: vi.fn((_target: string, _title: string, _extensions?: string[]) => Promise.resolve([{ upload: 'u-1' }])),
   }
+  const link = { click: vi.fn() }
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: shell })
-  vi.stubGlobal('document', { baseURI: 'https://gpu.example.com/p/0123456789abcdef/' })
+  vi.stubGlobal('document', { baseURI: 'https://gpu.example.com/p/0123456789abcdef/', createElement: () => link })
   vi.stubGlobal('location', { hostname: 'gpu.example.com', assign: () => undefined })
   const kept = new Map<string, string>()
   vi.stubGlobal('sessionStorage', {
     getItem: (key: string) => kept.get(key) ?? null,
     setItem: (key: string, value: string) => void kept.set(key, value),
     removeItem: (key: string) => void kept.delete(key),
+    clear: () => kept.clear(),
   })
-  return shell
+  return { link, local: { shell: undefined as Shell | undefined }, server: shell }
+})
+beforeEach(() => {
+  vi.useRealTimers()
+  sessionStorage.clear()
+  local.shell = undefined
 })
 
+// The desktop app's window on its own kernel where a test sets its shell.
+vi.mock(import('../shell'), async (original) => ({
+  ...(await original()),
+  get shell() {
+    return local.shell
+  },
+}))
 vi.mock('../bridge', () => ({
+  randomId: () => 'job-1',
   api: {
+    exportProject: vi.fn(),
     importProject: vi.fn(() => Promise.resolve({ navigate: '/p/fedcba9876543210/' })),
     forgetProject: vi.fn(() => Promise.resolve()),
     openProject: vi.fn(() => Promise.resolve(null)),
@@ -115,4 +132,59 @@ it.each([
 
   expect(vi.mocked(api.openProject).mock.calls).toEqual(tried.map((dir) => [dir]))
   expect(api.newProject).toHaveBeenCalledTimes(made)
+})
+
+const harbor = { dir: '/projects/harbor', name: '雾港', open: true }
+/** Has the desktop app's window export the open project into /out, which the kernel goes on with for good. */
+async function exportHarbor() {
+  local.shell = { pickPath: () => Promise.resolve('/out') } as unknown as Shell
+  const exports = vi.mocked(api.exportProject).mockReturnValueOnce(new Promise(() => undefined))
+  void projects.export(harbor)
+  await vi.waitFor(() => expect(exports).toHaveBeenCalledOnce())
+  return exports
+}
+
+it.each<[string, () => ReturnType<typeof api.exportProject>, string]>([
+  ['is done', () => Promise.resolve({ path: '/out/雾港.picreation' }), '已导出「雾港」'],
+  [
+    'failed',
+    () => Promise.reject(new Error("ENOENT: no such file or directory, open '/projects/harbor/assets/a.png'")),
+    '导出「雾港」失败：找不到要用的文件或文件夹，它可能已被移走或删除',
+  ],
+])('an export goes on as another project opens, and the page that loads for it says once that it %s', async (_, end, said) => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const exports = await exportHarbor()
+  exports.mockImplementationOnce(end)
+  hearExports()
+  await vi.waitFor(() => expect(vi.mocked(toast).mock.calls.map(([text]) => text)).toEqual([said]))
+  hearExports()
+  const asked = [{ job: 'job-1', folder: '/out', dir: harbor.dir }]
+  expect(exports.mock.calls).toEqual([asked, asked])
+})
+
+it('does not delete the open project while it is being exported, nor opens another in its place', async () => {
+  await exportHarbor()
+  const { dir, name } = harbor
+  const removing = projects.removeOpen({ key: 'k', dir, name, forget: false, keyed: false }, ['/projects/a'])
+  await expect(removing).rejects.toThrow('请等待导出完成')
+  expect(api.openProject).not.toHaveBeenCalled()
+})
+
+it.each<[string, (answer: PromiseWithResolvers<{ download: string }>) => void, string[]]>([
+  ['another project once it downloads the file of an export', ({ resolve }) => resolve({ download: '/export/1' }), ['下载', '打开']],
+  ['none where the export before that fails, to show why', ({ reject }) => reject(new Error('空间不足')), ['空间不足', '空间不足']],
+])('a browser opens %s', async (_, end, told) => {
+  const did: string[] = []
+  link.click.mockImplementationOnce(() => void did.push('下载'))
+  vi.mocked(api.openProject).mockImplementationOnce(() => {
+    did.push('打开')
+    return Promise.resolve(null)
+  })
+  const answer = Promise.withResolvers<{ download: string }>()
+  vi.mocked(api.exportProject).mockReturnValueOnce(answer.promise)
+  // The kernel takes longer than anything the page does by itself.
+  setTimeout(end, 0, answer)
+  const failed = (error: unknown) => void did.push((error as Error).message)
+  await Promise.all([projects.export(harbor).catch(failed), projects.open('/projects/a').catch(failed)])
+  expect(did).toEqual(told)
 })

@@ -6,14 +6,14 @@
  * page of its own, the kernel answers that page's address instead (`Navigation`), and this page goes there.
  */
 import type { ImportReport, Navigation, ProjectSummary } from '@picreation/kernel/shared/api'
-import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
-import { api, uploadProject } from '../bridge'
+import { BUNDLE_EXTENSION, EXPORTING_NOW } from '@picreation/kernel/shared/calls/bundle'
+import { api, randomId, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
 import { dropHomeProject, homeOrganizationKey } from '../home/home'
 import { pickPath, serverPath, serverShell, shell } from '../shell'
 import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
-import { toast } from '../toast'
-import { failed } from './commands'
+import { keep as keepToast, toast } from '../toast'
+import { failed, reason, reasonInWords } from './commands'
 import { chooseFile, download } from './files'
 
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
@@ -36,7 +36,8 @@ function keep(report: ImportReport): void {
 
 /**
  * What is done at once before another project opens from this page, as the page that then loads would undo or lose it: a
- * project still waiting out its 撤销 comes off the list, and a new picture being written is kept (`beforeOpening`).
+ * project still waiting out its 撤销 comes off the list, a new picture being written is kept (`beforeOpening`), and a
+ * browser has the file it asked for.
  */
 const unfinished = new Set<() => Promise<void>>()
 
@@ -101,6 +102,42 @@ export function importedReport(): ImportReport | null {
   return report
 }
 
+/** A project this window has the kernel export into a folder, by a `job` of its own (`exportProject`). */
+interface Exporting {
+  job: string
+  folder: string
+  dir: string
+  name: string
+}
+
+/** Where a window keeps those under way, for the page that loads as another project opens. */
+const EXPORTING = 'picreation.exporting'
+const underExport = () => JSON.parse(sessionStorage.getItem(EXPORTING) ?? '[]') as Exporting[]
+
+/** Has the kernel export as `asked`, or go on with it if a page asked before, and says how that ended. */
+async function exported(asked: Exporting): Promise<void> {
+  const keepWith = (...now: Exporting[]) =>
+    sessionStorage.setItem(EXPORTING, JSON.stringify([...underExport().filter(({ job }) => job !== asked.job), ...now]))
+  keepWith(asked)
+  const { name, ...given } = asked
+  try {
+    const { path } = await api.exportProject(given)
+    if (path) toast(`已导出「${name}」`, ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(path).catch(failed) })
+  } catch (error) {
+    console.error(error)
+    const why = reasonInWords(error)
+    // Stays until closed: who takes the project for exported may delete it.
+    keepToast(toast(`导出「${name}」失败：${why}`, ACTION_MS, undefined, why === reason(error) ? undefined : reason(error)))
+  } finally {
+    keepWith()
+  }
+}
+
+/** Hears out the exports the page before this one asked for, which went as another project opened. */
+export function hearExports(): void {
+  for (const asked of underExport()) void exported(asked)
+}
+
 export const projects = {
   async open(dir: string): Promise<void> {
     await finishNow()
@@ -139,16 +176,14 @@ export const projects = {
   },
 
   /** The desktop app asks for a folder to write the file into; a browser downloads it. */
-  async export(p: Listed): Promise<void> {
+  async export({ dir, name }: Listed): Promise<void> {
     if (!shell) {
-      const { download: url } = await api.exportProject({ dir: p.dir })
-      if (url) download(url)
-      return
+      const fetched = api.exportProject({ dir }).then(({ download: url }) => void (url && download(url)))
+      // Where it fails nothing opens either, once: the next page would not show why.
+      return fetched.finally(beforeOpening(() => fetched))
     }
     const folder = await shell.pickPath('folder', '导出到哪个文件夹')
-    if (!folder) return
-    const { path } = await api.exportProject({ folder, dir: p.dir })
-    if (path) toast(`已导出「${p.name}」`, ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(path).catch(failed) })
+    if (folder) await exported({ job: randomId(), folder, dir, name })
   },
 
   /**
@@ -157,6 +192,8 @@ export const projects = {
    * removes this one (`State.toRemove`).
    */
   async removeOpen(project: ToRemove, others: readonly string[]): Promise<void> {
+    // As the kernel would refuse once another had opened in its place, for nothing.
+    if (!project.forget && underExport().some(({ dir }) => dir === project.dir)) throw new Error(EXPORTING_NOW)
     await finishNow()
     const leaving = openAny(others).then((answer) => {
       removeNext(project)

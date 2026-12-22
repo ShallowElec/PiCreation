@@ -229,8 +229,8 @@ interface CommonOptions {
    */
   project?: string
   /**
-   * Hears how many runs, agent turns and film jobs are under way whenever one of the numbers changes, so a server keeps
-   * the kernel up while they are.
+   * Hears what is under way whenever that changes, so that a server keeps the kernel up meanwhile, and a project that is
+   * exported where it is.
    */
   busyChanged?(busy: Busy): void
   /** With `project`, hears the ids of its share links once it is open and whenever they change, as a server routes them. */
@@ -273,8 +273,11 @@ interface CommonOptions {
   mcpLaunch?: () => McpLaunch
 }
 
-/** What goes on in a kernel with no one acting: its runs, queued or running, its agent turns and its film jobs. */
-export type Busy = Record<'runs' | 'turns' | 'films', number>
+/**
+ * What goes on in a kernel with no one acting: how many runs, queued or running, agent turns and film jobs, and the
+ * folder of the project each export reads.
+ */
+export type Busy = Record<'runs' | 'turns' | 'films', number> & { exports: string[] }
 
 export type KernelOptions = CommonOptions &
   (
@@ -1694,10 +1697,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { busyChanged } = options
   if (busyChanged) {
     // Heard before the project opens, as the runs it picks up again count too.
-    let busy: Busy = { runs: 0, turns: 0, films: 0 }
+    let busy: Busy = { runs: 0, turns: 0, films: 0, exports: [] }
     const tell = (change: Partial<Busy>) => {
       const now = { ...busy, ...change }
-      if (now.runs === busy.runs && now.turns === busy.turns && now.films === busy.films) return
+      if (now.runs === busy.runs && now.turns === busy.turns && now.films === busy.films && now.exports === busy.exports) return
       busy = now
       busyChanged(now)
     }
@@ -1707,6 +1710,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     kernel.on('runs', (runs) => tell({ runs: runs.filter(going).length }))
     kernel.on('agent', (agent) => tell({ turns: agent.running.length }))
     kernel.on('filmJob', (job) => tell({ films: job.state === 'running' ? 1 : 0 }))
+    projects.onExports((exports) => tell({ exports }))
   }
 
   await mkdir(dataDir, { recursive: true })

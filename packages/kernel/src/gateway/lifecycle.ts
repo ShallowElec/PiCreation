@@ -4,7 +4,8 @@
  * project registered and answers the page its address. Another project's rename goes to its kernel when one runs, as
  * its next save would write the old name back, and is done here otherwise; trashing one stops its kernel first, whose
  * pages hear `closed` with who did it, and no kernel of it starts while its folder moves. As in a single-user library,
- * only a project in the person's projects folder is trashed; one elsewhere is only forgotten.
+ * only a project in the person's projects folder is trashed; one elsewhere is only forgotten. Neither is done while it
+ * would cut off an export.
  *
  * A kernel acts only for the people who may open its project, and only on their own folder, `people/<account>/`.
  */
@@ -17,6 +18,7 @@ import { lockProject } from '../lock'
 import { folderThere, Project, refuseFolderGone, refuseMissing } from '../project'
 import { Offers } from '../sites/registry'
 import { deleteEmpty, hasProject, holdsProject, ONLY_IN_FOLDER, openedLast } from '../projects'
+import { EXPORTING_NOW } from '../shared/calls/bundle'
 import { NEW_PROJECT, TRASH_BATCH, UNTITLED } from '../shared/calls/project'
 import { KernelError } from '../shared/rpc'
 import { Shares } from '../shares'
@@ -393,6 +395,12 @@ export class Lifecycle {
     await projects.rename(project, name)
   }
 
+  /** Refuses to take `project` away, its kernel stopped, while that would cut off an export. */
+  async #refuseExporting({ id, folder }: ProjectEntry): Promise<void> {
+    const { root, kernels } = this.#o
+    if (kernels.exporting(id, join(await realpath(root), folder))) throw new KernelError('refused', EXPORTING_NOW)
+  }
+
   /** Moves `project` into its projects folder's trash, as a kernel's library does (`Projects.trash`). */
   async #trash(account: string, project: ProjectEntry): Promise<{ batch: string }> {
     const { root, projects, kernels, accounts } = this.#o
@@ -400,6 +408,7 @@ export class Lifecycle {
     if (projects.get(project.id) !== project) throw new KernelError('not-found', NO_PROJECT)
     const from = project.folder
     if (!directlyIn(await this.#folder(await this.#projectsFolder(account)), from)) throw new KernelError('refused', ONLY_IN_FOLDER)
+    await this.#refuseExporting(project)
     const at = join(root, from)
     const trash = join(dirname(at), TRASH)
     const batch = await newBatch(trash, `${basename(at)}-`)
@@ -476,6 +485,7 @@ export class Lifecycle {
   async #forget(account: string, project: ProjectEntry): Promise<void> {
     const { root, projects, kernels, accounts } = this.#o
     if (projects.get(project.id) !== project) throw new KernelError('not-found', NO_PROJECT)
+    await this.#refuseExporting(project)
     await kernels.alone(project.id, () => projects.remove(project), `${accounts.get(account)?.name ?? account} 从列表移除了这个项目`)
     this.#o.log(`forgot the project ${project.id} of ${account}`)
     await this.#unlist(account, join(root, project.folder))
