@@ -22,7 +22,7 @@ import { api } from '../../bridge'
 import { mayContinue } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
-import type { Store } from '../../store'
+import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
@@ -98,7 +98,10 @@ interface Drafting {
   byId: ReadonlyMap<string, Picture>
   selection: ReadonlySet<string>
   setSelection(ids: ReadonlySet<string>): void
-  /** A picture is open or edited, or pictures are compared: pictures made with several models stop waiting. */
+  /**
+   * A picture is open or edited, or pictures are compared: pictures made with several models stop waiting, and a draft
+   * waits.
+   */
   elsewhere: boolean
   /** Compares pictures side by side. */
   compare(ids: string[]): void
@@ -149,9 +152,9 @@ export interface DraftState {
   /**
    * Starts a new picture at `at`, or the nearest place there clear of the cards on the canvas, with `inputs`, from a
    * fresh recipe unless given one, with what `of` says of the picture it was asked of, and selects nothing. Without words
-   * of its own, one whose model takes words takes those of the draft closed last, else `suggested`; those of the draft
-   * closed last wait for such a draft. One with `textMode`, a picture made the same as another (做同款), has that one's
-   * words, none too, and its text joins them as it joins that picture's.
+   * of its own, one whose model takes words takes those of the draft closed last, or of the one it takes the place of,
+   * else `suggested`; those of the draft closed last wait for such a draft. One with `textMode`, a picture made the same
+   * as another (做同款), has that one's words, none too, and its text joins them as it joins that picture's.
    */
   startDraft(
     at: Point,
@@ -166,7 +169,9 @@ export interface DraftState {
    * Makes the drafted picture. Leaving a draft with words or lines in it, for another view or project too, keeps it as
    * a picture not run yet, which then waits on the start the draft waited on (`awaitingStart`) and runs once something
    * can; one with neither goes, and the start with it. Words typed for another model before one that takes none was
-   * picked stay out of the picture and come back in the next draft, as a closed draft's do.
+   * picked stay out of the picture and come back in the next draft, as a closed draft's do. One the kernel does not make,
+   * as with the connection lost, is a draft again as it was, its start with it unless it was to run, and only its words
+   * stay once another was begun meanwhile.
    */
   finishDraft(start: boolean, others?: act.ModelPick[]): Promise<void>
   /**
@@ -198,10 +203,6 @@ export interface DraftState {
 export function useDraft({ store, runs, byId, selection, setSelection, elsewhere, compare, pulse, firstPicture }: Drafting): DraftState {
   const [draft, setDraftState] = useState(store.state.keptDraft)
   const draftRef = useRef(draft)
-  // Taken over from the page before, once.
-  useEffect(() => {
-    if (store.state.keptDraft) store.set({ keptDraft: null })
-  }, [store])
   /**
    * The words of the draft last closed, or those one left out as its model takes none, which the next draft without
    * words of its own starts with.
@@ -213,6 +214,40 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     draftRef.current = next
     setDraftState(next)
   }, [])
+  const keepWords = useCallback(
+    (d: act.Draft | null) => {
+      if (d?.recipe.prompt.trim() && ownWordsShown(store, d)) kept.current = d.recipe.prompt
+    },
+    [store],
+  )
+  const library = useStore(store, (s) => s.library)
+  const away = elsewhere || library
+  // A draft that is no picture yet and shows nowhere (`State.keptDraft`) goes on here once the canvas alone shows. In a
+  // picture opened over it, or among all projects, it waits: there it would take each press and Escape for its own.
+  useEffect(() => {
+    if (away) {
+      if (!draftRef.current) return
+      leaveField()
+      store.set({ keptDraft: draftRef.current })
+      setDraft(null)
+      return
+    }
+    const take = () => {
+      const { keptDraft: left, awaitingStart: asked } = store.state
+      if (!left) return
+      const whole = !draftRef.current || draftRef.current === left
+      // The start it waited on, no card's while the kernel was asked for its picture, is its own again, or goes with it.
+      const start = asked?.picture === '' && { awaitingStart: whole ? { ...asked, picture: undefined } : null }
+      store.set({ keptDraft: null, ...start })
+      if (whole) setDraft(left)
+      else keepWords(left)
+    }
+    take()
+    return store.subscribe(() => {
+      // The one being written here is kept too, as the page goes.
+      if (store.state.keptDraft !== draftRef.current) take()
+    })
+  }, [store, away, setDraft, keepWords])
   /** Drops the start the new picture waits on, as it goes without becoming a picture, or is made and run. */
   const dropStart = useCallback(() => {
     const asked = store.state.awaitingStart
@@ -390,10 +425,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       void store.caughtUp().then(() => setMaking(false))
       // What was written on the empty canvas is used: emptied again, it begins anew.
       if (id) store.set({ start: {} })
-      // Refused, its words come back in the next draft, as a closed draft's do.
-      else if (ownWordsShown(store, d)) kept.current = d.recipe.prompt
+      // Not made, it is written on as it was, on this canvas or, gone by now as with its project, on the next.
+      else store.set({ keptDraft: d })
       const now = store.state.awaitingStart
-      if (carried && now?.ask === carried.ask) store.set({ awaitingStart: id ? { ...now, picture: id } : null })
+      if (id && carried && now?.ask === carried.ask) store.set({ awaitingStart: { ...now, picture: id } })
       if (firstPicture && id) store.set({ inspectorFolded: true })
       if (id && several) await withModels(id, others, mark)
       else if (id) selectUnmoved(mark, [id])
@@ -434,9 +469,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   // project is open in it again; one with no words and no line goes, as a press away drops it.
   useEffect(() => {
     const keep = () => {
-      if (draftRef.current) leaveField()
+      // Without one here, one that waits stays kept.
+      if (!draftRef.current) return
+      leaveField()
       const d = draftRef.current
-      store.set({ keptDraft: d && (d.recipe.prompt.trim() || d.inputs.length || d.feeds) ? d : null })
+      store.set({ keptDraft: d.recipe.prompt.trim() || d.inputs.length || d.feeds ? d : null })
     }
     window.addEventListener('pagehide', keep)
     return () => window.removeEventListener('pagehide', keep)
@@ -452,6 +489,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       exact = false,
     ) => {
       select(NOTHING)
+      keepWords(draftRef.current)
       // What a run of the draft before was refused for is not this one's.
       if (store.state.refusedPick?.id === DRAFT) store.set({ refusedPick: null })
       // Words go only to a draft that shows them: one whose model takes none would hide them, run with them and be named
@@ -464,7 +502,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       const spot = exact ? at : clearSpot(at, draftSize(own), act.allRects(store))
       setDraft({ at: spot, recipe: own, inputs, ...of, ...(textMode !== undefined && { textMode }) })
     },
-    [store, setDraft, select],
+    [store, setDraft, select, keepWords],
   )
 
   // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is
@@ -498,8 +536,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     changeDraft,
     feedDraft,
     cancelDraft: () => {
-      const d = draftRef.current
-      if (d?.recipe.prompt.trim() && ownWordsShown(store, d)) kept.current = d.recipe.prompt
+      keepWords(draftRef.current)
       setDraft(null)
       dropStart()
     },

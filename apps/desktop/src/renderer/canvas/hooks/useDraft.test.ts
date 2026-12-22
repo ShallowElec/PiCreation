@@ -1,13 +1,14 @@
 import type { NodeRecord, Outcome } from '@picreation/core'
 import type { BackendInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import { connectBlocker, defaultRecipe, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { act as react, createElement, StrictMode, useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import { Store } from '../../store'
+import { keepStart, Store, useStore, type AwaitedStart, type State } from '../../store'
 import { toast } from '../../toast'
 import { Text } from '../controls'
 import { cardRect, intersects } from '../geometry'
@@ -67,7 +68,7 @@ const storeOf = (nodes: Record<string, NodeRecord>) => {
 /**
  * Mounts a canvas drafting into `store`, with the pictures' runs `runs` and the pictures `byId` it shows, handing each
  * render's draft state and selection to `see`, and its flashes to `pulse`. The draft's words are written in its field,
- * 提示词.
+ * 提示词. The picture `store` says is edited shows over it.
  */
 const mountDrafting = (
   store: Store,
@@ -85,7 +86,7 @@ const mountDrafting = (
       byId,
       selection,
       setSelection,
-      elsewhere: false,
+      elsewhere: useStore(store, (s) => s.edited !== null),
       compare: () => undefined,
       pulse,
       firstPicture,
@@ -174,6 +175,15 @@ it.each<[string, act.Draft['inputs'], string[]]>([
 it.each<[string, (drafting: DraftState) => unknown]>([
   ['closed', (drafting) => drafting.cancelDraft()],
   ['the kernel refused, as for an input just deleted by someone else', (drafting) => drafting.finishDraft(true)],
+  [
+    'the kernel refused once another, since closed, was begun',
+    async (drafting) => {
+      const refused = drafting.finishDraft(true)
+      drafting.startDraft({ x: 800, y: 0 })
+      await refused
+      drafting.cancelDraft()
+    },
+  ],
 ])('the words of a draft %s start the next draft without words of its own', async (_, end) => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'failed', message: 'node p does not exist', rev: 1 })
@@ -415,6 +425,96 @@ it('a draft being written as the canvas goes, as to 剧本, stays as a picture n
   await page.settle()
   expect(execute.mock.calls).toMatchObject([[{ command: 'node.create', args: { params: { recipe: { prompt: '雾中灯塔' } } } }]])
   expect([store.state.awaitingStart?.picture, run.mock.calls]).toEqual(['a', []])
+})
+
+const PAUSED = new KernelError('unavailable', '这个项目已暂停：重新打开页面')
+const LOST = new TypeError('Failed to fetch')
+
+/** The start a new picture waits on. */
+const asked: AwaitedStart = { ask: 1, call: 'taken' }
+
+/** A new picture with more to lose than its words: two are to be made, from picture `p`. */
+const written: act.Draft = {
+  at: { x: 3, y: 4 },
+  recipe: defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 2 }, wordsAndNone(), '雾中灯塔'),
+  inputs: [{ from: 'p', role: 'reference' }],
+}
+
+/** A canvas with `written` being written on it, which waits on `asked`; the kernel answers that it makes none by `refuse`. */
+const writing = () => {
+  const store = storeOf({})
+  store.set({ backend: inputBackend([{ id: 'm' }]), keptDraft: written, awaitingStart: asked })
+  let answer: (error: Error) => void = () => undefined
+  vi.spyOn(api, 'execute').mockReturnValueOnce(new Promise((_, reject) => (answer = reject)))
+  vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
+  const seen = {} as Seen
+  const see = (now: Seen) => Object.assign(seen, now)
+  const page = mountDrafting(store, see)
+  return { store, seen, see, page, refuse: (error: Error) => page.settle(() => answer(error)) }
+}
+
+it.each<[string, Error, boolean]>([
+  ['run while the project is paused', PAUSED, true],
+  ['run with the connection lost', LOST, true],
+  ['left by a press away with the connection lost', LOST, false],
+])('a new picture the kernel did not make, %s, is a draft again as it was', async (_, error, start) => {
+  const { store, seen, page, refuse } = writing()
+  await page.settle(() => void seen.drafting.finishDraft(start))
+  await refuse(error)
+  // Run, it has spent the start it waited on.
+  expect([seen.drafting.draft, store.state.awaitingStart]).toEqual([written, start ? null : asked])
+})
+
+it.each([
+  ['once the kernel has refused it', false],
+  ['before the kernel does', true],
+])('a new picture the canvas went without making, as to 剧本 with the connection lost, goes on on the one opened %s', async (_, early) => {
+  const { store, seen, see, page, refuse } = writing()
+  page.show(null)
+  await page.settle()
+  if (early) mountDrafting(store, see)
+  await refuse(LOST)
+  if (!early) mountDrafting(store, see)
+  expect([seen.drafting.draft, store.state.awaitingStart]).toEqual([written, asked])
+})
+
+it('a new picture being written as its project is deleted on another device goes on once this window opens the project again', async () => {
+  const kept = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  }
+  const opened = { project: { dir: '/a' }, principal: { id: 'me' } } as Partial<State>
+  const { store, seen, see, page, refuse } = writing()
+  store.set(opened)
+  keepStart(store, storage)
+  page.show(null)
+  await page.settle()
+  await refuse(new KernelError('not-found', '项目已删除'))
+
+  const next = storeOf({})
+  next.set(opened)
+  keepStart(next, storage)
+  mountDrafting(next, see)
+  expect([seen.drafting.draft, next.state.awaitingStart]).toEqual([written, { ...asked, ask: 0 }])
+})
+
+const over: [Partial<State>, Partial<State>] = [{ edited: { node: 'a', step: null } }, { edited: null }]
+it.each<[string, boolean, [Partial<State>, Partial<State>]]>([
+  ['a picture opened before the kernel refused it closes', false, over],
+  ['a picture opened after closes', true, over],
+  ['all projects no longer show', false, [{ library: true }, { library: false }]],
+])('a new picture the kernel did not make waits, as the page goes too, until %s', async (_, first, [opens, closes]) => {
+  const { store, seen, page, refuse } = writing()
+  await page.settle(() => void seen.drafting.finishDraft(false))
+  if (first) await refuse(LOST)
+  await page.settle(() => store.set(opens))
+  if (!first) await refuse(LOST)
+  await page.settle(() => onWindow.get('pagehide')?.())
+  const meanwhile = seen.drafting.draft
+  await page.settle(() => store.set(closes))
+  expect([meanwhile, seen.drafting.draft, store.state.awaitingStart]).toEqual([null, written, asked])
 })
 
 it('a draft says it is being made until the page shows its picture, so an empty canvas does not come back in between', async () => {

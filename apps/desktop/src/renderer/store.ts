@@ -279,8 +279,9 @@ export interface State {
    */
   awaitingStart: AwaitedStart | null
   /**
-   * The new picture being written as this window's last page of the project went without making it, for the canvas to go
-   * on with as it opens (`useDraft`). Not saved in the project; this window keeps it (`keepStart`).
+   * A new picture being written that is no picture yet and shows nowhere, for the canvas to go on with (`useDraft`): the
+   * page went before it was made, the kernel did not make it, or something else shows over the canvas. Not saved in the
+   * project; this window keeps it (`keepStart`).
    */
   keptDraft: Draft | null
   /**
@@ -668,9 +669,9 @@ const startKey = (dir: string) => `picreation.start.${dir}`
 /**
  * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
  * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
- * (`State.awaitingStart`), and a new picture still being written as the page went (`State.keptDraft`). The page loads
- * anew with each project it opens, and all of it is there again when the person comes back to this one, as from the
- * sample. A project without words is cleared away then, and a new one may get its folder.
+ * (`State.awaitingStart`), and a new picture that is not made yet (`State.keptDraft`). The page loads anew with each
+ * project it opens, and all of it is there again when the person comes back to this one, as from the sample. A project
+ * without words is cleared away then, and a new one may get its folder.
  */
 export function keepStart(store: Store, storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): void {
   const key = startKey(store.state.project.dir)
