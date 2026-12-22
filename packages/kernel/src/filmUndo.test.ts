@@ -170,6 +170,13 @@ describe('taking back an edit of a film others work in', () => {
       [['第 1 集', '', '剪辑 1：c1']],
     ],
     [
+      'takes away the second cut and leaves the first at the rate someone has given it',
+      newCut('cut-2', '剪辑 2'),
+      inCut(() => ({ fps: 48 })),
+      { ok: true, result: { kept: 0 } },
+      [['第 1 集', '', '剪辑 1：']],
+    ],
+    [
       'takes away the second cut and leaves the first beside the third someone has added',
       newCut('cut-2', '剪辑 2'),
       newCut('cut-3', '剪辑 3'),
@@ -195,9 +202,95 @@ describe('taking back an edit of a film others work in', () => {
     ])
     expect(shown).toEqual(left)
     expect(asked).toEqual([])
-    // Everything was there before anyone stored it, so nothing is stored once B's step is taken back too.
+    // Everything was there before anyone stored it, so nothing is stored once both have taken back all they did.
     await undo('b')
+    await undo('a')
     expect(bus.document.nodes).toEqual({})
+  })
+
+  /** Whose undo it is, what comes of it, and the first episode's name, script and clips after it. */
+  type Undo = [person: string, outcome: object, left: [name: string, script: string, clips: Record<string, number>]]
+  const typed = (words: string) => inStory(({ script }) => ({ script: script + words }))
+  const [done, refused] = [
+    { ok: true, result: { kept: 0 } },
+    { ok: false, code: 'conflict' },
+  ]
+
+  it.each<[string, [person: string, edit: Edit][], Undo[]]>([
+    [
+      'the script someone has typed on in',
+      [
+        ['a', typed('起雾')],
+        ['a', typed('了，')],
+        ['b', typed('灯灭了。')],
+      ],
+      [
+        ['a', refused, ['第 1 集', '起雾了，灯灭了。', {}]],
+        ['b', done, ['第 1 集', '起雾了，', {}]],
+        ['a', done, ['第 1 集', '起雾', {}]],
+      ],
+    ],
+    [
+      'what one typed after an older step, which goes back alone',
+      [
+        ['c', typed('海边')],
+        ['a', inEpisode(() => ({ name: '潮声' }))],
+        ['a', typed('起雾')],
+        ['a', typed('了，')],
+        ['b', typed('灯灭了。')],
+      ],
+      [
+        ['a', done, ['第 1 集', '海边起雾了，灯灭了。', {}]],
+        ['b', done, ['第 1 集', '海边起雾了，', {}]],
+        ['a', done, ['第 1 集', '海边起雾', {}]],
+      ],
+    ],
+    [
+      'a clip someone has trimmed',
+      [
+        ['b', inCut(() => ({ clips: [clip('c1')] }))],
+        ['a', inCut((cut) => editCut(cut, { type: 'rippleTrim', clip: 'c1', frames: 12 }))],
+      ],
+      [
+        ['b', refused, ['第 1 集', '', { c1: 12 }]],
+        ['a', done, ['第 1 集', '', { c1: 24 }]],
+        ['b', done, ['第 1 集', '', {}]],
+      ],
+    ],
+  ])('leaves %s, and takes it back once they have taken back theirs', async (_, edits, undos) => {
+    const { edit, film, undo } = setup()
+    for (const [person, change] of edits) edit(person, change)
+    for (const [person, outcome, left] of undos) {
+      expect(await undo(person)).toMatchObject(outcome)
+      const { name, story, cuts } = film().episodes[0]!
+      expect([name, story.script, Object.fromEntries(cuts[0]!.clips.map((item) => [item.id, item.frames]))]).toEqual(left)
+    }
+  })
+
+  it('takes back the rest of an agent’s turn once the person has taken back what they wrote over it', async () => {
+    const { bus, edit, film, undo } = setup()
+    const agent = { actor: 'external:claude', turn: 't1' } as const
+    edit('a', typed('起雾了，'), agent)
+    edit('a', (all) => ({ ...all, entities: [entity('lin', '林晚')] }), agent)
+    edit('a', typed('灯灭了。'))
+    expect(await undo('a', { turn: 't1' })).toMatchObject({ ok: true, result: { kept: 1 } })
+    expect(film()).toMatchObject({ episodes: [{ story: { script: '起雾了，灯灭了。' } }], entities: [] })
+    await undo('a')
+    expect(film().episodes[0]!.story.script).toBe('起雾了，')
+    await undo('a')
+    expect(bus.document.nodes).toEqual({})
+  })
+
+  it('still asks about a clip in a cut whose own undo was refused', async () => {
+    const { asked, edit, undo } = setup()
+    const inSecond = (change: Partial<Cut>) => inEpisode(({ cuts }) => ({ cuts: changed(cuts, 'cut-2', change) }))
+    edit('a', newCut('cut-2', '预告片'))
+    edit('b', inSecond({ clips: [clip('c1')] }))
+    edit('c', inSecond({ fps: 48 }))
+    expect(await undo('b')).toMatchObject(refused)
+    await undo('c')
+    expect(await undo('a', { agree: false })).toMatchObject({ code: 'declined' })
+    expect(asked).toHaveLength(1)
   })
 
   it('brings one’s first line back beside the title someone has given the script since it was undone', async () => {
