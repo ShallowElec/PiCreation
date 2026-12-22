@@ -273,11 +273,7 @@ interface CommonOptions {
 }
 
 /** What goes on in a kernel with no one acting: its runs, queued or running, its agent turns and its film jobs. */
-export interface Busy {
-  runs: number
-  turns: number
-  films: number
-}
+export type Busy = Record<'runs' | 'turns' | 'films', number>
 
 export type KernelOptions = CommonOptions &
   (
