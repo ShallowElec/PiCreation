@@ -16,7 +16,7 @@ import { Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
-import { elapsedFrames, visualSlices } from './playback'
+import { elapsedFrames, shotToShow, visualSlices } from './playback'
 import { useFilm, type FilmEditor } from './project'
 import { Episodes, SaveProblem } from './ProjectTools'
 import { Timeline } from './Timeline'
@@ -67,9 +67,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const length = pictureLength(cut)
   const ranges = useMemo(() => visualSlices(cut), [cut])
   const key = store.state.documentId + '-' + episode.id
-  const [frame, setFrame] = useState(
-    () => ranges.find((s) => s.clip.shotId && s.clip.shotId === store.state.focusShot)?.start ?? positions.get(store)?.get(key) ?? 0,
-  )
+  const [opened] = useState(() => {
+    const shot = store.state.focusShot
+    const start = ranges.find((s) => s.clip.shotId && s.clip.shotId === shot)?.start
+    return { shot, frame: start ?? positions.get(store)?.get(key) ?? 0 }
+  })
+  const [frame, setFrame] = useState(opened.frame)
+  // The shot is asked for once: an episode opened again has its playhead where it was left.
+  useEffect(() => store.set({ focusShot: undefined }), [store])
   const range = ranges.find((s) => s.start <= frame && frame < s.end)
   const pause = useCallback(() => {
     setPlaying(false)
@@ -297,7 +302,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     edit({ type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
     setSelected(nextId)
   }
-  const go = async (next: Workspace, shot?: string, home = false) => {
+  const go = async (next: Workspace, shot?: string | null, home = false) => {
     pause()
     if (await editor.flush()) store.set({ workspace: next, storyAt: null, focusShot: shot ?? null, home })
   }
@@ -396,7 +401,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         <WorkspaceTabs
           active="edit"
           onSelect={(next) => {
-            if (next !== 'edit') void go(next, chosen?.shotId ?? range?.clip.shotId)
+            if (next !== 'edit') void go(next, shotToShow(opened, frame, chosen, range?.clip))
           }}
         />
         <div className="story-topbar-right">
