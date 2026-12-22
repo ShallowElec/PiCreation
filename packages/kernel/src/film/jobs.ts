@@ -64,7 +64,8 @@ export class FilmJobs {
     tell({})
     const progress = (fraction: number) => {
       const percent = Math.floor(fraction * 100)
-      if (percent !== job.progress) tell({ progress: percent })
+      // Work that was given up on may go on for a while, when another job has started.
+      if (filmUnderWay(job) && percent !== job.progress) tell({ progress: percent })
     }
     const begin = async () => {
       if (turn) {

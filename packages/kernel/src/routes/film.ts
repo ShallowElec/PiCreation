@@ -8,13 +8,14 @@ import { namedAccount, requireScope } from '../auth'
 import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
 import { atempo, clipNamed, diskFull, preflightCut, probe, renderCut, soundFrom, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
+import { watched } from '../film/watched'
 import type { KernelParts } from '../parts'
 import { runSpecSchema, type ProcessOwner, type ProcessSupervisor } from '../processes'
 import type { Session } from '../session'
 import type { filmCalls } from '../shared/calls/film'
 import { filmId, readFilm, type FilmExport } from '../shared/film'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
-import type { FilmSource } from '../shared/timeline'
+import { pictureLength, type FilmSource } from '../shared/timeline'
 import { pathCutter } from '../withoutPaths'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
@@ -249,12 +250,11 @@ export function filmRoutes(
       const id = randomUUID()
       const of = { episodeId, cutId: cut.id, format, captions }
       const about = { id, kind: 'export' as const, cut: cut.name, by: namedAccount(ctx.principal), output: of }
-      // On a server the films of its projects are exported one at a time.
-      const turn = gateway && (() => gateway.ask('filmTurn', {}))
-      const make = async ({ signal, progress }: FilmWork) => {
+      const make = async ({ signal, progress }: FilmWork, heard = (process: FilmRuntime['process']) => process) => {
         const tools = await runtime(signal)
         await inFolder('film-', async (dir) => {
-          const rendered = await renderCut({ cut, dir, runtime: tools, resolve: resolveAsset(s), format, captions, signal, progress })
+          const used = { ...tools, process: heard(tools.process) }
+          const rendered = await renderCut({ cut, dir, runtime: used, resolve: resolveAsset(s), format, captions, signal, progress })
           const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
           // Before each copy: the project keeps one that a cancelled export made until its unused files are cleaned.
           signal.throwIfAborted()
@@ -293,7 +293,10 @@ export function filmRoutes(
           await keepRecord(s, episodeId, record)
         })
       }
-      return start(s, about, CHECK_MEDIA, make, turn).job
+      if (!gateway) return start(s, about, CHECK_MEDIA, make).job
+      const filmMs = (pictureLength(cut) / cut.fps) * 1000
+      const turn = () => gateway.ask('filmTurn', {})
+      return start(s, about, CHECK_MEDIA, (at) => watched(at, filmMs, make), turn).job
     },
   }
 }

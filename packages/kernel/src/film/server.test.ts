@@ -179,6 +179,50 @@ describe('an export on a server, where another project may be exporting', () => 
     expect(await ended).toMatchObject({ state })
     expect(told).toEqual(['a film job', 'its turn?', 'none'])
   })
+
+  describe('whose FFmpeg takes its time', () => {
+    /** Has FFmpeg do `first` as it is to make the film's picture, before it does so. */
+    function takesTime(first: (onLine: (line: string) => void) => Promise<unknown>) {
+      const run = vi.mocked(ProcessSupervisor.prototype.run).getMockImplementation()!
+      vi.mocked(ProcessSupervisor.prototype.run).mockImplementation(async (owner, handle, spec, onLine) => {
+        if (spec.args.at(-1)?.startsWith('part-')) await first((line) => onLine('stdout', line))
+        return run(owner, handle, spec, onLine)
+      })
+    }
+    beforeEach(() => void vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }))
+    afterEach(() => void vi.useRealTimers())
+
+    it.each([
+      ['goes on while it gets further', [1, 2, 3], { state: 'done' }],
+      ['is given up on when it does not', [1, 1, 1], { state: 'failed', error: '长时间没有进展，已停止，请重试' }],
+    ])('%s', async (_, frames, end) => {
+      takesTime(async (says) => {
+        for (const frame of frames) {
+          await vi.advanceTimersByTimeAsync(9 * 60_000)
+          says(`frame=${frame}`)
+        }
+      })
+      expect(await exported()).toMatchObject(end)
+    })
+
+    it('is heard of no more once it was given up on', async () => {
+      const hung = Promise.withResolvers<void>()
+      const over = Promise.withResolvers<void>()
+      takesTime(async (says) => {
+        await vi.advanceTimersByTimeAsync(11 * 60_000)
+        await hung.promise
+        says('frame=6')
+        over.resolve()
+      })
+      expect(await exported()).toMatchObject({ state: 'failed' })
+      turn = new Promise(() => undefined)
+      const { job } = await exporting()
+      hung.resolve()
+      await over.promise
+      expect((await kernel.session()).filmJob).toEqual(job)
+      await kernel.dispatch('cancelFilm', [job.id], { principal: ALICE })
+    })
+  })
 })
 
 it('goes on asking a worker that still downloads its FFmpeg', async () => {
