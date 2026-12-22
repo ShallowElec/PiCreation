@@ -210,7 +210,7 @@ export function AddPanel({
   useLayoutEffect(() => {
     const h = ref.current?.offsetHeight ?? 0
     if (h > tall) setTall(h)
-  })
+  }, [shown, asking, tall])
   // In braces: Chromium's scrollIntoView now returns a promise, which React would take for the effect's cleanup.
   useEffect(() => {
     activeRow.current?.scrollIntoView({ block: 'nearest' })
