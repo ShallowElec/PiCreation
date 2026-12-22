@@ -1,6 +1,6 @@
 import type { Actor, CommandDef } from './commands'
-import { deepFreeze, emptyDocument, type Change, type ProjectDocument, type Table } from './document'
-import { rebase, revert, type Conflict, type HistoryEntry, type Write } from './history'
+import { deepFreeze, emptyDocument, type Change, type NodeRecord, type ProjectDocument, type Table } from './document'
+import { rebase, revert, type Conflict, type HistoryEntry, type Rules, type Write } from './history'
 import { CommandError, Transaction } from './transaction'
 
 export interface Invocation {
@@ -132,6 +132,12 @@ export interface BusOptions {
    * beside someone else's later ones was never kept as such: it passes here too, and stays as it is when refused.
    */
   check?: (changes: readonly Change[], document: ProjectDocument) => string | null
+  /**
+   * What the values of a node are counted in, as the frames of a cut are at its rate; the same for every version of a
+   * node without it. An undo or redo puts a step's old values beside later ones only where all are counted in the same:
+   * a step that changed that, or was made before someone did, goes back whole or not at all.
+   */
+  basis?: (node: NodeRecord) => unknown
 }
 
 /**
@@ -163,7 +169,7 @@ export class CommandBus {
    * them they hold the newest write by anyone but any one sender, which a stale write names (`Outcome.by`).
    */
   readonly #writers = new Map<string, [Writer] | [Writer, Writer]>()
-  readonly #check: NonNullable<BusOptions['check']>
+  readonly #rules: Rules
 
   constructor(commands: CommandDef[], options: BusOptions) {
     for (const command of commands) {
@@ -171,7 +177,7 @@ export class CommandBus {
       this.#commands.set(command.id, command)
     }
     this.#options = options
-    this.#check = options.check ?? (() => null)
+    this.#rules = { check: options.check ?? (() => null), basis: options.basis ?? (() => undefined) }
     this.#doc = deepFreeze(options.document ?? emptyDocument())
   }
 
@@ -248,7 +254,7 @@ export class CommandBus {
       if (command.effect === 'read') throw new Error(`read command ${command.id} changed the document`)
       if (baseRev !== undefined && changes.some((c) => (this.#written.get(`${c.table}:${c.id}`) ?? 0) > baseRev))
         return this.#staleOutcome(baseRev, this.#writerSince(changes, baseRev, invocation.actor))
-      const problem = this.#check(changes, tx.document)
+      const problem = this.#rules.check(changes, tx.document)
       if (problem !== null) return this.#fail('invalid_args', problem)
       if (invocation.actor !== 'system')
         this.#record({
@@ -306,7 +312,7 @@ export class CommandBus {
   undoPreview(target?: UndoTarget): UndoPreview | null {
     const entry = this.#next(this.#undo, 'undo', target)
     if (!entry) return null
-    const { conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry), this.#check)
+    const { conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry), this.#rules)
     return { label: entry.label, conflicts, ...turnOf(entry) }
   }
 
@@ -339,7 +345,7 @@ export class CommandBus {
       // A step whose every field was overwritten since has nothing left to take back; it is dropped, not reported as done.
       from.splice(i, 1)
       this.#open.delete(entry)
-      const { doc, applied, conflicts, reverted, refused } = revert(this.#doc, entry.changes, this.#editedSince(entry), this.#check)
+      const { doc, applied, conflicts, reverted, refused } = revert(this.#doc, entry.changes, this.#editedSince(entry), this.#rules)
       if (applied.length === 0 && refused) {
         // Its values stand, under the later ones they do not go with, so the steps left keep them (no `rebase`).
         this.#commit(this.#doc, actor, command, [])
@@ -347,7 +353,7 @@ export class CommandBus {
       }
       // A turn's step sits above steps that overwrote its older writes, and a selective undo skips newer steps: either
       // way, undoing those steps later must put back what was there before this one, not this one's values.
-      if (command === 'undo') rebase(from, reverted)
+      if (command === 'undo') rebase(from, reverted, this.#rules.basis)
       if (applied.length === 0) continue
       // The step keeps its turn, so the turn can still be undone by name after a redo.
       to.push({ ...entry, changes: written(applied, this.#rev + 1) })
@@ -375,11 +381,11 @@ export class CommandBus {
       const entry = (rest ?? from)[i]!
       if (!matches(entry, target)) continue
       // Only whether the step changes anything counts here, not which later writes it meets.
-      const { applied, reverted, refused } = revert(this.#doc, entry.changes, () => false, this.#check)
+      const { applied, reverted, refused } = revert(this.#doc, entry.changes, () => false, this.#rules)
       if (applied.length > 0 || refused) return from[i]
       rest ??= from.map((other) => ({ ...other }))
       rest.splice(i, 1)
-      if (command === 'undo') rebase(rest, reverted)
+      if (command === 'undo') rebase(rest, reverted, this.#rules.basis)
     }
     return undefined
   }

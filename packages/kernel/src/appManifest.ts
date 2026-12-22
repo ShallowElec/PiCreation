@@ -29,6 +29,7 @@ export const APP_NODE_TYPES: NodeTypeDef[] = [
     version: 1,
     params: filmRecords[type],
     sockets: { in: [], out: [] },
+    ...(type === 'cut' ? { basis: 'fps' } : {}),
   })),
   { type: VIEW, name: '视图', version: 1, params: viewParamsSchema, sockets: { in: [], out: [] } },
 ]

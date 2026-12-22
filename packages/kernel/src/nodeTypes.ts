@@ -22,6 +22,8 @@ export interface NodeTypeDef {
   migrate?(params: Record<string, unknown>, from: number): Record<string, unknown>
   /** The ports lines leave and arrive by; a type without them takes lines at any port. */
   sockets?: { in: readonly string[]; out: readonly string[] }
+  /** The param that says what the numbers in the others are counted in (`BusOptions.basis`), as a cut's `fps` does. */
+  basis?: string
 }
 
 /** A type only declared in a manifest: the plugin says nothing yet about its params or lines. */
@@ -73,6 +75,12 @@ export class NodeTypes {
     const from = node.version ?? 1
     if (!def?.migrate || from >= def.version) return node
     return { ...node, params: def.migrate(node.params, from), version: def.version }
+  }
+
+  /** What the params of `node` are counted in; see `BusOptions.basis`. */
+  basis(node: NodeRecord): unknown {
+    const param = this.#types.get(node.type)?.def.basis
+    return param && node.params[param]
   }
 
   /** Why the records a command leaves in `doc` cannot be kept, or null when they can; see `BusOptions.check`. */

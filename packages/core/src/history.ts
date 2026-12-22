@@ -10,6 +10,7 @@ import {
   type AnyRecord,
   type Change,
   type Item,
+  type NodeRecord,
   type ProjectDocument,
   type Table,
 } from './document'
@@ -32,9 +33,15 @@ export interface Write extends Change {
   replaced?: AnyRecord
 }
 
+/** What the host knows of its records, which decides what of a step can go back beside later writes; see `BusOptions`. */
+export interface Rules {
+  check: (changes: readonly Change[], document: ProjectDocument) => string | null
+  basis: (node: NodeRecord) => unknown
+}
+
 /**
  * A record whose undo meets someone else's later write. `kept`: a value the step wrote now holds a later one, which
- * stays, or the record's type refuses the step's old values beside the later ones, and the record stays whole.
+ * stays, or the step's old values do not go with the later ones (`Rules`), and the record stays whole.
  * `removes-edited`: the undo deletes a record that another step changed after the step made it, or that another step made.
  */
 export interface Conflict {
@@ -117,17 +124,19 @@ const keyOf = ({ table, id }: Pick<Change, 'table' | 'id'>): string => `${table}
  * back in.
  * `editedSince` tells whether another step wrote a record after a revision: a record the undo deletes counts as
  * `removes-edited` only then, since writes outside history (a run storing its results) are nobody's work to lose.
- * `check` is `BusOptions.check`: what goes back exactly to what it was is kept without asking it, but values of the step
- * beside someone else's later ones may make a record its type cannot read, and that record stays whole.
+ * What goes back exactly to what it was needs none of the `rules`, but values of the step beside someone else's later
+ * ones may make a record its type cannot read, or be counted in something else than those, and that record stays whole.
  */
 export function revert(
   doc: ProjectDocument,
   changes: Write[],
   editedSince: (table: Table, id: string, rev: number) => boolean,
-  check: (changes: readonly Change[], document: ProjectDocument) => string | null,
+  { check, basis }: Rules,
 ): { doc: ProjectDocument; applied: Change[]; conflicts: Conflict[]; reverted: Write[]; refused: boolean } {
   const applied: Change[] = []
   const conflicts = new Map<string, Conflict>()
+  /** The records that stay whole, by `keyOf`. */
+  const refused = new Set<string>()
   const joined = (record: AnyRecord) => !('from' in record) || !!(doc.nodes[record.from.node] && doc.nodes[record.to.node])
   // Nothing of a record the undo deletes is kept, so `removes-edited` wins over `kept`.
   const conflict = (table: Table, id: string, kind: Conflict['kind']) => {
@@ -141,13 +150,18 @@ export function revert(
     if (!after) next = current ?? before
     else if (!before) {
       next = undefined
+      // The record ends up gone, whoever deleted it, so nothing of it stays.
+      conflicts.delete(keyOf(write))
+      refused.delete(keyOf(write))
       // Changes go back newest first, so `current` no longer holds the step's own later edits to this record.
       if (current && !equal(current, after) && editedSince(table, id, rev)) conflict(table, id, 'removes-edited')
-      // A record the step made and someone else deleted ends up as the undo would leave it: no conflict.
-      if (!current) conflicts.delete(keyOf(write))
     } else if (!current) {
       next = undefined
       conflict(table, id, 'kept')
+    } else if (!equal(current, after) && !comparable([before, after, current], basis)) {
+      next = current
+      conflict(table, id, 'kept')
+      refused.add(keyOf(write))
     } else {
       const put = revertValue(current, before, after, () => conflict(table, id, 'kept'))
       next = share(current, put) as AnyRecord
@@ -169,13 +183,13 @@ export function revert(
     applied.push({ table, id, ...(current ? { before: current } : {}), ...(next ? { after: next } : {}) })
   }
   const writes = Map.groupBy(changes, keyOf)
-  const refused = new Set<string>()
   for (const change of compact(applied)) {
     const { table, id, before: current, after: next } = change
     const step = writes.get(keyOf(change)) ?? []
     const [first, last] = [step[0], step.at(-1)]
     if (!next || !first || !last) continue
-    if ((!first.replaced && equal(next, first.before)) || check([change], doc) === null) continue
+    const exact = !first.replaced && equal(next, first.before)
+    if (!refused.has(keyOf(change)) && (exact || check([change], doc) === null)) continue
     // One the step deleted comes back as it was deleted: left as it is now, it would stay gone for good.
     const whole = current ?? last.replaced ?? last.before
     const stays = whole && joined(whole)
@@ -188,13 +202,20 @@ export function revert(
   return { doc, applied: compact(applied), conflicts: [...conflicts.values()], reverted, refused: refused.size > 0 }
 }
 
+/** Whether the values of these versions of one record are counted in the same, so that some of each can go side by side. */
+const comparable = (versions: (AnyRecord | undefined)[], basis: Rules['basis']): boolean => {
+  const [first, ...others] = versions.flatMap((record) => (record && 'params' in record ? [basis(record)] : []))
+  return others.every((other) => equal(other, first))
+}
+
 /**
  * Rewrites `history` in place as if the `reverted` writes had never been made, so that undoing the steps left does not
  * bring a reverted value back: each later write to one of their records has what it replaced and what it left go back
  * as the record itself does. The later writes to a record whose creation was reverted are dropped, since the record is
- * gone.
+ * gone, and so are those at another `basis`, which cannot be rewritten: a record goes back beside them only once they
+ * have cancelled out.
  */
-export function rebase(history: HistoryEntry[], reverted: readonly Write[]): void {
+export function rebase(history: HistoryEntry[], reverted: readonly Write[], basis: Rules['basis']): void {
   // Newest first, as `revert` takes them back.
   for (const { table, id, rev, before, after } of reverted.toSorted((a, b) => b.rev - a.rev)) {
     const isLater = (write: Write) => write.table === table && write.id === id && write.rev > rev
@@ -203,7 +224,7 @@ export function rebase(history: HistoryEntry[], reverted: readonly Write[]): voi
       if (!entry.changes.some(isLater)) continue
       entry.changes = entry.changes.flatMap((write) => {
         if (!isLater(write)) return [write]
-        if (!before) return []
+        if (!before || !comparable([before, after, write.before, write.after], basis)) return []
         const was = without(write.before)
         const replaced = was === write.before ? write.replaced : (write.replaced ?? write.before)
         return [deepFreeze({ ...write, before: was, after: share(was, without(write.after)) as typeof was, replaced })]

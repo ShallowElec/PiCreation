@@ -26,6 +26,7 @@ function setup() {
       throw error
     },
     check: (changes, document) => types.check(changes, document),
+    basis: (node) => types.basis(node),
   })
   const asked: AskRequest[] = []
   /** The film `nodes` hold, each record of which its type must accept. */
@@ -96,6 +97,7 @@ const entity = (id: string, name: string): Entity => ({
   revisions: [version('v1'), version('v2')],
 })
 const sound = { id: 'w1', start: 0, frames: 24, track: 'dialogue' as const, source, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }
+const caption = { id: 't1', start: 0, frames: 24, text: '起雾了' }
 
 const words = (film: Film) => film.episodes.map((episode) => [episode.name, episode.story.script, episode.cuts[0]!.name])
 
@@ -159,6 +161,25 @@ describe('taking back an edit of a film others work in', () => {
     expect(frames()).toEqual([30, 99])
   })
 
+  it('leaves a cut at the rate one gave it once someone has put a caption on it there, and says so', async () => {
+    const { edit, film, undo } = setup()
+    edit(
+      'c',
+      inCut(() => ({ clips: [clip('c1'), clip('c2')] })),
+    )
+    edit(
+      'a',
+      inCut(({ clips }) => ({ fps: 48, clips: clips.map((item) => ({ ...item, frames: item.frames * 2 })) })),
+    )
+    edit(
+      'b',
+      inCut(() => ({ captions: [{ ...caption, start: 96 }] })),
+    )
+    const before = film()
+    expect(await undo('a')).toMatchObject({ ok: false, code: 'conflict', label: '编辑剪辑' })
+    expect(film()).toEqual(before)
+  })
+
   it('takes back an agent’s proposal, the first thing in the film, and nothing made since', async () => {
     const { asked, edit, film, undo } = setup()
     const suggestion = { id: 'g1', created: 1, by: 'external:claude', title: '', source: '', shots: [shot('s9')], notes: '' }
@@ -192,7 +213,7 @@ describe('taking back an edit of a film others work in', () => {
             ...emptyCut('cut-1'),
             clips: [clip('c1'), clip('c2')],
             sounds: [sound],
-            captions: [{ id: 't1', start: 0, frames: 24, text: '起雾了', soundId: 'w1' }],
+            captions: [{ ...caption, soundId: 'w1' }],
           },
         ],
         takes: [take('k1'), take('k2')],
@@ -258,7 +279,7 @@ describe('taking back an edit of a film others work in', () => {
       })),
       inCut(({ sounds }) => ({ sounds: without(sounds, 'w1') })),
       (_, { cuts }) => [cuts[0]!.sounds, cuts[0]!.captions],
-      [[], [{ id: 't1', start: 0, frames: 24, text: '起雾了' }]],
+      [[], [caption]],
     ],
     [
       'a take chosen, when the one chosen before is gone since',

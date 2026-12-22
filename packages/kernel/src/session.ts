@@ -258,6 +258,7 @@ export class Session {
       onListenerError: events.error,
       authorize: authorizer(grants),
       check: (changes, doc) => nodeTypes.check(changes, doc) ?? stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
+      basis: (node) => nodeTypes.basis(node),
     })
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.

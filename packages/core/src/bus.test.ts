@@ -10,7 +10,7 @@ const rethrow = (error: unknown) => {
   throw error
 }
 
-function setup(options: Pick<BusOptions, 'authorize' | 'check'> = {}) {
+function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis'> = {}) {
   let n = 0
   const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}`, onListenerError: rethrow, ...options })
   const run = (command: string, args: unknown, extra: Partial<Invocation> = {}) => bus.execute({ command, args, actor: 'user', ...extra })
@@ -759,6 +759,53 @@ describe('CommandBus', () => {
     undo('A')
     undo('B')
     expect(params()).toEqual({ a: 2, b: 3 })
+  })
+
+  /** A node whose `at` and `end` are counted at its `rate`, once these people have written their params to it in turn. */
+  function rated(...steps: [person: string, params: Record<string, number>][]) {
+    const { bus, run, create } = setup({ basis: ({ params }) => params['rate'] })
+    const id = create({ actor: 'system' })
+    run('node.setParams', { id, params: { rate: 24, at: 10, end: 20 } }, { actor: 'system' })
+    for (const [person, params] of steps) run('node.setParams', { id, params }, { actor: `user:${person}` })
+    const undo = (person: string) => bus.undoByActor(`user:${person}`, { actor: `user:${person}` })
+    return { undo, params: () => bus.document.nodes[id]?.params }
+  }
+
+  it.each<[string, Parameters<typeof rated>, object, object]>([
+    [
+      'takes a changed rate back with all it changed while nobody has written since',
+      [['a', { rate: 48, at: 20, end: 40 }]],
+      { ok: true },
+      { rate: 24, at: 10, end: 20 },
+    ],
+    [
+      'leaves a changed rate and all it changed once someone has written at it',
+      [
+        ['a', { rate: 48, at: 20, end: 40 }],
+        ['b', { end: 60 }],
+      ],
+      { ok: false, code: 'conflict' },
+      { rate: 48, at: 20, end: 60 },
+    ],
+    [
+      'puts back no value counted at a rate someone has changed since',
+      [
+        ['a', { at: 0 }],
+        ['b', { rate: 48, at: 0, end: 40 }],
+      ],
+      { ok: false, code: 'conflict' },
+      { rate: 48, at: 0, end: 40 },
+    ],
+  ])('%s', (_, steps, outcome, left) => {
+    const { undo, params } = rated(...steps)
+    expect(undo('a')).toMatchObject(outcome)
+    expect(params()).toEqual(left)
+  })
+
+  it('drops the steps that changed a rate and changed it back, which would bring back a value taken back since', () => {
+    const { undo, params } = rated(['a', { at: 12 }], ['b', { rate: 48, at: 24, end: 40 }], ['b', { rate: 24, at: 12, end: 20 }])
+    expect([undo('a'), undo('b')]).toMatchObject([{ ok: true }, { ok: false, code: 'nothing_to_undo' }])
+    expect(params()).toEqual({ rate: 24, at: 10, end: 20 })
   })
 
   it('holds one copy of the parts of a record a write leaves as they were, wherever they stand in a list', () => {
