@@ -6,7 +6,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { defaultRecipe } from '../shared/image'
-import { collectionSchema, materialEntrySchema, materialQuerySchema, type AddedMaterial, type MaterialDetail } from '../shared/materials'
+import {
+  collectionSchema,
+  MATERIAL_FORMATS,
+  materialEntrySchema,
+  materialQuerySchema,
+  type AddedMaterial,
+  type MaterialDetail,
+} from '../shared/materials'
 import { KernelError } from '../shared/rpc'
 import { oklabOf } from './colour'
 import { Materials, type FileFacts, type MaterialsIndexer } from './materials'
@@ -17,6 +24,8 @@ let materials: Materials
 const facts = new Map<string, FileFacts | Error | Promise<FileFacts>>()
 /** What each file says it was made with, by its name. */
 const made = new Map<string, MaterialDetail['made']>()
+/** The files read so far, by name, in turn. */
+const reads: string[] = []
 
 /** How a file of each kind begins. Its name follows, so that no two are alike and the reader below knows them apart. */
 const HEAD: Record<string, string> = {
@@ -27,26 +36,32 @@ const HEAD: Record<string, string> = {
 }
 const headOf = (name: string) => Buffer.from(HEAD[extname(name)] ?? '', 'latin1')
 
-/** What `known` has of the file at `path`, by the name it was made with. */
-const said = <T>(known: Map<string, T>, path: string): T | undefined => {
+/** The name the file at `path` was made with, which follows its head. */
+const nameOf = (path: string) => {
   const bytes = readFileSync(path)
-  return [...known].find(([name]) => bytes.equals(Buffer.concat([headOf(name), Buffer.from(name)])))?.[1]
+  const head = Object.values(HEAD).find((known) => bytes.subarray(0, known.length).equals(Buffer.from(known, 'latin1'))) ?? ''
+  return bytes.subarray(head.length).toString()
 }
-const indexer: MaterialsIndexer = {
+/** Reads the files of `kinds`, `atOnce` at a time. */
+const reader = (atOnce: number, ...kinds: string[]): MaterialsIndexer => ({
+  formats: Object.keys(MATERIAL_FORMATS).filter((format) => kinds.includes(MATERIAL_FORMATS[format]!.kind)),
+  atOnce,
+  width: 512,
   async read(path, small) {
-    const found = (await said(facts, path)) ?? {}
+    const name = nameOf(path)
+    reads.push(name)
+    const found = (await facts.get(name)) ?? {}
     if (found instanceof Error) throw found
-    if (small) await writeFile(small, 'small')
+    if (small) await writeFile(small, `small ${name}`)
     return found
   },
-}
+})
 
 async function opened(folder = join(dir, 'library')): Promise<Materials> {
   const library = new Materials({
     dir: folder,
-    indexer,
-    media: indexer,
-    made: (path) => Promise.resolve(said(made, path) ?? null),
+    indexers: [reader(1, 'image'), reader(2, 'video', 'audio')],
+    made: (path) => Promise.resolve(made.get(nameOf(path)) ?? null),
     changed: () => {},
     warn: () => {},
   })
@@ -83,6 +98,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-materials-'))
   facts.clear()
   made.clear()
+  reads.length = 0
   materials = await opened()
 })
 
@@ -317,6 +333,7 @@ describe('合集', () => {
     const id = save({ name: '封面' })
     const [first] = [await keep('一.png', {}, id), await keep('二.png', {}, id), await keep('三.wav', {}, id)]
     const cover = () => search().tiles.find((tile) => tile.hash === materials.state().collections[0]?.cover)?.name
+    await allRead()
     expect(cover()).toBe('二')
     save({ id, cover: first })
     expect(cover()).toBe('一')
@@ -409,13 +426,83 @@ describe('reading files', () => {
     expect([materials.state().failed, materials.details([bad])[0]?.width]).toEqual([0, 10])
   })
 
-  it('goes on with pictures while a video is read', async () => {
-    facts.set('片.mp4', new Promise(() => {}))
-    facts.set('图.png', { width: 800, height: 600 })
-    await keep('片.mp4')
-    const picture = await keep('图.png')
-    await vi.waitFor(() => expect(materials.details([picture])[0]).toMatchObject({ state: 'ready', width: 800 }))
-    expect(materials.state().left).toBe(1)
+  it('gives a reader as many files at a time as it takes, and goes on with pictures while videos are read', async () => {
+    for (const name of ['一.mp4', '二.mp4', '三.mp4']) facts.set(name, new Promise(() => {}))
+    for (const name of ['一.mp4', '二.mp4', '三.mp4', '图.png']) await keep(name)
+    await vi.waitFor(() => expect(materials.state().left).toBe(3))
+    expect(reads).toEqual(['一.mp4', '二.mp4', '图.png'])
+  })
+
+  it('reads next what someone wants to see, the last one asked for first, and shows it', async () => {
+    const first = Promise.withResolvers<FileFacts>()
+    const names = Array.from({ length: 10 }, (_, n) => `${n + 1}.png`)
+    for (const name of names) {
+      facts.set(name, name === '1.png' ? first.promise : { width: 8, height: 8 })
+      await keep(name)
+    }
+    const { tiles } = search({ order: 'oldest' })
+    const shown = [2, 4].map((n) => materials.thumbnail(tiles[n - 1]!.hash, 512))
+    first.resolve({ width: 8, height: 8 })
+    expect((await Promise.all(shown)).map((bytes) => String(Buffer.from(bytes!)))).toEqual(['small 2.png', 'small 4.png'])
+    await allRead()
+    expect(reads.map((name) => parseInt(name))).toEqual([1, 4, 2, 10, 9, 8, 7, 6, 5, 3])
+  })
+
+  it('answers who waits to see a file after ten seconds, or once three more came after them, as it stands then', async () => {
+    facts.set('图.png', new Promise(() => {}))
+    await keep('图.png')
+    const { hash } = search().tiles[0]!
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    const answers: [asked: number, bytes: Uint8Array | null][] = []
+    const asked = [1, 2, 3, 4].map(async (n) => answers.push([n, await materials.thumbnail(hash, 512)]))
+    await asked[0]
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(answers).toEqual([[1, null]])
+    await vi.advanceTimersByTimeAsync(1)
+    await Promise.all(asked)
+    expect(answers.slice(1)).toEqual([2, 3, 4].map((n) => [n, null]))
+  })
+
+  it('has files wait for what their reader is missing, tells for what, and tries again once it may be there', async () => {
+    const reason = '未安装：生成视频和音频的封面需要 FFmpeg'
+    for (const name of ['先.mp4', '后.wav']) facts.set(name, new KernelError('unavailable', reason))
+    await keep('先.mp4')
+    await vi.waitFor(() => expect(materials.state().held).toEqual([{ reason, count: 1 }]))
+    await keep('后.wav')
+    await keep('图.png')
+    await vi.waitFor(() => expect(materials.state()).toMatchObject({ left: 2, failed: 0, held: [{ reason, count: 2 }] }))
+    expect(search().tiles.map(({ state, reason: why }) => [state, why])).toEqual([
+      ['ready', undefined],
+      ['waiting', reason],
+      ['waiting', reason],
+    ])
+    facts.clear()
+    materials.read()
+    await allRead()
+    expect([reads, materials.state().held]).toEqual([['先.mp4', '图.png', '后.wav', '先.mp4'], []])
+  })
+
+  it('takes a file for what is in it, whatever its format may hold', async () => {
+    facts.set('歌.mp4', { kind: 'audio', duration: 70 })
+    const id = await keep('歌.mp4')
+    await allRead()
+    expect([materials.details([id])[0]?.kind, found({ facets: { kind: ['audio'] } })]).toEqual(['audio', ['歌']])
+  })
+
+  it('shows the small picture made of a file when it was read, and none of a sound', async () => {
+    facts.set('片.mp4', { width: 1920, height: 1080 })
+    for (const name of ['片.mp4', '歌.wav']) await keep(name)
+    await allRead()
+    const shown = await Promise.all(search({ order: 'oldest' }).tiles.map((tile) => materials.thumbnail(tile.hash, 512)))
+    expect(shown.map((bytes) => bytes && String(Buffer.from(bytes)))).toEqual(['small 片.mp4', null])
+  })
+
+  it('makes small pictures that someone cleared away again', async () => {
+    facts.set('图.png', { width: 8, height: 8 })
+    await keep('图.png')
+    await allRead()
+    await rm(join(dir, 'library', 'derived'), { recursive: true })
+    expect(String(Buffer.from((await materials.thumbnail(search().tiles[0]!.hash, 512))!))).toBe('small 图.png')
   })
 
   it('does not take what a file deleted for good while it was read says for what the next one does', async () => {

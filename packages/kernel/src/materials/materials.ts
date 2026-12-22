@@ -34,10 +34,12 @@ import { formatOf, HEAD_BYTES } from './sniff'
 
 /** How long what was deleted stays in the 回收站. */
 const DELETED_KEPT_MS = 30 * 24 * 60 * 60 * 1000
-/** The width of the small picture made of each when it is read, which those narrower are made from. */
-const SMALL_WIDTH = 512
 /** How long after the last copy of the index the next is made, when something was done by hand since. */
 const COPY_EVERY_MS = 60 * 60 * 1000
+/** How long one who asks to see a file that is not read yet waits for it. */
+const SEEN_WITHIN_MS = 10_000
+/** How many wait at once: a browser opens six connections to a kernel, and its calls and events need some of them. */
+const ASKING = 3
 
 /** What a material brought in without a name is called. */
 const UNNAMED: Record<MediaKind, string> = { image: '图片', video: '视频', audio: '声音' }
@@ -45,26 +47,33 @@ const FOUND_AGAIN = '找回的素材'
 
 /** What the bytes of a file say. */
 export interface FileFacts {
+  /** Of a format that may hold either, whether it is a video or a sound. */
+  kind?: MediaKind
   width?: number
   height?: number
   /** Seconds. */
   duration?: number
-  /** Of a picture: 64 bits as 16 hex digits, few of which differ between pictures that look alike. */
+  /** Of what can be seen: 64 bits as 16 hex digits, few of which differ between pictures that look alike. */
   look?: string
   /** Up to five, the largest share first. */
   colours?: (Oklab & { share: number })[]
-  /** Of a sound: about 200 peaks over its length, 0 to 255. */
+  /** Of a sound: up to 200 peaks over its length, 0 to 255 for the loudest. */
   wave?: Uint8Array
   author?: string
   licence?: string
   rights?: MaterialRights
 }
 
-/** Reads files outside this process, so that a large or a broken one holds up nothing here. */
+/** Reads the files of some formats outside this process, so that a large or a broken one holds up nothing here. */
 export interface MaterialsIndexer {
+  formats: readonly string[]
+  /** How many files it is given at a time. */
+  atOnce: number
+  /** How wide the small picture it makes of a file is at most. Wider ones are made from the file itself. */
+  width: ThumbWidth
   /**
-   * What the file at `path` says, a small WebP of it written to `small`, if that is named. Rejects as `unavailable` when
-   * nothing can be read now, and else with why this one cannot be, in words for the person.
+   * What the file at `path` says, a small WebP of what can be seen of it written to `small`, if that is named. Rejects as
+   * `unavailable` with why none of its files can be read now, else with why this one cannot be, in words for the person.
    */
   read(path: string, small?: string): Promise<FileFacts>
 }
@@ -72,22 +81,13 @@ export interface MaterialsIndexer {
 interface MaterialsOptions {
   /** The library's own folder. */
   dir: string
-  /** Reads pictures. */
-  indexer: MaterialsIndexer
-  /** Reads videos and sounds, which wait as long as there is none. */
-  media?: MaterialsIndexer
+  /** Who reads the files; between them, they know every format. */
+  indexers: readonly MaterialsIndexer[]
   /** What the picture at `path`, of media type `type`, was made with, as its file says; null when it does not. */
   made?(path: string, type: string): Promise<MaterialDetail['made'] | null>
   /** Hears that the library changed, which `state` then tells. */
   changed(): void
   warn(message: string): void
-}
-
-/** An indexer, which files it reads, in SQL, and whether it is at one. */
-interface Reader {
-  indexer: MaterialsIndexer
-  files: string
-  busy: boolean
 }
 
 /** What was said of a file when it was brought in; one with no `how` was brought in by no one. */
@@ -97,6 +97,17 @@ interface BlobFile {
   hash: string
   format: string
   bytes: number
+}
+
+/** The files one indexer reads. */
+interface Queue {
+  indexer: MaterialsIndexer
+  /** Those it is reading, by hash. */
+  reading: Set<string>
+  /** Those someone asked to see before they were read, by hash, the last asked for at the end. */
+  wanted: string[]
+  /** Why it could read none of them when it last tried. */
+  held: string | null
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -126,8 +137,10 @@ export class Materials {
   #restored: MaterialsState['restored']
   /** Settles when what adds or deletes files is done: two at once could delete a file the other counts on. */
   #busy: Promise<unknown> = Promise.resolve()
-  /** One file at a time each, so that pictures go on while a video takes its minutes. */
-  readonly #readers: Reader[]
+  /** One for each indexer, so that pictures go on while a video takes its minutes. */
+  readonly #queues: Queue[]
+  /** What answers each who waits to see a file, with its hash, the longest waiting first. */
+  readonly #asking = new Map<() => void, string>()
   /** When the index was last copied, and the wait for the next copy. */
   #copied = 0
   #copyTimer: NodeJS.Timeout | undefined
@@ -138,8 +151,7 @@ export class Materials {
     this.#derived = join(options.dir, 'derived')
     this.#incoming = join(options.dir, 'incoming')
     this.#thumbnail = thumbnails(this.#derived)
-    this.#readers = [{ indexer: options.indexer, files: "kind = 'image'", busy: false }]
-    if (options.media) this.#readers.push({ indexer: options.media, files: "kind <> 'image'", busy: false })
+    this.#queues = options.indexers.map((indexer) => ({ indexer, reading: new Set(), wanted: [], held: null }))
   }
 
   /** Opens the library, or makes it. One that does not open keeps nothing else from working: its calls say why. */
@@ -156,8 +168,10 @@ export class Materials {
         if (opened.was !== 'new' || found > 0) this.#restored = { from: opened.was === 'copied' ? opened.from : null, found }
       }
       await this.#expire()
+      // What files waited for may be there now.
+      opened.index.run("UPDATE file SET reason = NULL WHERE state = 'waiting'")
       this.#planCopy()
-      this.#read()
+      this.read()
     } catch (error) {
       this.#o.warn(`could not open the library in ${this.#o.dir}: ${messageOf(error)}`)
       this.#why = error instanceof KernelError ? error : new KernelError('unavailable', `素材库打不开：${messageOf(error)}`)
@@ -174,6 +188,7 @@ export class Materials {
     clearTimeout(this.#copyTimer)
     const index = this.#opened
     this.#opened = null
+    this.#answer()
     try {
       index?.close()
     } catch (error) {
@@ -224,7 +239,7 @@ export class Materials {
   /** Catches up with what changed without anyone telling the library, then answers how it stands. */
   async refresh(): Promise<MaterialsState> {
     await this.#expire()
-    this.#read()
+    this.read()
     return this.state()
   }
 
@@ -249,44 +264,76 @@ export class Materials {
     return file ? { path: this.#blob(hash, file.format), type: MATERIAL_FORMATS[file.format]!.type } : null
   }
 
-  /** A WebP of the picture `hash`, `width` pixels wide at most; null when there is none to show. */
+  /**
+   * A WebP of what can be seen of the file `hash`, `width` pixels wide at most. One that is not read yet is read next, and
+   * waited for a while; null when that was not enough, for a sound, and for a file that cannot be read.
+   */
   async thumbnail(hash: string, width: ThumbWidth): Promise<Uint8Array | null> {
-    const read = this.#index.get<{ kind: MediaKind; state: FileState }>('SELECT kind, state FROM file WHERE hash = ?', hash)
-    if (read?.kind !== 'image' || read.state === 'failed') return null
-    const small = width < SMALL_WIDTH ? await this.#thumbnail(hash, this.#small(hash), width) : null
-    const file = this.file(hash)
-    if (small || !file) return small
-    return this.#thumbnail(hash, file.path, width).catch((error: unknown) => {
-      // One not read yet may turn out to be unreadable, which is told, with the reason, once it was read.
-      if (read.state === 'waiting') return null
-      throw error
+    const file = this.#index.get<{ kind: MediaKind; format: string; state: FileState }>(
+      'SELECT kind, format, state FROM file WHERE hash = ?',
+      hash,
+    )
+    if (!file || file.kind === 'audio' || file.state === 'failed') return null
+    const queue = this.#queueOf(file.format)
+    const made = queue.indexer.width
+    const small = () => this.#thumbnail(hash, width > made ? this.#blob(hash, file.format) : this.#small(hash, made), width)
+    if (file.state === 'ready') {
+      const there = await small()
+      if (there) return there
+      // Someone cleared `derived/` away.
+      this.#index.run("UPDATE file SET state = 'waiting' WHERE hash = ?", hash)
+    }
+    await this.#readNext(queue, hash)
+    return this.#opened?.get("SELECT 1 FROM file WHERE hash = ? AND state = 'ready'", hash) ? small() : null
+  }
+
+  /** Has `hash` read before all others of its queue, and waits until it was: not for long, nor when others came after it. */
+  #readNext(queue: Queue, hash: string): Promise<void> {
+    queue.wanted.push(hash)
+    this.read(false)
+    if (queue.held !== null) return Promise.resolve()
+    return new Promise((resolve) => {
+      const answer = () => {
+        clearTimeout(timer)
+        this.#asking.delete(answer)
+        resolve()
+      }
+      const timer = setTimeout(answer, SEEN_WITHIN_MS)
+      this.#asking.set(answer, hash)
+      if (this.#asking.size > ASKING) this.#asking.keys().next().value!()
     })
+  }
+
+  /** Answers those who wait to see `hash`, or everyone. */
+  #answer(hash?: string): void {
+    for (const [answer, asked] of this.#asking) if (hash === undefined || asked === hash) answer()
   }
 
   /** The look of a picture that `upload` took, to search for its like; the file is not kept. */
   async look(upload: string): Promise<string> {
     const file = uploadPath(this.#incoming, upload)
     try {
-      if (MATERIAL_FORMATS[formatOf(await headOf(file)) ?? '']?.kind !== 'image') throw new KernelError('refused', '只能用图片找相似')
-      const { look } = await this.#o.indexer.read(file)
+      const format = formatOf(await headOf(file)) ?? ''
+      if (MATERIAL_FORMATS[format]?.kind !== 'image') throw new KernelError('refused', '只能用图片找相似')
+      const { look } = await this.#queueOf(format).indexer.read(file)
       if (look === undefined) throw new KernelError('refused', '这张图片只有一种颜色，找不了相似')
       return look
     } catch (error) {
-      throw error instanceof KernelError ? error : new KernelError('refused', this.#refusal(error))
+      throw new KernelError(error instanceof KernelError ? error.code : 'refused', this.#refusal(error, file))
     } finally {
       await rm(file, { force: true })
     }
   }
 
-  /** Why a file could not be taken or read, in words for the person. What there are none for, the log tells. */
-  #refusal(error: unknown): string {
-    if (error instanceof KernelError) return error.message
-    const { code } = error as NodeJS.ErrnoException
+  /** Why the file at `path` could not be taken or read, in words for the person. The log tells what those leave out. */
+  #refusal(error: unknown, path: string): string {
+    const { code, cause } = error as NodeJS.ErrnoException
     if (code === 'ENOENT') return '文件已经不在了，请重新添加'
     if (code === 'EACCES' || code === 'EPERM') return '没有读取这个文件的权限'
     if (code === 'ENOSPC') return '磁盘空间不足，腾出空间后重试'
-    this.#o.warn(`could not read a file for the library: ${messageOf(error)}`)
-    return '读取时出错'
+    const known = error instanceof KernelError
+    if (!known || cause) this.#o.warn(`could not read ${path} for the library: ${messageOf(cause ?? error)}`)
+    return known ? error.message : '读取时出错'
   }
 
   /** Takes the bytes of a file that `add` is to keep; answers the id it names them by. */
@@ -303,11 +350,11 @@ export class Materials {
       try {
         added.push(await this.#take(entry, into))
       } catch (error) {
-        added.push({ reason: this.#refusal(error) })
+        added.push({ reason: this.#refusal(error, 'path' in entry ? entry.path : (entry.name ?? entry.upload)) })
         continue
       }
       this.#changed(true)
-      this.#read()
+      this.read(false)
     }
     return added
   }
@@ -316,8 +363,8 @@ export class Materials {
     return join(this.#blobs, `${hash}.${format}`)
   }
 
-  #small(hash: string): string {
-    return join(this.#derived, String(SMALL_WIDTH), `${hash}.webp`)
+  #small(hash: string, width: ThumbWidth): string {
+    return join(this.#derived, String(width), `${hash}.webp`)
   }
 
   async #take(entry: MaterialEntry, into: number[]): Promise<AddedMaterial> {
@@ -354,11 +401,12 @@ export class Materials {
   #enter({ hash, format, bytes }: BlobFile, said: Said, into: number[], now: number): AddedMaterial {
     const index = this.#index
     index.run(
-      'INSERT INTO file (hash, kind, format, bytes) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
+      'INSERT INTO file (hash, kind, format, bytes, reason) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
       hash,
       MATERIAL_FORMATS[format]!.kind,
       format,
       bytes,
+      this.#queueOf(format).held,
     )
     const file = index.get<{ key: number; kind: MediaKind }>('SELECT key, kind FROM file WHERE hash = ?', hash)!
     const there = index.get<{ key: number; id: string; deleted: number | null }>(
@@ -648,33 +696,61 @@ export class Materials {
       ...(ids === undefined ? [] : [JSON.stringify(ids)]),
     )
     this.#changed(false)
-    this.#read()
+    this.read()
   }
 
-  /** Has the files not read yet read. */
-  #read(): void {
-    for (const reader of this.#readers)
-      if (!reader.busy)
-        this.#readAll(reader).catch((error: unknown) => {
-          // Closing it ends what is being read, which is read again when it is next opened.
-          if (this.#opened) this.#o.warn(`stopped reading the files of the library: ${messageOf(error)}`)
-        })
+  #queueOf(format: string): Queue {
+    return this.#queues.find((queue) => queue.indexer.formats.includes(format))!
   }
 
-  async #readAll(reader: Reader): Promise<void> {
-    reader.busy = true
-    try {
-      while (this.#opened) {
-        // What was just brought in comes before what has waited long.
-        const file = this.#opened.get<{ hash: string; format: string }>(
-          `SELECT hash, format FROM file WHERE state = 'waiting' AND ${reader.files} ORDER BY key DESC LIMIT 1`,
-        )
-        if (!file) return
-        await this.#readOne(reader.indexer, file.hash, file.format)
+  /**
+   * Has the files not read yet read. Those that had to wait for something are tried again too, as it may be there now,
+   * unless `held` is false: what they wait for may be a download that fails every time.
+   */
+  read(held = true): void {
+    for (const queue of this.#queues)
+      if (held || queue.held === null)
+        for (let n = queue.reading.size; n < queue.indexer.atOnce; n++)
+          this.#readAll(queue).catch((error: unknown) => this.#o.warn(`stopped reading the files of the library: ${messageOf(error)}`))
+  }
+
+  /** Reads the files of `queue` one after the other until none waits. */
+  async #readAll(queue: Queue): Promise<void> {
+    const waiting = `state = 'waiting' AND format IN (${queue.indexer.formats.map((format) => `'${format}'`).join()})`
+    for (let file; (file = this.#nextOf(queue, waiting));) {
+      queue.reading.add(file.hash)
+      try {
+        await this.#readOne(queue.indexer, file.hash, file.format)
+        if (queue.held === null) continue
+        queue.held = null
+        this.#opened?.run(`UPDATE file SET reason = NULL WHERE ${waiting}`)
+      } catch (error) {
+        const reason = this.#refusal(error, file.hash)
+        // Closing it ends what is being read, which is read again when it is next opened.
+        if (!this.#opened || reason === queue.held) return
+        // Nothing is wrong with the files: they wait, and tell for what.
+        queue.held = reason
+        this.#opened.run(`UPDATE file SET reason = ? WHERE ${waiting}`, reason)
+        this.#answer()
+        this.#changed(false)
+        throw error
+      } finally {
+        queue.reading.delete(file.hash)
       }
-    } finally {
-      reader.busy = false
     }
+  }
+
+  /** Which of the files of `queue` that are `waiting` is read next. */
+  #nextOf({ reading, wanted }: Queue, waiting: string): { hash: string; format: string } | undefined {
+    const next = `SELECT hash, format FROM file WHERE ${waiting} AND hash NOT IN (SELECT value FROM json_each($reading))`
+    const params = { reading: JSON.stringify([...reading]) }
+    // What someone looks at now comes first, then what they looked at before.
+    while (wanted.length > 0) {
+      const file = this.#opened?.get<{ hash: string; format: string }>(`${next} AND hash = $hash`, { ...params, hash: wanted.pop()! })
+      if (file) return file
+    }
+    // What was just brought in comes before what has waited long.
+    return this.#opened?.get(`${next} ORDER BY key DESC LIMIT 1`, params)
   }
 
   async #readOne(indexer: MaterialsIndexer, hash: string, format: string): Promise<void> {
@@ -687,33 +763,39 @@ export class Materials {
       await this.#serially(async () => {
         // Closed or deleted for good meanwhile; a library that was closed has the file read again.
         if (!this.#opened?.get('SELECT 1 FROM file WHERE hash = ?', hash)) return
-        await mkdir(dirname(this.#small(hash)), { recursive: true })
-        await rename(small, this.#small(hash))
+        if (facts.width !== undefined) {
+          const place = this.#small(hash, indexer.width)
+          await mkdir(dirname(place), { recursive: true })
+          await rename(small, place)
+        }
         this.#learn(hash, facts, made)
       })
     } catch (error) {
       // Whatever is wrong with this one, or if it was deleted meanwhile, those behind it are read all the same.
       if (error instanceof KernelError && error.code === 'unavailable') throw error
-      this.#opened?.run("UPDATE file SET state = 'failed', reason = ? WHERE hash = ?", this.#refusal(error), hash)
+      this.#opened?.run("UPDATE file SET state = 'failed', reason = ? WHERE hash = ?", this.#refusal(error, path), hash)
     } finally {
       await rm(small, { force: true })
     }
+    this.#answer(hash)
     if (this.#opened) this.#changed(false)
   }
 
   /** Enters what the file `hash` was found to say. */
   #learn(
     hash: string,
-    { width, height, duration, look, colours = [], wave, author, licence, rights }: FileFacts,
+    { kind, width, height, duration, look, colours = [], wave, author, licence, rights }: FileFacts,
     made: MaterialDetail['made'] | null,
   ): void {
     const index = this.#index
     index.transaction(() => {
       const file = index.get<{ key: number }>(
-        `UPDATE file SET state = 'ready', reason = NULL, width = $width, height = $height, duration = $duration, look = $look, wave = $wave,
-          author = $author, licence = $licence, rights = $rights, recipe = $recipe WHERE hash = $hash RETURNING key`,
+        `UPDATE file SET state = 'ready', reason = NULL, kind = coalesce($kind, kind), width = $width, height = $height,
+          duration = $duration, look = $look, wave = $wave, author = $author, licence = $licence, rights = $rights, recipe = $recipe
+          WHERE hash = $hash RETURNING key`,
         {
           hash,
+          kind: kind ?? null,
           width: width ?? null,
           height: height ?? null,
           duration: duration ?? null,
@@ -729,7 +811,12 @@ export class Materials {
       for (const [rank, { l, a, b, share }] of colours.entries())
         index.run('INSERT INTO colour (file, rank, l, a, b, share) VALUES (?, ?, ?, ?, ?, ?)', file.key, rank, l, a, b, share)
       this.#relate(file.key)
-      this.#describe(index.all<{ key: number }>('SELECT key FROM item WHERE file = ?', file.key).map((row) => row.key))
+      const items = index.all<{ key: number }>(
+        'UPDATE item SET kind = coalesce(?, kind) WHERE file = ? RETURNING key',
+        kind ?? null,
+        file.key,
+      )
+      this.#describe(items.map((item) => item.key))
     })
   }
 }

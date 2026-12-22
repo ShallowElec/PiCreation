@@ -2,6 +2,7 @@
 // large or a broken one may take as long as it likes, or end, without the kernel noticing more than a late answer.
 import { loadSharp } from '../loadSharp.ts'
 import type { IndexerAnswer, IndexerRequest } from '../materialsIndexer.ts'
+import { saidIn } from './container.ts'
 import { readPicture } from './picture.ts'
 import { rightsOf } from './rights.ts'
 
@@ -20,10 +21,12 @@ function reasonOf(message: string): string {
   return '图片已损坏，无法读取'
 }
 
-async function read({ path, small }: IndexerRequest): Promise<IndexerAnswer> {
+async function read({ path, small, width, of, squashed }: IndexerRequest): Promise<IndexerAnswer> {
   try {
-    const { xmp, iptc, ...facts } = await readPicture(path, small)
-    return { facts: { ...facts, ...rightsOf(xmp, iptc) } }
+    const original = of === undefined ? undefined : await saidIn(of)
+    if (squashed && !original?.size) throw new Error('nothing tells the shape it had')
+    const { xmp, iptc, ...facts } = await readPicture(path, width, small, original)
+    return { facts: { ...facts, ...(original ? rightsOf(original.xmp, original.iptc) : rightsOf(xmp, iptc)) } }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     return { reason: reasonOf(detail), detail }

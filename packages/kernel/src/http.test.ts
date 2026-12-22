@@ -497,8 +497,10 @@ describe('the HTTP layer', () => {
     expect([part.status, Buffer.from(await part.arrayBuffer())]).toEqual([206, wide.subarray(10, 20)])
     const small = await at(materialThumbUrl(hash, 256))
     expect((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width).toBe(256)
-    for (const none of [materialUrl('0'.repeat(64)), materialThumbUrl('0'.repeat(64), 256), 'materials/index.sqlite'])
-      expect((await at(none)).status).toBe(404)
+    for (const none of [materialUrl('0'.repeat(64)), 'materials/index.sqlite']) expect((await at(none)).status).toBe(404)
+    // One that is not there now may be soon.
+    const later = await at(materialThumbUrl('0'.repeat(64), 256))
+    expect([later.status, later.headers.get('cache-control')]).toEqual([404, 'no-store'])
   })
 
   it('serves an SVG of 素材库 so that no script in it runs when it is opened by itself', async () => {

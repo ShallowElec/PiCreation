@@ -1,5 +1,5 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LogLevel } from '@picreation/plugin-api'
@@ -356,6 +356,19 @@ describe('ProcessSupervisor', () => {
       ready: { line: 'never' },
     })
     await expect(program.ready()).rejects.toThrow(/已退出（代码 1）\nx{4096}$/)
+  })
+
+  it('runs what is done in the background at the lowest priority, and keeps what it says out of the log', async () => {
+    const log = vi.fn()
+    const says = `console.log(os.getPriority()); console.error('Header missing')`
+    const out: string[] = []
+    const { tail } = await start({ log }).run(
+      { ...A, background: true },
+      'h',
+      { name: 'ffmpeg', command: process.execPath, args: ['-e', says] },
+      (stream, line) => stream === 'stdout' && out.push(line),
+    )
+    expect([out, tail, log.mock.calls]).toEqual([[String(constants.priority.PRIORITY_LOW)], ['Header missing'], []])
   })
 
   it('unlocked installs are logged', async () => {

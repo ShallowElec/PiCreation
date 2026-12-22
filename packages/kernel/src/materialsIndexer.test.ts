@@ -30,7 +30,7 @@ const evening = (width?: number) => drawn([160, 130], [460, 270], width)
 
 /** A library in `dir` that `indexer` reads the pictures of. */
 async function library(indexer: IndexerProcess, warn: (message: string) => void = () => {}): Promise<Materials> {
-  const materials = new Materials({ dir: join(dir, 'library'), indexer, changed: () => {}, warn })
+  const materials = new Materials({ dir: join(dir, 'library'), indexers: [indexer], changed: () => {}, warn })
   await materials.open()
   return materials
 }
@@ -75,6 +75,26 @@ describe('reading a picture', { timeout: 20_000 }, () => {
     expect(materials.search(materialQuerySchema.parse({ like: { look } })).tiles.map((tile) => tile.name)).toEqual(['傍晚'])
     expect(await readdir(join(dir, 'library', 'incoming'))).toEqual([])
     await materials.close()
+  })
+
+  it('gives one that FFmpeg decoded the shape, colours and rights of the file it was in', async () => {
+    const xmp = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description
+      xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator><rdf:Seq><rdf:li>阿青</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta>`
+    const red = sharp({ create: { width: 90, height: 60, channels: 3, background: '#e03030' } })
+    const whole = await red.withIccProfile('p3').withXmp(xmp).png().toBuffer()
+    const bare = () => sharp(whole, { ignoreIcc: true }).png()
+    const photo = await file('照片.png', whole)
+    const right = await indexer.read(photo)
+    const squashed = await file('squashed.png', await bare().resize(40, 80, { fit: 'fill' }).toBuffer())
+    expect(await indexer.ask({ path: squashed, width: 1024, of: photo, squashed: true })).toEqual(right)
+    expect(right).toMatchObject({ width: 90, height: 60, author: '阿青' })
+
+    // Of a format sharp has no reader for: what it says is found where it lies, and its shape is not known.
+    const { icc } = await sharp(whole).metadata()
+    const other = await file('照片.psd', Buffer.concat([Buffer.from('8BPS'), Buffer.from(xmp), icc!]))
+    const decoded = await file('decoded.png', await bare().toBuffer())
+    expect(await indexer.ask({ path: decoded, width: 1024, of: other })).toEqual(right)
+    await expect(indexer.ask({ path: squashed, width: 1024, of: other, squashed: true })).rejects.toMatchObject({ code: 'refused' })
   })
 
   it('reads what there is of one that was cut off on its way', async () => {

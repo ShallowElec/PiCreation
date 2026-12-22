@@ -6,6 +6,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
+import { constants, setPriority } from 'node:os'
 import { basename, dirname, isAbsolute } from 'node:path'
 import type { Readable } from 'node:stream'
 import { z } from 'zod'
@@ -205,6 +206,11 @@ export const runSpecSchema = z.strictObject({ ...baseSpec, timeoutMs })
 export interface ProcessOwner {
   /** The plugin's id, which its programs' log lines go under. */
   id: string
+  /**
+   * Whether its programs do what nobody waits for. They run at the lowest priority, and what they say is kept in the tail
+   * alone, which names what failed: going through a damaged file, a program says thousands of lines.
+   */
+  background?: true
 }
 
 export interface ProcessDeps {
@@ -238,6 +244,15 @@ interface Launched {
   ending?: string
   /** Set once its stdin can no longer be written: it closed it, or exited. */
   stdinError?: Error
+}
+
+/** Has `child`, just started, take only the time others leave. The threads it starts from here on take this over. */
+export function putBehind(child: ChildProcess, warn: (message: string) => void): void {
+  try {
+    if (child.pid !== undefined) setPriority(child.pid, constants.priority.PRIORITY_LOW)
+  } catch (error) {
+    warn(`runs at the usual priority: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 /** Whether it has not ended yet. */
@@ -320,6 +335,7 @@ class Launcher {
     if (unlockedInstall(command, args)) this.log('warn', `未锁定的运行时安装：${[command, ...args].join(' ')}`)
     const skip = options?.skip === undefined ? null : containsAny(options.skip)
     const child = spawn(command, args, { ...(cwd ? { cwd } : {}), env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    if (this.#owner.background) putBehind(child, (message) => this.log('warn', `${name}: ${message}`))
     const ended = new Promise<Outcome>((resolve) => {
       // After the exit, once its output is read to the end, so the tail holds its last words.
       child.once('close', (code, signal) => resolve({ code, signal }))
@@ -345,7 +361,7 @@ class Launcher {
       const kept = text.slice(0, KEPT_LINE)
       l.tail.push(kept)
       if (l.tail.length > TAIL) l.tail.shift()
-      this.log(stderrLevel(kept, options?.stderr), `${name}: ${kept}`)
+      if (!this.#owner.background) this.log(stderrLevel(kept, options?.stderr), `${name}: ${kept}`)
     })
     return l
   }

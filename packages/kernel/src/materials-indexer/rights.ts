@@ -1,6 +1,6 @@
 /**
- * What a picture's file says of whose it is, what it may be used for, and whether AI made it: in XMP, which is RDF
- * written as XML, or in the older IPTC records.
+ * What a file says of whose it is, what it may be used for, and whether AI made it: a picture in XMP, which is RDF written
+ * as XML, or in the older IPTC records; a video or a sound in its tags.
  */
 import type { MaterialRights } from '../shared/materials.ts'
 
@@ -62,6 +62,15 @@ function propertiesOf(packet: string): (of: Namespace, name: string) => string[]
   }
 }
 
+/**
+ * Text from before UTF-8 was usual, which does not say what its letters are: Chinese if every byte past ASCII is one of a
+ * pair as GB 2312 has them, else Western.
+ */
+function oldText(bytes: Uint8Array): string {
+  const chinese = /^(?:[\0-\x7f]|[\xa1-\xa3\xb0-\xf7][\xa1-\xfe])*$/.test(Buffer.from(bytes).toString('latin1'))
+  return new TextDecoder(chinese ? 'gbk' : 'windows-1252').decode(bytes)
+}
+
 /** The texts of a picture's IPTC records by their number. */
 function recordsOf(block: Uint8Array): Map<number, string[]> {
   const bytes = Buffer.from(block.buffer, block.byteOffset, block.length)
@@ -78,8 +87,8 @@ function recordsOf(block: Uint8Array): Map<number, string[]> {
   }
   const text = (value: Buffer) => {
     const said = new TextDecoder().decode(value)
-    // Files older than the mark for UTF-8 are in the letters of their time, which are rarely UTF-8 by chance.
-    return (utf8 || !said.includes('\ufffd') ? said : new TextDecoder('windows-1252').decode(value)).replaceAll('\0', '').trim()
+    // What is older than the mark for UTF-8 is rarely UTF-8 by chance.
+    return (utf8 || !said.includes('\ufffd') ? said : oldText(value)).replaceAll('\0', '').trim()
   }
   return new Map([...found].map(([number, values]) => [number, values.map(text).filter(Boolean)]))
 }
@@ -110,23 +119,61 @@ const SOURCES: Record<string, MaterialRights['ai']> = {
   compositeSynthetic: 'partly',
 }
 
-/** What the file of a picture with this XMP packet and these IPTC records says of its rights. */
-export function rightsOf(
-  xmp: string | undefined,
-  iptc: Uint8Array | undefined,
-): { author?: string; licence?: string; rights?: MaterialRights } {
-  const read = propertiesOf(xmp ?? '')
-  const records = recordsOf(iptc ?? new Uint8Array())
-  const short = (text: string | undefined, length: number) => text?.slice(0, length)
-  const creators = read('dc', 'creator')
-  const author = short([...new Set(creators.length > 0 ? creators : (records.get(80) ?? []))].join('、'), 300)
-  const copyright = short(read('dc', 'rights')[0] ?? records.get(116)?.[0], 2000)
-  const terms = short(read('rights', 'UsageTerms')[0], 2000)
-  const links = [...read('cc', 'license'), ...read('rights', 'WebStatement'), ...read('plus', 'LicensorURL')]
+/** What a file says of its rights, as a material has it. */
+interface Rights {
+  author?: string
+  licence?: string
+  rights?: MaterialRights
+}
+
+/** Puts together what was found, `links` being where its licence can be read, or got. */
+function rightsFrom(said: {
+  author: string | undefined
+  copyright: string | undefined
+  terms: string | undefined
+  links: string[]
+  ai: MaterialRights['ai']
+}): Rights {
+  const { links, ai } = said
+  const author = said.author?.slice(0, 300)
+  const copyright = said.copyright?.slice(0, 2000)
+  const terms = said.terms?.slice(0, 2000)
   const url = links.find((link) => /^https?:\/\//i.test(link) && link.length <= 4000)
   const licence = commonsOf([...links, terms, copyright].join(' '))
-  const source = read('iptc', 'DigitalSourceType')[0]?.split('/').at(-1) ?? ''
-  const ai = read('label', 'AIGC').map(labelled)[0] ?? SOURCES[source]
   const rights = { ...(copyright && { copyright }), ...(terms && { terms }), ...(url && { url }), ...(ai && { ai }) }
   return { ...(author && { author }), ...(licence && { licence }), ...(Object.keys(rights).length > 0 && { rights }) }
+}
+
+/** What the file of a picture with this XMP packet and these IPTC records says of its rights. */
+export function rightsOf(xmp: string | undefined, iptc: Uint8Array | undefined): Rights {
+  const read = propertiesOf(xmp ?? '')
+  const records = recordsOf(iptc ?? new Uint8Array())
+  const creators = read('dc', 'creator')
+  const source = read('iptc', 'DigitalSourceType')[0]?.split('/').at(-1) ?? ''
+  return rightsFrom({
+    author: [...new Set(creators.length > 0 ? creators : (records.get(80) ?? []))].join('、'),
+    copyright: read('dc', 'rights')[0] ?? records.get(116)?.[0],
+    terms: read('rights', 'UsageTerms')[0],
+    links: [...read('cc', 'license'), ...read('rights', 'WebStatement'), ...read('plus', 'LicensorURL')],
+    ai: read('label', 'AIGC').map(labelled)[0] ?? SOURCES[source],
+  })
+}
+
+/** What the tags of a video or a sound, as FFmpeg reads them, say of its rights. Their names come in any case. */
+export function rightsInTags(tags: Record<string, string>): Rights {
+  const said = new Map(Object.entries(tags).map(([name, value]) => [name.toLowerCase(), value]))
+  const text = (name: string) => {
+    const value = said.get(name)?.trim() ?? ''
+    // Old tags say Western for whatever they are in, and FFmpeg believes them.
+    const readable = /^[\0-\xff]*$/.test(value) ? oldText(Buffer.from(value, 'latin1')) : value
+    return readable.includes('\ufffd') ? undefined : readable
+  }
+  const label = said.get('aigc')
+  return rightsFrom({
+    author: text('artist'),
+    copyright: text('copyright'),
+    terms: text('terms_of_use'),
+    links: [text('license') ?? ''],
+    ai: label === undefined ? undefined : labelled(label),
+  })
 }

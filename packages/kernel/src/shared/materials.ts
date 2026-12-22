@@ -91,7 +91,10 @@ export const materialQuerySchema = z.strictObject({
 export type MaterialSearch = z.output<typeof materialQuerySchema>
 export type SavedSearch = z.output<typeof savedSearchSchema>
 
-/** Whether a file has been read for its size, colours and the rest; a failed one has a `reason`. */
+/**
+ * Whether a file has been read for its size, colours and the rest. A failed one has a `reason`, and so has one that waits
+ * for more than its turn, such as an FFmpeg that is not there.
+ */
 export type FileState = 'waiting' | 'ready' | 'failed'
 
 /** What a grid shows of a material. */
@@ -105,7 +108,7 @@ export interface MaterialTile {
   height?: number
   /** Seconds, of a video or sound. */
   duration?: number
-  /** Of a sound: about 200 peaks over its length, 0 to 255. */
+  /** Of a sound: up to 200 peaks over its length, 0 to 255 for the loudest. */
   wave?: number[]
   /** How many others look like it. */
   similar: number
@@ -203,6 +206,8 @@ export interface MaterialsState {
   /** Files not read yet, and files that could not be. */
   left: number
   failed: number
+  /** Of those not read yet, how many wait for more than their turn, by what they wait for. */
+  held: { reason: string; count: number }[]
   /**
    * The index could not be read at start: when the copy that took its place was made, null when there was none, and how
    * many files it did not list were taken in again.

@@ -767,9 +767,9 @@ export async function serve(
     }
   }
 
-  /** A thumbnail, or 404 when there is none; its address names its picture by hash, so it is kept for good. */
+  /** A thumbnail, or 404 when there is none yet; its address names its picture by hash, so it is kept for good. */
   function thumb(res: ServerResponse, bytes: Uint8Array | null) {
-    if (!bytes) return fail(res, 404, 'no such picture')
+    if (!bytes) return fail(res.setHeader('cache-control', 'no-store'), 404, 'no such picture')
     res.writeHead(200, { 'content-type': TYPES['.webp'], 'cache-control': IMMUTABLE }).end(bytes)
   }
 

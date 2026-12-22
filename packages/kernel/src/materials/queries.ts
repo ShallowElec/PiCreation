@@ -355,7 +355,7 @@ function collections(index: MaterialsIndex): MaterialCollection[] {
   // A bare column comes from the row the one max() is of: the newest member that has a picture to show.
   const filled = index.all<{ key: number; count: number; newest: number | null; hash: string }>(
     `SELECT held.top AS key, count(DISTINCT item.key) AS count, file.hash,
-      max(CASE WHEN item.kind = 'image' AND file.state <> 'failed' OR item.kind = 'video' AND file.state = 'ready' THEN held.added END) AS newest
+      max(CASE WHEN item.kind <> 'audio' AND file.state = 'ready' THEN held.added END) AS newest
       FROM (${HELD}) AS held JOIN item ON item.key = held.item AND ${live} JOIN file ON file.key = item.file GROUP BY held.top`,
   )
   const members = new Map(filled.map((row) => [row.key, row]))
@@ -385,6 +385,7 @@ export const stateOf = (index: MaterialsIndex): Omit<MaterialsState, 'revision' 
   )!,
   collections: collections(index),
   left: index.get<{ count: number }>("SELECT count(*) AS count FROM file WHERE state = 'waiting'")!.count,
+  held: index.all("SELECT reason, count(*) AS count FROM file WHERE state = 'waiting' AND reason IS NOT NULL GROUP BY reason"),
   failed: index.get<{ count: number }>(`SELECT count(*) AS count ${FAILED}`)!.count,
 })
 

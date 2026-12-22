@@ -45,6 +45,7 @@ import { SshHome } from './machines/ssh'
 import { freePort } from './machines/sshTransport'
 import { MachineServing } from './machines/serving'
 import { ServerTunnels } from './machines/tunnels'
+import { ffmpegIndexers, type FfmpegRuns } from './materials/ffmpeg'
 import { Materials } from './materials/materials'
 import { IndexerProcess } from './materialsIndexer'
 import { mcpHandler } from './mcp/server'
@@ -64,7 +65,7 @@ import { givenArgs, ownFolder, shownError, shownResult } from './ownFolder'
 import { Grants } from './permissions'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { personalCredentials, PluginManager } from './pluginManager'
-import { ProcessSupervisor } from './processes'
+import { ProcessSupervisor, runSpecSchema } from './processes'
 import { PrefsStore } from './prefs'
 import { PROJECT_FILE } from './project'
 import { Projects } from './projects'
@@ -671,12 +672,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   // One probe for the runtimes and the plugins, so the driver is asked once for both.
   const gpu = new Gpu(thisMachine)
+  let ffmpegPath: string | undefined
   const components = new Components(
     join(dataDir, 'components'),
     network,
     (list) => {
       emit('components', list)
       idle?.activity()
+      const path = list.find((component) => component.id === 'ffmpeg')?.path
+      // Files of 素材库 may have waited for it.
+      if (path !== undefined && path !== ffmpegPath) materials.read()
+      ffmpegPath = path
     },
     // Only a plugin's `need` waits for a plugin, and none runs before `plugins` is made below.
     { declared: () => contributions.list('components', { enabled: true }), settled: (plugin) => plugins.settled(plugin) },
@@ -766,9 +772,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     network,
   )
   const indexer = new IndexerProcess((message) => logs.add('kernel', 'warn', message))
+  const ffmpeg: FfmpegRuns = {
+    need: (fits) => components.found('ffmpeg', fits),
+    run: (spec, heard) => processes.run({ id: 'picreation.materials', background: true }, randomUUID(), runSpecSchema.parse(spec), heard),
+    picture: (request) => indexer.ask(request),
+  }
   const materials = new Materials({
     dir: join(dataDir, 'materials'),
-    indexer,
+    indexers: [indexer, ...ffmpegIndexers(ffmpeg)],
     made: async (file, type) => {
       // The plugins that read it may still be starting.
       await launched.promise

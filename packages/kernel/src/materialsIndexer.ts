@@ -4,17 +4,22 @@
  * is something to read, and never outlives the kernel.
  */
 import { fork, type ChildProcess } from 'node:child_process'
-import { constants, setPriority } from 'node:os'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { FileFacts, MaterialsIndexer } from './materials/materials'
-import { pluginEnvironment } from './processes'
+import { pluginEnvironment, putBehind } from './processes'
 import { KernelError } from './shared/rpc'
+import type { ThumbWidth } from './shared/thumbs'
 
-/** The file to read, and where to write a small picture of it, if one is wanted. */
+/** The picture to read, and how wide a small one of it to write to `small`, if one is wanted. */
 export interface IndexerRequest {
   path: string
   small?: string | undefined
+  width: ThumbWidth
+  /** The file FFmpeg decoded it from, which still has the colour profile and the rights that got lost there. */
+  of?: string | undefined
+  /** Whether FFmpeg made it another shape than it has in that file. */
+  squashed?: boolean | undefined
 }
 /**
  * `ready` once the process can read; then, for each request, what the file says, or why it cannot be read, in words for
@@ -30,6 +35,10 @@ const LIMIT_MINUTES = 5
 const IDLE_MS = 30_000
 
 export class IndexerProcess implements MaterialsIndexer {
+  /** Those sharp has a decoder for. */
+  readonly formats = ['png', 'jpg', 'webp', 'gif', 'avif', 'tif', 'svg']
+  readonly atOnce = 1
+  readonly width = 512
   readonly #warn: (message: string) => void
   readonly #entry: string
   #child: ChildProcess | null = null
@@ -46,7 +55,12 @@ export class IndexerProcess implements MaterialsIndexer {
   }
 
   read(path: string, small?: string): Promise<FileFacts> {
-    const reading = this.#busy.then(() => this.#read({ path, small }))
+    return this.ask({ path, small, width: this.width })
+  }
+
+  /** Reads one picture as `request` says, once those asked before are read. */
+  ask(request: IndexerRequest): Promise<FileFacts> {
+    const reading = this.#busy.then(() => this.#read(request))
     this.#busy = Promise.allSettled([reading])
     return reading
   }
@@ -66,8 +80,13 @@ export class IndexerProcess implements MaterialsIndexer {
     if (typeof answer === 'object' && 'facts' in answer) return answer.facts
     if (this.#closed) throw new KernelError('unavailable', '素材库已关闭')
     const said = typeof answer === 'object' && 'reason' in answer ? answer : null
-    this.#warn(`could not read ${request.path}: ${said?.detail ?? `the process reading it ${String(answer)}`}`)
-    throw new KernelError('refused', said?.reason ?? (answer === 'took too long' ? `读取超过 ${LIMIT_MINUTES} 分钟，已跳过` : '读取时出错'))
+    throw new KernelError(
+      'refused',
+      said?.reason ?? (answer === 'took too long' ? `读取超过 ${LIMIT_MINUTES} 分钟，已跳过` : '读取时出错'),
+      {
+        cause: said?.detail ?? `the process reading it ${String(answer)}`,
+      },
+    )
   }
 
   async #start(): Promise<ChildProcess> {
@@ -86,12 +105,7 @@ export class IndexerProcess implements MaterialsIndexer {
         if (child.pid === undefined) gone()
       })
     })
-    try {
-      // Every thread it starts from here on takes this over.
-      if (child.pid !== undefined) setPriority(child.pid, constants.priority.PRIORITY_LOW)
-    } catch (error) {
-      this.#warn(`the process that reads files runs at the usual priority: ${error instanceof Error ? error.message : String(error)}`)
-    }
+    putBehind(child, (message) => this.#warn(`the process that reads files ${message}`))
     // One that ends before it can read anything says nothing of the file it was started for.
     if (typeof (await this.#answer(child)) !== 'object') throw new KernelError('unavailable', '无法启动读取文件的进程')
     return child
