@@ -6,8 +6,9 @@
  * Each step up has one back down, for going back to an older app: only the newer app knows both formats, so it takes
  * the projects down before the older one is installed, and says what the older format cannot hold.
  */
-import { equal } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import { filmTypeNames } from './shared/film'
+import { promptOf } from './shared/image'
 import { FILM_TYPES, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
@@ -232,7 +233,10 @@ function to4(file: Json): { file: Json; lost: string[] } {
 /** The measure words of the film records that do not take 个. */
 const MEASURE: Partial<Record<FilmType, string>> = { story: '份', review: '条', export: '条' }
 
-/** Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one. */
+/**
+ * Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one. A picture that followed a
+ * shot has the shot's words as its own prompt then, which keeps it what it would be made from.
+ */
 function to5(file: Json): { file: Json; lost: string[] } {
   const document = file['document']
   if (!isObject(document) || !isObject(document['nodes'])) return { file: { ...file, version: 5 }, lost: [] }
@@ -241,8 +245,14 @@ function to5(file: Json): { file: Json; lost: string[] } {
   const entries = Object.entries(document['nodes'])
   for (const type of FILM_TYPES)
     for (const [, node] of entries) if (typeOf(node) === type) lose((MEASURE[type] ?? '个') + filmTypeNames[type])
-  const nodes = Object.fromEntries(entries.filter(([, node]) => !typeOf(node)))
-  return { file: { ...file, version: 5, document: { ...document, nodes } }, lost: lost() }
+  const film = { nodes: document['nodes'], edges: {} } as ProjectDocument
+  const written = mapParams(file, (params, id) => {
+    const { text, follows } = promptOf(film, id)
+    return follows ? { ...params, recipe: { ...(params['recipe'] as Json), prompt: text } } : params
+  })
+  const { nodes, ...rest } = written['document'] as Json
+  const kept = Object.fromEntries(Object.entries(nodes as Json).filter(([, node]) => !typeOf(node)))
+  return { file: { ...file, version: 5, document: { ...rest, nodes: kept } }, lost: lost() }
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */

@@ -100,6 +100,18 @@ it('takes away every record of a film on the way to format 5, saying how many of
   ])
 })
 
+it('gives a picture that followed its shot the shot’s words in format 5, which has no shots', () => {
+  const words = { source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+  const shot = { id: 's1', number: '1', action: '渡轮靠岸', ...words }
+  const story = { title: '', script: '', shots: [shot] }
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const a = nodes['a']!
+  const follows = { ...a, params: { ...a.params, shotId: 's1', recipe: { ...recipe, prompt: '' } } }
+  const film = { id: 'story/episode-1', type: 'story', position: { x: 0, y: 0 }, params: story }
+  const { file } = downgrade({ ...plain, document: { nodes: { ...nodes, a: follows, [film.id]: film }, edges } }, 5)
+  expect(readImage((file['document'] as ProjectDocument).nodes['a'])?.recipe?.prompt).toBe('渡轮靠岸')
+})
+
 describe('downgrade', () => {
   it.each(below)('has a down step for every format below the current one (%i)', (to) => {
     expect(downgrade(plain, to).file.version).toBe(to)

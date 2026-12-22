@@ -12,7 +12,10 @@ import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
+import { MEDIA_ID } from './mediaId'
 import { onCanvas } from './nodeTypes'
+import { shotAt } from './shotPlaces'
+import { shotWords } from './shotWords'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
 import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type TextParams } from './text'
 
@@ -108,11 +111,6 @@ export const modelRefSchema = z.object({
 }) satisfies z.ZodType<ModelRef>
 export type RecipeRef = z.infer<typeof modelRefSchema>
 
-/**
- * A picture, video or sound in the project's assets/ folder: the SHA-256 of its bytes and its format. What a card shows,
- * takes as an input or hands out, as on a share link, is one of these and never another file of the folder.
- */
-export const MEDIA_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3)$/
 /**
  * Any file in the project's assets/ folder: a `MEDIA_ID`, or a workflow's JSON a recipe came from (`Recipe.source`).
  * Checked here too, so an id from a damaged project file can never become a path outside that folder.
@@ -320,6 +318,8 @@ export const resultSchema = z.object({
        * made before format 5.
        */
       ownPrompt: z.string().optional(),
+      /** In place of `ownPrompt`, the words of the picture's shot, which it ran with as it had none of its own (`promptOf`). */
+      followed: z.string().optional(),
       inputs: z.array(inputSchema),
       /** Absent when the backend told none and none was sent, as a platform that draws its own. */
       seed: z.int().optional(),
@@ -508,12 +508,34 @@ export function feedsOf(doc: ProjectDocument, text: string): string[] {
 }
 
 /**
- * The recipe picture `node` runs with: `recipe`, its own, with the words of the text that feeds it, if one does, joined
- * to its prompt (`composePrompt`). The picture's own prompt stays as it is, so taking the line away leaves it alone.
+ * The prompt picture `node`, of recipe `recipe`, has before a text's words join it: its own, or, for a card of a film's
+ * shot without one, the shot's words as they stand now, which it then `follows`: a change of the storyboard is one of its
+ * cards. Once no storyboard has the shot, these are the words the picture shown was made with. A sound has none but its
+ * own, as its shot's words are of the picture.
+ */
+export function promptOf(
+  doc: ProjectDocument,
+  node: string,
+  recipe: Recipe | null | undefined = readImage(doc.nodes[node])?.recipe,
+): { text: string; follows: boolean } {
+  const p = readImage(doc.nodes[node])
+  if (!recipe || recipe.prompt.trim() || recipe.output === 'audio' || p?.shotId === undefined)
+    return { text: recipe?.prompt ?? '', follows: false }
+  const place = shotAt(doc.nodes, p.shotId)
+  const text = place ? shotWords(place.shot, place.settings, recipe.output) : currentResult(p)?.made?.followed
+  return { text: text ?? '', follows: true }
+}
+
+/**
+ * The recipe picture `node` runs with: `recipe`, its own, with the prompt it has or follows (`promptOf`), joined with the
+ * words of the text that feeds it, if one does (`composePrompt`). The picture's own prompt stays as it is, so taking the
+ * line away leaves it alone.
  */
 export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe): Recipe {
+  const { text } = promptOf(doc, node, recipe)
   const source = promptSource(doc, node)
-  return source ? { ...recipe, prompt: composePrompt(recipe.prompt, source.text.text, source.mode) } : recipe
+  const prompt = source ? composePrompt(text, source.text.text, source.mode) : text
+  return prompt === recipe.prompt ? recipe : { ...recipe, prompt }
 }
 
 /**
@@ -522,14 +544,16 @@ export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe): R
  * result kept (`made.ownPrompt`), which the text's words join again, or, from a result that kept none, as it was made
  * while a text's words took the place of the picture's own or before format 5, the picture's own prompt as it is; with
  * none feeding it, the prompt the run was made from. While the text's words take the place of the picture's own
- * (`replacesOwn`), its own prompt is out of sight and of what it runs with, and stays as it is.
+ * (`replacesOwn`), its own prompt is out of sight and of what it runs with, and stays as it is. A picture that followed
+ * its shot goes back to following it while the shot still says the same, and else has those words as its own.
  */
 export function ownRecipe(doc: ProjectDocument, node: string, made: NonNullable<Result['made']>): Recipe {
   const source = promptSource(doc, node)
-  if (!source) return made.recipe
   const own = readImage(doc.nodes[node])?.recipe?.prompt
-  const prompt = replacesOwn(source.text.text, source.mode) ? own : (made.ownPrompt ?? own)
-  return { ...made.recipe, prompt: prompt ?? made.recipe.prompt }
+  if (source && replacesOwn(source.text.text, source.mode)) return { ...made.recipe, prompt: own ?? made.recipe.prompt }
+  const prompt = (source && (made.followed ?? made.ownPrompt ?? own)) ?? made.recipe.prompt
+  const follows = made.followed !== undefined && promptOf(doc, node, { ...made.recipe, prompt: '' }).text === prompt
+  return { ...made.recipe, prompt: follows ? '' : prompt }
 }
 
 /**

@@ -1,6 +1,7 @@
 /** Where a shot of a film stands, by its id alone, which is what its cards and clips name it by. */
 import type { ProjectDocument } from '@picreation/core'
 import { readFilm, type Episode, type Film } from './film'
+import type { ShotSetting } from './shotWords'
 import type { StoryShot } from './story'
 
 export interface ShotPlace {
@@ -8,17 +9,26 @@ export interface ShotPlace {
   shot: StoryShot
   /** The card chosen to show the shot, which may be gone since; none while nobody chose one. */
   card?: string
+  /** What the shot is bound to that is seen in it. */
+  settings: readonly ShotSetting[]
 }
 
 type Nodes = ProjectDocument['nodes']
 
 function placesIn(film: Film): ReadonlyMap<string, ShotPlace> {
   const places = new Map<string, ShotPlace>()
+  const entities = new Map(film.entities.map((entity) => [entity.id, entity]))
   for (const episode of film.episodes) {
-    const cards = new Map(episode.shots.map(({ id, card }) => [id, card]))
+    const records = new Map(episode.shots.map((record) => [record.id, record]))
     for (const shot of episode.story.shots) {
-      const card = cards.get(shot.id)
-      if (!places.has(shot.id)) places.set(shot.id, { episode, shot, ...(card !== undefined && { card }) })
+      if (places.has(shot.id)) continue
+      const { card, references = [] } = records.get(shot.id) ?? {}
+      const settings = references.flatMap(({ entityId, revisionId }): ShotSetting[] => {
+        const entity = entities.get(entityId)
+        const revision = entity?.revisions.find(({ id }) => id === revisionId)
+        return entity && revision && entity.kind !== 'voice' ? [{ name: entity.name, description: revision.notes }] : []
+      })
+      places.set(shot.id, { episode, shot, ...(card !== undefined && { card }), settings })
     }
   }
   return places

@@ -5,7 +5,7 @@ import { APP_NODE_TYPES } from './appManifest'
 import { appCommands } from './commands'
 import { NodeTypes } from './nodeTypes'
 import { filmEdit, filmId, readFilm, replaceEpisode, type Episode } from './shared/film'
-import { defaultRecipe, IMAGE, OUT, type Result } from './shared/image'
+import { defaultRecipe, IMAGE, OUT, readImage, runRecipe, type Recipe, type Result } from './shared/image'
 import { shotShows, shotVersions } from './shared/shots'
 import type { StoryShot } from './shared/story'
 
@@ -39,13 +39,12 @@ const shot = (id: string, words: Partial<StoryShot> = {}): StoryShot => {
   return { id, action: '', ...empty, imageIds: [], ...words }
 }
 
-const revision = { id: 'v1', created: 1, notes: '', avoid: '', references: [], variant: '' }
-const lin: NodeRecord = {
-  id: filmId('entity', 'lin'),
-  type: 'entity',
-  position: { x: 0, y: 0 },
-  params: { name: '林晚', kind: 'character', current: 'v1', revisions: [revision], created: 1 },
+const setting = (id: string, name: string, kind: string, notes = ''): NodeRecord => {
+  const revision = { id: 'v1', created: 1, notes, avoid: '', references: [], variant: '' }
+  const params = { name, kind, current: 'v1', revisions: [revision], created: 1 }
+  return { id: filmId('entity', id), type: 'entity', position: { x: 0, y: 0 }, params }
 }
+const lin = setting('lin', '林晚', 'character', '二十六岁，短发。')
 
 /** A film of `shots` with `nodes` on its canvas, open to people who each have an account. */
 function setup(nodes: NodeRecord[], { edges = [], shots = [shot('s1'), shot('s2')] }: { edges?: EdgeRecord[]; shots?: StoryShot[] } = {}) {
@@ -119,6 +118,41 @@ describe('what a shot shows', () => {
     const { shows } = setup([video])
     const source = { asset: file('2', 'mp4'), kind: 'video', name: 'video', nodeId: 'video', width: 1280, height: 720 }
     expect(shows()?.source).toEqual({ ...source, duration: 5, poster: file('f') })
+  })
+})
+
+describe('the words a card of a shot runs with', () => {
+  const words = { size: '近景', action: '林晚推开门。', camera: '缓推', people: '林晚、老船长', scene: '候船室' }
+  const prompted = (id: string, own: Partial<Recipe>, files: string[] = []) => {
+    const { params, ...rest } = card(id, files)
+    return { ...rest, params: { ...params, recipe: { ...recipe, ...own } } }
+  }
+  const runs = ({ bus }: ReturnType<typeof setup>, id = 'c') =>
+    runRecipe(bus.document, id, readImage(bus.document.nodes[id])!.recipe!).prompt
+
+  it.each<[string, Partial<Recipe>, string]>([
+    ['of a picture are how wide it is and what happens, then who and where that does not say', {}, '近景，林晚推开门，老船长，候船室'],
+    ['of a video say how the camera moves as well', { output: 'video' }, '近景，林晚推开门，缓推，老船长，候船室'],
+    ['are its own while it has some', { prompt: '雾中的码头' }, '雾中的码头'],
+    ['of a sound are only its own', { output: 'audio' }, ''],
+  ])('%s', (_, own, prompt) => {
+    expect(runs(setup([prompted('c', own)], { shots: [shot('s1', words)] }))).toBe(prompt)
+  })
+
+  it('end with what each setting bound to the shot looks like, but for a voice', () => {
+    const film = setup([card('c'), lin, setting('hall', '候船室', 'place'), setting('low', '低沉', 'voice', '沙哑')], {
+      shots: [shot('s1', words)],
+    })
+    film.edit({ shots: [{ id: 's1', references: ['lin', 'hall', 'low'].map((entityId) => ({ entityId, revisionId: 'v1' })) }] })
+    expect(runs(film)).toBe('近景，林晚推开门，老船长，候船室。林晚：二十六岁，短发。')
+  })
+
+  it('stay those its picture was made with once no storyboard has the shot', () => {
+    const film = setup([card('c')], { shots: [shot('s1', words)] })
+    const made = { recipe: { ...recipe, prompt: '海鸥掠过' }, followed: '海鸥掠过', inputs: [] }
+    film.run('node.setParams', { id: 'c', params: { results: [{ ...result(file('1')), made }] } })
+    film.edit({ story: { title: '', script: '', shots: [shot('s2')] } })
+    expect(runs(film)).toBe('海鸥掠过')
   })
 })
 

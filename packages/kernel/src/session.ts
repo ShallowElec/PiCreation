@@ -29,6 +29,7 @@ import {
   madeFrom,
   madeNow,
   projectCost,
+  promptOf,
   promptSource,
   readImage,
   runBlocker,
@@ -92,11 +93,13 @@ const usedInputs = (doc: ProjectDocument, node: string): Input[] => currentInput
  * What picture `node`, of recipe `recipe`, runs as now: the recipe as it runs (`runRecipe`), with its own prompt beside
  * it, which a text that feeds the picture, now or once it is connected later, joins again (`ownRecipe`), and the inputs
  * it uses. While a text's words take the place of the picture's own (`replacesOwn`), its own prompt has no part in the
- * run and none is kept, so taking the result's settings back later leaves the picture's own prompt as it is then.
+ * run and none is kept, so taking the result's settings back later leaves the picture's own prompt as it is then. One
+ * that follows its shot has the shot's words kept instead (`promptOf`).
  */
 function jobOf(doc: ProjectDocument, node: string, recipe: Recipe): Job {
   const source = promptSource(doc, node)
-  const own = source && replacesOwn(source.text.text, source.mode) ? {} : { ownPrompt: recipe.prompt }
+  const { text, follows } = promptOf(doc, node, recipe)
+  const own = source && replacesOwn(source.text.text, source.mode) ? {} : follows ? { followed: text } : { ownPrompt: recipe.prompt }
   return { node, recipe: runRecipe(doc, node, recipe), ...own, inputs: usedInputs(doc, node) }
 }
 
@@ -979,6 +982,7 @@ export class Session {
         made: {
           recipe: job.recipe,
           ...(job.ownPrompt === undefined ? {} : { ownPrompt: job.ownPrompt }),
+          ...(job.followed === undefined ? {} : { followed: job.followed }),
           inputs: job.inputs,
           // A document holds JSON, which has no undefined: a platform that told no seed leaves the key out.
           ...(made.seed === undefined ? {} : { seed: made.seed }),

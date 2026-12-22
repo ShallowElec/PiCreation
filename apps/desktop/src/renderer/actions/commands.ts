@@ -4,7 +4,6 @@ import {
   cardRects,
   connectBlocker,
   isVideo,
-  MEDIA_ID,
   nameFromPrompt,
   OUT,
   PROMPT,
@@ -15,6 +14,7 @@ import {
   type Socket,
 } from '@picreation/kernel/shared/image'
 import { activeEpisode, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'

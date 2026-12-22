@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, ModelSetting, StepMade } from '@picreation/plugin-api'
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { RunState, SaveState } from './shared/api'
+import { filmId } from './shared/film'
 import { VIEW } from './shared/savedView'
 import { TEXT, TEXT_OUT, type TextMode } from './shared/text'
 import {
@@ -708,6 +709,14 @@ describe('Session', () => {
     expect(prompts).toEqual([['雾中灯塔，水彩，柔和的光'], ['海边的小屋，水彩，柔和的光'], ['山间小路，水彩，柔和的光']])
   })
 
+  /** Has the storyboard's shot s1 say `action`. */
+  const writeShot = (session: Session, action: string) => {
+    const empty = { number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+    const story = { title: '', script: '', shots: [{ id: 's1', action, ...empty }] }
+    const args = { put: [{ id: filmId('story', 'episode-1'), params: story }], remove: [] }
+    const written = session.execute({ command: 'film.save', args }, undefined)
+    if (!written.ok) throw new Error(written.message)
+  }
   /** Text `words` made in `session`'s project, by its id. */
   const textIn = (session: Session, words: string) => {
     const made = session.execute(
@@ -759,6 +768,39 @@ describe('Session', () => {
       expect(readImage(session.bus.document.nodes[id])?.results.map((r) => r.made?.ownPrompt)).toEqual([kept])
     },
   )
+
+  it('runs a card of a shot with the shot’s words, and again with the new ones, which marked it out of date', async () => {
+    const { session, create, idle } = await open()
+    const id = create({ ...params({ prompt: '', count: 1 }), shotId: 's1' })
+    const run = async () => {
+      session.runs.start([id])
+      await idle()
+      return readImage(session.bus.document.nodes[id])?.results.at(-1)?.made?.recipe.prompt
+    }
+    writeShot(session, '海鸥掠过水面')
+    expect([await run(), freshness(session.bus.document, id)]).toEqual(['海鸥掠过水面', 'fresh'])
+    writeShot(session, '渡轮靠岸')
+    expect(freshness(session.bus.document, id)).toBe('stale-recipe')
+    expect([await run(), freshness(session.bus.document, id)]).toEqual(['渡轮靠岸', 'fresh'])
+  })
+
+  it.each([
+    ['follows the shot again while it still says the same', '海鸥掠过水面', false, ''],
+    ['follows the shot again under a text that joined its words', '海鸥掠过水面', true, ''],
+    ['has them as its own once the shot says something else', '渡轮靠岸', false, '海鸥掠过水面'],
+    ['has them as its own, without those of a text that joined them, once the shot says something else', '渡轮靠岸', true, '海鸥掠过水面'],
+  ])('a card given back what a result was made with by the words of its shot %s', async (_, says, fed, prompt) => {
+    const { session, create, idle } = await open()
+    const id = create({ ...params({ prompt: '', count: 1 }), shotId: 's1' })
+    writeShot(session, '海鸥掠过水面')
+    if (fed) session.execute({ command: 'edge.connectText', args: { from: textIn(session, '水彩'), to: id, mode: 'after' } }, undefined)
+    session.runs.start([id])
+    await idle()
+    writeShot(session, says)
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { prompt: '狗' } } }, undefined)
+    const [result] = readImage(session.bus.document.nodes[id])!.results
+    expect(ownRecipe(session.bus.document, id, result!.made!).prompt).toBe(prompt)
+  })
 
   it.each<[string, TextMode | undefined, string, string]>([
     ['joining before its prompt joins the next one before its own', 'before', '水彩', '水彩，狗'],
