@@ -261,6 +261,34 @@ describe('taking back an edit of a film others work in', () => {
     expect(Object.fromEntries([...sounds, ...captions].map((item) => [item.id, item.start]))).toEqual(starts)
   })
 
+  it.each<[string, Cut['sync'], (cut: Cut) => Partial<Cut>]>([
+    [
+      'moved to another clip and reworded',
+      ['captions'],
+      ({ captions }) => ({ captions: changed(captions, 't1', { start: 27, text: '雾散了' }) }),
+    ],
+    ['taken out of sync with the picture', ['captions'], () => ({ sync: [] })],
+    ['brought into sync with the picture', [], () => ({ sync: ['captions'] })],
+  ])('keeps a caption one has %s where someone put it since, and every other in its place', async (_, sync, change) => {
+    const { edit, film, undo } = setup()
+    const captions = [
+      { ...caption, start: 5 },
+      { ...caption, id: 't2', start: 30 },
+    ]
+    const was = { clips: [clip('c1'), clip('c2')], captions, sync }
+    edit(
+      'c',
+      inCut(() => was),
+    )
+    edit('a', inCut(change))
+    edit(
+      'b',
+      inCut((cut) => ({ captions: changed(cut.captions, 't1', { start: 34 }) })),
+    )
+    expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 1 } })
+    expect(film().episodes[0]!.cuts[0]).toMatchObject({ ...was, captions: changed(captions, 't1', { start: 34 }) })
+  })
+
   it('leaves each sound and caption the step did not move on its clip, after any mix of edits, and redoes the step', async () => {
     let checked = 0
     for (let seed = 1; seed <= 30; seed++) {

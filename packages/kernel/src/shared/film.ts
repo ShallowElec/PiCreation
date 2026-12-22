@@ -5,11 +5,11 @@
  */
 import { equal } from '@picreation/core'
 import { z } from 'zod'
-import { planClipRanges } from './editCut'
+import { planClipRanges, type PlannedClipRange } from './editCut'
 import { isFilmType, type FilmType } from './nodeTypes'
 import { storySchema, type StoryDraft } from './story'
 import { suggestionSchema, type StorySuggestion } from './storySuggestions'
-import { cutRecordSchema, emptyCut, sourceSchema, type Caption, type Cut, type CutRecord, type SoundClip, type Track } from './timeline'
+import { cutRecordSchema, emptyCut, sourceSchema, type Cut, type CutPlace, type CutRecord, type Track } from './timeline'
 
 const id = z.string().min(1).max(256)
 const title = z.string().trim().min(1).max(128)
@@ -225,47 +225,47 @@ function valueOf({ type, item }: FilmPlace, params: Params): unknown {
   return type === 'cut' ? cutOf(item, own as Omit<CutRecord, 'created'>) : { id: item, ...own }
 }
 
+/** The frame of a cut at `place`, by where its clips start. */
+const frameAt = (place: CutPlace, starts: ReadonlyMap<string, number>): number =>
+  typeof place === 'number' ? place : starts.get(place[0])! + place[1]
+
+/** The place at `frame` of a cut: on the clip there, or on the last one when that is past the end of the picture. */
+function placeAt(frame: number, clips: readonly PlannedClipRange[]): CutPlace {
+  const clip = clips.find(({ end }) => frame < end) ?? clips.at(-1)
+  return clip ? [clip.id, frame - clip.start] : frame
+}
+
 /**
  * The cut a record holds, with every start as a frame of the cut, and without the links to a clip or a sound that is
  * gone, which undoing one step among others can leave.
  */
 function cutOf(id: string, cut: Omit<CutRecord, 'created'>): Cut {
-  const clips = new Map(planClipRanges(cut).map((clip) => [clip.id, clip.start]))
+  const starts = new Map(planClipRanges(cut).map((clip) => [clip.id, clip.start]))
   const sounds = new Set(cut.sounds.map((sound) => sound.id))
-  const placed = <T extends CutRecord['sounds' | 'captions'][number]>(item: T) => {
-    const { start } = item
-    return { ...item, start: typeof start === 'number' ? start : clips.get(start[0])! + start[1] }
-  }
   return {
     id,
     ...cut,
-    sounds: cut.sounds.map((stored) => {
-      const sound = placed(stored)
-      const { linkedClip, ...alone } = sound
-      return linkedClip === undefined || clips.has(linkedClip) ? sound : alone
-    }),
-    captions: cut.captions.map((stored) => {
-      const caption = placed(stored)
-      const { soundId, ...alone } = caption
-      return soundId === undefined || sounds.has(soundId) ? caption : alone
-    }),
+    sounds: cut.sounds.map(({ linkedClip, ...sound }) => ({
+      ...sound,
+      start: frameAt(sound.start, starts),
+      ...(linkedClip !== undefined && starts.has(linkedClip) ? { linkedClip } : {}),
+    })),
+    captions: cut.captions.map(({ soundId, ...caption }) => ({
+      ...caption,
+      start: frameAt(caption.start, starts),
+      ...(soundId !== undefined && sounds.has(soundId) ? { soundId } : {}),
+    })),
   }
 }
 
-/**
- * `cut` as its record holds it: a sound or a caption on a track in `sync` starts at a frame of the clip under its start,
- * or of the last clip when that is past the end of the picture.
- */
-function byClip(cut: Cut) {
+/** `cut` as its record holds it. */
+function cutRecord(cut: Cut) {
   const clips = planClipRanges(cut)
-  const placed = (track: Track, item: SoundClip | Caption) => {
-    const clip = cut.sync.includes(track) ? (clips.find(({ end }) => item.start < end) ?? clips.at(-1)) : undefined
-    return clip ? { ...item, start: [clip.id, item.start - clip.start] } : item
-  }
+  const start = (track: Track, frame: number) => (cut.sync.includes(track) ? placeAt(frame, clips) : frame)
   return {
     ...cut,
-    sounds: cut.sounds.map((sound) => placed(sound.track, sound)),
-    captions: cut.captions.map((caption) => placed('captions', caption)),
+    sounds: cut.sounds.map((sound) => ({ ...sound, start: start(sound.track, sound.start) })),
+    captions: cut.captions.map((caption) => ({ ...caption, start: start('captions', caption.start) })),
   }
 }
 
@@ -390,7 +390,7 @@ function recordsOf(film: Film): Map<string, Params> {
     add('story-version', [episode.id], episode.history)
     add('suggestion', [episode.id], episode.suggestions ?? [])
     add('shot', [episode.id], episode.shots)
-    add('cut', [episode.id], episode.cuts.map(byClip))
+    add('cut', [episode.id], episode.cuts.map(cutRecord))
     add('take', [episode.id], episode.takes)
     add('review', [episode.id], episode.reviews)
     add('export', [episode.id], episode.exports)
