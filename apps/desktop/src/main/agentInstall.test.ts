@@ -20,7 +20,10 @@ vi.mock(import('node:fs/promises'), async (original) => {
 const SKILLS = join(import.meta.dirname, '../../../../packages/agent/skills')
 const URL = 'http://127.0.0.1:47620/mcp'
 const TOKEN = 'pc_made_for_this_install'
-const CODEX = `[mcp_servers.picreation]\nurl = "${URL}"\nhttp_headers = { "Authorization" = "Bearer ${TOKEN}" }\n`
+const SENT = `\n[mcp_servers.picreation.http_headers]\nAuthorization = "Bearer ${TOKEN}"\n`
+const CODEX = `[mcp_servers.picreation]\nurl = "${URL}"\n${SENT}`
+/** Each agent's configuration in the test's home folder. */
+const CONFIG = { codex: '.codex/config.toml', 'claude-code': '.claude.json' }
 
 let root = ''
 let home = ''
@@ -82,52 +85,96 @@ it('installs every skill whole and the connection into Codex, keeping what its c
 })
 
 const HEADERS = `"headers": {\n        "Authorization": "Bearer ${TOKEN}"\n      }`
-it.each([
+it.each<[AgentClient, string, string, string]>([
   [
+    'claude-code',
     'on several lines',
     '{\n  "theme": "dark",\n  "mcpServers": {\n    "other": { "url": "https://a.example" }\n  }\n}\n',
     `{\n  "theme": "dark",\n  "mcpServers": {\n    "other": { "url": "https://a.example" },\n    "picreation": {\n      "type": "http",\n      "url": "${URL}",\n      ${HEADERS}\n    }\n  }\n}\n`,
   ],
   [
+    'claude-code',
     'indented with tabs, with no servers yet',
     '{\n\t"mcpServers": {},\n\t"list": ["}", "\\""]\n}',
     `{\n\t"mcpServers": {\n\t\t"picreation": {\n\t\t\t"type": "http",\n\t\t\t"url": "${URL}",\n\t\t\t"headers": {\n\t\t\t\t"Authorization": "Bearer ${TOKEN}"\n\t\t\t}\n\t\t}\n\t},\n\t"list": ["}", "\\""]\n}`,
   ],
   [
+    'claude-code',
     'on one line',
     '{ "theme": "dark" }',
     `{ "theme": "dark", "mcpServers": {"picreation":{"type":"http","url":"${URL}","headers":{"Authorization":"Bearer ${TOKEN}"}}} }`,
   ],
   [
+    'claude-code',
     'that is blank',
     '\n',
     `{\n  "mcpServers": {\n    "picreation": {\n      "type": "http",\n      "url": "${URL}",\n      ${HEADERS}\n    }\n  }\n}\n`,
   ],
-])('adds the connection to a Claude Code configuration %s in its own layout, every other byte as it was', async (_, before, after) => {
-  await put(join(home, '.claude.json'), before)
-  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
-  expect(await readFile(join(home, '.claude.json'), 'utf8')).toBe(after)
+  [
+    'codex',
+    'with no line end after its last value, too large for a number',
+    'a = 9223372036854775807',
+    `a = 9223372036854775807\n\n${CODEX}`,
+  ],
+  ['codex', 'with the line ends of Windows', '[a]\r\nb = 1\r\n', `[a]\r\nb = 1\r\n\r\n${CODEX.replaceAll('\n', '\r\n')}`],
+])('adds the connection to a %s configuration %s in its own layout, every other byte as it was', async (client, _, before, after) => {
+  await put(join(home, CONFIG[client]), before)
+  expect(await install(client)).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(join(home, CONFIG[client]), 'utf8')).toBe(after)
 })
 
-it('installing again renews the address and token where they are, and lets go of the token before', async () => {
-  const config = join(home, '.claude.json')
-  const mine = (url: string, bearer: string) =>
-    `{"mcpServers": {"picreation": {"timeout": 9, "url": "${url}", "headers": {"X-Mine": "1", "authorization": "Bearer ${bearer}"}}}, "a": 1}`
-  await put(config, mine('http://localhost:47621/mcp', 'pc_before'))
-  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
-  expect(await readFile(config, 'utf8')).toBe(mine(URL, TOKEN))
+const OLD = 'http://localhost:47621/mcp'
+it.each<[AgentClient, (url: string, bearer: string) => string]>([
+  [
+    'claude-code',
+    (url, bearer) =>
+      `{"mcpServers": {"picreation": {"timeout": 9, "url": "${url}", "headers": {"X-Mine": "1", "authorization": "Bearer ${bearer}"}}}, "a": 1}`,
+  ],
+  [
+    'codex',
+    (url, bearer) =>
+      `# was "${OLD}"\n[mcp_servers]\nother = { url = "${OLD}" }\npicreation = { url = '${url}', http_headers = { X-Mine = "1", authorization = "Bearer ${bearer}" } } # mine\n`,
+  ],
+])('installing into %s again renews the address and token where they are, and lets go of the token before', async (client, mine) => {
+  await put(join(home, CONFIG[client]), mine(OLD, 'pc_before'))
+  expect(await install(client)).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(join(home, CONFIG[client]), 'utf8')).toBe(mine(URL, TOKEN))
   expect([token.done.mock.calls.length, token.undo.mock.calls.length]).toEqual([1, 0])
 })
 
-const claude = (config: string) => () => put(join(home, '.claude.json'), config)
+it.each<AgentClient>(['codex', 'claude-code'])('installing into %s twice leaves one connection, with the last token', async (client) => {
+  await install(client)
+  const once = await readFile(join(home, CONFIG[client]), 'utf8')
+  await install(client, { connect: () => Promise.resolve({ url: URL, token: 'pc_again', ...token }) })
+  expect(await readFile(join(home, CONFIG[client]), 'utf8')).toBe(once.replace(TOKEN, 'pc_again'))
+})
+
+it.each([
+  ['a quoted name', `[mcp_servers."picreation"]\nurl = "${OLD}"\n`],
+  ['a comment after its header', `[mcp_servers.picreation] # mine\nurl = "${OLD}"\n`],
+  ['spaces in its header', `[ mcp_servers . picreation ]\nurl = "${OLD}"\n`],
+  ['dotted keys', `[mcp_servers]\npicreation.url = "${OLD}"\n`],
+])('knows its own connection in Codex by any way to write it, as with %s, and adds no second one', async (_, before) => {
+  await put(join(home, CONFIG.codex), before)
+  expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(join(home, CONFIG.codex), 'utf8')).toBe(before.replace(OLD, URL) + SENT)
+})
+
+const claude = (config: string) => () => put(join(home, CONFIG['claude-code']), config)
+const codex = (config: string) => () => put(join(home, CONFIG.codex), config)
 it.each<[string, AgentClient, () => Promise<unknown>, string, string]>([
+  ['another server of its name', 'codex', codex('[mcp_servers.picreation]\n'), 'taken', CONFIG.codex],
+  ['headers alone under its name', 'codex', codex('[mcp_servers.picreation.http_headers]\nA = "1"\n'), 'taken', CONFIG.codex],
+  ['its name inline, without a token', 'codex', codex(`[mcp_servers]\npicreation = { url = "${OLD}" }\n`), 'taken', CONFIG.codex],
   [
-    'another server of its name',
+    'its name with a token from the environment',
     'codex',
-    () => put(join(home, '.codex/config.toml'), '[mcp_servers.picreation]\n'),
+    codex(`[mcp_servers.picreation]\nurl = "${OLD}"\nbearer_token_env_var = "MINE"\n`),
     'taken',
-    '.codex/config.toml',
+    CONFIG.codex,
   ],
+  ['servers in one inline table', 'codex', codex('mcp_servers = { other = { command = "other" } }\n'), 'inline', CONFIG.codex],
+  ['a configuration that is no TOML', 'codex', codex('[a]\n[a]\n'), 'unreadable', CONFIG.codex],
   [
     'a server of its name elsewhere',
     'claude-code',

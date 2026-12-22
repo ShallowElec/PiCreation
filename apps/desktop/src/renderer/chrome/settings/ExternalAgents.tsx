@@ -407,6 +407,7 @@ type Grants = Omit<AgentInstallRequest, 'client'>
 /** What stopped an install, with nothing changed, and the one thing that helps. */
 const STOPPED: Record<AgentConflict, (path: string, agent: string) => string> = {
   taken: (path) => `${path} 里已有名为 picreation 的连接，未改动。删除它后重试`,
+  inline: (path) => `${path} 的 mcp_servers 是内联表，未改动。新建访问令牌后手动添加`,
   unreadable: (path) => `无法解析 ${path}，未改动。修正格式后重试`,
   link: (path) => `${path} 是失效的链接，未改动。修复链接后重试`,
   busy: (path, agent) => `${path} 一直在变化，未改动。退出 ${agent} 后重试`,

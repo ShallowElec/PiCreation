@@ -68,10 +68,11 @@ export type AgentSkill = (typeof AGENT_SKILLS)[number]
 export type AgentInstallRequest = { client: AgentClient } & Pick<AgentTokenRequest, 'scopes' | 'limits'>
 
 /**
- * Why an install stopped at a file or folder: `taken`, another server has PiCreation's name there; `unreadable`, it is
- * not what the agent reads; `link`, it leads nowhere; `busy`, it kept changing; `denied`, the app may not write it.
+ * Why an install stopped at a file or folder: `taken`, another server has PiCreation's name there; `inline`, its servers
+ * are in one inline table, to be added to by hand; `unreadable`, it is not what the agent reads; `link`, it leads nowhere;
+ * `busy`, it kept changing; `denied`, the app may not write it.
  */
-export type AgentConflict = 'taken' | 'unreadable' | 'link' | 'busy' | 'denied'
+export type AgentConflict = 'taken' | 'inline' | 'unreadable' | 'link' | 'busy' | 'denied'
 
 /**
  * How an install ended, of a skill alone too: in place, `kept` naming the skills the person changed, which stay as they
