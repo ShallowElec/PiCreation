@@ -8,9 +8,10 @@ import type {
   PeerUpdate,
 } from '@picreation/kernel/shared/calls/collaboration'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../bridge'
 import * as icon from '../icons'
+import { holdModal } from '../modal'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Card, Status } from '../ui/labels'
@@ -615,6 +616,17 @@ function CollaborationDialog({
   const [permission, setPermission] = useState<PeerPermission>('view')
   const [confirm, setConfirm] = useState<'discard' | 'overwrite' | 'leave' | null>(null)
   const [reviewedRevision, setReviewedRevision] = useState<number | null>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    // The browser owns focus. The canvas also listens for shortcuts and clipboard events on window.
+    const release = holdModal('collaboration')
+    return () => {
+      release()
+      element.close()
+    }
+  }, [])
   const { room, update, review } = collaboration
   const owner = room?.owner === true
   const draft = collaboration.pendingDraft ?? update?.draft
@@ -644,198 +656,198 @@ function CollaborationDialog({
     void collaboration.leave()
   }
   return (
-    <div className="collaboration-backdrop" role="presentation">
-      <section
-        className={`collaboration-dialog${shared ? ' collaboration-workspace' : ''}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label={shared ? '共享工作区' : '协作'}
-        onKeyDown={shared ? (event) => event.stopPropagation() : undefined}
-      >
-        <header className="collaboration-head">
-          <h2>{shared ? update?.document?.name : '协作'}</h2>
-          <button type="button" className="icon-button small" aria-label="关闭" onClick={collaboration.close}>
-            <icon.Close />
+    <dialog
+      ref={dialog}
+      className={`collaboration-dialog${shared ? ' collaboration-workspace' : ''}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={shared ? '共享工作区' : '协作'}
+      onKeyDown={(event) => event.stopPropagation()}
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return
+        event.preventDefault()
+        if (confirm) setConfirm(null)
+        else collaboration.close()
+      }}
+    >
+      <header className="collaboration-head">
+        <h2>{shared ? update?.document?.name : '协作'}</h2>
+        <button type="button" className="icon-button small" aria-label={room ? '收起' : '关闭'} onClick={collaboration.close}>
+          <icon.Close />
+        </button>
+      </header>
+      {collaboration.rejoiningWithDraft && (
+        <div className="collaboration-status" role="status">
+          <Status tone="warn">草稿已保存在本机</Status>
+          {!room && <span className="collaboration-note">{review ? '核对身份' : '请重新加入原项目'}</span>}
+        </div>
+      )}
+      {restoredDraft && (
+        <div className="collaboration-status" role="status">
+          <Status tone="info">已恢复本机草稿</Status>
+          <span className="collaboration-note">可继续编辑或放弃草稿</span>
+        </div>
+      )}
+      {!room ? (
+        <>
+          {collaboration.settings?.creatorExpired ? (
+            <div className="collaboration-actions">
+              <span className="collaboration-error">建房授权已过期</span>
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  collaboration.close()
+                  store.set({ place: { place: 'settings', section: 'general', setting: 'collaboration', from: store.state.place } })
+                }}
+              >
+                更新授权
+              </button>
+            </div>
+          ) : collaboration.settings?.origin ? (
+            <div className="collaboration-actions">
+              <select aria-label="邀请权限" value={permission} onChange={(e) => setPermission(e.currentTarget.value as PeerPermission)}>
+                <option value="view">仅查看</option>
+                <option value="edit">可编辑</option>
+              </select>
+              <button
+                type="button"
+                disabled={collaboration.busy}
+                className="pill primary"
+                onClick={() => void collaboration.host(permission)}
+              >
+                {collaboration.busy && !review ? '连接中…' : '邀请协作'}
+              </button>
+            </div>
+          ) : (
+            <p className="collaboration-note">发起协作前，请在设置中添加协作服务。</p>
+          )}
+          <label className="collaboration-import">
+            <span>加入协作</span>
+            <textarea aria-label="邀请链接" value={invite} onChange={(e) => setInvite(e.currentTarget.value)} placeholder="粘贴邀请链接" />
+          </label>
+          <button
+            type="button"
+            className="link"
+            disabled={!invite.trim() || collaboration.busy}
+            onClick={() => {
+              void collaboration.inspect('invite', invite)
+              setInvite('')
+            }}
+          >
+            核对邀请
           </button>
-        </header>
-        {collaboration.rejoiningWithDraft && (
-          <div className="collaboration-status" role="status">
-            <Status tone="warn">草稿已保存在本机</Status>
-            {!room && <span className="collaboration-note">{review ? '核对身份' : '请重新加入原项目'}</span>}
-          </div>
-        )}
-        {restoredDraft && (
-          <div className="collaboration-status" role="status">
-            <Status tone="info">已恢复本机草稿</Status>
-            <span className="collaboration-note">可继续编辑或放弃草稿</span>
-          </div>
-        )}
-        {!room ? (
-          <>
-            {collaboration.settings?.creatorExpired ? (
-              <div className="collaboration-actions">
-                <span className="collaboration-error">建房授权已过期</span>
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => {
-                    collaboration.close()
-                    store.set({ place: { place: 'settings', section: 'general', setting: 'collaboration', from: store.state.place } })
-                  }}
-                >
-                  更新授权
-                </button>
-              </div>
-            ) : collaboration.settings?.origin ? (
-              <div className="collaboration-actions">
-                <select aria-label="邀请权限" value={permission} onChange={(e) => setPermission(e.currentTarget.value as PeerPermission)}>
-                  <option value="view">仅查看</option>
-                  <option value="edit">可编辑</option>
-                </select>
-                <button
-                  type="button"
-                  disabled={collaboration.busy}
-                  className="pill primary"
-                  onClick={() => void collaboration.host(permission)}
-                >
-                  {collaboration.busy && !review ? '连接中…' : '邀请协作'}
-                </button>
-              </div>
-            ) : (
-              <p className="collaboration-note">发起协作前，请在设置中添加协作服务。</p>
-            )}
-            <label className="collaboration-import">
-              <span>加入协作</span>
-              <textarea
-                aria-label="邀请链接"
-                value={invite}
-                onChange={(e) => setInvite(e.currentTarget.value)}
-                placeholder="粘贴邀请链接"
-              />
-            </label>
-            <button
-              type="button"
-              className="link"
-              disabled={!invite.trim() || collaboration.busy}
-              onClick={() => {
-                void collaboration.inspect('invite', invite)
-                setInvite('')
-              }}
-            >
-              核对邀请
-            </button>
-            {review?.kind === 'invite' && (
-              <ReviewSteps review={review} onCheck={() => void collaboration.check()} onAccept={() => void collaboration.accept()} />
-            )}
-          </>
-        ) : (
-          <>
-            {!shared && <RoomStatus room={room} connection={collaboration.connection} onRestart={collaboration.restart} />}
-            {owner && (
-              <OwnerRooms
-                rooms={collaboration.members}
-                permission={permission}
-                onPermission={setPermission}
-                onInvite={() => void collaboration.addMember(permission)}
-                onApprove={(id, request) => void collaboration.approve(id, request)}
-                onEnd={(id) => void collaboration.endMember(id)}
-                onEndAll={() => void collaboration.endAll()}
-              />
-            )}
+          {review?.kind === 'invite' && (
+            <ReviewSteps review={review} onCheck={() => void collaboration.check()} onAccept={() => void collaboration.accept()} />
+          )}
+        </>
+      ) : (
+        <>
+          {!shared && <RoomStatus room={room} connection={collaboration.connection} onRestart={collaboration.restart} />}
+          {owner && (
+            <OwnerRooms
+              rooms={collaboration.members}
+              permission={permission}
+              onPermission={setPermission}
+              onInvite={() => void collaboration.addMember(permission)}
+              onApprove={(id, request) => void collaboration.approve(id, request)}
+              onEnd={(id) => void collaboration.endMember(id)}
+              onEndAll={() => void collaboration.endAll()}
+            />
+          )}
 
-            {!owner && shared && update?.document && (
-              <SharedWorkspace
-                document={update.document}
-                room={room}
-                connection={collaboration.connection}
-                update={update}
-                draft={draft}
-                editable={editable}
-                projectName={localProjectName}
-                onFocus={() => void collaboration.flushDraft()}
-                onChange={change}
-                onSubmit={() => submit(false, update.document?.rev)}
-                onReturn={() => setConfirm('leave')}
-              />
-            )}
-            {!owner && !shared && (
-              <PeerDocument
-                update={update}
-                draft={draft}
-                editable={editable}
-                room={room.room}
-                connected={connected}
-                localProjectName={localProjectName}
-                onFocus={() => void collaboration.flushDraft()}
-                onChange={change}
-              />
-            )}
-            {!owner && draft && (!shared || draft.status === 'conflict') && (
-              <div className="collaboration-draft">
-                <Status tone={draft.status === 'conflict' ? 'warn' : 'info'}>
-                  {paused ? '本地草稿' : draft.status === 'conflict' ? '有冲突' : draft.status === 'sent' ? '已发送' : '草稿'}
-                </Status>
-                {draft.status === 'conflict' ? (
-                  <>
-                    <ConflictReview draft={draft} target={target} revision={update?.document?.rev} />
-                    {confirm === 'overwrite' ? (
-                      <button
-                        type="button"
-                        className="pill danger"
-                        disabled={!canOverwrite || reviewedRevision !== update?.document?.rev}
-                        onClick={() => reviewedRevision !== null && submit(true, reviewedRevision)}
-                      >
-                        确认覆盖项目版本
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="link"
-                        disabled={!canOverwrite}
-                        onClick={() => {
-                          setReviewedRevision(update?.document?.rev ?? null)
-                          setConfirm('overwrite')
-                        }}
-                      >
-                        覆盖项目版本
-                      </button>
-                    )}
-                  </>
-                ) : draft.status === 'draft' ? (
-                  <button
-                    type="button"
-                    className="pill primary"
-                    disabled={!editable || update?.document === undefined}
-                    onClick={() => submit(false, update?.document?.rev)}
-                  >
-                    提交
-                  </button>
-                ) : null}
-                {confirm === 'discard' ? (
-                  <button type="button" className="pill danger" onClick={discard}>
-                    确认放弃草稿
-                  </button>
-                ) : (
-                  <button type="button" className="link" onClick={() => setConfirm('discard')}>
-                    放弃草稿
-                  </button>
-                )}
-              </div>
-            )}
-            {!owner && confirm === 'leave' ? (
-              <button type="button" className="pill danger" onClick={leave}>
-                确认退出
-              </button>
-            ) : !owner && !shared ? (
-              <button type="button" className="link" onClick={() => setConfirm('leave')}>
-                {room.phase === 'checking' ? '取消申请' : '退出协作'}
-              </button>
-            ) : null}
-          </>
-        )}
-        {collaboration.error && <p className="collaboration-error">{collaboration.error}</p>}
-      </section>
-    </div>
+          {!owner && shared && update?.document && (
+            <SharedWorkspace
+              document={update.document}
+              room={room}
+              connection={collaboration.connection}
+              update={update}
+              draft={draft}
+              editable={editable}
+              projectName={localProjectName}
+              onFocus={() => void collaboration.flushDraft()}
+              onChange={change}
+              onSubmit={() => submit(false, update.document?.rev)}
+              onReturn={() => setConfirm('leave')}
+            />
+          )}
+          {!owner && !shared && (
+            <PeerDocument
+              update={update}
+              draft={draft}
+              editable={editable}
+              room={room.room}
+              connected={connected}
+              localProjectName={localProjectName}
+              onFocus={() => void collaboration.flushDraft()}
+              onChange={change}
+            />
+          )}
+          {!owner && draft && (!shared || draft.status === 'conflict') && (
+            <div className="collaboration-draft">
+              <Status tone={draft.status === 'conflict' ? 'warn' : 'info'}>
+                {paused ? '本地草稿' : draft.status === 'conflict' ? '有冲突' : draft.status === 'sent' ? '已发送' : '草稿'}
+              </Status>
+              {draft.status === 'conflict' ? (
+                <>
+                  <ConflictReview draft={draft} target={target} revision={update?.document?.rev} />
+                  {confirm === 'overwrite' ? (
+                    <button
+                      type="button"
+                      className="pill danger"
+                      disabled={!canOverwrite || reviewedRevision !== update?.document?.rev}
+                      onClick={() => reviewedRevision !== null && submit(true, reviewedRevision)}
+                    >
+                      确认覆盖项目版本
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={!canOverwrite}
+                      onClick={() => {
+                        setReviewedRevision(update?.document?.rev ?? null)
+                        setConfirm('overwrite')
+                      }}
+                    >
+                      覆盖项目版本
+                    </button>
+                  )}
+                </>
+              ) : draft.status === 'draft' ? (
+                <button
+                  type="button"
+                  className="pill primary"
+                  disabled={!editable || update?.document === undefined}
+                  onClick={() => submit(false, update?.document?.rev)}
+                >
+                  提交
+                </button>
+              ) : null}
+              {confirm === 'discard' ? (
+                <button type="button" className="pill danger" onClick={discard}>
+                  确认放弃草稿
+                </button>
+              ) : (
+                <button type="button" className="link" onClick={() => setConfirm('discard')}>
+                  放弃草稿
+                </button>
+              )}
+            </div>
+          )}
+          {!owner && confirm === 'leave' ? (
+            <button type="button" className="pill danger" onClick={leave}>
+              确认退出
+            </button>
+          ) : !owner && !shared ? (
+            <button type="button" className="link" onClick={() => setConfirm('leave')}>
+              {room.phase === 'checking' ? '取消申请' : '退出协作'}
+            </button>
+          ) : null}
+        </>
+      )}
+      {collaboration.error && <p className="collaboration-error">{collaboration.error}</p>}
+    </dialog>
   )
 }
 

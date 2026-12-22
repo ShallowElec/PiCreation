@@ -6,6 +6,7 @@ import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { covered } from '../modal'
 import { Store } from '../store'
 import { CollaborationButton, CollaborationProvider } from './Collaboration'
 
@@ -111,6 +112,47 @@ it('creates a view-only invitation from the owner’s canvas entry', async () =>
   expect(api.peerHost).toHaveBeenCalledWith('view')
   expect(link).toHaveBeenCalledWith(api, room, expect.any(Function), expect.any(Function))
   expect(shown.text()).toContain('384 291')
+})
+
+it('keeps canvas shortcuts out of the dialog and puts away the room without disconnecting', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  expect(covered()).toBe(true)
+  await shown.click('邀请协作')
+  await shown.fire('cancel', 'collaboration-dialog')
+  expect(shown.text()).not.toContain('成员 1')
+  expect(covered()).toBe(false)
+  await shown.click('协作')
+  expect(shown.text()).toContain('成员 1')
+  expect(api.peerHost).toHaveBeenCalledOnce()
+  expect(api.peerLeave).not.toHaveBeenCalled()
+})
+
+it('cancels a pending exit before letting Escape hide the collaboration dialog', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true })
+  vi.mocked(api.peerAccept).mockResolvedValueOnce({ ...room, phase: 'checking', owner: false })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.type('邀请链接', room.invite!)
+  await shown.click('核对邀请')
+  await shown.click('检查连接')
+  await shown.click('确认')
+  await shown.click('取消申请')
+  expect(shown.said()).toContain('确认退出')
+  await shown.fire('cancel', 'collaboration-dialog')
+  expect(shown.said()).toContain('取消申请')
+  expect(api.peerLeave).not.toHaveBeenCalled()
 })
 
 it('keeps separate owner links for each invitation and ends only the selected member', async () => {

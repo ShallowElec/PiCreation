@@ -1,14 +1,11 @@
-.collaboration-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: grid;
-  place-items: center;
+.collaboration-dialog::backdrop {
   background: color-mix(in srgb, var(--bg, #110e0b) 72%, transparent);
 }
 
 .collaboration-dialog {
   box-sizing: border-box;
+  margin: auto;
+  color: inherit;
   display: flex;
   flex-direction: column;
   gap: 14px;

@@ -132,6 +132,11 @@ class FakeNode {
   focus = () => {
     keyboard.focused = this
   }
+  showModal = () => {
+    this.setAttribute('open', '')
+    this.focus()
+  }
+  close = () => this.removeAttribute('open')
   // Nor is any text selected: a field that selects what it holds as it gets the keys, as a slider's value does, does not.
   select = () => undefined
   getContext = () => new Proxy({}, { get: () => () => undefined })
