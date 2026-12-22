@@ -422,7 +422,14 @@ export function filmEdit(from: Film, to: Film, nodes: Nodes, now: number): FilmE
   for (const { id } of to.episodes) if (!old.has(id)) old.set(id, emptyEpisode(id, ''))
   const before = recordsOf({ ...from, episodes: [...old.values()] })
   const after = recordsOf(to)
-  const changed = new Set([...after].flatMap(([id, params]) => (equal(params, before.get(id)) ? [] : id)))
+  const changed = new Set<string>()
+  for (const [id, params] of after) {
+    if (equal(params, before.get(id))) continue
+    // As the document will hold it: a field the interface set to undefined is none there, which alone changes nothing.
+    const held = JSON.parse(JSON.stringify(params)) as Params
+    after.set(id, held)
+    if (!equal(held, before.get(id))) changed.add(id)
+  }
   // These lists read in the order their items were made: one that is new comes after the one it follows, whatever the
   // clock of the computer that made that one said. It also ends what was only shown until now, which needs a record to stay.
   const ordered = (type: FilmType, path: string[], items: readonly { id: string }[], had: readonly { id: string }[], first?: string) => {
@@ -439,10 +446,7 @@ export function filmEdit(from: Film, to: Film, nodes: Nodes, now: number): FilmE
   ordered('episode', [], to.episodes, from.episodes, FIRST_EPISODE)
   for (const { id, cuts } of to.episodes) ordered('cut', [id], cuts, old.get(id)!.cuts, FIRST_CUT)
   return {
-    put: [...changed]
-      // As the document will hold it, without the fields the interface set to undefined.
-      .map((id) => ({ id, params: JSON.parse(JSON.stringify(after.get(id))) as Params }))
-      .filter(({ id, params }) => !equal(params, paramsOf(nodes, id))),
+    put: [...changed].map((id) => ({ id, params: after.get(id)! })).filter(({ id, params }) => !equal(params, paramsOf(nodes, id))),
     remove: [...before.keys()].filter((id) => !after.has(id) && nodes[id]),
   }
 }
