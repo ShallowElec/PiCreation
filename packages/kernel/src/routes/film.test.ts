@@ -554,17 +554,33 @@ it('cancels an export at once while the encoder being tried for it never answers
   expect((await kernel.session()).filmJob).toMatchObject({ id, state: 'cancelled' })
 })
 
-it('puts no film in the project of an export cancelled while its stills are copied', async () => {
+it.each([
+  ['its stills are copied', 'putFile'],
+  ['its film is taken in', 'takeFile'],
+] as const)('puts no film in the project of an export cancelled as %s', async (_, step) => {
   const { job, finish } = await exporting()
-  const { putFile } = Project.prototype
-  vi.spyOn(Project.prototype, 'putFile').mockImplementation(async function (this: Project, file) {
+  const take = Project.prototype[step] as Project['takeFile']
+  vi.spyOn(Project.prototype, step).mockImplementation(async function (this: Project, ...args: [string, AbortSignal]) {
     void kernel.dispatch('cancelFilm', [job.id], { principal: owner })
-    return putFile.call(this, file)
+    return take.apply(this, args)
   })
   finish()
   expect(await ended()).toMatchObject({ state: 'cancelled' })
   const assets = await readdir(dirname(kernel.assetPath(sources[0]!.asset)!))
   expect(assets.filter((name) => name.endsWith('.webm'))).toEqual([])
+})
+
+it('finishes an export that is cancelled once its film is in the project', async () => {
+  const { job, finish } = await exporting()
+  const { takeFile } = Project.prototype
+  vi.spyOn(Project.prototype, 'takeFile').mockImplementation(async function (this: Project, ...args) {
+    const asset = await takeFile.apply(this, args)
+    void kernel.dispatch('cancelFilm', [job.id], { principal: owner })
+    return asset
+  })
+  finish()
+  expect(await ended()).toMatchObject({ state: 'done' })
+  expect((await saved()).exports).toHaveLength(1)
 })
 
 it('says why an export failed, and leaves what the system said to the log', async () => {

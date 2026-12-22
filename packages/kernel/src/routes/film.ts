@@ -266,7 +266,6 @@ export function filmRoutes(
           const used = { ...tools, process: heard(tools.process) }
           const rendered = await renderCut({ cut, dir, runtime: used, resolve: resolveAsset(s), format, captions, signal, progress })
           const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
-          // Before each copy: the project keeps one that a cancelled export made until its unused files are cleaned.
           signal.throwIfAborted()
           const stills = await Promise.all(
             [framesAt.first, framesAt.middle, framesAt.last].map(async (path, i): Promise<FilmSource> => ({
@@ -275,10 +274,11 @@ export function filmRoutes(
               name: ['首帧', '中间帧', '尾帧'][i]!,
             })),
           )
-          signal.throwIfAborted()
+          const subtitles = rendered.captions ? { subtitles: await readFile(rendered.captions, 'utf8') } : {}
           const video: FilmSource = {
             kind: 'video',
-            asset: await s.project.putFile(rendered.output),
+            // Last, and not to be stopped after: a film without a record stays until the project's unused files are cleaned.
+            asset: await s.project.takeFile(rendered.output, signal),
             poster: stills[0]!.asset,
             width,
             height,
@@ -297,9 +297,8 @@ export function filmRoutes(
             audio,
             black,
             warnings: rendered.inspection.warnings,
-            ...(rendered.captions ? { subtitles: await readFile(rendered.captions, 'utf8') } : {}),
+            ...subtitles,
           }
-          signal.throwIfAborted()
           await keepRecord(s, episodeId, record)
         })
       }

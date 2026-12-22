@@ -872,7 +872,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     ...['-t', number(duration), `film.${options.format}`],
   ])
   options.progress?.((1 + PICTURE) / 2)
-  // Together they are as large as the film, which is copied into the project next.
+  // Together they are as large as the film, and looking through that takes a while.
   await Promise.all(parts.map((_, n) => rm(join(options.dir, `part-${n}.mp4`))))
   const output = join(options.dir, `film.${options.format}`)
   const inspection = await inspect(options.runtime, output, options.dir, options.signal)
