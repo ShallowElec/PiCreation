@@ -10,6 +10,11 @@ import { absolutePath, call, type CallTable } from '../rpc'
  */
 export const TRASH_BATCH = /^([^/\\]+)-(\d{14})(?:-\d+)?$/
 
+export const NEW_PROJECT = '未命名项目'
+
+/** A name a new project is given, `未命名项目` or `未命名项目 2`…, which renaming the project replaces. */
+export const UNTITLED = new RegExp(`^${NEW_PROJECT}( \\d+)?$`)
+
 export const projectCalls = {
   /** Opens a new project; pages hear `project` and load it, or on a server the page goes to the address answered. */
   newProject: call('own').returns<Navigation | null>(),

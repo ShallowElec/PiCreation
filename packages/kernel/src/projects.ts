@@ -15,16 +15,12 @@ import type { PersonStore } from './person'
 import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, writeAtomic } from './project'
 import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
 import type { ChoiceKind, CurrentIds } from './shared/models'
-import { TRASH_BATCH } from './shared/calls/project'
-import { activeCut, activeEpisode, filmSchema } from './shared/film'
+import { NEW_PROJECT, TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
-import { miniatureOf } from './shared/miniature'
-import { FILM } from './shared/nodeTypes'
+import { filmSummary, miniatureOf } from './shared/miniature'
 import { KernelError } from './shared/rpc'
-import { STORY, storySchema } from './shared/story'
-import { pictureLength, type FilmSource } from './shared/timeline'
 import { emptyTrash, newBatch } from './trash'
-import { NEW_PROJECT, type Workspace } from './workspace'
+import type { Workspace } from './workspace'
 
 const FILE = 'project.json'
 /** In the projects folder; the dot keeps it out of the listing. */
@@ -79,6 +75,7 @@ type Contents = Pick<
   | 'bounds'
   | 'layout'
   | 'cover'
+  | 'words'
   | 'shots'
   | 'duration'
   | 'episodes'
@@ -232,53 +229,6 @@ async function copyAcross(from: string, to: string, warn: (message: string) => v
   await rm(holder, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) =>
     warn(`could not remove ${holder} after moving a project to ${to}: ${messageOf(error)}`),
   )
-}
-
-/** The pictures of a project file in the current format: how many, the box around them and the miniature. */
-function miniature(file: RawProject): Pick<Contents, 'pictures' | 'videos' | 'bounds' | 'layout'> {
-  const document = file['document']
-  return miniatureOf(isObject(document) && isObject(document['nodes']) ? Object.values(document['nodes']) : [])
-}
-
-const still = (source: FilmSource): string | undefined => {
-  const asset = source.kind === 'image' ? source.asset : source.poster
-  return asset && isPictureAsset(asset) ? asset : undefined
-}
-
-/** The deliberate take selection is the cover; timeline, render and canvas stills are progressively weaker fallbacks. */
-function filmSummary(
-  file: RawProject,
-  layout: ProjectSummary['layout'],
-): Pick<ProjectSummary, 'cover' | 'shots' | 'duration' | 'episodes'> {
-  const document = file['document']
-  if (!isObject(document) || !isObject(document['nodes'])) return {}
-  const nodes = document['nodes']
-  const params = (id: string) => (isObject(nodes[id]) ? nodes[id]['params'] : undefined)
-  const story = storySchema.safeParse(params(STORY))
-  const film = filmSchema.safeParse(params(FILM))
-  const shots = story.success ? { shots: story.data.shots.length } : {}
-  const canvasCover = layout.find((item) => item.thumb !== null)?.thumb
-  if (!film.success) return { ...shots, ...(canvasCover ? { cover: canvasCover } : {}) }
-  const episode = activeEpisode(film.data)
-  const cut = activeCut(episode)
-  const chosen = episode.shots.flatMap((shot) => {
-    const take = shot.selected ? episode.takes.find((item) => item.id === shot.selected) : undefined
-    return take ? [take.source] : []
-  })
-  const fromCut = cut.clips.flatMap((clip) => (!clip.excluded && clip.source ? [clip.source] : []))
-  const fromExport = episode.exports
-    .filter((item) => item.cutId === cut.id)
-    .flatMap((item) => item.stills.slice(0, 1))
-    .reverse()
-  const cover = [...chosen, ...fromCut, ...fromExport].map(still).find((asset) => asset !== undefined) ?? canvasCover
-  const frames = pictureLength(cut)
-  const hasPicture = cut.clips.some((clip) => !clip.excluded && clip.source !== undefined)
-  return {
-    ...shots,
-    ...(cover ? { cover } : {}),
-    ...(hasPicture && frames > 0 ? { duration: frames / cut.fps } : {}),
-    ...(film.data.episodes.length > 1 ? { episodes: film.data.episodes.length } : {}),
-  }
 }
 
 export interface ProjectsOptions {
@@ -584,7 +534,9 @@ export class Projects {
           const kept = this.#read.get(dir)
           const contents = kept?.mtime === mtime ? kept.contents : await this.#contents(dir)
           read.set(dir, { mtime, contents })
-          return { ...about, ...contents, modified: mtime, ...(opened >= 0 ? { opened } : {}) }
+          // The folder's, as saving writes project.json anew each time.
+          const { birthtimeMs: created } = await stat(dir)
+          return { ...about, ...contents, modified: mtime, created, ...(opened >= 0 ? { opened } : {}) }
         } catch (error) {
           // Not kept, so the next listing tries again. A folder in the projects folder that cannot be looked into may
           // be no project at all, and could not be trashed either, so only one opened before is shown.
@@ -786,14 +738,16 @@ export class Projects {
   async #contents(dir: string): Promise<Contents> {
     const text = await readProjectFile(dir)
     let file: RawProject | undefined
-    let pictures: Pick<Contents, 'pictures' | 'videos' | 'bounds' | 'layout'>
+    let shown: Omit<Contents, 'name' | 'format' | 'app' | 'problem' | 'bytes'>
     try {
       file = JSON.parse(text) as RawProject
-      pictures = miniature(migrate(file))
+      const { document } = migrate(file)
+      const nodes = isObject(document) && isObject(document['nodes']) ? document['nodes'] : {}
+      shown = { ...miniatureOf(Object.values(nodes)), ...filmSummary(nodes) }
     } catch (error) {
       return { ...this.#about(dir, file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
     }
-    return { ...this.#about(dir, file), ...pictures, ...filmSummary(file, pictures.layout), bytes: await assetBytes(dir) }
+    return { ...this.#about(dir, file), ...shown, bytes: await assetBytes(dir) }
   }
 
   #about(dir: string, file: RawProject | undefined): Pick<Contents, 'name' | 'format' | 'app'> {

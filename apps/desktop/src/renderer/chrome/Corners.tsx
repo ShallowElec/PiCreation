@@ -11,7 +11,8 @@
  * (BillingPill.tsx), and a mark on the star while a question waits for an answer in its card (ask/AskCard.tsx), a
  * provider plugin an agent wrote needs repair, or the server last chosen cannot be reached. The agent's line
  * (agent/PromptLine.tsx) grows along the bottom's middle. The first page of a project just imported shows what it lacks
- * (ImportNotice.tsx); the sample board's, while nothing can run, only once a card of it is run (`quietSample`).
+ * (ImportNotice.tsx); the sample board's, while nothing can run, only once a card of it is run (`quietSample`). On the
+ * project page there is only the star and what unfolds from it.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
@@ -162,12 +163,12 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     setPanel(null)
     setAgentOpen(false)
   }, [away, library, home, inStory, setAgentOpen])
-  // The row is a way out of the canvas, taken once a place is left or a picture is edited or looked into; left unfolded,
-  // it would wait over the canvas for a choice already made.
+  // The row is a way out of the canvas, taken once a place or the project page is left or a picture is edited or looked
+  // into; left unfolded, it would wait over the canvas for a choice already made.
   const editing = edited !== null
   useEffect(() => {
     if (!away) setUnfolded(false)
-  }, [away])
+  }, [away, home])
   useEffect(() => {
     if (editing || open) setUnfolded(false)
   }, [editing, open])
@@ -499,37 +500,35 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   return (
     <>
-      {(!home || away) && (
-        <div ref={setCorner} className={workspace === 'edit' && !away ? 'corner film-corner' : 'corner'}>
-          <button
-            className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active > paused || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
-            aria-expanded={unfolded}
-            aria-label={starTip}
-            data-tip={unfolded ? undefined : starTip}
-            // In a place too it unfolds the row, so another place is one click away; Escape and the place's head go back.
-            onClick={() => {
-              setUnfolded(!unfolded)
-              setPanel(null)
-              setAgentOpen(false)
-            }}
-          >
-            <icon.Star size={22} />
-          </button>
-          {/* They are the top right's, and the star's while a place hides the canvas's clusters. */}
-          {away && <BillingPills store={store} />}
-          {away && <ServerStatus store={store} />}
-          <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
-            {homes('places').map((item, i) => rowButton(item, i))}
-          </div>
-          {/*
-            It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
-            about the canvas, so a picture looked into, edited, compared or reviewed hides it until the canvas is back.
-          */}
-          {!carded && !panel && !away && !library && !home && !inStory && !open && !edited && !covered && !quiet && imported && (
-            <ImportNotice store={store} view={view} report={imported} close={closeImported} />
-          )}
+      <div ref={setCorner} className={workspace === 'edit' && !away && !home ? 'corner film-corner' : 'corner'}>
+        <button
+          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active > paused || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
+          aria-expanded={unfolded}
+          aria-label={starTip}
+          data-tip={unfolded ? undefined : starTip}
+          // In a place too it unfolds the row, so another place is one click away; Escape and the place's head go back.
+          onClick={() => {
+            setUnfolded(!unfolded)
+            setPanel(null)
+            setAgentOpen(false)
+          }}
+        >
+          <icon.Star size={22} />
+        </button>
+        {/* They are the top right's, and the star's while a place hides the canvas's clusters. */}
+        {away && <BillingPills store={store} />}
+        {away && <ServerStatus store={store} />}
+        <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
+          {homes('places').map((item, i) => rowButton(item, i))}
         </div>
-      )}
+        {/*
+          It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
+          about the canvas, so a picture looked into, edited, compared or reviewed hides it until the canvas is back.
+        */}
+        {!carded && !panel && !away && !library && !home && !inStory && !open && !edited && !covered && !quiet && imported && (
+          <ImportNotice store={store} view={view} report={imported} close={closeImported} />
+        )}
+      </div>
       {!away && !home && !inStory && (
         <>
           {!covered && (

@@ -169,9 +169,10 @@ import { DownloadRequests } from './workerRequests'
 import { GpuRate } from './workerRate'
 import { WorkerUsage } from './workerUsage'
 import { haltMachine, IdleShutdown, underway } from './idleShutdown'
+import { NEW_PROJECT } from './shared/calls/project'
 import { workerCalls, type RequestedDownload } from './shared/calls/worker'
 import { SERVER_MACHINE } from './shared/calls/machines'
-import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
+import { recordInstall, Workspace } from './workspace'
 
 interface CommonOptions {
   /** Where the kernel keeps preferences, thumbnails, runtimes, installed plugins and the plugins' own data. */

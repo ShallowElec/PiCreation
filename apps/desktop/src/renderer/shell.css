@@ -1493,7 +1493,7 @@ input.number {
 
 .corner {
   position: fixed;
-  left: 12px;
+  left: 14px;
   bottom: 16px;
   z-index: 10;
   display: flex;
@@ -1554,10 +1554,12 @@ input.number {
   animation: none;
 }
 
-/* The icons come out of the star one after another, and go back into it. */
+/* The icons come out of the star one after another, and go back into it. Taller than the star, they reach past it above
+   and below, so it keeps its place 16 px from the edge whether they show or not. */
 .unfold {
   display: flex;
   gap: 6px;
+  margin-block: -9px;
   pointer-events: none;
 }
 
@@ -8765,6 +8767,7 @@ button.first-run-plan {
     flex: 1;
     flex-wrap: wrap-reverse;
     min-width: 0;
+    margin-block: 0;
   }
 
   .unfold > * {

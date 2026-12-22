@@ -5,27 +5,13 @@
  * when the app came with one. Presses between them reach the canvas, so a double-click anywhere still makes a picture
  * there.
  */
-import { useEffect, useState } from 'react'
-import * as act from '../actions'
-import { api } from '../bridge'
-import { useOpenSample } from '../firstRun/sample'
+import { useOpenSample, useSample } from '../firstRun/sample'
 import * as icon from '../icons'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { PANEL, TILES } from './AddPanel'
 import { starterRows, type AddRow } from './addRows'
 import type { Point } from './camera'
-
-/** Whether the app came with a sample board, which does not change while it runs: asked once, again after a failure. */
-let shipped: Promise<boolean> | undefined
-const sampleShipped = () =>
-  (shipped ??= api.firstRun().then(
-    (info) => info.sampleBoard,
-    (error: unknown) => {
-      shipped = undefined
-      throw error
-    },
-  ))
 
 export function Starters({
   store,
@@ -47,16 +33,8 @@ export function Starters({
   const keyOf = useKeyOf(store)
   const rows = starterRows({ backend, doc, envs })
   const imported = rows.find((row) => row.action.do === 'import')
-  const [sample, setSample] = useState(false)
+  const sample = useSample(mayOwn)
   const opener = useOpenSample()
-  useEffect(() => {
-    if (!mayOwn) return
-    let live = true
-    sampleShipped().then((has) => live && setSample(has), act.failed)
-    return () => {
-      live = false
-    }
-  }, [mayOwn])
   // A page that may only look has nothing to start; it says the canvas is empty, not broken.
   if (!mayEdit)
     return (
@@ -125,7 +103,7 @@ export function Starters({
         </button>
       </div>
       <p className="starter-hint">剧本、分镜、素材和剪辑不需要模型。</p>
-      {mayOwn && sample && (
+      {sample && (
         <button className="starter-sample" disabled={opener.opening} onClick={opener.open}>
           <icon.Sheet />
           打开示例项目

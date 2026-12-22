@@ -584,6 +584,8 @@ export interface ProjectSummary {
   name: string
   /** When its project.json was last written, in ms since the epoch. */
   modified: number
+  /** When its folder was made, in ms since the epoch; absent once that is gone. */
+  created?: number
   /** Its place among the projects opened last, 0 being the one opened most recently; absent when not among them. */
   opened?: number
   pictures: number
@@ -612,8 +614,10 @@ export interface ProjectSummary {
   bounds: { x: number; y: number; w: number; h: number }
   /** Its largest and newest pictures, at most `LAYOUT_LIMIT`, as they sit on its canvas. */
   layout: IslandItem[]
-  /** A still the project selected for its home cover, when it has one. */
+  /** The picture its card shows: the one its film opens with, else its newest; absent when it has none. */
   cover?: string
+  /** The first words of its script, for a card with no picture to show. */
+  words?: string
   /** Shots in the open episode's valid storyboard. */
   shots?: number
   /** Duration in seconds of the open episode's active cut, when it has playable pictures. */

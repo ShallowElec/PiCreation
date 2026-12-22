@@ -180,9 +180,19 @@ export async function launchAtStart(home = newHome(), env: Record<string, string
   return app
 }
 
-/** Enter through the project list just as a returning owner does. */
+/**
+ * Goes from the project page into the open project as a returning owner does: by its card, or, not listed while it is
+ * empty and never named, by 新建项目.
+ */
 export async function openCurrentProject(page: Page): Promise<void> {
-  await page.getByRole('main', { name: '项目', exact: true }).locator('button[aria-current="true"]').click()
+  const home = page.getByRole('main', { name: '项目', exact: true })
+  await home.locator('.home-grid').waitFor()
+  const name = await page.evaluate(async () => {
+    const res = await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
+    return ((await res.json()) as { project: { name: string } }).project.name
+  })
+  const card = home.getByRole('button', { name: `打开「${name}」`, exact: true })
+  await ((await card.count()) > 0 ? card : home.getByRole('button', { name: '新建项目', exact: true })).click()
   await page.locator('.canvas').waitFor()
 }
 

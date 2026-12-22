@@ -25,6 +25,7 @@
 .corner.film-corner .unfold {
   position: absolute;
   top: 46px;
+  margin: 0;
   left: 0;
   max-width: calc(100vw - 22px);
   width: max-content;

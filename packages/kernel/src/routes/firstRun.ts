@@ -5,11 +5,11 @@ import { countModels, cudaDevice, diskOf, fits } from '../firstRun'
 import type { Clients } from '../clients'
 import type { KernelParts } from '../parts'
 import type { firstRunCalls } from '../shared/calls/firstRun'
+import { UNTITLED } from '../shared/calls/project'
 import type { sitesCalls } from '../shared/calls/sites'
 import type { StarterPlan } from '../shared/firstRun'
 import type { SiteFileGroup } from '../shared/sites'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
-import { UNTITLED } from '../workspace'
 
 type SiteHandlers = Pick<Handlers<typeof sitesCalls>, 'siteOffer' | 'downloadModel'>
 /** Unpacks and opens the bundle at a path the kernel was given, which is not the caller's to be jailed to (`unpackProject`). */

@@ -264,6 +264,14 @@ it('summarizes the active episode and uses its selected take as the project cove
   expect(summary).toMatchObject({ cover: chosen, shots: 2, duration: 2, episodes: 2 })
 })
 
+it('tells when each project was made, which saving it leaves as it was', async () => {
+  const dir = await project(join(folder, 'A'))
+  const { birthtimeMs: made } = await stat(dir)
+  await rm(join(dir, 'project.json'))
+  await project(dir, 'Saved again')
+  expect(await library.list(OWNER)).toMatchObject([{ name: 'Saved again', created: made }])
+})
+
 it('reads a project again once its file changed', async () => {
   const dir = await project(join(folder, 'A'), 'Before')
   await library.list(OWNER)
