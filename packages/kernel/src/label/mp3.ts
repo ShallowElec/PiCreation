@@ -1,41 +1,10 @@
 /**
- * The AI label of a sound (TC260-PG-202510A): in a WAV a chunk `AIGC` of its own, in an MP3 the ID3v2 frame `TXXX`
- * described as `AIGC`. Neither changes a sample or a frame of the sound.
+ * The AI label of an MP3 (TC260-PG-202510A): the frame `TXXX` described as `AIGC` in the ID3v2 tag before the sound, which
+ * changes no frame of it. The layout is that of ID3v2.3.0 and ID3v2.4.0 (id3.org).
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'
 import { read, u32, type Carrier } from './bytes'
-
-export async function wav(file: FileHandle, size: number): Promise<Carrier> {
-  let label: string | undefined
-  let credentials = false
-  let sound: number | undefined
-  for (let at = 12; at + 8 <= size;) {
-    const head = await read(file, at, 8)
-    const type = head.toString('latin1', 0, 4)
-    const length = head.readUInt32LE(4)
-    if (type === 'AIGC') label ??= labelAt((await read(file, at + 8, length)).toString())
-    if (type === 'C2PA') credentials = true
-    if (type === 'data') sound ??= at
-    at += 8 + length + (length % 2)
-  }
-  const riff = await read(file, 0, 12)
-  return {
-    ...(label === undefined ? {} : { label }),
-    credentials,
-    write(value) {
-      if (sound === undefined) throw new Error('a WAV without sound')
-      const text = Buffer.from(value)
-      const chunk = Buffer.concat([Buffer.from('AIGC'), Buffer.alloc(4), text, Buffer.alloc(text.length % 2)])
-      chunk.writeUInt32LE(text.length, 4)
-      const head = Buffer.from(riff)
-      const length = head.readUInt32LE(4)
-      // A sound written as it was made stands as the longest there is, its length not known as it started.
-      if (length !== 0xffffffff) head.writeUInt32LE(length + chunk.length, 4)
-      return [head, [12, sound], chunk, [sound, size]]
-    },
-  }
-}
 
 /** A size of an ID3v2 tag, whose bytes hold seven bits each so that none looks like the start of sound. */
 const syncsafe = (n: number) => Buffer.of((n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f)

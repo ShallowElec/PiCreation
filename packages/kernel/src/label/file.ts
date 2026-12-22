@@ -8,8 +8,9 @@ import { open, rm, type FileHandle } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import { labelledPicture, pictureLabel } from '../shared/aiLabel'
 import { read, type Carrier, type Piece } from './bytes'
+import { mp3 } from './mp3'
 import { mp4 } from './mp4'
-import { mp3, wav } from './sound'
+import { wav } from './wav'
 import { webm } from './webm'
 
 async function carrierOf(file: FileHandle): Promise<Carrier> {

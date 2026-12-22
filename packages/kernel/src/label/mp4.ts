@@ -1,7 +1,8 @@
 /**
  * The AI label of an MP4 (TC260-PG-20257A): the key `AIGC` in a `meta` box in `moov.udta`, where FFmpeg puts it too. It is
  * written into the bytes, as FFmpeg's own copy of an MP4 loses its cover, the end trim of Opus sound and more. The box
- * makes `moov` longer, so the media after it moves, and the tables of where its samples are follow.
+ * makes `moov` longer, so the media after it moves, and the tables of where its samples are follow. The layout is that of
+ * ISO/IEC 14496-12 and, for `keys` and `ilst`, of Apple's QuickTime File Format.
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'

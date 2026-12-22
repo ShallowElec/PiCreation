@@ -1,6 +1,7 @@
 /**
  * The AI label of a WebM (TC260-PG-20257A): the tag `AIGC`, in a `Tags` element at the end of the file, so nothing in it
- * moves. Its index names the element, in the spare room muxers leave after it, or a player would never look there.
+ * moves. Its index names the element, in the spare room muxers leave after it, or a player would never look there. The
+ * layout is that of Matroska (RFC 9559) in EBML (RFC 8794).
  */
 import type { FileHandle } from 'node:fs/promises'
 import { labelAt } from '../shared/aiLabel'
