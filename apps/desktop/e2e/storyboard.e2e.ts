@@ -92,6 +92,41 @@ test('写剧本 on an empty canvas opens 剧本, which takes what is typed next 
   }
 })
 
+test("a video made with 图生视频 from a shot's picture is among that shot's versions", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await startOf(window).getByRole('button', { name: '写剧本', exact: true }).click()
+    const script = window.getByRole('main', { name: '剧本' })
+    await script.getByLabel('剧本', { exact: true }).fill('阿遥提着录音机跑向灯塔。\n阿遥停下，听见远处的船笛。')
+    await script.getByRole('button', { name: '按行拆分', exact: true }).click()
+    await window.getByRole('main', { name: '分镜' }).getByRole('button', { name: '添加到画布', exact: true }).click()
+
+    const shot = window.locator('.node.card2d:not(.text)').first()
+    await shot.locator('.card2d-media').click()
+    await shot.locator('.card2d-run').click()
+    // Offered once the picture is made. The model set makes no video, so the panel asks which should.
+    await window.getByRole('button', { name: /^图生视频/ }).click()
+    await window.getByRole('dialog', { name: '添加', exact: true }).getByRole('option', { name: '演示视频 · 首帧' }).click()
+    await window.locator('.draft-card .card2d-field').click()
+    await window.keyboard.type('他回头')
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.node video[aria-label="镜头 1"]')).toBeVisible()
+
+    // 分镜 opens at the shot of the video just made, the card selected.
+    await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()
+    await expect(window.getByRole('complementary', { name: '镜头详情' })).toBeVisible()
+    await window.getByRole('button', { name: '选片', exact: true }).click()
+    const panel = window.getByRole('complementary', { name: '镜头版本' })
+    const versions = panel.getByRole('region', { name: '镜头 1', exact: true }).getByRole('article')
+    await expect(versions).toHaveCount(2)
+    await expect(versions.locator('video')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a selection stays in the project after reopening without placing anything on the canvas', async () => {
   const app = await launch()
   try {
@@ -118,4 +153,17 @@ test('a selection stays in the project after reopening without placing anything 
   } finally {
     await app.close()
   }
+})
+
+test('the app quits although what was typed in the script is not saved yet', async () => {
+  const app = await launch()
+  const page = await app.firstWindow()
+  await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
+  // The save is never answered, so the page asks to stay open when the window closes.
+  await app.context().route('**/rpc/execute', () => undefined)
+  await page.getByRole('main', { name: '剧本' }).getByLabel('场景名称').fill('潮声')
+  // Playwright forgets the process once the app is closed.
+  const child = app.process()
+  await app.close()
+  await expect.poll(() => child.exitCode).toBe(0)
 })

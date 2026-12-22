@@ -1,11 +1,15 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { IMAGE } from '@picreation/kernel/shared/image'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
-import { Store } from '../../store'
+import { setMotion } from '../../motion'
+import { Store, useStore, type State } from '../../store'
 import type { Camera, Rect } from '../camera'
 import { Navigation, type NavigableView } from '../navigation'
-import { useShowNode } from './useShowNode'
+import { View } from '../view'
+import { useScene } from './useScene'
+import { useKeepSelection, useSelection, useShowNode } from './useShowNode'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
 // commit, and `act` warns unless told it runs in a test.
@@ -18,24 +22,34 @@ vi.hoisted(() => {
 
 const RECT: Rect = { x: 0, y: 0, w: 400, h: 300 }
 
+/** A page that may edit a project of pictures `cards`, by the shot each is for, if any. */
+const page = (cards: Record<string, string | undefined> = {}) => {
+  const params = { name: '灯塔', recipe: null, results: [], current: 0, size: 320 }
+  const nodes = Object.fromEntries(
+    Object.entries(cards).map(([id, shotId], i) => [
+      id,
+      { id, type: IMAGE, position: { x: 400 * i, y: 0 }, params: { ...params, ...(shotId && { shotId }) } },
+    ]),
+  )
+  const session = {
+    project: { name: 'Sea', dir: '/projects/sea' },
+    document: { nodes, edges: {} },
+    runs: [],
+    contributions: { entries: [] },
+    downloads: { downloads: [] },
+    preferences: { keys: {} },
+    principal: { scopes: ['view', 'edit'] },
+  }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
 // The window is 1000 px wide, so an open inspector rests at its right, from x 664 (inspectorRest).
 it.each([
   ['a text lands in the middle of the whole window', 'text', false, 500],
   ['a text lands in the middle of the whole window, though a picture selected before has the inspector open', 'text', true, 500],
   ['a picture lands left of the inspector it opens', 'picture', false, 332],
 ])('a search hit for %s', (_, hit, open, middle) => {
-  const store = new Store(
-    {
-      project: { name: 'Sea', dir: '/projects/sea' },
-      document: { nodes: {}, edges: {} },
-      runs: [],
-      contributions: { entries: [] },
-      downloads: { downloads: [] },
-      preferences: { keys: {} },
-      principal: { scopes: ['view', 'edit'] },
-    } as unknown as Session,
-    { state: 'idle' },
-  )
+  const store = page()
   const view = {
     camera: { x: 0, y: 0, z: 1 } as Camera,
     // Its glides land at once.
@@ -62,4 +76,64 @@ it.each([
   mount(<Probe />)
   act(() => store.set({ showNode: hit }))
   expect(view.camera.x + (RECT.x + RECT.w / 2) * view.camera.z).toBe(middle)
+})
+
+const NONE = new Map<string, never>()
+/** Pictures `a` and `b` of no shot, and `c` and `d` of shot s5, on a page, and the canvas as far as its selection goes. */
+function selecting() {
+  // The camera cuts to where it flies, on a frame that comes as soon as the page lets go.
+  setMotion({ motion: 'off', still: [] })
+  vi.stubGlobal('requestAnimationFrame', (draw: (now: number) => void) => {
+    queueMicrotask(() => draw(0))
+    return 1
+  })
+  const store = page({ a: undefined, b: undefined, c: 's5', d: 's5' })
+  const view = new View()
+  view.setViewport({ w: 1600, h: 1000 })
+  const navigation = new Navigation(view)
+  navigation.setScope('project')
+  let setSelected: (ids: ReadonlySet<string>) => void = () => undefined
+  function Canvas() {
+    const [selection, setSelection] = useSelection(store)
+    const doc = useStore(store, (s) => s.doc)
+    const { selected, byId, cardById } = useScene(doc, null, selection, view, NONE, NONE)
+    useKeepSelection(store, selected, byId)
+    useShowNode({ store, navigation, byId, cardById, setSelection, inspectorShown: true })
+    setSelected = setSelection
+    return null
+  }
+  return { store, Canvas, select: (...ids: string[]) => act(() => setSelected(new Set(ids))) }
+}
+
+it.each<[string, string[], Partial<State>, string[], string[]]>([
+  ['what was selected still is, less a card deleted meanwhile', ['a', 'b'], {}, ['a'], ['a']],
+  ['a card another page asks for is selected once the camera is there, and none before', ['a'], { showNode: 'c' }, [], ['c']],
+  ['the first card of the shot another page was at is selected instead', ['a'], { focusShot: 's5' }, ['c'], ['c']],
+  ['another card of that shot still is', ['d'], { focusShot: 's5' }, ['d'], ['d']],
+  ['nothing is where that shot has no card', ['a'], { focusShot: 's6' }, [], []],
+])('back on the canvas, %s', async (_, left, asked, opens, then) => {
+  const { store, Canvas, select } = selecting()
+  const shown = mount(<Canvas />)
+  select(...left)
+  shown.show(null)
+  const { b: _deleted, ...nodes } = store.state.doc.nodes
+  store.set({ doc: { nodes, edges: {} }, ...asked })
+  shown.show(<Canvas />)
+  const first = [...store.state.selected]
+  await shown.settle()
+  expect([first, [...store.state.selected]]).toEqual([opens, then])
+})
+
+it.each<[string, string[][], string | null]>([
+  ['at the shot of the card selected', [['c']], 's5'],
+  ['at the shot of all its cards selected', [['c', 'd']], 's5'],
+  ['at no shot when the cards selected are not of one', [['a', 'c']], null],
+  ['at no shot once nothing is selected any more', [['c'], []], null],
+  ['where they were, a shot with no card, when nothing was selected', [], 's6'],
+])('from the canvas, the other pages open %s', (_, selections, shot) => {
+  const { store, Canvas, select } = selecting()
+  store.set({ focusShot: 's6' })
+  mount(<Canvas />)
+  for (const ids of selections) select(...ids)
+  expect(store.state.focusShot).toBe(shot)
 })

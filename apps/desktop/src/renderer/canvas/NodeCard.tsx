@@ -6,6 +6,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import {
   currentResult,
   fitChange,
@@ -632,10 +633,16 @@ function PictureCardView(props: CardProps) {
     )
   // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
   // the edit steps is retried by running the steps alone, never by making the picture again, which the run button does;
-  // an imported picture has no recipe to make it again from.
+  // an imported picture has no recipe to make it again from, and a task on Google Colab was not of the recipe.
   const ran = solo && mayRun && !!recipe
   const retry =
-    run?.state !== 'failed' || !mayRun ? undefined : run.kind === 'steps' ? () => void act.runSteps(id) : p.recipe && !ran ? go : undefined
+    run?.state !== 'failed' || !mayRun || onColab(run)
+      ? undefined
+      : run.kind === 'steps'
+        ? () => void act.runSteps(id)
+        : p.recipe && !ran
+          ? go
+          : undefined
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   // A run the app was closed on did not fail: its badge says so, and the run button makes the picture again.
   const failed = tier === 'full' && run?.state === 'failed' && !run.interrupted ? run : undefined

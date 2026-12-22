@@ -4854,8 +4854,8 @@ input.number {
   box-shadow: 0 0 0 4px var(--sr-ok-soft);
 }
 
-/* The server's state has no button at its end, so it is as wide on the right as on the left. */
-.server-status {
+/* A pill without a button at its end, as the server's state, is as wide on the right as on the left. */
+.billing-pill:not(:has(> .icon-button)) {
   padding-right: 14px;
 }
 

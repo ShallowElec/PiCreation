@@ -387,13 +387,15 @@ export interface Kernel extends Api {
   skillFile(path: string): Promise<Uint8Array | null>
   /** Adds a line of the kernel's own to the app's log, where the user reads what went wrong. */
   log(level: LogLevel, message: string): void
+  /** Resolves once the log's file has every line so far. */
+  logged(): Promise<void>
   /**
    * Answers a call of the admin channel (`ADMIN_CALLS`), by name, with its arguments as they arrived. Not a page call:
    * `serve` takes it only from this machine with the admin secret.
    */
   admin(name: string, args: unknown): Promise<unknown>
-  /** Stops the plugins and waits for the last save. */
-  close(): Promise<void>
+  /** Stops the plugins and waits for the last save, telling `next` each part before it waits for it. */
+  close(next?: (part: string) => void): Promise<void>
 }
 
 /** How often, in ms, the kernel asks whether the runtimes it downloaded have newer versions. */
@@ -1390,6 +1392,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }))
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
+  const colab = colabRoutes(parts, !gateway && !options.worker)
   const handlers = {
     ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
@@ -1397,7 +1400,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...projectRoutes(parts),
     ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
-    ...colabRoutes(parts, !gateway && !options.worker),
+    ...colab.handlers,
     ...filmRoutes(parts, processes),
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
@@ -1610,39 +1613,48 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     mcp: (request, principal) => mcp.fetch(request, principal),
     skillFile: (path) => skills.file(path),
     log: (level, message) => logs.add('kernel', level, message),
+    logged: () => logs.close(),
     admin: (name, args) => admin.dispatch(name, args, {}),
-    async close() {
+    async close(next = () => undefined) {
+      const part = <T>(name: string, work: T): T => {
+        next(name)
+        return work
+      }
       // Before the plugins stop, so the jobs they were running are found interrupted at the next start, not failed.
       jobs?.close()
       idle?.close()
       serverNews?.stop()
       serverAdmin?.stop()
       clearInterval(sweeping)
-      await collaboration.close().catch((error) => logs.add('kernel', 'warn', String(error)))
-      await remote.close()
-      await lanShare.close()
+      await part('the collaboration', collaboration.close()).catch((error) => logs.add('kernel', 'warn', String(error)))
+      await part('remote access', remote.close())
+      await part('the share links', lanShare.close())
       clearInterval(checking)
       catalog.close()
       gpuMonitor.close()
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
-      await mcp.close()
+      await part('the agents', mcp.close())
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.
       const disconnected = Promise.all([machines.close(), tunnels.closeAll()]).then(() => ssh.home.close())
       const stopped = plugins.stop()
       const closing = session?.close(true)
-      await stopped
-      await disconnected
-      await queue.close()
-      await updates.close()
-      await library.close()
-      await closing
-      await locked?.unlock()
-      await envs.close()
-      await requests.close()
-      await logs.close()
+      // These first: the rest can take longer than the 40 s the whole stop has (`stopping.ts`), as the scan of a slow drive
+      // does, or fail, which ends it, as saving the queue does on a full disk. A lock left behind keeps other computers out.
+      await part('the project', closing)
+      await part('the project’s lock', locked?.unlock())
+      // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
+      await part('Google Colab', colab.close())
+      await part('the plugins and their programs', stopped)
+      await part('the machines', disconnected)
+      await part('the downloads', queue.close())
+      await part('the check for updates', updates.close())
+      await part('the model library', library.close())
+      await part('the Python environments', envs.close())
+      await part('the plugins’ calls', requests.close())
+      await part('the log', logs.close())
     },
   }
 

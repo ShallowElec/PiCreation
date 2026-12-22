@@ -757,7 +757,7 @@ export class Downloads {
       const blocked = await this.#events.blocked?.(item.file)
       if (blocked) throw new Error(blocked)
       let served: Served | undefined
-      if (await this.#there(item, verifying)) item.found = true
+      if (await this.#there(item, verifying, abort.signal)) item.found = true
       else {
         const { urls, headers, size, sha256 } = item
         const request = {
@@ -807,7 +807,7 @@ export class Downloads {
   }
 
   /** Whether the file is there already, whole and checked: downloaded before, or by another tool into the same place. */
-  async #there(item: Item, verifying: () => void): Promise<boolean> {
+  async #there(item: Item, verifying: () => void, signal: AbortSignal): Promise<boolean> {
     const info = await stat(item.file).catch(() => null)
     if (!info?.isFile() || (item.size !== undefined && info.size !== item.size)) return false
     if (!item.sha256) return item.size !== undefined
@@ -815,7 +815,7 @@ export class Downloads {
     const held = this.#events.hashed?.(item.file, { size: info.size, modified: info.mtimeMs })
     if (held !== undefined) return held === item.sha256
     verifying()
-    return (await sha256Of(item.file)) === item.sha256
+    return (await sha256Of(item.file, signal)) === item.sha256
   }
 
   /** Keeps a download's speed for the second it is now: the last it heard in that second. */

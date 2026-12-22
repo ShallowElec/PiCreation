@@ -57,6 +57,7 @@ import { lockDataFolder } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
+import { stopAndExit } from './stopping'
 import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './worker'
 import { workerClientCommand } from './workerClients'
 import type { Person } from './workspace'
@@ -415,20 +416,28 @@ console.log(
 await report({ type: 'ready', port: server.port })
 
 let stopping = false
-async function stop(): Promise<void> {
+function stop(): void {
   if (stopping) return
   stopping = true
-  await unpublish()
-  await server.close()
-  await kernel.close()
-  // Only now may another kernel or worker use the data folder.
-  await unlock()
-  process.exit(0)
+  void stopAndExit(
+    async (next) => {
+      next('the files that say where it runs')
+      await unpublish()
+      next('its connections')
+      await server.close()
+      await kernel.close(next)
+      // Only now may another kernel or worker use the data folder.
+      next('the data folder’s lock')
+      await unlock()
+    },
+    (message) => kernel.log('warn', message),
+    () => kernel.logged(),
+  )
 }
-process.on('SIGINT', () => void stop())
-process.on('SIGTERM', () => void stop())
+process.on('SIGINT', stop)
+process.on('SIGTERM', stop)
 process.on('message', (message: ShellMessage) => {
-  if (message.type === 'shutdown') void stop()
+  if (message.type === 'shutdown') stop()
 })
 // A shell that died cannot tell the kernel to stop; it stops all the same, after its last save.
-process.on('disconnect', () => void stop())
+process.on('disconnect', stop)

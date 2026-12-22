@@ -59,7 +59,7 @@ import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useReview } from './hooks/useReview'
-import { useShowNode } from './hooks/useShowNode'
+import { useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import { useKeepGrowingInView, type Navigation } from './navigation'
@@ -98,7 +98,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   useQueuedStepChecks(store)
   // Set only through the `setSelection` that useDraft hands back, which counts each selection, so that a picture the
   // kernel makes late does not undo it.
-  const [selection, setSelectionState] = useState<ReadonlySet<string>>(NOTHING)
+  const [selection, setSelectionState] = useSelection(store)
   const [edgeSelected, setEdgeSelected] = useState<string | null>(null)
   const gestureState = useGesture()
   const { gesture, gestureRef } = gestureState
@@ -236,8 +236,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const looking = focus !== null && !!held?.open
   // Review opened from the view's 还有 N 张 stands in for it until it has flown back, its bar and inspector too.
   const inFocus = looking && !editing && !review
+  const projectDir = useStore(store, (s) => s.project.dir)
   const { local, center } = useCameraBinding({
     view,
+    project: projectDir,
     rootRef,
     worldRef,
     itemsRef,
@@ -258,17 +260,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     frame: soloFrame,
     card: selected.size === 1 ? ([...selected].find((id) => cardById.has(id)) ?? null) : null,
     ghost,
+    draftRef,
     still: gesture === null,
     setSelection,
     startDraft,
     steps,
   })
   const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom, imageToVideo, sameAs } = edit
-  /** Escape on the draft: it is left, kept or not (`leaveDraft`), and the camera goes back to where it came to it from. */
-  const escapeDraft = () => {
-    const back = edit.beforeDraft()
-    void leaveDraft().then(() => back && view.glide(back, 240))
-  }
+  // Escape leaves the draft, kept or not (`leaveDraft`), and its × drops it; the camera goes back from either.
+  const escapeDraft = () => void edit.backFromDraft(leaveDraft)
+  const dropDraft = () => void edit.backFromDraft(cancelDraft)
   // A card's run button runs as ⌘↵ does, with the models picked in its bar too, its strip reviews, its ⚙ selects it and
   // its failed steps' 编辑 opens the editor; these change with every render, the cards' actions must not, or every card
   // would draw again.
@@ -332,7 +333,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   const panTool = useStore(store, (s) => s.tool === 'pan')
 
-  const projectDir = useStore(store, (s) => s.project.dir)
   useLayoutEffect(() => navigation.setScope(projects.shown ? null : projectDir), [navigation, projects.shown, projectDir])
   useLayoutEffect(() => {
     // A selected card is fitted as it is drawn close up: with its title, its prompt and a picture's control row, which
@@ -431,7 +431,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       },
     })
   }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare])
-  useLayoutEffect(() => store.set({ selected }), [store, selected])
+  useKeepSelection(store, selected, byId)
   // The tool rail holds the edit tools for the picture edited and its step chosen.
   const [editedNode, editedStep] = [editing?.node ?? null, editing?.step ?? null]
   useLayoutEffect(() => {
@@ -503,22 +503,24 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [draft, draftAsked, port])
   const asked = port.picking ?? port.open
   const sources = useMemo(() => asked && sourcesFor(pickDoc, asked, backend), [asked, pickDoc, backend])
-  const chooseFrom = (id: string, category: 'video' | 'image'): void => {
+  /** Asks what to make of picture `id`, by the control `from`, or where its right-click menu stood, `menu`. */
+  const chooseFrom = (id: string, category: 'video' | 'image', from: Element | null, menu?: Point): void => {
     const item = byId.get(id)
     if (!item) return
     const { x, y, w, h } = item.rect
     const at = toScreen(view.camera, { x: x + w, y: y + h / 2 })
-    adding.add(at, { from: 'output', node: id, category }, { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 })
+    const by = from ? measured([from])[0] : menu && { ...menu, w: 0, h: 0 }
+    adding.add(at, { from: 'output', node: id, category }, { x: x + w + 160 + act.NODE_SIZE / 2, y: y + h / 2 }, by)
   }
-  /** What picture `id` can be made to do, for its selection toolbar and its right-click menu alike. */
-  const verbsOf = (id: string): PictureVerbs => ({
+  /** What picture `id` can be made to do, for its selection toolbar and its right-click menu, which is at `menu`, alike. */
+  const verbsOf = (id: string, menu?: Point): PictureVerbs => ({
     variant: () => variant(id),
     same: (result) => sameAs(id, result),
-    reference: () => {
-      if (!drawFrom(id)) chooseFrom(id, 'image')
+    reference: (from) => {
+      if (!drawFrom(id)) chooseFrom(id, 'image', from, menu)
     },
-    imageToVideo: () => {
-      if (!imageToVideo(id)) chooseFrom(id, 'video')
+    imageToVideo: (from) => {
+      if (!imageToVideo(id)) chooseFrom(id, 'video', from, menu)
     },
     compare: () => void compareResults(id),
     focus: () => openDepth(id),
@@ -695,11 +697,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       selected,
       wire: edgeSelected,
       // A wire let go on empty canvas stays drawn, to the panel opened where it was let go, until the panel adds what it
-      // feeds or closes.
+      // feeds or closes. A control that asked for the panel drew none.
       drawing: () =>
         gestureRef.current?.kind === 'link'
           ? gestureRef.current
-          : opened?.kind === 'add' && opened.from.from === 'output'
+          : opened?.kind === 'add' && opened.from.from === 'output' && !opened.by
             ? { from: opened.from.node, at: toWorld(view.camera, opened.at), target: null, zone: 'reference' }
             : null,
       tierOf: tiers.of,
@@ -989,7 +991,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 }
                 changeDraft={changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
-                cancelDraft={cancelDraft}
+                cancelDraft={dropDraft}
                 leaveDraft={escapeDraft}
                 draftRun={draftRun}
                 editing={look}
@@ -1098,6 +1100,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               store={store}
               from={opened.from}
               at={opened.at}
+              by={opened.by}
               room={toolbarRoom()}
               source={opened.from.from === 'canvas' ? null : onScreen(wiredFrom(opened.from.node))}
               others={opened.from.from === 'output' ? othersInView(opened.from.node) : []}

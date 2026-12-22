@@ -174,6 +174,10 @@ export interface State {
   toRemove: ToRemove | null
   /** The active project workspace. */
   workspace: Workspace
+  /**
+   * The shot the page shown last was at, which the next opens at: the selected card's, the one open in 分镜 or 剪辑's.
+   * Null when it was at none, unset once 剪辑 has opened at it.
+   */
   focusShot?: string | null
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
   exportDialog: { record?: FilmExport } | null

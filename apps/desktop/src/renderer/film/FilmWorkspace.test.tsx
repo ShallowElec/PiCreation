@@ -1,5 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { emptyEpisode, emptyFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
+import { emptyEpisode, emptyFilm, openEpisode, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import { FILM } from '@picreation/kernel/shared/nodeTypes'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
@@ -9,6 +9,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { toast } from '../toast'
+import { makePicture } from './assemble'
 import { ExportRecord } from './ExportDialog'
 import { followExports } from './exports'
 import { FilmWorkspace } from './FilmWorkspace'
@@ -207,4 +208,30 @@ it('tells of an export that the opening of another project ended once the page h
   followExports(page(ended), storage)
   const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
   expect([text, action]).toEqual(['导出「初剪」已中断', undefined])
+})
+
+/** 剪辑 opened at shot `focusShot`, with the shots s1, s3 and s8 cut in, three seconds of each. */
+function cutPage(focusShot: string) {
+  const shots = emptyFilm()
+  shots.episodes[0]!.cuts[0]!.clips = ['s1', 's3', 's8'].map((shotId) => ({ ...makePicture(24), shotId }))
+  const store = page(job({ state: 'done' }))
+  store.set({ doc: documentOf(shots), workspace: 'edit', focusShot })
+  const shown = mount(<FilmWorkspace store={store} />)
+  return { store, shown, shots, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
+}
+
+it('opens at the shot asked for once, and an episode opened again where its playhead was left', async () => {
+  const { store, shown, shots, playhead } = cutPage('s3')
+  const asked = playhead()
+  await shown.click('下一个切点')
+  const other = openEpisode(shots, { title: '', script: '', shots: [] }, 'e2', '第 2 集').film
+  await shown.settle(() => store.set({ doc: documentOf(other) }))
+  await shown.settle(() => store.set({ doc: documentOf(shots) }))
+  expect([asked, playhead()]).toEqual([72, 144])
+})
+
+it.each(['画布', '项目'])('hands the shot it was opened at on to %s while nobody moved the playhead', async (way) => {
+  const { store, shown } = cutPage('s9')
+  await shown.click(way)
+  expect(store.state).toMatchObject({ workspace: 'canvas', focusShot: 's9' })
 })

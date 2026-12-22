@@ -1,5 +1,6 @@
 import type { EnvInfo, PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
+import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { callOf } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
@@ -939,6 +940,16 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParam
   const page = mount(card(storeWith(picture(params), failedAs(kind)), props))
   await page.settle()
   expect(page.said().filter((b) => b === '重试').length).toBe(retries)
+})
+
+it.each<[string, Partial<ComponentProps<typeof PictureCard>>]>([
+  ['selected', { selected: true, solo: true }],
+  ['not selected', {}],
+])('a card whose task on Google Colab failed offers no 重试, which would run its own recipe: %s', async (_, props) => {
+  const failed: RunState[] = [{ node: 'n1', state: 'failed', kind: 'generate', message: '网络已断开，请重试', lane: COLAB_LANE }]
+  const page = mount(card(storeWith(picture(), failed), props))
+  await page.settle()
+  expect(page.said()).not.toContain('重试')
 })
 
 it('a card whose run the app was closed on says 已中断 rather than 失败, and offers 重新生成 rather than 重试', async () => {

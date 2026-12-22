@@ -52,7 +52,7 @@ const storeOf = (nodes: Record<string, NodeRecord>) => {
     rev: 1,
     runs: [],
     backend: { models: [], samplers: [], schedulers: [], controls: [] },
-    settings: { width: 1024, height: 1024, count: 1 },
+    settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
@@ -163,13 +163,18 @@ it.each<[string, act.Draft['inputs'], string[]]>([
   expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft }).toEqual({ sent, draft: null })
 })
 
-it('a closed draft’s words start the next draft without words of its own', async () => {
+it.each<[string, (drafting: DraftState) => unknown]>([
+  ['closed', (drafting) => drafting.cancelDraft()],
+  ['the kernel refused, as for an input just deleted by someone else', (drafting) => drafting.finishDraft(true)],
+])('the words of a draft %s start the next draft without words of its own', async (_, end) => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'failed', message: 'node p does not exist', rev: 1 })
   const store = storeOf({})
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }))
   await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, prompt: '雾中灯塔' } })))
-  await page.settle(() => seen.drafting.cancelDraft())
+  await react(async () => void (await end(seen.drafting)))
   await page.settle(() => seen.drafting.startDraft({ x: 400, y: 0 }))
   expect(seen.drafting.draft?.recipe.prompt).toBe('雾中灯塔')
 })
@@ -481,21 +486,21 @@ it('a copy whose own words a text’s take the place of, left, goes with its lin
 })
 
 it('a draft with words of its own runs though the text that adds to them is empty', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['a'] } })
   execute.mockClear()
   const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: ' ' } } })
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 't', role: PROMPT }], act.newRecipe(store, '雾')))
   await react(() => seen.drafting.finishDraft(true))
-  expect({ sent: execute.mock.calls.map(([r]) => r.command).slice(0, 1), kept: !!seen.drafting.draft }).toEqual({
-    sent: ['node.create'],
+  expect({ sent: execute.mock.calls.map(([r]) => r.command), kept: !!seen.drafting.draft }).toEqual({
+    sent: ['canvas.paste'],
     kept: false,
   })
 })
 
 it('a draft run with no words of its own and an empty text says to write a prompt and stays', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['a'] } })
   execute.mockClear()
   const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: ' ' } } })
   let seen = {} as Seen
@@ -515,7 +520,7 @@ it.each<[string, TextMode | null]>([
 ])(
   'a copy whose own words a text hides on %s, run while the text is empty, says to write there, flashes the text and stays',
   async (_, mode) => {
-    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+    const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['a'] } })
     execute.mockClear()
     const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: ' ' } } })
     const flashed: string[] = []

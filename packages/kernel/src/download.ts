@@ -91,9 +91,9 @@ class HttpError extends Error {
   }
 }
 
-export async function sha256Of(path: string): Promise<string> {
+export async function sha256Of(path: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
+  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk as Buffer)
   return hash.digest('hex')
 }
 
@@ -318,7 +318,7 @@ export async function download(
     served = [...delivered].sort((a, b) => b[1] - a[1])[0]?.[0] ?? first
   }
   if (file.sha256) options.verifying?.()
-  if (file.sha256 && (await sha256Of(part)) !== file.sha256) {
+  if (file.sha256 && (await sha256Of(part, signal)) !== file.sha256) {
     await rm(part, { force: true })
     await rm(map, { force: true })
     throw new Error('文件校验失败，已删除：重新下载')
