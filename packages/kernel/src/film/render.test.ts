@@ -187,6 +187,19 @@ describe('film render', () => {
     expect(tried()).toEqual(['h264_nvenc', 'libsvtav1', 'h264_nvenc'])
   })
 
+  it('tries the next encoder when one hangs in its driver, where not even a kill ends it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    const { runtime } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'])
+    const process: FilmRuntime['process'] = {
+      run: (spec) => (spec.args.includes('h264_nvenc') ? new Promise(() => undefined) : runtime.process.run(spec)),
+    }
+    const check = preflightCut(value, async () => '/approved/media', { runtime: { ...runtime, process } })
+    await vi.advanceTimersByTimeAsync(35_000)
+    expect((await check).codec).toBe('AV1')
+  })
+
   it('starts the film over with the next encoder when one that passed its trial gives up in the middle, and tells of AV1', async () => {
     const source = video(media('mp4', 'c'))
     const short = cut(source, source, sound(media('wav', 'd')))

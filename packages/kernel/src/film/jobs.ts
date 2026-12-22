@@ -27,7 +27,7 @@ export async function untilStopped<T>(work: () => Promise<T>, signal: CancelSign
 }
 
 /** How long work has to end once it is stopped: the programs it runs are killed after ten seconds (`processes.ts`). */
-const ENDS_MS = 15_000
+export const ENDS_MS = 15_000
 
 /**
  * What `work` comes to. When `signal` stops it, it fails with why, once it has ended and its files are gone, or after

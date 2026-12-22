@@ -3,10 +3,11 @@ import { access, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
 import { loadSharp } from '../loadSharp'
+import { within } from '../processes'
 import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
-import { untilStopped } from './jobs'
+import { ENDS_MS, untilStopped } from './jobs'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
 
@@ -169,7 +170,7 @@ const TRIAL_MS = 20_000
 /** Whether `encoder` works on this computer for a film like `cut`: that FFmpeg lists it says nothing of the card, its driver or its sizes. */
 async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, height, fps }: Cut): Promise<boolean> {
   const picture = `color=s=${width}x${height}:r=${fps},${encoder.upload?.filter ?? 'format=yuv420p'}`
-  const ended = await runtime.process.run({
+  const trial = runtime.process.run({
     name: 'FFmpeg',
     command: runtime.ffmpeg,
     args: [
@@ -180,7 +181,8 @@ async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, heigh
     ],
     timeoutMs: TRIAL_MS,
   })
-  return ended.code === 0
+  // One that hangs in its driver does not end even once killed.
+  return (await within(trial, TRIAL_MS + ENDS_MS)) && (await trial).code === 0
 }
 
 /** For how long an encoder that failed is passed over: a card that a model had filled is free again once the model goes. */
