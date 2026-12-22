@@ -1,5 +1,5 @@
 import { fork, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
@@ -199,7 +199,9 @@ test('a kernel stops when what started it died before it listened', async () => 
   const kernel = fork(cli, [...args, '--port', '0'], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
   kernel.disconnect()
   try {
-    await expect.poll(() => kernel.exitCode, { timeout: 15_000 }).toBe(0)
+    await expect.poll(() => kernel.exitCode ?? kernel.signalCode, { timeout: 15_000 }).not.toBeNull()
+    // It kills itself once it has stopped, so what tells is its folder, which one that failed never lets go of.
+    expect(readdirSync(join(home, 'user-data'))).not.toContain('.lock')
   } finally {
     kernel.kill('SIGKILL')
   }
