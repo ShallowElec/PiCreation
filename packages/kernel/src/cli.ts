@@ -57,7 +57,7 @@ import { lockDataFolder } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
-import { stopAndExit } from './stopping'
+import { outliveReaders, stopAndExit } from './stopping'
 import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './worker'
 import { workerClientCommand } from './workerClients'
 import type { Person } from './workspace'
@@ -134,6 +134,7 @@ HTTPS with Tailscale, either way:
 
 // Schema faults reach people through the pages, so zod words them in Chinese; the agent's tools ask for English.
 chineseIssues()
+outliveReaders()
 
 const named = process.argv[2]
 if (named === 'mcp') {
